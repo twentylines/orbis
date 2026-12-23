@@ -5,18 +5,17 @@ import type { AppUrn } from '@runtipi/common/types';
 import { AppsRepository } from '../../apps/apps.repository';
 import { AppEventsQueue } from '../../queue/entities/app-events';
 import { StatusManagerService } from '../services/status-manager.service';
-import { type HandlerResult, type ILifecycleHandler, generateRequestId } from './base-handler';
-import { StartAppHandler } from './start-app.handler';
+import type { HandlerResult } from './app-state.handler';
+import { randomUUID } from 'node:crypto';
 import { AppJobService, type JobEvent } from '../services/app-job.service';
 import { ConflictException } from '@nestjs/common';
 
 @Injectable()
-export class BackupAppHandler implements ILifecycleHandler {
+export class BackupAppHandler {
   constructor(
     private readonly appRepository: AppsRepository,
     private readonly appEventsQueue: AppEventsQueue,
     private readonly statusManager: StatusManagerService,
-    private readonly startAppHandler: StartAppHandler,
     private readonly config: ConfigurationService,
     private readonly jobs: AppJobService,
   ) {}
@@ -34,7 +33,7 @@ export class BackupAppHandler implements ILifecycleHandler {
     if (app.status !== 'running' && app.status !== 'stopped') throw new ConflictException('Wait for the current app operation to finish.');
 
     const appStatusBeforeBackup = app.status;
-    const requestId = generateRequestId();
+    const requestId = randomUUID();
     const event: JobEvent = { appUrn, command: 'backup', requestId, form: app.config, jobVersion: 1 };
     await this.jobs.admit(event, app);
     try {
@@ -44,7 +43,7 @@ export class BackupAppHandler implements ILifecycleHandler {
       throw error;
     }
 
-    void this.appEventsQueue
+    const finished = this.appEventsQueue
       .publish(event)
       .then((result) =>
         this.jobs.withCurrent(event, async () => {
@@ -55,16 +54,7 @@ export class BackupAppHandler implements ILifecycleHandler {
             return;
           }
           if (success) {
-            if (appStatusBeforeBackup === 'running' && !statePreserved) {
-              await this.startAppHandler.execute(appUrn);
-            } else {
-              await this.statusManager.emitSuccess({
-                appId: app.id,
-                appUrn,
-                event: 'backup_success',
-                status: appStatusBeforeBackup,
-              });
-            }
+            await this.statusManager.emitSuccess({ appId: app.id, appUrn, event: 'backup_success', status: appStatusBeforeBackup });
           } else {
             await this.statusManager.emitError({
               appId: app.id,
@@ -78,6 +68,6 @@ export class BackupAppHandler implements ILifecycleHandler {
       )
       .catch(() => undefined);
 
-    return { requestId };
+    return { requestId, finished };
   }
 }

@@ -6,7 +6,7 @@ import { useReducedMotion } from '@/desktop/motion-preferences';
 import { AmnesiaLogo } from '@/components/orbis-logo/orbis-logo';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';

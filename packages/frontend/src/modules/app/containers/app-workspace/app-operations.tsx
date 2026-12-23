@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { Alert, AlertDescription } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useTasks, taskLabels, taskStates } from '@/desktop/tasks';
@@ -55,13 +55,9 @@ export function AppOperations({ appUrn }: { appUrn: string }) {
     enabled: visible && user.operator,
     queryKey: ['app-install-recovery-review', user.id, appUrn],
     queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, {
-        credentials: 'include',
-        cache: 'no-store',
-        signal,
-      });
-      if (!response.ok) throw new Error('Install review is unavailable');
-      const parsed = installRecoveryReviewSchema(await response.json());
+      const parsed = installRecoveryReviewSchema(
+        await readJson(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, signal, 'Install review is unavailable', 'no-store'),
+      );
       if (parsed instanceof type.errors || parsed.appUrn !== appUrn) throw new Error('Install review returned an invalid response');
       return parsed;
     },

@@ -6,12 +6,7 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   isolation: isolate;
   background-image: none;
 }
-.orbis-theme[data-desktop-wallpaper]:has(> .desktop-wallpaper-layer):is(
-    .orbis-startup-overlay,
-    .orbis-update-surface,
-    .orbis-login-surface,
-    .orbis-logout-surface
-  ) {
+.orbis-theme[data-desktop-wallpaper]:has(> .desktop-wallpaper-layer):is(.orbis-startup-overlay, .orbis-login-surface, .orbis-logout-surface) {
   position: fixed;
 }
 @supports (-webkit-touch-callout: none) {
@@ -29,6 +24,12 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
     background-position: var(--orbis-wallpaper-position, 50% 0%);
     background-repeat: no-repeat;
     background-attachment: fixed;
+  }
+  .desktop.orbis-theme[data-desktop-wallpaper]:has(> .desktop-wallpaper-layer) {
+    background-image:
+      linear-gradient(rgb(0 0 0 / var(--workspace-wallpaper-dim, 0)), rgb(0 0 0 / var(--workspace-wallpaper-dim, 0))),
+      linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)), rgb(0 0 0 / var(--orbis-wallpaper-dim, 0))),
+      var(--orbis-wallpaper-full, var(--orbis-wallpaper-image, none));
   }
 }
 .desktop-wallpaper-layer {
@@ -56,6 +57,7 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   content: "";
   position: fixed;
   inset: 0;
+  pointer-events: none;
   background-image:
     linear-gradient(rgb(0 0 0 / var(--workspace-wallpaper-dim, 0)) 0 100%), linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)) 0 100%),
     var(--orbis-wallpaper-image, var(--desktop-wallpaper));
@@ -106,14 +108,6 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
 :where(html)[data-desktop-mode="dark"] .desktop {
   --workspace-wallpaper-dim: 0.18;
 }
-@supports (-webkit-touch-callout: none) {
-  .desktop.orbis-theme[data-desktop-wallpaper]:has(> .desktop-wallpaper-layer) {
-    background-image:
-      linear-gradient(rgb(0 0 0 / var(--workspace-wallpaper-dim, 0)), rgb(0 0 0 / var(--workspace-wallpaper-dim, 0))),
-      linear-gradient(rgb(0 0 0 / var(--orbis-wallpaper-dim, 0)), rgb(0 0 0 / var(--orbis-wallpaper-dim, 0))),
-      var(--orbis-wallpaper-full, var(--orbis-wallpaper-image, none));
-  }
-}
 .orbis-startup > .desktop-wallpaper-layer .desktop-wallpaper-shade {
   background: var(--orbis-startup-shade);
 }
@@ -126,6 +120,6 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
 .desktop:has(> .desktop-wallpaper-layer[data-protect="true"]) .workspace-apps::after {
   display: none;
 }
-.desktop:has(> .desktop-wallpaper-layer[data-protect="true"]) :is(.workspace-app, .workspace-empty, .workspace-app-error) {
+.desktop:has(> .desktop-wallpaper-layer[data-protect="true"]) :is(.workspace-app, .workspace-empty) {
   background: var(--desktop-surface);
 }

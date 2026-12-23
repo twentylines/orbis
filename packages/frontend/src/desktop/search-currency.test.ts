@@ -18,6 +18,7 @@ test('Singapore system time zone takes precedence over browser or user language'
   expect(inferLocalCurrency('UTC', 'en-SG')?.code).toBe('SGD');
   expect(inferLocalCurrency('UTC', 'en', 'Asia/Singapore')).toEqual({ code: 'SGD', reason: 'Device time zone: Asia/Singapore' });
   expect(inferLocalCurrency('UTC', 'en')).toBeNull();
+  expect(inferLocalCurrency(undefined, 'en-SG', 'UTC')?.code).toBe('SGD');
   expect(inferLocalCurrency('UTC', 'broken-locale-@')).toBeNull();
 });
 test('compact, case-insensitive, explicit source/target and default currency syntax', () => {

@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog/Dialog';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { tailscaleSetupMessage, type PrivateAppAccess, type PrivateTransport, type PrivateTransportEndpoint } from '@/desktop/platform-access';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
@@ -36,20 +36,17 @@ export function AppClientConnection({
     failed: access.appsFailed,
   };
   const endpoints = [...(tcpEndpoints ?? []), ...(udpEndpoints ?? [])];
-  const message =
-    pending || reason === 'checking'
-      ? 'Checking private connections for this app.'
-      : access.status && !access.status.dashboardUrl
-        ? tailscaleSetupMessage(access.status)
-        : failed
-          ? 'Refresh Tailscale status in Settings to check this app’s private connection again.'
-          : reason === 'offline'
-            ? 'Reconnect this server to Tailscale, then refresh its status in Settings.'
-            : reason === 'auth-required'
-              ? 'Open the app’s private web interface to sign in, or ask the host operator to review app access.'
-              : reason === 'app-stopped'
-                ? 'Start this app, then check its private connection again.'
-                : 'Ask the Orbis host operator to verify this app’s ports and host approval in Tailscale Admin.';
+  const message = pending
+    ? 'Checking private connections for this app.'
+    : access.status && !access.status.dashboardUrl
+      ? tailscaleSetupMessage(access.status)
+      : failed
+        ? 'Refresh Tailscale status in Settings to check this app’s private connection again.'
+        : reason === 'offline'
+          ? 'Reconnect this server to Tailscale, then refresh its status in Settings.'
+          : reason === 'app-stopped'
+            ? 'Start this app, then check its private connection again.'
+            : 'This app has no open port for other devices, or it needs you to sign in through its web address.';
 
   return (
     <Dialog>

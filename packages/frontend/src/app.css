@@ -35,7 +35,6 @@ body {
   overflow-y: scroll;
 }
 
-/* Scroll remains available through wheel, touch and keyboard throughout the interface. */
 *,
 html {
   scrollbar-width: none;
@@ -85,8 +84,6 @@ html:not([data-desktop-mode="dark"]) .orbis-startup:not([data-desktop-mode="dark
 }
 .orbis-startup,
 .orbis-startup-content,
-.orbis-startup-brand,
-.orbis-startup-status,
 .orbis-startup-actions {
   grid-template-columns: minmax(0, 1fr);
 }
@@ -101,119 +98,6 @@ html:not([data-desktop-mode="dark"]) .orbis-startup:not([data-desktop-mode="dark
   width: min(400px, calc(100% - var(--orbis-startup-viewport-gutter, 0px)));
   text-align: center;
 }
-.orbis-startup-brand {
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  min-width: 0;
-  max-width: 100%;
-}
-.orbis-startup-name {
-  font-size: 2.375rem;
-  font-weight: 660;
-  letter-spacing: -0.055em;
-  padding-inline-end: 0.075em;
-  line-height: 1.15;
-}
-.orbis-startup-emblem {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: min(240px, 72vw);
-  max-width: 100%;
-  aspect-ratio: 6 / 5;
-}
-.orbis-startup-logo {
-  position: relative;
-  z-index: 1;
-  display: grid;
-  place-items: center;
-  isolation: isolate;
-  animation: orbis-startup-float 4.2s ease-in-out infinite alternate;
-}
-.orbis-startup-logo::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: -10px;
-  border-radius: 31px;
-  background: color-mix(in srgb, var(--desktop-accent) 9%, transparent);
-  transform: rotate(-9deg);
-}
-.orbis-startup-orbits {
-  position: absolute;
-  inset: 0;
-  animation: orbis-startup-orbit-sway 6s ease-in-out infinite alternate;
-}
-.orbis-startup-trails {
-  display: block;
-  width: 100%;
-  height: 100%;
-  overflow: visible;
-  stroke: color-mix(in srgb, var(--desktop-accent) 32%, transparent);
-  stroke-width: 1.25;
-}
-.orbis-startup-trails ellipse + ellipse {
-  opacity: 0.48;
-}
-.orbis-startup-orbits span {
-  position: absolute;
-  background: var(--desktop-accent);
-  animation: orbis-startup-satellite 3.4s ease-in-out infinite alternate;
-}
-.orbis-startup-orbits span:nth-of-type(1) {
-  left: 10%;
-  top: 66%;
-  width: 20px;
-  height: 14px;
-  border-radius: 5px;
-  --satellite-x: 7px;
-  --satellite-y: -6px;
-  rotate: -28deg;
-}
-.orbis-startup-orbits span:nth-of-type(2) {
-  right: 9%;
-  top: 25%;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  --satellite-x: -5px;
-  --satellite-y: 7px;
-  animation-delay: -1.7s;
-}
-.orbis-startup-orbits span:nth-of-type(3) {
-  left: 22%;
-  top: 20%;
-  width: 8px;
-  height: 8px;
-  border-radius: 3px;
-  opacity: 0.55;
-  --satellite-x: 5px;
-  --satellite-y: 6px;
-  rotate: 22deg;
-  animation-delay: -0.85s;
-}
-@keyframes orbis-startup-satellite {
-  to {
-    transform: translate(var(--satellite-x), var(--satellite-y));
-  }
-}
-@keyframes orbis-startup-orbit-sway {
-  from {
-    transform: rotate(-4deg);
-  }
-  to {
-    transform: rotate(4deg);
-  }
-}
-@keyframes orbis-startup-float {
-  from {
-    transform: translateY(-4px) rotate(-2deg);
-  }
-  to {
-    transform: translateY(4px) rotate(2deg);
-  }
-}
 .orbis-startup output {
   max-width: 100%;
   color: var(--desktop-muted);
@@ -221,22 +105,12 @@ html:not([data-desktop-mode="dark"]) .orbis-startup:not([data-desktop-mode="dark
   line-height: 1.6;
   text-wrap: balance;
 }
-.orbis-startup-message-logout {
-  display: none;
-}
 html[data-orbis-session-state="logging-out"] .orbis-startup-message-loading,
 .orbis-startup[data-session-state="logging-out"] .orbis-startup-message-loading {
   display: none;
 }
-html[data-orbis-session-state="logging-out"] .orbis-startup-message-logout,
-.orbis-startup[data-session-state="logging-out"] .orbis-startup-message-logout {
-  display: inline;
-}
 .orbis-login-surface,
 .orbis-logout-surface {
-  position: fixed;
-  inset: 0;
-  z-index: 100;
   min-height: 100dvh;
   animation: orbis-session-cover 360ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
@@ -289,7 +163,6 @@ body:has(.desktop[data-desktop-mode="dark"]) {
   color: var(--desktop-ink);
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.14);
   backdrop-filter: var(--desktop-glass-filter);
-  -webkit-backdrop-filter: var(--desktop-glass-filter);
 }
 .desktop-auth-container {
   align-self: center;
@@ -320,11 +193,7 @@ body:has(.desktop[data-desktop-mode="dark"]) {
   letter-spacing: -0.045em;
 }
 .desktop-auth-server {
-  margin: 0;
   max-width: 100%;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  color: var(--desktop-muted);
   overflow-wrap: anywhere;
 }
 .desktop-auth .card-body {
@@ -343,15 +212,11 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
   letter-spacing: -0.035em;
   line-height: 1.25;
 }
-.desktop-auth-help {
+.desktop-auth-help,
+.orbis-startup-detail {
   color: var(--desktop-muted);
   line-height: 1.6;
   margin: 0;
-}
-.desktop-auth-error {
-  margin: 20px 0 0;
-  color: var(--desktop-negative);
-  line-height: 1.5;
 }
 .desktop-login-passkey {
   display: grid;
@@ -368,7 +233,6 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
   justify-self: center;
   max-width: 100%;
   margin: 0;
-  line-height: 1.5;
   text-align: center;
   overflow-wrap: anywhere;
 }
@@ -389,56 +253,20 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
     background-attachment: scroll;
     grid-template-rows: auto 1fr;
     padding-block: 16px;
+    --auth-gutter: 24px;
   }
   .desktop-auth .container-tight {
     width: min(100%, 480px);
     padding: 16px;
   }
-  .desktop-auth {
-    --auth-gutter: 24px;
-  }
   .desktop-auth .card {
     border-radius: 24px;
-  }
-  .desktop-auth pre {
-    padding: 12px;
   }
 }
 
 .tooltip {
   max-width: 300px;
   text-align: center;
-}
-
-.desktop-auth-toolbar {
-  position: absolute;
-  top: 24px;
-  right: 0;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  width: auto;
-  padding-inline: 24px;
-  margin: 0;
-}
-.desktop-auth-toolbar > .btn {
-  flex: 0 0 auto;
-  color: var(--desktop-ink);
-  background: var(--desktop-code-background);
-  border-color: var(--desktop-line);
-}
-@media (max-width: 640px) {
-  .desktop-auth-toolbar {
-    position: static;
-    width: 100%;
-  }
-}
-@media (max-width: 480px) {
-  .desktop-auth-toolbar {
-    padding-inline: 16px;
-  }
 }
 
 .desktop.desktop-fallback {
@@ -502,6 +330,7 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
   letter-spacing: -0.025em;
   overflow-wrap: anywhere;
 }
+.desktop-auth-server,
 .orbis-error-copy p {
   margin: 0;
   color: var(--desktop-muted);
@@ -569,79 +398,19 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
 .reset-sky {
   --reset-nebula: url("/startup/interstellar-v2-1920.webp");
 }
-.orbis-startup-overlay,
-.orbis-update-surface {
+.orbis-login-surface,
+.orbis-logout-surface,
+.orbis-startup-overlay {
   position: fixed;
   inset: 0;
   z-index: 100;
-}
-.orbis-startup-scene {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.orbis-startup-scene span {
-  position: absolute;
-  width: min(65vw, 720px);
-  aspect-ratio: 1;
-  left: -12%;
-  top: -18%;
-  border-radius: 50%;
-  background: radial-gradient(circle, color-mix(in srgb, var(--desktop-accent) 8%, transparent), transparent 68%);
-  animation: orbis-startup-drift 12s ease-in-out infinite alternate;
-}
-.orbis-startup-scene span + span {
-  left: auto;
-  top: auto;
-  right: -12%;
-  bottom: -18%;
-  animation-direction: alternate-reverse;
-  animation-duration: 16s;
-}
-.orbis-startup-progress {
-  width: min(264px, 76vw);
-  max-width: 100%;
-  height: 4px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
-}
-.orbis-startup-progress > span {
-  display: block;
-  width: 32%;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, var(--desktop-accent) 45%, color-mix(in srgb, var(--desktop-accent) 40%, white));
-  animation: orbis-startup-flow 1.4s cubic-bezier(0.45, 0, 0.2, 1) infinite;
-}
-.orbis-startup[data-completing] .orbis-startup-progress > span {
-  width: 100%;
-  transform-origin: left;
-  animation: orbis-startup-complete 200ms ease-out both;
-}
-@keyframes orbis-startup-complete {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 .orbis-startup-detail {
   display: grid;
   align-content: center;
   min-height: 4.8em;
-  margin: 0;
-  color: var(--desktop-muted);
-  line-height: 1.6;
   text-wrap: balance;
   overflow-wrap: anywhere;
-}
-.orbis-startup-status {
-  display: grid;
-  gap: 20px;
-  width: 100%;
 }
 .orbis-startup-actions {
   display: grid;
@@ -670,22 +439,6 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
 .orbis-startup[data-revealing="true"] .orbis-startup-content {
   animation: orbis-startup-brand-exit 420ms cubic-bezier(0.4, 0, 0.2, 1) both;
 }
-.orbis-update-surface {
-  animation: orbis-session-cover 260ms ease both;
-}
-@keyframes orbis-startup-flow {
-  from {
-    transform: translateX(-110%);
-  }
-  to {
-    transform: translateX(420%);
-  }
-}
-@keyframes orbis-startup-drift {
-  to {
-    transform: translate(18%, 14%) scale(1.15);
-  }
-}
 @keyframes orbis-startup-reveal {
   to {
     opacity: 0;
@@ -696,20 +449,11 @@ body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
     opacity: 0;
   }
 }
-:root[data-orbis-motion="reduced"] .orbis-startup-progress > span {
-  width: 100%;
-  animation: none;
-  transform: none;
-}
 @media (prefers-reduced-motion: reduce) {
   .orbis-startup,
   .orbis-startup * {
     /* biome-ignore lint/complexity/noImportantStyles: System reduced motion overrides every session-state animation. */
     animation: none !important;
-  }
-  .orbis-startup-progress > span {
-    width: 100%;
-    transform: none;
   }
 }
 :root[data-orbis-motion="reduced"] .orbis-startup,

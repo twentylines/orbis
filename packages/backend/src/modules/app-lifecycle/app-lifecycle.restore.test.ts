@@ -1,3 +1,6 @@
+import { LoggerService } from '@/core/logger/logger.service';
+import { AppEventsQueue } from '@/modules/queue/entities/app-events';
+import { TasksService } from '@/modules/tasks/tasks.service';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { DOCKERODE } from '@/modules/docker/docker.module';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
@@ -8,7 +11,6 @@ import { mock } from 'vitest-mock-extended';
 import { AppsRepository } from '../apps/apps.repository';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { AppLifecycleService } from './app-lifecycle.service';
-import { TasksService } from '../tasks/tasks.service';
 
 describe('Interrupted restore lifecycle guards', () => {
   const appUrn = createAppUrn('demo', 'store');
@@ -19,6 +21,9 @@ describe('Interrupted restore lifecycle guards', () => {
   let repository = mock<AppsRepository>();
   let factory = mock<AppLifecycleCommandFactory>();
   let release = vi.fn();
+  let queue = mock<AppEventsQueue>();
+  let logger = mock<LoggerService>();
+  let tasks = mock<TasksService>();
   const stopped = { State: { Running: false, Paused: false } } as Dockerode.ContainerInspectInfo;
 
   beforeEach(async () => {
@@ -27,8 +32,16 @@ describe('Interrupted restore lifecycle guards', () => {
     repository = mock<AppsRepository>();
     factory = mock<AppLifecycleCommandFactory>();
     release = vi.fn();
+    queue = mock<AppEventsQueue>();
+    queue.unfinishedRequests.mockResolvedValue(new Set());
+    logger = mock<LoggerService>();
+    tasks = mock<TasksService>();
+    tasks.read.mockResolvedValue({ tasks: [] } as never);
     module = await Test.createTestingModule({ providers: [AppLifecycleService] })
       .useMocker((token) => {
+        if (token === AppEventsQueue) return queue;
+        if (token === LoggerService) return logger;
+        if (token === TasksService) return tasks;
         if (token === BackupManager) return backups;
         if (token === DOCKERODE) return docker;
         if (token === AppsRepository) return repository;
@@ -48,25 +61,6 @@ describe('Interrupted restore lifecycle guards', () => {
     vi.unstubAllEnvs();
   });
 
-  it('refuses installer resume while an interrupted restore is present', async () => {
-    await expect(service.requireNoPendingRestores()).rejects.toThrow('An interrupted restore needs recovery');
-    expect(backups.recoverRestore).not.toHaveBeenCalled();
-    expect(docker.listContainers).not.toHaveBeenCalled();
-    backups.getPendingRestores.mockResolvedValue([]);
-    await expect(service.requireNoPendingRestores()).resolves.toBeUndefined();
-  });
-
-  it('holds direct lifecycle dispatch before task changes, locks or Docker commands', async () => {
-    vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', 'f92e8862-38b5-4e81-bc84-f9131944872d');
-    vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-    const reply = vi.fn();
-    await service.invokeCommand({ command: 'start', appUrn, form: {}, requestId: 'f92e8862-38b5-4e81-bc84-f9131944872d' }, reply);
-    expect(reply).toHaveBeenCalledWith({ success: false, message: 'Installation is in progress. Wait for the installer to finish.' });
-    expect(module.get(TasksService).enqueue).not.toHaveBeenCalled();
-    expect(module.get(APP_ASYNC_MUTEX).acquire).not.toHaveBeenCalled();
-    expect(factory.createCommand).not.toHaveBeenCalled();
-  });
-
   it('stops and verifies running app containers before replacing interrupted files', async () => {
     const order: string[] = [];
     const container = mock<Dockerode.Container>();
@@ -81,13 +75,14 @@ describe('Interrupted restore lifecycle guards', () => {
     });
     backups.recoverRestore.mockImplementation(async () => {
       order.push('recovered');
+      return false;
     });
     repository.getAppByUrn.mockResolvedValue({ id: 42 } as never);
-    await service.recoverInterruptedRestores();
+    await service.resumeUnfinished();
     expect(order).toEqual(['unpaused', 'stopped', 'recovered']);
     expect(container.inspect).toHaveBeenCalledTimes(2);
     expect(docker.listContainers).toHaveBeenCalledExactlyOnceWith({ all: true, filters: { label: ['com.docker.compose.project=demo_store'] } });
-    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn);
+    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn, false, undefined);
     expect(release).toHaveBeenCalledOnce();
   });
 
@@ -97,7 +92,9 @@ describe('Interrupted restore lifecycle guards', () => {
     docker.getContainer.mockReturnValue(container);
     container.inspect.mockResolvedValue({ State: { Running: true, Paused: false } } as Dockerode.ContainerInspectInfo);
     container.stop.mockRejectedValue(new Error('Docker stop failed'));
-    await expect(service.recoverInterruptedRestores()).rejects.toThrow('Docker stop failed');
+    await service.resumeUnfinished();
+    expect(String(logger.error.mock.lastCall?.[1])).toContain('Docker stop failed');
+    expect(queue.start).toHaveBeenCalledOnce();
     expect(backups.recoverRestore).not.toHaveBeenCalled();
     expect(repository.updateAppById).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
@@ -109,7 +106,8 @@ describe('Interrupted restore lifecycle guards', () => {
     docker.getContainer.mockReturnValue(container);
     container.inspect.mockResolvedValue({ State: { Running: true, Paused: false } } as Dockerode.ContainerInspectInfo);
     container.stop.mockResolvedValue(undefined);
-    await expect(service.recoverInterruptedRestores()).rejects.toThrow('must be stopped');
+    await service.resumeUnfinished();
+    expect(String(logger.error.mock.lastCall?.[1])).toContain('must be stopped');
     expect(backups.recoverRestore).not.toHaveBeenCalled();
     expect(release).toHaveBeenCalledOnce();
   });
@@ -120,7 +118,8 @@ describe('Interrupted restore lifecycle guards', () => {
     docker.getContainer.mockReturnValue(container);
     container.inspect.mockResolvedValue({ State: { Running: false, Restarting: true, Paused: false } } as Dockerode.ContainerInspectInfo);
     container.stop.mockResolvedValue(undefined);
-    await expect(service.recoverInterruptedRestores()).rejects.toThrow('must be stopped');
+    await service.resumeUnfinished();
+    expect(String(logger.error.mock.lastCall?.[1])).toContain('must be stopped');
     expect(container.stop).toHaveBeenCalledExactlyOnceWith({ t: 30 });
     expect(backups.recoverRestore).not.toHaveBeenCalled();
   });
@@ -131,9 +130,9 @@ describe('Interrupted restore lifecycle guards', () => {
     docker.getContainer.mockReturnValue(container);
     container.inspect.mockResolvedValueOnce({ State: { Running: true } } as Dockerode.ContainerInspectInfo).mockResolvedValue(stopped);
     container.stop.mockRejectedValue({ statusCode: 304 });
-    await service.recoverInterruptedRestores();
+    await service.resumeUnfinished();
     expect(container.inspect).toHaveBeenCalledTimes(2);
-    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn);
+    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn, false, undefined);
   });
 
   it('recovers safely if a listed container was removed before its inspection', async () => {
@@ -141,9 +140,55 @@ describe('Interrupted restore lifecycle guards', () => {
     docker.listContainers.mockResolvedValue([{ Id: 'app-container' } as Dockerode.ContainerInfo]);
     docker.getContainer.mockReturnValue(container);
     container.inspect.mockRejectedValue({ statusCode: 404 });
-    await service.recoverInterruptedRestores();
+    await service.resumeUnfinished();
     expect(container.stop).not.toHaveBeenCalled();
-    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn);
+    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(appUrn, false, undefined);
+  });
+
+  it('recovers the other apps when one cannot be, and leaves a restore that is still queued to its worker', async () => {
+    const [broken, queued, healthy] = ['broken', 'queued', 'healthy'].map((name) => createAppUrn(name, 'store'));
+    if (!broken || !queued || !healthy) throw new Error('Missing apps');
+    backups.getPendingRestores.mockResolvedValue([broken, queued, healthy]);
+    queue.unfinishedRequests.mockResolvedValue(new Set(['waiting']));
+    tasks.read.mockResolvedValue({ tasks: [{ id: 'waiting', action: 'restore', appUrn: queued }] } as never);
+    backups.recoverRestore.mockRejectedValueOnce(new Error('No space left')).mockResolvedValue(false);
+    await service.resumeUnfinished();
+    expect(backups.recoverRestore.mock.calls.map(([urn]) => urn)).toEqual([broken, healthy]);
+    expect(queue.start).toHaveBeenCalledOnce();
+  });
+
+  it('removes what still runs of an interrupted Runtipi update before its files go back', async () => {
+    const container = mock<Dockerode.Container>();
+    container.remove.mockResolvedValue(undefined);
+    backups.getRuntipiRecovery.mockResolvedValue({
+      id: 1,
+      urn: appUrn,
+      restore: null,
+      migration: { backupFilename: 'before.tar.gz', migrationIds: ['1'] },
+    });
+    docker.listContainers.mockResolvedValueOnce([]).mockResolvedValueOnce([{ Id: 'migration' } as Dockerode.ContainerInfo]);
+    docker.getContainer.mockReturnValue(container);
+    await service.resumeUnfinished();
+    expect(docker.listContainers).toHaveBeenLastCalledWith({
+      all: true,
+      filters: { label: [expect.stringMatching(/^com\.docker\.compose\.project=runtipi-migration-[a-f0-9]{16}$/)] },
+    });
+    expect(container.remove).toHaveBeenCalledBefore(backups.recoverRestore);
+  });
+
+  it('lets an app be uninstalled although what Runtipi left cannot be recovered', async () => {
+    backups.recoverRestore.mockRejectedValue(new Error('Both directories hold data'));
+    repository.getAppByUrn.mockResolvedValue({ id: 42, status: 'uninstalling' } as never);
+    factory.createCommand.mockReturnValue({ execute: vi.fn().mockResolvedValue({ success: true, message: 'Removed' }) } as never);
+    const data = { appUrn, command: 'uninstall', requestId: 'uninstall', form: {} } as Parameters<AppLifecycleService['invokeCommand']>[0];
+    const reply = vi.fn().mockResolvedValue(undefined);
+    backups.hasPendingOrbisRestore.mockResolvedValue(true);
+    await service.invokeCommand(data, reply);
+    expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ success: false }));
+    backups.hasPendingOrbisRestore.mockResolvedValue(false);
+    await service.invokeCommand(data, reply);
+    expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ success: true }));
+    expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(42);
   });
 
   it('rejects queued app commands before file access when recovery remains incomplete', async () => {

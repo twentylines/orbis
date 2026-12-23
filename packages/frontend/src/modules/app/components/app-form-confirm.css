@@ -79,7 +79,6 @@
 }
 .orbis-dialog-content.store-install-confirm[data-placement="top"] > .store-install-fields {
   margin-block: 0 4px;
-  padding-block: 0 8px;
 }
 
 body:has(.orbis-theme)

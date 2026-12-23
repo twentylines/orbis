@@ -1,15 +1,14 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
-import type { TimeMachinePoint } from '@runtipi/common/schemas/time-machine';
+import { useDockBack } from './dock-back';
 import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconSearch, IconX } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { formatBackupBytes } from '@/modules/system-backups/contracts';
 import { SourceRestoreRequests } from '@/modules/host-transfer/source-restore-requests';
 import type { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
-import { isSetupFailureTask } from './task-centre-records';
 import type { ActivitySourceIssue, SystemActivitySnapshot } from './system-task-activity';
 import {
   filterTaskCentreRecords,
@@ -27,26 +26,18 @@ import { useTaskCentreVisibility } from './use-task-centre-visibility';
 import './desktop-task-panel.css';
 import { AppJobCancel } from '@/modules/app/components/app-job-progress/app-job-progress';
 
-export function taskPanelPosition(anchor: { left: number; right: number; bottom: number }, width: number, viewportWidth: number) {
-  return { left: Math.max(16, Math.min((anchor.left + anchor.right - width) / 2, viewportWidth - width - 16)), top: anchor.bottom + 8 };
-}
-
 type TaskPanelProps = {
   tasks: TaskRecord[];
   visibilityOwner?: string;
   names?: Map<string, string>;
-  dismissSetupFailure?: (id: string) => void;
   restoreRequests?: ReturnType<typeof useRestoreRequests>;
   systemActivity?: SystemActivitySnapshot;
   loading: boolean;
   failed: boolean;
   storageUnavailable: boolean;
-  capture?: TimeMachinePoint | null;
-  captureFailed: boolean;
   pendingRequests: number;
   criticalUpdate: boolean;
   retry: () => unknown;
-  retryCapture?: () => unknown;
   close: () => void;
   surface?: 'panel' | 'page';
   initialSource?: string;
@@ -134,18 +125,7 @@ function TaskRow({
   );
 }
 
-export function TaskDetails({
-  record,
-  close,
-  dismiss,
-  owner = 'current',
-}: {
-  record: TaskCentreGroup;
-  close: () => void;
-  dismiss?: (id: string) => void;
-  owner?: string;
-}) {
-  const setup = record.task && isSetupFailureTask(record.task) ? record.task : null;
+export function TaskDetails({ record, close, owner = 'current' }: { record: TaskCentreGroup; close: () => void; owner?: string }) {
   const progress = reportedProgress(record);
   const duration = taskDuration(record);
   const explanation =
@@ -240,20 +220,7 @@ export function TaskDetails({
             {action.label}
           </Link>
         ))}
-        {setup && !setup.setupFailureDismissed && dismiss ? (
-          <button
-            type="button"
-            onClick={(event) => {
-              const title = event.currentTarget.closest('article')?.querySelector<HTMLElement>('.task-centre-detail-title');
-              dismiss(setup.id);
-              requestAnimationFrame(() => title?.focus());
-            }}
-          >
-            Dismiss setup notice
-          </button>
-        ) : null}
       </div>
-      {setup?.setupFailureDismissed ? <p>Setup notice dismissed. The failed result remains in history.</p> : null}
       {record.attempts.length > 1 ? (
         <section className="task-centre-attempts" aria-label="Attempt history">
           <h4>{record.attempts.length} attempts</h4>
@@ -391,18 +358,14 @@ export function DesktopTaskPanel({
   tasks,
   visibilityOwner,
   names = emptyNames,
-  dismissSetupFailure,
   restoreRequests,
   systemActivity,
   loading,
   failed,
   storageUnavailable,
-  capture,
-  captureFailed,
   pendingRequests,
   criticalUpdate,
   retry,
-  retryCapture,
   close,
   surface = 'panel',
   initialSource = 'all',
@@ -431,8 +394,8 @@ export function DesktopTaskPanel({
   const restoreKey = useRef<string | null>(null);
   const revealAfterSlide = useRef<HTMLButtonElement | null>(null);
   const records = useMemo(
-    () => taskCentreRecords({ tasks, names, system: systemActivity?.records, capture, captureFailed, requests: restoreRequests?.snapshot }),
-    [tasks, names, systemActivity?.records, capture, captureFailed, restoreRequests?.snapshot],
+    () => taskCentreRecords({ tasks, names, system: systemActivity?.records, requests: restoreRequests?.snapshot }),
+    [tasks, names, systemActivity?.records, restoreRequests?.snapshot],
   );
   const visibleRecords = records.filter((record) => !activityIsHidden(record, visibility.state));
   const allGroups = useMemo(() => groupTaskCentreAttempts(records), [records]);
@@ -445,15 +408,13 @@ export function DesktopTaskPanel({
   const selectedRecord = selected
     ? allGroups.find((record) => record.key === selected || record.attempts.some((attempt) => attempt.key === selected))
     : undefined;
-  const unavailable = failed || storageUnavailable || systemActivity?.incomplete || captureFailed || (restoreRequests && !restoreRequests.available);
+  const unavailable = failed || storageUnavailable || systemActivity?.incomplete || (restoreRequests && !restoreRequests.available);
   const reading = loading || systemActivity?.loading;
   const issues = [...(systemActivity?.notices ?? [])];
   if (failed) issues.unshift({ message: 'Task history could not be refreshed. Shown records are the last reported state.', retry });
   if (storageUnavailable) issues.push({ message: 'History storage is unavailable. Recent records may be lost on restart.', retry });
   if (restoreRequests && !restoreRequests.available)
     issues.push({ message: 'Server transfer status could not be refreshed.', retry: restoreRequests.error ? restoreRequests.refresh : undefined });
-  if (captureFailed)
-    issues.push({ message: 'Capture status could not be refreshed. Check Time Machine before starting another capture.', retry: retryCapture });
   if (attentionUnavailable) issues.push({ message: 'Saved task alerts are unavailable.', retry: retryAttention });
   const counts = {
     active: visibleRecords.filter((record) => record.bucket === 'active').length,
@@ -536,6 +497,7 @@ export function DesktopTaskPanel({
     setDirection(-1);
     setSelected(null);
   };
+  const docked = useDockBack(surface !== 'panel' && selected ? 'Back to activity' : null, back);
   const dismissRow = (record: TaskCentreGroup, button: HTMLButtonElement) => {
     const rows = [...(body.current?.querySelectorAll<HTMLButtonElement>('[data-present="true"] [data-task-key]') ?? [])];
     const index = rows.findIndex((row) => row.closest('li')?.contains(button));
@@ -582,7 +544,7 @@ export function DesktopTaskPanel({
           }}
         >
           <ActivityStage key={selected ? 'details' : 'activity'} direction={direction} reduced={reduced}>
-            {selected ? (
+            {selected && docked ? null : selected ? (
               <div className="task-centre-back">
                 <button type="button" onClick={back}>
                   <IconArrowLeft size={18} aria-hidden="true" />
@@ -725,12 +687,7 @@ export function DesktopTaskPanel({
             )}
             {selected ? (
               selectedRecord ? (
-                <TaskDetails
-                  owner={visibilityOwner}
-                  record={selectedRecord}
-                  close={close}
-                  dismiss={view === 'history' ? undefined : dismissSetupFailure}
-                />
+                <TaskDetails owner={visibilityOwner} record={selectedRecord} close={close} />
               ) : (
                 <div className="task-centre-empty">
                   <h3>Record no longer available</h3>

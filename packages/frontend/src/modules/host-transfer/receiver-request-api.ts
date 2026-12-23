@@ -1,13 +1,10 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { checked, safeCount as count, sha256 as fingerprint, uuidV4 as id } from '@/lib/checked';
+import { readBoundedJson, requestJson } from '@/lib/dashboard-json';
+import { UUID_V4 } from '@/lib/identifiers';
 import { type } from 'arktype';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { confirmedSourceCertificate, type SourceCertificate } from './source-certificate';
-import { sourceOrigin } from './transfer-api';
 
-const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const id = type('string').narrow((value) => idPattern.test(value));
-const fingerprint = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const count = 'number.integer >= 0 & number <= 9007199254740991' as const;
 const size = type(count).or('null');
 const encryption = "'source-account-password' | 'separate-passphrase'" as const;
 const exportProgress = { '+': 'reject', stage: 'string <= 64', completedBytes: count, totalBytes: size } as const;
@@ -78,38 +75,36 @@ export class RestoreRequestScope {
     return generation === this.generation;
   }
 }
+export function sourceOrigin(value: string) {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error('Enter a complete private HTTPS source address.');
+  }
+  if (value.length > 2048 || url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash)
+    throw new Error('Use a private HTTPS server address without a path, credentials, query or fragment.');
+  return url.origin;
+}
 export function restoreRequestEndpoint(path = '') {
   if (path === '') return '/api/system-backups/transfers/requests';
   const match = /^\/(incoming|outgoing)\/([^/]+)\/(approve|reject|start|cancel)$/.exec(path);
-  if (!match?.[2] || !idPattern.test(match[2]) || (match[1] === 'incoming' ? match[3] === 'start' : !['start', 'cancel'].includes(match[3] ?? '')))
+  if (!match?.[2] || !UUID_V4.test(match[2]) || (match[1] === 'incoming' ? match[3] === 'start' : !['start', 'cancel'].includes(match[3] ?? '')))
     throw new Error('Invalid restore request action.');
   return `/api/system-backups/transfers/requests${path}`;
 }
-async function boundedJson(response: Response, maximum: number): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('The restore request response was empty. Refresh status.');
-  const chunks: Uint8Array[] = [];
-  let count = 0;
-  try {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) break;
-      count += result.value.byteLength;
-      if (count > maximum) throw new Error('The restore request response was too large. Refresh status.');
-      chunks.push(result.value);
-    }
-    const bytes = new Uint8Array(count);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
+const refusals: Record<string, string> = {
+  AUTH_ERROR_INVALID_PASSWORD: 'The account password was not accepted. Enter it again.',
+  AUTH_ERROR_TOTP_INVALID_CODE: 'The authentication code was not accepted. Enter a current code.',
+};
+const guidance: Record<number, string> = {
+  400: 'Check the source address, password, authentication code and certificate confirmation.',
+  401: 'Sign in again to continue this restore request.',
+  403: 'This action requires an operator session and a verified private HTTPS source.',
+  404: 'This restore request is unavailable or expired. Start a new request.',
+  409: 'Check active transfers, backup recovery and source approval, then refresh status.',
+  429: 'Too many attempts. Wait a minute before trying again.',
+};
 export class RestoreRequestApiError extends Error {
   constructor(
     public readonly status: number,
@@ -117,56 +112,23 @@ export class RestoreRequestApiError extends Error {
   ) {
     const message = reason && typeof reason === 'object' && 'message' in reason ? reason.message : undefined;
     super(
-      message === 'AUTH_ERROR_INVALID_PASSWORD'
-        ? 'The account password was not accepted. Enter it again.'
-        : message === 'AUTH_ERROR_TOTP_INVALID_CODE'
-          ? 'The authentication code was not accepted. Enter a current code.'
-          : status === 401
-            ? 'Sign in again to continue this restore request.'
-            : status === 403
-              ? 'This action requires an operator session and a verified private HTTPS source.'
-              : status === 404
-                ? 'This restore request is unavailable or expired. Start a new request.'
-                : status === 409
-                  ? 'Check active transfers, backup recovery and source approval, then refresh status.'
-                  : status === 429
-                    ? 'Too many attempts. Wait a minute before trying again.'
-                    : status === 400
-                      ? 'Check the source address, password, authentication code and certificate confirmation.'
-                      : 'The source could not be reached. Check its private HTTPS address, certificate trust and Orbis version.',
+      (typeof message === 'string' && refusals[message]) ||
+        (guidance[status] ?? 'The source could not be reached. Check its private HTTPS address, certificate trust and Orbis version.'),
     );
   }
 }
-function parse<T>(schema: (value: unknown) => T | type.errors, value: unknown): T {
-  const result = schema(value);
-  if (result instanceof type.errors) throw new Error('The restore request response could not be verified. Refresh status.');
-  return result;
-}
-async function request(path: string, body?: object, signal?: AbortSignal) {
-  const response = await dashboardFetch(restoreRequestEndpoint(path), {
-    method: body ? 'POST' : 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
-    ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+const parse = <T>(schema: (value: unknown) => T | type.errors, value: unknown) =>
+  checked(schema, value, 'The restore request response could not be verified. Refresh status.');
+const request = (path: string, body?: object, signal?: AbortSignal) =>
+  requestJson(restoreRequestEndpoint(path), {
+    body,
+    signal,
+    timeout: 30_000,
+    limit: 128 * 1024,
+    unreadable: 'The restore request response could not be read. Refresh status.',
+    // The fixed guidance covers a proxy and a malformed reason.
+    refused: async (response) => new RestoreRequestApiError(response.status, await readBoundedJson(response, 8192).catch(() => undefined)),
   });
-  if (response.redirected) throw new Error('Restore request redirects are not allowed.');
-  if (!response.ok) {
-    let reason: unknown;
-    try {
-      reason = await boundedJson(response, 8192);
-    } catch {
-      /* Fixed guidance covers proxy and malformed error bodies. */
-    }
-    throw new RestoreRequestApiError(response.status, reason);
-  }
-  try {
-    return await boundedJson(response, 128 * 1024);
-  } catch {
-    throw new Error('The restore request response could not be read. Refresh status.');
-  }
-}
 export async function readRestoreRequests(signal?: AbortSignal) {
   return parse(restoreRequestsSchema, await request('', undefined, signal));
 }

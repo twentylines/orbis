@@ -1,8 +1,9 @@
+import { SHA256, IMAGE_ID, UUID_V4 } from '@/common/values';
 import { type } from 'arktype';
 import { arkAppUrn } from '@runtipi/common/types';
 
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
+const hash = type(SHA256);
+const uuid = type(UUID_V4);
 const migrationIds = type('string')
   .narrow((value) => /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(value))
   .array()
@@ -23,7 +24,7 @@ export const existingBaselineBindingSchema = type({
   migrationIds,
   originalContainers: type({
     id: hash,
-    imageId: type('string').narrow((value) => /^sha256:[a-f0-9]{64}$/.test(value)),
+    imageId: type(IMAGE_ID),
     service: type('string').narrow((value) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value)),
     configSha256: hash,
     mountsSha256: hash,
@@ -49,6 +50,5 @@ export type ExistingBaselineBinding = typeof existingBaselineBindingSchema.infer
 export const existingBaselineStateSchema = type({ phase: "'intent' | 'confirmed'", binding: existingBaselineBindingSchema }).onUndeclaredKey(
   'reject',
 );
-export type ExistingBaselineState = typeof existingBaselineStateSchema.infer;
 export const existingBaselineFailure = () =>
   new Error('The installed app migration starting point could not be verified. Its existing data was kept.');

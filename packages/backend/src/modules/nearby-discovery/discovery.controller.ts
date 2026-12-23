@@ -25,17 +25,6 @@ export class NearbyDiscoveryController {
   scan(@Body() body: unknown) {
     return this.discovery.scan(body);
   }
-  @Post('advertise')
-  @Header('Cache-Control', 'no-store')
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
-  advertise(@Body() body: unknown) {
-    return this.discovery.advertise(body);
-  }
-  @Post('disable')
-  @Header('Cache-Control', 'no-store')
-  disable(@Body() body: unknown) {
-    return this.discovery.disable(body);
-  }
   @Post('policy')
   @Header('Cache-Control', 'no-store')
   @Throttle({ default: { limit: 5, ttl: 60_000 } })

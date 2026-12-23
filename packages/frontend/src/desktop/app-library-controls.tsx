@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { LibraryFilters } from './app-library';
 import { IconApps, IconSearch, IconX } from '@tabler/icons-react';
 import { iconForCategory } from '@/modules/app/helpers/table-helpers';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { openCommandSearch } from './command-search-event';
 import './app-library.css';
 

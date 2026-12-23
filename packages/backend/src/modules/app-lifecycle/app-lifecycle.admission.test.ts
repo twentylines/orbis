@@ -1,5 +1,7 @@
-import { acquireBackupMaintenance, setResetOperationActive } from '@/common/backup-maintenance';
 import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR } from '@/common/constants';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
@@ -12,12 +14,7 @@ import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
 import { AppLifecycleService } from './app-lifecycle.service';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
-import { StartAppHandler } from './handlers/start-app.handler';
-import { StopAppHandler } from './handlers/stop-app.handler';
-import { RestartAppHandler } from './handlers/restart-app.handler';
-import { ResetAppHandler } from './handlers/reset-app.handler';
-import { UninstallAppHandler } from './handlers/uninstall-app.handler';
-import { RestoreAppHandler } from './handlers/restore-app.handler';
+import { AppStateHandler } from './handlers/app-state.handler';
 import { InstallAppHandler } from './handlers/install-app.handler';
 import { AppJobService } from './services/app-job.service';
 import { StatusManagerService } from './services/status-manager.service';
@@ -74,7 +71,7 @@ beforeEach(async () => {
   repository.getAppByUrn.mockResolvedValue(createMockApp({ id: 7, status: 'running', config: { VALUE: 'keep' } }));
   factory.createCommand.mockReturnValue({ execute } as never);
   module = await Test.createTestingModule({
-    providers: [AppLifecycleService, StartAppHandler, StopAppHandler, RestartAppHandler, ResetAppHandler, UninstallAppHandler, RestoreAppHandler],
+    providers: [AppLifecycleService, AppStateHandler],
   })
     .useMocker((token) => {
       if (token === APP_ASYNC_MUTEX) return mutex;
@@ -225,38 +222,48 @@ it('does not run a queued uninstall against a replacement installation', async (
   expect(repository.deleteAppById).not.toHaveBeenCalled();
 });
 
-it('uses guarded uninstall under reset maintenance and preserves backup archives and unrelated apps', async () => {
-  const target = createMockApp({ id: 7, appName: 'fixture', appStoreSlug: 'store', status: 'running' });
-  const verify = vi.fn().mockResolvedValue(undefined);
-  const approved = [{ id: 7, urn }];
-  repository.getApps.mockResolvedValue([target]);
-  repository.getAppByUrn.mockResolvedValue(target);
-  await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('maintenance');
-  const unlock = await acquireBackupMaintenance(new AbortController().signal);
-  setResetOperationActive(true);
-  try {
-    await expect(service.eraseResetApps([{ id: 9, urn }], verify)).rejects.toThrow('changed');
-    expect(execute).not.toHaveBeenCalled();
-    repository.getAppByUrn.mockResolvedValueOnce({ ...target, id: 8 });
-    await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
-    expect(execute).not.toHaveBeenCalled();
-    expect(repository.deleteAppById).not.toHaveBeenCalled();
-    expect(factory.discardResetAppUpdate).not.toHaveBeenCalled();
-    factory.discardResetAppUpdate.mockImplementation(async (target) => {
-      expect(target).toBe(urn);
-      expect(mutex.resourceLocks.has(target)).toBe(true);
-    });
-    execute.mockResolvedValueOnce({ success: false, message: 'App refused' });
-    await expect(service.eraseResetApps(approved, verify)).rejects.toThrow('removal failed');
-    expect(repository.deleteAppById).not.toHaveBeenCalled();
-    repository.getApps.mockResolvedValueOnce([target]).mockResolvedValueOnce([]);
-    await service.eraseResetApps(approved, verify);
-    expect(factory.discardResetAppUpdate).toHaveBeenCalledBefore(factory.createCommand);
-    expect(factory.createCommand).toHaveBeenCalledWith(expect.objectContaining({ command: 'uninstall', appUrn: urn, removeBackups: false }));
-    expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(7);
-    expect(queue.publish).not.toHaveBeenCalled();
-  } finally {
-    setResetOperationActive(false);
-    unlock();
-  }
+const state = path.join(DATA_DIR, 'state');
+const marked = () => fs.promises.readdir(path.join(state, 'app-changes')).catch(() => []);
+const hold = (value: object) => fs.promises.writeFile(path.join(state, 'app-hold.json'), JSON.stringify({ until: Date.now() + 60_000, ...value }));
+
+it('marks the app from before its status changes until the outcome is recorded, without a gap', async () => {
+  const answered = Promise.withResolvers<Awaited<ReturnType<AppEventsQueue['publish']>>>();
+  const seen: string[][] = [];
+  status.transitionTo.mockImplementation(async () => void seen.push(await marked()));
+  status.emitSuccess.mockImplementation(async () => void seen.push(await marked()));
+  queue.publish.mockImplementation(async (event) => {
+    seen.push(await marked());
+    await service.invokeCommand(appEventSchema.assert(event), async () => void seen.push(await marked()));
+    seen.push(await marked());
+    return answered.promise;
+  });
+  const { requestId, ...rest } = await request('start');
+  expect(rest).toEqual({});
+  expect(requestId).toEqual(expect.any(String));
+  await vi.waitFor(() => expect(execute).toHaveBeenCalled());
+  answered.resolve({ success: true, message: 'Complete' });
+  await vi.waitFor(async () => expect(await marked()).toEqual([]));
+  expect(seen).toEqual(Array.from({ length: 5 }, () => [urn]));
+});
+
+it.each(actions)('refuses to %s an app while it is copied, before anything changes', async (action) => {
+  await hold({ all: false, waiting: [], app: urn });
+  await expect(request(action)).rejects.toMatchObject({ status: 409 });
+  await expect(service.installApp({ appUrn: urn, form: {} })).rejects.toMatchObject({ status: 409 });
+  await expect(service.updateAppSettings({ appUrn: urn, form: {} })).rejects.toMatchObject({ status: 409 });
+  expect(status.transitionTo).not.toHaveBeenCalled();
+  expect(queue.publish).not.toHaveBeenCalled();
+  expect(await marked()).toEqual([]);
+});
+
+it('answers a bulk action with the reason when a backup holds every app, but not when some could be changed', async () => {
+  repository.getApps.mockResolvedValue([
+    createMockApp({ appName: 'fixture', appStoreSlug: 'store', status: 'running' }),
+    createMockApp({ appName: 'other', appStoreSlug: 'store', status: 'running' }),
+  ] as never);
+  await hold({ all: true, waiting: [], app: null });
+  await expect(service.backupAllApps()).rejects.toMatchObject({ status: 409 });
+  await hold({ all: false, waiting: [], app: urn });
+  await service.stopAllApps();
+  expect(queue.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'stop', appUrn: 'other:store' }));
 });

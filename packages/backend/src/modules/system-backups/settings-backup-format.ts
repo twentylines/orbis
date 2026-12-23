@@ -1,3 +1,5 @@
+import { sha256Hex } from '@/common/values';
+import { requirePrivateDirectory } from '@/common/read-private-file';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
@@ -35,7 +37,6 @@ const partName = (value: unknown): value is string =>
 const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join(',') === keys.sort().join(',');
 const json = (value: unknown) => Buffer.from(JSON.stringify(value));
-const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const parse = (data: Buffer): unknown => {
   const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
   const value: unknown = JSON.parse(text);
@@ -67,7 +68,7 @@ const validateIndex = (v: unknown): Index => {
   }
   return v as Index;
 };
-const indexDigest = (index: Index) => digest(json({ format: index.format, version: index.version, id: index.id, parts: index.parts }));
+const indexDigest = (index: Index) => sha256Hex(json({ format: index.format, version: index.version, id: index.id, parts: index.parts }));
 const validateManifest = (v: unknown, index: Index): Manifest => {
   if (
     !exact(v, ['format', 'version', 'id', 'createdAt', 'orbisVersion', 'indexSha256', 'entries']) ||
@@ -173,14 +174,10 @@ const copySealed = async (source: string, destination: string, signal: AbortSign
 };
 const fresh = async (dir: string) => {
   const parent = path.dirname(dir);
-  if (!path.isAbsolute(dir) || path.resolve(dir) !== dir || (await fsp.realpath(parent)) !== parent) throw invalid();
-  const owner = await fsp.lstat(parent);
-  if (!owner.isDirectory() || owner.isSymbolicLink() || owner.mode & 0o077 || (process.getuid && owner.uid !== process.getuid())) throw invalid();
+  if (path.resolve(dir) !== dir) throw invalid();
+  await requirePrivateDirectory(parent, invalid);
   await fsp.mkdir(dir, { mode: 0o700 });
-  const s = await fsp.lstat(dir);
-  if (!s.isDirectory() || s.mode & 0o077 || (process.getuid && s.uid !== process.getuid()) || (await fsp.realpath(dir)) !== path.resolve(dir)) {
-    throw invalid();
-  }
+  const s = await requirePrivateDirectory(dir, invalid);
   return s;
 };
 const cleanup = async (dir: string, expected: fs.Stats) => {
@@ -232,17 +229,6 @@ async function readSealedTar(source: string, signal: AbortSignal, limit: number,
     await handle.close();
   }
 }
-export const sealedBundleFiles = {
-  open: openPrivate,
-  seal,
-  capacity,
-  measure: measureSealed,
-  copy: copySealed,
-  fresh,
-  cleanup,
-  outside,
-  readTar: readSealedTar,
-};
 export async function exportSettingsBundle(options: {
   destination: string;
   directory: string;
@@ -282,18 +268,18 @@ export async function exportSettingsBundle(options: {
       id: options.id,
       createdAt: options.createdAt,
       orbisVersion: options.orbisVersion,
-      indexSha256: digest(json(partial)),
+      indexSha256: sha256Hex(json(partial)),
       entries,
     };
     const encrypted = await backupMetadataBytes(json(manifest), options.passphrase, false, MIB - 128);
     if (encrypted.length > MIB) throw invalid();
-    const index = validateIndex({ ...partial, manifest: { bytes: encrypted.length, sha256: digest(encrypted) }, parts });
+    const index = validateIndex({ ...partial, manifest: { bytes: encrypted.length, sha256: sha256Hex(encrypted) }, parts });
     validateManifest(manifest, index);
     await fsp.writeFile(path.join(content, 'bundle.json'), json(index), { mode: 0o600, flag: 'wx' });
     await fsp.writeFile(path.join(content, 'manifest.orbis'), encrypted, { mode: 0o600, flag: 'wx' });
     const archive = path.join(directory, 'bundle.tar');
     await capacity(directory, completed + 4 * MIB);
-    await archiveBackup(content, archive, signal, { gzip: false });
+    await archiveBackup(content, archive, signal);
     const result = await measureSealed(archive, signal, MAX_TOTAL + 4 * MIB);
     signal.throwIfAborted();
     await fsp.link(archive, destination);

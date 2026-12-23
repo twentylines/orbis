@@ -1,4 +1,4 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import type { AppInfo, AppStatus } from '@/types/app.types';
 import { useTranslation } from 'react-i18next';
 import { AppSettingsEditor } from './app-settings-editor';

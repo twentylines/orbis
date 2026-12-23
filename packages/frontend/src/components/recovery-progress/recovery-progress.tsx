@@ -1,4 +1,3 @@
-import { DepthTravel } from './depth-travel';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { formatBackupBytes, progressPercent } from '@/modules/system-backups/contracts';
@@ -10,8 +9,7 @@ type Props = {
   completed?: number;
   total?: number | null;
   settled?: boolean;
-  unit?: 'bytes' | 'records';
-  journey?: boolean;
+  unit?: 'bytes' | 'percent';
 };
 
 export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { label: string; percentage?: number; variant?: 'bar' | 'scan' }) {
@@ -33,28 +31,19 @@ export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { la
   );
 }
 
-export function RecoveryProgress({ label, completed = 0, total = null, settled = false, unit = 'bytes', journey = false }: Props) {
+export function RecoveryProgress({ label, completed = 0, total = null, settled = false, unit = 'bytes' }: Props) {
   const percentage = progressPercent(completed, total, settled);
   const reduced = useReducedMotion();
   return (
-    <div
-      className="recovery-progress"
-      data-reduced={Boolean(reduced)}
-      data-active={!settled}
-      data-known={percentage !== undefined}
-      data-journey={journey}
-    >
-      {journey ? <DepthTravel active={!settled} className="recovery-flight" /> : null}
+    <div className="recovery-progress" data-reduced={Boolean(reduced)} data-active={!settled} data-known={percentage !== undefined}>
       <div className="recovery-progress-heading">
         <span>{label}</span>
         <span>{percentage === undefined ? 'Working…' : `${percentage}%`}</span>
       </div>
       <RecoveryProgressBar label={label} percentage={percentage} />
-      {total !== null ? (
+      {total !== null && unit === 'bytes' ? (
         <small>
-          {unit === 'records'
-            ? `${completed.toLocaleString()} of ${total.toLocaleString()} records`
-            : `${formatBackupBytes(completed)} of ${formatBackupBytes(total)}`}
+          {formatBackupBytes(completed)} of {formatBackupBytes(total)}
         </small>
       ) : null}
     </div>

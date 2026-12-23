@@ -1,7 +1,7 @@
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
-import { ScrollArea } from '@/components/ui/ScrollArea';
+import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { StepContent, Stepper, StepTrigger, StepTriggerList } from '@/components/ui/Stepper/Stepper';
 import { unifiedMergeView } from '@codemirror/merge';
 import { CodeEditor } from '@/components/code-editor/code-editor';
@@ -14,11 +14,8 @@ import { redirect, useLocation, useNavigate, useNavigation, useParams } from 're
 import type { Route } from './+types/app-update-page';
 import { getApp } from '@/api-client';
 import yaml from 'yaml';
-import { shouldRevalidateToolRoute } from '@/desktop/window-navigation';
 import { useAppUpdateRequest, useAppUpdateReview } from '../components/app-update-review/use-app-update';
 import './app-update-page.css';
-
-export const shouldRevalidate = shouldRevalidateToolRoute;
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   if (!params.appId || !params.storeId) {

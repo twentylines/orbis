@@ -1,26 +1,25 @@
+import { allowExisting } from '@/common/write-private-file';
+import { isMissing } from '@/common/read-private-file';
+import { UUID_V4, SHA256 } from '@/common/values';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { dockerAppHash, dockerId } from './docker-apps.model';
+import { dockerAppHash } from './docker-apps.model';
 
-type AdoptionClaim = { sourceId: string; target: string; reviewId: string; installId: string };
+export type AdoptionClaim = { sourceId: string; target: string; reviewId: string; installId: string };
 const invalid = () => new Error('An app adoption needs recovery. Preserve the original deployment and its adoption record.');
 const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
-const requestId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const urn = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}:[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/;
 
 const migrationState = (dataDir: string) => path.join(dataDir, 'state', 'orbis-app-migrations');
 const location = (dataDir: string) => path.join(migrationState(dataDir), 'docker-adoptions');
 const fileName = (target: string) => `${dockerAppHash(target)}.json`;
-const absent = (error: NodeJS.ErrnoException) => error.code === 'ENOENT';
 
 async function privateDirectory(name: string, parent: Awaited<ReturnType<typeof fs.open>>, create: boolean) {
   if (create) {
-    await fs.mkdir(name, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'EEXIST') throw error;
-    });
+    await fs.mkdir(name, { mode: 0o700 }).catch(allowExisting);
     await parent.sync();
   }
   const directory = await fs.open(name, directoryFlags);
@@ -66,9 +65,9 @@ async function readClaim(file: string) {
       !value ||
       Object.keys(value).length !== 4 ||
       !urn.test(value.target) ||
-      !dockerId.test(value.sourceId) ||
-      !dockerId.test(value.reviewId) ||
-      !requestId.test(value.installId)
+      !SHA256.test(value.sourceId) ||
+      !SHA256.test(value.reviewId) ||
+      !UUID_V4.test(value.installId)
     )
       throw invalid();
     return value;
@@ -79,12 +78,12 @@ async function readClaim(file: string) {
 
 export async function hasPendingDockerAdoption(dataDir: string, target: string) {
   const directory = await openJournal(dataDir, false).catch((error: NodeJS.ErrnoException) => {
-    if (!absent(error)) throw error;
+    if (!isMissing(error)) throw error;
   });
   if (!directory) return false;
   try {
     const claim = await readClaim(inside(dataDir, directory.fd, fileName(target))).catch((error: NodeJS.ErrnoException) => {
-      if (!absent(error)) throw error;
+      if (!isMissing(error)) throw error;
     });
     if (claim && claim.target !== target) throw invalid();
     return claim !== undefined;
@@ -95,7 +94,7 @@ export async function hasPendingDockerAdoption(dataDir: string, target: string) 
 
 export async function readPendingDockerAdoption(dataDir: string, sourceId: string) {
   const directory = await openJournal(dataDir, false).catch((error: NodeJS.ErrnoException) => {
-    if (!absent(error)) throw error;
+    if (!isMissing(error)) throw error;
   });
   if (!directory) return;
   try {
@@ -105,7 +104,7 @@ export async function readPendingDockerAdoption(dataDir: string, sourceId: strin
     for (const name of records) {
       if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
       const claim = await readClaim(inside(dataDir, directory.fd, name)).catch((error: NodeJS.ErrnoException) => {
-        if (!absent(error)) throw error;
+        if (!isMissing(error)) throw error;
       });
       if (claim && fileName(claim.target) !== name) throw invalid();
       if (claim?.sourceId === sourceId) {
@@ -137,9 +136,7 @@ export async function holdDockerAdoption(dataDir: string, claim: AdoptionClaim) 
       await handle.close();
     }
     try {
-      await fs.link(temporary, targetFile).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error;
-      });
+      await fs.link(temporary, targetFile).catch(allowExisting);
     } finally {
       await fs.unlink(temporary);
     }

@@ -25,8 +25,8 @@ doc.defaultView = win;
 Object.assign(globalThis, { document: doc, window: win, IS_REACT_ACT_ENVIRONMENT: true });
 let cancellations = 0;
 let finishes = 0;
-mock.module('@/desktop/session-motion', () => ({
-  animateAuthExit: () => ({
+mock.module('./session-morph', () => ({
+  currentSessionMorphExit: () => ({
     finished: Promise.resolve(),
     cancel: () => {
       cancellations++;

@@ -5,13 +5,14 @@ import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { BackupManager } from '@/modules/backups/backup.manager';
-import type { StagedAppImageUpdate } from '@/modules/docker/app-image-pins';
-import { AppUpdateStage, type AppUpdateContext } from '@/modules/docker/app-update-stage';
+import type { AppUpdateContext, AppUpdateStage } from '@/modules/docker/app-update-stage';
+import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
 import { DockerService } from '@/modules/docker/docker.service';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
 import { SubnetManagerService } from '@/modules/network/subnet-manager.service';
 import { createMockApp, createMockAppInfo } from '@/tests/helpers/app-mocks';
 import type { ModuleRef } from '@nestjs/core';
+import { fromPartial } from '@total-typescript/shoehorn';
 import { convertLegacyToYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
@@ -23,6 +24,7 @@ import { AppLifecycleCommandFactory } from '../app-lifecycle-command.factory';
 import type { AppJobContext } from '../services/app-job.service';
 
 const appUrn = 'app:test' as AppUrn;
+const requestId = '00000000-0000-4000-8000-000000000001';
 const architecture = 'arm64';
 const targetImage = 'example.test/target:fixture-only';
 const previousImageId = `sha256:${'4'.repeat(64)}`;
@@ -31,13 +33,11 @@ const binding = { activationSha256: '6'.repeat(64), imageIds: { web: capturedIma
 const expectedRecovery = 'App update requires explicit recovery. Its metadata and any new app writes were preserved.';
 
 const fixture = ({
-  retained = false,
   performBackup = false,
   states = [{ Running: true }],
   subnet = '10.128.23.0/24',
   maxBackups = null,
 }: {
-  retained?: boolean;
   performBackup?: boolean;
   states?: Partial<Dockerode.ContainerInspectInfo['State']>[];
   subnet?: string | null;
@@ -56,31 +56,32 @@ const fixture = ({
   const validation = mock<AppValidationService>();
   const allocator = mock<SubnetManagerService>();
   const docker = mock<Dockerode>();
-  const transaction = mock<StagedAppImageUpdate>({ id: 'owned-transaction', targetDirectory: '/data/owned-stage/target' });
+  const transaction = mock<AppUpdateStage>({ id: 'owned-transaction', targetDirectory: '/data/owned-stage/target' });
   const plan = mock<Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>>>();
   let stored = createMockApp({ id: 4, version: 1, subnet, status: 'updating', pendingRestart: true, maxBackups });
   let installed = 'original';
   files.getAppMigrationIds.mockResolvedValue([]);
-  const containers = states.map((initial, index) => {
-    const container = mock<Dockerode.Container>({ id: `owned-${index}` });
-    const state = { Running: false, Paused: false, Restarting: false, ...initial };
-    const identity = { image: previousImageId };
+  files.getAppPaths.mockReturnValue({ appInstalledDir: '/data/apps/test/app', appDataDir: '/data/app-data/test/app' });
+  const spawn = (id: string, index: number, image: string, initial: Partial<Dockerode.ContainerInspectInfo['State']>) => {
+    const container = mock<Dockerode.Container>({ id });
+    const state = { Running: false, Paused: false, Restarting: false, Dead: false, ...initial };
+    const identity = { image };
     const labels = {
       'com.docker.compose.project': 'app_test',
       'com.docker.compose.service': index === 0 ? 'web' : 'worker',
+      'io.orbis.app-update.stage': image === capturedImageId ? transaction.id : '',
       'runtipi.managed': 'true',
       'runtipi.appurn': appUrn,
     };
-    container.inspect.mockImplementation(
-      async () =>
-        ({ Id: container.id, Config: { Labels: labels }, State: { ...state }, Image: identity.image }) as unknown as Dockerode.ContainerInspectInfo,
+    container.inspect.mockImplementation(async () =>
+      fromPartial({ Id: id, Config: { Labels: labels }, State: { ...state, Pid: state.Running ? 42 : 0 }, Image: identity.image }),
     );
     container.stop.mockImplementation(async () => {
-      steps.push(`stop:${container.id}`);
+      steps.push(`stop:owned-${index}`);
       Object.assign(state, { Running: false, Paused: false, Restarting: false });
     });
     container.start.mockImplementation(async () => {
-      steps.push(`resume:${container.id}`);
+      steps.push(`resume:owned-${index}`);
       state.Running = true;
     });
     container.unpause.mockImplementation(async () => {
@@ -90,10 +91,25 @@ const fixture = ({
       state.Paused = true;
     });
     return { container, state, labels, identity };
-  });
-  docker.listContainers.mockImplementation(async () => containers.map(({ container }) => ({ Id: container.id })) as Dockerode.ContainerInfo[]);
+  };
+  const containers = states.map((initial, index) => spawn(String(index).repeat(64), index, previousImageId, initial));
+  const activateTarget = (image = capturedImageId) => {
+    const targets = ['a', 'b'].map((id, index) => spawn(id.repeat(64), index, capturedImageId, { Running: true }));
+    for (const { identity } of targets) identity.image = image;
+    containers.splice(0, containers.length, ...targets);
+    return targets;
+  };
+  docker.listContainers.mockImplementation(async () => containers.map(({ container }) => fromPartial({ Id: container.id })));
   docker.getContainer.mockImplementation((id) => containers.find(({ container }) => container.id === id)?.container as Dockerode.Container);
-  dockerService.beginStagedAppUpdate.mockResolvedValue({ transaction, retained });
+  Object.assign(docker, {
+    modem: {
+      dial: async (options: { path: string }, complete: (error: null, value: unknown) => void) => {
+        if (options.path === '/containers/json?') complete(null, await docker.listContainers());
+        else complete(null, await docker.getContainer(options.path.slice('/containers/'.length, -'/json'.length)).inspect());
+      },
+    },
+  });
+  dockerService.beginStagedAppUpdate.mockResolvedValue(transaction);
   dockerService.prepareStagedAppUpdate.mockResolvedValue(plan);
   plan.isCurrent.mockResolvedValue(true);
   plan.release.mockResolvedValue(undefined);
@@ -105,13 +121,7 @@ const fixture = ({
   plan.activate.mockImplementation(async () => {
     steps.push('activate-target');
     expect(installed).toBe('target');
-    if (containers[0]) {
-      containers[0].state.Running = true;
-      containers[0].identity.image = capturedImageId;
-    }
-  });
-  dockerService.retireAppImagePinsAfterUpdate.mockImplementation(async () => {
-    steps.push('retire-pin');
+    activateTarget();
   });
   marketplace.stageAppUpdate.mockImplementation(async () => {
     steps.push('stage-package');
@@ -128,6 +138,7 @@ const fixture = ({
     }),
   });
   helpers.renderAppEnv.mockResolvedValue('TEST_SETTING=synthetic-only');
+  transaction.close.mockResolvedValue(undefined);
   transaction.stageTarget.mockImplementation(async () => {
     steps.push('seal-target');
   });
@@ -145,15 +156,23 @@ const fixture = ({
     steps.push('restore-custody');
     installed = 'original';
   });
-  transaction.commit.mockImplementation(async (commit) => {
-    await commit();
+  let context: AppUpdateContext | undefined;
+  transaction.recordContext.mockImplementation(async (value) => {
+    context = value;
+  });
+  transaction.read.mockImplementation(async () => fromPartial({ context }));
+  transaction.commitOrdinary.mockImplementation(async (_repository, pendingRestart) => {
+    if (!context?.settings) throw new Error('Missing recorded update settings');
+    stored = {
+      ...stored,
+      ...context.settings.values,
+      version: context.toVersion,
+      status: context.updateStatus,
+      ...(pendingRestart === null ? {} : { pendingRestart }),
+    };
     steps.push('durable-commit');
   });
   apps.getAppByUrn.mockImplementation(async () => stored);
-  apps.updateAppById.mockImplementation(async (_id, patch) => {
-    stored = { ...stored, ...patch };
-    return stored;
-  });
   allocator.planUpdateSubnet.mockResolvedValue(subnet ?? '10.128.41.0/24');
   allocator.reserveUpdateSubnet.mockImplementation(async (_urn, existing, candidate) => {
     if (existing === null) {
@@ -167,6 +186,7 @@ const fixture = ({
     expect(containers.every(({ state }) => !state.Running && !state.Paused && !state.Restarting)).toBe(true);
   });
   config.get.calledWith('architecture').mockReturnValue(architecture);
+  config.get.calledWith('directories').mockReturnValue({ dataDir: '/data' } as never);
   config.get.calledWith('userSettings').mockReturnValue({ maxBackups: 7 } as never);
   const services = new Map<unknown, unknown>([
     [LoggerService, logger],
@@ -183,7 +203,7 @@ const fixture = ({
   ]);
   const moduleRef = { get: (token: unknown) => services.get(token) } as ModuleRef;
   return {
-    command: new UpdateAppCommand(moduleRef, docker, performBackup),
+    command: new UpdateAppCommand(moduleRef, docker, performBackup, requestId),
     moduleRef,
     tasks,
     validation,
@@ -199,6 +219,7 @@ const fixture = ({
     allocator,
     steps,
     containers,
+    activateTarget,
     current: () => stored,
     installed: () => installed,
   };
@@ -215,49 +236,17 @@ describe('staged app update', () => {
       paused: false,
       restarting: false,
     }));
-    const commitOrdinary = vi.fn();
-    const writtenContext = vi.fn<(context: AppUpdateContext) => Promise<void>>();
-    const stage = Object.assign(
-      Object.create(AppUpdateStage.prototype, {
-        id: { value: f.transaction.id },
-        targetDirectory: { value: f.transaction.targetDirectory },
-      }) as AppUpdateStage,
-      {
-        stageTarget: f.transaction.stageTarget,
-        publishTarget: f.transaction.publishTarget,
-        recordPulledImages: f.transaction.recordPulledImages,
-        activationAttempted: f.transaction.activationAttempted,
-        recordUpdateSettings: vi.fn(),
-        recordContext: writtenContext,
-        read: async () => ({ context: writtenContext.mock.calls[0]?.[0] }),
-        commitOrdinary,
-        close: async () => {},
-      },
-    );
-    f.dockerService.beginStagedAppUpdate.mockResolvedValue({ transaction: stage, retained: false });
     f.apps.getMigrationLedger.mockResolvedValue({ baselined: true, migrationIds: [] });
     f.plan.activate.mockImplementationOnce(async () => {
-      for (const [index, entry] of f.containers.entries()) {
-        Object.defineProperty(entry.container, 'id', { value: (index + 1).toString().repeat(64) });
-        Object.assign(entry.state, { Running: true, Dead: false, Pid: 42 });
-        Object.assign(entry.labels, { 'io.orbis.app-update.stage': runtime === 'exact' ? stage.id : 'other' });
-        entry.identity.image = capturedImageId;
-      }
+      const targets = f.activateTarget();
+      if (runtime !== 'exact') for (const { labels } of targets) labels['io.orbis.app-update.stage'] = 'other';
       throw new Error('Synthetic lost Compose reply');
-    });
-    Object.assign(f.docker, {
-      modem: {
-        dial: async (options: { path: string }, complete: (error: null, value: unknown) => void) => {
-          if (options.path === '/containers/json?') complete(null, await f.docker.listContainers());
-          else complete(null, await f.docker.getContainer(options.path.slice('/containers/'.length, -'/json'.length)).inspect());
-        },
-      },
     });
     const result = await f.command.execute(appUrn, {});
     expect(result.success, result.message).toBe(runtime === 'exact');
-    expect(writtenContext).toHaveBeenCalledWith(expect.objectContaining({ originalContainers: original }));
+    expect(f.transaction.recordContext).toHaveBeenCalledWith(expect.objectContaining({ originalContainers: original }));
     expect(f.plan.activate).toHaveBeenCalledOnce();
-    expect(commitOrdinary).toHaveBeenCalledTimes(runtime === 'exact' ? 1 : 0);
+    expect(f.transaction.commitOrdinary).toHaveBeenCalledTimes(runtime === 'exact' ? 1 : 0);
   });
 
   function controlled(f: ReturnType<typeof fixture>) {
@@ -334,7 +323,7 @@ describe('staged app update', () => {
 
   it('binds progress to the accepted request through the real command factory', async () => {
     const f = fixture();
-    const event = { requestId: '00000000-0000-4000-8000-000000000001', command: 'update' as const, appUrn, form: {}, performBackup: false };
+    const event = { requestId, command: 'update' as const, appUrn, form: {}, performBackup: false };
     const command = new AppLifecycleCommandFactory(f.moduleRef, f.docker).createCommand(event);
     expect((await command.execute(appUrn, event.form)).success).toBe(true);
     expect(f.tasks.progress.mock.calls.map(([request]) => request)).toEqual(Array(7).fill(event));
@@ -361,20 +350,35 @@ describe('staged app update', () => {
     expect(f.apps.replaceMigrationLedger).not.toHaveBeenCalled();
   });
 
-  it.each([true, false])('rejects pending migrations without stopping or backing up an app (baseline=%s)', async (baselined) => {
-    const f = fixture();
-    f.apps.getAppByUrn.mockResolvedValueOnce({ ...f.current(), migrationsBaselined: baselined });
-    f.apps.getMigrationLedger.mockResolvedValue({ baselined, migrationIds: [] });
+  it('keeps the app running when a pending migration cannot be prepared', async () => {
+    const f = fixture({ performBackup: true });
+    const prepare = vi.spyOn(AppUpdateMigrations, 'prepare').mockRejectedValueOnce(new Error('This migration cannot run here.'));
+    f.apps.getAppByUrn.mockResolvedValueOnce({ ...f.current(), migrationsBaselined: true });
+    f.apps.getMigrationLedger.mockResolvedValue({ baselined: true, migrationIds: [] });
     f.files.getAppMigrationIds.mockResolvedValueOnce(['003-new']);
     expect(await f.command.execute(appUrn, {})).toMatchObject({
       success: false,
       statePreserved: true,
-      message: baselined
-        ? 'This update requires app migrations that Orbis cannot run yet.'
-        : 'This update requires verified application migration history.',
+      message: 'This migration cannot run here.',
     });
+    expect(prepare).toHaveBeenCalledOnce();
+    prepare.mockRestore();
     expect(f.containers[0]?.container.stop).not.toHaveBeenCalled();
     expect(f.backups.backupApp).not.toHaveBeenCalled();
+    expect(f.transaction.restoreMetadata).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [true, { baselined: false, migrationIds: [] }, 'Application migration history changed during update.'],
+    [false, { baselined: true, migrationIds: [] }, 'This update requires verified application migration history.'],
+    [false, { baselined: false, migrationIds: ['001-history'] }, 'This update requires verified application migration history.'],
+  ])('refuses contradictory migration history before pulling (baseline=%s, %j)', async (migrationsBaselined, ledger, message) => {
+    const f = fixture();
+    f.apps.getAppByUrn.mockResolvedValueOnce({ ...f.current(), migrationsBaselined });
+    f.apps.getMigrationLedger.mockResolvedValue(ledger);
+    f.files.getAppMigrationIds.mockResolvedValueOnce(['003-new']);
+    expect(await f.command.execute(appUrn, {})).toMatchObject({ success: false, statePreserved: true, message });
+    expect(f.containers[0]?.container.stop).not.toHaveBeenCalled();
     expect(f.plan.pull).not.toHaveBeenCalled();
     expect(f.transaction.restoreMetadata).toHaveBeenCalledOnce();
   });
@@ -390,7 +394,7 @@ describe('staged app update', () => {
   it('still completes the operation if the task reporter rejects', async () => {
     const f = fixture();
     f.tasks.progress.mockRejectedValue(new Error('Task reporter unavailable'));
-    const event = { requestId: '00000000-0000-4000-8000-000000000001', command: 'update' as const, appUrn, form: {}, performBackup: false };
+    const event = { requestId, command: 'update' as const, appUrn, form: {}, performBackup: false };
     const command = new AppLifecycleCommandFactory(f.moduleRef, f.docker).createCommand(event);
     expect((await command.execute(appUrn, event.form)).success).toBe(true);
     expect(f.tasks.progress).toHaveBeenCalledWith(event, 'committing');
@@ -429,8 +433,8 @@ describe('staged app update', () => {
     expect(f.plan.activate).not.toHaveBeenCalled();
   });
 
-  it.each([false, true])('pre-pulls the exact target before downtime and commits one ready start (retained=%s)', async (retained) => {
-    const f = fixture({ retained, performBackup: true });
+  it('pre-pulls the exact target before downtime and commits one ready start', async () => {
+    const f = fixture({ performBackup: true });
     const form = { SERVICE_LABEL: 'keep', openPort: true, custom: { nested: ['keep', 7] } };
     const before = structuredClone(form);
     await expect(f.command.execute(appUrn, form)).resolves.toEqual({
@@ -448,7 +452,6 @@ describe('staged app update', () => {
       'publish-target',
       'activation-marker',
       'activate-target',
-      ...(retained ? ['retire-pin'] : []),
       'durable-commit',
     ]);
     expect(f.transaction.stageTarget).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(targetImage), 'TEST_SETTING=synthetic-only');
@@ -467,8 +470,8 @@ describe('staged app update', () => {
     expect(f.current()).toMatchObject({ version: 2, status: 'running', pendingRestart: false, subnet: '10.128.23.0/24' });
   });
 
-  it.each([false, true])('leaves actually stopped deployments stopped (retained=%s)', async (retained) => {
-    const f = fixture({ retained, states: [{ Running: false }] });
+  it('leaves actually stopped deployments stopped', async () => {
+    const f = fixture({ states: [{ Running: false }] });
     await expect(f.command.execute(appUrn, {})).resolves.toMatchObject({ success: true, updateStatus: 'stopped' });
     expect(f.plan.pull).toHaveBeenCalledOnce();
     expect(f.plan.activate).not.toHaveBeenCalled();
@@ -484,7 +487,7 @@ describe('staged app update', () => {
   });
 
   it.each(['copy', 'render', 'pull', 'record-image-binding'] as const)('keeps the old running deployment on %s failure', async (failure) => {
-    const f = fixture({ retained: true, performBackup: true, subnet: null });
+    const f = fixture({ performBackup: true, subnet: null });
     const cause = new Error('Target not ready');
     if (failure === 'copy') f.marketplace.stageAppUpdate.mockRejectedValueOnce(cause);
     if (failure === 'render') f.helpers.renderAppEnv.mockRejectedValueOnce(cause);
@@ -582,27 +585,25 @@ describe('staged app update', () => {
   });
 
   it('holds recovery without restarting originals after possible new writes', async () => {
-    const f = fixture({ retained: true });
+    const f = fixture();
     f.plan.activate.mockRejectedValueOnce(new Error('Target failed'));
     expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: expectedRecovery });
     expect(f.transaction.activationAttempted).toHaveBeenCalledOnce();
     expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
-    expect(f.transaction.commit).not.toHaveBeenCalled();
-    expect(f.dockerService.retireAppImagePinsAfterUpdate).not.toHaveBeenCalled();
+    expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
     expect(f.containers[0]?.container.start).not.toHaveBeenCalled();
     expect(f.installed()).toBe('target');
     expect(f.current()).toMatchObject({ version: 1, status: 'updating' });
   });
 
   it('holds recovery when the ready container reports a different immutable image', async () => {
-    const f = fixture({ retained: true });
+    const f = fixture();
     f.plan.activate.mockImplementationOnce(async () => {
-      if (f.containers[0]) f.containers[0].state.Running = true;
+      f.activateTarget(previousImageId);
     });
     expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: expectedRecovery });
-    expect(f.transaction.commit).not.toHaveBeenCalled();
+    expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
     expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
-    expect(f.dockerService.retireAppImagePinsAfterUpdate).not.toHaveBeenCalled();
   });
 
   it('retains the transaction when the old state cannot be restored', async () => {
@@ -623,7 +624,7 @@ describe('target app settings', () => {
     expect(f.plan.pull).not.toHaveBeenCalled();
     expect(f.containers[0]?.container.stop).not.toHaveBeenCalled();
     expect(f.transaction.publishTarget).not.toHaveBeenCalled();
-    expect(f.apps.updateAppById).not.toHaveBeenCalled();
+    expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
   });
 
   it('uses and saves the target exposure settings without changing the saved request', async () => {

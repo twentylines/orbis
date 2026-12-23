@@ -1,14 +1,16 @@
+import { sameJson, SHA256, UUID_V4 } from '@/common/values';
 import { matchesAppUpdateSettings } from './app-update-settings';
 import { type } from 'arktype';
-import { and, asc, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import type { Database } from '@/core/database/database.module';
-import { app, appMigration, appMigrationCommit } from '@/core/database/drizzle/schema';
+import { type app, appMigration, appMigrationCommit } from '@/core/database/drizzle/schema';
 import type { MigrationJournalState } from '../backups/app-migration-journal';
 import { migrationFailure, migrationHash, migrationOperationSchema } from '../backups/app-migration-journal';
+import { lockApp, readMigrationIds, sameApp, serializable, updateLockedApp } from './app-row';
 import { appMigrationLedgerSchema } from './app-migration-ledger';
 
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
+const hash = type(SHA256);
+const uuid = type(UUID_V4);
 const receiptSchema = type({
   requestId: uuid,
   appId: 'number.integer > 0 & number <= 2147483647',
@@ -18,8 +20,6 @@ const receiptSchema = type({
   version: '0 <= number.integer <= 2147483647',
   committedAt: '0 <= number.integer <= 2147483647',
 }).onUndeclaredKey('reject');
-export type AppMigrationCommitReceipt = typeof receiptSchema.infer;
-
 /** Only a persisted commit intent may reach the transaction. The command must verify target health first. */
 export function appMigrationCommitBinding(raw: Readonly<MigrationJournalState>) {
   const state = structuredClone(raw);
@@ -75,53 +75,37 @@ export function verifyAppMigrationCommitReceipt(raw: unknown, state: Readonly<Mi
   return { receipt: structuredClone(receipt), sha256 };
 }
 
+type Commit = ReturnType<typeof appMigrationCommitBinding>;
+const findReceipt = async (database: Database, requestId: string) =>
+  (await database.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, requestId)))[0];
+
 /** An absent receipt is never permission to restore or rerun an uncertain operation. */
 export async function readAppMigrationCommit(database: Database, state: Readonly<MigrationJournalState>) {
   try {
-    const { binding, operation, ledger } = appMigrationCommitBinding(state);
-    if (operation.settings)
-      return database.transaction(
-        async (transaction) => {
-          const [receipt] = await transaction.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, binding.requestId));
-          if (!receipt) return undefined;
-          await verifyCommittedSettings(transaction as unknown as Database, operation, ledger, state.targetWritesPossible);
-          return verifyAppMigrationCommitReceipt(receipt, state);
-        },
-        { isolationLevel: 'serializable' },
-      );
-    const [receipt] = await database.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, binding.requestId));
-    return receipt ? verifyAppMigrationCommitReceipt(receipt, state) : undefined;
+    const commit = appMigrationCommitBinding(state);
+    const read = async (db: Database) => {
+      const receipt = await findReceipt(db, commit.binding.requestId);
+      if (!receipt) return undefined;
+      await verifyCommittedSettings(db, commit, state.targetWritesPossible);
+      return verifyAppMigrationCommitReceipt(receipt, state);
+    };
+    return await (commit.operation.settings ? serializable(database, read) : read(database));
   } catch {
     throw migrationFailure();
   }
 }
 
-async function verifyCommittedSettings(
-  database: Database,
-  operation: ReturnType<typeof appMigrationCommitBinding>['operation'],
-  ledger: ReturnType<typeof appMigrationCommitBinding>['ledger'],
-  running: boolean,
-) {
-  if (!operation.settings) return;
-  const [current] = await database.select().from(app).where(eq(app.id, operation.appId)).for('update');
-  const [name, store] = operation.appUrn.split(':');
+async function verifyCommittedSettings(database: Database, { operation, ledger }: Commit, running: boolean, locked?: typeof app.$inferSelect) {
+  const { settings, appId, appUrn, createdAt, toVersion: version } = operation;
+  if (!settings) return;
+  const current = locked ?? (await lockApp(database, appId));
   if (
-    !current ||
-    current.createdAt !== operation.createdAt ||
-    current.appName !== name ||
-    current.appStoreSlug !== store ||
-    current.version !== operation.toVersion ||
+    !sameApp(current, { appUrn, createdAt, version, baselined: true }) ||
     current.status !== (running ? 'running' : 'stopped') ||
-    !current.migrationsBaselined ||
-    !matchesAppUpdateSettings(current, operation.settings, true)
+    !matchesAppUpdateSettings(current, settings, true) ||
+    !sameJson(await readMigrationIds(database, appId), ledger.migrationIds)
   )
     throw migrationFailure();
-  const rows = await database
-    .select({ migrationId: appMigration.migrationId })
-    .from(appMigration)
-    .where(eq(appMigration.appId, operation.appId))
-    .orderBy(asc(appMigration.migrationId));
-  if (JSON.stringify(rows.map(({ migrationId }) => migrationId)) !== JSON.stringify(ledger.migrationIds)) throw migrationFailure();
 }
 
 /** Version, complete ledger and request-bound receipt commit in the same serializable transaction. */
@@ -139,77 +123,43 @@ export async function commitAppMigration(
       (status === 'running') !== state.targetWritesPossible
     )
       throw migrationFailure();
-    const { operation, ledger, binding } = appMigrationCommitBinding(state);
-    return await database.transaction(
-      async (transaction) => {
-        const prior = await transaction.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, binding.requestId));
-        if (prior[0]) {
-          await verifyCommittedSettings(transaction as unknown as Database, operation, ledger, state.targetWritesPossible);
-          return { ...verifyAppMigrationCommitReceipt(prior[0], state), replayed: true };
-        }
-        // A confirmed private acknowledgement cannot be used to recreate a missing SQL receipt after a database rollback.
-        if (state.phase === 'committed' || state.commitReceiptSha256 !== null) throw migrationFailure();
-        const [current] = await transaction.select().from(app).where(eq(app.id, operation.appId)).for('update');
-        // A concurrent first transaction may have committed while this one waited for the app lock.
-        const replay = await transaction.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, binding.requestId));
-        if (replay[0]) {
-          await verifyCommittedSettings(transaction as unknown as Database, operation, ledger, state.targetWritesPossible);
-          return { ...verifyAppMigrationCommitReceipt(replay[0], state), replayed: true };
-        }
-        const [name, store] = operation.appUrn.split(':');
-        if (
-          !current ||
-          current.createdAt !== operation.createdAt ||
-          current.appName !== name ||
-          current.appStoreSlug !== store ||
-          current.version !== operation.fromVersion ||
-          current.status !== 'updating' ||
-          current.migrationsBaselined !== operation.previousLedger.baselined ||
-          (operation.settings !== undefined && !matchesAppUpdateSettings(current, operation.settings, false))
-        )
-          throw migrationFailure();
-        const previous = await transaction
-          .select({ migrationId: appMigration.migrationId })
-          .from(appMigration)
-          .where(eq(appMigration.appId, operation.appId))
-          .orderBy(asc(appMigration.migrationId));
-        if (
-          JSON.stringify(previous.map(({ migrationId }) => migrationId).sort()) !== JSON.stringify([...operation.previousLedger.migrationIds].sort())
-        )
-          throw migrationFailure();
-        const now = Math.floor(Date.now() / 1000);
-        const updated = await transaction
-          .update(app)
-          .set({
-            ...operation.settings?.values,
-            version: operation.toVersion,
-            status,
-            ...(pendingRestart === undefined ? {} : { pendingRestart }),
-            migrationsBaselined: true,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(app.id, operation.appId),
-              eq(app.createdAt, operation.createdAt),
-              eq(app.version, operation.fromVersion),
-              eq(app.status, 'updating'),
-            ),
-          )
-          .returning({ id: app.id });
-        if (updated.length !== 1) throw migrationFailure();
-        await transaction.delete(appMigration).where(eq(appMigration.appId, operation.appId));
-        if (ledger.migrationIds.length)
-          await transaction.insert(appMigration).values(ledger.migrationIds.map((migrationId) => ({ appId: operation.appId, migrationId })));
-        const rows = await transaction
-          .insert(appMigrationCommit)
-          .values({ ...binding, committedAt: now })
-          .returning();
-        if (rows.length !== 1) throw migrationFailure();
-        return { ...verifyAppMigrationCommitReceipt(rows[0], state), replayed: false };
-      },
-      { isolationLevel: 'serializable' },
-    );
+    const commit = appMigrationCommitBinding(state);
+    const { operation, ledger, binding } = commit;
+    return await serializable(database, async (db) => {
+      const replay = async (current?: typeof app.$inferSelect) => {
+        const receipt = await findReceipt(db, binding.requestId);
+        if (!receipt) return;
+        await verifyCommittedSettings(db, commit, state.targetWritesPossible, current);
+        return { ...verifyAppMigrationCommitReceipt(receipt, state), replayed: true };
+      };
+      const prior = await replay();
+      if (prior) return prior;
+      // A confirmed private acknowledgement cannot be used to recreate a missing SQL receipt after a database rollback.
+      if (state.phase === 'committed' || state.commitReceiptSha256 !== null) throw migrationFailure();
+      const { appId, appUrn, createdAt, fromVersion, toVersion, previousLedger, settings } = operation;
+      const current = await lockApp(db, appId);
+      // A concurrent first transaction may have committed while this one waited for the app lock.
+      const concurrent = await replay(current);
+      if (concurrent) return concurrent;
+      if (
+        !sameApp(current, { appUrn, createdAt, version: fromVersion, baselined: previousLedger.baselined }) ||
+        current.status !== 'updating' ||
+        (settings !== undefined && !matchesAppUpdateSettings(current, settings, false)) ||
+        !sameJson(await readMigrationIds(db, appId), [...previousLedger.migrationIds].sort())
+      )
+        throw migrationFailure();
+      const now = Math.floor(Date.now() / 1000);
+      const values = { ...settings?.values, version: toVersion, status, migrationsBaselined: true, updatedAt: now };
+      if (!(await updateLockedApp(db, current, { ...values, ...(pendingRestart === undefined ? {} : { pendingRestart }) }))) throw migrationFailure();
+      await db.delete(appMigration).where(eq(appMigration.appId, appId));
+      if (ledger.migrationIds.length) await db.insert(appMigration).values(ledger.migrationIds.map((migrationId) => ({ appId, migrationId })));
+      const rows = await db
+        .insert(appMigrationCommit)
+        .values({ ...binding, committedAt: now })
+        .returning();
+      if (rows.length !== 1) throw migrationFailure();
+      return { ...verifyAppMigrationCommitReceipt(rows[0], state), replayed: false };
+    });
   } catch {
     throw migrationFailure();
   }

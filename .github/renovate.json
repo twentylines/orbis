@@ -28,7 +28,9 @@
     {
       "customType": "regex",
       "managerFilePatterns": ["/^\\.github\\/scripts\\/orbis-source-security\\.sh$/"],
-      "matchStrings": ["image=\"(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>v[0-9][^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""],
+      "matchStrings": [
+        "image=\"(?<depName>ghcr\\.io/gitleaks/gitleaks):(?<currentValue>v[0-9][^\"@\\r\\n]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
     },

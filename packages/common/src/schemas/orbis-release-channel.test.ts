@@ -5,6 +5,7 @@ import {
   recoveryReleaseOperation,
   isPublishedOrbisReleaseTag,
   isStableOrbisReleaseTag,
+  orbisBuildNumber,
   orbisVersionOrder,
   parseOrbisVersion,
   releaseAllowedOnChannel,
@@ -61,12 +62,33 @@ test('recovery supports intermediate releases and fails closed on invalid, equal
   expect(choose('v9.9.14-beta.999', 'v9.9.14-rc.1', 'nightly')).toBe('downgrade');
   expect(choose('v9.9.14', 'v9.9.14-rc.1', 'nightly')).toBe('update');
   expect(choose('v9.9.14-rc.1', 'v9.9.14', 'stable')).toBeNull();
-  expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.1', 'nightly')).toBe('update');
-  expect(choose('v0.9.14-beta.3', 'v0.9.14-beta.10', 'nightly')).toBe('downgrade');
-  expect(choose('v0.9.14', 'v0.9.16', 'stable')).toBe('downgrade');
-  expect(choose('v0.9.15-beta.1', 'v0.9.14', 'stable')).toBeNull();
-  expect(choose('v0.9.14-beta.3', 'v0.9.15-beta.1', 'nightly')).toBeNull();
-  expect(choose('v0.9.13', 'v0.9.12', 'nightly')).toBeNull();
-  for (const tag of ['v0.9.14-beta.1', '0.9.14-beta.2', 'v0.9.14-beta.foo', 'v0.9.13', null])
-    expect(choose(tag, 'v0.9.14-beta.1', 'nightly')).toBeNull();
+  expect(choose('v0.9.15-beta.3', 'v0.9.15-beta.2', 'nightly')).toBe('update');
+  expect(choose('v0.9.15-beta.2', 'v0.9.15-beta.10', 'nightly')).toBe('downgrade');
+  expect(choose('v0.9.15', 'v0.9.16', 'stable')).toBe('downgrade');
+  expect(choose('v0.9.15-beta.1', 'v0.9.15-beta.2', 'nightly')).toBeNull();
+  expect(choose('v0.9.14', 'v0.9.16', 'stable')).toBeNull();
+  expect(choose('v0.9.15-beta.3', 'v0.9.16-beta.1', 'nightly')).toBeNull();
+  for (const tag of ['v0.9.15-beta.2', '0.9.15-beta.3', 'v0.9.15-beta.foo', 'v0.9.13', null])
+    expect(choose(tag, 'v0.9.15-beta.2', 'nightly')).toBeNull();
+});
+
+test('numbers previews by their build and ranks 1.0 above all of them', () => {
+  expect(orbisBuildNumber('v0.9.15-beta.26122401')).toBe('261224');
+  expect(orbisBuildNumber('0.9.15-beta.26122402')).toBe('261224b');
+  expect(orbisBuildNumber('v0.9.15-beta.27010826')).toBe('270108z');
+  for (const other of [
+    'v0.9.15-beta.1',
+    'v1.0.0',
+    'v0.9.15-rc.26122401',
+    'v0.9.15-beta.26122400',
+    'v0.9.15-beta.26122427',
+    'v0.9.15-beta.26130101',
+    undefined,
+  ])
+    expect(orbisBuildNumber(other), other).toBeNull();
+  const sorted = ['v0.9.15-beta.1', 'v0.9.15-beta.26122401', 'v0.9.15-beta.26122402', 'v0.9.15-beta.27010801', 'v1.0.0'];
+  for (const [index, tag] of sorted.slice(1).entries()) expect(orbisVersionOrder(tag, sorted[index] as string), tag).toBe(1);
+  expect(recoveryReleaseOperation('v0.9.15-beta.26122401', 'v0.9.15-beta.27010801', 'nightly')).toBe('downgrade');
+  expect(recoveryReleaseOperation('v0.9.15-beta.26122401', 'v0.9.15-beta.27010801', 'stable')).toBeNull();
+  expect(recoveryReleaseOperation('v1.0.0', 'v0.9.15-beta.27010801', 'stable')).toBe('update');
 });

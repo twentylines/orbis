@@ -5,7 +5,6 @@
 }
 .source-certificate-picker > .btn {
   justify-self: start;
-  gap: 8px;
 }
 .source-certificate-details {
   overflow: hidden;
@@ -27,7 +26,6 @@
 }
 .source-certificate-actions > .btn {
   flex: 1 1 160px;
-  gap: 8px;
 }
 .source-certificate-actions svg {
   flex: none;

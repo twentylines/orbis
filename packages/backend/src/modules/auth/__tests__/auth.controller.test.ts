@@ -92,7 +92,6 @@ describe('AuthController reset-password security', () => {
     authService.login.mockReset();
     authService.bindBrowserSession.mockReset();
     authService.changeOperatorPassword.mockReset();
-    authService.cancelPasswordChangeRequest.mockReset();
     authService.checkPasswordChangeRequest.mockReset();
     authService.getCookieDomain.mockReset();
     authService.logout.mockReset();
@@ -177,7 +176,6 @@ describe('AuthController reset-password security', () => {
     const response = await request(app.getHttpServer()).delete('/auth/reset-password');
 
     expect(response.status).toBe(404);
-    expect(authService.cancelPasswordChangeRequest).not.toHaveBeenCalled();
   });
 
   it('allows authenticated password reset completion attempts', async () => {

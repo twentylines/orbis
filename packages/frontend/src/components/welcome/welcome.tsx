@@ -7,8 +7,8 @@ import { AuthLayout } from '@/components/layouts/auth/layout';
 import { Button } from '@/components/ui/Button';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Input } from '@/components/ui/Input';
-import { Switch } from '@/components/ui/Switch';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Switch } from '@/components/ui/Switch/Switch';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { validTime } from '@/components/ui/TimeField/time-field';
 import { automaticUpdateSettingsForSave } from '@/desktop/automatic-update-time';
@@ -62,6 +62,26 @@ const loadSetupBackups = () => import('@/modules/system-backups/system-backups-s
 const loadSetupTransfer = () => import('@/modules/host-transfer/host-transfer-panel');
 const SetupBackups = lazy(() => loadSetupBackups().then(({ SystemBackupsSettings }) => ({ default: SystemBackupsSettings })));
 const SetupTransfer = lazy(() => loadSetupTransfer().then(({ HostTransferPanel }) => ({ default: HostTransferPanel })));
+
+const setupEntries: { value: NonNullable<SetupEntry>; title: string; text: string; load?: () => Promise<unknown> }[] = [
+  { value: 'fresh', title: 'Start fresh', text: 'Choose your server name, appearance and update preferences.' },
+  { value: 'restore', title: 'Restore a backup', text: 'Bring back your saved Orbis settings.', load: loadSetupBackups },
+  {
+    value: 'transfer',
+    title: 'Transfer a server',
+    text: 'Transfer from Orbis to Orbis over your private network.',
+    load: loadSetupTransfer,
+  },
+];
+
+function ReviewRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 export function SetupCustomisation({ draft, onChange }: { draft: DesktopPreferences; onChange: (next: DesktopPreferences) => void }) {
   return (
@@ -202,7 +222,6 @@ export const Welcome = () => {
   const savingLock = useRef(false);
   const receipts = useRef(new Map<string, string>());
   const touchedApps = useRef<SetupAppChoices>(new Map());
-  const heading = useRef<HTMLHeadingElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const [stepElement, setStepElement] = useState<HTMLElement | null>(null);
   const transitionLock = useRef(false);
@@ -214,20 +233,23 @@ export const Welcome = () => {
   const reduceMotion = useReducedMotion();
   const reduceTransparency = useReducedTransparency();
   const reduceSetupMotion = reduceMotion || draft.appearance.motion === 'reduced' || draft.appearance.lowEffects;
+  const oled = resolvedSetupMode === 'dark' && draft.appearance.oledDark;
+  const setAppearance = (values: Partial<DesktopPreferences['appearance']>) => setDraft({ ...draft, appearance: { ...draft.appearance, ...values } });
   const material = desktopMaterialForMode(draft.appearance, resolvedSetupMode);
   const glassEnabled =
     !draft.appearance.lowEffects &&
-    !(resolvedSetupMode === 'dark' && draft.appearance.oledDark) &&
+    !oled &&
     material.glassBlur !== 0 &&
     (material.transparency === 'glass' || (material.transparency === 'system' && !reduceTransparency));
   const canManageUpdates = user.operator;
+  const readUpdates = canManageUpdates && (step === 'performance' || step === 'updates' || step === 'ready');
   const updateSettings = useQuery({
     ...automaticUpdateSettingsOptions(),
-    enabled: canManageUpdates && (step === 'performance' || step === 'updates' || step === 'ready'),
+    enabled: readUpdates,
   });
   const installed = useQuery({
     ...getInstalledAppsOptions(),
-    enabled: canManageUpdates && (step === 'performance' || step === 'updates' || step === 'ready'),
+    enabled: readUpdates,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
   });
@@ -451,7 +473,7 @@ export const Welcome = () => {
                 headingId={headingId}
               >
                 <div className="orbis-setup-intro">
-                  <h2 ref={heading} id={headingId} tabIndex={-1}>
+                  <h2 id={headingId} tabIndex={-1}>
                     {step === 'time-machine' ? (
                       <>
                         <IconHistory size="1em" aria-hidden="true" />
@@ -465,7 +487,7 @@ export const Welcome = () => {
                 </div>
                 {step === 'restore' ? (
                   <Suspense fallback={<output>Loading backup options…</output>}>
-                    <SetupBackups restoreOnly embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
+                    <SetupBackups embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
                   </Suspense>
                 ) : null}
                 {step === 'transfer' ? (
@@ -487,36 +509,22 @@ export const Welcome = () => {
                     <fieldset disabled={saving} className="orbis-setup-fields">
                       {step === 'choose' ? (
                         <div className="orbis-setup-entry-choices">
-                          <button type="button" aria-pressed={entry === 'fresh'} onClick={() => setEntry('fresh')}>
-                            <strong>Start fresh</strong>
-                            <span>Choose your server name, appearance and update preferences.</span>
-                          </button>
-                          {user.operator ? (
-                            <>
+                          {setupEntries
+                            .filter(({ value }) => value === 'fresh' || user.operator)
+                            .map(({ value, title, text, load }) => (
                               <button
+                                key={value}
                                 type="button"
-                                aria-pressed={entry === 'restore'}
+                                aria-pressed={entry === value}
                                 onClick={() => {
-                                  setEntry('restore');
-                                  void loadSetupBackups().catch(() => undefined);
+                                  setEntry(value);
+                                  void load?.().catch(() => undefined);
                                 }}
                               >
-                                <strong>Restore a backup</strong>
-                                <span>Bring back your saved Orbis settings.</span>
+                                <strong>{title}</strong>
+                                <span>{text}</span>
                               </button>
-                              <button
-                                type="button"
-                                aria-pressed={entry === 'transfer'}
-                                onClick={() => {
-                                  setEntry('transfer');
-                                  void loadSetupTransfer().catch(() => undefined);
-                                }}
-                              >
-                                <strong>Transfer a server</strong>
-                                <span>Transfer from Orbis to Orbis over your private network.</span>
-                              </button>
-                            </>
-                          ) : null}
+                            ))}
                         </div>
                       ) : null}
                       {step === 'server' ? (
@@ -558,7 +566,7 @@ export const Welcome = () => {
                                 key={title}
                                 type="button"
                                 aria-pressed={draft.appearance.lowEffects === low}
-                                onClick={() => setDraft({ ...draft, appearance: { ...draft.appearance, lowEffects: low } })}
+                                onClick={() => setAppearance({ lowEffects: low })}
                               >
                                 <Icon size={28} aria-hidden="true" />
                                 <strong>{title}</strong>
@@ -571,26 +579,21 @@ export const Welcome = () => {
                             <Switch
                               label="Background blur"
                               checked={glassEnabled}
-                              disabled={draft.appearance.lowEffects || (resolvedSetupMode === 'dark' && draft.appearance.oledDark)}
+                              disabled={draft.appearance.lowEffects || oled}
                               aria-describedby="setup-glass-help"
                               onCheckedChange={(enabled) => {
-                                const materialKey = resolvedSetupMode === 'dark' ? 'darkMaterial' : 'lightMaterial';
-                                setDraft({
-                                  ...draft,
-                                  appearance: {
-                                    ...draft.appearance,
-                                    [materialKey]: {
-                                      ...material,
-                                      transparency: enabled ? 'glass' : 'solid',
-                                      glassBlur: enabled && material.glassBlur === 0 ? null : material.glassBlur,
-                                      chromeBlur: enabled && material.chromeBlur === 0 ? null : material.chromeBlur,
-                                    },
+                                setAppearance({
+                                  [resolvedSetupMode === 'dark' ? 'darkMaterial' : 'lightMaterial']: {
+                                    ...material,
+                                    transparency: enabled ? 'glass' : 'solid',
+                                    glassBlur: enabled && material.glassBlur === 0 ? null : material.glassBlur,
+                                    chromeBlur: enabled && material.chromeBlur === 0 ? null : material.chromeBlur,
                                   },
                                 });
                               }}
                             />
                             <p id="setup-glass-help" className="orbis-setup-help">
-                              {resolvedSetupMode === 'dark' && draft.appearance.oledDark
+                              {oled
                                 ? 'OLED uses black panels.'
                                 : draft.appearance.lowEffects
                                   ? 'Save resources uses solid panels with no blur.'
@@ -600,9 +603,7 @@ export const Welcome = () => {
                           <Switch
                             label="Reduce movement"
                             checked={draft.appearance.motion === 'reduced'}
-                            onCheckedChange={(reduced) =>
-                              setDraft({ ...draft, appearance: { ...draft.appearance, motion: reduced ? 'reduced' : 'system' } })
-                            }
+                            onCheckedChange={(reduced) => setAppearance({ motion: reduced ? 'reduced' : 'system' })}
                           />
                           <AppLaunchModeChoice
                             value={draft.appLaunch.mode}
@@ -657,10 +658,6 @@ export const Welcome = () => {
                                     </Select>
                                   </div>
                                 ) : null}
-                              </>
-                            ) : null}
-                            {updateSettings.data ? (
-                              <>
                                 <Switch
                                   label="Automatically update apps"
                                   checked={automatic.apps?.enabled ?? false}
@@ -735,59 +732,38 @@ export const Welcome = () => {
                       {step === 'time-machine' ? <SetupTimeMachineStep /> : null}
                       {step === 'ready' ? (
                         <dl className="orbis-setup-review">
-                          <div>
-                            <dt>Server</dt>
-                            <dd>{name.trim()}</dd>
-                          </div>
-                          <div>
-                            <dt>Appearance</dt>
-                            <dd>
-                              {presetLabels[draft.preset]} ·{' '}
-                              {draft.mode === 'system' ? 'System' : draft.mode === 'dark' ? (draft.appearance.oledDark ? 'OLED' : 'Dark') : 'Light'}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Wallpaper</dt>
-                            <dd>
-                              {draft.wallpaperMode === 'theme'
-                                ? 'Match palette'
-                                : draft.appearance.wallpaperImage
-                                  ? 'Your image'
-                                  : draft.wallpaperPreset
-                                    ? presetLabels[draft.wallpaperPreset]
-                                    : draft.wallpaper}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Performance</dt>
-                            <dd>
-                              {draft.appearance.lowEffects ? 'Save resources' : 'Full experience'}
-                              {!draft.appearance.lowEffects && !glassEnabled ? ' · Solid panels' : ''}
-                              {draft.appearance.motion === 'reduced' ? ' · Reduced movement' : ''}
-                            </dd>
-                          </div>
-                          <div>
-                            <dt>Open apps</dt>
-                            <dd>{draft.appLaunch.mode === 'window' ? 'Window layout' : 'Open apps in new tabs'}</dd>
-                          </div>
-                          <div>
-                            <dt>Automatic updates</dt>
-                            <dd>
-                              {automaticEdited ? (automatic.orbis.enabled ? 'Orbis enabled' : 'Orbis manual') : 'Existing preferences kept'} ·{' '}
-                              {automatic.apps?.enabled
-                                ? 'Apps enabled'
-                                : appChoices.length
-                                  ? `${appChoices.length} ${appChoices.length === 1 ? 'app' : 'apps'} selected`
-                                  : 'Apps manual'}
-                            </dd>
-                          </div>
+                          <ReviewRow label="Server">{name.trim()}</ReviewRow>
+                          <ReviewRow label="Appearance">
+                            {presetLabels[draft.preset]} ·{' '}
+                            {draft.mode === 'system' ? 'System' : draft.mode === 'dark' ? (draft.appearance.oledDark ? 'OLED' : 'Dark') : 'Light'}
+                          </ReviewRow>
+                          <ReviewRow label="Wallpaper">
+                            {draft.wallpaperMode === 'theme'
+                              ? 'Match palette'
+                              : draft.appearance.wallpaperImage
+                                ? 'Your image'
+                                : draft.wallpaperPreset
+                                  ? presetLabels[draft.wallpaperPreset]
+                                  : draft.wallpaper}
+                          </ReviewRow>
+                          <ReviewRow label="Performance">
+                            {draft.appearance.lowEffects ? 'Save resources' : 'Full experience'}
+                            {!draft.appearance.lowEffects && !glassEnabled ? ' · Solid panels' : ''}
+                            {draft.appearance.motion === 'reduced' ? ' · Reduced movement' : ''}
+                          </ReviewRow>
+                          <ReviewRow label="Open apps">{draft.appLaunch.mode === 'window' ? 'Window layout' : 'Open apps in new tabs'}</ReviewRow>
+                          <ReviewRow label="Automatic updates">
+                            {automaticEdited ? (automatic.orbis.enabled ? 'Orbis enabled' : 'Orbis manual') : 'Existing preferences kept'} ·{' '}
+                            {automatic.apps?.enabled
+                              ? 'Apps enabled'
+                              : appChoices.length
+                                ? `${appChoices.length} ${appChoices.length === 1 ? 'app' : 'apps'} selected`
+                                : 'Apps manual'}
+                          </ReviewRow>
                           {sharedScheduleNeeded ? (
-                            <div>
-                              <dt>Daily schedule</dt>
-                              <dd>
-                                {automatic.schedule.time} · {automatic.schedule.timezone}
-                              </dd>
-                            </div>
+                            <ReviewRow label="Daily schedule">
+                              {automatic.schedule.time} · {automatic.schedule.timezone}
+                            </ReviewRow>
                           ) : null}
                         </dl>
                       ) : null}
@@ -810,21 +786,17 @@ export const Welcome = () => {
             </Button>
             {saving || recoveryStep ? (
               <div className="orbis-setup-footer-status">
-                {saving || recoveryStep ? (
-                  <output aria-live="polite">
-                    {saving
-                      ? savingStep
-                      : recoveryStep
-                        ? restoreBusy
-                          ? step === 'transfer'
-                            ? 'Follow transfer or restore progress above.'
-                            : 'Follow the backup progress above.'
-                          : step === 'transfer'
-                            ? 'Approve the transfer, then review the received backup.'
-                            : 'Verify the backup before confirming replacement.'
-                        : ''}
-                  </output>
-                ) : null}
+                <output aria-live="polite">
+                  {saving
+                    ? savingStep
+                    : step === 'transfer'
+                      ? restoreBusy
+                        ? 'Follow transfer or restore progress above.'
+                        : 'Approve the transfer, then review the received backup.'
+                      : restoreBusy
+                        ? 'Follow the backup progress above.'
+                        : 'Verify the backup before confirming replacement.'}
+                </output>
               </div>
             ) : null}
             {recoveryStep ? null : (

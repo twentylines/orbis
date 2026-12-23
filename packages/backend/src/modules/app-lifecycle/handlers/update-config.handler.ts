@@ -8,7 +8,8 @@ import { AppsRepository } from '../../apps/apps.repository';
 import { AppEventsQueue } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import { AppValidationService } from '../services/app-validation.service';
-import { type HandlerResult, type ILifecycleHandler, generateRequestId } from './base-handler';
+import type { HandlerResult } from './app-state.handler';
+import { randomUUID } from 'node:crypto';
 import { appSettingsBinding } from '../../apps/app-settings-binding';
 
 export type UpdateConfigParams = {
@@ -16,7 +17,7 @@ export type UpdateConfigParams = {
 };
 
 @Injectable()
-export class UpdateConfigHandler implements ILifecycleHandler<UpdateConfigParams> {
+export class UpdateConfigHandler {
   constructor(
     private readonly logger: LoggerService,
     private readonly appRepository: AppsRepository,
@@ -24,10 +25,6 @@ export class UpdateConfigHandler implements ILifecycleHandler<UpdateConfigParams
     private readonly appFilesManager: AppFilesManager,
     private readonly validationService: AppValidationService,
   ) {}
-
-  async execute(appUrn: AppUrn, params?: UpdateConfigParams): Promise<HandlerResult> {
-    return (await this.prepare(appUrn, params)).complete();
-  }
 
   async prepare(appUrn: AppUrn, params?: UpdateConfigParams) {
     const { form } = params ?? { form: {} };
@@ -53,7 +50,7 @@ export class UpdateConfigHandler implements ILifecycleHandler<UpdateConfigParams
 
     await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
 
-    const requestId = generateRequestId();
+    const requestId = randomUUID();
 
     const completion = this.appEventsQueue
       .publish({
@@ -69,6 +66,7 @@ export class UpdateConfigHandler implements ILifecycleHandler<UpdateConfigParams
       );
 
     return {
+      finished: completion,
       complete: async (): Promise<HandlerResult> => {
         const outcome = await completion;
         if ('error' in outcome) throw outcome.error;
@@ -77,7 +75,7 @@ export class UpdateConfigHandler implements ILifecycleHandler<UpdateConfigParams
           this.logger.error(`Failed to update app ${appUrn}: ${message}`);
           throw new TranslatableError('APP_ERROR_APP_FAILED_TO_UPDATE', { id: appUrn }, HttpStatus.INTERNAL_SERVER_ERROR, { cause: message });
         }
-        return { requestId };
+        return { requestId, finished: completion };
       },
     };
   }

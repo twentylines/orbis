@@ -1,7 +1,7 @@
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { getTemplateDiff, syncWithTemplate, type TemplateDiffDto } from '@/api-client';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import type { TranslatableError } from '@/types/error.types';

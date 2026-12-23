@@ -1,10 +1,9 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { updateUserSettings } from '@/api-client/sdk.gen';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
-import toast from 'react-hot-toast';
-import { useTranslation } from 'react-i18next';
 import { lazy } from 'react';
 import { type SettingsFormValues, UserSettingsForm } from '../components/user-settings-form/user-settings-form';
 import { UpdateSchedules } from './automatic-updates-settings';
@@ -25,7 +24,7 @@ type Props = {
 };
 
 export const UserSettingsContainer = ({ initialValues, section = 'general' }: Props) => {
-  const { t } = useTranslation();
+  const showError = useErrorToast();
   const { refreshAppContext, user } = useAppContext();
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
   const toggles = useGeneralSettingToggles(section === 'general');
@@ -40,7 +39,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
       signal.throwIfAborted();
     },
     onError: (e: TranslatableError, { signal }) => {
-      if (!signal.aborted) toast.error(t(e.message, e.intlParams));
+      if (!signal.aborted) showError(e);
     },
     onSuccess: (_, { signal }) => {
       if (signal.aborted) return;
@@ -65,7 +64,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     return (
       <div id="setting-server-backups" className="settings-backup-groups">
         <SettingsBundleSettings />
-        <SystemBackupsSettings allowCreate={false} downloadsOnly />
+        <SystemBackupsSettings downloadsOnly />
         <div id="setting-server-transfer">
           <HostTransferPanel contained />
         </div>

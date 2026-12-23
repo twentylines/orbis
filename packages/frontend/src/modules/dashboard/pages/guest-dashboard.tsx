@@ -4,7 +4,13 @@ import { EmptyPage } from '@/components/empty-page/empty-page';
 import { GuestHeader } from '@/components/header/guest-header';
 import { BaseDashboardLayout } from '@/components/layouts/dashboard/base-dashboard-layout';
 import { Button } from '@/components/ui/Button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useUserContext } from '@/context/user-context';
 import { appDestinations } from '@/desktop/app-destinations';
 import { isTailscaleAddress } from '@/desktop/platform-access';

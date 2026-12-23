@@ -8,23 +8,10 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useHostReadings } from './host-devices';
 import { SystemGauges } from './system-gauges';
-import { statusBytes, statusNetwork } from './system-readings';
+import { rate, statusBytes, statusNetwork } from './system-readings';
 import { useNetworkWarmup } from './network-rate-warmup';
 import { previewGpu } from './home-gpu-preview';
 import { sensorOptions, useObserveSystemHealth } from './use-system-health';
-
-const rate = (value: number | null) => {
-  if (value === null) return 'Unavailable';
-  if (value < 1024) return `${value.toFixed(0)} B/s`;
-  const units = ['KB/s', 'MB/s', 'GB/s'];
-  let amount = value;
-  let index = -1;
-  do {
-    amount /= 1024;
-    index++;
-  } while (amount >= 1024 && index < units.length - 1);
-  return `${amount.toFixed(amount < 10 ? 1 : 0)} ${units[index]}`;
-};
 
 export function NetworkSummary({ network, visible }: { network: ReturnType<typeof statusNetwork>; visible: boolean }) {
   const measuring = useNetworkWarmup(network, visible);

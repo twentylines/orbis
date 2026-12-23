@@ -1,7 +1,9 @@
 import { appContext as fetchAppContext, type AppContextDto } from '@/api-client';
 import { appContextOptions, appContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { createContext, useCallback, useContext, useMemo, useRef } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { watchDashboardSession } from '@/lib/dashboard-session-transport';
+import { openWorkspace, sameAccount } from '@/lib/workspace-account';
 import { patchAppContext } from './app-context-cache';
 
 type DesktopContext = Pick<AppContextDto, 'user' | 'userSettings' | 'version'>;
@@ -31,6 +33,15 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await queryClient.invalidateQueries({ queryKey: appContextQueryKey() });
   }, [queryClient]);
 
+  // Another tab can sign in as someone else. Forms and cached answers here belong to the account they were opened for.
+  const account = useRef(appContext.user).current;
+  const replaced = !sameAccount(account, appContext.user);
+  useLayoutEffect(() => openWorkspace(account), [account]);
+  useEffect(() => watchDashboardSession(() => void refreshAppContext()), [refreshAppContext]);
+  useEffect(() => {
+    if (replaced) window.location.replace('/');
+  }, [replaced]);
+
   const setAppContext = useCallback(
     (patch: Partial<DesktopContext>) => {
       patchAppContext(queryClient, patch, appContext);
@@ -50,6 +61,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     [appContext, sessionIdentity, refreshAppContext, setAppContext],
   );
 
+  if (replaced) return null;
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };
 

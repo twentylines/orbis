@@ -1,0 +1,721 @@
+//! Updates of the operating system itself. A separate worker does the installing, so nothing that happens to Orbis
+//! can interrupt it.
+
+mod apt;
+mod packagekit;
+
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, SystemTime};
+
+use serde_json::{Value, json};
+
+use super::restart::now;
+use super::sample;
+use crate::guard::is_identifier;
+use crate::json::Json;
+use crate::systemd::Units;
+use packagekit::PackageKit;
+
+const CHANGES: usize = 48 << 10;
+/// How many packages one review can hold.
+const MOST: usize = 1000;
+const REVIEW: u64 = 15 * 60;
+const OUTPUT: u64 = 48 << 10;
+const RESTART: &str = "/run/orbis-package-reboot-required";
+const SMART: &str = "smartmontools";
+
+const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
+const ARCH: [&str; 5] = ["arch", "archarm", "manjaro", "endeavouros", "cachyos"];
+const SUSE: [&str; 2] = ["opensuse-leap", "opensuse-tumbleweed"];
+
+pub struct Checked {
+    selected: Vec<Value>,
+    operations: Vec<Value>,
+}
+
+fn words(command: &str) -> Vec<String> {
+    command.split(' ').map(str::to_owned).collect()
+}
+
+/// The last words about a job.
+pub(super) fn end(job: &mut Value, state: &str, message: impl Into<String>) {
+    job["state"] = state.into();
+    job["finishedAt"] = now().into();
+    job["message"] = message.into().into();
+}
+
+pub fn refuse(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, message.into())
+}
+
+struct System {
+    id: String,
+    like: String,
+    name: String,
+}
+
+impl System {
+    fn read() -> Self {
+        let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let field = |key: &str| {
+            let value = text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
+            value.unwrap_or_default().trim_matches(['"', '\'']).to_owned()
+        };
+        let (id, version) = (field("ID"), field("VERSION_ID"));
+        let pi = id == "raspbian" || (id == "debian" && Path::new("/etc/rpi-issue").is_file());
+        let name = match field("PRETTY_NAME") {
+            _ if pi => format!("Raspberry Pi OS {version}").trim().to_owned(),
+            name if name.is_empty() => "Linux".to_owned(),
+            name => name,
+        };
+        Self {
+            like: format!("{id} {}", field("ID_LIKE")),
+            id,
+            name,
+        }
+    }
+
+    fn is(&self, names: &[&str]) -> bool {
+        self.like.split(' ').any(|one| names.contains(&one))
+    }
+
+    /// Updating only part of these systems breaks them.
+    fn whole(&self) -> bool {
+        self.is(&ARCH) || self.id == "opensuse-tumbleweed"
+    }
+
+    fn manager(&self) -> io::Result<Manager> {
+        if Path::new("/run/ostree-booted").exists() {
+            return Err(refuse("This system updates as one image. Use its own update tool."));
+        }
+        if self.is(&["debian", "ubuntu", "raspbian"]) && Path::new("/usr/bin/apt-get").is_file() {
+            return Ok(Manager::Apt);
+        }
+        if packagekit::present() {
+            return Ok(Manager::PackageKit);
+        }
+        Err(refuse("Install PackageKit to update this system from Orbis."))
+    }
+
+    /// The only package this may install without a review, with a fixed command.
+    fn missing_tool(&self) -> Option<Vec<String>> {
+        let command = if self.is(&RPM) {
+            "/usr/bin/dnf -y --setopt=install_weak_deps=False install -- PackageKit"
+        } else if self.is(&ARCH) {
+            "/usr/bin/pacman -S --needed --noconfirm -- packagekit"
+        } else if self.is(&SUSE) {
+            "/usr/bin/zypper --non-interactive install --no-recommends -- PackageKit"
+        } else {
+            return None;
+        };
+        let command = words(command);
+        (self.manager().is_err() && Path::new(&command[0]).is_file() && !Path::new("/run/ostree-booted").exists())
+            .then_some(command)
+    }
+}
+
+/// Which kind of system this is, for the few things that are named differently on each.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Family {
+    Debian,
+    Fedora,
+    Rhel,
+    Arch,
+    Suse,
+    Other,
+}
+
+impl Family {
+    pub fn read() -> Self {
+        let system = System::read();
+        if Path::new("/run/ostree-booted").exists() {
+            Self::Other
+        } else if system.is(&["debian", "ubuntu", "raspbian"]) {
+            Self::Debian
+        } else if system.id == "fedora" {
+            Self::Fedora
+        } else if system.is(&RPM) {
+            Self::Rhel
+        } else if system.is(&ARCH) {
+            Self::Arch
+        } else if system.is(&SUSE) || system.is(&["suse", "opensuse"]) {
+            Self::Suse
+        } else {
+            Self::Other
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Manager {
+    Apt,
+    PackageKit,
+}
+
+pub fn capabilities() -> Vec<&'static str> {
+    let mut all = vec!["restart.v1", "sentinel-cli.v1", "sentinel-console.v1"];
+    let Ok(manager) = System::read().manager() else {
+        all.push("packages.external.v1");
+        return all;
+    };
+    all.extend(["packages.refresh.v1", "drives.tools-install.v1"]);
+    if manager == Manager::PackageKit {
+        all.push("packages.packagekit.v1");
+    }
+    all
+}
+
+pub fn restart_needed() -> bool {
+    ["/run/reboot-required", RESTART]
+        .iter()
+        .any(|path| Path::new(path).exists())
+}
+
+fn list(system: &System, manager: Manager) -> io::Result<Vec<Value>> {
+    match manager {
+        Manager::Apt => apt::list(),
+        Manager::PackageKit => PackageKit::open(None)?.list(system.whole()),
+    }
+}
+
+fn review(system: &System, names: &[&str]) -> io::Result<Checked> {
+    let manager = system.manager()?;
+    let all = list(system, manager)?;
+    let count = all.len();
+    let selected: Vec<Value> = all
+        .into_iter()
+        .filter(|row| row["ready"] == true && names.iter().any(|name| row["name"] == *name))
+        .collect();
+    let partial = manager == Manager::PackageKit && system.whole() && selected.len() != count;
+    if names.is_empty() || names.len() > MOST || selected.len() != names.len() || partial {
+        return Err(refuse("The available updates changed. Check for updates again."));
+    }
+    match manager {
+        Manager::Apt => apt::review(selected, false),
+        Manager::PackageKit => PackageKit::open(None)?.review("UpdatePackages", selected),
+    }
+}
+
+fn review_new(system: &System, name: &str) -> io::Result<Checked> {
+    match system.manager()? {
+        Manager::Apt => apt::review(apt::available(name)?, true),
+        Manager::PackageKit => {
+            let mut kit = PackageKit::open(None)?;
+            let selected = kit.available(name)?;
+            kit.review("InstallPackages", selected)
+        }
+    }
+}
+
+/// Output of package tools is shown in the dashboard, so passwords in it are not.
+fn presentable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    while let Some(character) = rest.next() {
+        match character {
+            '\u{1b}' => match rest.next() {
+                Some('[') => while rest.next().is_some_and(|one| !('@'..='~').contains(&one)) {},
+                Some(']') => while rest.next().is_some_and(|one| one != '\u{7}' && one != '\\') {},
+                _ => {}
+            },
+            '\r' if rest.peek() == Some(&'\n') => {}
+            '\r' => out.push('\n'),
+            '\n' | '\t' => out.push(character),
+            _ if character.is_control() => {}
+            _ => out.push(character),
+        }
+    }
+    let secret = [
+        "password",
+        "passwd",
+        "token",
+        "secret",
+        "api_key",
+        "apikey",
+        "api-key",
+        "authorization",
+        "bearer",
+    ];
+    let lines = out.split('\n').map(|line| {
+        let lower = line.to_ascii_lowercase();
+        let hidden = secret
+            .iter()
+            .filter_map(|word| lower.find(word).map(|at| at + word.len()))
+            .min();
+        let line = match hidden {
+            Some(end) if line[end..].starts_with([':', '=', ' ']) => format!("{} [hidden]", &line[..end]),
+            _ => line.to_owned(),
+        };
+        let words = line.split(' ').map(|word| {
+            let Some(at) = word.find("://") else {
+                return word.to_owned();
+            };
+            let (scheme, rest) = word.split_at(at + 3);
+            let host = rest.split('/').next().unwrap_or_default();
+            let rest = &rest[host.rfind('@').map_or(0, |at| at + 1)..];
+            let end = rest.find(['?', '#']);
+            format!(
+                "{scheme}{}{}",
+                &rest[..end.unwrap_or(rest.len())],
+                if end.is_some() { "?[hidden]" } else { "" }
+            )
+        });
+        words.collect::<Vec<_>>().join(" ")
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+pub struct Packages {
+    state: PathBuf,
+    program: PathBuf,
+    units: Box<dyn Units>,
+    lock: Mutex<()>,
+}
+
+fn unit(id: &str) -> String {
+    format!("orbis-package-{id}.service")
+}
+
+fn unfinished(job: &Value) -> bool {
+    matches!(job["state"].as_str(), Some("queued" | "running"))
+}
+
+impl Packages {
+    pub fn new(state: &Path, program: PathBuf, units: Box<dyn Units>) -> Self {
+        Self {
+            state: state.to_owned(),
+            program,
+            units,
+            lock: Mutex::default(),
+        }
+    }
+
+    fn guard(&self) -> MutexGuard<'_, ()> {
+        crate::files::locked(&self.lock)
+    }
+
+    fn read(&self, name: &str) -> Value {
+        crate::files::load(&self.state.join(name), 1 << 20)
+            .filter(Value::is_object)
+            .unwrap_or_default()
+    }
+
+    fn write(&self, name: &str, value: &Value) -> io::Result<()> {
+        crate::files::save(&self.state.join(name), value)
+    }
+
+    fn job(&self) -> Value {
+        self.read("package-job.json")
+    }
+
+    fn alive(&self, id: &str) -> bool {
+        self.units.busy(&unit(id))
+    }
+
+    /// The job as it is now. A worker that vanished counts as interrupted and blocks nothing.
+    fn settled(&self) -> io::Result<Value> {
+        let mut job = self.job();
+        let recent = job["createdAt"]
+            .as_f64()
+            .is_some_and(|at| (0.0..10.0).contains(&(now() - at)));
+        let id = job["id"].text().to_owned();
+        if unfinished(&job) && !recent && !(is_identifier(&id) && self.alive(&id)) {
+            // It may have finished between the two looks.
+            job = self.job();
+            if unfinished(&job) {
+                let message = "Installing stopped before it finished. The next update repairs what is left.";
+                end(&mut job, "interrupted", message);
+                self.write("package-job.json", &job)?;
+            }
+        }
+        Ok(job)
+    }
+
+    /// Only work in progress makes anyone wait. A failed attempt never does.
+    fn require_free(&self) -> io::Result<Value> {
+        let job = self.settled()?;
+        if unfinished(&job) {
+            return Err(refuse("System packages are being updated. Wait for that to finish."));
+        }
+        Ok(job)
+    }
+
+    pub fn busy(&self) -> bool {
+        self.settled().is_ok_and(|job| unfinished(&job))
+    }
+
+    fn log(&self, id: &str) -> PathBuf {
+        self.state.join(format!("package-job-{id}.log"))
+    }
+
+    fn output(&self, id: &str) -> io::Result<Value> {
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(self.log(id));
+        let mut file = match file {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(json!({ "text": "", "bytes": 0, "truncated": false, "updatedAt": null }));
+            }
+            file => file?,
+        };
+        let info = file.metadata()?;
+        let start = info.len().saturating_sub(OUTPUT);
+        file.seek(SeekFrom::Start(start))?;
+        let mut bytes = Vec::new();
+        file.take(OUTPUT).read_to_end(&mut bytes)?;
+        if start > 0 {
+            let line = bytes.iter().position(|byte| *byte == b'\n').map_or(0, |at| at + 1);
+            bytes.drain(..line);
+        }
+        Ok(json!({
+            "text": presentable(&String::from_utf8_lossy(&bytes)), "bytes": info.len(), "truncated": start > 0,
+            "updatedAt": info.mtime(),
+        }))
+    }
+
+    fn about(&self, job: &Value) -> Value {
+        json!({
+            "id": job["id"], "state": job["state"], "createdAt": job["createdAt"], "startedAt": job["startedAt"],
+            "finishedAt": job["finishedAt"], "message": job["message"], "exitCode": job["exitCode"],
+            "operationCount": job["operationCount"],
+            "output": self.output(job["id"].text()).unwrap_or_default(),
+        })
+    }
+
+    pub fn status(&self) -> io::Result<Value> {
+        let job = self.settled()?;
+        if !is_identifier(job["id"].text()) {
+            return Ok(json!({ "available": true, "job": null }));
+        }
+        let mut out = self.about(&job);
+        let kind = job["kind"].as_str();
+        if let Some(kind) = kind {
+            out["kind"] = kind.into();
+        }
+        if kind == Some("refresh") && !unfinished(&job) && job["lastUpdate"]["state"] == "complete" {
+            out["lastUpdate"] = self.about(&job["lastUpdate"]);
+        }
+        if matches!(job["state"].as_str(), Some("failed" | "interrupted")) {
+            out["retryable"] = true.into();
+        }
+        out["rebootRequired"] = (job["rebootRequired"] == true && restart_needed()).into();
+        Ok(json!({ "available": true, "job": out }))
+    }
+
+    pub fn inventory(&self) -> Value {
+        let system = System::read();
+        let result = system
+            .manager()
+            .and_then(|manager| Ok((manager, list(&system, manager)?)));
+        let (manager, mut rows) = match result {
+            Ok(found) => found,
+            Err(error) => {
+                let mut out = json!({
+                    "available": false, "operatingSystem": system.name, "reason": super::reason(&error),
+                });
+                if let Some(command) = system.missing_tool() {
+                    out["setupPackages"] = json!([command.last()]);
+                }
+                return out;
+            }
+        };
+        rows.sort_by_cached_key(|row| {
+            let name = row["name"].text().to_owned();
+            (row["ready"] != true, row["security"] != true, name)
+        });
+        let (count, ready) = (rows.len(), rows.iter().filter(|row| row["ready"] == true).count());
+        rows.truncate(MOST);
+        let native = manager == Manager::Apt;
+        json!({
+            "available": true, "manager": if native { "apt" } else { "packagekit" }, "readiness": "available",
+            "fullUpgradeOnly": !native && system.whole(), "operatingSystem": system.name,
+            "checkedAt": sample::iso(SystemTime::now()), "indexesUpdatedAt": if native { apt::refreshed() } else { None },
+            "rebootRequired": restart_needed(), "readyPackageCount": ready, "deferredPackageCount": count - ready,
+            "packageCount": count, "truncated": count > MOST, "packages": rows,
+        })
+    }
+
+    pub fn changelog(&self, name: &str) -> io::Result<Value> {
+        let system = System::read();
+        let manager = system.manager()?;
+        let row = list(&system, manager)?.into_iter().find(|row| row["name"] == name);
+        let row = row.ok_or_else(|| refuse("This package has no update now."))?;
+        let field = |key: &str| row[key].text();
+        let (source, text) = match manager {
+            Manager::Apt => (
+                "APT distribution changelog",
+                apt::changes(name, field("candidateVersion")),
+            ),
+            Manager::PackageKit => ("PackageKit", PackageKit::open(None)?.changes(field("packageId"))),
+        };
+        let mut text = text.unwrap_or_default();
+        let truncated = text.len() > CHANGES;
+        text.truncate(text.floor_char_boundary(CHANGES));
+        let mut out = json!({
+            "name": name, "candidateVersion": field("candidateVersion"), "source": source,
+            "available": !text.trim().is_empty(),
+        });
+        if text.trim().is_empty() {
+            out["reason"] = "This package has no notes for its new version, or they cannot be reached.".into();
+        } else {
+            out["body"] = text.into();
+            out["truncated"] = truncated.into();
+        }
+        Ok(out)
+    }
+
+    fn plan(&self, kind: Option<&str>, checked: Checked) -> io::Result<Value> {
+        for entry in fs::read_dir(&self.state)?.flatten() {
+            let name = entry.file_name();
+            let old = entry
+                .metadata()
+                .and_then(|info| info.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok());
+            let plan = name.to_str().is_some_and(|name| name.starts_with("package-plan-"));
+            if plan && old.is_some_and(|age| age.as_secs() > REVIEW) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+        let (id, at) = (crate::guard::identifier(), now());
+        let plan = json!({
+            "id": id, "createdAt": at, "kind": kind, "selected": checked.selected, "operations": checked.operations,
+        });
+        self.write(&format!("package-plan-{id}.json"), &plan)?;
+        Ok(json!({
+            "planId": id, "createdAt": at, "expiresAt": at + REVIEW as f64, "selected": plan["selected"],
+            "operations": plan["operations"],
+        }))
+    }
+
+    pub fn review(&self, names: &Value) -> io::Result<Value> {
+        let _guard = self.guard();
+        self.require_free()?;
+        let names: Vec<&str> = names.texts().collect();
+        self.plan(None, review(&System::read(), &names)?)
+    }
+
+    pub fn review_smart(&self) -> io::Result<Value> {
+        let _guard = self.guard();
+        self.require_free()?;
+        self.plan(Some("smart-tools"), review_new(&System::read(), SMART)?)
+    }
+
+    fn start(&self, mut job: Value) -> io::Result<Value> {
+        let id = job["id"].text().to_owned();
+        job["state"] = "queued".into();
+        job["createdAt"] = now().into();
+        self.write("package-job.json", &job)?;
+        let program = [
+            self.program.display().to_string(),
+            "system-packages".to_owned(),
+            id.clone(),
+        ];
+        if let Err(error) = self.units.detach(&unit(&id), &program)
+            && !self.alive(&id)
+        {
+            end(&mut job, "failed", format!("Installing could not start: {error}"));
+            self.write("package-job.json", &job)?;
+        }
+        Ok(json!({ "jobId": id, "state": job["state"] }))
+    }
+
+    pub fn apply(&self, id: &str, kind: Option<&str>) -> io::Result<Value> {
+        let _guard = self.guard();
+        self.require_free()?;
+        let plan = if is_identifier(id) {
+            self.read(&format!("package-plan-{id}.json"))
+        } else {
+            Value::Null
+        };
+        let recent = plan["createdAt"]
+            .as_f64()
+            .is_some_and(|at| (-5.0..REVIEW as f64).contains(&(now() - at)));
+        if plan["id"] != id || !recent || plan["kind"].as_str() != kind {
+            return Err(refuse("This review is no longer valid. Review the packages again."));
+        }
+        let message = if kind.is_some() {
+            "Installing smartmontools."
+        } else {
+            "Installing system updates."
+        };
+        let count = plan["operations"].as_array().map_or(0, Vec::len);
+        let mut job = json!({ "id": id, "message": message, "operationCount": count });
+        if let Some(kind) = kind {
+            job["kind"] = kind.into();
+        }
+        self.start(job)
+    }
+
+    pub fn refresh(&self) -> io::Result<Value> {
+        let _guard = self.guard();
+        let mut before = self.require_free()?;
+        System::read().manager()?;
+        let id = crate::guard::identifier();
+        let mut job = json!({ "id": id, "kind": "refresh", "message": "Refreshing package lists." });
+        if before["kind"] == "refresh" {
+            before = before["lastUpdate"].take();
+        }
+        if before["kind"].is_null() && before["state"] == "complete" {
+            job["lastUpdate"] = before;
+        }
+        self.start(job)
+    }
+
+    pub fn set_up(&self) -> io::Result<Value> {
+        let _guard = self.guard();
+        self.require_free()?;
+        System::read()
+            .missing_tool()
+            .ok_or_else(|| refuse("This system needs no other update tools."))?;
+        self.start(json!({
+            "id": crate::guard::identifier(), "kind": "setup", "message": "Installing system update tools.",
+        }))
+    }
+
+    fn run(&self, commands: &[Vec<String>], log: &File, limit: Duration) -> io::Result<i32> {
+        let mut code = 0;
+        for command in commands {
+            let mut child = Command::new(&command[0])
+                .args(&command[1..])
+                .env_clear()
+                .envs([
+                    ("PATH", "/usr/sbin:/usr/bin:/sbin:/bin"),
+                    ("LC_ALL", "C.UTF-8"),
+                    ("HOME", "/root"),
+                    ("DEBIAN_FRONTEND", "noninteractive"),
+                    ("NEEDRESTART_MODE", "l"),
+                ])
+                .stdin(Stdio::null())
+                .stdout(log.try_clone()?)
+                .stderr(log.try_clone()?)
+                .spawn()?;
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait()? {
+                    break status;
+                }
+                if start.elapsed() > limit {
+                    let _ = child.kill();
+                    child.wait()?;
+                    return Err(io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            };
+            code = status.code().unwrap_or(-1);
+        }
+        Ok(code)
+    }
+
+    fn carry_out(&self, job: &mut Value, log: &File) -> io::Result<&'static str> {
+        let id = job["id"].text().to_owned();
+        let system = System::read();
+        let mut say = |line: &str| {
+            let _ = writeln!(&*log, "{line}");
+        };
+        let done = |code: i32, message: &'static str| match code {
+            0 => Ok(message),
+            code => Err(refuse(format!(
+                "The package manager stopped with an error (code {code})."
+            ))),
+        };
+        let long = Duration::from_secs(6 * 3600);
+        match job["kind"].as_str() {
+            Some("setup") => {
+                let Some(command) = system.missing_tool() else {
+                    return Ok("System update tools installed.");
+                };
+                let code = self.run(&[command], log, long)?;
+                System::read().manager()?;
+                done(code, "System update tools installed.")
+            }
+            Some("refresh") => match system.manager()? {
+                Manager::Apt => {
+                    let code = self.run(&[apt::refresh()], log, Duration::from_secs(300))?;
+                    done(code, "Package lists refreshed.")
+                }
+                Manager::PackageKit => {
+                    PackageKit::open(Some(&mut say))?.refresh()?;
+                    Ok("Package lists refreshed.")
+                }
+            },
+            kind => {
+                let smart = kind == Some("smart-tools");
+                let plan = self.read(&format!("package-plan-{id}.json"));
+                let rows = plan["selected"].each();
+                let names: Vec<&str> = rows.filter_map(|row| row["name"].as_str()).collect();
+                let checked = if smart {
+                    review_new(&system, SMART)
+                } else {
+                    review(&system, &names)
+                }?;
+                // Never installs anything the owner did not see.
+                if plan["operations"] != Value::from(checked.operations.clone()) {
+                    return Err(refuse(
+                        "The available packages changed since the review. Review them again.",
+                    ));
+                }
+                match system.manager()? {
+                    Manager::Apt => done(
+                        self.run(&apt::commands(&checked), log, long)?,
+                        "System packages installed.",
+                    ),
+                    Manager::PackageKit => {
+                        let method = if smart { "InstallPackages" } else { "UpdatePackages" };
+                        if PackageKit::open(Some(&mut say))?.apply(method, &checked)? {
+                            fs::write(RESTART, "")?;
+                        }
+                        Ok("System packages installed.")
+                    }
+                }
+            }
+        }
+    }
+
+    /// Runs in its own unit.
+    pub fn work(&self, id: &str) -> io::Result<()> {
+        let mut job = self.job();
+        if job["id"] != id || job["state"] != "queued" {
+            return Err(refuse("There is nothing to install."));
+        }
+        job["state"] = "running".into();
+        job["startedAt"] = now().into();
+        self.write("package-job.json", &job)?;
+        let log = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(self.log(id))?;
+        let result = self.carry_out(&mut job, &log);
+        log.sync_all()?;
+        job["rebootRequired"] = restart_needed().into();
+        job["exitCode"] = i32::from(result.is_err()).into();
+        match &result {
+            Ok(message) => end(&mut job, "complete", *message),
+            Err(error) => end(&mut job, "failed", super::reason(error)),
+        }
+        self.write("package-job.json", &job)?;
+        result.map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hides_secrets_and_control_characters() {
+        let text = "\u{1b}[32mGet:1\u{1b}[0m https://user:pa55@repo.example/x?key=1 ok\r\nPassword: hunter2\rtokens are fine\u{7}\n";
+        let shown = presentable(text);
+        assert_eq!(
+            shown,
+            "Get:1 https://repo.example/x?[hidden] ok\nPassword [hidden]\ntokens are fine\n"
+        );
+    }
+}

@@ -20,17 +20,17 @@ Run this on a 64-bit Linux server with systemd.
 curl -fsSL https://raw.githubusercontent.com/twentylines/orbis/main/install.sh | sh
 ```
 
-Choose **Stable** or **Nightly** with the arrow keys and press Enter. The [installer](install.sh) checks for missing tools and helps set up Docker. When it finishes, open the address it prints from a device on your network.
+It installs Docker if the server has none, asks whether you want **Stable** or **Preview**, and prints the address to open. Run the same command again at any time to repair or update Orbis. Your accounts, settings and apps stay.
 
-Orbis is in beta. Moving an existing server? Read the [migration guide](INSTALLATION.md) first.
+Orbis is in beta. Moving from Runtipi or an older Orbis? The same command does it. [What it keeps and changes](INSTALLATION.md).
 
 ## Guides
 
 | Area | Documentation |
 | --- | --- |
 | **Get started** | [Installation](INSTALLATION.md) · [Desktop and navigation](docs/DESKTOP-WINDOWS.md) · [App stores](docs/APP-STORES.md) |
-| **Manage your server** | [Monitoring](MONITORING.md) · [Tasks](docs/TASKS.md) · [Host service and CLI](HOST-SERVICE.md#local-command) · [Clusters](docs/CLUSTERS.md) |
-| **Maintain and recover** | [Updates](UPDATES.md) · [App backups](BACKUPS.md) · [Account recovery](docs/ACCOUNT-RECOVERY.md) · [Sentinel recovery](HOST-SERVICE.md#sentinel-recovery) |
+| **Manage your server** | [Monitoring](MONITORING.md) · [Tasks](docs/TASKS.md) · [Command line](HOST-SERVICE.md#commands) · [Clusters](docs/CLUSTERS.md) |
+| **Maintain and recover** | [Updates](UPDATES.md) · [App backups](BACKUPS.md) · [Account recovery](docs/ACCOUNT-RECOVERY.md) · [Sentinel](HOST-SERVICE.md#sentinel) |
 
 ---
 

@@ -17,13 +17,6 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   -webkit-backdrop-filter: none;
   color: var(--desktop-ink);
 }
-.recovery-scene .loading-galaxy-space {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  min-height: 100%;
-  pointer-events: none;
-}
 .recovery-scene-content {
   display: grid;
   gap: var(--recovery-content-gap, 20px);
@@ -41,7 +34,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   font-size: var(--recovery-title-size, clamp(2rem, 4vw, 2.75rem));
   line-height: 1.15;
 }
-.recovery-scene:not([data-variant="onboarding"]) {
+.recovery-scene[data-variant] {
   --recovery-content-gap: 16px;
   --recovery-title-size: clamp(1.4rem, 1.1rem + 1vw, 1.9rem);
   --recovery-status-size: 1rem;
@@ -77,11 +70,15 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   flex: 0 1 auto;
   min-width: min(9rem, 100%);
 }
+.recovery-scene-actions > .btn:first-child:has(+ .recovery-terminal) {
+  flex: none;
+}
 .orbis-dialog-content.recovery-scene .btn {
   min-height: 44px;
   color: #edf0f3;
   background: rgb(237 240 243 / 5%);
   border: 1px solid var(--desktop-line);
+  border-radius: var(--orbis-control-radius, 12px);
   box-shadow: none;
 }
 .orbis-dialog-content.recovery-scene .btn:hover:not(:disabled) {
@@ -107,9 +104,6 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   }
 }
 @media (forced-colors: active) {
-  .recovery-scene .loading-galaxy-space {
-    display: none;
-  }
   .orbis-dialog-content.recovery-scene,
   body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
     background: Canvas;
@@ -127,13 +121,6 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   }
 }
 
-.restoration-lock-auth {
-  display: grid;
-  gap: 16px;
-  width: 100%;
-  text-align: left;
-}
-
 .orbis-dialog-content.recovery-scene[data-presentation="scene"][data-footer="true"] {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
@@ -143,14 +130,6 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   gap: 24px;
   padding: clamp(1rem, 5vw, 2rem);
   padding-bottom: max(env(safe-area-inset-bottom), clamp(1.25rem, 6svh, 3.5rem));
-}
-.recovery-scene-footer {
-  margin: 0;
-  width: 100%;
-  text-align: center;
-  color: #bfc9d3;
-  font-size: 0.875rem;
-  line-height: 1.5;
 }
 .recovery-scene[data-footer="true"] .recovery-scene-content {
   width: min(100%, 580px);
@@ -178,11 +157,8 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   flex-wrap: wrap;
 }
 
-.orbis-dialog-content.recovery-scene[data-state="open"] {
-  animation: recovery-scene-enter 720ms linear both;
-}
 /* The workspace yields to this scene immediately. Keep its status visible while it takes over. */
-.orbis-dialog-content.recovery-scene[data-state="open"]:not([data-variant="onboarding"], [data-shared-backdrop="true"]) {
+.orbis-dialog-content.recovery-scene[data-state="open"] {
   animation: none;
 }
 .orbis-dialog-content.recovery-scene[data-state="closed"] {
@@ -193,17 +169,6 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
 .orbis-dialog-content.recovery-scene[data-state="closed"]:has(> .recovery-update-stages) {
   animation: none;
   visibility: hidden;
-}
-@keyframes recovery-scene-enter {
-  0% {
-    opacity: 0;
-    transform: none;
-  }
-  16%,
-  100% {
-    opacity: 1;
-    transform: none;
-  }
 }
 @keyframes recovery-scene-exit {
   0%,
@@ -226,44 +191,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
   }
 }
 
-.orbis-dialog-overlay.recovery-scene-shared-overlay,
-.orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"]),
-body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"]) {
-  background: transparent;
-}
-.recovery-scene:where([data-shared-backdrop="true"][data-state="open"]) .recovery-scene-content {
-  animation: recovery-shared-content-enter 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-.orbis-dialog-content.recovery-scene:where([data-shared-backdrop="true"])[data-state="closed"] {
-  animation: recovery-shared-content-exit 220ms ease-out both;
-}
-@keyframes recovery-shared-content-enter {
-  from {
-    opacity: 0;
-    transform: translateY(16px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes recovery-shared-content-exit {
-  to {
-    opacity: 0;
-  }
-}
-:where(:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]))
-  .recovery-scene:where([data-shared-backdrop="true"])
-  .recovery-scene-content {
-  animation-duration: 0.01ms;
-}
-@media (prefers-reduced-motion: reduce) {
-  .recovery-scene:where([data-shared-backdrop="true"]) .recovery-scene-content {
-    animation-duration: 0.01ms;
-  }
-}
-
-.recovery-scene:not([data-variant="onboarding"]) .recovery-scene-content {
+.recovery-scene[data-variant] .recovery-scene-content {
   --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint) 72%, white);
   width: min(100%, 29rem);
   gap: 1rem;
@@ -271,7 +199,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene:where([data-shared-b
   padding: 0;
 }
 /* Keep the same heading through wake, reconnect and the maintenance handoff. */
-.recovery-scene:not([data-variant="onboarding"]) .modal-title {
+.recovery-scene[data-variant] .modal-title {
   font:
     600 var(--recovery-title-size) / 1.2 system-ui,
     sans-serif;

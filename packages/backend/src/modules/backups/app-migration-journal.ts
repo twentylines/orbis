@@ -1,3 +1,6 @@
+import { sha256Hex, SHA256, IMAGE_ID, UUID_V4 } from '@/common/values';
+import { absent, exists } from '@/common/read-private-file';
+import { writePrivateFile } from '@/common/write-private-file';
 import { appUpdateSettingsSchema } from '../apps/app-update-settings';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
@@ -10,11 +13,13 @@ import type { AppMigrationImage } from '../docker/app-migration-images';
 import { appMigrationLedgerSchema } from '../apps/app-migration-ledger';
 import { validateArchiveLinks, validateBackupTree } from './backup-links';
 import { requireMigrationAppStopped } from '../docker/app-migration-engine';
+import { readPrivateFile } from '@/common/read-private-file';
+import { syncExactDirectory, syncFile } from '@/common/sync-directory';
 
 export const migrationFailure = () => new Error('The app migration requires verified recovery. Keep its operation record and any checkpoint.');
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const imageId = type('string').narrow((value) => /^sha256:[a-f0-9]{64}$/.test(value));
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
+const hash = type(SHA256);
+const imageId = type(IMAGE_ID);
+const uuid = type(UUID_V4);
 const migrationId = type('string').narrow((value) => /^[a-z0-9][a-z0-9_.-]{0,63}$/.test(value));
 const pinSchema = type({
   migrationId,
@@ -78,32 +83,19 @@ const stateSchema = type({
 }).onUndeclaredKey('reject');
 export type MigrationJournalState = typeof stateSchema.infer;
 const live = new Set<string>();
-export const migrationHash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const migrationHash = (value: unknown) => sha256Hex(JSON.stringify(value));
 export const migrationStorageHash = (value: Readonly<AppStorageObservation>) =>
   migrationHash({
     appUrn: value.appUrn,
-    daemonSha256: value.daemonSha256,
-    dockerSocket: value.dockerSocket,
-    hostBasePath: value.hostBasePath,
     hostPath: value.hostPath,
     containerPath: value.containerPath,
-    directory: value.directory,
-    mountTablesSha256: value.mountTablesSha256,
+    inode: value.directory.inode,
   });
 const fileIdentity = (info: BigIntStats) =>
   [info.dev, info.ino, info.uid, info.gid, info.mode, info.nlink, info.size, info.mtimeNs, info.ctimeNs].join(':');
 const directoryIdentity = (info: BigIntStats) => [info.dev, info.ino, info.uid, info.gid, info.mode].join(':');
 const canonicalPath = (value: string) =>
   path.isAbsolute(value) && path.resolve(value) === value && Buffer.byteLength(value) <= 4096 && !/[\0\r\n]/.test(value);
-const syncDirectory = async (directory: string) => {
-  const handle = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-};
-
 async function privateDirectory(directory: string, create: boolean) {
   if (!canonicalPath(directory)) throw migrationFailure();
   let current = '/';
@@ -120,36 +112,7 @@ async function privateDirectory(directory: string, create: boolean) {
   }
 }
 
-async function privateFile(file: string, maximum: number) {
-  const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const before = await handle.stat({ bigint: true });
-    if (
-      !before.isFile() ||
-      before.uid !== BigInt(process.geteuid?.() ?? -1) ||
-      before.nlink !== 1n ||
-      before.mode & 0o077n ||
-      before.size > BigInt(maximum)
-    )
-      throw migrationFailure();
-    const buffer = Buffer.alloc(Number(before.size) + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const read = await handle.read(buffer, length, buffer.length - length, null);
-      if (!read.bytesRead) break;
-      length += read.bytesRead;
-    }
-    if (
-      BigInt(length) !== before.size ||
-      fileIdentity(before) !== fileIdentity(await handle.stat({ bigint: true })) ||
-      fileIdentity(before) !== fileIdentity(await fs.lstat(file, { bigint: true }))
-    )
-      throw migrationFailure();
-    return buffer.subarray(0, length);
-  } finally {
-    await handle.close();
-  }
-}
+const privateFile = async (file: string, maximum: number) => (await readPrivateFile(file, { maximum, exact: true, fail: migrationFailure })).bytes;
 
 function validate(raw: unknown): MigrationJournalState {
   const state = stateSchema.assert(raw);
@@ -219,21 +182,12 @@ export class AppMigrationJournal {
     let current = '/';
     for (const part of root.split('/').filter(Boolean)) {
       current = path.join(current, part);
-      const info = await fs.lstat(current).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      });
+      const info = await fs.lstat(current).catch(absent);
       if (!info) return false;
       if (!info.isDirectory() || info.isSymbolicLink() || (current === root && (info.uid !== process.geteuid?.() || info.mode & 0o077)))
         throw migrationFailure();
     }
-    return fs.lstat(path.join(root, requestId)).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return false;
-        throw error;
-      },
-    );
+    return exists(path.join(root, requestId));
   }
 
   static async create(root: string, operation: MigrationOperation, storage: AppStorageWitness) {
@@ -244,7 +198,7 @@ export class AppMigrationJournal {
     try {
       await privateDirectory(root, true);
       await fs.mkdir(directory, { mode: 0o700 });
-      await syncDirectory(root);
+      await syncExactDirectory(root);
       const initial = await storage.use(async (_docker, observed) => {
         if (observed.appUrn !== input.appUrn) throw migrationFailure();
         return {
@@ -316,23 +270,14 @@ export class AppMigrationJournal {
   private async write(bytes: Buffer, exclusive = false) {
     await this.checkDirectory();
     if (bytes.length > 1024 * 1024) throw migrationFailure();
-    const temporary = path.join(this.directory, `.journal-${randomUUID()}.tmp`);
-    const handle = await fs.open(temporary, 'wx', 0o600);
-    try {
-      await handle.writeFile(bytes);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await this.checkDirectory();
-    if (exclusive) {
-      await fs.link(temporary, path.join(this.directory, 'journal.json'));
-      await fs.unlink(temporary);
-    } else {
-      if (!(await privateFile(path.join(this.directory, 'journal.json'), 1024 * 1024)).equals(this.#bytes)) throw migrationFailure();
-      await fs.rename(temporary, path.join(this.directory, 'journal.json'));
-    }
-    await syncDirectory(this.directory);
+    const file = path.join(this.directory, 'journal.json');
+    await writePrivateFile(file, bytes, {
+      exclusive,
+      check: async () => {
+        await this.checkDirectory();
+        if (!exclusive && !(await privateFile(file, 1024 * 1024)).equals(this.#bytes)) throw migrationFailure();
+      },
+    });
     this.#bytes = bytes;
   }
   async read(): Promise<Readonly<MigrationJournalState>> {
@@ -358,7 +303,7 @@ export class AppMigrationJournal {
       before.phase !== 'allocated' ||
       !canonicalPath(localDirectory) ||
       this.directory === localDirectory ||
-      this.directory.startsWith(localDirectory + '/')
+      this.directory.startsWith(`${localDirectory}/`)
     )
       throw migrationFailure();
     await this.save({ ...this.state, phase: 'capturing' });
@@ -368,7 +313,7 @@ export class AppMigrationJournal {
       if (!info.isDirectory() || String(info.dev) !== observed.directory.device || String(info.ino) !== observed.directory.inode)
         throw migrationFailure();
       await requireMigrationAppStopped(docker, before, observed);
-      await validateBackupTree(localDirectory, 'verbatim');
+      await validateBackupTree(localDirectory);
       let total = 0n;
       let count = 0;
       const audit = async (name: string): Promise<void> => {
@@ -390,32 +335,23 @@ export class AppMigrationJournal {
       if (output.stderr.trim()) throw migrationFailure();
       await fs.chmod(pending, 0o600);
       const entries = await archive.listTarGz(pending);
-      validateArchiveLinks(
-        entries,
-        (name) => {
-          const normalized = name.replace(/^(?:\.\/)+/, '').replace(/\/$/, '');
-          if (!normalized || normalized === '.') return 'app-data';
-          if (
-            path.posix.isAbsolute(normalized) ||
-            path.posix.normalize(normalized) !== normalized ||
-            normalized.split('/').includes('..') ||
-            normalized.includes('\\')
-          )
-            throw migrationFailure();
-          return `app-data/${normalized}`;
-        },
-        'verbatim',
-      );
+      validateArchiveLinks(entries, (name) => {
+        const normalized = name.replace(/^(?:\.\/)+/, '').replace(/\/$/, '');
+        if (!normalized || normalized === '.') return 'app-data';
+        if (
+          path.posix.isAbsolute(normalized) ||
+          path.posix.normalize(normalized) !== normalized ||
+          normalized.split('/').includes('..') ||
+          normalized.includes('\\')
+        )
+          throw migrationFailure();
+        return `app-data/${normalized}`;
+      });
       await requireMigrationAppStopped(docker, before, observed);
-      const handle = await fs.open(pending, constants.O_RDONLY | constants.O_NOFOLLOW);
-      try {
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
+      await syncFile(pending);
       await fs.link(pending, path.join(this.directory, 'before.tar.gz'));
       await fs.unlink(pending);
-      await syncDirectory(this.directory);
+      await syncExactDirectory(this.directory);
       return this.hashCheckpoint();
     });
     // A failed post-effect storage check must leave the operation in capturing.

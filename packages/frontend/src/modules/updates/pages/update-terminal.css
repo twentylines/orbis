@@ -37,7 +37,6 @@
 }
 .desktop-terminal-tools .btn {
   --orbis-control-height: 44px;
-  gap: 8px;
 }
 .desktop-terminal-status {
   width: 7px;

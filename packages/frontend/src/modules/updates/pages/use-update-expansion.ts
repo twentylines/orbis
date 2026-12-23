@@ -1,3 +1,4 @@
+import { pageScroller } from '@/desktop/page-scroll';
 import { routeScrollPane } from '@/desktop/window-viewport';
 import { type RefObject, useLayoutEffect, useRef } from 'react';
 
@@ -8,7 +9,7 @@ export function useUpdateExpansion(expanded: boolean, trigger: RefObject<HTMLBut
     const content = panel?.firstElementChild;
     const card = panel?.closest<HTMLElement>('.desktop-updates-host');
     if (!expanded || !panel || !content || !card) return;
-    const pane = routeScrollPane(card) ?? document.scrollingElement;
+    const pane = routeScrollPane(card) ?? pageScroller();
     if (!pane) return;
 
     // Scroll once, as soon as the growing pane has room for the final position.

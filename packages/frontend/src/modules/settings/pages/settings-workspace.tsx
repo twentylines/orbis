@@ -1,10 +1,11 @@
-import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   IconArchive,
   IconBrush,
   IconBuildingStore,
+  IconChevronLeft,
   IconFileText,
   IconHistory,
   IconInfoCircle,
@@ -17,10 +18,11 @@ import {
   IconShieldLock,
   IconX,
 } from '@tabler/icons-react';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { DialogVisibilityContext } from '@/components/ui/Dialog/Dialog';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { useDockBack } from '@/desktop/dock-back';
+import { useDockSections } from '@/desktop/dock-sections';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
 import { SecureConnectionIndicator } from '@/components/secure-connection-indicator';
 import { useReducedMotion } from '@/desktop/motion-preferences';
@@ -34,6 +36,7 @@ import {
 } from '../helpers/settings-catalogue';
 import './settings-page.css';
 import { SettingsSaveActions, SettingsSaveStatus } from './settings-save';
+import { useSettingsPush } from './settings-push';
 
 const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
   general: IconSettings,
@@ -56,15 +59,17 @@ export function SettingsPanel({
   id,
   label,
   entering = false,
+  still = false,
 }: {
   entering?: boolean;
+  still?: boolean;
   active: boolean;
   children: ReactNode;
   id: string;
   label: string;
 }) {
   const parentVisible = useContext(WindowVisibilityContext);
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion() || still;
   return (
     <WindowVisibilityContext.Provider value={parentVisible && active}>
       <DialogVisibilityContext.Provider value={parentVisible && active}>
@@ -73,6 +78,9 @@ export function SettingsPanel({
           hidden={!active}
           aria-label={label}
           className="settings-category-panel"
+          tabIndex={-1}
+          data-page-focus-align="managed"
+          style={{ outline: 'none' }}
           initial={!entering || reduced ? false : { opacity: 0, x: 12 }}
           animate={{ opacity: active ? 1 : 0, x: active || reduced ? 0 : 12 }}
           transition={{ duration: reduced ? 0 : 0.22, ease: [0.22, 0.68, 0.2, 1] }}
@@ -205,87 +213,153 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
   );
 }
 
+const compactWidth = 43;
+
+// Narrow windows show the categories as their own page of cards.
+function useCompactSettings(root: RefObject<HTMLDivElement | null>) {
+  const [compact, setCompact] = useState(false);
+  useLayoutEffect(() => {
+    const element = root.current;
+    if (!element || typeof ResizeObserver !== 'function') return;
+    const measure = () => {
+      const width = element.clientWidth;
+      if (width) setCompact(width <= compactWidth * Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [root]);
+  return compact;
+}
+
 export function SettingsWorkspace({
   current,
   access,
+  browsing = false,
+  targeted = false,
+  onBrowse,
   onSection,
   onSetting,
   panels,
 }: {
   current: SettingsSection;
   access: SettingsAccess;
+  browsing?: boolean;
+  targeted?: boolean;
+  onBrowse?: () => void;
   onSection: (section: SettingsSection) => void;
   onSetting: (entry: SettingEntry) => void;
   panels: Record<SettingsSection, ReactNode>;
 }) {
-  const active = current;
+  const root = useRef<HTMLDivElement>(null);
+  const compact = useCompactSettings(root);
+  const index = compact && browsing;
+  // The page sliding away keeps its category instead of falling back to the first.
+  const shown = useRef(current);
+  if (!index) shown.current = current;
+  const active = shown.current;
+  useSettingsPush(root, compact ? (index ? 'index' : active) : null, targeted);
   const [visited, setVisited] = useState<ReadonlySet<SettingsSection>>(() => new Set([active]));
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
   }, [active]);
+  const docked = useDockBack(compact && !index && onBrowse ? 'All settings' : null, () => onBrowse?.());
+  const ActiveIcon = sectionIcons[active];
   const sections = settingsSections.filter(
     (entry) => (entry.id !== 'https' || access.http === true) && (entry.id !== 'time-machine' || access.operator),
   );
+  useDockSections(
+    index
+      ? null
+      : {
+          path: '/settings',
+          label: 'Settings',
+          items: sections.map(({ id, label }) => ({ id, label, disabled: id === 'time-machine' })),
+          current: active,
+          choose: (id) => {
+            const chosen = sections.find((entry) => entry.id === id);
+            if (chosen) onSection(chosen.id);
+          },
+        },
+  );
   return (
-    <div className="settings-workspace">
+    <div ref={root} className="settings-workspace" data-compact={compact || undefined}>
       <RouteHeaderToolbar>
+        {compact && !index ? (
+          <div className={`settings-mobile-heading${docked ? ' desktop-page-title' : ''}`}>
+            {docked ? (
+              <span className="desktop-window-icon" aria-hidden="true">
+                <ActiveIcon size={19} stroke={1.8} />
+              </span>
+            ) : (
+              <button type="button" aria-label="All settings" onClick={onBrowse}>
+                <IconChevronLeft size={22} aria-hidden="true" />
+              </button>
+            )}
+            <h2>{settingsSections.find((entry) => entry.id === active)?.label}</h2>
+          </div>
+        ) : null}
         <SettingsSaveActions />
-        <SettingsSearch access={access} onSetting={onSetting} />
+        {compact ? null : <SettingsSearch access={access} onSetting={onSetting} />}
         <SecureConnectionIndicator compact />
       </RouteHeaderToolbar>
       <SettingsSaveStatus />
       <div className="settings-layout">
-        <nav className="settings-sidebar" aria-label="Settings categories">
-          <SelectionGroup className="settings-category-list">
+        {compact ? null : (
+          <nav className="settings-sidebar" aria-label="Settings categories">
+            <SelectionGroup className="settings-category-list">
+              {sections.map((entry) => {
+                const Icon = sectionIcons[entry.id];
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    disabled={entry.id === 'time-machine'}
+                    aria-pressed={active === entry.id}
+                    onClick={() => onSection(entry.id)}
+                  >
+                    <Icon size={20} stroke={1.75} aria-hidden="true" />
+                    <strong>{entry.label}</strong>
+                  </button>
+                );
+              })}
+            </SelectionGroup>
+          </nav>
+        )}
+        {compact ? (
+          <nav className="settings-index" aria-label="Settings categories" hidden={!index}>
+            <SettingsSearch access={access} onSetting={onSetting} />
             {sections.map((entry) => {
               const Icon = sectionIcons[entry.id];
               return (
                 <button
                   key={entry.id}
                   type="button"
+                  className="settings-index-card"
+                  data-settings-section={entry.id}
                   disabled={entry.id === 'time-machine'}
-                  aria-pressed={active === entry.id}
                   onClick={() => onSection(entry.id)}
                 >
-                  <Icon size={20} stroke={1.75} aria-hidden="true" />
-                  <strong>{entry.label}</strong>
+                  <span className="settings-index-icon">
+                    <Icon size={20} stroke={1.75} aria-hidden="true" />
+                  </span>
+                  <span>
+                    <strong>{entry.label}</strong>
+                    <small>{entry.detail}</small>
+                  </span>
                 </button>
               );
             })}
-          </SelectionGroup>
-        </nav>
-        <div className="settings-mobile-navigation">
-          <Select
-            value={active}
-            onValueChange={(value) => {
-              const next = settingsSections.find((entry) => entry.id === value);
-              if (next) onSection(next.id);
-            }}
-          >
-            <SelectTrigger aria-label="Settings category">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {sections.map((entry) => {
-                const Icon = sectionIcons[entry.id];
-                return (
-                  <SelectItem key={entry.id} disabled={entry.id === 'time-machine'} value={entry.id} textValue={entry.label}>
-                    <span className="settings-category-choice">
-                      <Icon size={20} stroke={1.75} aria-hidden="true" />
-                      <span>{entry.label}</span>
-                    </span>
-                  </SelectItem>
-                );
-              })}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="settings-content">
+          </nav>
+        ) : null}
+        <div className="settings-content" hidden={index}>
           {settingsSections
             .filter((entry) => visited.has(entry.id) || entry.id === active)
             .map((entry) => (
               <SettingsPanel
                 entering={!visited.has(entry.id)}
+                still={compact}
                 key={entry.id}
                 id={`settings-panel-${entry.id}`}
                 label={entry.label}

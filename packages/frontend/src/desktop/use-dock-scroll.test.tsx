@@ -7,7 +7,7 @@ import { useTabFocus } from './use-tab-focus';
 
 vi.mock('./window-viewport', () => ({ useDesktopWindows: () => true }));
 
-function Desktop({ route, mode = 'auto' }: { route: string; mode?: 'auto' | 'scroll' }) {
+function Desktop({ route, mode = 'auto' }: { route: string; mode?: 'auto' | 'scroll' | 'corner' }) {
   useTabFocus();
   const ref = useRef<HTMLElement>(null);
   const dock = useDockScroll(ref, route, true, mode);
@@ -16,6 +16,9 @@ function Desktop({ route, mode = 'auto' }: { route: string; mode?: 'auto' | 'scr
       <nav ref={ref} data-compact={dock.collapsed}>
         <button type="button" className="desktop-dock-reveal" onClick={dock.expand}>
           Show
+        </button>
+        <button type="button" onClick={dock.collapse}>
+          Hide
         </button>
         <button type="button" className="desktop-dock-main">
           Monitor
@@ -60,6 +63,28 @@ test('auto-hide lets the user navigate again until the idle timer expires', () =
   expect(dock.dataset.compact).toBe('false');
   act(() => vi.advanceTimersByTime(1));
   expect(dock.dataset.compact).toBe('true');
+});
+
+test('the corner menu opens on request, stays open and is closed only by its user', () => {
+  const view = render(<Desktop route="/updates" mode="corner" />);
+  const nav = view.getByRole('navigation');
+  expect(nav.dataset.compact).toBe('true');
+  fireEvent.click(view.getByText('Show'));
+  act(() => vi.advanceTimersByTime(10_000));
+  expect(nav.dataset.compact).toBe('false');
+  fireEvent.click(view.getByText('Hide'));
+  expect(nav.dataset.compact).toBe('true');
+  const mouse = (target: Element, type: string) => fireEvent(target, new PointerEvent(type, { bubbles: true, pointerType: 'mouse' }));
+  mouse(view.getByText('Show'), 'pointermove');
+  expect(nav.dataset.compact).toBe('true');
+  mouse(nav, 'pointerleave');
+  mouse(view.getByText('Show'), 'pointermove');
+  expect(nav.dataset.compact).toBe('false');
+  mouse(nav, 'pointerleave');
+  act(() => vi.advanceTimersByTime(349));
+  expect(nav.dataset.compact).toBe('false');
+  act(() => vi.advanceTimersByTime(1));
+  expect(nav.dataset.compact).toBe('true');
 });
 
 test('only page travel compacts and reopens the menu bar', () => {

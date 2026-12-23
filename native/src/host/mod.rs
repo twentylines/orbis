@@ -1,0 +1,279 @@
+//! What the dashboard may ask of the server itself.
+
+mod battery;
+pub mod counters;
+mod dbus;
+pub mod drives;
+mod nearby;
+pub mod packages;
+pub mod processes;
+pub mod restart;
+pub mod sample;
+pub mod sensors;
+mod tailscale;
+mod updates;
+
+use std::io;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::backup::{Backups, Order};
+use crate::config::Config;
+use crate::docker::Docker;
+use crate::http::{Request, Response};
+use crate::json::Json;
+use crate::systemd::Systemd;
+use counters::Counters;
+use drives::Drives;
+use nearby::Nearby;
+use packages::Packages;
+use processes::Processes;
+use restart::Restart;
+use sensors::Sensors;
+use tailscale::Tailscale;
+use updates::Updates;
+
+const BODY: usize = 1 << 20;
+
+pub struct Host {
+    counters: Arc<Counters>,
+    processes: Arc<Processes>,
+    sensors: Arc<Sensors>,
+    drives: Arc<Drives>,
+    nearby: Nearby,
+    packages: Packages,
+    restart: Arc<Restart>,
+    tailscale: Arc<Tailscale>,
+    updates: Updates,
+    backups: Option<Backups>,
+    config: Config,
+}
+
+fn decoded(text: &str) -> String {
+    String::from_utf8(crate::files::unescape(text, b'%', 2, 16)).unwrap_or_default()
+}
+
+/// Says what actually went wrong, because a vague message helps nobody.
+fn reason(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::TimedOut => "The server took too long to answer.".to_owned(),
+        // What the system itself says needs an introduction. Orbis's own words do not.
+        _ if error.raw_os_error().is_some() => format!("The server could not do this: {error}"),
+        _ => error.to_string(),
+    }
+}
+
+fn answered(good: u16, result: io::Result<Value>) -> Response {
+    match result {
+        Ok(value) => Response::json(good, &value),
+        Err(error) => Response::json(409, &json!({ "error": reason(&error) })),
+    }
+}
+
+impl Host {
+    pub fn new(config: Config, program: PathBuf) -> Arc<Self> {
+        let state = &config.state.join("state");
+        let backups = config.root.as_deref().map(|root| {
+            let docker = Docker::context(&config.context);
+            Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
+        });
+        Arc::new(Self {
+            counters: Counters::new("/proc", "/sys"),
+            processes: Processes::new("/proc"),
+            sensors: Sensors::new("/sys"),
+            drives: Drives::new(state),
+            nearby: Nearby::new(state),
+            updates: Updates::new(&config, program.clone(), Box::new(Systemd)),
+            packages: Packages::new(state, program, Box::new(Systemd)),
+            restart: Restart::new(state, Box::new(Systemd)),
+            backups,
+            tailscale: Tailscale::new(config.root.clone(), state, Box::new(Systemd)),
+            config,
+        })
+    }
+
+    fn status(&self) -> Value {
+        let docker = Docker::context(&self.config.context);
+        let mut status = crate::status::describe(
+            &docker,
+            &Systemd,
+            self.config.root.clone(),
+            &self.config.state,
+            u64::MAX,
+        );
+        let mut capabilities = packages::capabilities();
+        capabilities.push("release-channels.v1");
+        status["capabilities"] = capabilities.into();
+        status
+    }
+
+    fn respond(&self, request: &Request) -> Response {
+        let answer = |value: Value| answered(200, Ok(value));
+        let body = request.json().unwrap_or_default();
+        let field = |name: &str| body[name].text();
+        match (request.method.as_str(), request.path.as_str()) {
+            ("GET", "/v1/status") => answer(self.status()),
+            ("GET", "/v1/telemetry") => answer(self.counters.read()),
+            ("GET", "/v1/processes") => answer(self.processes.read()),
+            ("GET", "/v1/sensors") => answer(self.sensors.read()),
+            ("GET", "/v1/drives") => answer(self.drives.read()),
+            ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
+            ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
+            ("POST", "/v1/drives/tools/apply") => {
+                answered(202, self.packages.apply(field("planId"), Some("smart-tools")))
+            }
+            ("GET", "/v1/discovery/status") => answer(self.nearby.status()),
+            ("GET", "/v1/discovery/interfaces") => answered(200, Nearby::interfaces()),
+            ("POST", "/v1/discovery/scan") => answered(200, self.nearby.search(field("interface"))),
+            ("POST", "/v1/discovery/configure" | "/v1/discovery/configure-address") => {
+                answered(200, self.nearby.configure(&body))
+            }
+            ("POST", "/v1/discovery/policy") => {
+                answered(200, self.nearby.choose(body["enabled"] == true, &body["configuration"]))
+            }
+            ("POST", "/v1/discovery/suspend") => answer(self.nearby.stop()),
+            ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
+            ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
+            ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),
+            ("GET", "/v1/packages") => answer(self.packages.inventory()),
+            ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
+            ("GET", "/v1/packages/changelog") => {
+                let name = request.query.strip_prefix("name=").unwrap_or_default();
+                answered(200, self.packages.changelog(&decoded(name)))
+            }
+            ("POST", "/v1/packages/setup") => answered(202, self.packages.set_up()),
+            ("POST", "/v1/packages/refresh") => answered(202, self.packages.refresh()),
+            ("POST", "/v1/packages/plan") => answered(200, self.packages.review(&body["names"])),
+            ("POST", "/v1/packages/apply") => answered(202, self.packages.apply(field("planId"), None)),
+            ("POST", "/v1/channel") => answered(200, self.updates.choose(&body)),
+            ("POST", "/v1/plan") => answered(200, self.updates.review(field("tag"), body["returnToStable"] == true)),
+            ("POST", "/v1/download") => answered(200, self.updates.download(field("planId"))),
+            ("POST", "/v1/apply") => answered(202, self.updates.apply(field("planId"))),
+            ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
+            ("GET", "/v1/restart") => answer(self.restart.status()),
+            ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
+            ("POST", "/v1/restart/apply") => answered(202, self.restart.apply(field("planId"))),
+            (method, path) if path.starts_with("/v1/backups") => {
+                let good = if method == "GET" { 200 } else { 202 };
+                answered(good, self.backup(method, path, &body))
+            }
+            _ => Response::json(404, &json!({ "error": "This server cannot do that." })),
+        }
+    }
+
+    fn backup(&self, method: &str, path: &str, body: &Value) -> io::Result<Value> {
+        let backups = self
+            .backups
+            .as_ref()
+            .ok_or_else(|| packages::refuse("Orbis does not know where its data is. Run the Orbis install command."))?;
+        let id = body["id"].text();
+        let owner = body["owner"].as_u64().unwrap_or_default();
+        let password = body["password"].as_str();
+        let told = |backup: crate::backup::Backup| json!(backup);
+        match (method, path) {
+            ("GET", "/v1/backups") => Ok(backups.list()),
+            ("POST", "/v1/backups") => backups
+                .make(&Order {
+                    owner,
+                    password,
+                    media: body["media"] == true,
+                    label: body["label"].as_str().map(str::to_owned),
+                })
+                .map(told),
+            ("POST", "/v1/backups/keep") => backups.keep_for(
+                body["hours"].as_u64().unwrap_or_default(),
+                body["revision"].as_u64().unwrap_or_default(),
+            ),
+            ("POST", "/v1/backups/receive") => backups.receive(owner, body["from"].as_str()).map(told),
+            ("POST", "/v1/backups/received") => backups.received(id).map(told),
+            ("POST", "/v1/backups/check") => backups.check(id, password).map(told),
+            ("POST", "/v1/backups/restore") => backups.restore(id, body["seal"].text()),
+            ("POST", "/v1/backups/restore/cancel") => backups.cancel_restore(id),
+            ("POST", "/v1/backups/cancel") => backups.cancel(id).map(told),
+            ("POST", "/v1/backups/remove") => backups.remove(id).map(|()| json!({ "removed": true })),
+            _ => Err(packages::refuse("This server cannot do that.")),
+        }
+    }
+
+    fn serve(&self, mut stream: UnixStream) {
+        let limit = || Instant::now() + Duration::from_secs(10);
+        let response = match Request::read(&mut stream, BODY, limit()) {
+            Ok(request) => self.respond(&request),
+            Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),
+        };
+        let _ = response.write(&mut stream, false, limit());
+    }
+
+    pub fn run(self: &Arc<Self>, listener: &UnixListener) -> io::Result<()> {
+        let own = Arc::clone(self);
+        // Apps stopped by a backup that was cut short have to come back without anyone asking.
+        std::thread::Builder::new().spawn(move || {
+            if let Some(backups) = &own.backups {
+                backups.keep();
+            }
+        })?;
+        let tailscale = Arc::clone(&self.tailscale);
+        std::thread::Builder::new()
+            .stack_size(256 << 10)
+            .spawn(move || tailscale.keep())?;
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let host = Arc::clone(self);
+                    std::thread::Builder::new()
+                        .stack_size(512 << 10)
+                        .spawn(move || host.serve(stream))?;
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::Interrupted | io::ErrorKind::ConnectionAborted
+                    ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http;
+
+    #[test]
+    fn answers_on_its_socket() {
+        let root = crate::fake::Folder::new("host");
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        let own = root.join("host.sock");
+        let config = Config {
+            root: None,
+            context: "default".to_owned(),
+            state: root.clone(),
+            releases: None,
+        };
+        let host = Host::new(config, "/bin/true".into());
+        let listener = UnixListener::bind(&own).unwrap();
+        std::thread::spawn(move || host.run(&listener));
+        let ask = |method: &str, path: &str, body: Option<&Value>| {
+            http::call(&own, method, path, &[], body, BODY, Duration::from_secs(5)).unwrap()
+        };
+        let reply = ask("GET", "/v1/telemetry", None);
+        assert_eq!((reply.status, &reply.json().unwrap()["available"]), (200, &json!(true)));
+        let refused = ask("POST", "/v1/drives/test", Some(&json!({ "id": 5 })));
+        assert_eq!(
+            (refused.status, refused.json().unwrap()["error"].is_string()),
+            (409, true)
+        );
+        assert_eq!(
+            ask("POST", "/v1/restart/apply", Some(&json!({ "planId": "x" }))).status,
+            409
+        );
+        assert_eq!(ask("GET", "/v1/packages/job", None).json().unwrap()["job"], Value::Null);
+        assert_eq!(ask("GET", "/v1/unknown", None).status, 404);
+        assert_eq!(decoded("libstdc%2B%2B6%3Aamd64%"), "libstdc++6:amd64%");
+    }
+}

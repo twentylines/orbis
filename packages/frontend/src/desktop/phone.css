@@ -1,0 +1,468 @@
+/* biome-ignore-all lint/complexity/noImportantStyles: These rules undo Tabler spacing and flex utilities, which are !important themselves. */
+/* One spacing scale for narrow windows: 10px around the page, 16px inside it,
+   8px between cards and 12px within them. Page styles load later, so these
+   rules carry the shell in their selectors. */
+@media (max-width: 760px) {
+  .orbis-theme.desktop {
+    --orbis-compact-panel-space: 14px;
+    --orbis-compact-section-gap: 10px;
+  }
+
+  .desktop .desktop-main .desktop-route-page {
+    --desktop-window-gutter: 16px;
+    --desktop-route-header-gap: 8px;
+  }
+  .desktop .desktop-main .desktop-route-page .desktop-page-heading {
+    gap: 8px 12px;
+    padding-block: 12px 0;
+  }
+  .desktop .desktop-route-page .desktop-page-label,
+  .desktop .desktop-route-page .settings-mobile-heading {
+    min-block-size: 36px;
+  }
+  .desktop .desktop-route-page .desktop-page-title > .desktop-window-icon {
+    margin-inline-start: -3px;
+  }
+  .desktop .desktop-route-page .app-workspace > .app-workspace-hero:first-child {
+    padding-block-start: 10px;
+  }
+  .desktop .desktop-route-page .custom-app-create-header {
+    margin-block-end: 14px;
+    padding-block-end: 0;
+  }
+  .desktop .desktop-route-page .desktop-window-content {
+    padding-bottom: calc(var(--orbis-dock-height, 56px) + var(--orbis-dock-bottom) + 14px + var(--orbis-viewport-lift, 0px));
+  }
+  /* The shorter title needs scrolling rows gone before they reach it. */
+  :root[data-orbis-header-glass="true"] .desktop .desktop-route-page[data-header-internal-scroll] .desktop-page-heading + .desktop-window-content {
+    mask-image: linear-gradient(
+      to bottom,
+      transparent calc(var(--fade-end) - 12px),
+      rgb(0 0 0 / 25%) calc(var(--fade-end) - 8px),
+      rgb(0 0 0 / 66%) calc(var(--fade-end) - 4px),
+      black var(--fade-end)
+    );
+  }
+
+  .desktop .desktop-main:has(> .desktop-view-home .workspace-grid) {
+    padding-bottom: calc(var(--orbis-dock-height, 56px) + var(--orbis-dock-bottom) + 14px);
+  }
+  .desktop .desktop-view-home .workspace {
+    padding-inline: 0;
+  }
+  .desktop .workspace .workspace-heading {
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  .desktop .workspace :is(.workspace-grid, .workspace-main-stack) {
+    gap: 10px;
+  }
+  .desktop .workspace .workspace-section-heading {
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .desktop .workspace .workspace-section-heading > a {
+    min-height: 32px;
+    margin-block: -4px;
+  }
+  .desktop .workspace .workspace-app-heading-text {
+    display: block;
+  }
+  .desktop .workspace .workspace-section-heading .workspace-app-counts {
+    padding: 0;
+    translate: none;
+    border: 0;
+    background: none;
+    line-height: 1.4;
+  }
+
+  .desktop .desktop-route-page .app-library-add-actions,
+  .desktop .desktop-updates .desktop-updates-toolbar-actions {
+    display: flex;
+    gap: 8px;
+    width: 100%;
+  }
+  .desktop .desktop-route-page .app-library-add-actions > button {
+    flex: 1 1 max-content;
+    padding-inline: 8px;
+  }
+  .desktop .desktop-route-page .app-library-controls {
+    flex-wrap: nowrap;
+    margin-bottom: 8px;
+  }
+  .desktop .desktop-route-page .app-library-controls :is(.app-library-find, .app-library-clear, label) {
+    flex: none;
+  }
+  .desktop .desktop-route-page .app-library-controls label:has(.app-library-category),
+  .desktop .desktop-route-page .app-library-controls .app-library-category {
+    flex: 1 1 0;
+    inline-size: auto;
+    min-width: 0;
+  }
+  .desktop .desktop-route-page .app-library-controls :is(button, .orbis-control-label) {
+    font-size: 0.8125rem;
+    white-space: nowrap;
+  }
+  .desktop .desktop-route-page .app-library-controls :is(.app-library-category .orbis-select-value, .app-library-category .orbis-control-label) {
+    margin-block: -5px;
+    padding-block: 5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .desktop .desktop-route-page .app-library-meta {
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .desktop .desktop-route-page .orbis-managed-apps .desktop-installed-grid {
+    grid-auto-rows: auto;
+    gap: 8px;
+  }
+  .desktop .desktop-route-page .orbis-managed-apps .app-tile {
+    min-height: 0;
+  }
+  .desktop .desktop-route-page .orbis-managed-apps .desktop-installed-grid .app-tile .app-tile-body {
+    --app-logo-size: 44px;
+    align-items: center !important;
+    min-height: 0;
+    padding: 11px;
+    gap: 12px !important;
+  }
+  .desktop .desktop-route-page .orbis-managed-apps .desktop-installed-grid .app-tile .app-tile-copy {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 10px;
+  }
+  .desktop .desktop-route-page .app-tile-copy > .app-tile-description {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+    margin: 0;
+    overflow: hidden;
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+  .desktop .desktop-route-page .app-tile-copy > .app-tile-health {
+    grid-area: 1 / 2;
+    margin: 0;
+  }
+  .desktop .desktop-route-page .app-tile-copy > .app-tile-notice {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+
+  .desktop .orbis-store .orbis-store-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .desktop .orbis-store .orbis-store-toolbar > .orbis-store-search {
+    flex: 1 1 calc(100% - 52px);
+  }
+  .desktop .orbis-store .orbis-store-toolbar > .orbis-store-refresh {
+    order: 1;
+    flex: 0 0 44px;
+  }
+  .desktop .orbis-store .orbis-store-toolbar > :is(.orbis-store-view-choice, .orbis-store-filters) {
+    order: 2;
+    flex: 1 1 0;
+    min-width: min(100%, 9rem);
+  }
+  .desktop .orbis-store .orbis-store-toolbar > .orbis-store-filters:has(.orbis-store-source) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    flex-basis: 100%;
+    gap: 8px;
+  }
+  .desktop .orbis-store .orbis-store-toolbar .orbis-store-category {
+    min-inline-size: 0;
+  }
+  .desktop .orbis-store .orbis-store-category .orbis-select-trigger {
+    padding-inline: 12px;
+    text-align: start;
+  }
+  .desktop .orbis-store .orbis-store-category .orbis-select-trigger > .orbis-select-value {
+    justify-content: flex-start;
+  }
+  .desktop .orbis-store .orbis-store-view-choice {
+    border-radius: 12px;
+    padding: 3px;
+  }
+  .desktop .orbis-store .orbis-store-view-choice > button {
+    min-height: 36px;
+    padding: 4px 8px;
+  }
+  .desktop .orbis-store .orbis-store-result-heading {
+    min-height: 0;
+    margin-bottom: 8px;
+  }
+  .desktop .orbis-store .orbis-store-result-heading h2 {
+    font-size: 1.0625rem;
+    letter-spacing: -0.02em;
+  }
+  .desktop .orbis-store .orbis-store-tile.app-tile.orbis-store-tile-catalogue {
+    grid-template-columns: 44px minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 11px;
+  }
+  .desktop .orbis-store .orbis-store-tile-catalogue .orbis-store-logo {
+    --app-logo-size: 44px;
+  }
+  .desktop .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-copy {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0 12px;
+  }
+  .desktop .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-description {
+    min-height: 0;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+  .desktop .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-footer {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-content: flex-end;
+    min-height: 44px;
+    margin: 0;
+  }
+  .desktop .orbis-store .orbis-store-tile-footer > span:empty:not(.orbis-store-install-slot) {
+    display: none;
+  }
+  .desktop .orbis-store :is(.orbis-store-install-slot, .orbis-store-quick-install.btn) {
+    width: 4.75rem;
+  }
+  .desktop .orbis-store .orbis-store-quick-install.btn {
+    inset-inline-end: 12px;
+    inset-block: 50% auto;
+    translate: 0 -50%;
+  }
+
+  .desktop .desktop-monitor .monitor-sections,
+  .desktop .settings-category-panel .appearance-section {
+    gap: 12px;
+  }
+  .desktop .desktop-monitor .monitor-page-heading {
+    gap: 8px 16px;
+    margin-bottom: 10px;
+  }
+  .desktop .desktop-monitor .monitor-page-heading h2 {
+    margin: 0;
+    font-size: 1.125rem;
+  }
+  /* The section picker directly above already names this page. */
+  .desktop .desktop-monitor .monitor-overview-panel > .monitor-page-heading h2 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .desktop .desktop-monitor .desktop-host-overview {
+    margin-bottom: 14px;
+  }
+  .desktop .desktop-monitor .monitor-summary-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr));
+  }
+  .desktop .desktop-monitor .monitor-summary-stat {
+    gap: 6px;
+    padding: 12px;
+  }
+  .desktop .desktop-monitor .monitor-system-facts {
+    gap: 10px 16px;
+    margin-top: 14px;
+    padding-top: 12px;
+  }
+  .desktop .desktop-monitor .monitor-system-facts dt,
+  .desktop .settings-category-panel .settings-save-fields .d-flex > h2 {
+    margin-bottom: 0;
+  }
+
+  .desktop .desktop-updates .desktop-updates-toolbar {
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .desktop .desktop-updates .desktop-updates-tabs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr));
+    gap: 4px;
+    width: 100%;
+    padding: 3px;
+    border-radius: 12px;
+  }
+  .desktop .desktop-updates .desktop-updates-tabs button {
+    min-height: 36px;
+    border-radius: 9px;
+  }
+  .desktop .desktop-updates .desktop-updates-toolbar-actions > * {
+    flex: 1 1 max-content;
+    width: auto;
+    padding-inline: 8px;
+  }
+  .desktop .desktop-updates .desktop-updates-card {
+    --update-section-gap: 12px;
+    padding: 14px;
+  }
+  .desktop .desktop-updates .desktop-updates-product {
+    grid-template-columns: 40px minmax(0, 1fr);
+    justify-items: stretch;
+    gap: 0 12px;
+    text-align: start;
+  }
+  .desktop .desktop-updates .desktop-updates-product > .desktop-updates-product-head {
+    grid-area: 1 / 2;
+    gap: 0;
+  }
+  .desktop .desktop-updates .desktop-updates-product-head h2 {
+    font-size: 1.125rem;
+    letter-spacing: normal;
+  }
+  .desktop .desktop-updates .desktop-updates-product > .desktop-updates-artwork {
+    grid-area: 1 / 1;
+    inline-size: 40px;
+  }
+  .desktop .desktop-updates .desktop-updates-product > .desktop-updates-product-content {
+    grid-area: 2 / 1 / auto / -1;
+    padding-block-end: 0;
+  }
+  .desktop .desktop-updates .desktop-updates-card-orbis .desktop-update-summary {
+    justify-items: stretch;
+    gap: 10px;
+  }
+  .desktop .desktop-updates .desktop-updates-card-orbis .desktop-update-summary > div:not(:empty) {
+    margin-top: 8px;
+  }
+  .desktop .desktop-updates .desktop-host-package-error {
+    margin-block: 8px 0;
+  }
+  .desktop .desktop-updates .desktop-sentinel-readings {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .desktop .desktop-updates .desktop-sentinel-product {
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 12px;
+  }
+  .desktop .desktop-updates .desktop-sentinel-health dd {
+    font-size: 0.9375rem;
+  }
+  .desktop .desktop-updates .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .desktop .desktop-updates .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"]) .desktop-sentinel-health {
+    grid-column: 1;
+    text-align: start;
+  }
+  .desktop .desktop-updates .desktop-sentinel-notice {
+    padding-block-start: 8px;
+  }
+
+  /* The page heading directly above already names this view. */
+  .desktop .desktop-route-page .task-centre-heading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .desktop .desktop-route-page .task-centre-view .task-centre-scroll {
+    --task-centre-scroll-top: 0px;
+  }
+  .orbis-theme .task-centre-view .task-centre-search {
+    margin-bottom: 8px;
+  }
+  .orbis-theme .task-centre-view .task-centre-summary {
+    grid-template-columns: minmax(0, 1fr) fit-content(45%) minmax(0, 1fr);
+    margin-bottom: 8px;
+  }
+  .orbis-theme .task-centre-view .task-centre-summary button {
+    display: grid;
+    place-content: start;
+    gap: 0;
+    padding-inline: 12px;
+  }
+  .orbis-theme .task-centre-view .task-centre-summary button span {
+    line-height: 1.3;
+  }
+
+  .desktop .desktop-route-page[data-route-section="settings"] .desktop-page-toolbar {
+    flex: 1 1 100%;
+    gap: 8px;
+  }
+  .desktop .desktop-route-page .desktop-page-title,
+  .desktop .workspace .workspace-app-list,
+  .desktop .orbis-store .orbis-store-grid,
+  .desktop .desktop-monitor :is(.monitor-summary-grid, .desktop-host-overview),
+  .desktop .desktop-updates .desktop-updates-grid,
+  .desktop .desktop-settings .settings-security,
+  .desktop .desktop-settings .settings-store-groups,
+  .desktop .desktop-settings .settings-update-groups,
+  .desktop .desktop-settings .appearance,
+  .desktop .desktop-settings .settings-general-form,
+  .desktop .settings-category-panel .settings-save-fields {
+    gap: 8px;
+  }
+  .desktop
+    .desktop-main
+    .desktop-settings
+    .settings-category-panel
+    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section) {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .desktop .desktop-settings .settings-category-panel .automatic-updates-settings {
+    margin-top: 0;
+  }
+  .desktop .settings-category-panel .automatic-updates-settings > p > .btn {
+    display: flex;
+    width: max-content;
+    margin: 8px 0 0 !important;
+  }
+  .desktop .settings-category-panel .release-channel-state {
+    margin-top: 10px;
+  }
+  .desktop .settings-category-panel :is(.settings-group > div:last-child, .settings-group > div:last-child > .mb-4:last-child, .alert:last-child),
+  .desktop .settings-category-panel .settings-save-fields :is(.mb-3, .mb-2) {
+    margin-bottom: 0 !important;
+  }
+  .desktop .settings-category-panel .settings-general-form {
+    margin-top: 0 !important;
+  }
+  .desktop .settings-category-panel .settings-general-form > form {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+  .desktop .settings-category-panel .settings-save-fields :is(.settings-general-toggles, div:has(> .d-flex > h2)) {
+    display: contents;
+  }
+  .desktop .settings-category-panel .settings-save-fields :is(.settings-general-toggles > div, div:has(> .d-flex > h2) > div:not(.d-flex)),
+  .desktop .settings-category-panel .settings-save-fields > div:not(.settings-general-toggles, :has(> .d-flex > h2)) {
+    margin: 0 !important;
+    padding: 14px;
+    border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
+  }
+  .orbis-theme.desktop .desktop-settings .settings-category-panel .settings-save-fields .settings-general-toggles > div {
+    padding-block: 3px;
+  }
+  .desktop .settings-category-panel .settings-save-fields div:has(> .d-flex > h2) > :is(.d-flex, p) {
+    margin: 8px 2px 0 !important;
+  }
+  .desktop .settings-category-panel .settings-save-fields .d-flex:has(> h2) {
+    align-items: center;
+  }
+}
+/* Safari zooms the page into any field with smaller text. */
+@media (max-width: 760px) and (pointer: coarse) {
+  body .desktop-search-surface .desktop-search-input input,
+  body :is(.desktop, .orbis-dialog-content) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea) {
+    font-size: 1rem;
+  }
+}

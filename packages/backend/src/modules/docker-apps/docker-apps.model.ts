@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, SHA256 } from '@/common/values';
 import type Dockerode from 'dockerode';
 import type { DockerApp } from '@runtipi/common/schemas';
 
@@ -13,11 +13,7 @@ const canonicalValue = (value: unknown): unknown => {
   }
   return value;
 };
-export const dockerAppHash = (value: unknown) =>
-  createHash('sha256')
-    .update(JSON.stringify(canonicalValue(value)))
-    .digest('hex');
-export const dockerId = /^[a-f0-9]{64}$/;
+export const dockerAppHash = (value: unknown) => sha256Hex(JSON.stringify(canonicalValue(value)));
 export const orderedDockerMounts = <Mount extends { Destination: string }>(mounts: readonly Mount[] = []) =>
   [...mounts].sort((a, b) => a.Destination.localeCompare(b.Destination));
 
@@ -42,7 +38,7 @@ export const protectedDockerContainer = (container: Dockerode.ContainerInfo) => 
     (['runtipi', 'orbis'].includes(project ?? '') && coreNames.has(service ?? '')) ||
     (controllerImage.test(container.Image) && (!service || coreNames.has(service))) ||
     ['controller', 'installer'].includes(labels['io.orbis.role'] ?? '') ||
-    (dockerId.test(process.env.HOSTNAME ?? '') && container.Id === process.env.HOSTNAME)
+    (SHA256.test(process.env.HOSTNAME ?? '') && container.Id === process.env.HOSTNAME)
   );
 };
 

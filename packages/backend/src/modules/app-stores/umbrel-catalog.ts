@@ -1,3 +1,4 @@
+import { isRecord, sha256Hex } from '@/common/values';
 import crypto from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import { APP_CATEGORIES, appInfoSchema, dynamicComposeSchemaYaml, type AppCategory, type AppInfo } from '@runtipi/common/schemas';
@@ -9,7 +10,6 @@ export const UMBREL_TEXT_LIMIT = 256 * 1024;
 export const UMBREL_ASSET_LIMIT = 16 * 1024 * 1024;
 const identifier = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
 const serviceIdentifier = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
-const record = (value: unknown): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 function reject(reason: string): never {
   throw new Error(reason);
 }
@@ -94,7 +94,7 @@ function environment(value: unknown): Record<string, string> {
         const index = (item as string).indexOf('=');
         return [(item as string).slice(0, index), (item as string).slice(index + 1)];
       })
-    : record(value)
+    : isRecord(value)
       ? Object.entries(value)
       : reject('Invalid Umbrel environment.');
   const result: Record<string, string> = {};
@@ -108,13 +108,13 @@ function environment(value: unknown): Record<string, string> {
 }
 
 function translateCompose(input: unknown, id: string, manifest: Record<string, unknown>, urn: AppUrn) {
-  if (!record(input) || !record(input.services)) reject('Umbrel Compose services are missing.');
+  if (!isRecord(input) || !isRecord(input.services)) reject('Umbrel Compose services are missing.');
   for (const key of Object.keys(input))
     if (!['version', 'services'].includes(key) && !key.startsWith('x-')) reject(`Unsupported Umbrel Compose option: ${key}.`);
   const names = Object.keys(input.services);
   if (names.length < 2 || names.length > 32 || names.some((name) => !serviceIdentifier.test(name))) reject('Unsupported Umbrel service list.');
   const proxy = input.services.app_proxy;
-  if (!record(proxy) || Object.keys(proxy).some((key) => key !== 'environment')) reject('Umbrel application gateway requires an adapter.');
+  if (!isRecord(proxy) || Object.keys(proxy).some((key) => key !== 'environment')) reject('Umbrel application gateway requires an adapter.');
   const proxyEnv = environment(proxy.environment);
   if (Object.keys(proxyEnv).some((key) => !['APP_HOST', 'APP_PORT', 'PROXY_AUTH_ADD', 'PROXY_AUTH_WHITELIST'].includes(key)))
     reject('Unsupported Umbrel gateway option.');
@@ -131,7 +131,7 @@ function translateCompose(input: unknown, id: string, manifest: Record<string, u
       const name = braced ?? plain ?? '';
       if (name === 'APP_DATA_DIR') return '${APP_DATA_DIR}';
       if (name === 'APP_PASSWORD' || name === 'APP_SEED') {
-        const scopedName = `UMBREL_${crypto.createHash('sha256').update(urn).digest('hex').slice(0, 20).toUpperCase()}_${name}`;
+        const scopedName = `UMBREL_${sha256Hex(urn).slice(0, 20).toUpperCase()}_${name}`;
         randomVariables.add(scopedName);
         return `\${${scopedName}}`;
       }
@@ -144,13 +144,13 @@ function translateCompose(input: unknown, id: string, manifest: Record<string, u
       return result;
     }
     if (Array.isArray(value)) return value.map(rewrite);
-    if (record(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)]));
+    if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, rewrite(item)]));
     return value;
   };
   const services: Record<string, unknown> = {};
   for (const [name, source] of Object.entries(input.services)) {
     if (name === 'app_proxy') continue;
-    if (!record(source) || typeof source.image !== 'string' || !source.image.trim() || /[\s$]/.test(source.image))
+    if (!isRecord(source) || typeof source.image !== 'string' || !source.image.trim() || /[\s$]/.test(source.image))
       reject(`Invalid Umbrel image for ${name}.`);
     for (const key of Object.keys(source)) if (!serviceKeys.has(key)) reject(`Unsupported Umbrel service option: ${key}.`);
     const service = rewrite(source) as Record<string, unknown>;
@@ -184,7 +184,7 @@ function translateCompose(input: unknown, id: string, manifest: Record<string, u
     if (source.depends_on !== undefined) {
       const deps = Array.isArray(source.depends_on)
         ? source.depends_on
-        : record(source.depends_on)
+        : isRecord(source.depends_on)
           ? Object.keys(source.depends_on)
           : reject('Invalid Umbrel service dependency.');
       if (deps.some((dep) => typeof dep !== 'string' || dep === 'app_proxy' || !names.includes(dep)))
@@ -213,7 +213,7 @@ export function translateUmbrelApp(input: {
   previous?: { catalog_revision?: string; tipi_version?: number };
 }) {
   const manifest = parseUmbrelYaml(input.manifest);
-  if (!record(manifest)) reject('Invalid Umbrel manifest.');
+  if (!isRecord(manifest)) reject('Invalid Umbrel manifest.');
   const id = text(manifest.id, 'id', 128);
   if (!identifier.test(id) || id !== input.urn.split(':')[0]) reject('Umbrel manifest id does not match its package.');
   const reasons = [...(input.packageIssues ?? [])];
@@ -222,7 +222,7 @@ export function translateUmbrelApp(input: {
     reasons.push('This Umbrel app requires native TLS integration.');
   if (
     manifest.storage !== undefined &&
-    (!record(manifest.storage) || manifest.storage.dataRoot !== 'data' || Object.keys(manifest.storage).length !== 1)
+    (!isRecord(manifest.storage) || manifest.storage.dataRoot !== 'data' || Object.keys(manifest.storage).length !== 1)
   )
     reasons.push('This Umbrel storage contract requires platform integration.');
   let translation: ReturnType<typeof translateCompose> | undefined;

@@ -1,6 +1,6 @@
 import { IconListDetails } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useEffect, useRef, type RefObject } from 'react';

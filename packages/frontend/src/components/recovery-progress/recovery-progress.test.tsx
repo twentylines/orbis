@@ -9,8 +9,6 @@ test('inline progress reports measured transfer bytes without a background and w
   expect(markup).toContain('aria-label="Receiving backup"');
   expect(markup).toContain('value="50"');
   expect(markup).toContain('512 B of 1 KiB');
-  expect(markup).toContain('data-journey="false"');
-  expect(markup).not.toContain('depth-travel');
   expect(renderToStaticMarkup(<RecoveryProgress label="Receiving backup" completed={1024} total={1024} />)).toContain('value="99"');
   const confirmed = renderToStaticMarkup(<RecoveryProgress label="Backup received" completed={1024} total={1024} settled />);
   expect(confirmed).toContain('value="100"');
@@ -68,33 +66,15 @@ test('indeterminate glint stays within the track and pauses while hidden', async
   expect(Number(stops.at(-1)?.[0]) * 0.42).toBeCloseTo(50, 4);
   expect(styles).toContain('@media (prefers-reduced-motion: reduce)');
 });
-test('record preparation and reduced-motion preference retain honest accessible progress', () => {
+test('percent progress and reduced-motion preference retain honest accessible progress', () => {
   const markup = renderToStaticMarkup(
     <MotionPreferences reduced>
-      <RecoveryProgress label="Checking database" completed={3} total={12} unit="records" />
+      <RecoveryProgress label="Checking database" completed={25} total={100} unit="percent" />
     </MotionPreferences>,
   );
-  expect(markup).toContain('3 of 12 records');
+  expect(markup).not.toContain('<small>');
   expect(markup).toContain('value="25"');
   expect(markup).toContain('data-reduced="true"');
-});
-
-test('compact progress can omit decorative depth without losing measured or unknown status', () => {
-  const measured = renderToStaticMarkup(<RecoveryProgress label="Creating backup" completed={25} total={100} journey={false} />);
-  expect(measured).toContain('value="25"');
-  expect(measured).toContain('25 B of 100 B');
-  expect(measured).not.toContain('depth-travel');
-  const unknown = renderToStaticMarkup(<RecoveryProgress label="Checking backup" journey={false} />);
-  expect(unknown).toContain('Working…');
-  expect(unknown).not.toContain('value=');
-  const decorated = renderToStaticMarkup(<RecoveryProgress label="Creating backup" completed={25} total={100} journey />);
-  expect(decorated).toContain('data-journey="true"');
-  expect(decorated).toContain('class="depth-travel recovery-flight" aria-hidden="true"');
-  expect(decorated.match(/class="depth-travel-plane"/g)).toHaveLength(3);
-  expect(decorated.match(/--depth-stars:/g)).toHaveLength(3);
-  expect(decorated).not.toContain('<i ');
-  expect(decorated).toContain('data:image/svg+xml');
-  expect(decorated).not.toContain('<video');
 });
 
 test('update downloads show measured sizes, unknown totals and cached files without an invented percentage', async () => {
@@ -147,11 +127,9 @@ test('Sentinel has a stable place throughout installation even when the image wa
   for (const [phase, current] of [
     ['preparing', 'Checks'],
     ['downloading', 'Checks'],
-    ['updating-sentinel', 'Sentinel'],
-    ['updating-host', 'Host'],
+    ['stopping', 'Orbis'],
+    ['snapshotting', 'Orbis'],
     ['updating', 'Orbis'],
-    ['offline', 'Restart'],
-    ['restarting', 'Restart'],
     ['starting', 'Restart'],
     ['checking', 'Verify'],
   ] as const) {

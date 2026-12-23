@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { AppStore } from '@/core/database/drizzle/types';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
@@ -58,6 +59,15 @@ describe('AppStoreFilesManager file security', () => {
   afterEach(async () => {
     vi.restoreAllMocks();
     if (root) await fs.promises.rm(root, { recursive: true, force: true });
+  });
+
+  it('hides an app that its store withdrew, but not from the server that has it installed', async () => {
+    const urn = 'demo:evil' as AppUrn;
+    for (const directory of [path.join('repos', 'evil', 'apps', 'demo'), path.join('apps', 'evil', 'demo')])
+      await writeFile(path.join(directories.dataDir, directory, 'config.json'), JSON.stringify({ ...validAppConfig, available: false }));
+    const { configuration, filesystem, logger } = manager as unknown as Record<'configuration' | 'filesystem' | 'logger', never>;
+    expect(await manager.getAppInfoFromAppStore(urn)).toBeFalsy();
+    expect(await new AppFilesManager(configuration, filesystem, logger).getInstalledAppInfo(urn)).toMatchObject({ id: 'demo', available: false });
   });
 
   it('does not serve a repository logo symlink target', async () => {

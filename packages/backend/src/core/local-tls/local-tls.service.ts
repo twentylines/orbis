@@ -1,3 +1,4 @@
+import { isMissing } from '@/common/read-private-file';
 import { execFile } from 'node:child_process';
 import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -189,7 +190,7 @@ export class LocalTlsService {
       certPem = await fs.readFile(path.join(folder, certName));
       keyPem = await fs.readFile(path.join(folder, keyName));
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       throw error;
     }
 
@@ -264,7 +265,7 @@ export class LocalTlsService {
         await fs.copyFile(path.join(folder, name), path.join(stage, `${name}.backup`));
         originals.add(name);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (!isMissing(error)) throw error;
       }
     }
 

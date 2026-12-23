@@ -1,17 +1,17 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { linksChanged } from '@/desktop/app-event-cache';
 import { editLink, type GetLinksResponse } from '@/api-client';
 import { createLinkMutation, editLinkMutation, getGuestLinksQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import '../../app-form-confirm.css';
-import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
 import type { CustomLink } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
@@ -38,6 +38,7 @@ type AddLinkDialogProps = {
 
 export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, onClose, link }) => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const { userSettings } = useAppContext();
   const { guestDashboard } = userSettings;
   const queryClient = useQueryClient();
@@ -82,9 +83,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
   const addLink = useMutation({
     meta: { invalidates: linksChanged },
     ...createLinkMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
     onSuccess: () => {
       onClose();
       toast.success(t('LINKS_ADD_SUCCESS'));
@@ -94,9 +93,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
   const saveLink = useMutation({
     meta: { invalidates: linksChanged },
     ...editLinkMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
     onSuccess: () => {
       onClose();
       toast.success(t('LINKS_EDIT_SUCCESS'));

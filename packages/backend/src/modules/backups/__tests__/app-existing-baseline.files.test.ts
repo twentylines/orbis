@@ -25,7 +25,7 @@ let stage: AppUpdateStage;
 let proof: ExistingAppBaseline | undefined;
 const urn = createAppUrn('demo', 'store');
 const id = 'a'.repeat(64);
-const imageId = 'sha256:' + 'b'.repeat(64);
+const imageId = `sha256:${'b'.repeat(64)}`;
 const configHash = 'c'.repeat(64);
 const host = '/fixture/app-data/store/demo';
 beforeEach(async () => {
@@ -49,7 +49,7 @@ async function fixture(options: { stopped?: boolean; named?: boolean; ids?: stri
   await fs.writeFile(path.join(metadata, 'docker-compose.generated.yml'), 'services: {}', { mode: 0o640 });
   await fs.mkdir(path.join(metadata, 'migrations'), { mode: 0o750 });
   for (const name of options.ids ?? ['001-installed'])
-    await fs.writeFile(path.join(metadata, 'migrations', name + '.yml'), 'older script metadata', { mode: 0o640 });
+    await fs.writeFile(path.join(metadata, 'migrations', `${name}.yml`), 'older script metadata', { mode: 0o640 });
   stage = await AppUpdateStage.create({
     directory: path.join(root, 'pins'),
     appUrn: urn,
@@ -93,7 +93,7 @@ async function fixture(options: { stopped?: boolean; named?: boolean; ids?: stri
   const docker = {
     modem: {
       dial: (request: { path: string; method: string }, callback: (error: unknown, body?: unknown) => void) => {
-        calls.push(request.method + ' ' + request.path);
+        calls.push(`${request.method} ${request.path}`);
         if (request.path === '/containers/json?')
           return callback(
             null,
@@ -135,7 +135,6 @@ async function fixture(options: { stopped?: boolean; named?: boolean; ids?: stri
     docker,
     appUrn: urn,
     localDirectory: data,
-    socketPath: '/fixture/host.sock',
     appId: 7,
     appCreatedAt: 123,
     version: 1,
@@ -210,7 +209,7 @@ it.each(['runtime', 'mount', 'storage', 'source', 'overrides'])('rechecks %s aft
   if (fault === 'runtime') f.original.State.StartedAt = '2026-11-23T00:00:01Z';
   if (fault === 'mount') {
     const mount = f.original.Mounts[0];
-    if (mount) mount.Source = host + '/changed';
+    if (mount) mount.Source = `${host}/changed`;
   }
   if (fault === 'storage') f.observation.hostPath += '/changed';
   if (fault === 'source') await fs.writeFile(path.join((await stage.readOriginalBaseline()).metadata, 'config.json'), '{"tipi_version":2}');

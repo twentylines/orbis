@@ -7,7 +7,7 @@ import { createAppUrn } from '@/common/helpers/app-helpers';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RestoreTransaction } from '../restore-transaction';
+import { type RestoreRequest, RestoreTransaction } from '../restore-transaction';
 
 const groups = ['app-data', 'app', 'user-config'] as const;
 const urn = createAppUrn('demo', 'store');
@@ -21,6 +21,10 @@ describe('Restore transaction real filesystem and process interruptions', () => 
   const payload = Buffer.from([0, 255, 128, 10]);
 
   const journalRoot = () => path.join(root, 'data', 'state', 'app-restores');
+  const prepare = async (directory: string) => {
+    for (const name of groups) await fs.promises.cp(sources[name], path.join(directory, name), { recursive: true, preserveTimestamps: true });
+    return Object.fromEntries(groups.map((name) => [name, path.join(directory, name)])) as typeof sources;
+  };
   const makeTransaction = (reconcile?: () => Promise<void>) =>
     new RestoreTransaction(filesystem, { warn: vi.fn() } as unknown as LoggerService, journalRoot, () => locations, reconcile);
 
@@ -65,7 +69,7 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     const source = path.join(sources['app-data'], '.binary');
     await fs.promises.chmod(source, 0o640);
     await fs.promises.utimes(source, 1700000000, 1700000000);
-    await transaction.replace(urn, sources);
+    await transaction.replace(urn, prepare);
     await expectFiles('new');
     const file = path.join(locations['app-data'], '.binary');
     expect(await fs.promises.readFile(file)).toEqual(payload);
@@ -95,7 +99,7 @@ describe('Restore transaction real filesystem and process interruptions', () => 
         }
         await rename(source, destination);
       });
-      await expect(transaction.replace(urn, sources)).rejects.toThrow('Injected rename I/O failure');
+      await expect(transaction.replace(urn, prepare)).rejects.toThrow('Injected rename I/O failure');
       expect(failed).toBe(true);
       await expectFiles('old');
       await expectClean();
@@ -165,13 +169,13 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     transaction = makeTransaction(async () => {
       throw new Error('Database unavailable');
     });
-    await expect(transaction.replace(urn, sources)).rejects.toThrow('Database unavailable');
+    await expect(transaction.replace(urn, prepare)).rejects.toThrow('Database unavailable');
     await expectFiles('new');
     expect(await transaction.pendingApps()).toEqual([urn]);
     const reconcile = vi.fn().mockResolvedValue(undefined);
     transaction = makeTransaction(reconcile);
     await transaction.recover(urn);
-    expect(reconcile).toHaveBeenCalledExactlyOnceWith(urn, undefined);
+    expect(reconcile).toHaveBeenCalledExactlyOnceWith(urn, expect.objectContaining({ phase: 'committed' }));
     await expectFiles('new');
     await expectClean();
   });
@@ -186,7 +190,7 @@ describe('Restore transaction real filesystem and process interruptions', () => 
       }
       await remove(file, options);
     });
-    await transaction.replace(urn, sources);
+    await transaction.replace(urn, prepare);
     expect(failed).toBe(true);
     await expectFiles('new');
     expect(await transaction.pendingApps()).toEqual([urn]);
@@ -194,6 +198,61 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     transaction = makeTransaction();
     await transaction.recover(urn);
     await expectFiles('new');
+    await expectClean();
+  });
+
+  const busy = () => {
+    const remove = fs.promises.rm.bind(fs.promises);
+    return vi.spyOn(fs.promises, 'rm').mockImplementation(async (file, options) => {
+      if (path.basename(String(file)).includes('.orbis-restore-')) throw Object.assign(new Error('Device or resource busy'), { code: 'EBUSY' });
+      await remove(file, options);
+    });
+  };
+
+  it('no longer holds an app whose restore is complete except for leftovers, and does not settle it again', async () => {
+    const reconcile = vi.fn().mockResolvedValue(undefined);
+    transaction = makeTransaction(reconcile);
+    const failure = busy();
+    await transaction.replace(urn, prepare);
+    expect(await transaction.isPending(urn)).toBe(false);
+    await transaction.recover(urn);
+    expect(reconcile).toHaveBeenCalledOnce();
+
+    await fs.promises.writeFile(path.join(locations.app, 'record'), 'used since');
+    await expect(transaction.replace(urn, prepare)).rejects.toThrow(path.join(journalRoot(), urn));
+    expect(await fs.promises.readFile(path.join(locations.app, 'record'), 'utf8')).toBe('used since');
+    failure.mockRestore();
+    await makeTransaction(reconcile).recover(urn);
+    expect(reconcile).toHaveBeenCalledOnce();
+    expect(await fs.promises.readFile(path.join(locations.app, 'record'), 'utf8')).toBe('used since');
+    await expectClean();
+  });
+
+  it('does not hold an app whose journal is gone except for its directory', async () => {
+    await fs.promises.mkdir(path.join(journalRoot(), urn), { recursive: true, mode: 0o700 });
+    expect(await transaction.isPending(urn)).toBe(false);
+    expect(await transaction.recover(urn)).toBe(false);
+    await expectClean();
+  });
+
+  it('keeps the only proof of a finished restore until its own request has recorded it', async () => {
+    const request = (id: string, replaced = vi.fn().mockResolvedValue(undefined)) => ({ id, replaced }) satisfies RestoreRequest;
+    await transaction.replace(urn, prepare, request('one', vi.fn().mockRejectedValue(new Error('Database unavailable'))));
+    expect(await transaction.isPending(urn)).toBe(false);
+    expect(await transaction.pendingApps()).toEqual([urn]);
+    const retried = request('one');
+    expect(await makeTransaction().recover(urn, retried)).toBe(true);
+    expect(retried.replaced).toHaveBeenCalledOnce();
+    await expectClean();
+  });
+
+  it('never takes the restore of another request for its own', async () => {
+    const failure = busy();
+    await transaction.replace(urn, prepare, { id: 'one', replaced: async () => undefined });
+    failure.mockRestore();
+    const other = { id: 'two', replaced: vi.fn() };
+    expect(await makeTransaction().recover(urn, other)).toBe(false);
+    expect(other.replaced).not.toHaveBeenCalled();
     await expectClean();
   });
 
@@ -208,14 +267,26 @@ describe('Restore transaction real filesystem and process interruptions', () => 
       }
       return handle;
     });
-    await expect(transaction.replace(urn, sources)).rejects.toThrow('Staged file sync failed');
+    await expect(transaction.replace(urn, prepare)).rejects.toThrow('Staged file sync failed');
     expect(failed).toBe(true);
     await expectFiles('old');
     await expectClean();
   });
 
+  it('copies files that cannot be moved within one filesystem', async () => {
+    const rename = fs.promises.rename.bind(fs.promises);
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (source, destination) => {
+      if (String(source).includes('/extracted/')) throw Object.assign(new Error('Cross-device link'), { code: 'EXDEV' });
+      await rename(source, destination);
+    });
+    await fs.promises.chmod(path.join(sources.app, 'record'), 0o640);
+    await transaction.replace(urn, prepare);
+    await expectFiles('new');
+    expect((await fs.promises.stat(path.join(locations.app, 'record'))).mode & 0o777).toBe(0o640);
+    await expectClean();
+  });
+
   it('rejects overlapping restore or recovery while a directory copy is active', async () => {
-    const copy = filesystem.copyDirectory.bind(filesystem);
     let releaseCopy: () => void = () => undefined;
     let copyStarted: () => void = () => undefined;
     const started = new Promise<void>((resolve) => {
@@ -224,15 +295,14 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     const released = new Promise<void>((resolve) => {
       releaseCopy = resolve;
     });
-    vi.spyOn(filesystem, 'copyDirectory').mockImplementation(async (source, destination, options) => {
+    const first = transaction.replace(urn, async (directory) => {
       copyStarted();
       await released;
-      return copy(source, destination, options);
+      return prepare(directory);
     });
-    const first = transaction.replace(urn, sources);
     try {
       await started;
-      await expect(transaction.replace(urn, sources)).rejects.toThrow('already in progress');
+      await expect(transaction.replace(urn, prepare)).rejects.toThrow('already in progress');
       await expect(transaction.recover(urn)).rejects.toThrow('already in progress');
       await expectFiles('old');
     } finally {
@@ -249,7 +319,7 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     await fs.promises.writeFile(path.join(outside, 'record'), 'unrelated');
     await fs.promises.rename(locations['app-data'], path.join(root, 'held-original'));
     await fs.promises.symlink(outside, locations['app-data']);
-    await expect(transaction.replace(urn, sources)).rejects.toThrow('not a regular directory');
+    await expect(transaction.replace(urn, prepare)).rejects.toThrow('not a regular directory');
     expect(await fs.promises.readFile(path.join(outside, 'record'), 'utf8')).toBe('unrelated');
     expect(await fs.promises.readFile(path.join(root, 'held-original', 'record'), 'utf8')).toBe('old-app-data');
     expect(await transaction.pendingApps()).toEqual([]);
@@ -278,7 +348,7 @@ describe('Restore transaction real filesystem and process interruptions', () => 
         throw new Error('Storage unavailable');
       await rename(source, destination);
     });
-    await expect(transaction.replace(urn, sources)).rejects.toThrow('Restore recovery is incomplete');
+    await expect(transaction.replace(urn, prepare)).rejects.toThrow('Restore recovery is incomplete');
     expect(await transaction.pendingApps()).toEqual([urn]);
     failure.mockRestore();
     transaction = makeTransaction();

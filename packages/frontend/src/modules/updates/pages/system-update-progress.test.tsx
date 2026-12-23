@@ -41,14 +41,7 @@ test('a completed index refresh never claims packages were installed and the exp
   expect(html).not.toContain('host-job-toggle');
 });
 
-test('the exact capture interlock gets a recovery destination while other failures remain distinct', () => {
-  const capture = renderToStaticMarkup(
-    <MemoryRouter>
-      <UpdateRequestError error={new Error('a protected controller capture requires completion or explicit reconciliation')} />
-    </MemoryRouter>,
-  );
-  expect(capture).toContain('/settings?tab=time-machine');
-  expect(capture).toContain('A Time Machine capture is holding system changes.');
+test('removals are named while other failures stay general', () => {
   const other = renderToStaticMarkup(
     <MemoryRouter>
       <UpdateRequestError error={new Error('APT candidate changed')} />
@@ -56,7 +49,6 @@ test('the exact capture interlock gets a recovery destination while other failur
   );
   expect(other).not.toContain('APT candidate changed');
   expect(other).toContain('Check for updates again before continuing.');
-  expect(other).not.toContain('Time Machine');
   const removals = renderToStaticMarkup(
     <MemoryRouter>
       <UpdateRequestError error={new Error('The transaction requires removals or unsupported changes. Review updates locally.')} />

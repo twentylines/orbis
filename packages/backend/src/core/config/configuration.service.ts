@@ -1,4 +1,5 @@
-import { credentialWriters } from '@/modules/sentinel-recovery/writer-gate';
+import { credentialWriters } from '@/modules/auth/credential-writers';
+import { replaceFile } from '@/common/helpers/replace-file';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type UserSettingsBody, settingsSchema } from '@/app.dto';
@@ -221,7 +222,7 @@ export class ConfigurationService {
         }
         const currentSettings = currentSettingsResult;
 
-        await fs.promises.writeFile(settingsPath, `${JSON.stringify({ ...currentSettings, ...updatedSettings }, null, 2)}`, 'utf8');
+        await replaceFile(settingsPath, JSON.stringify({ ...currentSettings, ...updatedSettings }, null, 2));
         this.config.userSettings = { ...this.config.userSettings, ...updatedSettings };
       } catch {
         this.logger.error('Failed to set user settings');

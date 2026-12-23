@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { IconLoader2, IconRefresh } from '@tabler/icons-react';
 import type { DockerApp } from '@runtipi/common/schemas';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useContainerTelemetry } from '@/desktop/containers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DockerPower } from './docker-power';

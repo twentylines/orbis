@@ -1,13 +1,10 @@
-import { createHash } from 'node:crypto';
+import { IMAGE_ID, isRecord, sha256Hex } from '@/common/values';
 import type { Readable } from 'node:stream';
 import type Dockerode from 'dockerode';
 import { appMigrationIdPattern } from '../apps/app-migrations';
 import type { AppMigrationDefinition } from './app-migration-plan';
 
 const invalid = () => new Error('The app migration image could not be verified.');
-const digest = /^sha256:[a-f0-9]{64}$/;
-const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export type AppMigrationImage = Readonly<{
   migrationId: string;
@@ -21,7 +18,7 @@ export type AppMigrationImage = Readonly<{
 export function parseDockerRegistryReference(value: string) {
   if (typeof value !== 'string' || value.length > 1024 || /^(?:sha256:)?[a-f0-9]{64}$/.test(value)) throw invalid();
   const parts = value.split('@');
-  if (parts.length > 2 || (parts.length === 2 && !digest.test(parts[1] ?? ''))) throw invalid();
+  if (parts.length > 2 || (parts.length === 2 && !IMAGE_ID.test(parts[1] ?? ''))) throw invalid();
   const tagged = parts[0] ?? '';
   const tagOffset = tagged.lastIndexOf(':');
   const hasTag = tagOffset > tagged.lastIndexOf('/');
@@ -60,7 +57,7 @@ async function request(docker: Pick<Dockerode, 'modem'>, options: Record<string,
     const finish = (error: unknown, value: unknown) => {
       signal.removeEventListener('abort', abort);
       if (settled) {
-        if (record(value) && typeof value.destroy === 'function') Reflect.apply(value.destroy, value, []);
+        if (isRecord(value) && typeof value.destroy === 'function') Reflect.apply(value.destroy, value, []);
         return;
       }
       settled = true;
@@ -76,7 +73,7 @@ async function request(docker: Pick<Dockerode, 'modem'>, options: Record<string,
 }
 
 async function consumePull(value: unknown, signal: AbortSignal) {
-  if (!record(value) || typeof value.destroy !== 'function' || typeof Reflect.get(value, Symbol.asyncIterator) !== 'function') throw invalid();
+  if (!isRecord(value) || typeof value.destroy !== 'function' || typeof Reflect.get(value, Symbol.asyncIterator) !== 'function') throw invalid();
   const stream = value as unknown as Readable;
   const abort = () => stream.destroy(invalid());
   signal.addEventListener('abort', abort, { once: true });
@@ -87,7 +84,7 @@ async function consumePull(value: unknown, signal: AbortSignal) {
     if (!line.length) return;
     if (++events > 32768) throw invalid();
     const item: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(line));
-    if (!record(item) || item.error !== undefined || item.errorDetail !== undefined) throw invalid();
+    if (!isRecord(item) || item.error !== undefined || item.errorDetail !== undefined) throw invalid();
   };
   try {
     signal.throwIfAborted();
@@ -134,7 +131,7 @@ export async function prepareAppMigrationImage(
       !Array.isArray(snapshot.mounts)
     )
       throw invalid();
-    const definitionSha256 = hash(serialized);
+    const definitionSha256 = sha256Hex(serialized);
     const selected = parseDockerRegistryReference(snapshot.image);
     const platform = snapshot.platform ?? `linux/${context.architecture}`;
     const [os, architecture, variant] = platform.split('/');
@@ -159,10 +156,10 @@ export async function prepareAppMigrationImage(
       signal,
     );
     if (
-      !record(distribution) ||
-      !record(distribution.Descriptor) ||
+      !isRecord(distribution) ||
+      !isRecord(distribution.Descriptor) ||
       typeof distribution.Descriptor.digest !== 'string' ||
-      !digest.test(distribution.Descriptor.digest)
+      !IMAGE_ID.test(distribution.Descriptor.digest)
     )
       throw invalid();
     const pinned = distribution.Descriptor.digest;
@@ -172,7 +169,7 @@ export async function prepareAppMigrationImage(
       distribution.Platforms.length > 1024 ||
       !distribution.Platforms.some(
         (entry: unknown) =>
-          record(entry) &&
+          isRecord(entry) &&
           entry.os === os &&
           entry.architecture === architecture &&
           (!variant || (entry.variant || (architecture === 'arm64' ? 'v8' : 'v1')) === variant),
@@ -205,15 +202,15 @@ export async function prepareAppMigrationImage(
         signal,
       );
     const image = await inspect(immutable);
-    if (!record(image) || typeof image.Id !== 'string' || !digest.test(image.Id)) throw invalid();
+    if (!isRecord(image) || typeof image.Id !== 'string' || !IMAGE_ID.test(image.Id)) throw invalid();
     const stable = await inspect(image.Id);
     for (const observation of [image, stable]) {
       if (
-        !record(observation) ||
+        !isRecord(observation) ||
         observation.Id !== image.Id ||
         observation.Os !== os ||
         observation.Architecture !== architecture ||
-        !record(observation.Config)
+        !isRecord(observation.Config)
       )
         throw invalid();
       if (variant && (observation.Variant || (architecture === 'arm64' ? 'v8' : 'v1')) !== variant) throw invalid();
@@ -235,7 +232,7 @@ export async function prepareAppMigrationImage(
       if (
         volumes !== undefined &&
         volumes !== null &&
-        (!record(volumes) ||
+        (!isRecord(volumes) ||
           Object.keys(volumes).length > 64 ||
           Object.keys(volumes).some((destination) => !snapshot.mounts.some((mount) => mount.target === destination)))
       )

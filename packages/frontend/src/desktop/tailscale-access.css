@@ -40,55 +40,6 @@
   }
 }
 
-@media (max-width: 600px) {
-  .desktop-system-actions
-    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.desktop-connection[data-connection-kind="status"])
-    :is(.desktop-tailscale-trigger, .cluster-switcher) {
-    flex: 0 0 44px;
-    width: 44px;
-  }
-}
-
-@media (max-width: 420px) {
-  .desktop-system-actions:not([data-toolbar-editing])
-    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
-      .desktop-connection[data-connection-kind="status"]
-    ) {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 8px;
-  }
-
-  .desktop-system-actions:not([data-toolbar-editing])
-    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher)
-    .desktop-connection[data-connection-kind="status"] {
-    grid-column: 1 / -1;
-    min-height: 32px;
-  }
-
-  .desktop-system-actions:not([data-toolbar-editing])
-    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
-      .desktop-connection[data-connection-kind="status"]
-    )
-    :is(.desktop-tailscale-trigger, .cluster-switcher) {
-    width: 100%;
-  }
-
-  .desktop-system-actions:not([data-toolbar-editing])
-    .desktop-toolbar-action[data-action="connection"]:has(.desktop-tailscale-trigger):has(.desktop-connection[data-connection-kind="status"])
-    .cluster-switcher {
-    grid-column: 2;
-  }
-
-  .desktop-system-actions:not([data-toolbar-editing]):has(.desktop-tailscale-trigger):has(.cluster-switcher):has(
-      .desktop-connection[data-connection-kind="status"]
-    )
-    .desktop-toolbar-action[data-action="logout"]
-    .desktop-icon-button {
-    align-self: end;
-  }
-}
-
 .orbis-dropdown-menu.tailscale-access-menu {
   min-inline-size: min(15rem, calc(100vw - 2rem));
   max-inline-size: calc(100vw - 2rem);
@@ -148,11 +99,6 @@ body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
   gap: 0.65rem;
 }
 
-.tailscale-access-actions .btn {
-  max-inline-size: 100%;
-  white-space: normal;
-}
-
 .tailscale-app-notice {
   display: block;
   margin-block: 0.5rem;
@@ -162,4 +108,10 @@ body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
 .tailscale-app-notice a {
   text-decoration: underline;
   text-underline-offset: 0.15em;
+}
+
+.tailscale-names-setting {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
 }

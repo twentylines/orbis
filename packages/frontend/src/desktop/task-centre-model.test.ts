@@ -1,10 +1,8 @@
 import { expect, test } from 'bun:test';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
-import type { TimeMachinePoint } from '@runtipi/common/schemas/time-machine';
 import { taskCentreRecords, groupTaskCentreAttempts, filterTaskCentreRecords, taskDuration } from './task-centre-model';
 import type { TaskCentreFilters } from './task-centre-model';
 import type { RestoreRequests } from '@/modules/host-transfer/receiver-request-api';
-import { dismissSetupFailureTask, recordSetupFailureTask, setupFailureTasks } from '@/components/welcome/setup-capture-task';
 const at = Date.parse('2026-11-19T00:00:00Z');
 function task(index: number, status: TaskRecord['status'] = 'failed', seconds = index * 12): TaskRecord {
   return {
@@ -33,23 +31,6 @@ test('one unified record per task supports active, attention and complete histor
   expect(records.filter((r) => r.bucket === 'review')).toHaveLength(3);
   expect(records.filter((r) => r.bucket === 'recent')).toHaveLength(1);
   expect(filterTaskCentreRecords(records, { ...filters, view: 'history' })).toHaveLength(4);
-});
-
-test('an already dismissed setup notice is searchable in History only, retaining its actual failed outcome', () => {
-  const values = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => values.get(key) ?? null,
-    setItem: (key: string, value: string) => void values.set(key, value),
-  };
-  const id = task(1).id;
-  expect(recordSetupFailureTask(1, id, 'capture-failed', undefined, storage)).toBe(true);
-  expect(dismissSetupFailureTask(1, id, storage)).toBe(true);
-  const records = taskCentreRecords({ tasks: setupFailureTasks(1, storage, true) });
-  expect(filterTaskCentreRecords(records, filters)).toEqual([]);
-  expect(filterTaskCentreRecords(records, { ...filters, view: 'review' })).toEqual([]);
-  expect(filterTaskCentreRecords(records, { ...filters, view: 'history', query: 'dismissed' })).toMatchObject([
-    { status: 'Failed · dismissed', outcome: 'failed', dismissed: true },
-  ]);
 });
 
 test('groups close repeated failures while preserving every attempt, chronological boundaries and unrelated operations', () => {
@@ -100,38 +81,6 @@ test('search, application, status and date filters operate on actual records, re
   expect(filterTaskCentreRecords(records, { ...filters, query: task(1).id })).toHaveLength(1);
   expect(filterTaskCentreRecords(records, { ...filters, days: '1' }, at + 2 * 86_400_000)).toHaveLength(0);
   expect(records).toHaveLength(3);
-});
-
-test('capture projection replaces its historical record by stable ID and stale progress never becomes a confirmed completion', () => {
-  const capture: TimeMachinePoint = {
-    id: task(1).id,
-    createdAt: at,
-    status: 'capturing',
-    stage: 'encrypting',
-    completedBytes: 512,
-    totalBytes: 1024,
-    issue: null,
-    backupJobId: null,
-    metadata: null,
-  };
-  const records = taskCentreRecords({
-    tasks: [],
-    capture,
-    captureFailed: true,
-    system: [
-      {
-        key: `point:${capture.id}`,
-        feed: 'points',
-        title: 'Time Machine capture',
-        status: 'Capturing',
-        bucket: 'active',
-        path: '/settings?tab=time-machine',
-        action: 'Open Time Machine',
-      },
-    ],
-  });
-  expect(records).toHaveLength(1);
-  expect(records[0]).toMatchObject({ bucket: 'active', stale: true, status: 'Status unavailable', progress: { completed: 512, total: 1024 } });
 });
 
 test('elapsed time is not invented for missing timestamps or stale active records', () => {

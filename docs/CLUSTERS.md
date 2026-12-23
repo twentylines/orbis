@@ -25,7 +25,7 @@ When switching hosts, the app is matched by its configured store origin and bran
 
 **Update all apps** queues available, non-ignored app updates with backups on reachable servers. Results distinguish queued requests from failures; a queued request is not a completed update. Use each server's task history to inspect completion.
 
-Orbis updates have their own changelogs and review step. Each host must have a connected, enrolled host service and a healthy matching installation. Review creates a separate snapshot plan per eligible host. **Update all Orbis** applies only those reviewed plans, with member requests first and the admin request last. The admin is skipped if a member request fails. A lost connection does not prove failure: inspect the host's update job before retrying.
+Orbis updates have their own changelogs and review step. Each host must have Orbis Host running and a healthy installation. Review creates a separate snapshot plan per eligible host. **Update all Orbis** applies only those reviewed plans, with member requests first and the admin request last. The admin is skipped if a member request fails. A lost connection does not prove failure: inspect the host's update job before retrying.
 
 Host operating-system packages retain their separate local update workflow. Pairing does not grant arbitrary shell execution or access to another host's Docker socket.
 

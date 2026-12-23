@@ -37,7 +37,6 @@ export class AppUpdateMigrations {
     service: DockerService;
     localDirectory: string;
     journalRoot: string;
-    socketPath: string;
     architecture: 'amd64' | 'arm64';
     archive: ArchiveService;
   }) {
@@ -63,7 +62,6 @@ export class AppUpdateMigrations {
       const pending = context.targetMigrationIds.filter((id) => !known.has(id)).sort();
       if (!pending.length) throw migrationFailure();
       storage = await AppStorageWitness.open({
-        socketPath: input.socketPath,
         appUrn: input.appUrn,
         localDirectory: input.localDirectory,
         docker: input.docker,
@@ -152,7 +150,6 @@ export class AppUpdateMigrations {
     service: DockerService;
     localDirectory: string;
     journalRoot: string;
-    socketPath: string;
     archive: ArchiveService;
   }) {
     let journal: AppMigrationJournal | undefined;
@@ -162,7 +159,6 @@ export class AppUpdateMigrations {
       journal = await AppUpdateMigrations.openJournal(input.stage, input.journalRoot);
       const state = await journal.read();
       storage = await AppStorageWitness.open({
-        socketPath: input.socketPath,
         appUrn: input.appUrn,
         localDirectory: input.localDirectory,
         docker: input.docker,

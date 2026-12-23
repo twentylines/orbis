@@ -70,11 +70,7 @@
   gap: 10px;
 }
 .cluster-sync-actions .btn {
-  min-height: 44px;
-  max-width: 100%;
-  white-space: normal;
   line-height: 1.45;
-  justify-content: center;
 }
 .cluster-sync-content .cluster-sync-warning {
   color: var(--desktop-ink);

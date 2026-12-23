@@ -1,10 +1,8 @@
 /* The dialog remains in the native portal and keeps its modal focus scope. */
 html[data-orbis-framework][data-framework-dialog-region]
 .modal-content.orbis-dialog-content[data-presentation="dialog"]:not([data-theme-sound-preview]) {
-  top: var(--orbis-overlay-dialog-y);
-  right: calc(100% - var(--orbis-overlay-dialog-x) - var(--orbis-overlay-dialog-width));
-  bottom: calc(100% - var(--orbis-overlay-dialog-y) - var(--orbis-overlay-dialog-height));
-  left: var(--orbis-overlay-dialog-x);
+  inset: var(--orbis-overlay-dialog-y) calc(100% - var(--orbis-overlay-dialog-x) - var(--orbis-overlay-dialog-width))
+    calc(100% - var(--orbis-overlay-dialog-y) - var(--orbis-overlay-dialog-height)) var(--orbis-overlay-dialog-x);
   width: var(--orbis-overlay-dialog-width);
   min-width: 0;
   height: fit-content;
@@ -53,8 +51,7 @@ html[data-orbis-framework][data-framework-dialog-region]
 
 html[data-orbis-framework][data-framework-notice-region] .orbis-notifications {
   top: var(--orbis-overlay-notice-y);
-  right: auto;
-  left: var(--orbis-overlay-notice-x);
+  inset-inline: var(--orbis-overlay-notice-x) auto;
   width: min(420px, var(--orbis-overlay-notice-width));
   max-height: var(--orbis-overlay-notice-height);
   margin: 0;

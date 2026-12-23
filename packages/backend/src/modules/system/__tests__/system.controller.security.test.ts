@@ -17,7 +17,6 @@ import { HostSensorsService } from '../host-sensors.service';
 import { HostDeviceHistoryService } from '../host-device-history.service';
 import { DriveHealthService } from '../drive-health.service';
 import { SentinelService } from '../sentinel.service';
-import { SentinelReleasesService } from '../sentinel-releases.service';
 import { InstalledSoftwareService } from '../installed-software.service';
 
 describe('SystemController certificate security', () => {
@@ -34,7 +33,6 @@ describe('SystemController certificate security', () => {
   const hostHistory = mock<HostDeviceHistoryService>();
   const drives = mock<DriveHealthService>();
   const sentinel = mock<SentinelService>();
-  const sentinelReleases = mock<SentinelReleasesService>();
   const installedSoftware = mock<InstalledSoftwareService>();
 
   beforeAll(async () => {
@@ -50,7 +48,6 @@ describe('SystemController certificate security', () => {
         { provide: HostDeviceHistoryService, useValue: hostHistory },
         { provide: DriveHealthService, useValue: drives },
         { provide: SentinelService, useValue: sentinel },
-        { provide: SentinelReleasesService, useValue: sentinelReleases },
         { provide: InstalledSoftwareService, useValue: installedSoftware },
         { provide: OrbisReleaseService, useValue: orbisReleases },
         { provide: OrbisReleaseChannelsService, useValue: releaseChannels },
@@ -90,9 +87,6 @@ describe('SystemController certificate security', () => {
     orbisReleases.latest.mockReset();
     drives.read.mockReset();
     sentinel.read.mockReset();
-    sentinel.readRecoveryAccess.mockReset();
-    sentinel.readSecondaryRecoveryStatus.mockReset();
-    sentinelReleases.list.mockReset();
     releaseChannels.read.mockReset().mockResolvedValue({ version: 1, channel: 'stable', revision: 'a65a9a64-f57e-4c73-9dc8-8d35d0b5b5a1' });
     releaseChannels.status.mockReset().mockResolvedValue({
       phase: 'development',
@@ -105,119 +99,6 @@ describe('SystemController certificate security', () => {
         { id: 'nightly', available: true },
       ],
     });
-  });
-
-  it('keeps recovery addresses and enrollment private to the operator', async () => {
-    const endpoint = '/system/sentinel/recovery-access';
-    const access = {
-      state: 'configured',
-      portalUrl: 'https://recovery.example/sentinel/recovery/',
-      unitState: 'active',
-      enrollment: 'key-prepared',
-    } as const;
-    sentinel.readRecoveryAccess.mockResolvedValue(access);
-    expect((await request(app.getHttpServer()).get(endpoint)).status).toBe(401);
-    const member = await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer cli-token');
-    expect(member.status).toBe(403);
-    expect(member.text).not.toContain(access.portalUrl);
-    expect(sentinel.readRecoveryAccess).not.toHaveBeenCalled();
-    const response = await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer synthetic-operator');
-    expect(response.status).toBe(200);
-    expect(response.headers['cache-control']).toBe('no-store');
-    expect(response.body).toEqual(access);
-    expect(sentinel.readRecoveryAccess).toHaveBeenCalledExactlyOnceWith();
-    expect(sentinel.read).not.toHaveBeenCalled();
-  });
-
-  it('only checks Tailscale recovery for an authenticated operator and allows an authorized LAN connection', async () => {
-    const endpoint = '/system/sentinel/tailscale-recovery-status';
-    const status = { state: 'available-on-tailnet', url: 'https://recovery.example.ts.net:9443/sentinel/recovery/' } as const;
-    sentinel.readSecondaryRecoveryStatus.mockResolvedValue(status);
-    expect((await request(app.getHttpServer()).get(endpoint)).status).toBe(401);
-    expect((await request(app.getHttpServer()).get(endpoint).set('Authorization', 'Bearer cli-token')).status).toBe(403);
-    expect(sentinel.readSecondaryRecoveryStatus).not.toHaveBeenCalled();
-    const operator = await request(app.getHttpServer())
-      .get(endpoint)
-      .set('Authorization', 'Bearer synthetic-operator-session')
-      .set('X-Forwarded-Host', '192.168.1.5')
-      .set('X-Forwarded-Proto', 'http');
-    expect(operator.status).toBe(200);
-    expect(operator.headers['cache-control']).toBe('private, no-store');
-    expect(operator.body).toEqual(status);
-    expect(sentinel.readSecondaryRecoveryStatus).toHaveBeenCalledExactlyOnceWith();
-    expect(sentinel.readRecoveryAccess).not.toHaveBeenCalled();
-  });
-
-  it('requires a same-origin HTTPS Main operator session for portal enrollment', async () => {
-    sentinel.recoveryKeyHandoff.mockResolvedValue({ state: 'acknowledged' });
-    for (const action of ['enrollment/save-key', 'enrollment/confirm-key'] as const) {
-      const endpoint = `/system/sentinel/${action}`;
-      for (const [token, protocol, origin] of [
-        ['synthetic-operator', 'https', 'https://main.example'],
-        ['cli-token', 'https', 'https://main.example'],
-        ['synthetic-operator-session', 'http', 'http://main.example'],
-        ['synthetic-operator-session', 'https', 'https://other.example'],
-      ] as const) {
-        const refused = await request(app.getHttpServer())
-          .post(endpoint)
-          .set('Authorization', `Bearer ${token}`)
-          .set('X-Forwarded-Host', 'main.example')
-          .set('X-Forwarded-Proto', protocol)
-          .set('Origin', origin)
-          .send({});
-        expect(refused.status).toBe(403);
-      }
-      const accepted = await request(app.getHttpServer())
-        .post(endpoint)
-        .set('Authorization', 'Bearer synthetic-operator-session')
-        .set('X-Forwarded-Host', 'main.example')
-        .set('X-Forwarded-Proto', 'https')
-        .set('Origin', 'https://main.example')
-        .send({});
-      expect(accepted.status).toBe(200);
-      expect(accepted.headers['cache-control']).toBe('no-store');
-    }
-    await request(app.getHttpServer()).post('/system/sentinel/update-key').send({}).expect(404);
-    expect(sentinel.recoveryKeyHandoff.mock.calls).toEqual([
-      ['save', {}],
-      ['confirm', {}],
-    ]);
-  });
-
-  it('authenticates independent Sentinel release discovery before any upstream request', async () => {
-    const catalog = { schema: 'orbis.sentinel-releases.v1' as const, channel: 'nightly' as const, releases: [], truncated: false };
-    sentinelReleases.list.mockResolvedValue(catalog);
-    expect((await request(app.getHttpServer()).get('/system/sentinel-releases?channel=nightly')).status).toBe(401);
-    expect(sentinelReleases.list).not.toHaveBeenCalled();
-    const response = await request(app.getHttpServer()).get('/system/sentinel-releases?channel=nightly').set('Authorization', 'Bearer cli-token');
-    expect(response.status).toBe(200);
-    expect(response.body).toEqual(catalog);
-    expect(sentinelReleases.list).toHaveBeenCalledWith('nightly');
-  });
-
-  it('defaults Sentinel discovery to Stable independently from the Orbis channel', async () => {
-    sentinelReleases.list.mockResolvedValue({ schema: 'orbis.sentinel-releases.v1', channel: 'stable', releases: [], truncated: false });
-    const response = await request(app.getHttpServer()).get('/system/sentinel-releases').set('Authorization', 'Bearer cli-token');
-    expect(response.status).toBe(200);
-    expect(sentinelReleases.list).toHaveBeenCalledWith('stable');
-    expect(releaseChannels.read).not.toHaveBeenCalled();
-  });
-
-  it('rejects unknown and repeated Sentinel release channels before discovery', async () => {
-    for (const query of ['channel=development', 'channel=stable&channel=nightly']) {
-      const response = await request(app.getHttpServer()).get(`/system/sentinel-releases?${query}`).set('Authorization', 'Bearer cli-token');
-      expect(response.status).toBe(400);
-      expect(response.body.message).toBe('Choose a valid Sentinel release channel.');
-    }
-    expect(sentinelReleases.list).not.toHaveBeenCalled();
-  });
-
-  it('keeps a failed Sentinel catalog explicit instead of claiming no updates', async () => {
-    sentinelReleases.list.mockRejectedValue(new ServiceUnavailableException('Sentinel releases could not be checked right now.'));
-    const response = await request(app.getHttpServer()).get('/system/sentinel-releases').set('Authorization', 'Bearer cli-token');
-    expect(response.status).toBe(503);
-    expect(response.body.message).toBe('Sentinel releases could not be checked right now.');
-    expect(response.body).not.toHaveProperty('releases');
   });
 
   it('authenticates Sentinel status and preserves explicit unavailability', async () => {
@@ -440,23 +321,17 @@ describe('SystemController certificate security', () => {
 
   it('rejects unknown or repeated channel queries before release discovery', async () => {
     orbisReleases.latest.mockReset();
-    orbisReleases.listPublished.mockReset();
     orbisReleases.history.mockReset();
-    for (const endpoint of ['orbis-release', 'orbis-releases', 'orbis-release-history']) {
+    for (const endpoint of ['orbis-release', 'orbis-release-history']) {
       for (const query of ['channel=unknown', 'channel=stable&channel=nightly']) {
         expect((await request(app.getHttpServer()).get(`/system/${endpoint}?${query}`).set('Authorization', 'Bearer cli-token')).status).toBe(400);
       }
     }
     expect(orbisReleases.latest).not.toHaveBeenCalled();
-    expect(orbisReleases.listPublished).not.toHaveBeenCalled();
     expect(orbisReleases.history).not.toHaveBeenCalled();
     orbisReleases.latest.mockResolvedValue(null);
-    orbisReleases.listPublished.mockResolvedValue({ releases: [], complete: true });
     orbisReleases.history.mockResolvedValue({ releases: [], complete: true, truncated: false });
     expect((await request(app.getHttpServer()).get('/system/orbis-release?channel=nightly').set('Authorization', 'Bearer cli-token')).status).toBe(
-      200,
-    );
-    expect((await request(app.getHttpServer()).get('/system/orbis-releases?channel=nightly').set('Authorization', 'Bearer cli-token')).status).toBe(
       200,
     );
     expect(
@@ -467,7 +342,6 @@ describe('SystemController certificate security', () => {
       ).status,
     ).toBe(200);
     expect(orbisReleases.latest).toHaveBeenCalledWith('nightly');
-    expect(orbisReleases.listPublished).toHaveBeenCalledWith('nightly');
     expect(orbisReleases.history).toHaveBeenCalledWith('v0.1.0-beta.87', 'v0.1.0-beta.90', 'nightly');
     expect(releaseChannels.read).not.toHaveBeenCalled();
 
@@ -512,16 +386,11 @@ describe('SystemController certificate security', () => {
     expect(response.text).not.toBe('null');
   });
 
-  it('requires authentication for the published catalogue and included changelogs', async () => {
-    orbisReleases.listPublished.mockReset();
+  it('requires authentication for the included changelogs', async () => {
     orbisReleases.history.mockReset();
-    expect((await request(app.getHttpServer()).get('/system/orbis-releases')).status).toBe(401);
     expect((await request(app.getHttpServer()).get('/system/orbis-release-history?installed=v0.1.0-beta.87&target=v0.1.0-beta.90')).status).toBe(401);
-    expect(orbisReleases.listPublished).not.toHaveBeenCalled();
     expect(orbisReleases.history).not.toHaveBeenCalled();
-    orbisReleases.listPublished.mockResolvedValue({ releases: [], complete: true });
     orbisReleases.history.mockResolvedValue({ releases: [], complete: true, truncated: false });
-    expect((await request(app.getHttpServer()).get('/system/orbis-releases').set('Authorization', 'Bearer cli-token')).status).toBe(200);
     expect(
       (
         await request(app.getHttpServer())

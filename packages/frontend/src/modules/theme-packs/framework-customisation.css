@@ -9,7 +9,6 @@
 .theme-framework-settings-group {
   margin: 0;
   padding: 0.75rem 0 0;
-  border: 0;
   border-top: 1px solid var(--desktop-line);
 }
 
@@ -57,7 +56,6 @@
 .orbis-dialog-content .theme-framework-settings-footer {
   display: flex;
   justify-content: flex-end;
-  flex-wrap: wrap;
   gap: 0.625rem;
   padding: 0;
 }

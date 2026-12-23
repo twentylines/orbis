@@ -30,18 +30,6 @@ test('simultaneous categories retain independent summaries and exclude completed
   expect(groups.find((group) => group.category === 'app:install')?.title).toBe('Installing');
 });
 
-test('a background Time Machine capture has a separate pill alongside app operations', () => {
-  const groups = desktopActivityGroups([task('app', 'photos:store')], names, null, null, [], {
-    id: 'capture',
-    title: 'Capturing',
-    detail: 'Time Machine',
-    stage: 'Saving Docker images',
-    percentage: 40,
-  });
-  expect(groups.map((group) => group.category)).toEqual(['time-machine', 'app:update']);
-  expect(groups[0]).toMatchObject({ kind: 'time-machine', percentage: 40, count: 1 });
-  expect(groups[0]?.items[0]?.detail).toBe('Saving Docker images');
-});
 describe('dock activity describes actual active work', () => {
   test('completed history does not create an ongoing task', () => {
     expect(desktopActivity([task('old', 'photos:store', 'update', 'succeeded')], names, null, null)).toBeNull();
@@ -136,7 +124,7 @@ test('one Orbis activity pill covers review, preflight, accepted progress and fa
 
 test('drive pill follows reported progress and separates simultaneous self-tests', () => {
   const drive = { key: 'a', title: 'Self-test · sda', status: '10% complete', completed: 10 };
-  const group = (drives: (typeof drive)[]) => desktopActivityGroups([], new Map(), null, null, [], null, [], drives)[0];
+  const group = (drives: (typeof drive)[]) => desktopActivityGroups([], new Map(), null, null, [], drives)[0];
   expect(group([drive])).toMatchObject({ category: 'drives', detail: '10% complete', percentage: 10 });
   expect(group([drive, { ...drive, key: 'b', completed: 42 }])).toMatchObject({ count: 2, percentage: undefined });
   expect(group([])).toBeUndefined();

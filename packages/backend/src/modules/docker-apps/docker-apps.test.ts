@@ -348,12 +348,4 @@ describe('detected Docker apps', () => {
     await expect(service.uninstall(app.id, review.reviewId, app.name)).rejects.toThrow('Uninstall did not finish');
     expect(changes).toEqual([]);
   });
-
-  it('blocks direct service access during installer hold and does not replay work on construction', async () => {
-    vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', 'f92e8862-38b5-4e81-bc84-f9131944872d');
-    vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-    await expect(service.read()).rejects.toThrow('Installation is in progress');
-    expect(docker.info).not.toHaveBeenCalled();
-    expect(changes).toEqual([]);
-  });
 });

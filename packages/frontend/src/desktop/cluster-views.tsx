@@ -1,3 +1,4 @@
+import { formatBytes } from '@/lib/format-bytes';
 import type { MouseEvent } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useQueries } from '@tanstack/react-query';
@@ -40,12 +41,6 @@ export type ClusterManagedApp = AppDestinationData & {
 };
 type ServerApps = { installed: ClusterManagedApp[]; addresses: { localDomain?: string; sslPort?: number } };
 const percent = (value: number | null | undefined) => (typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : 'Unavailable');
-export const clusterResourceBytes = (value: number | null) => {
-  if (value === null || !Number.isFinite(value) || value < 0) return 'Unavailable';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const index = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(1, value)) / 10));
-  return `${(value / 1024 ** index).toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
-};
 const memoryPercent = (sample?: Telemetry) => {
   const total = sample?.memory.totalBytes;
   const available = sample?.memory.availableBytes;
@@ -64,25 +59,25 @@ export const serverPath = (server: ClusterServer, path: string, dashboardUrl?: s
     return null;
   }
 };
-const serverHostname = (server: ClusterServer) => {
-  if (server.local) return typeof window === 'undefined' ? '' : window.location.hostname;
+const serverLocation = (server: ClusterServer) => {
+  if (server.local) return window.location;
   try {
-    return new URL(server.url).hostname;
+    return new URL(server.url);
   } catch {
-    return '';
+    return null;
   }
 };
-const serverAddress = (server: ClusterServer) => {
-  if (server.local) return typeof window === 'undefined' ? 'This server' : window.location.host;
-  try {
-    return new URL(server.url).host;
-  } catch {
-    return 'Address unavailable';
-  }
-};
+const serverHostname = (server: ClusterServer) => serverLocation(server)?.hostname ?? '';
+const serverAddress = (server: ClusterServer) => serverLocation(server)?.host ?? 'Address unavailable';
 function useScopedServers() {
   const cluster = useCluster();
-  return { cluster, servers: cluster.merged ? (cluster.data?.servers ?? []) : cluster.selectedServer ? [cluster.selectedServer] : [] };
+  const { preferences } = useDesktopDisplay();
+  return {
+    cluster,
+    preferences,
+    servers: cluster.merged ? (cluster.data?.servers ?? []) : cluster.selectedServer ? [cluster.selectedServer] : [],
+    serverName: (server: ClusterServer) => (server.local ? preferences.serverName : server.name),
+  };
 }
 function useServerReadings<T>(servers: ClusterServer[], resource: string, interval: number) {
   const visible = useWindowVisible();
@@ -99,9 +94,23 @@ function useServerReadings<T>(servers: ClusterServer[], resource: string, interv
   });
 }
 
+const ClusterUnavailable = ({ retry }: { retry: () => unknown }) => (
+  <p className="workspace-message" role="alert">
+    The server list could not be loaded. <Button onClick={() => void retry()}>Retry</Button>
+  </p>
+);
+
+const ServerLabel = ({ name }: { name: string }) => (
+  <span className="cluster-app-server">
+    <IconServer size={14} aria-hidden="true" />
+    <span>
+      <WrapWords text={name} />
+    </span>
+  </span>
+);
+
 export function ClusterOverview() {
-  const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopDisplay();
+  const { cluster, servers, preferences, serverName } = useScopedServers();
   const queries = useServerReadings<Telemetry>(servers, 'telemetry', 10000);
   const responding = queries.filter((query) => !query.isError && query.data).length;
   const pending = queries.some((query) => query.isPending);
@@ -112,13 +121,7 @@ export function ClusterOverview() {
       return [server.id, { cpu: hostCpuPercent(sample?.cpu), memory: memoryPercent(sample), online: query?.isPending ? undefined : !!sample }];
     }),
   );
-  if (cluster.isError) {
-    return (
-      <p className="workspace-message" role="alert">
-        The server list could not be loaded. <Button onClick={() => void cluster.refetch()}>Retry</Button>
-      </p>
-    );
-  }
+  if (cluster.isError) return <ClusterUnavailable retry={cluster.refetch} />;
   if (!servers.length) return <output className="cluster-view-loading">Loading servers…</output>;
   return (
     <section className="cluster-overview" aria-label="Cluster status">
@@ -129,18 +132,16 @@ export function ClusterOverview() {
           </h2>
           <p>{pending ? 'Checking server connections…' : `${responding} of ${servers.length} servers responding`}</p>
           <div className="cluster-overview-counts">
-            <div>
-              <span>Servers</span>
-              <strong>{servers.length}</strong>
-            </div>
-            <div>
-              <span>Available</span>
-              <strong>{pending ? '—' : responding}</strong>
-            </div>
-            <div>
-              <span>Unavailable</span>
-              <strong>{pending ? '—' : servers.length - responding}</strong>
-            </div>
+            {[
+              ['Servers', servers.length],
+              ['Available', pending ? '—' : responding],
+              ['Unavailable', pending ? '—' : servers.length - responding],
+            ].map(([label, value]) => (
+              <div key={label}>
+                <span>{label}</span>
+                <strong>{value}</strong>
+              </div>
+            ))}
           </div>
           <Link to="/updates" className="cluster-view-text-link">
             View updates
@@ -152,7 +153,7 @@ export function ClusterOverview() {
         {servers.map((server, index) => {
           const query = queries[index];
           const sample = query?.isError ? undefined : query?.data;
-          const name = server.local ? preferences.serverName : server.name;
+          const name = serverName(server);
           return (
             <div key={server.id} className="cluster-summary-card" data-unavailable={query?.isError || undefined}>
               <button type="button" className="cluster-summary-select" onClick={() => cluster.select(server.id)} aria-label={`View ${name} status`}>
@@ -165,18 +166,16 @@ export function ClusterOverview() {
                 </span>
               </button>
               <div className="cluster-summary-readings">
-                <div>
-                  <span>CPU</span>
-                  <strong>{percent(readings[server.id]?.cpu)}</strong>
-                </div>
-                <div>
-                  <span>Memory</span>
-                  <strong>{percent(memoryPercent(sample))}</strong>
-                </div>
-                <div>
-                  <span>Uptime</span>
-                  <strong>{formatUptime(sample?.cpu.uptimeSeconds)}</strong>
-                </div>
+                {[
+                  ['CPU', percent(readings[server.id]?.cpu)],
+                  ['Memory', percent(readings[server.id]?.memory)],
+                  ['Uptime', formatUptime(sample?.cpu.uptimeSeconds)],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
               </div>
               {query?.isError ? (
                 <p className="cluster-server-unavailable" role="alert">
@@ -197,8 +196,7 @@ export function ClusterOverview() {
 
 export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
   const blockedEmbeds = useBlockedAppEmbeds();
-  const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopDisplay();
+  const { cluster, servers, preferences, serverName } = useScopedServers();
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
   const visible = useWindowVisible();
@@ -210,7 +208,6 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
   const apps = useServerReadings<ServerApps>(servers, 'apps', 30000);
   const docker = useServerReadings<DockerApps>(servers, 'docker-apps', 30000);
   const containers = useServerReadings<ContainerTelemetry>(servers, 'containers', 30000);
-  const serverName = (server: ClusterServer) => (server.local ? preferences.serverName : server.name);
   const managed = servers.flatMap((server, index) =>
     (apps[index]?.data?.installed ?? []).map((entry) => ({
       server,
@@ -261,12 +258,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
     )
       event.preventDefault();
   };
-  if (cluster.isError)
-    return (
-      <p className="workspace-message" role="alert">
-        The server list could not be loaded. <Button onClick={() => void cluster.refetch()}>Retry</Button>
-      </p>
-    );
+  if (cluster.isError) return <ClusterUnavailable retry={cluster.refetch} />;
   return (
     <section className={`cluster-apps ${compact ? 'is-compact' : ''}`} aria-label="Apps across servers">
       <header className="cluster-apps-heading">
@@ -330,7 +322,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
         <p className="cluster-view-empty">No apps match this search.</p>
       ) : null}
       <ul className="cluster-app-grid">
-        {managedMatches.map(({ entry, server, index }) => {
+        {managedMatches.map(({ key: appKey, entry, server, index }) => {
           const inventory = apps[index];
           const stale = inventory?.isError ?? false;
           const containerQuery = containers[index];
@@ -351,24 +343,25 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
           const infoPath = `/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(store ?? '')}/${encodeURIComponent(appName ?? '')}${appsReturnPath(null, location.search).slice('/apps'.length)}`;
           const hostname = serverHostname(server);
           const privateServer = !server.local && (access.restricted || isTailscaleAddress(hostname));
-          const appKey = server.local ? entry.info.urn : `${server.id}/${entry.info.urn}`;
           const privateApp = privateAccess.apps.get(appKey);
           const tcpEndpoints = (server.local ? access.tcpEndpoints : privateAccess.tcpEndpoints)?.get(appKey);
           const udpEndpoints = (server.local ? access.udpEndpoints : privateAccess.udpEndpoints)?.get(appKey);
+          const running = !stale && entry.info.available && entry.app.status === 'running';
           const launchUrl =
-            stale || !entry.info.available || entry.app.status !== 'running' || entry.info.no_gui
+            !running || entry.info.no_gui
               ? undefined
               : privateServer
                 ? (privateApp?.url ?? undefined)
                 : appDestinations(entry, inventory?.data?.addresses ?? {}, hostname, access)[0]?.url;
-          const hasPrivateAccessNotice =
-            !stale &&
-            entry.info.available &&
-            entry.app.status === 'running' &&
-            !entry.info.no_gui &&
-            (access.restricted || privateServer) &&
-            !launchUrl;
+          const hasPrivateAccessNotice = running && !entry.info.no_gui && (access.restricted || privateServer) && !launchUrl;
           const remoteManagement = compact && !server.local && !privateServer;
+          const manageLink = {
+            to: compact && !privateServer && manageUrl ? manageUrl : infoPath,
+            target: remoteManagement ? '_blank' : undefined,
+            rel: remoteManagement ? 'noopener noreferrer' : undefined,
+            state: compact ? undefined : preview?.nextHistory(),
+            preventScrollReset: !compact,
+          };
           const updateAvailable = entry.app.version < entry.metadata.latestVersion && entry.app.ignoredVersion !== entry.metadata.latestVersion;
           const tabOnly = Boolean(
             launchUrl &&
@@ -390,12 +383,8 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                     {manageUrl ? (
                       <Link
                         className="cluster-app-name"
-                        to={compact && !privateServer ? manageUrl : infoPath}
-                        target={remoteManagement ? '_blank' : undefined}
-                        rel={remoteManagement ? 'noopener noreferrer' : undefined}
+                        {...manageLink}
                         onClick={compact ? (event) => launch(event, server, entry, logoUrl, launchUrl) : undefined}
-                        state={compact ? undefined : preview?.nextHistory()}
-                        preventScrollReset={!compact}
                         data-store-app={compact ? undefined : `${server.id}/${entry.info.urn}`}
                         ref={compact ? undefined : preview?.onCardMount}
                         aria-controls={!compact && preview?.split ? preview.previewId : undefined}
@@ -410,12 +399,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                     )}
                     {tabOnly ? <AppTabIndicator /> : null}
                   </h3>
-                  <span className="cluster-app-server">
-                    <IconServer size={14} aria-hidden="true" />
-                    <span>
-                      <WrapWords text={serverName(server)} />
-                    </span>
-                  </span>
+                  <ServerLabel name={serverName(server)} />
                 </div>
               </div>
               <div className="cluster-app-health">
@@ -440,7 +424,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                 </div>
                 <div>
                   <dt>Memory</dt>
-                  <dd>{clusterResourceBytes(memory)}</dd>
+                  <dd>{formatBytes(memory)}</dd>
                 </div>
               </dl>
               {hasPrivateAccessNotice ? (
@@ -453,11 +437,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                 />
               ) : null}
               <div className="cluster-app-actions">
-                {access.restricted &&
-                !stale &&
-                entry.info.available &&
-                entry.app.status === 'running' &&
-                (entry.info.no_gui || tcpEndpoints?.length || udpEndpoints?.length) ? (
+                {access.restricted && running && (entry.info.no_gui || tcpEndpoints?.length || udpEndpoints?.length) ? (
                   <AppClientConnection
                     urn={entry.info.urn}
                     name={entry.info.name}
@@ -488,15 +468,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                 ) : null}
                 {manageUrl ? (
                   <Button asChild>
-                    <Link
-                      to={compact && !privateServer ? manageUrl : infoPath}
-                      state={compact ? undefined : preview?.nextHistory()}
-                      preventScrollReset={!compact}
-                      target={remoteManagement ? '_blank' : undefined}
-                      rel={remoteManagement ? 'noopener noreferrer' : undefined}
-                    >
-                      Manage
-                    </Link>
+                    <Link {...manageLink}>Manage</Link>
                   </Button>
                 ) : null}
               </div>
@@ -521,12 +493,7 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
                   <h3>
                     <WrapWords text={entry.name} />
                   </h3>
-                  <span className="cluster-app-server">
-                    <IconServer size={14} aria-hidden="true" />
-                    <span>
-                      <WrapWords text={serverName(server)} />
-                    </span>
-                  </span>
+                  <ServerLabel name={serverName(server)} />
                 </div>
               </div>
               <p className="cluster-docker-count">
@@ -557,15 +524,8 @@ export function ClusterApps({ compact = false }: { compact?: boolean } = {}) {
 }
 
 export function ClusterStore() {
-  const { cluster, servers } = useScopedServers();
-  const { preferences } = useDesktopDisplay();
-  if (cluster.isError) {
-    return (
-      <p className="workspace-message" role="alert">
-        The server list could not be loaded. <Button onClick={() => void cluster.refetch()}>Retry</Button>
-      </p>
-    );
-  }
+  const { cluster, servers, serverName } = useScopedServers();
+  if (cluster.isError) return <ClusterUnavailable retry={cluster.refetch} />;
   return (
     <section className="cluster-store" aria-label="Choose an app store">
       <div className="cluster-overview-hero">
@@ -581,7 +541,7 @@ export function ClusterStore() {
       ) : (
         <div className="cluster-summary-grid">
           {servers.map((server) => {
-            const name = server.local ? preferences.serverName : server.name;
+            const name = serverName(server);
             const storeUrl = serverPath(server, '/app-store');
             return (
               <article key={server.id} className="cluster-summary-card cluster-store-card">

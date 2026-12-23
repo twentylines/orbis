@@ -17,7 +17,7 @@ import { mock } from 'vitest-mock-extended';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { AppLifecycleService } from './app-lifecycle.service';
 
-describe('restore request replay protection', () => {
+describe.each(['restore', 'reset'] as const)('%s request replay protection', (command) => {
   let directory: string;
   let module: TestingModule | undefined;
   let config = mock<ConfigurationService>();
@@ -31,10 +31,11 @@ describe('restore request replay protection', () => {
   const event = (): AppEvent => ({
     requestId: randomUUID(),
     appUrn: 'demo:official' as AppEvent['appUrn'],
-    command: 'restore',
-    filename: 'demo.tar.gz',
+    ...(command === 'restore' ? { command, filename: 'demo.tar.gz' } : { command }),
     form: {},
+    wasRunning: true,
   });
+  const passed = () => factory.createCommand.mock.lastCall?.[3];
 
   beforeEach(async () => {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-restore-replay-'));
@@ -70,54 +71,97 @@ describe('restore request replay protection', () => {
         return mock();
       })
       .compile();
-    const deliver = async (data: AppEvent, redelivered = false) => {
+    const deliver = async (data: AppEvent, redelivered = false, checkpoint?: string, begin?: () => Promise<void>) => {
       const callback = queue.onEvent.mock.calls[0]?.[0];
       if (!callback) throw new Error('Lifecycle consumer was not registered');
       const reply = vi.fn().mockResolvedValue(undefined);
-      await callback({ ...data, eventId: data.requestId }, reply, { redelivered });
+      await callback({ ...data, eventId: data.requestId }, reply, { redelivered, checkpoint, begin });
       return reply;
     };
     return { tasks, deliver };
   };
 
-  it('executes a new restore and records its outcome', async () => {
+  it('executes a new request and records its outcome', async () => {
     const { tasks, deliver } = await boot();
     const data = event();
     const reply = await deliver(data);
     expect(execute).toHaveBeenCalledExactlyOnceWith(data.appUrn, data.form);
+    expect(passed()).toMatchObject({ resumed: false, superseded: false });
     expect(reply).toHaveBeenCalledExactlyOnceWith({ success: true, message: 'Restored' });
     expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'succeeded' });
   });
 
-  it.each([true, false])('recovers an interrupted restore without executing a repeated command (redelivery %s)', async (redelivered) => {
+  it.each(['queued', 'unconfirmed'] as const)('executes a request that was still %s when Orbis ended', async (status) => {
+    const data = event();
+    const before = new TasksService(config, logger);
+    await before.enqueue(data);
+    if (status === 'unconfirmed') await before.unconfirmed(data);
+    const { tasks, deliver } = await boot();
+    await deliver(data);
+    expect(passed()).toMatchObject({ resumed: false });
+    expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'succeeded' });
+  });
+
+  it.each([true, false])('recovers the files and only resumes a request that had begun (redelivery %s)', async (redelivered) => {
     const data = event();
     await new TasksService(config, logger).start(data);
     const { tasks, deliver } = await boot();
     backups.hasPendingRestore.mockResolvedValue(true);
-    const reply = await deliver(data, redelivered);
-    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(data.appUrn);
-    expect(execute).not.toHaveBeenCalled();
-    expect(reply).toHaveBeenCalledWith({ success: false, message: expect.stringContaining('interrupted') });
-    expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'interrupted' });
+    backups.recoverRestore.mockResolvedValue(true);
+    await deliver(data, redelivered, 'replaced');
+    expect(backups.recoverRestore).toHaveBeenCalledExactlyOnceWith(
+      data.appUrn,
+      command === 'restore',
+      command === 'restore' ? { id: data.requestId, replaced: expect.any(Function) } : undefined,
+    );
+    expect(backups.recoverRestore).toHaveBeenCalledBefore(factory.createCommand);
+    expect(passed()).toMatchObject({ resumed: true, superseded: false, replaced: true, checkpoint: 'replaced' });
+    expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'succeeded' });
     expect(mutex.resourceLocks.size).toBe(0);
   });
 
-  it('refuses a broker redelivery even when its earlier task is no longer retained', async () => {
+  it('begins only once the app is free and before anything changes, and stays queued when that cannot be recorded', async () => {
     const { tasks, deliver } = await boot();
     const data = event();
-    await deliver(data, true);
-    expect(execute).not.toHaveBeenCalled();
-    expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'interrupted' });
+    const release = await mutex.acquire(data.appUrn);
+    const begin = vi.fn().mockRejectedValueOnce(new Error('Database unavailable')).mockResolvedValue(undefined);
+    const refused = expect(deliver(data, false, undefined, begin)).rejects.toThrow('Database unavailable');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(begin).not.toHaveBeenCalled();
+    release();
+    await refused;
+    expect(backups.finishRestore).not.toHaveBeenCalled();
+    expect((await tasks.read()).tasks[0]).toMatchObject({ status: 'queued', startedAt: null });
+    await deliver(data, false, undefined, begin);
+    expect(begin.mock.invocationCallOrder[1]).toBeLessThan(backups.finishRestore.mock.invocationCallOrder[0] ?? 0);
+    expect(execute).toHaveBeenCalledOnce();
+    expect(passed()).toMatchObject({ resumed: false });
   });
 
-  it('refuses redelivery with unreadable history and preserves the original history file', async () => {
+  it('does not resume over something that has worked on the app since', async () => {
+    const data = event();
+    const before = new TasksService(config, logger);
+    await before.start(data);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await before.start({ requestId: randomUUID(), appUrn: 'other:official' as AppEvent['appUrn'], command: 'start' });
+    const { tasks, deliver } = await boot();
+    await deliver(data, true);
+    expect(passed()).toMatchObject({ resumed: true, superseded: false });
+    const next = event();
+    await tasks.start({ ...next, requestId: randomUUID() });
+    await deliver(next, true, 'erasing');
+    expect(passed()).toMatchObject({ resumed: true, superseded: true });
+  });
+
+  it('never repeats a redelivered request whose history is gone or unreadable', async () => {
     const file = path.join(directory, 'state', 'orbis-tasks', 'history.json');
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, 'unreadable history');
-    const { tasks, deliver } = await boot();
+    const { deliver } = await boot();
     await deliver(event(), true);
-    expect(execute).not.toHaveBeenCalled();
-    expect(await tasks.read()).toMatchObject({ storage: 'unavailable', tasks: [{ status: 'interrupted' }] });
+    expect(passed()).toMatchObject({ resumed: true, superseded: false });
+    await deliver({ ...event(), appUrn: 'other:official' as AppEvent['appUrn'] }, true, 'erasing');
+    expect(passed()).toMatchObject({ resumed: true, superseded: true });
     expect(await fs.readFile(file, 'utf8')).toBe('unreadable history');
   });
 
@@ -130,7 +174,7 @@ describe('restore request replay protection', () => {
     const { tasks, deliver } = await boot();
     const reply = await deliver(data, true);
     expect(execute).not.toHaveBeenCalled();
-    expect(reply).toHaveBeenCalledWith({ success, message: expect.any(String) });
+    expect(reply).toHaveBeenCalledWith({ success, message: expect.any(String), settled: true });
     expect((await tasks.read()).tasks).toEqual(expected);
   });
 
@@ -144,15 +188,16 @@ describe('restore request replay protection', () => {
     expect(mutex.resourceLocks.size).toBe(0);
   });
 
-  it('keeps the interrupted outcome when recovery cannot finish', async () => {
+  it('tells why recovery cannot finish and leaves the app held', async () => {
     const data = event();
     await new TasksService(config, logger).start(data);
     const { tasks, deliver } = await boot();
     backups.hasPendingRestore.mockResolvedValue(true);
     backups.recoverRestore.mockRejectedValue(new Error('Recovery storage unavailable'));
-    await expect(deliver(data, true)).rejects.toThrow('Recovery storage unavailable');
-    expect(execute).not.toHaveBeenCalled();
-    expect((await tasks.read()).tasks[0]?.status).toBe('interrupted');
+    const reply = await deliver(data, true);
+    expect(reply).toHaveBeenCalledWith({ success: false, message: expect.stringContaining('Recovery storage unavailable') });
+    expect(factory.createCommand).not.toHaveBeenCalled();
+    expect((await tasks.read()).tasks[0]?.status).toBe('failed');
     expect(mutex.resourceLocks.size).toBe(0);
   });
 });

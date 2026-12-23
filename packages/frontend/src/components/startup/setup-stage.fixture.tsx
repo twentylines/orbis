@@ -34,9 +34,6 @@ let unmounts = 0;
 let current: { setupSpace?: boolean; label?: string; landing?: boolean; completing?: boolean } | null = null;
 const handoffs: Array<{ setupSpace?: boolean; landing?: boolean; completing?: boolean }> = [];
 mock.module('@/desktop/motion-setting', () => ({ prefersReducedMotion: () => true }));
-mock.module('@/modules/theme-packs/use-theme-apply-startup', () => ({
-  useThemeApplyStartup: () => ({ active: false, pending: false, complete: () => undefined }),
-}));
 mock.module('./operation-startup', () => ({ useOperationStartup: () => ({ operation: null, complete: () => undefined }) }));
 mock.module('./startup-surface', () => ({
   StartupSurface: (props: { setupSpace?: boolean; label?: string; landing?: boolean; completing?: boolean }) => {

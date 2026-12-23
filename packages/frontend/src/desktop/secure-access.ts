@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readBoundedText, sendJson } from '@/lib/dashboard-json';
 const applicationPath = /^\/(?:dashboard|apps|app-store|monitor|updates|settings|tasks)(?:[/?#]|$)/;
 
 export function safeReturnTo(value: string | null): string | null {
@@ -43,33 +43,9 @@ export function publicSecureAccessOrigin(hostname: unknown, sslPort: unknown = 4
 }
 
 export async function readLocalCertificate(signal: AbortSignal): Promise<Blob> {
-  const response = await dashboardFetch('/api/system/certificate', { signal, credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+  const response = await sendJson('/api/system/certificate', { signal });
   if (!response.ok) throw new Error('The local certificate is not available. Check certificate setup on the server, then try again.');
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('The local certificate is unavailable.');
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      length += chunk.value.byteLength;
-      if (length > 65536) {
-        await reader.cancel();
-        throw new Error('The public certificate exceeds the download limit.');
-      }
-      chunks.push(chunk.value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  const content = await readBoundedText(response, 65_536, 'The public certificate exceeds the download limit.');
   const certificate = /-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----/g;
   const blocks = content.match(certificate);
   if (!blocks?.length || blocks.length > 16 || content.replace(certificate, '').trim() || /PRIVATE KEY/.test(content))

@@ -46,3 +46,19 @@ it('binds fresh configuration resolution to the local enrolled socket rather tha
   expect(execute.mock.lastCall?.[1]).toContain('--resolve-image-digests');
   expect(execute.mock.lastCall?.[2]?.env.ORBIS_CORE_PRIVATE_CANARY).toBeUndefined();
 });
+it('says why Docker Compose could not prepare an app', async () => {
+  execute.mockRejectedValueOnce(
+    Object.assign(new Error('Command failed'), { stderr: 'first line\ntoomanyrequests: You have reached your pull rate limit.\n' }),
+  );
+  await expect(readEffectiveAppCompose(['--file', '/selected-source'])).rejects.toThrow('toomanyrequests: You have reached your pull rate limit.');
+});
+
+it.each([
+  [Object.assign(new Error('Command failed: docker-compose --file /secret'), { stderr: '', killed: true }), 'within 30 seconds'],
+  [Object.assign(new Error('spawn docker-compose ENOENT'), { code: 'ENOENT' }), 'ENOENT'],
+])('names the cause when Docker Compose itself says nothing', async (error, reason) => {
+  execute.mockRejectedValueOnce(error);
+  const failure = await readEffectiveAppCompose(['--file', '/selected-source']).catch((caught: Error) => caught.message);
+  expect(failure).toContain(reason);
+  expect(failure).not.toContain('/secret');
+});

@@ -1,10 +1,8 @@
 .orbis-time-field {
   display: grid;
   gap: 8px;
-  min-width: 0;
   margin: 0;
   padding: 0;
-  border: 0;
 }
 .orbis-time-field > legend {
   margin: 0 0 8px;
@@ -40,9 +38,6 @@
   margin: 0;
   padding: 0.625rem 0.375rem;
   border: 1px solid var(--desktop-line, var(--tblr-border-color));
-  border-radius: 9px;
-  color: var(--desktop-ink, var(--tblr-body-color));
-  background-color: var(--desktop-surface, var(--tblr-bg-surface));
   font: inherit;
   line-height: 1.4;
   text-align: center;
@@ -81,7 +76,6 @@
   margin: 0;
 }
 .orbis-time-format-select .form-select {
-  min-height: 44px;
   font: inherit;
 }
 .orbis-time-separator {

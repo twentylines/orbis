@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,9 +11,7 @@ import {
   encryptBackupStream,
   BackupArchiveError,
   decryptBackup as decryptBackupFile,
-  encryptBackup as encryptBackupFile,
   backupMetadataBytes,
-  inspectBackupCiphertext,
 } from './backup-crypto';
 
 function initializeDarwinInput(file: string) {
@@ -25,9 +23,22 @@ function initializeDarwinInput(file: string) {
     file,
   ]);
 }
-function encryptBackup(options: Parameters<typeof encryptBackupFile>[0]) {
-  initializeDarwinInput(options.source);
-  return encryptBackupFile(options);
+async function encryptFixture(options: {
+  source: string;
+  destination: string;
+  passphrase: string;
+  signal?: AbortSignal;
+  onProgress?: (completed: number, total: number) => void;
+}) {
+  const { size } = await fs.stat(options.source);
+  return encryptBackupStream({
+    source: createReadStream(options.source),
+    plaintextBytes: size,
+    destination: options.destination,
+    passphrase: options.passphrase,
+    signal: options.signal ?? new AbortController().signal,
+    onProgress: options.onProgress,
+  });
 }
 function decryptBackup(options: Parameters<typeof decryptBackupFile>[0]) {
   initializeDarwinInput(options.source);
@@ -51,63 +62,11 @@ afterEach(async () => {
   await fs.rm(directory, { recursive: true, force: true });
 });
 
-it.each([0, 32, 33 * 1024 * 1024])('authenticates and hashes %i plaintext bytes without writing or returning plaintext', async (bytes) => {
-  const data = Buffer.alloc(bytes, 0x71);
-  await fs.writeFile(source, data);
-  await encryptBackup({ source, destination: archive, passphrase });
-  initializeDarwinInput(archive);
-  const readFile = vi.spyOn(fs, 'readFile');
-  const result = await inspectBackupCiphertext({ source: archive, passphrase, plaintextBytes: bytes, signal: new AbortController().signal });
-  expect(result).toEqual({ plaintextBytes: bytes, plaintextSha256: createHash('sha256').update(data).digest('hex') });
-  expect(Object.isFrozen(result)).toBe(true);
-  expect(readFile).not.toHaveBeenCalled();
-  expect((await fs.readdir(directory)).sort()).toEqual([path.basename(archive), path.basename(source)].sort());
-});
-
-it('withholds plaintext digest for a wrong key, damaged tag, truncation or declared length mismatch', async () => {
-  await encryptBackup({ source, destination: archive, passphrase });
-  initializeDarwinInput(archive);
-  const original = await fs.readFile(archive);
-  const bytes = (await fs.stat(source)).size;
-  await expect(
-    inspectBackupCiphertext({ source: archive, passphrase: 'wrong backup secret', plaintextBytes: bytes, signal: new AbortController().signal }),
-  ).rejects.toMatchObject({ code: 'invalid-archive' });
-  await expect(
-    inspectBackupCiphertext({ source: archive, passphrase, plaintextBytes: bytes + 1, signal: new AbortController().signal }),
-  ).rejects.toMatchObject({ code: 'invalid-archive' });
-  const corrupt = Buffer.from(original);
-  corrupt[corrupt.length - 1] = (corrupt.at(-1) ?? 0) ^ 1;
-  for (const data of [corrupt, original.subarray(0, original.length - 1)]) {
-    await fs.writeFile(archive, data);
-    initializeDarwinInput(archive);
-    await expect(
-      inspectBackupCiphertext({ source: archive, passphrase, plaintextBytes: bytes, signal: new AbortController().signal }),
-    ).rejects.toMatchObject({ code: 'invalid-archive' });
-  }
-});
-
-it('rejects linked or permissive ciphertext and checks cancellation without creating output', async () => {
-  await encryptBackup({ source, destination: archive, passphrase });
-  initializeDarwinInput(archive);
-  const options = { source: archive, passphrase, plaintextBytes: (await fs.stat(source)).size, signal: new AbortController().signal };
-  await fs.link(archive, path.join(directory, 'linked'));
-  await expect(inspectBackupCiphertext(options)).rejects.toThrow();
-  await fs.unlink(path.join(directory, 'linked'));
-  await fs.chmod(archive, 0o644);
-  await expect(inspectBackupCiphertext(options)).rejects.toThrow();
-  await fs.chmod(archive, 0o600);
-  const abort = new AbortController();
-  abort.abort();
-  await expect(inspectBackupCiphertext({ ...options, signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
-  await expect(inspectBackupCiphertext({ ...options, plaintextBytes: backupGcmPlaintextLimit + 1 })).rejects.toThrow();
-  expect((await fs.readdir(directory)).length).toBe(2);
-});
-
 it.each([0, 128, 4 * 1024 * 1024])('round-trips %i bytes without changing data and reports measured progress', async (size) => {
   const data = randomBytes(size);
   await fs.writeFile(source, data);
   const progress: number[] = [];
-  const encrypted = await encryptBackup({
+  const encrypted = await encryptFixture({
     source,
     destination: archive,
     passphrase,
@@ -132,13 +91,13 @@ it.each([0, 128, 4 * 1024 * 1024])('round-trips %i bytes without changing data a
 
 it('uses independent salt and nonce for each encrypted archive', async () => {
   const another = path.join(directory, 'another.orbis-backup');
-  await encryptBackup({ source, destination: archive, passphrase });
-  await encryptBackup({ source, destination: another, passphrase });
+  await encryptFixture({ source, destination: archive, passphrase });
+  await encryptFixture({ source, destination: another, passphrase });
   expect(await fs.readFile(archive)).not.toEqual(await fs.readFile(another));
 });
 
 it('publishes no plaintext destination when the passphrase is incorrect', async () => {
-  await encryptBackup({ source, destination: archive, passphrase });
+  await encryptFixture({ source, destination: archive, passphrase });
   await expect(decryptBackup({ source: archive, destination: restored, passphrase: 'different-disposable-passphrase' })).rejects.toMatchObject({
     code: 'invalid-archive',
   });
@@ -147,7 +106,7 @@ it('publishes no plaintext destination when the passphrase is incorrect', async 
 });
 
 it.each(['header', 'ciphertext', 'tag', 'truncated'] as const)('rejects a changed %s before publishing a restore file', async (part) => {
-  await encryptBackup({ source, destination: archive, passphrase });
+  await encryptFixture({ source, destination: archive, passphrase });
   const bytes = await fs.readFile(archive);
   if (part === 'truncated') await fs.writeFile(archive, bytes.subarray(0, bytes.length - 3));
   else {
@@ -160,43 +119,26 @@ it.each(['header', 'ciphertext', 'tag', 'truncated'] as const)('rejects a change
 });
 
 it('does not overwrite an existing file or follow a destination symlink', async () => {
-  await fs.writeFile(archive, 'keep existing file');
-  await expect(encryptBackup({ source, destination: archive, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
-  expect(await fs.readFile(archive, 'utf8')).toBe('keep existing file');
+  await encryptFixture({ source, destination: archive, passphrase });
+  await fs.writeFile(restored, 'keep existing file');
+  await expect(decryptBackup({ source: archive, destination: restored, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
+  expect(await fs.readFile(restored, 'utf8')).toBe('keep existing file');
   const link = path.join(directory, 'link');
-  await fs.symlink(archive, link);
-  await expect(encryptBackup({ source, destination: link, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
-  expect(await fs.readFile(archive, 'utf8')).toBe('keep existing file');
+  await fs.symlink(restored, link);
+  await expect(decryptBackup({ source: archive, destination: link, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
+  expect(await fs.readFile(restored, 'utf8')).toBe('keep existing file');
 });
 
 it('refuses source symlinks and public plaintext staging directories', async () => {
+  await encryptFixture({ source, destination: archive, passphrase });
   const link = path.join(directory, 'source-link');
-  await fs.symlink(source, link);
-  await expect(encryptBackup({ source: link, destination: archive, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
+  await fs.symlink(archive, link);
+  await expect(decryptBackup({ source: link, destination: restored, passphrase })).rejects.toMatchObject({ code: 'invalid-archive' });
   await fs.chmod(directory, 0o755);
-  await expect(encryptBackup({ source, destination: archive, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
-});
-
-it('cancels a streaming operation and removes its incomplete output', async () => {
-  await fs.writeFile(source, randomBytes(2 * 1024 * 1024));
-  const controller = new AbortController();
-  await expect(
-    encryptBackup({
-      source,
-      destination: archive,
-      passphrase,
-      signal: controller.signal,
-      onProgress: (done) => {
-        if (done) controller.abort();
-      },
-    }),
-  ).rejects.toMatchObject({ code: 'cancelled' });
-  await expect(fs.stat(archive)).rejects.toMatchObject({ code: 'ENOENT' });
-  expect((await fs.readdir(directory)).filter((name) => name.endsWith('.partial'))).toEqual([]);
+  await expect(decryptBackup({ source: archive, destination: restored, passphrase })).rejects.toMatchObject({ code: 'invalid-archive' });
 });
 
 it.each(['', 'x'.repeat(7), ' '.repeat(20), 'x'.repeat(1025)])('rejects an unusable passphrase without echoing it', async (value) => {
-  await expect(encryptBackup({ source, destination: archive, passphrase: value })).rejects.toMatchObject({ code: 'passphrase' });
   await expect(decryptBackup({ source: archive, destination: restored, passphrase: value })).rejects.toMatchObject({ code: 'passphrase' });
   await expect(backupMetadataBytes(Buffer.alloc(0), value, true)).rejects.toMatchObject({ code: 'passphrase' });
   await expect(
@@ -213,7 +155,7 @@ it.each(['', 'x'.repeat(7), ' '.repeat(20), 'x'.repeat(1025)])('rejects an unusa
 
 it.each(['12345678', ' abcdefg', 'existing-long-archive-key'])('round-trips file and metadata with an accepted key', async (key) => {
   const input = await fs.readFile(source);
-  await encryptBackup({ source, destination: archive, passphrase: key });
+  await encryptFixture({ source, destination: archive, passphrase: key });
   await decryptBackup({ source: archive, destination: restored, passphrase: key });
   expect(await fs.readFile(restored)).toEqual(input);
   const encrypted = await backupMetadataBytes(input, key, false);
@@ -241,35 +183,21 @@ it.each(['12345678', ' abcdefg', 'existing-long-archive-key'])('round-trips file
 
 it('does not include source paths or underlying errors in failure messages', async () => {
   const privatePath = path.join(directory, 'missing-source');
-  await expect(encryptBackup({ source: privatePath, destination: archive, passphrase })).rejects.toMatchObject({
+  await expect(decryptBackup({ source: privatePath, destination: restored, passphrase })).rejects.toMatchObject({
     message: expect.not.stringContaining(privatePath),
   });
 });
 
 it('keeps an existing restore destination intact and reports a storage conflict', async () => {
-  await encryptBackup({ source, destination: archive, passphrase });
+  await encryptFixture({ source, destination: archive, passphrase });
   await fs.writeFile(restored, 'keep this file');
   await expect(decryptBackup({ source: archive, destination: restored, passphrase })).rejects.toMatchObject({ code: 'operation-failed' });
   expect(await fs.readFile(restored, 'utf8')).toBe('keep this file');
 });
 
-it('refuses to commit an archive when its input changes during encryption', async () => {
-  await expect(
-    encryptBackup({
-      source,
-      destination: archive,
-      passphrase,
-      onProgress: (done) => {
-        if (done) appendFileSync(source, 'changed');
-      },
-    }),
-  ).rejects.toMatchObject({ code: 'operation-failed' });
-  await expect(fs.stat(archive)).rejects.toMatchObject({ code: 'ENOENT' });
-});
-
 it('removes unverified plaintext when a restore is cancelled', async () => {
   await fs.writeFile(source, randomBytes(2 * 1024 * 1024));
-  await encryptBackup({ source, destination: archive, passphrase });
+  await encryptFixture({ source, destination: archive, passphrase });
   const controller = new AbortController();
   await expect(
     decryptBackup({

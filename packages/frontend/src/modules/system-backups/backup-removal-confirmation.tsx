@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type MouseEventHandler, type RefObje
 import { IconTrash } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { placeBackupRemoval, restoreBackupRemovalFocus, type BackupRemovalRect } from './backup-removal-position';
 import './backup-removal-confirmation.css';
 

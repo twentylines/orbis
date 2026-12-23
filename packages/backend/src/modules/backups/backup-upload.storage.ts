@@ -1,3 +1,6 @@
+import { allowExisting } from '@/common/write-private-file';
+import { KeyedQueue } from '@/common/keyed-queue';
+import { absent } from '@/common/read-private-file';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Readable, Transform } from 'node:stream';
@@ -17,7 +20,7 @@ const receiveIdleTimeout = 60_000;
 
 export class BackupUploadStorage {
   private readonly active = new Set<string>();
-  private readonly preparing = new Map<string, Promise<unknown>>();
+  private readonly preparing = new KeyedQueue();
   private reserved = 0;
 
   constructor(private readonly backupsRoot = path.join(DATA_DIR, 'backups')) {}
@@ -25,45 +28,31 @@ export class BackupUploadStorage {
   private async prepare(appUrn: string) {
     const { appName, appStoreId } = extractAppUrn(castAppUrn(appUrn));
     const uploadRoot = path.join(this.backupsRoot, appStoreId, appName, '.uploads');
-    const previous = this.preparing.get(uploadRoot) ?? Promise.resolve();
-    const operation = previous
-      .catch(() => undefined)
-      .then(async () => {
-        await fs.promises.mkdir(this.backupsRoot, { recursive: true });
-        for (const directory of [this.backupsRoot, path.dirname(path.dirname(uploadRoot)), path.dirname(uploadRoot), uploadRoot]) {
-          await fs.promises.mkdir(directory, { mode: directory === uploadRoot ? 0o700 : 0o755 }).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'EEXIST') throw error;
-          });
-          const entry = await fs.promises.lstat(directory);
-          if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Invalid backup upload directory');
+    return this.preparing.run(uploadRoot, async () => {
+      await fs.promises.mkdir(this.backupsRoot, { recursive: true });
+      for (const directory of [this.backupsRoot, path.dirname(path.dirname(uploadRoot)), path.dirname(uploadRoot), uploadRoot]) {
+        await fs.promises.mkdir(directory, { mode: directory === uploadRoot ? 0o700 : 0o755 }).catch(allowExisting);
+        const entry = await fs.promises.lstat(directory);
+        if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Invalid backup upload directory');
+      }
+      const stats = await fs.promises.lstat(uploadRoot);
+      if (!stats.isDirectory() || stats.isSymbolicLink() || (stats.mode & 0o777) !== 0o700 || stats.uid !== process.getuid?.()) {
+        throw new Error('The backup upload staging directory is not private');
+      }
+      for (const name of await fs.promises.readdir(uploadRoot)) {
+        const entry = path.join(uploadRoot, name);
+        if (!name.startsWith('upload-') || this.active.has(entry)) continue;
+        const stale = await fs.promises.lstat(entry).catch(absent);
+        if (!stale) continue;
+        if (!stale.isDirectory() || stale.isSymbolicLink() || stale.uid !== stats.uid || (stale.mode & 0o777) !== 0o700) {
+          throw new Error('An upload staging directory needs manual inspection');
         }
-        const stats = await fs.promises.lstat(uploadRoot);
-        if (!stats.isDirectory() || stats.isSymbolicLink() || (stats.mode & 0o777) !== 0o700 || stats.uid !== process.getuid?.()) {
-          throw new Error('The backup upload staging directory is not private');
-        }
-        for (const name of await fs.promises.readdir(uploadRoot)) {
-          const entry = path.join(uploadRoot, name);
-          if (!name.startsWith('upload-') || this.active.has(entry)) continue;
-          const stale = await fs.promises.lstat(entry).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return null;
-            throw error;
-          });
-          if (!stale) continue;
-          if (!stale.isDirectory() || stale.isSymbolicLink() || stale.uid !== stats.uid || (stale.mode & 0o777) !== 0o700) {
-            throw new Error('An upload staging directory needs manual inspection');
-          }
-          await fs.promises.rm(entry, { recursive: true });
-        }
-        const directory = await fs.promises.mkdtemp(path.join(uploadRoot, 'upload-'));
-        this.active.add(directory);
-        return directory;
-      });
-    this.preparing.set(uploadRoot, operation);
-    try {
-      return await operation;
-    } finally {
-      if (this.preparing.get(uploadRoot) === operation) this.preparing.delete(uploadRoot);
-    }
+        await fs.promises.rm(entry, { recursive: true });
+      }
+      const directory = await fs.promises.mkdtemp(path.join(uploadRoot, 'upload-'));
+      this.active.add(directory);
+      return directory;
+    });
   }
 
   async remove(file: Pick<BackupUploadFile, 'destination'>) {

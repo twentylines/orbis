@@ -23,11 +23,10 @@
 .drive-health-heading {
   margin-bottom: 20px;
 }
-.drive-health-heading :where(h2) svg {
+.drive-health-heading :where(h2) svg,
+.drive-health-device > svg,
+.drive-health-command-error svg {
   flex: none;
-}
-.drive-health-heading > .btn {
-  gap: 0.5rem;
 }
 .drive-health-heading p {
   padding-left: 32px;
@@ -99,19 +98,22 @@
   padding: 4px;
   scroll-padding: 8px;
 }
-.drive-health-device {
+.drive-health-device,
+.drive-health-test-history-toggle {
   display: flex;
   align-items: center;
   gap: 12px;
+  color: var(--desktop-ink);
+  text-align: left;
+  font: inherit;
+}
+.drive-health-device {
   width: 100%;
   min-width: 0;
   padding: 16px;
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
   background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  text-align: left;
-  font: inherit;
   transition:
     background 160ms ease,
     border-color 160ms ease;
@@ -119,9 +121,6 @@
 .drive-health-device[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--desktop-accent) 50%, var(--desktop-line));
   background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
-}
-.drive-health-device > svg {
-  flex: none;
 }
 .drive-health-device-copy {
   display: grid;
@@ -160,27 +159,25 @@
   gap: 8px 16px;
 }
 .drive-health-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   width: fit-content;
   font-size: 0.75rem;
   font-weight: 650;
-  line-height: 1.5;
   color: var(--desktop-muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  line-height: 1.5;
 }
 .drive-health-state[data-health="passed"] {
   color: var(--desktop-positive);
 }
 .drive-health-state[data-health="failed"],
-.drive-health [data-failed="true"] {
+.drive-health [data-failed="true"],
+.drive-health-state:is([data-health="warning"], [data-health="failed"]) > svg {
   color: var(--desktop-negative);
 }
 .drive-health-state[data-health="warning"] {
   color: var(--desktop-warning);
-}
-.drive-health-state:is([data-health="warning"], [data-health="failed"]) > svg {
-  color: var(--desktop-negative);
 }
 .drive-health-detail {
   min-width: 0;
@@ -203,7 +200,9 @@
   line-height: 1.6;
   font-size: 0.8125rem;
 }
-.drive-health-reasons li + li {
+.drive-health-reasons li + li,
+.drive-health-test-history,
+.drive-health-tool-review li + li {
   margin-top: 8px;
 }
 .drive-health-passed {
@@ -226,7 +225,6 @@
 }
 .drive-health-metrics dd {
   margin: 0;
-  font-size: 0.9375rem;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
@@ -301,27 +299,20 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.drive-health-test-history {
-  margin-top: 8px;
-}
-.drive-health-test-history-heading {
+.drive-health-test-history-heading,
+.drive-health-smart-tools > p,
+.drive-health-tool-review > :is(p, ul, output) {
   margin: 0;
 }
 .drive-health-test-history-toggle {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 12px;
   width: calc(100% + 20px);
   min-height: 44px;
   margin-inline: -10px;
   padding: 12px 10px;
   border: 0;
   border-radius: 6px;
-  color: var(--desktop-ink);
   background: transparent;
-  text-align: left;
-  font: inherit;
   font-size: 0.8125rem;
   font-weight: 600;
 }
@@ -396,7 +387,6 @@
 }
 .drive-health table {
   width: 100%;
-  border-collapse: collapse;
   font-size: 0.75rem;
 }
 .drive-health th,
@@ -422,9 +412,6 @@
   gap: 8px;
   color: var(--desktop-negative);
 }
-.drive-health-command-error svg {
-  flex: none;
-}
 .drive-health-confirmation-device {
   display: grid;
   gap: 8px;
@@ -440,8 +427,6 @@
 }
 .drive-health-smart-tools .btn {
   min-width: 0;
-  max-width: 100%;
-  white-space: normal;
   overflow-wrap: break-word;
 }
 .drive-health-confirmation-dialog .modal-footer > .btn {
@@ -459,16 +444,9 @@
 .drive-health-smart-tools {
   margin-block: 16px;
 }
-.drive-health-smart-tools > p,
-.drive-health-tool-review > :is(p, ul, output) {
-  margin: 0;
-}
 .drive-health-tool-review > ul {
   padding-left: 1.25em;
   overflow-wrap: break-word;
-}
-.drive-health-tool-review li + li {
-  margin-top: 8px;
 }
 .drive-health-tool-status {
   display: block;
@@ -514,7 +492,6 @@
   }
   .drive-health-actions > .btn {
     flex: 1 1 10rem;
-    justify-content: center;
   }
   .drive-health .drive-health-self-test-log > li {
     grid-template-columns: minmax(0, 1fr);
@@ -541,17 +518,12 @@
   padding-inline-start: 0.85rem;
   min-width: 0;
 }
-.drive-health-detail .drive-health-metrics:empty {
+.drive-health-detail .drive-health-metrics:empty,
+:is(.drive-health-disclosure, .host-processes-about) > summary::-webkit-details-marker {
   display: none;
 }
 .drive-health-detail .drive-health-metrics dd {
   font-size: 1.1rem;
-}
-.drive-health-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  line-height: 1.5;
 }
 .drive-health-detail > header .drive-health-state {
   background: color-mix(in srgb, currentColor 9%, transparent);
@@ -565,9 +537,6 @@
   justify-content: space-between;
   gap: 0.75rem;
   list-style: none;
-}
-:is(.drive-health-disclosure, .host-processes-about) > summary::-webkit-details-marker {
-  display: none;
 }
 :is(.drive-health-disclosure, .host-processes-about) > summary::after {
   content: "";

@@ -40,15 +40,10 @@
 }
 
 .framework-flow-region {
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
   scroll-padding-block: 4px;
-}
-
-.framework-flow-region::-webkit-scrollbar {
-  display: none;
 }
 
 .framework-flow-frame {
@@ -63,7 +58,6 @@
 .framework-layout-frame {
   position: absolute;
   min-width: 0;
-  box-sizing: border-box;
   overflow: auto;
   scrollbar-width: thin;
   padding: 0;
@@ -104,14 +98,14 @@
   font: inherit;
 }
 
-.framework-layout-text {
+.framework-layout-text,
+.framework-layout-checkbox input {
   margin: 0;
 }
 
 .framework-layout-image {
   display: block;
   height: auto;
-  max-width: 100%;
   width: 100%;
 }
 
@@ -182,10 +176,6 @@
   min-height: 44px;
 }
 
-.framework-layout-checkbox input {
-  margin: 0;
-}
-
 .framework-layout-theme :focus-visible {
   outline: 2px solid var(--framework-focus);
   /* Keep focus ink visible in the smallest clipped frame. */
@@ -201,7 +191,6 @@
 
 .framework-escape-layer > button {
   position: absolute;
-  box-sizing: border-box;
   display: block;
   padding: 8px 12px;
   color: var(--desktop-ink, CanvasText);
@@ -241,7 +230,6 @@
 
 .framework-preview-bar .form-select {
   width: auto;
-  min-height: 44px;
 }
 
 .framework-preview-body {
@@ -312,9 +300,8 @@
 .framework-preview-panel {
   position: absolute;
   z-index: 4;
-  top: 8px;
+  inset-block: 8px auto;
   right: var(--orbis-dialog-gutter);
-  bottom: auto;
   width: min(360px, calc(100% - var(--orbis-dialog-gutter) * 2));
   max-height: 75%;
   padding: 12px;

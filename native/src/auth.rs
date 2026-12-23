@@ -1,0 +1,426 @@
+//! Checks the operator without the dashboard or its database.
+//!
+//! Core keeps `recovery.json` in step with the accounts it stores. It holds the same password hashes and
+//! encrypted two-factor secrets as the database, so it reveals nothing the database does not.
+
+use std::collections::HashMap;
+use std::io::{self, Read};
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use argon2::{Argon2, PasswordHash, PasswordVerifier};
+use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
+use ring::{hmac, pbkdf2};
+use serde::Deserialize;
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+
+use crate::files;
+use crate::http::{invalid, refuse};
+use crate::package::{hex, unhex};
+use crate::passkey::{self, Answer, Passkey};
+
+pub const LIFETIME: Duration = Duration::from_secs(600);
+/// One address runs out long before everybody does, so a stranger's guesses do not keep the owner out.
+const ATTEMPTS: usize = 5;
+const ALL_ATTEMPTS: usize = 30;
+const CHALLENGES: usize = 64;
+const CEREMONY: Duration = Duration::from_secs(300);
+const WINDOW: Duration = Duration::from_secs(60);
+
+#[derive(Deserialize)]
+struct Accounts {
+    version: u32,
+    operators: Vec<Operator>,
+}
+
+#[derive(Deserialize)]
+struct Operator {
+    id: u64,
+    password: String,
+    totp: Option<Totp>,
+    #[serde(default)]
+    passkeys: Vec<Passkey>,
+    #[serde(default, rename = "codeAfterPasskey")]
+    code_after_passkey: bool,
+}
+
+#[derive(Deserialize)]
+struct Totp {
+    secret: String,
+    salt: String,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Password,
+    Code,
+    TooMany,
+    Unavailable,
+}
+
+struct Grant {
+    until: Instant,
+    binding: Vec<u8>,
+}
+
+pub struct Gate {
+    accounts: PathBuf,
+    environment: PathBuf,
+    grants: HashMap<String, Grant>,
+    failures: Vec<(Instant, String)>,
+    challenges: HashMap<String, (Instant, String)>,
+    used: HashMap<u64, u64>,
+}
+
+impl Gate {
+    pub fn new(root: &Path) -> Self {
+        Self {
+            accounts: root.join("state/auth/recovery.json"),
+            environment: root.join(".env"),
+            grants: HashMap::new(),
+            failures: Vec::new(),
+            challenges: HashMap::new(),
+            used: HashMap::new(),
+        }
+    }
+
+    fn load(&self) -> io::Result<(Accounts, Vec<u8>)> {
+        let text = files::read_trusted(&self.accounts, 256 * 1024)?;
+        let accounts: Accounts = serde_json::from_slice(&text).map_err(|_| invalid("Invalid recovery accounts"))?;
+        if accounts.version != 1 || accounts.operators.is_empty() || accounts.operators.len() > 32 {
+            return Err(invalid("Invalid recovery accounts"));
+        }
+        Ok((accounts, <Sha256 as sha2::Digest>::digest(&text).to_vec()))
+    }
+
+    pub fn requires_code(&self) -> io::Result<bool> {
+        Ok(self.load()?.0.operators.iter().any(|operator| operator.totp.is_some()))
+    }
+
+    pub fn unlock(&mut self, from: &str, password: &str, code: Option<&str>) -> Result<String, Refusal> {
+        let binding = self.guess(from, |gate| gate.verify(password, code))?;
+        self.grant(binding)
+    }
+
+    /// What a passkey for this address has to sign, if there is one.
+    pub fn challenge(&mut self, host: &str) -> io::Result<Option<String>> {
+        let (accounts, _) = self.load()?;
+        if !accounts
+            .operators
+            .iter()
+            .any(|operator| operator.passkeys.iter().any(|key| key.host == host))
+        {
+            return Ok(None);
+        }
+        let now = Instant::now();
+        self.challenges.retain(|_, (until, _)| *until > now);
+        if self.challenges.len() >= CHALLENGES {
+            let oldest = self.challenges.iter().min_by_key(|(_, (until, _))| *until);
+            if let Some(oldest) = oldest.map(|(text, _)| text.clone()) {
+                self.challenges.remove(&oldest);
+            }
+        }
+        let text = passkey::encode(&random::<32>()?);
+        self.challenges.insert(text.clone(), (now + CEREMONY, host.to_owned()));
+        Ok(Some(text))
+    }
+
+    /// Nobody can guess a signature, so failed passwords do not block this way in.
+    pub fn unlock_with_passkey(&mut self, from: &str, answer: &Answer, code: Option<&str>) -> Result<String, Refusal> {
+        let (accounts, binding) = self.load().map_err(|_| Refusal::Unavailable)?;
+        let host = self
+            .challenges
+            .get(&answer.challenge)
+            .filter(|(until, _)| *until > Instant::now())
+            .map(|(_, host)| host.clone())
+            .ok_or(Refusal::Password)?;
+        let owner = accounts.operators.into_iter().find(|operator| {
+            operator
+                .passkeys
+                .iter()
+                .any(|key| key.id == answer.id && key.host == host && answer.is_by(key))
+        });
+        if let Some(operator) = &owner
+            && operator.code_after_passkey
+        {
+            // The answer stays good for the code that was missing or mistyped.
+            self.guess(from, |gate| gate.check_code(operator, code))?;
+        }
+        self.challenges.remove(&answer.challenge);
+        owner.ok_or(Refusal::Password)?;
+        self.grant(binding)
+    }
+
+    fn guess<T>(&mut self, from: &str, check: impl FnOnce(&mut Self) -> Result<T, Refusal>) -> Result<T, Refusal> {
+        let now = Instant::now();
+        self.failures.retain(|(at, _)| now.duration_since(*at) < WINDOW);
+        let own = self.failures.iter().filter(|(_, address)| address == from).count();
+        if own >= ATTEMPTS || self.failures.len() >= ALL_ATTEMPTS {
+            return Err(Refusal::TooMany);
+        }
+        let result = check(self);
+        if matches!(result, Err(Refusal::Password | Refusal::Code)) {
+            self.failures.push((now, from.to_owned()));
+        }
+        result
+    }
+
+    fn grant(&mut self, binding: Vec<u8>) -> Result<String, Refusal> {
+        let now = Instant::now();
+        self.grants.retain(|_, grant| grant.until > now);
+        let token = hex(random::<32>().map_err(|_| Refusal::Unavailable)?);
+        self.grants.insert(
+            token.clone(),
+            Grant {
+                until: now + LIFETIME,
+                binding,
+            },
+        );
+        Ok(token)
+    }
+
+    fn verify(&mut self, password: &str, code: Option<&str>) -> Result<Vec<u8>, Refusal> {
+        let (accounts, binding) = self.load().map_err(|_| Refusal::Unavailable)?;
+        let operator = accounts
+            .operators
+            .into_iter()
+            .find(|operator| {
+                PasswordHash::new(&operator.password)
+                    .is_ok_and(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok())
+            })
+            .ok_or(Refusal::Password)?;
+        self.check_code(&operator, code)?;
+        Ok(binding)
+    }
+
+    fn check_code(&mut self, operator: &Operator, code: Option<&str>) -> Result<(), Refusal> {
+        let Some(totp) = &operator.totp else { return Ok(()) };
+        let key = files::setting(&self.environment, "JWT_SECRET").ok_or(Refusal::Unavailable)?;
+        let secret = decrypt(totp, &key).ok_or(Refusal::Unavailable)?;
+        let now = files::clock().as_secs() / 30;
+        let code = code.filter(|code| code.len() == 6).ok_or(Refusal::Code)?;
+        let step = [now, now.wrapping_sub(1), now + 1]
+            .into_iter()
+            .find(|step| bool::from(one_time_code(&secret, *step).as_bytes().ct_eq(code.as_bytes())))
+            .filter(|step| self.used.get(&operator.id).is_none_or(|used| step > used))
+            .ok_or(Refusal::Code)?;
+        self.used.insert(operator.id, step);
+        Ok(())
+    }
+
+    /// A grant ends early when any account's password, two-factor code or role changes.
+    pub fn granted(&mut self, token: &str) -> bool {
+        let Ok((_, binding)) = self.load() else { return false };
+        let valid = self
+            .grants
+            .get(token)
+            .is_some_and(|grant| grant.until > Instant::now() && grant.binding == binding);
+        if !valid {
+            self.grants.remove(token);
+        }
+        valid
+    }
+
+    pub fn revoke(&mut self, token: &str) {
+        self.grants.remove(token);
+    }
+
+    /// Whether ending this process would lock somebody out or forget failed attempts.
+    pub fn idle(&self) -> bool {
+        let now = Instant::now();
+        self.grants.values().all(|grant| grant.until <= now)
+            && self.failures.iter().all(|(at, _)| now.duration_since(*at) >= WINDOW)
+            && self.challenges.values().all(|(until, _)| *until <= now)
+    }
+}
+
+pub fn random<const N: usize>() -> io::Result<[u8; N]> {
+    let mut bytes = [0; N];
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut source| source.read_exact(&mut bytes))
+        .map_err(|error| refuse(format!("The server has no random numbers: {error}")))?;
+    Ok(bytes)
+}
+
+fn decrypt(totp: &Totp, secret: &str) -> Option<Vec<u8>> {
+    let mut parts = totp.secret.split(':').map(unhex);
+    let (nonce, mut data, tag) = (parts.next()??, parts.next()??, parts.next()??);
+    if tag.len() != 16 || parts.next().is_some() {
+        return None;
+    }
+    data.extend(tag);
+    let mut key = [0; 32];
+    pbkdf2::derive(
+        pbkdf2::PBKDF2_HMAC_SHA256,
+        NonZeroU32::new(100_000)?,
+        totp.salt.as_bytes(),
+        secret.as_bytes(),
+        &mut key,
+    );
+    let key = LessSafeKey::new(UnboundKey::new(&AES_256_GCM, &key).ok()?);
+    let text = key
+        .open_in_place(Nonce::try_assume_unique_for_key(&nonce).ok()?, Aad::empty(), &mut data)
+        .ok()?;
+    base32(std::str::from_utf8(text).ok()?)
+}
+
+fn base32(text: &str) -> Option<Vec<u8>> {
+    let text: String = text.split_ascii_whitespace().collect();
+    files::unpack_bits(&text, 5, |byte| match byte.to_ascii_uppercase() {
+        byte @ b'A'..=b'Z' => Some(byte - b'A'),
+        byte @ b'2'..=b'7' => Some(byte - b'2' + 26),
+        _ => None,
+    })
+}
+
+fn one_time_code(secret: &[u8], step: u64) -> String {
+    let tag = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, secret),
+        &step.to_be_bytes(),
+    );
+    let digest = tag.as_ref();
+    let at = usize::from(digest[19] & 15);
+    let value = u32::from_be_bytes([digest[at] & 0x7f, digest[at + 1], digest[at + 2], digest[at + 3]]);
+    format!("{:06}", value % 1_000_000)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    // Written by Core's own password and encryption services. See tests/fixtures.
+    const ACCOUNTS: &str = include_str!("../tests/fixtures/recovery.json");
+    const SECRET: &str = "JBSWY3DPEHPK3PXP";
+
+    struct Lab(crate::fake::Folder);
+
+    impl Lab {
+        fn new(name: &str) -> (Self, Gate) {
+            let root = crate::fake::Folder::new(name);
+            fs::create_dir_all(root.join("state/auth")).unwrap();
+            fs::write(root.join(".env"), "JWT_SECRET=fixture-jwt-secret\n").unwrap();
+            let lab = Self(root);
+            lab.write(ACCOUNTS);
+            let gate = Gate::new(&lab.0);
+            (lab, gate)
+        }
+
+        fn write(&self, text: &str) {
+            let path = self.0.join("state/auth/recovery.json");
+            fs::write(&path, text).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+
+    fn code() -> String {
+        let step = files::clock().as_secs() / 30;
+        one_time_code(&base32(SECRET).unwrap(), step)
+    }
+
+    #[test]
+    fn matches_the_published_code_vectors() {
+        assert_eq!(one_time_code(b"12345678901234567890", 1), "287082");
+        assert_eq!(one_time_code(b"12345678901234567890", 1_111_111_109 / 30), "081804");
+    }
+
+    #[test]
+    fn accepts_accounts_written_by_core() {
+        let (_lab, mut gate) = Lab::new("core");
+        assert!(gate.requires_code().unwrap());
+        assert_eq!(gate.unlock("a", "wrong", Some(&code())), Err(Refusal::Password));
+        assert_eq!(gate.unlock("a", "fixture password", None), Err(Refusal::Code));
+        let once = code();
+        let token = gate.unlock("a", "fixture password", Some(&once)).unwrap();
+        assert!(gate.granted(&token) && !gate.granted("other") && !gate.idle());
+        assert_eq!(
+            gate.unlock("a", "fixture password", Some(&once)),
+            Err(Refusal::Code),
+            "a code works once"
+        );
+        gate.revoke(&token);
+        assert!(!gate.granted(&token));
+    }
+
+    #[test]
+    fn slows_guessing_and_ends_grants_when_accounts_change() {
+        let (lab, mut gate) = Lab::new("limit");
+        let token = gate.unlock("a", "fixture password", Some(&code())).unwrap();
+        lab.write(&format!("{ACCOUNTS}\n "));
+        assert!(!gate.granted(&token));
+        for _ in 0..ATTEMPTS {
+            assert_eq!(gate.unlock("a", "wrong", None), Err(Refusal::Password));
+        }
+        assert_eq!(
+            gate.unlock("a", "fixture password", Some(&code())),
+            Err(Refusal::TooMany)
+        );
+    }
+
+    #[test]
+    fn a_stranger_cannot_keep_the_owner_out() {
+        let (_lab, mut gate) = Lab::new("stranger");
+        for _ in 0..ATTEMPTS {
+            let _ = gate.unlock("stranger", "wrong", None);
+        }
+        assert_eq!(gate.unlock("stranger", "wrong", None), Err(Refusal::TooMany));
+        assert!(gate.unlock("owner", "fixture password", Some(&code())).is_ok());
+    }
+
+    #[test]
+    fn a_passkey_opens_once_and_only_where_it_belongs() {
+        let device = crate::passkey::tests::Device::make();
+        let (lab, mut gate) = Lab::new("passkey");
+        let mut accounts: serde_json::Value = serde_json::from_str(ACCOUNTS).unwrap();
+        accounts["operators"][0]["passkeys"] = serde_json::json!([device.stored("orbis.test")]);
+        lab.write(&accounts.to_string());
+        assert_eq!(gate.challenge("other.test").unwrap(), None);
+        let challenge = gate.challenge("orbis.test").unwrap().unwrap();
+        assert!(!gate.idle());
+        let answer =
+            |challenge: &str| Answer::read(&device.answer(challenge, "https://orbis.test", "orbis.test", 5)).unwrap();
+        assert_eq!(
+            gate.unlock_with_passkey("a", &answer("made-up"), None),
+            Err(Refusal::Password)
+        );
+        for _ in 0..ATTEMPTS {
+            let _ = gate.unlock("a", "wrong", None);
+        }
+        let token = gate.unlock_with_passkey("a", &answer(&challenge), None).unwrap();
+        assert!(gate.granted(&token));
+        assert_eq!(
+            gate.unlock_with_passkey("a", &answer(&challenge), None),
+            Err(Refusal::Password),
+            "an answer works once"
+        );
+
+        accounts["operators"][0]["codeAfterPasskey"] = true.into();
+        lab.write(&accounts.to_string());
+        let challenge = gate.challenge("orbis.test").unwrap().unwrap();
+        assert_eq!(
+            gate.unlock_with_passkey("b", &answer(&challenge), None),
+            Err(Refusal::Code)
+        );
+        assert!(
+            gate.unlock_with_passkey("b", &answer(&challenge), Some(&code()))
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn refuses_unprotected_or_damaged_accounts() {
+        let (lab, mut gate) = Lab::new("damage");
+        lab.write("{");
+        assert_eq!(gate.unlock("a", "fixture password", None), Err(Refusal::Unavailable));
+        lab.write(ACCOUNTS);
+        fs::set_permissions(
+            lab.0.join("state/auth/recovery.json"),
+            fs::Permissions::from_mode(0o622),
+        )
+        .unwrap();
+        assert_eq!(gate.unlock("a", "fixture password", None), Err(Refusal::Unavailable));
+    }
+}

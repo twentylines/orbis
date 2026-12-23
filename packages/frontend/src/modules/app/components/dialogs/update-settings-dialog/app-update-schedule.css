@@ -29,9 +29,6 @@
 .app-update-schedule p[role="alert"] {
   color: var(--desktop-negative);
 }
-.app-update-schedule-row .orbis-select-trigger {
-  min-height: 44px;
-}
 @container (max-width: 32rem) {
   .app-update-schedule-row {
     grid-template-columns: minmax(0, 1fr);

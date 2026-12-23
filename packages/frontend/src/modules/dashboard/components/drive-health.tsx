@@ -1,3 +1,4 @@
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { driveHealthOptions, watchDriveTests } from '@/desktop/drive-test-activity';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { createSearchMatcher } from '@runtipi/common/search';
@@ -14,8 +15,8 @@ import { useOptionalCluster } from '@/desktop/cluster';
 import { driveSelfTestIssue, driveTestProgress, requestDriveSelfTest } from '@/desktop/drive-self-test';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useAppContext } from '@/context/app-context';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
-import { resourceBytes } from '@/components/container-resources/container-resources';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { formatBytes } from '@/lib/format-bytes';
 import { SmartToolsInstaller } from './smart-tools-installer';
 import './drive-health.css';
 
@@ -29,12 +30,36 @@ const labels: Record<DriveHealthState, string> = {
 const reading = (value: number | null, unit = '') => (value === null ? 'Not reported' : `${value.toLocaleString()}${unit}`);
 const temperature = (value: number | null) => reading(value, ' °C');
 
-function DriveTable({ label, children }: { label: string; children: ReactNode }) {
+function DriveTable({ label, headings, children }: { label: string; headings: string[]; children: ReactNode }) {
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: This bounded table region needs native keyboard scrolling.
     <section className="drive-health-table-scroll" tabIndex={0} aria-label={label}>
-      {children}
+      <table>
+        <thead>
+          <tr>
+            {headings.map((heading) => (
+              <th key={heading}>{heading}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
     </section>
+  );
+}
+
+function DriveMetrics({ values }: { values: [label: string, value: string][] }) {
+  return (
+    <dl className="drive-health-metrics">
+      {values
+        .filter(([, value]) => value !== 'Not reported')
+        .map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+    </dl>
   );
 }
 
@@ -205,7 +230,7 @@ export function DriveHealthView() {
                         ) : (
                           <span>{drive.protocol}</span>
                         )}
-                        <span>{drive.capacityBytes === null ? 'Capacity unavailable' : resourceBytes(drive.capacityBytes)}</span>
+                        <span>{drive.capacityBytes === null ? 'Capacity unavailable' : formatBytes(drive.capacityBytes)}</span>
                       </span>
                       <span className="drive-health-device-values">
                         <span className="drive-health-state" data-health={drive.health}>
@@ -268,9 +293,9 @@ export function DriveHealthView() {
                               : 'The drive reported a health warning without further details.'}
                       </p>
                     )}
-                    <dl className="drive-health-metrics">
-                      {[
-                        ['Capacity', active.capacityBytes === null ? 'Not reported' : resourceBytes(active.capacityBytes)],
+                    <DriveMetrics
+                      values={[
+                        ['Capacity', active.capacityBytes === null ? 'Not reported' : formatBytes(active.capacityBytes)],
                         ['Temperature', temperature(active.temperature)],
                         ['Endurance used', reading(active.percentageUsed, '%')],
                         ['Power-on time', reading(active.powerOnHours, ' h')],
@@ -279,15 +304,8 @@ export function DriveHealthView() {
                         ['Pending sectors', reading(active.pendingSectors)],
                         ['Uncorrectable sectors', reading(active.uncorrectableSectors)],
                         ['Media errors', reading(active.mediaErrors)],
-                      ]
-                        .filter(([, value]) => value !== 'Not reported')
-                        .map(([label, value]) => (
-                          <div key={label}>
-                            <dt>{label}</dt>
-                            <dd>{value}</dd>
-                          </div>
-                        ))}
-                    </dl>
+                      ]}
+                    />
                     {active.selfTest.supported || active.selfTest.running || active.tests.length ? (
                       <section className="drive-health-tests" aria-label="Drive self-tests">
                         <h4>Self-tests</h4>
@@ -366,21 +384,14 @@ export function DriveHealthView() {
                     {[active.errorCount, active.unsafeShutdowns, active.bytesRead, active.bytesWritten].some((value) => value !== null) ? (
                       <details className="drive-health-disclosure">
                         <summary>More drive statistics</summary>
-                        <dl className="drive-health-metrics">
-                          {[
+                        <DriveMetrics
+                          values={[
                             ['Error log entries', reading(active.errorCount)],
                             ['Unsafe shutdowns', reading(active.unsafeShutdowns)],
-                            ['Data read', active.bytesRead === null ? 'Not reported' : resourceBytes(active.bytesRead)],
-                            ['Data written', active.bytesWritten === null ? 'Not reported' : resourceBytes(active.bytesWritten)],
-                          ]
-                            .filter(([, value]) => value !== 'Not reported')
-                            .map(([label, value]) => (
-                              <div key={label}>
-                                <dt>{label}</dt>
-                                <dd>{value}</dd>
-                              </div>
-                            ))}
-                        </dl>
+                            ['Data read', active.bytesRead === null ? 'Not reported' : formatBytes(active.bytesRead)],
+                            ['Data written', active.bytesWritten === null ? 'Not reported' : formatBytes(active.bytesWritten)],
+                          ]}
+                        />
                       </details>
                     ) : null}
                     {active.errors.length || active.errorCount !== null ? (
@@ -407,31 +418,20 @@ export function DriveHealthView() {
                         Hourly peak values and the most severe health state are retained while Drive health is open. Idle periods have no samples.
                       </p>
                       {active.history.length ? (
-                        <DriveTable label="Drive health history">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>Recorded</th>
-                                <th>Health</th>
-                                <th>Temperature</th>
-                                <th>Wear</th>
-                                <th>Pending sectors</th>
-                                <th>Media errors</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {[...active.history].reverse().map((point) => (
-                                <tr key={point.at}>
-                                  <td>{new Date(point.at).toLocaleString()}</td>
-                                  <td>{labels[point.health]}</td>
-                                  <td>{temperature(point.temperature)}</td>
-                                  <td>{reading(point.percentageUsed, '%')}</td>
-                                  <td>{reading(point.pendingSectors)}</td>
-                                  <td>{reading(point.mediaErrors)}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <DriveTable
+                          label="Drive health history"
+                          headings={['Recorded', 'Health', 'Temperature', 'Wear', 'Pending sectors', 'Media errors']}
+                        >
+                          {[...active.history].reverse().map((point) => (
+                            <tr key={point.at}>
+                              <td>{new Date(point.at).toLocaleString()}</td>
+                              <td>{labels[point.health]}</td>
+                              <td>{temperature(point.temperature)}</td>
+                              <td>{reading(point.percentageUsed, '%')}</td>
+                              <td>{reading(point.pendingSectors)}</td>
+                              <td>{reading(point.mediaErrors)}</td>
+                            </tr>
+                          ))}
                         </DriveTable>
                       ) : (
                         <p>No history has been recorded for this drive yet.</p>
@@ -441,31 +441,18 @@ export function DriveHealthView() {
                       <details className="drive-health-disclosure">
                         <summary>SMART attributes · {active.attributes.length}</summary>
                         <p>Names and raw units are supplied by the manufacturer. Raw values are not comparable across models.</p>
-                        <DriveTable label="SMART attributes">
-                          <table>
-                            <thead>
-                              <tr>
-                                <th>Attribute</th>
-                                <th>Value</th>
-                                <th>Worst</th>
-                                <th>Threshold</th>
-                                <th>Raw</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {active.attributes.map((attribute) => (
-                                <tr key={attribute.id} data-failed={attribute.failing}>
-                                  <td>
-                                    {attribute.id} · {attribute.name.replaceAll('_', ' ')}
-                                  </td>
-                                  <td>{reading(attribute.value)}</td>
-                                  <td>{reading(attribute.worst)}</td>
-                                  <td>{reading(attribute.threshold)}</td>
-                                  <td>{attribute.raw}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                        <DriveTable label="SMART attributes" headings={['Attribute', 'Value', 'Worst', 'Threshold', 'Raw']}>
+                          {active.attributes.map((attribute) => (
+                            <tr key={attribute.id} data-failed={attribute.failing}>
+                              <td>
+                                {attribute.id} · {attribute.name.replaceAll('_', ' ')}
+                              </td>
+                              <td>{reading(attribute.value)}</td>
+                              <td>{reading(attribute.worst)}</td>
+                              <td>{reading(attribute.threshold)}</td>
+                              <td>{attribute.raw}</td>
+                            </tr>
+                          ))}
                         </DriveTable>
                       </details>
                     ) : null}
@@ -535,4 +522,3 @@ export function DriveHealthView() {
     </section>
   );
 }
-import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';

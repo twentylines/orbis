@@ -34,11 +34,9 @@
   font-size: var(--orbis-compact-section, 1.125rem);
   margin: 0 0 8px;
 }
-.cluster-settings-section p {
+.cluster-settings-section p,
+.cluster-settings-nearby .nearby-servers {
   margin: 0;
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.65;
 }
 .cluster-settings-section > div:first-child > p {
   max-width: 44ch;
@@ -62,11 +60,10 @@
 .cluster-settings-control,
 .cluster-pair-form > label,
 .cluster-pair-form .cluster-settings-control,
-.cluster-pair-form > .w-100 {
-  width: 100%;
-  min-width: 0;
-}
-.cluster-settings-control > input {
+.cluster-pair-form > .w-100,
+.cluster-settings-control > input,
+.cluster-account-dialog .cluster-account-fields > .w-100,
+.cluster-account-dialog .cluster-account-fields > * {
   width: 100%;
   min-width: 0;
 }
@@ -81,25 +78,31 @@
 :where(.cluster-settings-form label) > span {
   font-weight: 450;
 }
-.cluster-settings-form input:not([type="checkbox"]) {
+.cluster-settings-form input:not([type="checkbox"]),
+.cluster-invitation-field > :is(textarea, .cluster-invitation-sizing) {
   min-height: 44px;
   width: 100%;
   min-width: 0;
   max-width: 100%;
   padding: 10px 12px;
-  background: var(--desktop-surface);
   border: 1px solid var(--desktop-line);
+}
+.cluster-settings-form input:not([type="checkbox"]) {
+  background: var(--desktop-surface);
   border-radius: 9px;
   color: var(--desktop-ink);
   font-size: 0.875rem;
   line-height: 1.5;
 }
-.cluster-settings-input-action {
+.cluster-settings-input-action,
+.cluster-pair-actions {
   display: flex;
   flex-wrap: wrap;
-  align-items: stretch;
   gap: 10px;
   width: 100%;
+}
+.cluster-settings-input-action {
+  align-items: stretch;
 }
 .cluster-settings-input-action > input {
   flex: 1 1 190px;
@@ -108,42 +111,12 @@
   flex: 0 1 auto;
   align-self: stretch;
 }
-.cluster-settings-form > .cluster-settings-checkbox {
-  display: flex;
-  align-items: start;
-  gap: 12px;
-  margin: 10px 0;
-  font-size: 0.8125rem;
-  font-weight: 500;
-  cursor: pointer;
-}
 .cluster-settings-nearby {
-  min-width: 0;
   width: 100%;
   margin: 0;
   padding: 0;
-  border: 0;
 }
-.cluster-settings-nearby .nearby-servers {
-  margin: 0;
-}
-.cluster-settings-checkbox input {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: calc((1.6em - 18px) / 2 + 0.1em);
-  font: inherit;
-  accent-color: var(--desktop-action);
-}
-.cluster-settings-help {
-  display: block;
-  margin-top: 5px;
-  color: var(--desktop-muted);
-  font-size: 0.75rem;
-  line-height: 1.65;
-}
-.cluster-pair-certificate,
-.cluster-pair-http-warning {
+.cluster-pair-certificate {
   width: 100%;
   min-width: 0;
   padding: 12px;
@@ -189,23 +162,6 @@
   font-size: 0.8125rem;
   line-height: 1.55;
 }
-.cluster-pair-fingerprint .form-check-label {
-  overflow-wrap: anywhere;
-}
-.cluster-pair-http-warning {
-  border-color: color-mix(in srgb, var(--desktop-warning) 40%, var(--desktop-line));
-}
-.cluster-pair-http-warning .orbis-checkbox {
-  justify-content: flex-start;
-  min-width: 0;
-  height: auto;
-  text-align: left;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-}
-.cluster-pair-http-warning .form-check-label {
-  overflow-wrap: anywhere;
-}
 .cluster-pair-error {
   width: 100%;
   max-width: none;
@@ -215,25 +171,10 @@
   overflow-wrap: anywhere;
 }
 .cluster-pair-actions {
-  display: flex;
-  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 10px;
-  width: 100%;
 }
 .cluster-pair-actions > button {
   flex: 1 1 150px;
-}
-.cluster-invite-auth {
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 10px;
-  width: 100%;
-  padding: 14px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-surface));
 }
 .cluster-settings-servers .cluster-server-http {
   color: var(--desktop-warning);
@@ -242,7 +183,8 @@
 .cluster-server-certificate code {
   color: var(--desktop-ink);
 }
-.cluster-settings-membership {
+.cluster-settings-membership,
+.cluster-invitation {
   display: flex;
   flex-direction: column;
   align-items: start;
@@ -257,10 +199,6 @@
 }
 .cluster-invitation {
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: start;
-  gap: 12px;
   margin-top: 5px;
   padding: 18px;
   border-radius: 13px;
@@ -279,16 +217,9 @@
 .cluster-invitation-field > :is(textarea, .cluster-invitation-sizing) {
   grid-area: 1 / 1;
   display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  max-width: 100%;
-  padding: 10px 12px;
   overflow-wrap: anywhere;
   word-break: break-all;
   white-space: pre-wrap;
-  border: 1px solid var(--desktop-line);
   font-family: ui-monospace, monospace;
   font-size: 1rem;
   line-height: 1.6;
@@ -378,9 +309,6 @@
 
 .cluster-remove-recovery {
   padding: 0 24px 20px;
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.65;
 }
 .cluster-remove-recovery p {
   margin: 0 0 12px;
@@ -395,15 +323,8 @@
   gap: 16px;
   align-items: stretch;
 }
-.cluster-account-dialog .cluster-account-fields > .w-100,
-.cluster-account-dialog .cluster-account-fields > * {
-  min-width: 0;
-  width: 100%;
-}
-.cluster-account-dialog .modal-body strong {
-  overflow-wrap: anywhere;
-}
-
+.cluster-pair-fingerprint .form-check-label,
+.cluster-account-dialog .modal-body strong,
 .cluster-account-dialog .modal-title,
 .cluster-account-dialog .cluster-account-fields .form-label {
   overflow-wrap: anywhere;
@@ -421,6 +342,8 @@
   justify-self: start;
 }
 
+.cluster-settings-section p,
+.cluster-remove-recovery,
 .cluster-pair-access > output {
   color: var(--desktop-muted);
   font-size: 0.8125rem;

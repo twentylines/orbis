@@ -52,8 +52,8 @@ import type { AppStorageObservation } from '../../host-updates/app-storage-obser
 
 const oldId = 'a'.repeat(64);
 const newId = 'b'.repeat(64);
-const oldImage = 'sha256:' + 'c'.repeat(64);
-const newImage = 'sha256:' + 'd'.repeat(64);
+const oldImage = `sha256:${'c'.repeat(64)}`;
+const newImage = `sha256:${'d'.repeat(64)}`;
 const host = '/fixture/app-data/store/demo';
 type RecipeBody = {
   Image: string;
@@ -132,7 +132,7 @@ beforeEach(async () => {
         migration: {
           image: 'postgres:16.1',
           user: 'postgres',
-          volumes: [host + '/db:/var/lib/postgresql/data'],
+          volumes: [`${host}/db:/var/lib/postgresql/data`],
           entrypoint: ['/bin/sh', '-euc'],
           command: ['printf migration'],
           environment: { ROLE_INPUT: 'fixture-value' },
@@ -161,26 +161,19 @@ beforeEach(async () => {
         sourceSha256: definition.sourceSha256,
         definitionSha256: migrationHash(definition),
         imageId: newImage,
-        reference: 'docker.io/library/postgres@sha256:' + 'e'.repeat(64),
+        reference: `docker.io/library/postgres@sha256:${'e'.repeat(64)}`,
         platform: 'linux/amd64',
       },
     ],
     originalContainers: [{ id: oldId, imageId: oldImage, service: 'web' }],
   };
   observation = {
-    schema: 'orbis.app-storage-observation.v1',
     appUrn: operation.appUrn,
-    nonce: 'f'.repeat(64),
-    controller: { id: '1'.repeat(64), imageId: 'sha256:' + '2'.repeat(64), startedAt: 'fixture-start', definitionSha256: '3'.repeat(64) },
-    daemonSha256: '4'.repeat(64),
-    dockerSocket: { device: '1', inode: '2' },
+    controller: { id: '1'.repeat(64), imageId: `sha256:${'2'.repeat(64)}`, startedAt: 'fixture-start', definitionSha256: '3'.repeat(64) },
     hostBasePath: '/fixture/app-data',
     hostPath: host,
     containerPath: data,
-    directory: { device: String((await fs.stat(data)).dev), inode: String((await fs.stat(data)).ino), uid: 0, gid: 0, mode: 0o700 },
-    mountTablesSha256: '5'.repeat(64),
-    controllerNamespace: '1:3',
-    bindingSha256: '6'.repeat(64),
+    directory: { device: String((await fs.stat(data)).dev), inode: String((await fs.stat(data)).ino) },
   };
   original = {
     Id: oldId,
@@ -194,7 +187,7 @@ beforeEach(async () => {
         'com.docker.compose.service': 'web',
       },
     },
-    Mounts: [{ Type: 'bind', Source: host + '/db', Destination: '/data', RW: true }],
+    Mounts: [{ Type: 'bind', Source: `${host}/db`, Destination: '/data', RW: true }],
   };
   child = undefined;
   foreign = undefined;
@@ -217,12 +210,12 @@ beforeEach(async () => {
           : [];
     }
     if (request.path === '/distribution/docker.io/library/postgres:16.1/json')
-      return { Descriptor: { digest: 'sha256:' + 'e'.repeat(64) }, Platforms: [{ os: 'linux', architecture: 'amd64' }] };
+      return { Descriptor: { digest: `sha256:${'e'.repeat(64)}` }, Platforms: [{ os: 'linux', architecture: 'amd64' }] };
     if (request.path === '/images/create?') return Readable.from(['{"status":"ready"}\n']);
-    if (request.path === '/images/' + newImage + '/json' || request.path === '/images/docker.io/library/postgres@sha256:' + 'e'.repeat(64) + '/json')
+    if (request.path === `/images/${newImage}/json` || request.path === `/images/docker.io/library/postgres@sha256:${'e'.repeat(64)}/json`)
       return {
         Id: newImage,
-        RepoDigests: ['docker.io/library/postgres@sha256:' + 'e'.repeat(64)],
+        RepoDigests: [`docker.io/library/postgres@sha256:${'e'.repeat(64)}`],
         Os: 'linux',
         Architecture: 'amd64',
         Config: {
@@ -233,19 +226,19 @@ beforeEach(async () => {
           Volumes: { '/var/lib/postgresql/data': {} },
         },
       };
-    if (request.path === '/containers/' + oldId + '/json') {
+    if (request.path === `/containers/${oldId}/json`) {
       if (behavior === 'lost-old-inspection' && oldStarts) throw error();
       return structuredClone(original);
     }
-    if (request.path === '/containers/' + oldId + '/stop?') {
+    if (request.path === `/containers/${oldId}/stop?`) {
       original.State = stopped();
       return {};
     }
-    if (request.path === '/containers/' + oldId + '/unpause?') {
+    if (request.path === `/containers/${oldId}/unpause?`) {
       original.State.Paused = false;
       return {};
     }
-    if (request.path === '/containers/' + oldId + '/start?') {
+    if (request.path === `/containers/${oldId}/start?`) {
       expect((await updateStage?.read())?.rollback?.runtime[oldId]?.phase).toBe('start-intent');
       expect(await fs.readFile(path.join(root, 'metadata/source.json'), 'utf8')).toBe('original');
       oldStarts++;
@@ -254,18 +247,18 @@ beforeEach(async () => {
       if (['lost-old-start', 'old-start-no-run', 'lost-old-inspection'].includes(behavior)) throw error();
       return {};
     }
-    if (request.path === '/containers/' + oldId + '/pause?') {
+    if (request.path === `/containers/${oldId}/pause?`) {
       expect((await updateStage?.read())?.rollback?.runtime[oldId]?.phase).toBe('pause-intent');
       oldPauses++;
       original.State.Paused = true;
       return {};
     }
-    if (foreign && request.path === '/containers/' + foreign.Id + '/json') return structuredClone(foreign);
+    if (foreign && request.path === `/containers/${foreign.Id}/json`) return structuredClone(foreign);
     if (request.path === '/containers/create?') {
       const body = structuredClone(request.options._body) as RecipeBody;
       child = {
         Id: newId,
-        Name: '/' + (request.options._query as { name: string }).name,
+        Name: `/${(request.options._query as { name: string }).name}`,
         Image: body.Image,
         RestartCount: 0,
         Config: { ...body, Entrypoint: body.Entrypoint[0] === '' ? [] : body.Entrypoint },
@@ -282,11 +275,11 @@ beforeEach(async () => {
       if (behavior === 'lost-create') throw error();
       return { Id: newId, Warnings: [] };
     }
-    if (request.path === '/containers/' + newId + '/json') {
+    if (request.path === `/containers/${newId}/json`) {
       if (!child || behavior === 'disappeared') throw Object.assign(error(), { statusCode: 404 });
       return structuredClone(child);
     }
-    if (request.path === '/containers/' + newId + '/start?') {
+    if (request.path === `/containers/${newId}/start?`) {
       const retained = JSON.parse(await fs.readFile(path.join(migrationJournalRoot, operation.requestId, 'journal.json'), 'utf8'));
       expect(retained.phase).toBe('running');
       expect(retained.runners[0].phase).toBe('start-intent');
@@ -299,14 +292,14 @@ beforeEach(async () => {
       if (behavior === 'lost-start') throw error();
       return {};
     }
-    if (request.path === '/containers/' + newId + '/wait?') {
+    if (request.path === `/containers/${newId}/wait?`) {
       if (!child) throw error();
       if (['wait-error', 'never-stops'].includes(behavior)) throw error();
       if (behavior !== 'lost-start-without-run') child.State = stopped(behavior === 'script-failed' ? 9 : 0);
       if (behavior === 'old-restarted-after-script') original.State = { ...stopped(), Running: true, Pid: 99, Status: 'running' };
       return { StatusCode: 0 };
     }
-    if (request.path === '/containers/' + newId + '/kill?') {
+    if (request.path === `/containers/${newId}/kill?`) {
       killCount++;
       if (child && behavior !== 'never-stops') child.State = stopped(137);
       return {};
@@ -639,7 +632,7 @@ it('binds a reopened swap to its operation ID and app root before examining or m
   expect(await fs.readFile(path.join(data, 'db/version'), 'utf8')).toBe('before');
 });
 
-it.each([host, host + '/db', '/fixture/app-data', '/'])(
+it.each([host, `${host}/db`, '/fixture/app-data', '/'])(
   'refuses a foreign writable container overlapping %s before checkpoint or recovery',
   async (source) => {
     foreign = { ...structuredClone(original), Id: '9'.repeat(64), Mounts: [{ Type: 'bind', Source: source, Destination: '/foreign', RW: true }] };
@@ -826,7 +819,6 @@ async function prepareUpdate(
     docker,
     localDirectory: data,
     journalRoot: migrationJournalRoot,
-    socketPath: path.join(root, 'modeled-host.sock'),
     architecture: 'amd64',
     archive,
   });
@@ -915,7 +907,7 @@ it('refuses changed physical storage before first activation or SQL intent', asy
   if (!coordinator) throw new Error('Missing coordinator');
   await coordinator.capture();
   await coordinator.run();
-  observation.mountTablesSha256 = '0'.repeat(64);
+  observation.directory.inode = '1';
   await expect(coordinator.activationAttempted()).rejects.toThrow();
   await expect(coordinator.beginCommit()).rejects.toThrow();
   expect((await coordinator.journal.read()).targetWritesPossible).toBe(false);
@@ -1044,6 +1036,7 @@ it.each([
       BackupManager,
       {
         hasPendingRestore: async () => false,
+        finishRestore: async () => false,
         backupApp: async () => {
           expect(original.State.Running).toBe(false);
           expect(writes).toBe(0);
@@ -1135,7 +1128,7 @@ it.each([
             vi.spyOn(updateStage, 'confirmMigrationPreparation').mockRejectedValueOnce(
               new Error('Synthetic controller stopped after journal allocation'),
             );
-          return { transaction: updateStage, retained: false };
+          return updateStage;
         },
         reopenStagedAppUpdate: async (_urn: unknown, requestId: string) => {
           updateStage = await AppUpdateStage.open({
@@ -1145,7 +1138,7 @@ it.each([
             env: path.join(data, 'app.env'),
             requestId,
           });
-          return { transaction: updateStage, retained: false };
+          return updateStage;
         },
         prepareResumedAppUpdate: async () => ({
           isCurrent: async () => true,
@@ -1246,8 +1239,8 @@ it.each([
     if (outcome === 'legacy-resume-partial') await fs.unlink(path.join(operationDirectory, 'journal.json'));
     if (outcome === 'legacy-resume-missing') await fs.rm(operationDirectory, { recursive: true });
     if (outcome === 'legacy-resume-linked') {
-      await fs.rename(operationDirectory, operationDirectory + '-preserved');
-      await fs.symlink(operationDirectory + '-preserved', operationDirectory);
+      await fs.rename(operationDirectory, `${operationDirectory}-preserved`);
+      await fs.symlink(`${operationDirectory}-preserved`, operationDirectory);
     }
     if (outcome === 'legacy-resume-queued') {
       const tasks = new TasksService(services.get(ConfigurationService) as ConfigurationService, mock<LoggerService>());
@@ -1269,7 +1262,7 @@ it.each([
         .compile();
       try {
         const reply = vi.fn().mockResolvedValue(undefined);
-        await module.get(AppLifecycleService).invokeCommand(event, reply, true);
+        await module.get(AppLifecycleService).invokeCommand(event, reply, { redelivered: true });
         result = appEventResultSchema.assert(reply.mock.calls[0]?.[0]);
         expect((await tasks.read()).tasks[0]?.status).toBe('succeeded');
       } finally {
@@ -1395,7 +1388,6 @@ it('reopens a ready operation with saved immutable images and runs its pending s
     docker,
     localDirectory: data,
     journalRoot: migrationJournalRoot,
-    socketPath: path.join(root, 'modeled-host.sock'),
     archive,
   });
   await coordinator.run();
@@ -1479,10 +1471,20 @@ async function reopenRollback(service: DockerService) {
     docker,
     localDirectory: data,
     journalRoot: migrationJournalRoot,
-    socketPath: path.join(root, 'modeled-host.sock'),
     archive,
   });
 }
+async function rollback(database: ReturnType<typeof rollbackRepository>) {
+  if (!coordinator || !updateStage) throw new Error('Missing operation');
+  return rollbackMigratingAppUpdate({
+    stage: updateStage,
+    migrations: coordinator,
+    repository: database.repository,
+    docker,
+    appUrn: operation.appUrn as never,
+  });
+}
+
 it('retains old runtime context after metadata restoration and completes it after a new controller instance', async () => {
   const { service } = await failPreparedMigration();
   if (!coordinator || !updateStage) throw new Error('Missing operation');
@@ -1495,15 +1497,7 @@ it('retains old runtime context after metadata restoration and completes it afte
   await reopenRollback(service);
   if (!coordinator || !updateStage) throw new Error('Missing reopened operation');
   const database = rollbackRepository();
-  expect(
-    await rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).toBe('running');
+  expect(await rollback(database)).toBe('running');
   expect(oldStarts).toBe(1);
   expect(database.status()).toBe('running');
   expect(await fs.readFile(path.join(data, 'db/version'), 'utf8')).toBe('before');
@@ -1514,28 +1508,13 @@ it('does not restore the archive again or repeat a start after the old app accep
   if (!coordinator || !updateStage) throw new Error('Missing operation');
   const database = rollbackRepository();
   behavior = 'lost-old-inspection';
-  await expect(
-    rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).rejects.toThrow();
+  await expect(rollback(database)).rejects.toThrow();
   expect(oldStarts).toBe(1);
   expect((await updateStage.read()).rollback?.runtime[oldId]?.phase).toBe('start-intent');
   await fs.writeFile(path.join(data, 'db/version'), 'accepted-old-app-write');
   behavior = '';
   await reopenRollback(service);
-  if (!coordinator || !updateStage) throw new Error('Missing reopened operation');
-  await rollbackMigratingAppUpdate({
-    stage: updateStage,
-    migrations: coordinator,
-    repository: database.repository,
-    docker,
-    appUrn: operation.appUrn as never,
-  });
+  await rollback(database);
   expect(oldStarts).toBe(1);
   expect(writes).toBe(1);
   expect(await fs.readFile(path.join(data, 'db/version'), 'utf8')).toBe('accepted-old-app-write');
@@ -1545,44 +1524,21 @@ it('keeps an unconfirmed old start held instead of issuing another start on retr
   if (!coordinator || !updateStage) throw new Error('Missing operation');
   const database = rollbackRepository();
   behavior = 'old-start-no-run';
-  await expect(
-    rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).rejects.toThrow();
+  await expect(rollback(database)).rejects.toThrow();
   expect(oldStarts).toBe(1);
   expect(database.attempts()).toBe(0);
   behavior = '';
   await reopenRollback(service);
   if (!coordinator || !updateStage) throw new Error('Missing reopened operation');
-  await expect(
-    rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).rejects.toThrow();
+  await expect(rollback(database)).rejects.toThrow();
   expect(oldStarts).toBe(1);
   expect(database.attempts()).toBe(0);
   await expect(requireAppImagePinUpdate(path.join(root, 'pins'), operation.appUrn)).rejects.toThrow();
 });
 it('finishes a paused original through durable start/pause intents and leaves a stopped original stopped', async () => {
   await failPreparedMigration({ paused: true });
-  if (!coordinator || !updateStage) throw new Error('Missing operation');
   const database = rollbackRepository();
-  await rollbackMigratingAppUpdate({
-    stage: updateStage,
-    migrations: coordinator,
-    repository: database.repository,
-    docker,
-    appUrn: operation.appUrn as never,
-  });
+  await rollback(database);
   expect(oldStarts).toBe(1);
   expect(oldPauses).toBe(1);
   expect(original.State.Paused).toBe(true);
@@ -1591,15 +1547,7 @@ it('does not start a previously stopped original while settling rollback', async
   await failPreparedMigration({ originallyStopped: true });
   if (!coordinator || !updateStage) throw new Error('Missing operation');
   const database = rollbackRepository();
-  expect(
-    await rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).toBe('stopped');
+  expect(await rollback(database)).toBe('stopped');
   expect(oldStarts).toBe(0);
   expect(oldPauses).toBe(0);
   expect(database.status()).toBe('stopped');
@@ -1608,27 +1556,12 @@ it('keeps runtime proof and the original context after a lost old-status commit 
   const { service } = await failPreparedMigration();
   if (!coordinator || !updateStage) throw new Error('Missing operation');
   const database = rollbackRepository('lost-status');
-  await expect(
-    rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).rejects.toThrow();
+  await expect(rollback(database)).rejects.toThrow();
   expect(oldStarts).toBe(1);
   expect((await updateStage.read()).rollback?.runtime[oldId]?.phase).toBe('verified');
   await fs.writeFile(path.join(data, 'db/version'), 'old-write-after-sql');
   await reopenRollback(service);
-  if (!coordinator || !updateStage) throw new Error('Missing reopened operation');
-  await rollbackMigratingAppUpdate({
-    stage: updateStage,
-    migrations: coordinator,
-    repository: database.repository,
-    docker,
-    appUrn: operation.appUrn as never,
-  });
+  await rollback(database);
   expect(oldStarts).toBe(1);
   expect(await fs.readFile(path.join(data, 'db/version'), 'utf8')).toBe('old-write-after-sql');
 });
@@ -1641,15 +1574,7 @@ it('does not resume an original while a recovered migration process is unexpecte
   if (!child) throw new Error('Missing child');
   child.State = { ...stateCreated(), Running: true, Pid: 42, Status: 'running' };
   const database = rollbackRepository();
-  await expect(
-    rollbackMigratingAppUpdate({
-      stage: updateStage,
-      migrations: coordinator,
-      repository: database.repository,
-      docker,
-      appUrn: operation.appUrn as never,
-    }),
-  ).rejects.toThrow();
+  await expect(rollback(database)).rejects.toThrow();
   expect(oldStarts).toBe(0);
   expect(database.attempts()).toBe(0);
 });

@@ -8,7 +8,7 @@ import {
 } from '@/api-client/@tanstack/react-query.gen';
 import { RefreshAppStoresButton } from '@/components/refresh-app-stores/refresh-app-stores';
 import { Input } from '@/components/ui/Input';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { useCluster } from '@/desktop/cluster';
 import { ClusterStore } from '@/desktop/cluster-views';
@@ -29,8 +29,9 @@ import { StoreViewTransition } from '../components/store-discover/store-view-tra
 import { StoreCatalogue, StoreCatalogueSkeleton } from './store-catalogue';
 import { nextStorePreviewHistory, type StorePreviewHistory } from './store-preview-navigation';
 import { useStorePreview } from './store-preview-context';
+import { useDockSections } from '@/desktop/dock-sections';
 import './app-store-page.css';
-import { ThemePacksCatalogue } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeStore } from '@/modules/theme-packs/theme-packs-catalogue';
 import { InstallDialog } from '../components/dialogs/install-dialog/install-dialog';
 import toast from 'react-hot-toast';
 import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';
@@ -170,6 +171,20 @@ function LocalStore() {
     setCategory(nextCategory);
     changeQuery((next) => next.set('view', 'apps'));
   };
+  useDockSections(
+    params.appId
+      ? null
+      : {
+          path: '/app-store',
+          label: 'Store',
+          items: [
+            { id: 'apps', label: 'Apps' },
+            { id: 'themes', label: 'Themes' },
+          ],
+          current: view,
+          choose: (id) => changeQuery((next) => next.set('view', id)),
+        },
+  );
   const hasFilters = Boolean(search || category || selectedStore);
   const clearFilters = () => {
     clearSearch();
@@ -340,7 +355,7 @@ function LocalStore() {
       </div>
       <StoreViewTransition
         active={view}
-        themes={<ThemePacksCatalogue surface="store" search={themeSearch} />}
+        themes={<ThemeStore search={themeSearch} />}
         apps={
           <div className="orbis-store-catalogue">
             <div className="orbis-store-results" aria-busy={updating || undefined}>

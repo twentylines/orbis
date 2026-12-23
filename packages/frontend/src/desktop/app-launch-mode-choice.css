@@ -1,8 +1,6 @@
 .app-launch-mode-choice {
-  min-width: 0;
   margin: 0;
   padding: 0;
-  border: 0;
 }
 .app-launch-mode-choice > legend {
   float: none;
@@ -49,8 +47,7 @@
   cursor: default;
 }
 .app-launch-mode-option > input {
-  grid-column: 2;
-  grid-row: 2;
+  grid-area: 2 / 2;
   align-self: start;
   width: 18px;
   height: 18px;
@@ -60,7 +57,8 @@
 .app-launch-mode-choice .app-launch-mode-option > input:focus-visible {
   outline: none;
 }
-.app-launch-mode-preview {
+.app-launch-mode-preview,
+.app-launch-mode-icon {
   grid-column: 1 / -1;
   grid-row: 1;
   justify-self: center;
@@ -69,13 +67,7 @@
   height: 76px;
 }
 .app-launch-mode-icon {
-  grid-column: 1 / -1;
-  grid-row: 1;
-  justify-self: center;
   display: grid;
-  width: 100%;
-  max-width: 230px;
-  height: 76px;
   place-items: center;
   border-radius: 8px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
@@ -88,8 +80,7 @@
 .app-launch-preview-chrome {
   fill: var(--desktop-chrome);
 }
-.app-launch-preview-window,
-.app-launch-preview-tab {
+.app-launch-preview-window {
   fill: var(--desktop-surface);
   stroke: var(--desktop-accent);
   stroke-opacity: 0.65;
@@ -101,8 +92,7 @@
   stroke-opacity: 0.6;
 }
 .app-launch-mode-copy {
-  grid-column: 1;
-  grid-row: 2;
+  grid-area: 2 / 1;
   display: grid;
   gap: 6px;
   min-width: 0;

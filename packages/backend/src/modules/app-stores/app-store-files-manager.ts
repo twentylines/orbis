@@ -1,12 +1,14 @@
+import { isMissing } from '@/common/read-private-file';
 import { appUpdateStorage } from '@/modules/docker/app-image-pins';
 import { copyAppPackage } from '@/modules/app-stores/app-package-copy';
 import { readAppPackageAsset } from '@/modules/app-stores/app-package-links';
+import { readOptional, readPackageInfo } from '@/modules/apps/installed-package';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
-import { withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
+import { readAppRepository, withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { execFileAsync } from '@/common/helpers/exec-helpers';
@@ -14,9 +16,8 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { AppStore } from '@/core/database/drizzle/types';
 import type { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LoggerService } from '@/core/logger/logger.service';
-import { appInfoSchema, convertLegacyToYaml } from '@runtipi/common/schemas';
+import { convertLegacyToYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
-import { type } from 'arktype';
 
 type UmbrelMetadata = Pick<Awaited<ReturnType<typeof loadUmbrelPackage>>, 'info' | 'compose'>;
 
@@ -26,8 +27,8 @@ export class AppStoreFilesManager {
 
   constructor(
     private readonly configuration: ConfigurationService,
-    private readonly filesystem: FilesystemService,
-    private readonly logger: LoggerService,
+    readonly filesystem: FilesystemService,
+    readonly logger: LoggerService,
     public readonly storeConfig: AppStore,
   ) {}
 
@@ -50,7 +51,7 @@ export class AppStoreFilesManager {
       try {
         await appUpdateStorage.noSymlinkParents(directory);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (!isMissing(error)) throw error;
       }
       return directory;
     }
@@ -59,14 +60,23 @@ export class AppStoreFilesManager {
     return path.join(this.getRepoRoot(), appName);
   }
 
+  private isOfficialUmbrelStore() {
+    return /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '');
+  }
+
+  private async isUmbrelPackage(directory: string) {
+    return (
+      !(await this.filesystem.isFile(path.join(directory, 'config.json'))) && (await this.filesystem.isFile(path.join(directory, 'umbrel-app.yml')))
+    );
+  }
+
   private async umbrelTranslationInputs(appUrn: AppUrn) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const previousPath = path.join(appInstalledDir, 'config.json');
     const previous = (await this.filesystem.isFile(previousPath))
       ? await this.filesystem.readJsonFile<{ catalog_revision?: string; tipi_version?: number }>(previousPath)
       : null;
-    const official = /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '');
-    return { previous: previous ?? undefined, official };
+    return { previous: previous ?? undefined, official: this.isOfficialUmbrelStore() };
   }
 
   private async readUmbrelPackage(appUrn: AppUrn, directory: string) {
@@ -84,7 +94,7 @@ export class AppStoreFilesManager {
 
   private getUmbrelMetadata(appUrn: AppUrn, directory: string) {
     const repository = path.resolve(this.getRepoRoot());
-    return withAppRepositoryCustody(repository, async () => {
+    return readAppRepository(repository, async () => {
       const { previous, official } = await this.umbrelTranslationInputs(appUrn);
       const identity = await this.umbrelRepositoryIdentity(repository, directory);
       const revision = JSON.stringify([identity, previous?.catalog_revision, previous?.tipi_version, official]);
@@ -123,39 +133,12 @@ export class AppStoreFilesManager {
   }
 
   private async getAppInfoFromDirectory(appUrn: AppUrn, appDirectory: string, includeDescription = true) {
-    const configPath = path.join(appDirectory, 'config.json');
-    const hasConfig = await this.filesystem.isFile(configPath);
-
-    if (!hasConfig && (await this.filesystem.isFile(path.join(appDirectory, 'umbrel-app.yml')))) {
+    if (await this.isUmbrelPackage(appDirectory)) {
       const { info } = await this.getUmbrelMetadata(appUrn, appDirectory);
       return includeDescription ? info : { ...info, description: '' };
     }
-
-    if (!hasConfig) {
-      return;
-    }
-
-    const configFile = await this.filesystem.readTextFile(configPath);
-
-    const config = JSON.parse(configFile ?? '{}');
-    const parsedConfig = appInfoSchema({ ...config, urn: appUrn });
-
-    if (parsedConfig instanceof type.errors) {
-      this.logger.error(`App ${appUrn} installed config error:`);
-      this.logger.error(parsedConfig.summary);
-
-      return null;
-    }
-
-    if (!parsedConfig.available) {
-      return null;
-    }
-
-    if (!includeDescription) return { ...parsedConfig, description: '' };
-
-    const description = (await readAppPackageAsset(appDirectory, 'metadata/description.md').catch(() => undefined))?.bytes.toString('utf8') ?? '';
-
-    return { ...parsedConfig, description };
+    const info = await readPackageInfo(this, appUrn, appDirectory, includeDescription);
+    return info?.available === false ? null : info;
   }
 
   public async getAppInfoFromAppStore(appUrn: AppUrn, { includeDescription = true } = {}) {
@@ -181,10 +164,7 @@ export class AppStoreFilesManager {
 
   public async getSourceDockerComposeYaml(appUrn: AppUrn) {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
-    if (
-      !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
-      (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
-    ) {
+    if (await this.isUmbrelPackage(appRepoDir)) {
       const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
       if (!app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
       return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
@@ -192,31 +172,13 @@ export class AppStoreFilesManager {
 
     const appYamlPath = path.join(appRepoDir, APP_REL_COMPOSE_FILENAME);
 
-    let content = null;
+    const content = await readOptional(this.filesystem, appYamlPath, () => this.filesystem.readYamlFile(appYamlPath));
+    if (content && typeof content === 'object' && 'x-runtipi' in content) return { path: appYamlPath, content };
 
-    try {
-      if (await this.filesystem.isFile(appYamlPath)) {
-        content = await this.filesystem.readYamlFile(appYamlPath);
-      }
-    } catch (error) {
-      this.logger.error(`Error getting ${APP_REL_COMPOSE_FILENAME} for app ${appUrn} from repo ${this.storeConfig.slug}:`, error);
-    }
-
-    if (content && typeof content === 'object' && 'x-runtipi' in content) {
-      return { path: appYamlPath, content };
-    }
-
-    const dockerComposePath = path.join(appRepoDir, 'docker-compose.json');
-
-    try {
-      if (await this.filesystem.isFile(dockerComposePath)) {
-        content = await this.filesystem.readJsonFile(dockerComposePath);
-      }
-    } catch (error) {
-      this.logger.error(`Error getting docker-compose.json for app ${appUrn} from repo ${this.storeConfig.slug}:`, error);
-    }
-
-    return { path: dockerComposePath, content: convertLegacyToYaml(content) };
+    // Without a JSON definition a compose file that lacks its metadata is still converted, as Runtipi does.
+    const legacyPath = path.join(appRepoDir, 'docker-compose.json');
+    const legacy = (await this.filesystem.isFile(legacyPath)) ? await this.filesystem.readJsonFile(legacyPath) : content;
+    return { path: legacyPath, content: convertLegacyToYaml(legacy) };
   }
 
   public async copyAppFromRepoToInstalled(appUrn: AppUrn) {
@@ -235,10 +197,7 @@ export class AppStoreFilesManager {
       const backup = `${appInstalledDir}.package-backup-${crypto.randomUUID()}`;
       let backedUp = false;
       try {
-        if (
-          !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
-          (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
-        ) {
+        if (await this.isUmbrelPackage(appRepoDir)) {
           const app = await this.readUmbrelPackage(appUrn, appRepoDir);
           if (!app.info.available || !app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
           await materializeUmbrelPackage(staging, app);
@@ -272,10 +231,7 @@ export class AppStoreFilesManager {
   public async stageAppUpdate(appUrn: AppUrn, destination: string) {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
-      if (
-        !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
-        (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
-      ) {
+      if (await this.isUmbrelPackage(appRepoDir)) {
         const app = await this.readUmbrelPackage(appUrn, appRepoDir);
         if (!app.info.available || !app.compose) throw new Error('The target Umbrel application is unavailable.');
         await materializeUmbrelPackage(destination, app);
@@ -357,58 +313,27 @@ export class AppStoreFilesManager {
       return;
     }
 
-    await this.filesystem.createDirectory(path.join(appDataDir, 'data'));
-
-    const dataDir = await this.filesystem.listFiles(path.join(appInstalledDir, 'data'));
-
-    const processFile = async (file: string) => {
-      const sourcePath = path.join(appInstalledDir, 'data', file);
-
-      if (!(await this.filesystem.isFile(sourcePath))) {
-        return;
-      }
-
-      if (file.endsWith('.template')) {
-        const template = await this.filesystem.readTextFile(sourcePath);
-        if (template) {
-          const renderedTemplate = this.renderTemplate(template, envMap);
-
-          await this.filesystem.writeTextFile(path.join(appDataDir, 'data', file.replace('.template', '')), renderedTemplate);
+    const copy = async (relative: string): Promise<void> => {
+      const source = path.join(appInstalledDir, 'data', relative);
+      const target = path.join(appDataDir, 'data', relative);
+      if (await this.filesystem.isDirectory(source)) {
+        await this.filesystem.createDirectory(target);
+        const names = await this.filesystem.listFiles(source);
+        await Promise.all(names.map((name) => copy(path.join(relative, name))));
+      } else if (await this.filesystem.isFile(source)) {
+        if (!relative.endsWith('.template')) {
+          await this.filesystem.copyFile(source, target);
+          return;
         }
-      } else {
-        await this.filesystem.copyFile(sourcePath, path.join(appDataDir, 'data', file));
+        const template = await this.filesystem.readTextFile(source);
+        if (template)
+          await this.filesystem.writeTextFile(
+            path.join(appDataDir, 'data', relative.replace('.template', '')),
+            this.renderTemplate(template, envMap),
+          );
       }
     };
-
-    const processDir = async (p: string) => {
-      await this.filesystem.createDirectory(path.join(appDataDir, 'data', p));
-
-      const files = await this.filesystem.listFiles(path.join(appInstalledDir, 'data', p));
-
-      await Promise.all(
-        files.map(async (file) => {
-          const fullPath = path.join(appInstalledDir, 'data', p, file);
-
-          if (await this.filesystem.isDirectory(fullPath)) {
-            await processDir(path.join(p, file));
-          } else {
-            await processFile(path.join(p, file));
-          }
-        }),
-      );
-    };
-
-    await Promise.all(
-      dataDir.map(async (file) => {
-        const fullPath = path.join(appInstalledDir, 'data', file);
-
-        if (await this.filesystem.isDirectory(fullPath)) {
-          await processDir(file);
-        } else {
-          await processFile(file);
-        }
-      }),
-    );
+    await copy('');
 
     if (await this.filesystem.isDirectory(path.join(appDataDir, 'data'))) {
       await execFileAsync('find', [`${appDataDir}/data`, '-name', '.gitkeep', '-delete']).catch(() => {
@@ -422,6 +347,15 @@ export class AppStoreFilesManager {
     this.imageAssetCache.set(appUrn, entry);
   }
 
+  private async readImageAsset({ directory, name, maxSize }: { directory: string; name: string; maxSize?: number }) {
+    const present = await fs.promises.lstat(path.join(directory, name)).then(
+      (info) => info.isFile() || info.isSymbolicLink(),
+      () => false,
+    );
+    const asset = present ? await readAppPackageAsset(directory, name, maxSize).catch(() => undefined) : undefined;
+    return asset && { image: asset.bytes, etag: asset.etag, contentType: asset.contentType, remoteUrl: undefined };
+  }
+
   public async getAppImage(appUrn: AppUrn) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const cached = this.imageAssetCache.get(appUrn);
@@ -433,42 +367,28 @@ export class AppStoreFilesManager {
           )
         : false;
       if (!installedMetadataExists) {
-        const selected = await readAppPackageAsset(cached.directory, cached.name, cached.maxSize).catch(() => undefined);
-        if (selected) return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
+        const image = await this.readImageAsset(cached);
+        if (image) return image;
       }
       this.imageAssetCache.delete(appUrn);
     }
 
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     const { appDir } = this.configuration.get('directories');
-    for (const name of ['metadata/logo.jpg', 'metadata/icon.png', 'metadata/icon.jpg', 'metadata/icon.svg']) {
-      for (const directory of [appInstalledDir, appRepoDir]) {
-        const exists = await fs.promises.lstat(path.join(directory, name)).then(
-          (info) => info.isFile() || info.isSymbolicLink(),
-          () => false,
-        );
-        const selected = exists ? await readAppPackageAsset(directory, name).catch(() => undefined) : undefined;
-        if (selected) {
-          this.rememberImageAsset(appUrn, { directory, name, fromRepo: directory === appRepoDir });
-          return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
-        }
-      }
+    const candidates = [
+      ...['metadata/logo.jpg', 'metadata/icon.png', 'metadata/icon.jpg', 'metadata/icon.svg'].flatMap((name) => [
+        { directory: appInstalledDir, name },
+        { directory: appRepoDir, name },
+      ]),
+      ...['icon.png', 'icon.jpg', 'icon.svg'].map((name) => ({ directory: appRepoDir, name, maxSize: 1024 * 1024 })),
+    ];
+    for (const candidate of candidates) {
+      const image = await this.readImageAsset(candidate);
+      if (!image) continue;
+      this.rememberImageAsset(appUrn, { ...candidate, fromRepo: candidate.directory === appRepoDir });
+      return image;
     }
-    for (const name of ['icon.png', 'icon.jpg', 'icon.svg']) {
-      const exists = await fs.promises.lstat(path.join(appRepoDir, name)).then(
-        (info) => info.isFile() || info.isSymbolicLink(),
-        () => false,
-      );
-      const selected = exists ? await readAppPackageAsset(appRepoDir, name, 1024 * 1024).catch(() => undefined) : undefined;
-      if (selected) {
-        this.rememberImageAsset(appUrn, { directory: appRepoDir, name, maxSize: 1024 * 1024, fromRepo: true });
-        return { image: selected.bytes, etag: selected.etag, contentType: selected.contentType, remoteUrl: undefined };
-      }
-    }
-    if (
-      /^https:\/\/github\.com\/getumbrel\/umbrel-apps(?:\.git)?(?:\/tree\/[^?#]+)?\/?$/.test(this.storeConfig.url ?? '') &&
-      (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
-    ) {
+    if (this.isOfficialUmbrelStore() && (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))) {
       const { appName } = extractAppUrn(appUrn);
       return {
         image: null,
@@ -488,24 +408,12 @@ export class AppStoreFilesManager {
 
   public async getConfigJson(appUrn: AppUrn) {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
-    if (
-      !(await this.filesystem.isFile(path.join(appRepoDir, 'config.json'))) &&
-      (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))
-    ) {
+    if (await this.isUmbrelPackage(appRepoDir)) {
       return { path: path.join(appRepoDir, 'umbrel-app.yml'), content: (await this.getUmbrelMetadata(appUrn, appRepoDir)).info };
     }
 
     const configPath = path.join(appRepoDir, 'config.json');
 
-    let content = null;
-    try {
-      if (await this.filesystem.isFile(configPath)) {
-        content = await this.filesystem.readJsonFile(configPath);
-      }
-    } catch (error) {
-      this.logger.error(`Error getting config.json for app ${appUrn} from repo ${this.storeConfig.slug}:`, error);
-    }
-
-    return { path: configPath, content };
+    return { path: configPath, content: await readOptional(this.filesystem, configPath, () => this.filesystem.readJsonFile(configPath)) };
   }
 }

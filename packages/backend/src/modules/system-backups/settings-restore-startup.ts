@@ -1,19 +1,19 @@
-import { setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { Logger } from '@nestjs/common';
 import { SettingsBackupTransaction } from './settings-backup-transaction';
 
-export async function settingsRestoreRequiresRecovery(dataDir: string) {
+/**
+ * Takes back a settings restore that was cut short, before anything reads the settings.
+ * If that is not possible, every settings file is still whole, so Orbis starts with what is there.
+ */
+export async function finishSettingsRestore(dataDir: string) {
   try {
-    const transaction = await SettingsBackupTransaction.active(dataDir);
-    return Boolean(transaction && !['complete', 'rolled-back'].includes(transaction.state.phase));
-  } catch {
-    return true;
+    const restore = await SettingsBackupTransaction.active(dataDir);
+    if (restore && !['complete', 'rolled-back'].includes(restore.state.phase)) await restore.rollback(AbortSignal.timeout(60_000));
+  } catch (error) {
+    new Logger('SettingsRestore').error('An interrupted settings restore could not be taken back. The current settings were kept.', error);
+    const store = path.join(dataDir, 'backups', 'settings-restores');
+    await fs.rename(path.join(store, 'active.json'), path.join(store, `unfinished-${Date.now()}.json`)).catch(() => undefined);
   }
-}
-
-export async function prepareSettingsRestoreEnvironment(dataDir: string, generate: () => Promise<unknown>) {
-  const required = await settingsRestoreRequiresRecovery(dataDir);
-  setSettingsRestoreRecoveryRequired(required);
-  // The existing connection environment remains usable while the settings file may be only partly restored.
-  if (!required) await generate();
-  return required;
 }

@@ -1,10 +1,9 @@
+import { KeyedQueue } from '@/common/keyed-queue';
 import { ConflictException, Injectable, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
-import { installationHeld } from '@/common/installation-mode';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsRepository } from '@/modules/apps/apps.repository';
-import { TasksService } from '@/modules/tasks/tasks.service';
-import type { AppJob } from '@runtipi/common/schemas';
+import { neverStarted, TasksService } from '@/modules/tasks/tasks.service';
+import type { AppJob, TaskRecord } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AppEvent, appEventResultSchema } from '@/modules/queue/entities/app-events';
 import { AppJobStore, jobInputHash, jobStoreError, type AppJobRecord } from './app-job.store';
@@ -20,13 +19,14 @@ export type AppJobContext = {
   progress: (phase: TaskPhase) => Promise<void>;
 };
 type LiveJob = { context: AppJobContext; controller: AbortController; cancellable: boolean; done: Promise<void>; resolve: () => void };
+const settledStates: AppJobRecord['state'][] = ['succeeded', 'failed', 'cancelled'];
 const interrupted = (): Result => ({ success: false, message: 'This operation was interrupted. Review recovery before retrying.' });
 
 @Injectable()
 export class AppJobService implements OnModuleDestroy, OnModuleInit {
   private readonly downloads = new Map<string, { appUrn: AppUrn; controller: AbortController }>();
   private readonly live = new Map<string, LiveJob>();
-  private readonly writes = new Map<string, Promise<unknown>>();
+  private readonly writes = new KeyedQueue();
   private closing = false;
 
   constructor(
@@ -40,10 +40,8 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
   }
 
   async onModuleInit() {
-    if (coreCaptureRecoveryRequired() || installationHeld()) return;
     for (const task of (await this.tasks.read()).tasks) {
-      if (task.cancellable === undefined || !['backup', 'update'].includes(task.action) || task.status !== 'interrupted' || task.startedAt !== null)
-        continue;
+      if (task.cancellable === undefined || !['backup', 'update'].includes(task.action) || !neverStarted(task)) continue;
       try {
         const record = await this.store().read(task.id);
         if (!record || record.state !== 'queued' || record.appUrn !== task.appUrn || record.command !== task.action || record.startedAt !== null)
@@ -55,16 +53,20 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       }
     }
   }
-  private async serial<T>(id: string, work: () => Promise<T>): Promise<T> {
-    const before = this.writes.get(id) ?? Promise.resolve();
-    const next = before.catch(() => undefined).then(work);
-    this.writes.set(id, next);
-    try {
-      return await next;
-    } finally {
-      if (this.writes.get(id) === next) this.writes.delete(id);
+
+  /** The queue lost these before a worker began, so they must not keep their apps reserved. */
+  async release(tasks: TaskRecord[]) {
+    for (const { id } of tasks) {
+      await this.writes
+        .run(id, async () => {
+          const record = await this.store().read(id);
+          if (record && ['queued', 'cancel-requested'].includes(record.state) && record.startedAt === null)
+            await this.save(record, { state: 'failed' });
+        })
+        .catch(() => undefined); // An unreadable record keeps its app held for a review.
     }
   }
+
   private async identity(record: AppJobRecord, preparing = false) {
     if ((await this.store().current(record.appUrn))?.requestId !== record.requestId) throw jobStoreError();
     const current = await this.apps.getAppByUrn(record.appUrn);
@@ -78,15 +80,23 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       throw jobStoreError();
     return current;
   }
-  private binding(record: AppJobRecord, event: JobEvent) {
+  private async recorded(event: JobEvent) {
+    const record = await this.store().read(event.requestId);
     if (
+      !record ||
       event.jobVersion !== 1 ||
       record.requestId !== event.requestId ||
       record.appUrn !== event.appUrn ||
       record.command !== event.command ||
-      record.inputSha256 !== jobInputHash(event.form, event.command === 'update' ? event.performBackup : undefined)
+      record.inputSha256 !== jobInputHash(event)
     )
       throw jobStoreError();
+    return record;
+  }
+  private async save(record: AppJobRecord, change: Partial<AppJobRecord>) {
+    const next = { ...record, ...change, updatedAt: Date.now() };
+    await this.store().write(next, record);
+    return next;
   }
 
   async admit(event: JobEvent, app: Awaited<ReturnType<AppsRepository['getAppByUrn']>>) {
@@ -102,7 +112,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       appCreatedAt: app.createdAt,
       appVersion: app.version,
       previousStatus: app.status as 'running' | 'stopped',
-      inputSha256: jobInputHash(event.form, event.command === 'update' ? event.performBackup : undefined),
+      inputSha256: jobInputHash(event),
       state: 'queued',
       createdAt: now,
       updatedAt: now,
@@ -110,14 +120,14 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       cancelRequestedAt: null,
     };
     if (`${app.appName}:${app.appStoreSlug}` !== event.appUrn) throw jobStoreError();
-    await this.serial(`app:${event.appUrn}`, async () => {
+    await this.writes.run(`app:${event.appUrn}`, async () => {
       const row = await this.apps.getAppByUrn(event.appUrn);
       if (!row || row.id !== app.id || row.createdAt !== app.createdAt || row.version !== app.version || !['running', 'stopped'].includes(row.status))
         throw jobStoreError();
       const current = await this.store().current(event.appUrn);
       if (current) {
         const previous = await this.store().read(current.requestId);
-        if (!previous || !['succeeded', 'failed', 'cancelled'].includes(previous.state))
+        if (!previous || !settledStates.includes(previous.state))
           throw new ConflictException('This app already has an unfinished operation. Review it before starting another.');
       }
       await this.store().write(record);
@@ -128,28 +138,24 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
   }
 
   async abandon(event: JobEvent) {
-    await this.serial(event.requestId, async () => {
-      const record = await this.store().read(event.requestId);
-      if (!record) throw jobStoreError();
-      this.binding(record, event);
+    await this.writes.run(event.requestId, async () => {
+      const record = await this.recorded(event);
       if (record.startedAt !== null) throw jobStoreError();
-      await this.store().write({ ...record, state: 'failed', updatedAt: Date.now() }, record);
+      await this.save(record, { state: 'failed' });
       await this.tasks.finish(event, false);
     });
   }
 
   async begin(event: JobEvent, resuming: boolean): Promise<{ context?: AppJobContext; result?: Result; fresh?: boolean }> {
-    return this.serial(event.requestId, async () => {
+    return this.writes.run(event.requestId, async () => {
       if (this.closing || this.live.has(event.requestId)) throw new ConflictException('The operation already has a worker.');
-      let record = await this.store().read(event.requestId);
-      if (!record) throw jobStoreError();
-      this.binding(record, event);
+      const record = await this.recorded(event);
       await this.identity(record, record.state === 'queued' || (record.state === 'cancel-requested' && record.startedAt === null));
       if (record.state === 'cancelled') return { result: { success: false, cancelled: true, statePreserved: true, message: 'Operation cancelled.' } };
       if (record.cancelRequestedAt !== null && record.startedAt !== null) return { result: interrupted() };
       if (record.state === 'cancel-requested') {
         if (record.startedAt !== null) return { result: interrupted() };
-        await this.store().write({ ...record, state: 'cancelled', updatedAt: Date.now() }, record);
+        await this.save(record, { state: 'cancelled' });
         await this.tasks.cancelled(event);
         return {
           result: {
@@ -169,12 +175,16 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       // Recovery of an already issued update uses its existing durable stage. It never becomes newly cancellable.
       const cancellable = record.state === 'queued';
       const controller = new AbortController();
-      let resolve!: () => void;
-      const done = new Promise<void>((complete) => {
-        resolve = complete;
-      });
+      const { promise: done, resolve } = Promise.withResolvers<void>();
+      const close = (allowed: () => Promise<AppJobRecord>) =>
+        this.writes.run(event.requestId, async () => {
+          const current = await allowed();
+          if (current.state === 'running') await this.save(current, { state: 'sealed' });
+          entry.cancellable = false;
+          await this.tasks.setCancellable(event, false);
+        });
       const check = () => {
-        if (this.live.get(event.requestId)?.context !== context) throw jobStoreError();
+        if (this.live.get(event.requestId) !== entry) throw jobStoreError();
         controller.signal.throwIfAborted();
       };
       const context: AppJobContext = {
@@ -182,33 +192,22 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         check,
         progress: (phase) => this.tasks.progress(event, phase),
         recover: () =>
-          this.serial(event.requestId, async () => {
-            const current = await this.store().read(event.requestId);
-            if (!current || this.live.get(event.requestId) !== entry) throw jobStoreError();
-            this.binding(current, event);
-            if (current.state === 'running') await this.store().write({ ...current, state: 'sealed', updatedAt: Date.now() }, current);
-            entry.cancellable = false;
-            await this.tasks.setCancellable(event, false);
+          close(async () => {
+            const current = await this.recorded(event);
+            if (this.live.get(event.requestId) !== entry) throw jobStoreError();
+            return current;
           }),
         seal: () =>
-          this.serial(event.requestId, async () => {
+          close(async () => {
             check();
-            const current = await this.store().read(event.requestId);
-            if (!current) throw jobStoreError();
-            this.binding(current, event);
+            const current = await this.recorded(event);
             await this.identity(current);
             if (!['running', 'sealed', 'succeeded'].includes(current.state)) throw jobStoreError();
-            if (current.state === 'running') await this.store().write({ ...current, state: 'sealed', updatedAt: Date.now() }, current);
-            entry.cancellable = false;
-            await this.tasks.setCancellable(event, false);
+            return current;
           }),
       };
       const entry: LiveJob = { controller, context, cancellable, done, resolve };
-      if (record.state === 'queued') {
-        const next = { ...record, state: 'running' as const, startedAt: Date.now(), updatedAt: Date.now() };
-        await this.store().write(next, record);
-        record = next;
-      }
+      if (record.state === 'queued') await this.save(record, { state: 'running', startedAt: Date.now() });
       this.live.set(event.requestId, entry);
       await this.tasks.setCancellable(event, cancellable);
       return { context, fresh: cancellable };
@@ -217,18 +216,16 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
 
   async finish(event: JobEvent, context: AppJobContext, response: Result): Promise<Result> {
     let result = response;
-    return this.serial(event.requestId, async () => {
+    return this.writes.run(event.requestId, async () => {
       const entry = this.live.get(event.requestId);
       if (!entry || entry.context !== context) throw jobStoreError();
       try {
-        const record = await this.store().read(event.requestId);
-        if (!record) throw jobStoreError();
-        this.binding(record, event);
+        const record = await this.recorded(event);
         await this.identity(record);
         if (context.signal.aborted && result.success) result = interrupted();
         const cancelled = context.signal.aborted && !result.success && result.statePreserved === true;
         const state = result.success ? 'succeeded' : cancelled ? 'cancelled' : result.statePreserved === true ? 'failed' : 'interrupted';
-        await this.store().write({ ...record, state, updatedAt: Date.now() }, record);
+        await this.save(record, { state });
         if (cancelled) await this.tasks.cancelled(event);
         else if (state === 'interrupted') await this.tasks.interrupt(event);
         else await this.tasks.finish(event, result.success);
@@ -267,7 +264,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       await this.tasks.cancelling({ requestId, appUrn, command: 'install' });
       return this.getJob(appUrn, requestId);
     }
-    await this.serial(requestId, async () => {
+    await this.writes.run(requestId, async () => {
       const record = await this.store().read(requestId);
       if (!record || record.appUrn !== appUrn) throw new ConflictException('This operation is no longer available.');
       await this.identity(record, record.state === 'queued');
@@ -278,8 +275,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         (record.startedAt !== null && !entry?.cancellable)
       )
         throw new ConflictException('This operation cannot be cancelled while deployment or recovery is in progress.');
-      if (record.state !== 'cancel-requested')
-        await this.store().write({ ...record, state: 'cancel-requested', updatedAt: Date.now(), cancelRequestedAt: Date.now() }, record);
+      if (record.state !== 'cancel-requested') await this.save(record, { state: 'cancel-requested', cancelRequestedAt: Date.now() });
       entry?.controller.abort(new Error('Operation cancelled.'));
       await this.tasks.cancelling({ requestId, appUrn, command: record.command });
     });
@@ -287,15 +283,10 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
   }
 
   async withCurrent(event: JobEvent, apply: () => Promise<void>) {
-    return this.serial(`app:${event.appUrn}`, async () => {
-      const record = await this.store().read(event.requestId);
-      if (!record) return false;
-      this.binding(record, event);
-      try {
-        await this.identity(record);
-      } catch {
-        return false;
-      }
+    return this.writes.run(`app:${event.appUrn}`, async () => {
+      if (!(await this.store().read(event.requestId))) return false;
+      const current = await this.identity(await this.recorded(event)).catch(() => undefined);
+      if (!current) return false;
       await apply();
       return true;
     });
@@ -306,7 +297,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     if (!current) return false;
     const record = await this.store().read(current.requestId);
     if (!record || record.appUrn !== appUrn || record.command !== current.command) throw jobStoreError();
-    return !['succeeded', 'failed', 'cancelled'].includes(record.state);
+    return !settledStates.includes(record.state);
   }
 
   async getJob(appUrn: AppUrn, requestId?: string): Promise<{ job: AppJob | null }> {

@@ -69,7 +69,6 @@ export async function resumeFreshPreparation(input: {
       appUrn: input.appUrn,
       docker: input.docker,
       localDirectory: files.getAppPaths(input.appUrn).appDataDir,
-      socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
     },
     input.stage,
   );

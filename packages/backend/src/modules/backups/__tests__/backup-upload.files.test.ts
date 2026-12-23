@@ -74,13 +74,15 @@ describe('Streamed backup uploads with real files and archives', () => {
     const appInstalledDir = path.join(root, 'apps/store/demo');
     const apps = {
       getAppPaths: () => ({ appDataDir, appInstalledDir }),
-      getInstalledAppInfo: async () => JSON.parse(await fs.promises.readFile(path.join(appInstalledDir, 'config.json'), 'utf8')),
+      getInstalledAppInfo: async (_urn: string, directory = appInstalledDir) =>
+        JSON.parse(await fs.promises.readFile(path.join(directory, 'config.json'), 'utf8')),
     } as unknown as AppFilesManager;
     repository = {
       getAppByUrn: vi.fn().mockResolvedValue({ id: 1 }),
       updateAppById: vi.fn(),
       getMigrationLedger: vi.fn().mockResolvedValue({ baselined: false, migrationIds: [] }),
       replaceMigrationLedger: vi.fn(),
+      getRuntipiRecoveries: vi.fn(),
     } as unknown as AppsRepository;
     const configuration = { get: () => ({ dataDir: path.join(root, 'data') }) } as unknown as ConfigurationService;
     newManager = () => new BackupManager(archive, logger, configuration, filesystem, apps, repository);

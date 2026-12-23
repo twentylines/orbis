@@ -1,16 +1,30 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
-export type ClusterFreshAuth = { password: string; totpCode?: string };
-export type ClusterInvitation = { code: string; expiresAt: string };
-export type ClusterPairRequest = ClusterFreshAuth & {
+import { readBoundedJson, sendJson } from '@/lib/dashboard-json';
+import { type } from 'arktype';
+
+const time = type('string').narrow((value) => Number.isFinite(Date.parse(value)));
+const invitation = type({ code: '/^[A-F0-9]{24}$/', expiresAt: time });
+const connection = type({
+  pendingId: '/^[a-f0-9]{64}$/',
+  id: '/^[a-f0-9-]{36}$/',
+  name: type('string').narrow((value) => /^(?=.*\S)\P{Cc}{1,64}$/u.test(value)),
+  origin: 'string',
+  totpRequired: 'boolean',
+  expiresAt: time,
+});
+const pairResult = type({ paired: 'true', id: '/^[a-f0-9-]{36}$/', name: 'string', 'certificateSha256?': '/^[a-f0-9]{64}$/' });
+export type ClusterInvitation = typeof invitation.infer;
+export type ClusterPairRequest = {
+  password: string;
+  totpCode?: string;
   url: string;
   code: string;
   name?: string;
-  allowInsecureLan?: true;
   peerCertificatePem?: string;
   peerCertificateSha256?: string;
   confirmPeerCertificate?: true;
 };
-export type ClusterPairResult = { paired: true; id: string; name: string; certificateSha256?: string };
+export type ClusterPairResult = typeof pairResult.infer;
+export type ClusterPairConnection = typeof connection.infer;
 
 const responseLimit = 16 * 1024;
 const safeMessages = new Set([
@@ -56,55 +70,18 @@ export class ClusterPairingError extends Error {
   }
 }
 
-async function readBoundedJson(response: Response): Promise<unknown> {
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('Missing response body');
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      if (!value?.byteLength) continue;
-      if (size + value.byteLength > responseLimit) {
-        await reader.cancel();
-        throw new Error('Response too large');
-      }
-      size += value.byteLength;
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
-}
-
-async function post(path: '/invite' | '/pair' | '/pairing/connect' | '/pairing/complete', body: object): Promise<unknown> {
+async function post(path: '/invite' | '/pairing/connect' | '/pairing/complete', body: object): Promise<unknown> {
   const fallback = path === '/invite' ? 'The pairing code could not be created. Try again and check this server’s status.' : genericMessage;
   let response: Response;
   try {
-    response = await dashboardFetch(`/api/cluster${path}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(20_000),
-    });
+    response = await sendJson(`/api/cluster${path}`, { body, timeout: 20_000 });
   } catch {
     throw new ClusterPairingError(0, fallback);
   }
   if (response.redirected) throw new ClusterPairingError(response.status, fallback);
   let result: unknown;
   try {
-    result = await readBoundedJson(response);
+    result = await readBoundedJson(response, responseLimit);
   } catch {
     throw new ClusterPairingError(response.status, fallback);
   }
@@ -138,98 +115,37 @@ async function post(path: '/invite' | '/pair' | '/pairing/connect' | '/pairing/c
 }
 
 export async function createClusterInvitation(): Promise<ClusterInvitation> {
-  const result = await post('/invite', {});
-  if (
-    !result ||
-    typeof result !== 'object' ||
-    Array.isArray(result) ||
-    typeof (result as ClusterInvitation).code !== 'string' ||
-    !/^[A-F0-9]{24}$/.test((result as ClusterInvitation).code) ||
-    typeof (result as ClusterInvitation).expiresAt !== 'string' ||
-    !Number.isFinite(Date.parse((result as ClusterInvitation).expiresAt))
-  )
-    throw new ClusterPairingError(200);
-  return result as ClusterInvitation;
+  const result = invitation(await post('/invite', {}));
+  if (result instanceof type.errors) throw new ClusterPairingError(200);
+  return result;
 }
 
-export async function pairClusterServer(body: ClusterPairRequest): Promise<ClusterPairResult> {
-  const result = await post('/pair', body);
-  if (
-    !result ||
-    typeof result !== 'object' ||
-    Array.isArray(result) ||
-    (result as ClusterPairResult).paired !== true ||
-    typeof (result as ClusterPairResult).id !== 'string' ||
-    !/^[a-f0-9-]{36}$/.test((result as ClusterPairResult).id) ||
-    typeof (result as ClusterPairResult).name !== 'string' ||
-    ((result as ClusterPairResult).certificateSha256 !== undefined && !/^[a-f0-9]{64}$/.test((result as ClusterPairResult).certificateSha256 ?? ''))
-  )
-    throw new ClusterPairingError(200);
-  if (body.peerCertificateSha256 !== undefined && (result as ClusterPairResult).certificateSha256 !== body.peerCertificateSha256)
-    throw new ClusterPairingError(200);
-  return result as ClusterPairResult;
-}
-
-export type ClusterPairConnection = { pendingId: string; id: string; name: string; origin: string; totpRequired: boolean; expiresAt: string };
 function requireSecureBrowser() {
   if (typeof location !== 'undefined' && location.protocol !== 'https:') throw new ClusterPairingError(400, 'Use HTTPS for account pairing.');
 }
 export async function connectClusterServer(body: ClusterPairRequest): Promise<ClusterPairConnection> {
   requireSecureBrowser();
-  if (!body.url.startsWith('https://') || body.allowInsecureLan) throw new ClusterPairingError(400, 'Use HTTPS for account pairing.');
-  const value = await post('/pairing/connect', body);
-  const result = value as ClusterPairConnection | null;
-  if (
-    !result ||
-    typeof result !== 'object' ||
-    Array.isArray(result) ||
-    !/^[a-f0-9]{64}$/.test(result.pendingId) ||
-    !/^[a-f0-9-]{36}$/.test(result.id) ||
-    typeof result.name !== 'string' ||
-    !result.name.trim() ||
-    result.name.length > 64 ||
-    /\p{Cc}/u.test(result.name) ||
-    result.origin !== body.url ||
-    typeof result.totpRequired !== 'boolean' ||
-    typeof result.expiresAt !== 'string' ||
-    !Number.isFinite(Date.parse(result.expiresAt)) ||
-    Date.parse(result.expiresAt) <= Date.now() ||
-    Date.parse(result.expiresAt) > Date.now() + 120_000
-  )
-    throw new ClusterPairingError(200);
+  if (!body.url.startsWith('https://')) throw new ClusterPairingError(400, 'Use HTTPS for account pairing.');
+  const result = connection(await post('/pairing/connect', body));
+  if (result instanceof type.errors || result.origin !== body.url) throw new ClusterPairingError(200);
+  const remaining = Date.parse(result.expiresAt) - Date.now();
+  if (remaining <= 0 || remaining > 120_000) throw new ClusterPairingError(200);
   return result;
 }
-export async function completeClusterPairing(body: { pendingId: string; password: string; totpCode?: string }): Promise<ClusterPairResult> {
+export async function completeClusterPairing(body: { pendingId: string; password: string; totpCode?: string }) {
   requireSecureBrowser();
-  const value = await post('/pairing/complete', body);
-  const result = value as ClusterPairResult | null;
-  if (
-    !result ||
-    typeof result !== 'object' ||
-    Array.isArray(result) ||
-    result.paired !== true ||
-    typeof result.id !== 'string' ||
-    !/^[a-f0-9-]{36}$/.test(result.id) ||
-    typeof result.name !== 'string'
-  )
-    throw new ClusterPairingError(200);
+  const result = pairResult(await post('/pairing/complete', body));
+  if (result instanceof type.errors) throw new ClusterPairingError(200);
   return result;
 }
 
 export type ClusterPairingAccess = { available: true } | { available: false; message: string };
 export async function clusterPairingAccess(): Promise<ClusterPairingAccess> {
   if (typeof location !== 'undefined' && location.protocol !== 'https:') return { available: false, message: 'Use HTTPS for account pairing.' };
-  let response: Response;
   try {
-    response = await dashboardFetch('/api/cluster/pairing/access', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(10_000),
-    });
+    const response = await sendJson('/api/cluster/pairing/access', { timeout: 10_000 });
     if (!response.ok || response.redirected) throw new Error('Unavailable');
-    const result = (await readBoundedJson(response)) as { available?: unknown; message?: unknown } | null;
+    const result = (await readBoundedJson(response, responseLimit)) as { available?: unknown; message?: unknown } | null;
     if (result?.available === true) return { available: true };
     if (result?.available === false && result.message === 'Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.')
       return { available: false, message: result.message };

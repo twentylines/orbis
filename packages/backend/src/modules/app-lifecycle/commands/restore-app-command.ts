@@ -1,39 +1,30 @@
 import { LoggerService } from '@/core/logger/logger.service';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { DockerService } from '@/modules/docker/docker.service';
-import type { ModuleRef } from '@nestjs/core';
 import type { AppUrn } from '@runtipi/common/types';
-import type Dockerode from 'dockerode';
-import { AppLifecycleCommand } from './command';
+import { ReplaceAppDataCommand, type ReplaceOutcome } from './replace-app-data';
 
-export class RestoreAppCommand extends AppLifecycleCommand {
-  constructor(
-    moduleRef: ModuleRef,
-    docker: Dockerode,
-    private readonly filename: string,
-  ) {
-    super(moduleRef, docker);
+export class RestoreAppCommand extends ReplaceAppDataCommand {
+  protected async replace(appUrn: AppUrn): Promise<ReplaceOutcome> {
+    const logger = this.moduleRef.get(LoggerService, { strict: false });
+    const backups = this.moduleRef.get(BackupManager, { strict: false });
+    try {
+      if (this.event.command !== 'restore') throw new Error('No backup was chosen.');
+      logger.info(`Stopping app ${appUrn} for restore operation`);
+      await this.moduleRef.get(DockerService, { strict: false }).composeApp(appUrn, 'stop');
+      await backups.restoreApp(appUrn, this.event.filename, {
+        id: this.event.requestId,
+        replaced: async () => this.delivery.saveCheckpoint?.('replaced'),
+      });
+      logger.info(`App ${appUrn} restored!`);
+      return { success: true, message: `App ${appUrn} restored successfully` };
+    } catch (err) {
+      return { ...(await this.handleAppError(err)), unusable: await backups.hasPendingRestore(appUrn) };
+    }
   }
 
-  public async execute(appUrn: AppUrn): Promise<{ success: boolean; message: string; appStopped: boolean }> {
-    const logger = this.moduleRef.get(LoggerService, { strict: false });
-    const dockerService = this.moduleRef.get(DockerService, { strict: false });
-    const backupManager = this.moduleRef.get(BackupManager, { strict: false });
-    let appStopped = false;
-
-    try {
-      // Stop the app
-      logger.info(`Stopping app ${appUrn} for restore operation`);
-      await dockerService.composeApp(appUrn, 'stop');
-      appStopped = true;
-
-      await backupManager.restoreApp(appUrn, this.filename);
-
-      // Done
-      logger.info(`App ${appUrn} restored!`);
-      return { success: true, message: `App ${appUrn} restored successfully`, appStopped };
-    } catch (err) {
-      return { ...(await this.handleAppError(err)), appStopped };
-    }
+  protected async resume(appUrn: AppUrn): Promise<ReplaceOutcome> {
+    if (this.delivery.replaced || this.delivery.checkpoint === 'replaced') return { success: true, message: `App ${appUrn} restored successfully` };
+    return { success: false, message: 'This restore was interrupted. The app kept its previous data.' };
   }
 }

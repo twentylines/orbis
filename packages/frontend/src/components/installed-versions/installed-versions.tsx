@@ -1,23 +1,24 @@
 import './installed-versions.css';
-import { formatOrbisVersion } from '@/desktop/orbis-version';
+import { orbisBuildNumber } from '@runtipi/common/schemas/orbis-release-channel';
+import { orbisName } from '@/desktop/orbis-version';
 
 const snapshotName = import.meta.env.VITE_ORBIS_SNAPSHOT_NAME;
 const snapshot = typeof snapshotName === 'string' && /^[a-z0-9][a-z0-9.-]{0,79}$/i.test(snapshotName) ? snapshotName : null;
 
 export function InstalledVersions({
   orbis,
-  buildNumber,
+  internalBuild,
   runtipi,
   host,
 }: {
   orbis?: string;
-  buildNumber?: string | null;
+  internalBuild?: string;
   runtipi?: string | null;
   host: { sentinel?: string | null; operatingSystem?: string | null; docker?: string | null };
 }) {
   const versions = [
-    ['Orbis', orbis ? formatOrbisVersion(orbis) : 'Not reported'],
-    ['Build', buildNumber],
+    ['Orbis', orbis ? orbisName(orbis).replace(/^Orbis (?=.)/, '') : 'Not reported'],
+    ['Build', internalBuild ? `Internal ${internalBuild}` : orbisBuildNumber(orbis)],
     ['Live build', snapshot && `Snapshot ${snapshot}`],
     ['Runtipi base', runtipi || 'Not reported'],
     ['Sentinel', host?.sentinel || 'Not reported'],

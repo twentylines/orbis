@@ -1,10 +1,9 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { getAppComposeDiffOptions, getAppConfigDiffOptions, updateAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import toast from 'react-hot-toast';
-import { useTranslation } from 'react-i18next';
 
 export const appUpdateMutationKey = ['app-update'] as const;
 
@@ -39,12 +38,12 @@ export function useAppUpdateReview(urn: string, enabled = true) {
 
 export function useAppUpdateRequest(urn: string, onAccepted: (urn: string) => void | Promise<void>) {
   const client = useQueryClient();
-  const { t } = useTranslation();
+  const showError = useErrorToast();
   return useMutation({
     ...updateAppMutation(),
     mutationKey: [...appUpdateMutationKey, urn],
     meta: { invalidates: false },
-    onError: (error: TranslatableError) => toast.error(t(error.message, error.intlParams)),
+    onError: (error: TranslatableError) => showError(error),
     onSuccess: async (_receipt, variables) => {
       const affectsApp = appMutationInvalidation(variables.path.urn, true);
       await onAccepted(variables.path.urn);

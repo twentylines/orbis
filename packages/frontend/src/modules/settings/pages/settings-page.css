@@ -22,16 +22,19 @@
   flex: 0 1 24rem;
   flex-wrap: wrap;
 }
+.settings-search-field,
+.settings-search-results {
+  width: min(100%, 34rem);
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  background: var(--desktop-surface);
+}
 .settings-search-field {
   display: flex;
   align-items: center;
   gap: 10px;
-  width: min(100%, 34rem);
   min-width: 0;
   min-height: 46px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-  background: var(--desktop-surface);
   padding: 0 12px;
 }
 .settings-search-field:focus-within {
@@ -56,14 +59,11 @@
   color: var(--desktop-ink);
   font: inherit;
   outline: none;
-  appearance: none;
-  -webkit-appearance: none;
   padding: 8px 0;
+  appearance: none;
 }
 .settings-search-field input:is(:focus, :focus-visible) {
   background: transparent;
-  outline: none;
-  box-shadow: none;
 }
 .settings-search-field > button {
   display: grid;
@@ -79,30 +79,30 @@
   position: absolute;
   z-index: 10;
   inset: calc(100% + 8px) auto auto 0;
-  width: min(100%, 34rem);
   max-height: min(26rem, 55dvh);
   overflow: auto;
   margin: 0;
   padding: 6px;
   list-style: none;
-  background: var(--desktop-surface);
   color: var(--desktop-ink);
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
   box-shadow: 0 12px 28px #0002;
+  scroll-padding: 8px;
 }
-.settings-search-results button {
+.settings-search-results button,
+.settings-category-list > button {
   display: flex;
   align-items: center;
-  width: 100%;
-  min-height: 52px;
   padding: 10px 12px;
   border: 0;
-  border-radius: 7px;
   background: transparent;
-  color: inherit;
   font: inherit;
   text-align: start;
+}
+.settings-search-results button {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 7px;
+  color: inherit;
 }
 .settings-search-results button:hover {
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
@@ -136,7 +136,6 @@
 @media (max-width: 760px) {
   .desktop-route-page[data-route-section="settings"] .desktop-page-toolbar {
     flex: 1 1 100%;
-    flex-wrap: wrap;
     row-gap: 10px;
   }
   .desktop-route-page[data-route-section="settings"] .settings-header-search {
@@ -148,7 +147,6 @@
   display: grid;
   grid-template-columns: minmax(11rem, 14rem) minmax(0, 1fr);
   gap: clamp(24px, 3cqi, 44px);
-  padding-top: 0;
   min-width: 0;
   min-height: min(38rem, 65dvh);
 }
@@ -166,30 +164,16 @@
   border-radius: 12px;
 }
 .settings-category-list > button {
-  display: flex;
-  align-items: center;
   gap: 12px;
   min-width: 0;
-  min-height: 56px;
-  padding: 10px 12px;
-  border: 0;
   border-radius: 8px;
-  background: transparent;
   color: var(--desktop-muted);
-  font: inherit;
-  text-align: start;
   line-height: 1.35;
+  min-height: 46px;
 }
-.settings-category-list > button > svg,
-.settings-category-choice > svg {
+.settings-category-list > button > svg {
   flex: none;
   color: var(--desktop-accent);
-}
-.settings-category-choice {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
 }
 .settings-category-list strong {
   display: block;
@@ -197,55 +181,40 @@
   font-size: 0.9375rem;
   font-weight: 600;
 }
-.settings-category-list small {
-  display: block;
-  margin-top: 3px;
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
 .settings-category-list > [aria-pressed="true"] strong {
   color: var(--desktop-ink);
 }
-.settings-mobile-navigation {
-  display: none;
-}
-.settings-content {
+.settings-content,
+.settings-category-panel {
   min-width: 0;
 }
 .settings-save-secondary-actions > .btn {
   min-width: 5.5rem;
-  min-height: 44px;
   flex: none;
 }
 .settings-save-fields {
   display: flex;
   flex-direction: column;
-  min-width: 0;
   margin: 0;
   padding: 0;
-  border: 0;
-}
-.settings-category-panel {
-  min-width: 0;
-}
-.settings-category-panel[hidden] {
-  display: none;
 }
 .settings-category-panel > .card-body,
-.settings-category-panel > div > .card-body {
+.settings-category-panel > div > .card-body,
+.settings-category-panel .appearance,
+.settings-category-panel .settings-passkeys {
   padding: 0;
 }
 .settings-category-panel :is(section, [id]) {
   scroll-margin-block: 24px;
 }
-.settings-category-panel .appearance {
-  padding-top: 0;
-}
 .settings-category-panel .appearance-section {
   grid-template-columns: minmax(9rem, 15rem) minmax(0, 1fr);
   gap: 24px;
+  margin-block: 0;
 }
-.settings-category-panel :is(.automatic-updates-settings, .release-channel-settings, .system-backups-settings, .cluster-settings) {
+.settings-category-panel :is(.automatic-updates-settings, .release-channel-settings, .system-backups-settings, .cluster-settings),
+.settings-category-panel > section:first-child,
+.settings-category-panel > :first-child > section:first-child {
   margin-top: 0;
 }
 .settings-category-panel .automatic-updates-settings + .automatic-updates-settings {
@@ -264,7 +233,11 @@
   width: 100%;
   max-width: none;
 }
-.settings-general-form > .d-flex > svg {
+.settings-general-form > .d-flex > svg,
+.desktop-route-page:has(.settings-mobile-heading) .desktop-page-label,
+.settings-search-field input::-webkit-search-cancel-button,
+.settings-save-secondary-actions:empty,
+.settings-group:empty {
   display: none;
 }
 .settings-general-form h2 {
@@ -289,12 +262,6 @@
   .settings-sidebar {
     padding-right: 14px;
   }
-  .settings-category-list small {
-    display: none;
-  }
-  .settings-category-list > button {
-    min-height: 46px;
-  }
   .settings-category-panel .appearance-section {
     grid-template-columns: 1fr;
     gap: 16px;
@@ -306,19 +273,102 @@
 @container settings (max-width: 43rem) {
   .settings-layout {
     grid-template-columns: minmax(0, 1fr);
-    gap: 22px;
+    gap: 0;
     min-height: 0;
-    padding-top: 18px;
   }
-  .settings-sidebar {
-    display: none;
-  }
-  .settings-mobile-navigation {
-    display: block;
-  }
-  .settings-category-panel .appearance-section {
-    padding-block: 22px;
-  }
+}
+.settings-index {
+  display: grid;
+  gap: 8px;
+}
+.desktop .settings-index-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 11px;
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
+  color: var(--desktop-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+.desktop .settings-index-card:is(:hover, :active) {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-content-fill));
+}
+.desktop .settings-index-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.settings-index-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-accent) 11%, transparent);
+  color: var(--desktop-accent);
+}
+.settings-index-card :is(strong, small) {
+  display: block;
+  line-height: 1.35;
+}
+.settings-index-card strong {
+  font-size: 0.9375rem;
+  font-weight: 620;
+}
+.settings-index-card small {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+.settings-mobile-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.desktop .settings-mobile-heading > button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-block: -4px;
+  margin-inline-start: -13px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--desktop-accent);
+}
+.settings-mobile-heading > h2 {
+  min-width: 0;
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.settings-workspace[data-compact] .settings-layout {
+  position: relative;
+}
+.settings-workspace[data-compact] .settings-layout > [data-settings-leaving] {
+  position: absolute;
+  inset-inline: 0;
+  /* biome-ignore lint/complexity/noImportantStyles: The outgoing page is already marked hidden while it slides away. */
+  display: block !important;
+}
+.settings-workspace[data-compact] .settings-layout > .settings-index[data-settings-leaving] {
+  /* biome-ignore lint/complexity/noImportantStyles: The outgoing page is already marked hidden while it slides away. */
+  display: grid !important;
+}
+.settings-index > .settings-search {
+  max-width: none;
 }
 
 .settings-update-groups > :first-child .release-channel-settings {
@@ -327,14 +377,6 @@
 }
 .settings-update-groups > .automatic-updates-settings {
   margin-top: 28px;
-}
-
-.settings-search-field input::-webkit-search-cancel-button {
-  display: none;
-}
-.settings-search-field input {
-  appearance: none;
-  -webkit-appearance: none;
 }
 @container settings (min-width: 43.01rem) {
   .settings-sidebar {
@@ -352,43 +394,15 @@
   scroll-margin-block-start: 8rem;
 }
 
-.settings-category-list > button {
-  min-height: 46px;
-}
-
-.settings-search-results {
-  scroll-padding: 8px;
-}
-.settings-mobile-navigation .orbis-select-value {
-  white-space: normal;
-  overflow-wrap: normal;
-}
-
-.settings-category-panel > section:first-child,
-.settings-category-panel > :first-child > section:first-child {
-  margin-top: 0;
-}
-
 @media (min-width: 1100px) and (min-height: 640px) {
-  .desktop .desktop-route-page[data-route-section="settings"][hidden] {
-    display: none;
-  }
   .desktop-route-page[data-route-section="settings"] .desktop-page-heading {
     flex: none;
   }
   .desktop-route-page[data-route-section="settings"] :is(.desktop-window-content, .desktop-route-content, .desktop-route-children) {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
     overflow: hidden;
   }
-  .desktop-route-page[data-route-section="settings"] .desktop-settings {
-    display: flex;
-    flex: 1;
-    flex-direction: column;
-    min-height: 0;
-  }
+  .desktop-route-page[data-route-section="settings"] :is(.desktop-window-content, .desktop-route-content, .desktop-route-children),
+  .desktop-route-page[data-route-section="settings"] .desktop-settings,
   .desktop-route-page[data-route-section="settings"] .settings-workspace {
     display: flex;
     flex: 1;
@@ -424,7 +438,6 @@
     scroll-padding-block: 24px;
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="settings"] .settings-sidebar {
-    box-sizing: border-box;
     padding-block-start: var(--desktop-route-header-space, 0px);
     scroll-padding-block-start: calc(var(--desktop-route-header-space, 0px) + 8px);
   }
@@ -443,28 +456,13 @@
   min-width: 0;
   max-width: 100%;
 }
-.settings-save-secondary-actions:empty {
-  display: none;
-}
-.settings-save-activity {
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  text-align: end;
-}
-.settings-save-activity > [data-saving="false"] {
-  visibility: hidden;
-}
-
 .settings-store-update-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px 20px;
 }
-.settings-store-update-controls .automatic-app-update-switch > .form-check {
-  margin-block: 0;
-}
+.settings-store-update-controls .automatic-app-update-switch > .form-check,
 .settings-category-panel .orbis-switch.form-check {
   margin-block: 0;
 }
@@ -473,15 +471,7 @@
 }
 
 .settings-category-panel
-  :is(
-    .settings-group,
-    .appearance-section,
-    .release-channel-settings,
-    .automatic-updates-settings,
-    .tm-settings,
-    .settings-https,
-    .cluster-settings-section
-  ),
+  :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section),
 .settings-general-form > form {
   min-width: 0;
   padding: clamp(16px, 2.5cqi, 24px);
@@ -492,7 +482,6 @@
 .settings-category-panel .appearance > .appearance-section:first-child,
 .settings-category-panel .settings-store-groups > .appearance-section:first-child,
 .settings-category-panel .settings-security > .settings-group:first-child,
-.settings-category-panel > .tm-settings:first-child,
 .settings-category-panel .settings-update-groups > :first-child .release-channel-settings {
   padding: clamp(16px, 2.5cqi, 24px);
   border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
@@ -506,46 +495,23 @@
   gap: 16px;
   min-width: 0;
 }
-.settings-group:empty {
-  display: none;
-}
 .settings-category-panel .settings-group > :last-child {
   margin-bottom: 0;
-}
-.settings-category-panel .appearance-section {
-  margin-block: 0;
-}
-.settings-category-panel .appearance {
-  padding: 0;
-}
-.settings-category-panel .settings-passkeys {
-  padding: 0;
 }
 .settings-category-panel .release-channel-settings,
 .settings-category-panel .automatic-updates-settings {
   margin: 0;
 }
-.settings-category-panel :is(.settings-group, .appearance-section, .tm-settings) :is(p, h2, h3) {
+.settings-category-panel :is(.settings-group, .appearance-section) :is(p, h2, h3) {
   overflow-wrap: break-word;
 }
 @container settings (max-width: 38rem) {
   .settings-category-panel
-    :is(
-      .settings-group,
-      .appearance-section,
-      .release-channel-settings,
-      .automatic-updates-settings,
-      .tm-settings,
-      .settings-https,
-      .cluster-settings-section
-    ),
-  .settings-general-form > form {
-    padding: 16px;
-  }
+    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section),
+  .settings-general-form > form,
   .settings-category-panel .appearance > .appearance-section:first-child,
   .settings-category-panel .settings-store-groups > .appearance-section:first-child,
   .settings-category-panel .settings-security > .settings-group:first-child,
-  .settings-category-panel > .tm-settings:first-child,
   .settings-category-panel .settings-update-groups > :first-child .release-channel-settings {
     padding: 16px;
   }

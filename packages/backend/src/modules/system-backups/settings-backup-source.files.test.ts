@@ -2,19 +2,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Request } from 'express';
 import { defaultSettingsBackupSelection } from '@runtipi/common/schemas/settings-backup';
-import {
-  backupMaintenanceActive,
-  setBackupRecoveryRequired,
-  setResetRecoveryRequired,
-  setRestoreRecoveryRequired,
-} from '@/common/backup-maintenance';
+import { backupMaintenanceActive, setResetRecoveryRequired } from '@/common/backup-maintenance';
 import { backupDiskActive } from '@/common/backup-disk';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
-import { ThemePacksService } from '../theme-packs/theme-packs.service';
-import { ThemeSettingsService } from '../theme-settings/theme-settings.service';
 import { SettingsBackupSourceService, type SettingsBackupSourceProgress } from './settings-backup-source.service';
 import { openSettingsBackupReview } from './settings-backup-review';
 import { readSettingsAssetPart } from './settings-backup-assets';
@@ -25,19 +17,13 @@ let restore: () => void;
 let source: SettingsBackupSourceService;
 let desktop: DesktopPreferencesService;
 let wallpaper: DesktopWallpaperService;
-let packs: ThemePacksService;
-let themes: ThemeSettingsService;
-const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.repeat(64) };
-const auth = { operatorActionContext: vi.fn(), verifySensitiveAction: vi.fn() };
-const machine = { withPortablePointForExport: vi.fn(), withComponentsPortablePointForExport: vi.fn(), reconcileResetOwnership: vi.fn() };
-const request = {} as Request;
+const recheck = vi.fn();
 const passphrase = 'portable fixture passphrase';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const configuration = vi.fn();
 const options = () => ({
   ownerId: 7,
-  request,
-  credentials: { password: 'fixture account password' },
+  recheck,
   selection: defaultSettingsBackupSelection(),
   passphrase,
   directory: root,
@@ -49,11 +35,8 @@ beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(process.env.TMPDIR, 'settings-source-')));
   restore = stabilizeDarwinFixtureCreation(() => root);
   vi.resetAllMocks();
-  setBackupRecoveryRequired(false);
   setResetRecoveryRequired(false);
-  setRestoreRecoveryRequired(false);
-  auth.operatorActionContext.mockResolvedValue(actor);
-  auth.verifySensitiveAction.mockResolvedValue({ operator: true });
+  recheck.mockResolvedValue(undefined);
   configuration.mockImplementation((key) => {
     if (key === 'directories') return { dataDir: root };
     if (key === 'userSettings')
@@ -65,9 +48,7 @@ beforeEach(async () => {
   const config = { get: configuration } as never;
   desktop = new DesktopPreferencesService(config);
   wallpaper = new DesktopWallpaperService(config, desktop);
-  packs = new ThemePacksService(config);
-  themes = new ThemeSettingsService(config, packs, desktop);
-  source = new SettingsBackupSourceService(config, auth as never, desktop, wallpaper, packs, themes, machine as never, {} as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpaper);
 });
 afterEach(async () => {
   expect(backupDiskActive()).toBe(false);
@@ -76,7 +57,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it('exports real settings, Home pins, wallpaper and theme overrides without visiting or stopping Docker apps', async () => {
+it('exports real settings, Home pins, wallpaper and colours without visiting or stopping Docker apps', async () => {
   const image = await wallpaper.upload(7, png);
   await desktop.write(7, {
     ...DEFAULT_DESKTOP_PREFERENCES,
@@ -85,14 +66,11 @@ it('exports real settings, Home pins, wallpaper and theme overrides without visi
     wallpaperMode: 'custom',
     appearance: { ...DEFAULT_DESKTOP_PREFERENCES.appearance, wallpaperImage: image.hash, dockPins: ['jellyfin:fixture'] },
   });
-  await themes.update(7, { expectedRevision: 0, theme: { id: 'orbis-builtin', version: '1.0.0' }, values: [{ key: 'accent', value: '#123456' }] });
   await fs.mkdir(path.join(root, 'app-data'), { mode: 0o700 });
   await fs.writeFile(path.join(root, 'app-data', 'media'), 'media is not a settings backup');
   const progress: SettingsBackupSourceProgress[] = [];
   const result = await source.write({ ...options(), progress: (value) => progress.push(value) });
-  expect(auth.verifySensitiveAction).toHaveBeenCalledOnce();
   expect(result.verifiedContents.map((part) => part.kind)).toEqual(['settings', 'dashboard', 'wallpapers', 'themes']);
-  expect(machine.withPortablePointForExport).not.toHaveBeenCalled();
   expect(progress.at(-1)).toEqual({ stage: 'complete', completedBytes: result.bytes, totalBytes: result.bytes });
   const bytes = await fs.readFile(options().destination);
   expect(bytes.includes(Buffer.from('Saved private dashboard'))).toBe(false);
@@ -121,7 +99,7 @@ it('exports real settings, Home pins, wallpaper and theme overrides without visi
           if (part.kind !== 'wallpapers' && part.kind !== 'themes') continue;
           const payload = await readSettingsAssetPart({ ...part, kind: part.kind, directory: root, passphrase, signal: options().signal });
           if (part.kind === 'wallpapers') expect(payload.assets[0]?.data.equals(png)).toBe(true);
-          else expect(payload.themeSettings?.settings.entries[0]?.values).toEqual([{ key: 'accent', value: '#123456' }]);
+          else expect(payload).toMatchObject({ desktop: { preset: DEFAULT_DESKTOP_PREFERENCES.preset }, assets: [] });
         }
       },
     );
@@ -132,21 +110,17 @@ it('exports real settings, Home pins, wallpaper and theme overrides without visi
 });
 
 it('reads and exports only selected sections and does not inspect unselected asset storage', async () => {
-  const unused = vi.spyOn(packs, 'backupSnapshot').mockRejectedValue(new Error('Unselected themes must not be read'));
   vi.spyOn(wallpaper, 'read').mockRejectedValue(new Error('Unselected wallpapers must not be read'));
   const result = await source.write({
     ...options(),
     selection: { version: 1, settings: false, dashboard: true, wallpapers: false, themes: false, timeMachine: [] },
   });
   expect(result.verifiedContents.map((part) => part.kind)).toEqual(['dashboard']);
-  expect(unused).not.toHaveBeenCalled();
   expect(configuration.mock.calls.some(([key]) => key === 'userSettings')).toBe(false);
 });
 
-it('rejects credentials, session changes, empty selections and cancellation before creating an archive', async () => {
-  auth.verifySensitiveAction.mockRejectedValueOnce(new Error('Invalid credentials'));
-  await expect(source.write(options())).rejects.toThrow();
-  auth.operatorActionContext.mockResolvedValueOnce(actor).mockResolvedValueOnce({ ...actor, securityBinding: 'c'.repeat(64) });
+it('rejects a changed session, empty selections and cancellation before creating an archive', async () => {
+  recheck.mockRejectedValueOnce(new Error('Signed out'));
   await expect(source.write(options())).rejects.toThrow();
   await expect(
     source.write({ ...options(), selection: { version: 1, settings: false, dashboard: false, wallpapers: false, themes: false, timeMachine: [] } }),
@@ -168,25 +142,9 @@ it('refuses malformed or future desktop state instead of silently backing up def
   }
 });
 
-it('does not overwrite a saved archive and releases its locks when a selected capture cannot be exported', async () => {
+it('does not overwrite a saved archive', async () => {
   await fs.writeFile(options().destination, 'saved recovery archive', { mode: 0o600 });
   await expect(source.write(options())).rejects.toThrow();
   expect(await fs.readFile(options().destination, 'utf8')).toBe('saved recovery archive');
-  machine.withPortablePointForExport.mockRejectedValue(new Error('Capture cannot be verified'));
-  await expect(
-    source.write({
-      ...options(),
-      destination: path.join(root, 'second.orbis-settings'),
-      selection: {
-        version: 1,
-        settings: false,
-        dashboard: false,
-        wallpapers: false,
-        themes: false,
-        timeMachine: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'],
-      },
-    }),
-  ).rejects.toThrow();
-  expect(machine.withPortablePointForExport).toHaveBeenCalledOnce();
   expect((await fs.readdir(root)).sort()).toEqual(['saved.orbis-settings']);
 });

@@ -13,9 +13,8 @@ import { useAppContext } from '@/context/app-context';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { SystemBackupsSettings } from '../system-backups/system-backups-settings';
 import { SourceCertificatePicker } from './source-certificate-picker';
-import { sourceOrigin } from './transfer-api';
 import { confirmedSourceCertificate, type SourceCertificate } from './source-certificate';
-import { RequestFingerprint } from './source-request-review';
+import { AccountFields, RequestFingerprint } from './source-request-review';
 import { useRestoreRequests } from './receiver-request-context';
 import {
   cancelRestoreRequest,
@@ -23,6 +22,7 @@ import {
   RestoreRequestScope,
   restoreRequestStopped,
   restoreExportStage,
+  sourceOrigin,
   startRestoreRequest,
   type OutgoingRestoreRequest,
 } from './receiver-request-api';
@@ -211,7 +211,6 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
   if (stage === 'review' && job?.status === 'complete')
     return (
       <SystemBackupsSettings
-        restoreOnly
         embedded
         recoveryScene={recoveryScene}
         initialImportId={job.importId}
@@ -354,27 +353,7 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
             <>
               <p>Confirm with your account on this server. Your password stays here; the source operator signs in separately.</p>
               <strong className="host-transfer-address">{address}</strong>
-              <Input
-                name="password"
-                label="Your account password on this server"
-                type="password"
-                autoComplete="current-password"
-                maxLength={1024}
-                required
-                disabled={busy}
-              />
-              {user?.totpEnabled ? (
-                <Input
-                  name="totpCode"
-                  label="Authentication code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  disabled={busy}
-                />
-              ) : null}
+              <AccountFields disabled={busy} />
               <Checkbox name="confirmRequest" value="yes" required disabled={busy} label="Request an encrypted backup for review on this server." />
               {busy ? <RecoveryProgress label="Connecting to source" /> : null}
             </>
@@ -423,18 +402,13 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
               )}
             </>
           ) : null}
-          {requests.available ? null : (
-            <InlineFeedback>
-              This server’s restore request API is unavailable. Sign in as an operator or update both Orbis servers, then reopen this window.
-            </InlineFeedback>
-          )}
           {error || requests.error ? <InlineFeedback>{error ?? requests.error}</InlineFeedback> : null}
           <div className="receiver-request-actions">
             <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
               {busy ? 'Working…' : 'Cancel'}
             </Button>
             {stage === 'source' || stage === 'verify' || job?.canStart ? (
-              <Button type="submit" intent="primary" disabled={busy || !requests.available}>
+              <Button type="submit" intent="primary" disabled={busy}>
                 Continue
               </Button>
             ) : job?.status === 'complete' ? (
@@ -442,7 +416,7 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
                 Continue
               </Button>
             ) : (
-              <Button type="button" variant="outline" disabled={busy || !requests.available} onClick={requests.refresh}>
+              <Button type="button" variant="outline" disabled={busy} onClick={requests.refresh}>
                 Refresh
               </Button>
             )}

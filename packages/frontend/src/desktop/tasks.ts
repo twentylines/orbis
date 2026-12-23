@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { taskHistorySchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
 import { type } from 'arktype';
 import { useQuery } from '@tanstack/react-query';
@@ -35,9 +35,7 @@ export const useTasks = (enabled = true) => {
     enabled: visible && enabled,
     queryKey: ['tasks'],
     queryFn: async ({ signal }) => {
-      const response = await dashboardFetch('/api/tasks', { credentials: 'include', cache: 'no-store', signal });
-      if (!response.ok) throw new Error('Task history is unavailable');
-      const parsed = taskHistorySchema(await response.json());
+      const parsed = taskHistorySchema(await readJson('/api/tasks', signal, 'Task history is unavailable', 'no-store'));
       if (parsed instanceof type.errors) throw new Error('Task history returned an invalid response');
       return parsed;
     },

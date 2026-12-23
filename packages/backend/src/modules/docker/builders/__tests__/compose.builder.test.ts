@@ -11,6 +11,20 @@ const subnet = '10.128.1.0/24';
 describe('DockerComposeBuilder', () => {
   let composeBuilder: DockerComposeBuilder;
 
+  const exposedForm = { openPort: true, domain: 'hello.com', exposed: true };
+  const mainDoc = `x-runtipi:
+  schema-version: 2
+
+services:
+  web:
+    image: nginx:alpine
+    x-runtipi:
+      is_main: true
+      internal_port: 80
+`;
+  const build = (doc: string, form: Parameters<DockerComposeBuilder['getDockerCompose']>[1] = exposedForm, architecture?: string) =>
+    yaml.parse(composeBuilder.getDockerCompose(yaml.parse(doc), form, urn, subnet, architecture));
+
   beforeEach(() => {
     composeBuilder = new DockerComposeBuilder();
   });
@@ -46,11 +60,8 @@ services:
       runtipi.app_id: '{{RUNTIPI_APP_ID}}'
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels['runtipi.app_id']).toBe('nginx-store-id');
+      const result = build(doc);
+      expect(result.services.web.labels['runtipi.app_id']).toBe('nginx-store-id');
     });
 
     it('should replace {{ RUNTIPI_APP_ID }} with spaces in label values', () => {
@@ -64,11 +75,8 @@ services:
       runtipi.app_id: '{{ RUNTIPI_APP_ID }}'
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels['runtipi.app_id']).toBe('nginx-store-id');
+      const result = build(doc);
+      expect(result.services.web.labels['runtipi.app_id']).toBe('nginx-store-id');
     });
 
     it('should replace {{RUNTIPI_APP_ID}} in label keys', () => {
@@ -82,11 +90,8 @@ services:
       '{{RUNTIPI_APP_ID}}': 'value'
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels['nginx-store-id']).toBe('value');
+      const result = build(doc);
+      expect(result.services.web.labels['nginx-store-id']).toBe('value');
     });
 
     it('should replace multiple {{RUNTIPI_APP_ID}} occurrences', () => {
@@ -100,11 +105,8 @@ services:
       test: '{{RUNTIPI_APP_ID}}-{{RUNTIPI_APP_ID}}'
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels.test).toBe('nginx-store-id-nginx-store-id');
+      const result = build(doc);
+      expect(result.services.web.labels.test).toBe('nginx-store-id-nginx-store-id');
     });
 
     it('should not replace non-string label values', () => {
@@ -119,12 +121,9 @@ services:
       boolean_label: true
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels.numeric_label).toBe(123);
-      expect(resultParsed.services.web.labels.boolean_label).toBe(true);
+      const result = build(doc);
+      expect(result.services.web.labels.numeric_label).toBe(123);
+      expect(result.services.web.labels.boolean_label).toBe(true);
     });
   });
 
@@ -176,11 +175,8 @@ x-runtipi:
           image: nginx:arm64
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet, 'arm64');
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.image).toBe('nginx:arm64');
+      const result = build(doc, exposedForm, 'arm64');
+      expect(result.services.web.image).toBe('nginx:arm64');
     });
 
     it('should not merge overrides for different architecture', () => {
@@ -196,11 +192,8 @@ x-runtipi:
           image: nginx:arm64
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet, 'amd64');
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.image).toBe('nginx:alpine');
+      const result = build(doc, exposedForm, 'amd64');
+      expect(result.services.web.image).toBe('nginx:alpine');
     });
   });
 
@@ -215,11 +208,8 @@ services:
     restart: always
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.restart).toBe('always');
+      const result = build(doc);
+      expect(result.services.web.restart).toBe('always');
     });
 
     it('should add default restart: unless-stopped if not specified', () => {
@@ -231,11 +221,8 @@ services:
     image: nginx:alpine
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.restart).toBe('unless-stopped');
+      const result = build(doc);
+      expect(result.services.web.restart).toBe('unless-stopped');
     });
   });
 
@@ -270,34 +257,17 @@ services:
     image: postgres
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.networks['nginx_store-id_network']).toBeDefined();
-      expect(resultParsed.networks['nginx_store-id_network'].ipam).toBeDefined();
-      expect(resultParsed.networks['nginx_store-id_network'].ipam.config[0].subnet).toBe(subnet);
+      const result = build(doc);
+      expect(result.networks['nginx_store-id_network']).toBeDefined();
+      expect(result.networks['nginx_store-id_network'].ipam).toBeDefined();
+      expect(result.networks['nginx_store-id_network'].ipam.config[0].subnet).toBe(subnet);
     });
 
     it('should add tipi_main_network when is_main is true', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.networks.tipi_main_network).toBeDefined();
-      expect(resultParsed.networks.tipi_main_network.name).toBe('runtipi_tipi_main_network');
-      expect(resultParsed.networks.tipi_main_network.external).toBe(true);
+      const result = build(mainDoc);
+      expect(result.networks.tipi_main_network).toBeDefined();
+      expect(result.networks.tipi_main_network.name).toBe('runtipi_tipi_main_network');
+      expect(result.networks.tipi_main_network.external).toBe(true);
     });
 
     it('should add tipi_main_network when add_to_main_network is true', () => {
@@ -311,11 +281,8 @@ services:
       add_to_main_network: true
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.networks.tipi_main_network).toBeDefined();
+      const result = build(doc);
+      expect(result.networks.tipi_main_network).toBeDefined();
     });
   });
 
@@ -460,131 +427,42 @@ services:
     });
 
     it('should add port when is_main and openPort are set', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.ports).toContain('${APP_PORT}:80');
+      const result = build(mainDoc);
+      expect(result.services.web.ports).toContain('${APP_PORT}:80');
     });
 
     it('should not add port when openPort is false', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: false, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.ports).toBeUndefined();
+      const result = build(mainDoc, { openPort: false, domain: 'hello.com', exposed: true });
+      expect(result.services.web.ports).toBeUndefined();
     });
   });
 
   describe('Traefik labels', () => {
     it('should add Traefik labels when exposed is true', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels).toBeDefined();
-      expect(resultParsed.services.web.labels['runtipi.managed']).toBe('true');
-      expect(resultParsed.services.web.labels['runtipi.appurn']).toBe(urn);
+      const result = build(mainDoc);
+      expect(result.services.web.labels).toBeDefined();
+      expect(result.services.web.labels['runtipi.managed']).toBe('true');
+      expect(result.services.web.labels['runtipi.appurn']).toBe(urn);
     });
 
     it('should add Traefik labels when exposedLocal is true', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: false, domain: 'hello.com', exposedLocal: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.labels).toBeDefined();
+      const result = build(mainDoc, { openPort: false, domain: 'hello.com', exposedLocal: true });
+      expect(result.services.web.labels).toBeDefined();
     });
 
     it('should not add Traefik labels when not exposed', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(
-        parsed,
-        { openPort: false, domain: 'hello.com', exposed: false, exposedLocal: false },
-        urn,
-        subnet,
-      );
-
-      const resultParsed = yaml.parse(result);
+      const result = build(mainDoc, { openPort: false, domain: 'hello.com', exposed: false, exposedLocal: false });
       // Should only have runtipi labels, not Traefik labels
-      expect(resultParsed.services.web.labels['runtipi.managed']).toBe('true');
-      expect(resultParsed.services.web.labels['runtipi.appurn']).toBe(urn);
-      expect(resultParsed.services.web.labels['traefik.enable']).toBeUndefined();
+      expect(result.services.web.labels['runtipi.managed']).toBe('true');
+      expect(result.services.web.labels['runtipi.appurn']).toBe(urn);
+      expect(result.services.web.labels['traefik.enable']).toBeUndefined();
     });
   });
 
   describe('x-runtipi metadata', () => {
     it('should remove x-runtipi from services', () => {
-      const doc = `x-runtipi:
-  schema-version: 2
-
-services:
-  web:
-    image: nginx:alpine
-    x-runtipi:
-      is_main: true
-      internal_port: 80
-`;
-
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web['x-runtipi']).toBeUndefined();
+      const result = build(mainDoc);
+      expect(result.services.web['x-runtipi']).toBeUndefined();
     });
 
     it('should remove x-runtipi from root', () => {
@@ -596,11 +474,8 @@ services:
     image: nginx:alpine
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed['x-runtipi']).toBeUndefined();
+      const result = build(doc);
+      expect(result['x-runtipi']).toBeUndefined();
     });
   });
 
@@ -622,25 +497,22 @@ services:
     image: postgres
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
+      const result = build(doc);
 
       // Check service configuration
-      expect(resultParsed.services.web.image).toBe('nginx:alpine');
-      expect(resultParsed.services.web.restart).toBe('always');
-      expect(resultParsed.services.web.labels.test).toBe('nginx-store-id');
-      expect(resultParsed.services.web.labels['runtipi.managed']).toBe('true');
-      expect(resultParsed.services.web.labels['runtipi.appurn']).toBe(urn);
-      expect(resultParsed.services.web['x-runtipi']).toBeUndefined();
+      expect(result.services.web.image).toBe('nginx:alpine');
+      expect(result.services.web.restart).toBe('always');
+      expect(result.services.web.labels.test).toBe('nginx-store-id');
+      expect(result.services.web.labels['runtipi.managed']).toBe('true');
+      expect(result.services.web.labels['runtipi.appurn']).toBe(urn);
+      expect(result.services.web['x-runtipi']).toBeUndefined();
 
       // Check networks
-      expect(resultParsed.networks['nginx_store-id_network']).toBeDefined();
-      expect(resultParsed.networks.tipi_main_network).toBeDefined();
+      expect(result.networks['nginx_store-id_network']).toBeDefined();
+      expect(result.networks.tipi_main_network).toBeDefined();
 
       // Check root x-runtipi removed
-      expect(resultParsed['x-runtipi']).toBeUndefined();
+      expect(result['x-runtipi']).toBeUndefined();
     });
 
     it('should preserve empty named volumes without rendering null', () => {
@@ -669,11 +541,8 @@ volumes:
     network_mode: host
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks).toEqual({});
+      const result = build(doc);
+      expect(result.services.web.networks).toEqual({});
     });
 
     it('should not add networks when network_mode is set to none', () => {
@@ -683,11 +552,8 @@ volumes:
     network_mode: none
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks).toEqual({});
+      const result = build(doc);
+      expect(result.services.web.networks).toEqual({});
     });
 
     it('should add networks normally when network_mode is not set', () => {
@@ -698,11 +564,8 @@ volumes:
     image: postgres
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks['nginx_store-id_network']).toBeDefined();
+      const result = build(doc);
+      expect(result.services.web.networks['nginx_store-id_network']).toBeDefined();
     });
 
     it('should NOT add internal app network for single-service apps', () => {
@@ -711,12 +574,9 @@ volumes:
     image: nginx:alpine
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks['nginx_store-id_network']).toBeUndefined();
-      expect(resultParsed.networks['nginx_store-id_network']).toBeUndefined();
+      const result = build(doc);
+      expect(result.services.web.networks['nginx_store-id_network']).toBeUndefined();
+      expect(result.networks['nginx_store-id_network']).toBeUndefined();
     });
 
     it('should still add tipi_main_network for single-service exposed apps', () => {
@@ -728,12 +588,9 @@ volumes:
       internal_port: 80
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks.tipi_main_network).toBeDefined();
-      expect(resultParsed.services.web.networks['nginx_store-id_network']).toBeUndefined();
+      const result = build(doc);
+      expect(result.services.web.networks.tipi_main_network).toBeDefined();
+      expect(result.services.web.networks['nginx_store-id_network']).toBeUndefined();
     });
 
     it('should add internal app network for multi-service apps', () => {
@@ -744,13 +601,10 @@ volumes:
     image: postgres
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.networks['nginx_store-id_network']).toBeDefined();
-      expect(resultParsed.services.db.networks['nginx_store-id_network']).toBeDefined();
-      expect(resultParsed.networks['nginx_store-id_network']).toBeDefined();
+      const result = build(doc);
+      expect(result.services.web.networks['nginx_store-id_network']).toBeDefined();
+      expect(result.services.db.networks['nginx_store-id_network']).toBeDefined();
+      expect(result.networks['nginx_store-id_network']).toBeDefined();
     });
 
     it('should clear ports when network_mode is set', () => {
@@ -765,11 +619,8 @@ volumes:
       internal_port: 80
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.ports).toEqual([]);
+      const result = build(doc);
+      expect(result.services.web.ports).toEqual([]);
     });
   });
 
@@ -780,11 +631,8 @@ volumes:
     image: nginx:alpine
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.restart).toBe('unless-stopped');
+      const result = build(doc);
+      expect(result.services.web.restart).toBe('unless-stopped');
     });
 
     it('should preserve existing restart policy when specified', () => {
@@ -794,11 +642,8 @@ volumes:
     restart: always
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.restart).toBe('always');
+      const result = build(doc);
+      expect(result.services.web.restart).toBe('always');
     });
 
     it('should preserve restart: no when explicitly set', () => {
@@ -808,11 +653,8 @@ volumes:
     restart: "no"
 `;
 
-      const parsed = yaml.parse(doc);
-      const result = composeBuilder.getDockerCompose(parsed, { openPort: true, domain: 'hello.com', exposed: true }, urn, subnet);
-
-      const resultParsed = yaml.parse(result);
-      expect(resultParsed.services.web.restart).toBe('no');
+      const result = build(doc);
+      expect(result.services.web.restart).toBe('no');
     });
   });
 });

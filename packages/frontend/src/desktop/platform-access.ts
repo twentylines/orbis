@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { sendJson } from '@/lib/dashboard-json';
 export type AccessMode = 'lan' | 'custom-domain' | 'tailscale';
 const connectionStates = [
   'not-installed',
@@ -12,16 +12,7 @@ const connectionStates = [
 ] as const;
 const dashboardStates = ['not-configured', 'unavailable', 'conflict', 'ready'] as const;
 const modes = ['lan', 'custom-domain', 'tailscale'] as const;
-const appReasons = [
-  'not-configured',
-  'offline',
-  'route-conflict',
-  'redirect-outside-private-origin',
-  'no-web-interface',
-  'app-stopped',
-  'checking',
-  'auth-required',
-] as const;
+const appReasons = ['not-configured', 'offline', 'route-conflict', 'no-web-interface', 'app-stopped', 'names-off'] as const;
 
 export type PlatformAccessStatus = {
   version: 1;
@@ -30,6 +21,7 @@ export type PlatformAccessStatus = {
   dashboardUrl: string | null;
   keyExpiresAt: string | null;
   dashboardSetup?: 'enable-https';
+  appNames?: boolean;
   nativeInstalled?: true;
   nativeNode?: { hostname: string | null; version: string | null; addresses: string[] };
   mode: AccessMode;
@@ -54,6 +46,8 @@ export function allowsAppAddress({ restricted, apps, pairedApps }: AppAccessScop
 }
 
 export const tailscaleSettingsPath = '/settings?tab=integrations&setting=tailscale';
+/** One line in the tailnet's access controls gives every app its own private address. */
+export const tailscaleNamesSetting = '"nodeAttrs": [{"target": ["*"], "attr": ["dns-subdomain-resolve"]}],';
 export const pairedPlatformAccessKey = 'orbis-cluster-platform-access';
 
 export function isTailscaleHostname(hostname: string) {
@@ -158,6 +152,7 @@ export function parsePlatformAccess(value: unknown): PlatformAccessStatus {
     ...(value.state === 'connected' && value.dashboard === 'unavailable' && value.dashboardSetup === 'enable-https'
       ? { dashboardSetup: value.dashboardSetup }
       : {}),
+    ...(dashboardUrl ? { appNames: value.appNames === true } : {}),
     mode: value.mode,
   };
 }
@@ -180,89 +175,48 @@ export function parsePrivateAppAccess(value: unknown): PrivateAppAccessList {
   return apps;
 }
 
-function parsePrivateEndpoints<T extends PrivateTransport>(
-  records: unknown,
-  webHosts: ReadonlySet<string | undefined>,
-  protocol: T,
-): PrivateTransportEndpoints<T> {
+function parsePrivateEndpoints<T extends PrivateTransport>(records: unknown, protocol: T): PrivateTransportEndpoints<T> {
   const result = new Map<string, PrivateTransportEndpoint<T>[]>();
   if (!isRecord(records) || Object.keys(records).length > 2048) return result;
-  const alias = protocol === 'tcp' ? /^orbis-(?:app|tcp)-[a-f0-9]{24}\./ : /^orbis-udp-[a-f0-9]{24}\./;
-  const serviceOwners = new Map<string, string>();
   for (const [urn, candidates] of Object.entries(records)) {
-    if (
-      urn.length > 256 ||
-      !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn) ||
-      !Array.isArray(candidates) ||
-      candidates.length < 1 ||
-      candidates.length > 32
-    )
-      continue;
-    const endpoints = new Map<number, PrivateTransportEndpoint<T>>();
-    let serviceHost: string | undefined;
-    for (const endpoint of candidates) {
-      if (!isRecord(endpoint) || endpoint.protocol !== protocol) break;
+    if (urn.length > 256 || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn) || !Array.isArray(candidates)) continue;
+    const endpoints = new Map<string, PrivateTransportEndpoint<T>>();
+    for (const endpoint of candidates.slice(0, 32)) {
+      if (!isRecord(endpoint) || endpoint.protocol !== protocol) continue;
       const { host, port } = endpoint;
-      if (
-        typeof host !== 'string' ||
-        host.length > 253 ||
-        !isTailscaleHostname(host) ||
-        !alias.test(host) ||
-        host.endsWith('.') ||
-        host !== host.toLowerCase() ||
-        (serviceHost && host !== serviceHost) ||
-        webHosts.has(host) ||
-        typeof port !== 'number' ||
-        !Number.isInteger(port) ||
-        port < 1 ||
-        port > 65535 ||
-        endpoints.has(port)
-      )
-        break;
-      serviceHost = host;
-      endpoints.set(port, { protocol, host, port });
+      if (typeof host !== 'string' || host !== host.toLowerCase() || host.endsWith('.') || !isTailscaleHostname(host)) continue;
+      if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) continue;
+      endpoints.set(`${host}:${port}`, { protocol, host, port });
     }
-    if (!serviceHost || endpoints.size !== candidates.length) continue;
-    const owner = serviceOwners.get(serviceHost);
-    if (owner) {
-      result.delete(owner);
-      continue;
-    }
-    serviceOwners.set(serviceHost, urn);
-    result.set(urn, [...endpoints.values()]);
+    if (endpoints.size) result.set(urn, [...endpoints.values()]);
   }
   return result;
 }
 
 export function parsePrivateAppRoutes(value: unknown) {
   const apps = parsePrivateAppAccess(value);
-  const webHosts = new Set(Array.from(apps.values(), (entry) => privateTailscaleUrl(entry.url)?.hostname));
   const payload = isRecord(value) ? value : {};
   return {
     apps,
-    tcpEndpoints: parsePrivateEndpoints(payload.tcpEndpoints, webHosts, 'tcp'),
-    udpEndpoints: parsePrivateEndpoints(payload.udpEndpoints, webHosts, 'udp'),
+    tcpEndpoints: parsePrivateEndpoints(payload.tcpEndpoints, 'tcp'),
+    udpEndpoints: parsePrivateEndpoints(payload.udpEndpoints, 'udp'),
   };
 }
 
-function matchesDashboardTailnet(host: string, dashboardHost: string) {
-  return host !== dashboardHost && host.slice(host.indexOf('.') + 1) === dashboardHost.slice(dashboardHost.indexOf('.') + 1);
-}
-
-export function appsOnDashboardTailnet(apps: PrivateAppAccessList, dashboardUrl: string): PrivateAppAccessList {
+/** Every app lives under the name of its own server. */
+export function appsOnDashboard(apps: PrivateAppAccessList, dashboardUrl: string): PrivateAppAccessList {
   const dashboard = privateTailscaleUrl(dashboardUrl);
   if (!dashboard) return new Map();
   const result = new Map(apps);
   for (const [urn, app] of apps) {
     if (app.state !== 'ready') continue;
     const endpoint = privateTailscaleUrl(app.url);
-    if (!endpoint || !matchesDashboardTailnet(endpoint.hostname, dashboard.hostname))
-      result.set(urn, { state: 'unavailable', url: null, reason: 'route-conflict' });
+    if (!endpoint?.hostname.endsWith(`.${dashboard.hostname}`)) result.set(urn, { state: 'unavailable', url: null, reason: 'route-conflict' });
   }
   return result;
 }
 
-export function endpointsOnDashboardTailnet<T extends PrivateTransport>(
+export function endpointsOnDashboard<T extends PrivateTransport>(
   endpoints: PrivateTransportEndpoints<T>,
   dashboardUrl: string | null | undefined,
 ): PrivateTransportEndpoints<T> {
@@ -270,8 +224,8 @@ export function endpointsOnDashboardTailnet<T extends PrivateTransport>(
   const result = new Map<string, PrivateTransportEndpoint<T>[]>();
   if (!dashboard) return result;
   for (const [urn, values] of endpoints) {
-    const sameTailnet = values.filter(({ host }) => matchesDashboardTailnet(host, dashboard.hostname));
-    if (sameTailnet.length) result.set(urn, sameTailnet);
+    const own = values.filter(({ host }) => host === dashboard.hostname);
+    if (own.length) result.set(urn, own);
   }
   return result;
 }
@@ -289,12 +243,7 @@ export async function readPlatformAccess<T>(part: '' | '/apps', parse: (value: u
       signal.addEventListener('abort', abort, { once: true });
     }
     assertActive();
-    const response = await dashboardFetch(`/api/system/platform-access${part}`, {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: controller.signal,
-    });
+    const response = await sendJson(`/api/system/platform-access${part}`, { signal: controller.signal });
     assertActive();
     if (!response.ok) throw new Error('Access status could not be read. Try again.');
     const data: unknown = await response.json();
@@ -342,13 +291,15 @@ export function tailscaleSetupMessage(status: PlatformAccessStatus | undefined) 
       }
       switch (status.dashboard) {
         case 'conflict':
-          return 'An existing Tailscale Serve route uses this address. Orbis will leave it in place.';
+          return 'Tailscale Serve already uses the HTTPS port of this server. Turn that route off on the server, then refresh the status.';
         case 'not-configured':
           return 'Set up a private address for Orbis and your apps on this tailnet.';
         case 'unavailable':
           return 'Run setup to reconnect your private Dashboard.';
         default:
-          return 'Connect this device to the same tailnet, then open the private Dashboard and sign in.';
+          return status.appNames === false
+            ? 'The private Dashboard is ready. To give every app its own private address, add this line to your access controls in Tailscale. Orbis finishes the rest by itself.'
+            : 'Connect this device to the same tailnet, then open the private Dashboard and sign in.';
       }
     }
     case 'disconnected':
@@ -378,18 +329,14 @@ export function privateAppAccessMessage(access: PrivateAppAccess | undefined, lo
     case 'offline':
       return 'Reconnect the server to Tailscale, then refresh its status in Settings.';
     case 'route-conflict':
-      return 'Ask an operator to review this app’s private Tailscale Serve route. Its configured address could not be verified.';
-    case 'redirect-outside-private-origin':
-      return 'Ask an operator to check this app’s base URL so it keeps users on the private HTTPS address';
+      return 'This app’s private address could not be read. Ask an operator to check the web path in its settings.';
+    case 'names-off':
+      return 'Private app addresses are not turned on for this tailnet yet. An operator can do that in the Tailscale settings.';
     case 'no-web-interface':
       return 'This app does not have a web interface.';
     case 'app-stopped':
       return 'Start this app from its details page, then try opening it again.';
-    case 'checking':
-      return 'Checking this app’s private Tailscale address. Try again in a moment.';
-    case 'auth-required':
-      return 'Ask an operator to configure a private route that preserves this app’s Orbis sign-in.';
     default:
-      return 'Ask an operator to configure a private Tailscale Serve address for this app.';
+      return 'This app does not offer a web address yet. Open its port or give it a local address in its settings.';
   }
 }

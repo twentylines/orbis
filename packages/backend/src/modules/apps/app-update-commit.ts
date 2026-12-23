@@ -1,15 +1,17 @@
+import { sameJson, SHA256, UUID_V4 } from '@/common/values';
 import { appUpdateSettingsSchema, matchesAppUpdateSettings } from './app-update-settings';
 import { type } from 'arktype';
-import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '@/core/database/database.module';
-import { app, appMigration, appMigrationCommit } from '@/core/database/drizzle/schema';
+import type { app } from '@/core/database/drizzle/schema';
 import { arkAppUrn } from '@runtipi/common/types';
 import { migrationHash } from '../backups/app-migration-journal';
 import { AppUpdateStage } from '../docker/app-update-stage';
 import { appMigrationLedgerSchema } from './app-migration-ledger';
+import { lockApp, readMigrationIds, sameApp, serializable, updateLockedApp } from './app-row';
+import { readCommitReceipt, writeCommitReceipt } from './commit-receipt';
 
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
+const hash = type(SHA256);
+const uuid = type(UUID_V4);
 const resultSchema = type({
   schema: "'orbis.app-update-result.v1'",
   appUrn: arkAppUrn,
@@ -30,13 +32,12 @@ const resultSchema = type({
 }).onUndeclaredKey('reject');
 export type OrdinaryUpdateResult = typeof resultSchema.infer;
 export const ordinaryUpdateFailure = () => new Error('This app update needs recovery. Its saved files and new app writes were kept.');
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function verifyOrdinaryUpdateResult(raw: unknown): OrdinaryUpdateResult {
   const result = resultSchema.assert(raw);
   const { operationSha256, ...body } = result;
   if (
-    !same(result.ledger.migrationIds, [...result.ledger.migrationIds].sort()) ||
+    !sameJson(result.ledger.migrationIds, [...result.ledger.migrationIds].sort()) ||
     result.ledgerSha256 !== migrationHash(result.ledger) ||
     (result.status === 'stopped') !== (result.pendingRestart === null) ||
     (result.settings !== undefined && result.settings.sourceSha256 !== result.requestInputSha256) ||
@@ -93,48 +94,16 @@ export async function ordinaryUpdateResultBinding(stage: AppUpdateStage): Promis
   return verifyOrdinaryUpdateResult({ ...body, operationSha256: migrationHash(body) });
 }
 
-async function readReceipt(database: Database, result: OrdinaryUpdateResult) {
-  const [receipt] = await database.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, result.requestId));
-  if (!receipt) return false;
-  if (
-    receipt.appId !== result.appId ||
-    receipt.stageId !== result.stageId ||
-    receipt.operationSha256 !== result.operationSha256 ||
-    receipt.ledgerSha256 !== result.ledgerSha256 ||
-    receipt.version !== result.version ||
-    !Number.isSafeInteger(receipt.committedAt) ||
-    receipt.committedAt < 0 ||
-    receipt.committedAt > 2147483647
-  )
-    throw ordinaryUpdateFailure();
-  return true;
-}
+const readReceipt = (database: Database, result: OrdinaryUpdateResult) => readCommitReceipt(database, result, ordinaryUpdateFailure);
 
-async function lockedApp(database: Database, result: OrdinaryUpdateResult, committed: boolean, locked?: typeof app.$inferSelect) {
-  const current = locked ?? (await database.select().from(app).where(eq(app.id, result.appId)).for('update'))[0];
-  const [name, store] = result.appUrn.split(':');
+async function requireApp(database: Database, result: OrdinaryUpdateResult, committed: boolean, current?: typeof app.$inferSelect) {
+  const { appUrn, appCreatedAt: createdAt, ledger, settings, pendingRestart } = result;
   if (
-    !current ||
-    current.createdAt !== result.appCreatedAt ||
-    current.appName !== name ||
-    current.appStoreSlug !== store ||
-    current.version !== (committed ? result.version : result.fromVersion) ||
+    !sameApp(current, { appUrn, createdAt, version: committed ? result.version : result.fromVersion, baselined: ledger.baselined }) ||
     current.status !== (committed ? result.status : 'updating') ||
-    current.migrationsBaselined !== result.ledger.baselined ||
-    (result.settings !== undefined && !matchesAppUpdateSettings(current, result.settings, committed)) ||
-    (committed && result.pendingRestart !== null && current.pendingRestart !== result.pendingRestart)
-  )
-    throw ordinaryUpdateFailure();
-  const rows = await database
-    .select({ migrationId: appMigration.migrationId })
-    .from(appMigration)
-    .where(eq(appMigration.appId, result.appId))
-    .orderBy(asc(appMigration.migrationId));
-  if (
-    !same(
-      rows.map(({ migrationId }) => migrationId),
-      result.ledger.migrationIds,
-    )
+    (settings !== undefined && !matchesAppUpdateSettings(current, settings, committed)) ||
+    (committed && pendingRestart !== null && current.pendingRestart !== pendingRestart) ||
+    !sameJson(await readMigrationIds(database, result.appId), ledger.migrationIds)
   )
     throw ordinaryUpdateFailure();
   return current;
@@ -143,60 +112,31 @@ async function lockedApp(database: Database, result: OrdinaryUpdateResult, commi
 /** An uncertain write is acknowledged read-only from its exact receipt AND current row/complete history. */
 export async function readCurrentOrdinaryUpdateCommit(database: Database, raw: OrdinaryUpdateResult) {
   const result = verifyOrdinaryUpdateResult(raw);
-  return database.transaction(
-    async (transaction) => {
-      const db = transaction as unknown as Database;
-      if (!(await readReceipt(db, result))) return false;
-      await lockedApp(db, result, true);
-      return true;
-    },
-    { isolationLevel: 'serializable' },
-  );
+  return serializable(database, async (db) => {
+    if (!(await readReceipt(db, result))) return false;
+    await requireApp(db, result, true, await lockApp(db, result.appId));
+    return true;
+  });
 }
 
 /** Final version, status and exact request receipt commit together; no automatic SQL retry. */
 export async function commitOrdinaryAppUpdate(database: Database, stage: AppUpdateStage, raw: OrdinaryUpdateResult) {
   const result = verifyOrdinaryUpdateResult(raw);
-  if ((await stage.read()).phase !== 'committing' || !same(await ordinaryUpdateResultBinding(stage), result)) throw ordinaryUpdateFailure();
-  return database.transaction(
-    async (transaction) => {
-      const db = transaction as unknown as Database;
-      if (await readReceipt(db, result)) {
-        await lockedApp(db, result, true);
-        return true;
-      }
-      // Lock before rechecking the unique request receipt. A competing writer can never silently change the saved app row.
-      const [current] = await transaction.select().from(app).where(eq(app.id, result.appId)).for('update');
-      if (await readReceipt(db, result)) {
-        await lockedApp(db, result, true, current);
-        return true;
-      }
-      if (!current) throw ordinaryUpdateFailure();
-      await lockedApp(db, result, false, current);
-      const now = Math.floor(Date.now() / 1000);
-      const updated = await transaction
-        .update(app)
-        .set({
-          ...result.settings?.values,
-          version: result.version,
-          status: result.status,
-          updatedAt: now,
-          ...(result.pendingRestart === null ? {} : { pendingRestart: result.pendingRestart }),
-        })
-        .where(and(eq(app.id, result.appId), eq(app.createdAt, result.appCreatedAt), eq(app.version, result.fromVersion), eq(app.status, 'updating')))
-        .returning({ id: app.id });
-      if (updated.length !== 1) throw ordinaryUpdateFailure();
-      await transaction.insert(appMigrationCommit).values({
-        requestId: result.requestId,
-        appId: result.appId,
-        stageId: result.stageId,
-        operationSha256: result.operationSha256,
-        ledgerSha256: result.ledgerSha256,
-        version: result.version,
-        committedAt: now,
-      });
+  if ((await stage.read()).phase !== 'committing' || !sameJson(await ordinaryUpdateResultBinding(stage), result)) throw ordinaryUpdateFailure();
+  return serializable(database, async (db) => {
+    const committed = Boolean(await readReceipt(db, result));
+    // Lock before rechecking the unique request receipt. A competing writer can never silently change the saved app row.
+    const locked = await lockApp(db, result.appId);
+    if (committed || (await readReceipt(db, result))) {
+      await requireApp(db, result, true, locked);
       return true;
-    },
-    { isolationLevel: 'serializable' },
-  );
+    }
+    const current = await requireApp(db, result, false, locked);
+    const now = Math.floor(Date.now() / 1000);
+    const { version, status, pendingRestart, settings } = result;
+    const values = { ...settings?.values, version, status, updatedAt: now, ...(pendingRestart === null ? {} : { pendingRestart }) };
+    if (!(await updateLockedApp(db, current, values))) throw ordinaryUpdateFailure();
+    await writeCommitReceipt(db, result, now);
+    return true;
+  });
 }

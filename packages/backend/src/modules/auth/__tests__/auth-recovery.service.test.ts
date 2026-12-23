@@ -178,8 +178,7 @@ describe('Local operator recovery', () => {
     delete changes.control.failure;
     changes.control.state.users[String(operator.id)] = { handle: 'aGFuZGxl', credentials: [] };
     await auth.changeOperatorPassword({ newPassword: 'new-password-123' });
-    expect(changes.control.plans.at(-1)?.users[String(operator.id)]).toBeUndefined();
-    expect(passkeys.removeAll).not.toHaveBeenCalled();
+    expect(changes.control.state.users[String(operator.id)]).toBeUndefined();
   });
 
   it('reports a partial reset and retains its request when real SQLite session enumeration fails, then allows recovery retry', async () => {

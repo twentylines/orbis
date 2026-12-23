@@ -1,4 +1,4 @@
-import { dockMode, dockModes, dockSettings } from './dock-scroll-state';
+import { dockMode, dockModes, dockSettings, dockStyle, dockStyles, dockStyleSettings } from './dock-scroll-state';
 import type { DesktopPreferences } from './preferences';
 
 export type SearchSettingChoice = { value: string; label: string; selected: boolean; patch: Partial<DesktopPreferences> };
@@ -31,6 +31,13 @@ export function searchSettingChoices(id: string, preferences: DesktopPreferences
       label: density === 'comfortable' ? 'Comfortable' : 'Compact',
       selected: preferences.density === density,
       patch: { density },
+    }));
+  if (id === 'menu-style')
+    return dockStyles.map(({ value, label }) => ({
+      value,
+      label,
+      selected: dockStyle(preferences.appearance) === value,
+      patch: { appearance: { ...preferences.appearance, ...dockStyleSettings(value) } },
     }));
   if (id === 'menu-bar')
     return dockModes.map(({ value, label }) => ({

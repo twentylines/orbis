@@ -107,7 +107,7 @@ beforeEach(async () => {
       {
         reopenStagedAppUpdate: async (_urn: string, requestId: string) => {
           active = await AppUpdateStage.open({ ...input, requestId });
-          return { transaction: active, retained: false };
+          return active;
         },
         prepareResumedAppUpdate: prepare,
       },

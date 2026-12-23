@@ -28,7 +28,8 @@
 .host-device-kind,
 .host-device-footnote,
 .host-device-coverage,
-.host-devices-stale {
+.host-devices-stale,
+.host-device-facts dt {
   color: var(--host-device-muted);
   font-size: 0.875em;
   line-height: 1.6;
@@ -105,15 +106,18 @@
   border-radius: 12px;
   background: var(--monitor-card);
 }
-.host-device .host-device-identifier {
-  min-width: 0;
+.host-device .host-device-identifier,
+.host-device-segment {
   max-width: 100%;
-  margin: 0;
-  font-size: 1em;
-  line-height: 1.6;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+.host-device .host-device-identifier {
+  min-width: 0;
+  margin: 0;
+  font-size: 1em;
+  line-height: 1.6;
 }
 .host-device .host-device-mount {
   overflow: visible;
@@ -122,16 +126,13 @@
 }
 .host-device-segment {
   display: inline-block;
-  max-width: 100%;
   vertical-align: top;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
 }
 .host-device-kind {
   margin: 4px 0 0;
 }
-.host-device-history-action {
+.host-device-history-action,
+.host-device > .workspace-meter {
   margin-top: 18px;
 }
 .host-device-link {
@@ -163,10 +164,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .host-device-facts dt {
-  color: var(--host-device-muted);
-  font-size: 0.875em;
   font-weight: 400;
-  line-height: 1.6;
   margin-bottom: 5px;
 }
 .host-device-facts dd {
@@ -174,9 +172,6 @@
   font-variant-numeric: tabular-nums;
   font-size: 1em;
   line-height: 1.6;
-}
-.host-device > .workspace-meter {
-  margin-top: 18px;
 }
 .host-device-footnote,
 .host-device-coverage {
@@ -200,8 +195,6 @@
 }
 body:has(.orbis-theme) .host-device-history-action:focus-visible {
   outline: none;
-  box-shadow: none;
-  border-color: var(--desktop-line);
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
   text-decoration: underline;
   text-decoration-thickness: 2px;
@@ -214,15 +207,12 @@ body:has(.orbis-theme) .host-device-history-action:focus-visible {
     align-items: center;
     gap: 12px 24px;
   }
-  .host-device-facts {
+  .host-device-facts,
+  .host-device-history-action {
     margin: 0;
   }
   .host-device[data-kind="filesystem"] .host-device-facts {
     grid-column: 2 / -1;
-  }
-  .host-device-history-action {
-    margin: 0;
-    min-height: 44px;
   }
   .host-device > .workspace-meter {
     grid-column: 1 / -1;

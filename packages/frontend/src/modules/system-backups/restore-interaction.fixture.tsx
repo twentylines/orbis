@@ -102,26 +102,18 @@ let imported: ImportJob = {
   message: '',
 };
 let transferMode: 'wait' | 'complete' = 'wait';
-let reuseDenied = false;
 const requests: { path: string; body?: unknown }[] = [];
 const accepted: RestoreJob = {
   id: restoredId,
-  status: 'ready',
-  stage: 'preparing',
-  phase: 'prepared',
-  message: 'Ready',
-  needsRecovery: false,
-  progressUnavailable: false,
+  status: 'running',
+  stage: 'prepare',
+  message: 'Preparing the restore.',
   canCancel: true,
-  canRecover: false,
+  updatedAt: 1,
+  percent: null,
 };
 const request = async (path: string, _method = 'GET', body?: unknown) => {
   requests.push({ path, body });
-  if (path.endsWith('/reuse') && reuseDenied)
-    throw new originalApi.BackupApiError(
-      409,
-      'This saved archive belongs to another account. Sign in with its owner or choose an encrypted backup file.',
-    );
   if (path.endsWith('/reuse')) imported = { ...imported, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', status: 'uploaded', uploadedBytes: 100 };
   if (path.endsWith('/cancel')) imported = { ...imported, status: 'cancelled' };
   if (path.endsWith('/review'))
@@ -185,7 +177,7 @@ mock.module('@/components/recovery-progress/use-restore-departure', () => ({
   useRestoreDeparture: (job: RestoreJob | null) => ({ departing: job?.status === 'rolled-back', storageFailed: false }),
 }));
 const { SystemBackupsSettings } = await import('./system-backups-settings');
-const { DialogContent } = await import('@/components/ui/Dialog');
+const { DialogContent } = await import('@/components/ui/Dialog/Dialog');
 const { RecoveryScene } = await import('@/components/recovery-progress/recovery-scene');
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: string) => {
@@ -217,7 +209,6 @@ function flatten(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 function Probe() {
   tree = SystemBackupsSettings({
-    restoreOnly: embedded,
     embedded,
     recoveryScene: true,
     initialImportId,
@@ -310,7 +301,7 @@ try {
   const dispatched = requests.filter((item) => item.path === '/restores');
   expect(dispatched).toHaveLength(1);
   expect(dispatched[0]?.body).toEqual({ importId: id, manifestSha256: 'a'.repeat(64), confirmation: 'replace-server' });
-  snapshot.restore = { job: { ...accepted, status: 'rolled-back', phase: 'rolled-back', stage: 'complete', canCancel: false } };
+  snapshot.restore = { job: { ...accepted, status: 'rolled-back', stage: 'complete', canCancel: false } };
   client.setQueryData(['orbis-restore-terminal-authority', 7, restoredId], { state: 'idle', supported: true });
   await flush(update);
   const restore = flatten(tree).find((element) => element.props.children === 'Restore');
@@ -342,23 +333,7 @@ try {
   expect(flatten(tree).some((element) => element.type === 'input' && element.props.type === 'file')).toBe(true);
   expect(flatten(tree).some((element) => element.props.children === 'Restore')).toBe(true);
   expect(requests.filter((item) => item.path === '/restores')).toHaveLength(2);
-  reuseDenied = true;
   initialImportId = undefined;
-  generation++;
-  snapshot.restore = { job: { ...accepted, status: 'rolled-back', phase: 'rolled-back', stage: 'complete', canCancel: false } };
-  update();
-  await flush(render);
-  await flush(() =>
-    handler(
-      flatten(tree).find((element) => element.props.children === 'Restore saved backup'),
-      'onClick',
-    )(),
-  );
-  secret.value = 'archive-key';
-  await flush(submit);
-  expect(flatten(tree).some((element) => element.type === 'input' && element.props.type === 'file')).toBe(true);
-  expect(flatten(tree).some((element) => element.props.children === 'Restore')).toBe(true);
-  expect(requests.filter((item) => item.path === '/restores')).toHaveLength(2);
   embedded = false;
   generation++;
   snapshot.restore = { job: null };
@@ -391,7 +366,6 @@ try {
       duplicateCancel: false,
       explicitRestoreRequests: 2,
       retainedArchiveRetry: true,
-      ownershipRefusalReturnsPicker: true,
       resetHidesOldDraft: true,
       duplicateDialogClose: false,
       rollbackIdleUnlocked: true,

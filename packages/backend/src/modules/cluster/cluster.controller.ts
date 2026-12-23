@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import {
   BadRequestException,
   ForbiddenException,
@@ -62,21 +63,6 @@ export class ClusterController {
     return this.cluster.invite(pairingInput(request, body), actor);
   }
 
-  @Post('pair')
-  @UseFilters(ClusterPairingExceptionFilter)
-  @Throttle({ default: { ttl: 60_000, limit: 20 } })
-  @UseGuards(AuthGuard, HostUpdatesGuard)
-  pair(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    const actor = this.operator(request);
-    return this.cluster.pair(pairingInput(request, body), actor);
-  }
-
-  @Post('accept')
-  @Throttle({ default: { ttl: 60_000, limit: 20 } })
-  accept(@Body() body: Record<string, unknown>) {
-    return this.state.accept(body);
-  }
-
   @Post('peer')
   peer(@Req() request: Request, @Body() body: Record<string, unknown>) {
     return this.cluster.peer(request.headers, body);
@@ -113,10 +99,7 @@ export class ClusterController {
   @Post('servers/:id/command')
   @UseGuards(AuthGuard, HostUpdatesGuard)
   command(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    if (
-      typeof body.action !== 'string' ||
-      (body.payload !== undefined && (!body.payload || typeof body.payload !== 'object' || Array.isArray(body.payload)))
-    ) {
+    if (typeof body.action !== 'string' || (body.payload !== undefined && !isRecord(body.payload))) {
       throw new BadRequestException('Choose one cluster command.');
     }
     return this.cluster.command(id, body.action, body.payload as Record<string, unknown> | undefined);

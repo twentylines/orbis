@@ -11,16 +11,15 @@
   --orbis-dialog-gutter: 24px;
   --orbis-control-height: 44px;
   position: fixed;
-  top: 50%;
+  top: calc(50% + (var(--orbis-viewport-drop, 0px) - var(--orbis-viewport-lift, 0px)) / 2);
   left: 50%;
   z-index: 1101;
   width: calc(100% - 32px);
   max-width: 720px;
   min-height: 0;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(100dvh - 32px - var(--orbis-viewport-drop, 0px) - var(--orbis-viewport-lift, 0px));
   margin: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden auto;
   scroll-padding-block: 16px;
   transform: translate(-50%, -50%);
 }
@@ -29,9 +28,6 @@
 }
 .orbis-dialog-content[data-size="md"] {
   max-width: 560px;
-}
-.orbis-dialog-content[data-size="xl"] {
-  max-width: 1080px;
 }
 .orbis-dialog-overlay[data-state="open"] {
   animation: orbis-dialog-fade-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
@@ -45,14 +41,9 @@
 .orbis-dialog-content[data-state="closed"] {
   animation: orbis-dialog-exit 160ms cubic-bezier(0.4, 0, 0.8, 0.4) both;
 }
-.orbis-modal-frame {
-  position: relative;
-  width: 100%;
-}
 .orbis-modal-frame > .modal-status {
   top: 1px;
-  right: 20px;
-  left: 20px;
+  inset-inline: 20px;
   z-index: 3;
 }
 .orbis-dialog-content :is(button, input, select, textarea, a, [tabindex]) {
@@ -85,6 +76,13 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
   .orbis-dialog-header-actions {
     justify-self: end;
   }
+  .modal-content.orbis-dialog-content {
+    --orbis-dialog-gutter: 16px;
+  }
+  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
+    padding-inline: var(--orbis-dialog-gutter);
+    gap: 12px;
+  }
 }
 .orbis-dialog-heading > .modal-body {
   padding: 0;
@@ -113,9 +111,7 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
 .orbis-dialog-content > :is(.modal-header, .modal-footer, .orbis-dialog-feedback) {
   flex: none;
 }
-.orbis-dialog-section > p {
-  margin: 0;
-}
+.orbis-dialog-section > p,
 .orbis-dialog-section > .alert {
   margin: 0;
 }
@@ -143,17 +139,20 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
   flex: 0 1 auto;
   min-width: min(12rem, 100%);
 }
-.orbis-dialog-content .orbis-dialog-close {
-  position: relative;
-  display: grid;
+.orbis-dialog-content .orbis-dialog-close,
+.modal-content.orbis-dialog-content > .orbis-action-choices > .btn {
   place-items: center;
-  flex: none;
   width: 44px;
   min-width: 44px;
   height: 44px;
   min-height: 44px;
   padding: 0;
   margin: 0;
+}
+.orbis-dialog-content .orbis-dialog-close {
+  position: relative;
+  display: grid;
+  flex: none;
   border: 1px solid var(--desktop-line, var(--tblr-border-color));
   border-radius: 11px;
   color: var(--desktop-ink, var(--tblr-body-color));
@@ -205,8 +204,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
   border: 0;
   border-radius: 0;
   transform: none;
-  overflow-x: hidden;
-  overflow-y: auto;
+  overflow: hidden auto;
   overscroll-behavior: contain;
   isolation: isolate;
   backdrop-filter: none;
@@ -219,9 +217,6 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger)
 }
 .orbis-dialog-content[data-presentation="scene"][data-state="open"] {
   animation-name: orbis-scene-enter;
-}
-.orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
-  animation-name: orbis-scene-exit;
 }
 @keyframes orbis-scene-enter {
   from {
@@ -312,10 +307,8 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content:is([data-action-tint=
 body:has(.orbis-theme) .modal-content.orbis-dialog-content:has(> .modal-status.bg-danger) {
   --orbis-dialog-action-color: var(--desktop-negative, #c94a52);
 }
-body:has(.orbis-theme) .orbis-dialog-content > .modal-status {
-  display: none;
-}
 .orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
+  animation-name: orbis-scene-exit;
   animation-duration: 90ms;
 }
 .orbis-dialog-overlay[data-presentation="scene"][data-state="closed"] {
@@ -328,15 +321,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-tint="suc
 
 body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-footer) {
   border-block-color: transparent;
-}
-@media (max-width: 480px) {
-  .modal-content.orbis-dialog-content {
-    --orbis-dialog-gutter: 16px;
-  }
-  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
-    padding-inline: var(--orbis-dialog-gutter);
-    gap: 12px;
-  }
 }
 
 .modal-content.orbis-dialog-content[data-presentation="anchored"] {
@@ -434,10 +418,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
   grid-template-rows: auto auto;
 }
 
-.orbis-dialog-content[data-painted-confirmation][data-placement][data-state="open"] {
-  animation: none;
-}
-
+.orbis-dialog-content[data-painted-confirmation][data-placement][data-state="open"],
 .orbis-dialog-content[data-action-pill][data-confirmation-painting][data-placement][data-state="open"]
   > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
   animation: none;
@@ -454,6 +435,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirma
   backdrop-filter: none;
 }
 
+body:has(.orbis-theme) .orbis-dialog-content > .modal-status,
 .orbis-dialog-content:not([data-confirmation-travel]) > .orbis-confirmation-paint {
   display: none;
 }
@@ -516,15 +498,8 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
 .modal-content.orbis-dialog-content > .orbis-action-choices > .btn {
   box-sizing: border-box;
   display: inline-grid;
-  place-items: center;
-  margin: 0;
   border-width: 1px;
   flex: 0 0 44px;
-  width: 44px;
-  min-width: 44px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0;
   border-radius: 50%;
 }
 
@@ -606,10 +581,7 @@ body:has(.orbis-theme) .orbis-dialog-content > .orbis-action-choices > .btn-prim
 .orbis-dialog-content[data-confirmation-morph][data-reduced="true"][data-state] {
   animation-duration: 0.01ms;
 }
-.orbis-dialog-content[data-action-pill][data-reduced="true"][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices) {
-  animation: none;
-}
-
+.orbis-dialog-content[data-action-pill][data-reduced="true"][data-state] > :is(.orbis-dialog-header, .modal-body, .orbis-action-choices),
 .orbis-dialog-content[data-reduced="true"] .orbis-action-pending {
   animation: none;
 }

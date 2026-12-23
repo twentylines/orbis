@@ -3,23 +3,22 @@ import { workspaceEditingEvent } from '@/desktop/workspace-layout';
 import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
 import { useStartupComplete, useStartupSession } from '@/components/startup/startup-boundary';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
-import { animateSessionExit, rememberLogout } from '@/desktop/session-motion';
+import { rememberLogout } from '@/desktop/session-motion';
 import toast from 'react-hot-toast';
-import { useReducedMotion } from '@/desktop/motion-preferences';
 import { logout, userContext } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { FrameworkCoreSlots } from '@/modules/theme-packs/framework-core-slots';
+import { currentSessionMorphExit } from '@/components/startup/session-morph';
 import { useFrameworkStartup } from '@/modules/theme-packs/framework-startup';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
-import { SetupCaptureNotice } from '@/components/welcome/setup-capture-notice';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
 import { CommandSearch } from '@/desktop/command-search';
 import { requestCatalogueReturn } from '@/desktop/catalogue-return';
-import { desktopNavigation as navigation } from '@/desktop/navigation';
+import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
 import { useEscapeBack } from '@/desktop/use-escape-back';
 import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
@@ -34,25 +33,28 @@ import { coreWatchIsActive } from '@/desktop/core-update-state';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { ErrorBoundary } from 'react-error-boundary';
 import { Button } from '@/components/ui/Button';
-import { DockActivity } from '@/desktop/desktop-activity';
-import { DockGlass, useDockStartupReveal } from '@/desktop/dock-companion';
-import { DockSelection } from '@/desktop/dock-selection';
-import { dockMode } from '@/desktop/dock-scroll-state';
+import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal, useDockMotion } from '@/desktop/dock';
+import { useDockStartupReveal } from '@/desktop/dock-startup';
+import { dockMode, dockStyle } from '@/desktop/dock-scroll-state';
+import { useDockCorner } from '@/desktop/use-dock-corner';
 import { useDockScroll } from '@/desktop/use-dock-scroll';
-import { DockScrollReveal } from '@/desktop/dock-scroll-reveal';
 import { useNavigationPreload, useNavigationWarmup } from '@/desktop/navigation-warmup';
 import { OrbisUpdateIcon, OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
-import { revealPageFocus, watchTabViewport } from '@/desktop/window-viewport';
+import { useDockBackEntry, useDockBackHost } from '@/desktop/dock-back';
+import { useDockSectionMenu } from '@/desktop/dock-sections';
+import { usePageScrollRestoration } from '@/desktop/page-scroll';
+import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
 import { ClusterConnection, ClusterProvider, ClusterServerLabel, ClusterSwitcher } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
 import { TailscaleAccessControl } from '@/desktop/tailscale-access';
-import { IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
+import { IconApps, IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { Link, useLocation, useMatches, useNavigation, useNavigate } from 'react-router';
 import '@/desktop/category-styles.css';
 import './layout.css';
 import '@/desktop/density.css';
+import '@/desktop/phone.css';
 
 const FrameworkWorkspace = lazy(() => import('@/modules/theme-packs/framework-workspace'));
 const Welcome = lazy(() => import('@/components/welcome/welcome').then((module) => ({ default: module.Welcome })));
@@ -93,12 +95,13 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const [loggingOff, setLoggingOff] = useState(false);
   const leaving = useRef(false);
   const desktop = useRef<HTMLDivElement>(null);
-  const reduceMotion = useReducedMotion();
   useEscapeBack(!requiresOnboarding && !loggingOff);
   useTabFocus();
   const dock = useRef<HTMLElement>(null);
-  const mode = dockMode(preferences.appearance);
+  const corner = dockStyle(preferences.appearance) === 'corner';
+  const mode = corner ? 'corner' : dockMode(preferences.appearance);
   const dockScroll = useDockScroll(dock, location.pathname + location.search, !requiresOnboarding && !loggingOff, mode);
+  useDockCorner(dock, corner && !dockScroll.collapsed, dockScroll.collapse);
   useLayoutEffect(() => {
     const receive = (event: Event) => {
       const editing = Boolean((event as CustomEvent<boolean>).detail);
@@ -158,6 +161,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
         if (bounds.bottom > 0 && bounds.top < innerHeight) revealPageFocus(active);
       }
     };
+    const stopFollowing = watchViewportInsets(root, () => measure());
     measure();
     let resizeFrame = 0;
     let observedDockHeight: number | undefined;
@@ -180,6 +184,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     window.addEventListener('resize', scheduleMeasure);
     return () => {
       stopWatching?.();
+      stopFollowing();
       observer.disconnect();
       cancelAnimationFrame(resizeFrame);
       window.removeEventListener('resize', scheduleMeasure);
@@ -202,6 +207,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
       'app-edit-custom',
     ].includes(match.id),
   );
+  usePageScrollRestoration(!requiresOnboarding);
   useSectionMotion(!requiresOnboarding);
   const handleLogout = async () => {
     if (leaving.current) return;
@@ -211,7 +217,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     setLoggingOff(true);
     rememberLogout(true);
     startupSession.begin('logging-out');
-    const exit = animateSessionExit(desktop.current, Boolean(reduceMotion));
+    const exit = currentSessionMorphExit();
     try {
       const request = logout({ throwOnError: true }).then(() => {
         try {
@@ -241,6 +247,39 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     }
   };
 
+  const current = navigation.find((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`));
+  const pendingPath = routeNavigation.location?.pathname;
+  const pendingSection =
+    pendingPath && pendingPath !== location.pathname
+      ? navigation.find((item) => pendingPath === item.path || pendingPath.startsWith(`${item.path}/`))
+      : undefined;
+  const dockSection = pendingSection ?? current;
+  useDockBackHost(dock, !requiresOnboarding);
+  const dockBack = useDockBackEntry() !== null;
+  const sectionMenu = useDockSectionMenu(dock, corner ? undefined : dockSection?.path, dockScroll.collapsed);
+  useDockMotion(
+    dock,
+    !requiresOnboarding,
+    corner,
+    {
+      selected: dockNavigation.findIndex((item) => item.path === dockSection?.path),
+      collapsed: dockScroll.collapsed,
+      scrollTop: dockScroll.canScrollToTop,
+      iconOnly: mode === 'auto',
+      back: dockBack,
+      sections: sectionMenu.sections?.items.length ?? 0,
+      open: sectionMenu.open,
+    },
+    {
+      onHot: (index) => {
+        const target = dockNavigation[index];
+        if (target) warmNavigation(target.path);
+      },
+      expand: dockScroll.expand,
+      onSections: sectionMenu.setOpen,
+    },
+  );
+
   if (requiresOnboarding)
     return (
       <Suspense fallback={<DashboardLayoutSuspense />}>
@@ -248,13 +287,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
       </Suspense>
     );
 
-  const current = navigation.find((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`));
-  const pendingPath = routeNavigation.location?.pathname;
-  const pendingSection =
-    pendingPath && pendingPath !== location.pathname
-      ? navigation.find((item) => pendingPath === item.path || pendingPath.startsWith(`${item.path}/`))
-      : undefined;
-  const dockSection = current;
+  const CornerIcon = dockNavigation.find((item) => item.path === dockSection?.path)?.Icon ?? IconApps;
   const isHome = current?.path === '/dashboard';
   const isTool = current && current.path !== '/dashboard';
   const sectionLabel = current?.label ?? 'Application';
@@ -272,6 +305,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
             <div
               ref={desktop}
               className="desktop orbis-theme"
+              data-page-scroll={isTool ? undefined : ''}
               data-session-state={loggingOff ? 'logging-out' : undefined}
               data-desktop-preset={preferences.preset}
               data-desktop-mode={resolvedMode}
@@ -366,54 +400,68 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                     data-dock-mode={mode}
                     data-scroll-collapsed={dockScroll.collapsed || undefined}
                     data-scroll-top={dockScroll.canScrollToTop || undefined}
+                    data-back={dockBack || undefined}
                   >
-                    <DockGlass collapsed={dockScroll.collapsed} reduced={Boolean(reduceMotion)} />
-                    <DockActivity />
-                    <div className="desktop-dock-main" inert={dockScroll.collapsed || undefined}>
-                      <DockSelection path={dockSection?.path} reduced={Boolean(reduceMotion)} />
-                      {navigation
-                        .filter((item) => item.path !== '/tasks')
-                        .map(({ path, label, Icon, ...item }) => (
-                          <Link
-                            key={path}
-                            to={path}
-                            onClick={(event) => {
-                              if (
-                                event.defaultPrevented ||
-                                event.button !== 0 ||
-                                event.metaKey ||
-                                event.ctrlKey ||
-                                event.shiftKey ||
-                                event.altKey ||
-                                current?.path !== path
-                              )
-                                return;
-                              if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
-                            }}
-                            prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
-                            onPointerEnter={() => warmNavigation(path)}
-                            onTouchStart={() => warmNavigation(path)}
-                            onFocus={(event) => {
-                              if (isRestoredFocus(event.nativeEvent)) return;
-                              warmNavigation(path);
-                              event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-                            }}
-                            className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
-                            aria-label={label}
-                            aria-current={current?.path === path ? 'page' : undefined}
-                            aria-busy={pendingSection?.path === path || undefined}
-                          >
-                            <span className="desktop-dock-content">
-                              <span className="desktop-dock-icon">
-                                {path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={22} stroke={1.7} aria-hidden="true" />}
-                              </span>
-                              <span className="desktop-dock-label">{'dockLabel' in item ? item.dockLabel : label}</span>
-                            </span>
-                          </Link>
-                        ))}
-                    </div>
-                    <DockScrollReveal {...dockScroll} />
+                    <DockGlass />
+                    <DockMain
+                      inert={dockScroll.collapsed}
+                      links={dockNavigation.map(({ path, label, dockLabel, Icon }) => (
+                        <Link
+                          key={path}
+                          to={path}
+                          draggable={false}
+                          onClick={(event) => {
+                            if (
+                              event.defaultPrevented ||
+                              event.button !== 0 ||
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey ||
+                              current?.path !== path
+                            )
+                              return;
+                            if (sectionMenu.sections?.path === path && location.pathname === path) {
+                              event.preventDefault();
+                              sectionMenu.setOpen(!sectionMenu.open, event.detail === 0);
+                            } else if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
+                          }}
+                          prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
+                          onPointerEnter={() => warmNavigation(path)}
+                          onTouchStart={() => warmNavigation(path)}
+                          onFocus={(event) => {
+                            if (!isRestoredFocus(event.nativeEvent)) warmNavigation(path);
+                          }}
+                          className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
+                          aria-label={label}
+                          aria-current={current?.path === path ? 'page' : undefined}
+                          aria-expanded={sectionMenu.sections?.path === path && location.pathname === path ? sectionMenu.open : undefined}
+                          aria-busy={pendingSection?.path === path || undefined}
+                        >
+                          <DockContent
+                            icon={path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={20} stroke={1.8} aria-hidden="true" />}
+                            label={dockLabel ?? label}
+                          />
+                        </Link>
+                      ))}
+                      sections={sectionMenu.sections}
+                      open={sectionMenu.open}
+                      onChoose={() => sectionMenu.setOpen(false)}
+                    />
+                    <DockScrollReveal
+                      {...dockScroll}
+                      corner={
+                        corner ? (
+                          dockSection?.path === '/updates' ? (
+                            <OrbisUpdateIcon />
+                          ) : (
+                            <CornerIcon size={22} stroke={1.8} aria-hidden="true" />
+                          )
+                        ) : undefined
+                      }
+                    />
                     <MinimizedApps />
+                    <DockBack />
                   </nav>
                 }
                 theme={
@@ -538,7 +586,6 @@ function DesktopRouteContent({ children, label }: PropsWithChildren<{ label: str
         >
           <div className="desktop-route-content">
             <div className="desktop-route-children">
-              {location.pathname === '/dashboard' ? <SetupCaptureNotice /> : null}
               <Suspense
                 fallback={
                   <div className="desktop-route-placeholder">

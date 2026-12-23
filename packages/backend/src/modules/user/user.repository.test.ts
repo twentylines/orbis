@@ -2,14 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Database } from '@/core/database/database.module';
 import { UserRepository } from './user.repository';
 
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 function fixture() {
   const events: string[] = [];
   const tx = {
@@ -41,8 +33,8 @@ function fixture() {
 describe('credential SQL transaction lifetime', () => {
   it.each([false, true])('drains an admitted nested operation before commit or rollback (failure=%s)', async (failure) => {
     const { repository, events } = fixture();
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const operation = repository.withCredentialTransaction(async () => {
       void repository.withCredentialTransaction(async (nested) => {
         entered.resolve();
@@ -69,7 +61,7 @@ describe('credential SQL transaction lifetime', () => {
 
   it('refuses a detached query inherited from a closed SQL scope', async () => {
     const { repository, tx } = fixture();
-    const start = deferred();
+    const start = Promise.withResolvers<void>();
     let detached!: Promise<unknown>;
     await repository.withCredentialTransaction(async () => {
       detached = start.promise.then(() => repository.getUserById(1));
@@ -81,8 +73,8 @@ describe('credential SQL transaction lifetime', () => {
 
   it('rolls back when an admitted unawaited child fails after the outer callback returns', async () => {
     const { repository, events } = fixture();
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const operation = repository.withCredentialTransaction(async () => {
       void repository
         .withCredentialTransaction(async () => {

@@ -15,13 +15,7 @@ export function useOrbisUpdateOffer(host: UseQueryResult<CoreUpdateStatus>, buil
   const installed = build.data?.version;
   const base = build.data?.runtipiCompatibility?.replace(/^v/, '') ?? '';
   const orbisUpdateAvailable = !build.isError && availableOrbisUpdate(latest, build.data);
-  const eligibilityOptions = orbisUpdateEligibilityOptions(
-    latest?.tag ?? '',
-    user.id,
-    installed ?? '',
-    base,
-    host.data?.capabilities?.includes('runtipi-412-update.v1') === true,
-  );
+  const eligibilityOptions = orbisUpdateEligibilityOptions(latest?.tag ?? '', user.id, installed ?? '', base);
   const eligibility = useQuery({
     ...eligibilityOptions,
     enabled: visible && !busy && user.operator && orbisUpdateAvailable && Boolean(base && host.data?.available),

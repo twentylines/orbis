@@ -1,4 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type PointerEvent, type KeyboardEvent } from 'react';
+import { useReducedMotion } from './motion-preferences';
 import { workspaceDropTarget } from './workspace-drop-target';
 
 export function reorderAt<T>(items: readonly T[], source: T, target: T, strategy: 'insert' | 'swap' = 'insert'): T[] {
@@ -24,6 +25,7 @@ export function useWorkspaceSortable<T extends string>(
   activationDistance = 10,
 ) {
   const group = useId();
+  const reduced = useReducedMotion();
   const nodes = useRef(new Map<T, HTMLElement>());
   const callbacks = useRef({ items, commit, enabled, strategy, activationDistance });
   callbacks.current = { items, commit, enabled, strategy, activationDistance };
@@ -89,7 +91,6 @@ export function useWorkspaceSortable<T extends string>(
   );
   useLayoutEffect(() => {
     if (!enabled) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     for (const id of order) {
       const node = nodes.current.get(id);
       if (!node) continue;
@@ -113,7 +114,10 @@ export function useWorkspaceSortable<T extends string>(
       grip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
     }
     focusAfterMove.current = null;
-  }, [order, enabled, picked, group]);
+  }, [order, enabled, picked, group, reduced]);
+  useLayoutEffect(() => {
+    if (reduced) for (const animation of animations.current.values()) animation.cancel();
+  }, [reduced]);
   useLayoutEffect(() => {
     if (!enabled) {
       clearPointer();

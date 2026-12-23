@@ -1,5 +1,5 @@
+import { sha256Hex, isRecord } from '@/common/values';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
-import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 import type { AppEventFormInput } from '@/modules/queue/entities/app-events';
 import { type AppInfo, type DynamicComposeSchemaYaml, type XRuntipiServiceParams } from '@runtipi/common/schemas';
@@ -84,7 +84,7 @@ function portRange(value: unknown) {
 }
 
 function portBinding(port: unknown): Record<string, unknown> | null {
-  if (port && typeof port === 'object' && !Array.isArray(port)) return port as Record<string, unknown>;
+  if (isRecord(port)) return port as Record<string, unknown>;
   const match = typeof port === 'string' && shortPort.exec(port);
   return match ? { host_ip: match[1], published: match[2], target: match[3], protocol: match[4] } : null;
 }
@@ -252,7 +252,7 @@ export class DockerComposeBuilder {
     if (umbrel) {
       // Original Umbrel hostnames exist only on this app's isolated network. Shared
       // network DNS uses unique service keys, so separate imported apps cannot collide.
-      const prefix = `umbrel_${createHash('sha256').update(appUrn).digest('hex').slice(0, 20)}_`;
+      const prefix = `umbrel_${sha256Hex(appUrn).slice(0, 20)}_`;
       const rename = (name: string) => `${prefix}${name}`;
       inputCopy.services = Object.fromEntries(
         Object.entries(inputCopy.services).map(([name, service]) => {

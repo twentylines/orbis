@@ -104,15 +104,7 @@ export class AppValidationService {
     }
   }
 
-  public async validateInstallSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId?: number) {
-    assertUmbrelRuntimeAccess(appInfo, form);
-    await this.validateDemoModeLimit(excludeAppId);
-    this.validateDomainSettings(form);
-    this.validateArchitecture(appUrn, appInfo);
-    this.validateMinTipiVersion(appUrn, appInfo.min_tipi_version);
-    this.validateExposability(appUrn, appInfo, form);
-    this.validateForceExpose(appUrn, appInfo, form.exposed);
-
+  private async validateClaims(form: ParsedForm, excludeAppId?: number) {
     if (form.exposed && form.domain) {
       await this.validateDomainUniqueness(form.domain, excludeAppId);
     }
@@ -126,22 +118,22 @@ export class AppValidationService {
     }
   }
 
+  public async validateInstallSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId?: number) {
+    assertUmbrelRuntimeAccess(appInfo, form);
+    await this.validateDemoModeLimit(excludeAppId);
+    this.validateDomainSettings(form);
+    this.validateArchitecture(appUrn, appInfo);
+    this.validateMinTipiVersion(appUrn, appInfo.min_tipi_version);
+    this.validateExposability(appUrn, appInfo, form);
+    this.validateForceExpose(appUrn, appInfo, form.exposed);
+    await this.validateClaims(form, excludeAppId);
+  }
+
   public async validateUpdateConfigSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId: number) {
     assertUmbrelRuntimeAccess(appInfo, form);
     this.validateDomainSettings(form);
     this.validateExposability(appUrn, appInfo, form);
     this.validateForceExpose(appUrn, appInfo, form.exposed);
-
-    if (form.exposed && form.domain) {
-      await this.validateDomainUniqueness(form.domain, excludeAppId);
-    }
-
-    if (form.exposedLocal && form.localSubdomain) {
-      await this.validateLocalSubdomainUniqueness(form.localSubdomain, excludeAppId);
-    }
-
-    if (form.openPort && form.port) {
-      await this.validatePortUniqueness(form.port, excludeAppId);
-    }
+    await this.validateClaims(form, excludeAppId);
   }
 }

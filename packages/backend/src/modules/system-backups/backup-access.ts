@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
 
@@ -8,7 +9,7 @@ export function backupOperator(request: Request) {
 }
 
 export function backupCredentials(body: unknown, passphrase = false) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Confirm this action with your account password.');
+  if (!isRecord(body)) throw new BadRequestException('Confirm this action with your account password.');
   const value = body as Record<string, unknown>;
   if (
     Object.keys(value).some((key) => !['password', 'totpCode', ...(passphrase ? ['passphrase'] : [])].includes(key)) ||
@@ -24,7 +25,7 @@ export function backupCredentials(body: unknown, passphrase = false) {
 }
 export function optionalBackupCredentials(body: unknown): { password: string; totpCode?: string } | undefined {
   if (body === undefined) return undefined;
-  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Choose a valid backup authorization.');
+  if (!isRecord(body)) throw new BadRequestException('Choose a valid backup authorization.');
   if (!Object.keys(body).length) return undefined;
   return backupCredentials(body);
 }

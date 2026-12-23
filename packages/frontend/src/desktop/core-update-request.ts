@@ -10,7 +10,8 @@ export const coreApplyTimeoutMs = 135_000;
 const submittedUpdateKey = 'orbis-core-submitted-update-v1';
 // Age out stale reload hints, never an open progress screen.
 const submittedUpdateWaitMs = 30 * 60_000;
-let interrupted: (SubmittedUpdate & { rejected: boolean }) | null = null;
+export const submissionHadItsChance = ({ expiresAt }: SubmittedUpdate) => expiresAt - submittedUpdateWaitMs + coreApplyTimeoutMs < Date.now();
+let interrupted: (SubmittedUpdate & { rejected?: string }) | null = null;
 const interruptedSnapshot = () => interrupted;
 export function useInterruptedSubmission() {
   return useSyncExternalStore(subscribe, interruptedSnapshot, noPreparation);
@@ -145,7 +146,8 @@ export async function duringCoreUpdateRequest<T>(
     if (submission && accepted?.id !== submission.id) {
       const rejected = updateRequestRejected(error);
       if (rejected) clearSavedSubmission(submission.id);
-      interrupted = { ...submission, rejected };
+      const reason = error instanceof Error && error.message.trim();
+      interrupted = { ...submission, ...(rejected ? { rejected: reason || 'Check Updates and try again.' } : {}) };
     }
     throw error;
   } finally {

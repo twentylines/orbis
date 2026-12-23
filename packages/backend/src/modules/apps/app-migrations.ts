@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { isMissing, exists } from '@/common/read-private-file';
+import { sha256Hex } from '@/common/values';
 import { constants, type BigIntStats } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +10,6 @@ const packageLimit = 4 * 1024 * 1024;
 const invalid = () => new Error('Invalid application migration file.');
 const directoryIdentity = (stat: BigIntStats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].join(':');
 const fileIdentity = (stat: BigIntStats) => [directoryIdentity(stat), stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
-const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 export type AppMigrationSource = Readonly<{ id: string; sha256: string; bytes: Buffer }>;
 
@@ -66,16 +66,9 @@ async function readPackage(packageDirectory: string, selectedIds?: readonly stri
     try {
       await pin(directory);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw invalid();
+      if (!isMissing(error)) throw invalid();
       await verify();
-      await fs.lstat(directory).then(
-        () => {
-          throw invalid();
-        },
-        (absent: NodeJS.ErrnoException) => {
-          if (absent.code !== 'ENOENT') throw absent;
-        },
-      );
+      if (await exists(directory)) throw invalid();
       await verify();
       if (selectedIds?.length) throw invalid();
       return Object.freeze({ ids: Object.freeze([]), sources: Object.freeze([]) });
@@ -128,7 +121,7 @@ async function readPackage(packageDirectory: string, selectedIds?: readonly stri
         bytes += length;
         if (bytes > packageLimit) throw new Error('Application migration package is too large.');
         result.push(
-          Object.freeze({ id: name.slice(0, -4), sha256: hash(buffer.subarray(0, length)), bytes: Buffer.from(buffer.subarray(0, length)) }),
+          Object.freeze({ id: name.slice(0, -4), sha256: sha256Hex(buffer.subarray(0, length)), bytes: Buffer.from(buffer.subarray(0, length)) }),
         );
       } finally {
         await handle.close();

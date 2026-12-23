@@ -1,7 +1,7 @@
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
-import { DialogFooter } from '@/components/ui/Dialog';
-import { Switch } from '@/components/ui/Switch';
+import { DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useUserContext } from '@/context/user-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import type { FrameworkSetting, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';

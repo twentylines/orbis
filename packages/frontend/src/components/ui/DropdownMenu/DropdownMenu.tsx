@@ -1,7 +1,7 @@
 'use client';
 
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
-import { IconChevronDown, IconChevronRight } from '@tabler/icons-react';
+import { IconChevronDown } from '@tabler/icons-react';
 import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
@@ -45,29 +45,6 @@ export function DropdownMenuChevron() {
 }
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;
-
-const DropdownMenuSubTrigger = ({
-  className,
-  inset,
-  children,
-  ...props
-}: React.ComponentProps<typeof DropdownMenuPrimitive.SubTrigger> & {
-  inset?: boolean;
-}) => (
-  <DropdownMenuPrimitive.SubTrigger className={clsx('dropdown-item orbis-menu-item', inset && 'ps-8', className)} {...props}>
-    {children}
-    <IconChevronRight className="orbis-menu-sub-chevron" size={18} stroke={1.75} aria-hidden="true" />
-  </DropdownMenuPrimitive.SubTrigger>
-);
-
-const DropdownMenuSubContent = ({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.SubContent>) => {
-  const boundary = dropdownBoundaryOptions(useContext(MenuBoundaryContext));
-  return (
-    <DropdownMenuPrimitive.Portal {...boundary.portal}>
-      <DropdownMenuPrimitive.SubContent {...boundary.content} className={clsx('orbis-dropdown-menu', className)} {...props} />
-    </DropdownMenuPrimitive.Portal>
-  );
-};
 
 const menuTrigger = (menu: HTMLDivElement | null) => {
   const id = menu?.getAttribute('aria-labelledby');
@@ -155,14 +132,4 @@ const DropdownMenuSeparator = ({ className, ...props }: React.ComponentProps<typ
   <DropdownMenuPrimitive.Separator className={clsx('dropdown-divider', className)} {...props} />
 );
 
-export {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuSubTrigger,
-  DropdownMenuContent,
-  DropdownMenuSubContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuGroup,
-  DropdownMenuSeparator,
-};
+export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuGroup, DropdownMenuSeparator };

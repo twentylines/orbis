@@ -2,7 +2,7 @@ import { createAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { StartAppCommand } from '@/modules/app-lifecycle/commands/start-app-command';
+import { StartAppCommand } from '@/modules/app-lifecycle/commands/power-app-commands';
 import { DockerService } from '@/modules/docker/docker.service';
 import { EnvUtils } from '@/modules/env/env.utils';
 import type { ModuleRef } from '@nestjs/core';
@@ -342,146 +342,36 @@ describe('AppHelpers', () => {
       expect(writtenEnv().get('TEST_VAR')).toBe('test=value');
     });
 
-    it('should use default value when form field is not provided', async () => {
-      // Arrange
-      const appInfoWithDefaults = {
-        ...mockAppInfo,
-        form_fields: [
-          {
-            env_variable: 'TEXT_WITH_DEFAULT',
-            label: 'Text Field',
-            type: 'text' as const,
-            default: 'default-text-value',
-            required: false,
-          },
-          {
-            env_variable: 'NUMBER_WITH_DEFAULT',
-            label: 'Number Field',
-            type: 'number' as const,
-            default: 42,
-            required: false,
-          },
-          {
-            env_variable: 'BOOLEAN_WITH_DEFAULT',
-            label: 'Boolean Field',
-            type: 'boolean' as const,
-            default: true,
-            required: false,
-          },
-        ],
-      };
-      appFilesManager.getInstalledAppInfo.mockResolvedValue(appInfoWithDefaults);
-
-      // Act
-      await appHelpers.generateEnvFile(testAppUrn, {});
-
-      // Assert
-      expect(writtenEnv().get('TEXT_WITH_DEFAULT')).toBe('default-text-value');
-      expect(writtenEnv().get('NUMBER_WITH_DEFAULT')).toBe('42');
-      expect(writtenEnv().get('BOOLEAN_WITH_DEFAULT')).toBe('true');
+    const field = (type: 'text' | 'number' | 'boolean', value: string | number | boolean) => ({
+      env_variable: `${type.toUpperCase()}_WITH_DEFAULT`,
+      label: `${type} field`,
+      type,
+      default: value,
+      required: false,
     });
 
-    it('should use default value when form field is empty string', async () => {
-      // Arrange
-      const appInfoWithDefaults = {
-        ...mockAppInfo,
-        form_fields: [
-          {
-            env_variable: 'TEXT_WITH_DEFAULT',
-            label: 'Text Field',
-            type: 'text' as const,
-            default: 'default-value',
-            required: false,
-          },
-        ],
-      };
-      appFilesManager.getInstalledAppInfo.mockResolvedValue(appInfoWithDefaults);
-
-      // Act - passing empty string from form
-      await appHelpers.generateEnvFile(testAppUrn, { TEXT_WITH_DEFAULT: '' });
-
-      // Assert - should use default value, not empty string
-      expect(writtenEnv().get('TEXT_WITH_DEFAULT')).toBe('default-value');
+    it.each([
+      [
+        'a missing value',
+        [field('text', 'default-text-value'), field('number', 42), field('boolean', true)],
+        {},
+        { TEXT_WITH_DEFAULT: 'default-text-value', NUMBER_WITH_DEFAULT: '42', BOOLEAN_WITH_DEFAULT: 'true' },
+      ],
+      ['an empty text', [field('text', 'default-value')], { TEXT_WITH_DEFAULT: '' }, { TEXT_WITH_DEFAULT: 'default-value' }],
+    ])('should use the default for %s', async (_name, form_fields, form, expected) => {
+      appFilesManager.getInstalledAppInfo.mockResolvedValue({ ...mockAppInfo, form_fields });
+      await appHelpers.generateEnvFile(testAppUrn, form);
+      expect(Object.fromEntries(writtenEnv())).toMatchObject(expected);
     });
 
-    it('should override default value when form provides a value', async () => {
-      // Arrange
-      const appInfoWithDefaults = {
-        ...mockAppInfo,
-        form_fields: [
-          {
-            env_variable: 'TEXT_WITH_DEFAULT',
-            label: 'Text Field',
-            type: 'text' as const,
-            default: 'default-value',
-            required: false,
-          },
-          {
-            env_variable: 'BOOLEAN_WITH_DEFAULT',
-            label: 'Boolean Field',
-            type: 'boolean' as const,
-            default: true,
-            required: false,
-          },
-        ],
-      };
-      appFilesManager.getInstalledAppInfo.mockResolvedValue(appInfoWithDefaults);
-
-      // Act - passing custom values from form
-      await appHelpers.generateEnvFile(testAppUrn, {
-        TEXT_WITH_DEFAULT: 'custom-value',
-        BOOLEAN_WITH_DEFAULT: false,
-      });
-
-      // Assert - should use form values, not defaults
-      expect(writtenEnv().get('TEXT_WITH_DEFAULT')).toBe('custom-value');
-      expect(writtenEnv().get('BOOLEAN_WITH_DEFAULT')).toBe('false');
-    });
-
-    it('should handle number zero as valid form value and not use default', async () => {
-      // Arrange
-      const appInfoWithDefaults = {
-        ...mockAppInfo,
-        form_fields: [
-          {
-            env_variable: 'NUMBER_WITH_DEFAULT',
-            label: 'Number Field',
-            type: 'number' as const,
-            default: 100,
-            required: false,
-          },
-        ],
-      };
-      appFilesManager.getInstalledAppInfo.mockResolvedValue(appInfoWithDefaults);
-
-      // Act - passing 0 as the value (which is falsy)
-      await appHelpers.generateEnvFile(testAppUrn, { NUMBER_WITH_DEFAULT: 0 });
-
-      // Assert - should use 0, not the default
-      expect(writtenEnv().get('NUMBER_WITH_DEFAULT')).toBe('0');
-    });
-
-    it('should handle false as valid form value and not use default', async () => {
-      // Arrange
-      const appInfoWithDefaults = {
-        ...mockAppInfo,
-        form_fields: [
-          {
-            env_variable: 'BOOLEAN_WITH_DEFAULT',
-            label: 'Boolean Field',
-            type: 'boolean' as const,
-            default: true,
-            required: false,
-          },
-        ],
-      };
-      appFilesManager.getInstalledAppInfo.mockResolvedValue(appInfoWithDefaults);
-
-      // Act - passing false as the value
-      await appHelpers.generateEnvFile(testAppUrn, { BOOLEAN_WITH_DEFAULT: false });
-
-      // Assert - should use false, not the default
-      expect(writtenEnv().get('BOOLEAN_WITH_DEFAULT')).toBe('false');
+    it.each([
+      ['a text', field('text', 'default-value'), 'custom-value'],
+      ['zero', field('number', 100), 0],
+      ['false', field('boolean', true), false],
+    ])('should prefer %s from the form over the default', async (_name, form_field, value) => {
+      appFilesManager.getInstalledAppInfo.mockResolvedValue({ ...mockAppInfo, form_fields: [form_field] });
+      await appHelpers.generateEnvFile(testAppUrn, { [form_field.env_variable]: value });
+      expect(writtenEnv().get(form_field.env_variable)).toBe(String(value));
     });
   });
 });

@@ -14,7 +14,6 @@ const locations = Object.fromEntries(groups.map((name) => [name, path.join(root,
   (typeof groups)[number],
   string
 >;
-const sources = Object.fromEntries(groups.map((name) => [name, path.join(root, 'source', name)])) as typeof locations;
 const logger = { info: () => undefined, debug: () => undefined, error: () => undefined, warn: () => undefined } as unknown as LoggerService;
 const stopAtCheckpoint = async () => {
   process.stdout.write('CHECKPOINT\n');
@@ -47,14 +46,12 @@ const transaction = new RestoreTransaction(
   () => path.join(root, 'data', 'state', 'app-restores'),
   () => locations,
 );
-await transaction.replace(
-  createAppUrn('demo', 'store'),
-  boundary === 'extracting'
-    ? async (directory) => {
-        await fs.promises.writeFile(path.join(directory, 'partial'), 'unfinished extraction');
-        await stopAtCheckpoint();
-        return sources;
-      }
-    : sources,
-);
+await transaction.replace(createAppUrn('demo', 'store'), async (directory) => {
+  if (boundary === 'extracting') {
+    await fs.promises.writeFile(path.join(directory, 'partial'), 'unfinished extraction');
+    await stopAtCheckpoint();
+  }
+  for (const name of groups) await fs.promises.cp(path.join(root, 'source', name), path.join(directory, name), { recursive: true });
+  return Object.fromEntries(groups.map((name) => [name, path.join(directory, name)])) as typeof locations;
+});
 throw new Error('Crash boundary was not reached');

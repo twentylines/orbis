@@ -1,3 +1,4 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { batchLifecycleChanged } from '@/desktop/app-event-cache';
 import { restartAllAppsMutation, startAllAppsMutation, stopAllAppsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useRef, useState } from 'react';
@@ -10,8 +11,7 @@ import {
 } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import type { TranslatableError } from '@/types/error.types';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { IconAdjustmentsHorizontal, IconPlayerPause, IconPlayerPlay, IconRotateClockwise } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -56,6 +56,7 @@ export function BatchActionsMenu() {
 
 function BatchActionButton({ action, open, setReview }: { action: Action; open: boolean; setReview: (action: Action | null) => void }) {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const anchor = useRef<HTMLDivElement>(null);
   const close = () => setReview(null);
   const { mutation, Icon } = actions[action];
@@ -67,9 +68,7 @@ function BatchActionButton({ action, open, setReview }: { action: Action; open: 
     onSuccess: () => {
       toast.loading(t(`MY_APPS_${action}_ALL_IN_PROGRESS`), { duration: 3000 });
     },
-    onError: (error: TranslatableError) => {
-      toast.error(t(error.message, error.intlParams));
-    },
+    onError: showError,
   });
 
   return (

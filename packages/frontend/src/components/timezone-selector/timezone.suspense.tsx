@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Select, SelectTrigger, SelectValue } from '../ui/Select';
+import { Select, SelectTrigger, SelectValue } from '../ui/Select/Select';
 
 export const TimeZoneSuspense = () => {
   const { t } = useTranslation();

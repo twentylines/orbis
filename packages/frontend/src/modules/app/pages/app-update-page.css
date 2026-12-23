@@ -47,7 +47,6 @@
 
 .app-update .breadcrumb {
   gap: 8px;
-  flex-wrap: wrap;
 }
 
 .app-update .breadcrumb > li {
@@ -56,7 +55,8 @@
 }
 
 .app-update-footer,
-.app-update-navigation {
+.app-update-navigation,
+.app-update-review-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -79,11 +79,6 @@
 }
 
 .app-update-review-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
   padding: 16px;
   margin-bottom: 16px;
   border-radius: 16px;

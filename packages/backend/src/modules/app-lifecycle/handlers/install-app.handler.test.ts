@@ -21,7 +21,7 @@ import { mock } from 'vitest-mock-extended';
 import { AppValidationService } from '../services/app-validation.service';
 import { StatusManagerService } from '../services/status-manager.service';
 import { InstallAppHandler } from './install-app.handler';
-import { StartAppHandler } from './start-app.handler';
+import { AppStateHandler } from './app-state.handler';
 
 const appUrn = 'rehearsal-app:orbis-qa' as AppUrn;
 let directory: string;
@@ -40,7 +40,7 @@ const createFixture = () => {
   const statusManager = mock<StatusManagerService>();
   const validationService = mock<AppValidationService>();
   const marketplaceService = mock<MarketplaceService>();
-  const startAppHandler = mock<StartAppHandler>();
+  const appState = mock<AppStateHandler>();
   const appInfo = createMockAppInfo({ tipi_version: 1, port: 18991 });
   appRepository.getAppByUrn.mockResolvedValue(undefined);
   marketplaceService.getAppInfoFromAppStoreOrInstalled.mockResolvedValue(appInfo);
@@ -59,14 +59,14 @@ const createFixture = () => {
     statusManager,
     validationService,
     marketplaceService,
-    startAppHandler,
+    appState,
     appStoreRepository,
     mutex,
     config,
     mock<LoggerService>(),
     jobs,
   );
-  return { jobs, handler, appRepository, appStoreRepository, appEventsQueue, statusManager, validationService, appInfo, mutex, startAppHandler };
+  return { jobs, handler, appRepository, appStoreRepository, appEventsQueue, statusManager, validationService, appInfo, mutex, appState };
 };
 
 describe('InstallAppHandler backup retention', () => {
@@ -79,7 +79,7 @@ describe('InstallAppHandler backup retention', () => {
 
     expect(fixture.appRepository.updateAppById).not.toHaveBeenCalled();
     expect(fixture.appRepository.createApp).not.toHaveBeenCalled();
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(fixture.appEventsQueue.publish).not.toHaveBeenCalled();
     expect(existing.config).toEqual({ SECRET: 'saved' });
   });
@@ -102,7 +102,7 @@ describe('InstallAppHandler backup retention', () => {
     expect(fixture.appRepository.createApp).toHaveBeenCalledOnce();
     expect(fixture.appEventsQueue.publish).toHaveBeenCalledOnce();
     expect(fixture.appRepository.updateAppById).not.toHaveBeenCalled();
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(installed?.port).toBe(18993);
   });
 
@@ -237,12 +237,12 @@ describe('InstallAppHandler backup retention', () => {
   it('releases the store lock before restarting an existing installed app', async () => {
     const fixture = createFixture();
     fixture.appRepository.getAppByUrn.mockResolvedValue(createMockApp());
-    fixture.startAppHandler.execute.mockImplementation(async () => {
+    fixture.appState.start.mockImplementation(async () => {
       expect(fixture.mutex.resourceLocks.has(appStoreLockKey('orbis-qa'))).toBe(false);
-      return { requestId: 'existing-app' };
+      return { requestId: 'existing-app', finished: Promise.resolve() };
     });
 
-    expect(await fixture.handler.execute(appUrn, { form: {} })).toEqual({ requestId: 'existing-app' });
+    expect(await fixture.handler.execute(appUrn, { form: {} })).toMatchObject({ requestId: 'existing-app' });
     expect(fixture.appRepository.createApp).not.toHaveBeenCalled();
   });
 
@@ -267,7 +267,7 @@ describe('InstallAppHandler backup retention', () => {
     await expect(fixture.handler.execute(appUrn, { form: {} })).rejects.toThrow('current app install');
 
     expect(fixture.appRepository.updateAppById).not.toHaveBeenCalled();
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
   });
 });
 import fs from 'node:fs/promises';
@@ -314,7 +314,7 @@ it.each(['pending', 'admitted-while-waiting'] as const)('preserves existing app 
   expect(f.appRepository.updateAppById).not.toHaveBeenCalled();
   expect(f.appRepository.createApp).not.toHaveBeenCalled();
   expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
-  expect(f.startAppHandler.execute).not.toHaveBeenCalled();
+  expect(f.appState.start).not.toHaveBeenCalled();
   expect(f.mutex.resourceLocks.size).toBe(0);
 });
 
@@ -325,7 +325,7 @@ it('installs a saved custom draft through the queue without creating another row
   fixture.appRepository.getAppByUrn.mockResolvedValue(draft);
   fixture.appRepository.reserveCustomDraft.mockResolvedValue({ ...draft, status: 'installing' });
   await fixture.handler.execute(customUrn, { form: { maxBackups: 9 } });
-  expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+  expect(fixture.appState.start).not.toHaveBeenCalled();
   expect(fixture.appRepository.createApp).not.toHaveBeenCalled();
   expect(fixture.appEventsQueue.publish).toHaveBeenCalledWith(expect.objectContaining({ appUrn: customUrn, command: 'install' }));
 });
@@ -357,7 +357,7 @@ it('retains draft identity and accepted settings when the queue refuses delivery
   expect(f.appRepository.deleteInstallReservation).toHaveBeenCalledOnce();
   expect(f.row()).toMatchObject({ id: 19, createdAt: 1000, status: 'missing', config: { maxBackups: 9 } });
   await expect(f.handler.requireNoInstallHold(f.urn)).resolves.toBeUndefined();
-  expect(f.startAppHandler.execute).not.toHaveBeenCalled();
+  expect(f.appState.start).not.toHaveBeenCalled();
 });
 
 it.each([true, false])('preserves the draft origin through worker ownership and settlement: statePreserved %s', async (statePreserved) => {
@@ -401,7 +401,7 @@ it('preserves a provisional hold if the draft reservation reply is lost', async 
   f.appRepository.reserveCustomDraft.mockResolvedValue(undefined);
   await expect(f.handler.execute(f.urn, { form: {} })).rejects.toThrow('custom app changed');
   expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
-  expect(f.startAppHandler.execute).not.toHaveBeenCalled();
+  expect(f.appState.start).not.toHaveBeenCalled();
   await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow('needs review');
 });
 
@@ -411,7 +411,7 @@ it('does not reinstall an existing migrated custom app as an uninstalled draft',
   await expect(f.handler.execute(f.urn, { form: {} })).rejects.toThrow('existing app storage');
   expect(f.appRepository.reserveCustomDraft).not.toHaveBeenCalled();
   expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
-  expect(f.startAppHandler.execute).not.toHaveBeenCalled();
+  expect(f.appState.start).not.toHaveBeenCalled();
 });
 
 it('checks other apps for conflicts while allowing a draft to retain its own port and domain', async () => {

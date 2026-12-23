@@ -68,7 +68,7 @@ async function tlsTest(
 const send = (port: string, pem?: string, hostname = 'source.example.test') =>
   clusterRequest(
     `https://${hostname}:${port}`,
-    '/api/cluster/accept',
+    '/api/cluster/peer',
     { code: 'disposable-pairing-code', secret: 'disposable-secret' },
     {},
     false,
@@ -84,7 +84,7 @@ it('uses the explicitly approved private root for a real verified TLS handshake,
       rejectUnauthorized: true,
       agent: false,
       ca: new X509Certificate(fixture.root).toString(),
-      path: '/api/cluster/accept',
+      path: '/api/cluster/peer',
     });
     expect(requests[0]?.checkServerIdentity).toBeUndefined();
   });
@@ -128,9 +128,7 @@ it('refuses mixed/private-public DNS or HTTP-with-certificate before opening any
     { address: '8.8.8.8', family: 4 },
   ];
   await expect(send('8443', fixture.root)).rejects.toThrow('public targets are refused');
-  await expect(clusterRequest('http://192.168.20.5', '/api/cluster/accept', {}, {}, true, certificate(fixture.root))).rejects.toThrow(
-    'requires HTTPS',
-  );
+  await expect(clusterRequest('http://192.168.20.5', '/api/cluster/peer', {}, {}, true, certificate(fixture.root))).rejects.toThrow('requires HTTPS');
   expect(request).not.toHaveBeenCalled();
 });
 it('bounds an unresolved DNS request without opening a TLS connection', async () => {

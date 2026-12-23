@@ -1,25 +1,25 @@
-import { releaseNeverStartedInstall, reconcileFreshInstall } from './commands/resume-fresh-install';
+import { abandonFailedInstall, releaseNeverStartedInstall, reconcileFreshInstall } from './commands/resume-fresh-install';
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
-import { DockerService, type RestoreComposeStart } from '../docker/docker.service';
+import { DockerService } from '../docker/docker.service';
 import { DOCKERODE } from '../docker/docker.module';
-import type { AppEventFormInput, appEventSchema } from '../queue/entities/app-events';
+import type { appEventSchema } from '../queue/entities/app-events';
 import { BackupAppCommand } from './commands/backup-app-command';
 import { GenerateAppEnvCommand } from './commands/generate-env-command';
 import { InstallAppCommand } from './commands/install-app-command';
+import type { ReplaceDelivery } from './commands/replace-app-data';
 import { ResetAppCommand } from './commands/reset-app-command';
-import { RestartAppCommand } from './commands/restart-app-command';
+import { RestartAppCommand } from './commands/power-app-commands';
 import { RestoreAppCommand } from './commands/restore-app-command';
-import { StartAppCommand } from './commands/start-app-command';
-import { StopAppCommand } from './commands/stop-app-command';
+import { StartAppCommand } from './commands/power-app-commands';
+import { StopAppCommand } from './commands/power-app-commands';
 import { UninstallAppCommand } from './commands/uninstall-app-command';
 import { UpdateAppCommand } from './commands/update-app-command';
 import { TasksService } from '../tasks/tasks.service';
 import type { InstallRequestOwnership } from './install-request-receipt';
 import { reconcileAppUpdateCommit, resumeAppUpdate } from './commands/resume-app-update';
-import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
-import type { appEventResultSchema } from '../queue/entities/app-events';
+import type { AppJobContext } from './services/app-job.service';
 
 @Injectable()
 export class AppLifecycleCommandFactory {
@@ -28,25 +28,12 @@ export class AppLifecycleCommandFactory {
     @Inject(DOCKERODE) private readonly docker: Dockerode,
   ) {}
 
-  async resumeRestoredApp(appUrn: typeof appEventSchema.infer.appUrn, form: AppEventFormInput, start: RestoreComposeStart) {
-    const result = await new StartAppCommand(this.moduleRef, this.docker).execute(appUrn, form, start);
-    if (!result.success) throw new Error(result.message);
-  }
-
-  beginJob(event: JobEvent, resuming: boolean) {
-    return this.moduleRef.get(AppJobService, { strict: false }).begin(event, resuming);
-  }
-
-  finishJob(event: JobEvent, context: AppJobContext, result: typeof appEventResultSchema.infer) {
-    return this.moduleRef.get(AppJobService, { strict: false }).finish(event, context, result);
-  }
-
   discardResetAppUpdate(appUrn: typeof appEventSchema.infer.appUrn) {
     return this.moduleRef.get(DockerService, { strict: false }).discardResetAppUpdate(appUrn);
   }
 
-  createCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership, job?: AppJobContext) {
-    const command = this.createUncheckedCommand(eventData, ownership);
+  createCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership, job?: AppJobContext, delivery?: ReplaceDelivery) {
+    const command = this.createUncheckedCommand(eventData, ownership, delivery);
     if (job) command.setJobContext(job);
     command.setProgressReporter(async (phase) => {
       try {
@@ -60,8 +47,15 @@ export class AppLifecycleCommandFactory {
         const service = this.moduleRef.get(DockerService, { strict: false });
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
           const guard = await service.readAppImageUpdateGuard(appUrn);
-          if (guard?.version === 2 && guard.phase === 'activation-attempted') {
-            await releaseNeverStartedInstall(this.moduleRef, this.docker, appUrn, guard.requestId, guard.id);
+          if (guard?.version === 2) {
+            const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
+            const released =
+              guard.phase === 'activation-attempted' &&
+              (await releaseNeverStartedInstall(...install).then(
+                () => true,
+                () => false,
+              ));
+            if (!released && (await abandonFailedInstall(...install)) && command instanceof UninstallAppCommand) command.unfinished = true;
           }
         }
         await service.requireAppImagePinUpdate(appUrn);
@@ -96,7 +90,7 @@ export class AppLifecycleCommandFactory {
     });
   }
 
-  private createUncheckedCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership) {
+  private createUncheckedCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership, delivery?: ReplaceDelivery) {
     const command = eventData.command;
 
     switch (command) {
@@ -111,11 +105,11 @@ export class AppLifecycleCommandFactory {
       case 'uninstall':
         return new UninstallAppCommand(this.moduleRef, this.docker, eventData.removeBackups ?? false);
       case 'reset':
-        return new ResetAppCommand(this.moduleRef, this.docker);
+        return new ResetAppCommand(this.moduleRef, this.docker, eventData, delivery);
       case 'backup':
         return new BackupAppCommand(this.moduleRef, this.docker);
       case 'restore':
-        return new RestoreAppCommand(this.moduleRef, this.docker, eventData.filename);
+        return new RestoreAppCommand(this.moduleRef, this.docker, eventData, delivery);
       case 'generate_env':
         return new GenerateAppEnvCommand(this.moduleRef, this.docker, eventData.settingsBinding);
       case 'update':

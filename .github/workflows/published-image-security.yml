@@ -19,16 +19,23 @@ jobs:
       fail-fast: false
       matrix:
         channel: [stable, nightly]
-    name: Scan ${{ matrix.channel }} on AMD64 and ARM64
-    runs-on: ubuntu-24.04
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install OCI reader
+      - name: Scan the newest ${{ matrix.channel }} release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install --no-install-recommends -y skopeo
-      - name: Verify live channel and scan both published images
-        run: python3 -IB .github/scripts/orbis-published-scan.py ${{ matrix.channel }}
+          gh release list --exclude-drafts --limit 30 --json tagName,isPrerelease > releases.json
+          tag=$(jq -r '[.[] | select(${{ matrix.channel == 'nightly' && 'true' || '(.isPrerelease | not)' }})][0].tagName // empty' releases.json)
+          [[ -n "$tag" ]] || { echo 'Nothing is published on this channel.'; exit 0; }
+          mkdir release
+          gh release download "$tag" --pattern '*release-manifest.json' --dir release
+          image=$(jq -r '"\(.image)@\(.digest)"' release/*release-manifest.json)
+          echo "$tag: $image"
+          docker pull --quiet "$image"
+          bash scripts/release/scan.sh "$image"

@@ -26,7 +26,8 @@
   text-underline-offset: 5px;
 }
 .host-history-device-state,
-.host-history-coverage {
+.host-history-coverage,
+.host-history-choice > span {
   font-size: 0.875em;
   color: var(--desktop-status-muted);
   line-height: 1.6;
@@ -53,9 +54,6 @@
 }
 .host-history-choice > span {
   display: block;
-  font-size: 0.875em;
-  line-height: 1.6;
-  color: var(--desktop-status-muted);
 }
 .host-history-device .orbis-select-value,
 .host-history-device .orbis-select-value > span,
@@ -113,7 +111,8 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 24em), 1fr));
   gap: 28px;
 }
-.host-history-chart {
+.host-history-chart,
+.host-device-network-readings {
   min-width: 0;
 }
 .host-history-chart > header {
@@ -151,10 +150,6 @@
   overflow-anchor: none;
 }
 
-.monitor-device-pages > [hidden] {
-  display: none;
-}
-
 .monitor-device-pages > [data-device-page] {
   animation: monitor-device-page-in 230ms cubic-bezier(0.22, 0.75, 0.32, 1) backwards;
 }
@@ -179,10 +174,7 @@
 }
 
 .monitor-device-back {
-  min-height: 44px;
-  gap: 8px;
   margin-block-end: 16px;
-  white-space: normal;
 }
 
 @media (max-width: 1099px), (max-height: 639px) {
@@ -199,10 +191,6 @@
 
 :root[data-orbis-motion="reduced"] .monitor-device-pages > [data-device-page] {
   animation: none;
-}
-
-.host-device-network-readings {
-  min-width: 0;
 }
 
 .host-device-network-more {
@@ -232,8 +220,7 @@
 .monitor-history-help {
   flex: 0 0 44px;
   display: inline-grid;
-  align-items: center;
-  justify-items: start;
+  place-items: center start;
   width: 44px;
   height: 44px;
   padding: 0;

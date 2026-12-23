@@ -2,10 +2,10 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthService } from '../auth/auth.service';
-import { unlockRecovery } from '../system-reset/recovery-session';
+import { sentinelFixture } from '../system-reset/recovery-session.fixture';
 import { AuthGuard } from '../auth/auth.guard';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -199,7 +199,9 @@ describe('host update authorization', () => {
   it('limits Sentinel version selection to operator sessions and never accepts a force or channel override', async () => {
     const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
     const root = '/host-updates/versions';
-    const { recoveryToken } = unlockRecovery(operator);
+    const sentinel = await sentinelFixture();
+    onTestFinished(sentinel.close);
+    const { recoveryToken } = sentinel;
     await request(app.getHttpServer()).post(`${root}/apply`).set(headers).send({ planId: 'reviewed', recoveryToken: 'invalid' }).expect(401);
     const server = app.getHttpServer();
     expect((await request(server).get(root)).status).toBe(401);

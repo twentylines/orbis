@@ -1,13 +1,6 @@
 import { lt, valid } from 'semver';
-import { formatOrbisVersion } from './orbis-version';
+import { orbisName, orbisRelease } from './orbis-version';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
-
-export type ComponentProgress = { completed: number; total: number };
-export function validComponent(value: unknown): value is ComponentProgress {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join() !== 'completed,total') return false;
-  const { completed, total } = value as ComponentProgress;
-  return Number.isInteger(completed) && Number.isInteger(total) && total > 0 && total <= 64 && completed >= 0 && completed <= total;
-}
 
 export type CoreUpdateOperation = 'update' | 'downgrade';
 
@@ -20,43 +13,30 @@ export type CoreUpdateJob = {
   message?: string;
   phase?: string | null;
   download?: DownloadProgress;
-  component?: ComponentProgress;
   backupPolicy?: 'none' | 'automatic';
 };
 export type CoreUpdateStatus = {
   available: boolean;
   capabilities?: string[];
-  publisherSignatureRequiredFrom?: string;
   enrolled?: boolean;
   currentTag?: string | null;
   coreState?: string;
+  suspended?: boolean;
   coreHealth?: string;
   imageMatches?: boolean;
+  imageState?: 'matches' | 'differs' | 'missing' | 'unknown';
   reason?: string;
   job?: CoreUpdateJob | null;
 };
 export type CoreUpdateWatch = {
   id: string;
   targetTag: string;
-  phase:
-    | 'preparing'
-    | 'downloading'
-    | 'updating-sentinel'
-    | 'updating-host'
-    | 'updating'
-    | 'offline'
-    | 'starting'
-    | 'checking'
-    | 'recovering'
-    | 'failed'
-    | 'ready'
-    | 'returned';
+  phase: 'preparing' | 'downloading' | 'updating' | 'starting' | 'checking' | 'recovering' | 'failed' | 'ready' | 'returned';
   returnedTag?: string;
   outcome?: 'rolled-back' | 'aborted' | 'interrupted';
   message: string;
   refreshIssued: boolean;
   download?: DownloadProgress;
-  component?: ComponentProgress;
   operation?: CoreUpdateOperation;
   progressUnavailable?: true;
 };
@@ -67,11 +47,6 @@ export type CoreUpdateEvent =
 
 const jobId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const releaseTag = /^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/;
-export function corePublisherSignatureRequiredFrom(host: CoreUpdateStatus | undefined): string | undefined {
-  const tag = host?.available === true ? host.publisherSignatureRequiredFrom : undefined;
-  return typeof tag === 'string' && tag.length <= 64 && releaseTag.test(tag) && valid(tag) ? tag : undefined;
-}
-
 export const coreJobIsActive = (job?: CoreUpdateJob | null) => ['queued', 'running', 'recovering'].includes(job?.state ?? '');
 export const coreHostCanPlan = (host: CoreUpdateStatus | undefined, installed: string | undefined) =>
   Boolean(
@@ -91,10 +66,7 @@ export function coreUpdateTitle(phase: CoreUpdateWatch['phase'] | 'interrupted',
   const titles = {
     preparing: operation === 'downgrade' ? 'Preparing downgrade' : 'Preparing update',
     downloading: 'Downloading Orbis',
-    'updating-sentinel': 'Updating Sentinel',
-    'updating-host': 'Updating Orbis Host',
     updating: operation === 'downgrade' ? 'Downgrading Orbis' : 'Installing Orbis',
-    offline: 'Restarting Orbis',
     starting: 'Starting Orbis',
     checking: operation === 'downgrade' ? 'Finishing the downgrade' : 'Finishing the update',
     recovering: 'Recovering Orbis',
@@ -107,26 +79,15 @@ export function coreUpdateTitle(phase: CoreUpdateWatch['phase'] | 'interrupted',
 }
 
 export const preparingUpdateDetail = 'Checking the release and available storage.';
-const restartingMessage = 'Orbis will reopen automatically.';
-const recoveryRequiredMessage = 'Installation interrupted.';
 
 export function coreUpdatePhaseMessage(phase?: string | null): string | undefined {
   const messages: Record<string, string> = {
     preparing: preparingUpdateDetail,
     downloading: 'Downloading Orbis…',
-    pulled: 'Download complete.',
     stopping: 'Your apps will keep running.',
-    stopped: 'Orbis is paused.',
-    'handoff-ready': '',
-    'recovery-required': recoveryRequiredMessage,
     snapshotting: 'Backing up Orbis.',
-    'snapshot-ready': 'Backup verified.',
-    'updating-sentinel': 'You can still use Orbis.',
-    'updating-host': 'Orbis will restart shortly.',
     installing: '',
-    staged: 'Starting Orbis…',
-    restarting: restartingMessage,
-    starting: restartingMessage,
+    starting: 'Orbis will reopen automatically.',
     verifying: 'Checking the installed version.',
   };
   return phase && Object.hasOwn(messages, phase) ? messages[phase] : undefined;
@@ -134,18 +95,11 @@ export function coreUpdatePhaseMessage(phase?: string | null): string | undefine
 
 // During handoff the Host and the responder can deliver out-of-order samples.
 // Only gate ordinary forward progress. Recovery and terminal results always win.
-const forwardPhases = ['preparing', 'downloading', 'updating-sentinel', 'updating-host', 'updating', 'offline', 'starting', 'checking'];
+const forwardPhases = ['preparing', 'downloading', 'updating', 'starting', 'checking'];
 export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpdateEvent): CoreUpdateWatch | null {
   const next = applyObservation(watch, event);
   if (watch && next && event.type === 'status' && event.status.job?.id === watch.id && event.status.job.targetTag === watch.targetTag) {
     const incoming = forwardPhases.indexOf(next.phase);
-    if (
-      next.phase === watch.phase &&
-      watch.component &&
-      (!next.component || next.component.total !== watch.component.total || next.component.completed < watch.component.completed)
-    ) {
-      return { ...next, component: watch.component };
-    }
     if (incoming >= 0 && incoming < forwardPhases.indexOf(watch.phase) && !next.progressUnavailable)
       return watch.progressUnavailable ? { ...watch, progressUnavailable: undefined } : watch;
   }
@@ -192,12 +146,10 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
     ...next,
     returnedTag: undefined,
     outcome: undefined,
-    component: undefined,
     download: readDownloadProgress(job.download),
     progressUnavailable: undefined,
   };
-  if (job.phase === 'recovery-required' || job.state === 'interrupted')
-    return { ...next, phase: 'failed', outcome: 'interrupted', message: recoveryRequiredMessage };
+  if (job.state === 'interrupted') return { ...next, phase: 'failed', outcome: 'interrupted', message: job.message?.trim() ?? '' };
   if (['failed', 'rolled-back'].includes(job.state)) {
     const outcome = job.state === 'rolled-back' ? 'rolled-back' : job.state === 'failed' && job.phase === 'aborted' ? 'aborted' : undefined;
     const currentTag = typeof status.currentTag === 'string' ? status.currentTag : '';
@@ -211,6 +163,7 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
       currentTag === buildTag;
     if (outcome && healthyCurrent) {
       const action = next.operation === 'downgrade' ? 'downgrade' : 'update';
+      const reason = job.message ? `${job.message.trim()} ` : '';
       return {
         ...next,
         phase: 'returned',
@@ -218,32 +171,21 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
         outcome,
         message:
           outcome === 'rolled-back'
-            ? `The ${action} did not complete. Orbis ${formatOrbisVersion(currentTag)} was restored.`
-            : `The ${action} stopped before restart. Orbis ${formatOrbisVersion(currentTag)} is still running.`,
+            ? `${reason}The ${action} did not complete. ${orbisRelease(currentTag)} was restored.`
+            : `${reason}The ${action} stopped before restart. ${orbisRelease(currentTag)} is still running.`,
       };
     }
     return { ...next, phase: 'failed', message: job.message || '' };
   }
   if (job.state === 'recovering' || job.phase === 'recovering')
     return { ...next, phase: 'recovering', message: 'Checking the installation and recovering Orbis.' };
-  if (job.state !== 'complete' && job.phase === 'restarting') return { ...next, phase: 'offline', message: restartingMessage };
   if (job.state !== 'complete' && job.phase === 'starting')
     return { ...next, phase: 'starting', message: coreUpdatePhaseMessage('starting') ?? next.message };
   if (job.state !== 'complete' && job.phase === 'verifying')
     return { ...next, phase: 'checking', message: coreUpdatePhaseMessage('verifying') ?? next.message };
   if (job.state === 'queued' || job.phase === 'preparing')
     return { ...next, phase: 'preparing', message: coreUpdatePhaseMessage('preparing') ?? next.message };
-  if (job.state !== 'complete' && (job.phase === 'updating-sentinel' || job.phase === 'updating-host'))
-    return {
-      ...next,
-      component: validComponent(job.component) ? job.component : undefined,
-      phase: job.phase,
-      message: coreUpdatePhaseMessage(job.phase) ?? next.message,
-    };
-  if (
-    job.state === 'running' &&
-    ['pulled', 'stopping', 'stopped', 'snapshotting', 'snapshot-ready', 'handoff-ready', 'installing'].includes(job.phase ?? '')
-  ) {
+  if (job.state === 'running' && ['stopping', 'snapshotting', 'installing'].includes(job.phase ?? '')) {
     // Control services are deliberately offline during the protected cutover.
     // Their health cannot describe which step this matching active job is doing.
     return { ...next, phase: 'updating', message: coreUpdatePhaseMessage(job.phase) ?? next.message };
@@ -266,7 +208,7 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
   return {
     ...next,
     phase: job.phase === 'downloading' ? 'downloading' : 'updating',
-    message: job.phase === 'downloading' ? `Downloading ${next.targetTag}…` : job.message || 'Your apps will keep running.',
+    message: job.phase === 'downloading' ? `Downloading ${orbisName(next.targetTag)}…` : job.message || 'Your apps will keep running.',
   };
 }
 
@@ -288,9 +230,4 @@ export function resumeCoreUpdate(
   return watch
     ? { ...watch, phase: ['ready', 'returned', 'failed'].includes(marker.corePhase ?? '') ? 'checking' : (marker.corePhase ?? watch.phase) }
     : null;
-}
-
-export function claimCoreRefresh(watch: CoreUpdateWatch | null, alreadyRefreshed: ReadonlySet<string>) {
-  if (!watch || !['ready', 'returned'].includes(watch.phase) || watch.refreshIssued) return { watch, refresh: false };
-  return { watch: { ...watch, refreshIssued: true }, refresh: !alreadyRefreshed.has(watch.id) };
 }

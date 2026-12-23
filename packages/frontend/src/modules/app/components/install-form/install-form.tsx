@@ -1,17 +1,16 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import type { AppContextDto, GetRandomPortResponse } from '@/api-client';
 import { getRandomPortMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Input, InputGroup } from '@/components/ui/Input';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
 import type { AppInfo, FormField } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
 import { extractAppUrn } from '@/utils/app-helpers';
 import type { AppUrn } from '@runtipi/common/types';
 import { useMutation } from '@tanstack/react-query';
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
-import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'react-tooltip';
 import { hiddenTypes, installFieldDefault, validateAppConfig } from './form-validators';
@@ -59,6 +58,7 @@ const typeFilter = (field: FormField) => !hiddenTypes.includes(field.type);
 export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>(
   ({ formFields = [], info, onSubmit, onDirtyChange, onSubmitUnchanged, initialValues, loading, formId, targetSettings, getTargetPort }, ref) => {
     const { t } = useTranslation();
+    const showError = useErrorToast();
     const { userSettings } = useAppContext();
     const requiresAuth = info.compatibility?.requires_auth === true;
     const formDefaults = catalogueInstallDefaults(info, initialValues);
@@ -113,9 +113,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       ...getRandomPortMutation(),
       meta: { invalidates: false },
       ...(getTargetPort ? { mutationFn: getTargetPort } : {}),
-      onError: (e: TranslatableError) => {
-        toast.error(t(e.message, e.intlParams));
-      },
+      onError: showError,
       onSuccess: (data: GetRandomPortResponse) => {
         setValue('port', data.port.toString(), { shouldDirty: true });
       },
@@ -136,24 +134,54 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       );
     };
 
+    const renderSwitch = ({
+      name,
+      label,
+      disabled,
+      defaultValue,
+      hint,
+    }: {
+      name: 'exposed' | 'exposedLocal' | 'enableAuth' | 'openPort' | 'isVisibleOnGuestDashboard' | 'forcePull';
+      label: string;
+      disabled?: boolean;
+      defaultValue?: boolean;
+      hint?: { id: string; text: string };
+    }) => (
+      <Controller
+        control={control}
+        name={name}
+        defaultValue={defaultValue}
+        render={({ field: { onChange, value, ref, ...props } }) => (
+          <Switch
+            {...props}
+            className="mb-3"
+            ref={ref}
+            checked={value ?? false}
+            onCheckedChange={onChange}
+            disabled={disabled}
+            label={
+              hint ? (
+                <>
+                  {label}
+                  <Tooltip className="tooltip" id={fieldId(hint.id)}>
+                    {hint.text}
+                  </Tooltip>
+                  <span className="ms-1 form-help" data-tooltip-id={fieldId(hint.id)}>
+                    ?
+                  </span>
+                </>
+              ) : (
+                label
+              )
+            }
+          />
+        )}
+      />
+    );
+
     const renderExposeForm = () => (
       <>
-        <Controller
-          control={control}
-          name="exposed"
-          defaultValue={false}
-          render={({ field: { onChange, value, ref, ...props } }) => (
-            <Switch
-              {...props}
-              className="mb-3"
-              ref={ref}
-              checked={value}
-              onCheckedChange={onChange}
-              disabled={loading || info.force_expose}
-              label={t('APP_INSTALL_FORM_EXPOSE_APP')}
-            />
-          )}
-        />
+        {renderSwitch({ name: 'exposed', label: t('APP_INSTALL_FORM_EXPOSE_APP'), disabled: loading || info.force_expose, defaultValue: false })}
         {watchExposed && (
           <div className="mb-3">
             <Input
@@ -170,84 +198,43 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       </>
     );
 
-    const renderDynamicConfigProxyForm = () => {
-      return (
-        <>
-          {info.exposable && (
-            <>
-              <Controller
-                control={control}
-                name="exposedLocal"
-                render={({ field: { onChange, value, ref, ...props } }) => (
-                  <Switch
-                    {...props}
-                    className="mb-3"
-                    ref={ref}
-                    checked={value}
-                    onCheckedChange={onChange}
-                    disabled={loading || (requiresAuth && !watchExposed)}
-                    label={
-                      <>
-                        {t('APP_INSTALL_FORM_EXPOSE_LOCAL')}
-                        <Tooltip className="tooltip" id={fieldId('expose-local-hint')}>
-                          {t('APP_INSTALL_FORM_EXPOSE_LOCAL_HINT', {
-                            domain: localDomain,
-                            appId: info.urn.split(':').join('-'),
-                          })}
-                        </Tooltip>
-                        <span className="ms-1 form-help" data-tooltip-id={fieldId('expose-local-hint')}>
-                          ?
-                        </span>
-                      </>
-                    }
-                  />
-                )}
-              />
-              {watchExposedLocal && (
-                <div className="mb-3">
-                  <InputGroup
-                    id={fieldId('localSubdomain')}
-                    groupPrefix="https://"
-                    groupSuffix={`.${localDomain}`}
-                    {...register('localSubdomain')}
-                    defaultValue={requiresAuth ? info.urn.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 63) : undefined}
-                    label={t('APP_INSTALL_FORM_LOCAL_SUBDOMAIN')}
-                    error={errors.localSubdomain?.message}
-                    disabled={loading}
-                    placeholder={info.urn.split(':').join('-')}
-                  />
-                </div>
-              )}
-              <Controller
-                control={control}
-                name="enableAuth"
-                render={({ field: { onChange, value, ref, ...props } }) => (
-                  <Switch
-                    {...props}
-                    className="mb-3"
-                    ref={ref}
-                    checked={value}
-                    onCheckedChange={onChange}
-                    disabled={loading || requiresAuth}
-                    label={
-                      <>
-                        {t('APP_INSTALL_FORM_ENABLE_AUTH')}
-                        <Tooltip className="tooltip" id={fieldId('enable-auth-hint')}>
-                          {t('APP_INSTALL_FORM_ENABLE_AUTH_HINT')}
-                        </Tooltip>
-                        <span className="ms-1 form-help" data-tooltip-id={fieldId('enable-auth-hint')}>
-                          ?
-                        </span>
-                      </>
-                    }
-                  />
-                )}
-              />
-            </>
-          )}
-        </>
-      );
-    };
+    const renderDynamicConfigProxyForm = () => (
+      <>
+        {renderSwitch({
+          name: 'exposedLocal',
+          label: t('APP_INSTALL_FORM_EXPOSE_LOCAL'),
+          disabled: loading || (requiresAuth && !watchExposed),
+          hint: {
+            id: 'expose-local-hint',
+            text: t('APP_INSTALL_FORM_EXPOSE_LOCAL_HINT', {
+              domain: localDomain,
+              appId: info.urn.split(':').join('-'),
+            }),
+          },
+        })}
+        {watchExposedLocal && (
+          <div className="mb-3">
+            <InputGroup
+              id={fieldId('localSubdomain')}
+              groupPrefix="https://"
+              groupSuffix={`.${localDomain}`}
+              {...register('localSubdomain')}
+              defaultValue={requiresAuth ? info.urn.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 63) : undefined}
+              label={t('APP_INSTALL_FORM_LOCAL_SUBDOMAIN')}
+              error={errors.localSubdomain?.message}
+              disabled={loading}
+              placeholder={info.urn.split(':').join('-')}
+            />
+          </div>
+        )}
+        {renderSwitch({
+          name: 'enableAuth',
+          label: t('APP_INSTALL_FORM_ENABLE_AUTH'),
+          disabled: loading || requiresAuth,
+          hint: { id: 'enable-auth-hint', text: t('APP_INSTALL_FORM_ENABLE_AUTH_HINT') },
+        })}
+      </>
+    );
 
     const validate = (values: FormValues) => {
       const validationErrors = validateAppConfig(values, formFields);
@@ -310,56 +297,29 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         ) : null}
         {(guestDashboard || formFields.filter(typeFilter).length !== 0) && <h3>{t('APP_INSTALL_FORM_GENERAL')}</h3>}
         {formFields.filter(typeFilter).map(renderField)}
-        {guestDashboard && (
-          <Controller
-            control={control}
-            name="isVisibleOnGuestDashboard"
-            defaultValue={false}
-            render={({ field: { onChange, value, ref, ...props } }) => (
-              <Switch
-                className="mb-3"
-                ref={ref}
-                checked={value}
-                onCheckedChange={onChange}
-                {...props}
-                disabled={loading}
-                label={t('APP_INSTALL_FORM_DISPLAY_ON_GUEST_DASHBOARD')}
-              />
-            )}
-          />
-        )}
+        {guestDashboard &&
+          renderSwitch({
+            name: 'isVisibleOnGuestDashboard',
+            label: t('APP_INSTALL_FORM_DISPLAY_ON_GUEST_DASHBOARD'),
+            disabled: loading,
+            defaultValue: false,
+          })}
         {info.dynamic_config && (
           <div className="mb-3">
             <h3>{t('APP_DETAILS_PORT')}</h3>
-            <Controller
-              control={control}
-              name="openPort"
-              defaultValue={!info.force_expose && !requiresAuth}
-              render={({ field: { onChange, value, ref, ...props } }) => (
-                <Switch
-                  {...props}
-                  className="mb-3"
-                  ref={ref}
-                  checked={value}
-                  onCheckedChange={onChange}
-                  disabled={loading || info.force_expose || requiresAuth}
-                  label={
-                    <>
-                      {t('APP_INSTALL_FORM_OPEN_PORT')}
-                      <Tooltip className="tooltip" id={fieldId('open-port-hint')}>
-                        {t('APP_INSTALL_FORM_OPEN_PORT_HINT', {
-                          port: info.port,
-                          internalIp,
-                        })}
-                      </Tooltip>
-                      <span className="ms-1 form-help" data-tooltip-id={fieldId('open-port-hint')}>
-                        ?
-                      </span>
-                    </>
-                  }
-                />
-              )}
-            />
+            {renderSwitch({
+              name: 'openPort',
+              label: t('APP_INSTALL_FORM_OPEN_PORT'),
+              disabled: loading || info.force_expose || requiresAuth,
+              defaultValue: !info.force_expose && !requiresAuth,
+              hint: {
+                id: 'open-port-hint',
+                text: t('APP_INSTALL_FORM_OPEN_PORT_HINT', {
+                  port: info.port,
+                  internalIp,
+                }),
+              },
+            })}
             {watchOpenPort && (
               <div>
                 <InputGroup
@@ -417,35 +377,13 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
           <p className="form-text text-muted">{t('APP_INSTALL_FORM_MAX_BACKUPS_HINT', { value: globalMaxBackups })}</p>
         </div>
         <div className="mb-3">
-          <Controller
-            control={control}
-            name="forcePull"
-            defaultValue={initialValues?.forcePull ?? info.force_pull ?? false}
-            render={({ field: { onChange, value, ref, ...props } }) => {
-              const checkedValue = value !== undefined ? value : false;
-              return (
-                <Switch
-                  {...props}
-                  className="mb-3"
-                  ref={ref}
-                  checked={checkedValue}
-                  onCheckedChange={onChange}
-                  disabled={loading}
-                  label={
-                    <>
-                      {t('APP_INSTALL_FORM_FORCE_PULL')}
-                      <Tooltip className="tooltip" id={fieldId('force-pull-hint')}>
-                        {t('APP_INSTALL_FORM_FORCE_PULL_HINT')}
-                      </Tooltip>
-                      <span className="ms-1 form-help" data-tooltip-id={fieldId('force-pull-hint')}>
-                        ?
-                      </span>
-                    </>
-                  }
-                />
-              );
-            }}
-          />
+          {renderSwitch({
+            name: 'forcePull',
+            label: t('APP_INSTALL_FORM_FORCE_PULL'),
+            disabled: loading,
+            defaultValue: initialValues?.forcePull ?? info.force_pull ?? false,
+            hint: { id: 'force-pull-hint', text: t('APP_INSTALL_FORM_FORCE_PULL_HINT') },
+          })}
         </div>
       </form>
     );

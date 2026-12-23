@@ -1,3 +1,4 @@
+import type { AppUrn } from '@runtipi/common/types';
 import { mock } from 'vitest-mock-extended';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { UserConfigController } from '../user-config.controller';
@@ -13,117 +14,35 @@ describe('UserConfigController Security', () => {
     userConfigController = new UserConfigController(userConfigService);
   });
 
-  describe('URN Validation', () => {
-    it('should throw error for URN with path traversal in app name', async () => {
-      await expect(userConfigController.getUserConfig('../../etc/passwd:store' as const)).rejects.toThrow();
-    });
-
-    it('should throw error for URN with path traversal in store id', async () => {
-      await expect(userConfigController.getUserConfig('app:../../../etc' as const)).rejects.toThrow();
-    });
-
-    it('should throw error for URN with special characters', async () => {
-      await expect(userConfigController.getUserConfig('app.name:store' as const)).rejects.toThrow();
-    });
-
-    it('should throw error for URN with command injection characters', async () => {
-      await expect(userConfigController.getUserConfig('app:store;rm' as const)).rejects.toThrow();
-    });
-
-    it('should throw error for URN with spaces', async () => {
-      await expect(userConfigController.getUserConfig('app name:store' as const)).rejects.toThrow();
-    });
-
-    it('should accept valid URN', async () => {
-      userConfigService.getUserConfig.mockResolvedValue(
-        fromPartial({
-          dockerCompose: 'version: "3.9"',
-          appEnv: 'KEY=value',
-          sourceCompose: 'version: "3.9"',
-          isEnabled: true,
-        }),
-      );
-
-      const result = await userConfigController.getUserConfig('test-app:my-store' as const);
-
-      expect(result.dockerCompose).toBe('version: "3.9"');
-    });
-
-    it('should accept URN with hyphens', async () => {
-      userConfigService.getUserConfig.mockResolvedValue(
-        fromPartial({
-          dockerCompose: 'version: "3.9"',
-          appEnv: 'KEY=value',
-          sourceCompose: 'version: "3.9"',
-          isEnabled: true,
-        }),
-      );
-
-      const result = await userConfigController.getUserConfig('test-app-name:my-store-id' as const);
-
-      expect(result.dockerCompose).toBe('version: "3.9"');
-    });
-
-    it('should accept URN with underscores', async () => {
-      userConfigService.getUserConfig.mockResolvedValue(
-        fromPartial({
-          dockerCompose: 'version: "3.9"',
-          appEnv: 'KEY=value',
-          sourceCompose: 'version: "3.9"',
-          isEnabled: true,
-        }),
-      );
-
-      const result = await userConfigController.getUserConfig('test_app_name:my_store_id' as const);
-
-      expect(result.dockerCompose).toBe('version: "3.9"');
-    });
+  it.each([
+    ['path traversal in the app name', '../../etc/passwd:store'],
+    ['path traversal in the store id', 'app:../../../etc'],
+    ['path traversal above the app name', '../../../etc/passwd:store'],
+    ['path traversal above the store id', 'app:../../../etc/passwd'],
+    ['a parent directory as app name', '..:app'],
+    ['a parent directory as store id', 'app:..'],
+    ['an absolute app name', '/etc/passwd:app'],
+    ['an absolute store id', 'app:/etc/passwd'],
+    ['special characters', 'app.name:store'],
+    ['a command separator', 'app:store;rm'],
+    ['a command with arguments', 'app:store;rm -rf /'],
+    ['a pipe', 'app:store|cat /etc/passwd'],
+    ['a command substitution', 'app:store$(whoami)'],
+    ['backticks', 'app:store`whoami`'],
+    ['a chained command', 'app:store&&ls'],
+    ['spaces', 'app name:store'],
+    ['a null byte in the app name', 'app\x00:store'],
+    ['a null byte in the store id', 'app:store\x00'],
+    ['a newline in the app name', 'app\n:store'],
+    ['a newline in the store id', 'app:store\n'],
+  ])('refuses a URN with %s', async (_name, urn) => {
+    await expect(userConfigController.getUserConfig(urn as AppUrn)).rejects.toThrow();
   });
 
-  describe('Combined Attack Scenarios', () => {
-    it('should prevent path traversal to write outside allowed directories', async () => {
-      const maliciousUrns = [
-        '../../../etc/passwd:store' as const,
-        'app:../../../etc/passwd' as const,
-        '..:app' as const,
-        'app:..' as const,
-        '/etc/passwd:app' as const,
-        'app:/etc/passwd' as const,
-      ];
-
-      for (const urn of maliciousUrns) {
-        await expect(userConfigController.getUserConfig(urn)).rejects.toThrow();
-      }
-    });
-
-    it('should prevent command injection via URN', async () => {
-      const maliciousUrns = [
-        'app:store;rm -rf /' as const,
-        'app:store|cat /etc/passwd' as const,
-        'app:store$(whoami)' as const,
-        'app:store`whoami`' as const,
-        'app:store&&ls' as const,
-      ];
-
-      for (const urn of maliciousUrns) {
-        await expect(userConfigController.getUserConfig(urn)).rejects.toThrow();
-      }
-    });
-
-    it('should prevent null byte injection via URN', async () => {
-      const maliciousUrns = ['app\x00:store' as const, 'app:store\x00' as const];
-
-      for (const urn of maliciousUrns) {
-        await expect(userConfigController.getUserConfig(urn)).rejects.toThrow();
-      }
-    });
-
-    it('should prevent newline injection via URN', async () => {
-      const maliciousUrns = ['app\n:store' as const, 'app:store\n' as const];
-
-      for (const urn of maliciousUrns) {
-        await expect(userConfigController.getUserConfig(urn)).rejects.toThrow();
-      }
-    });
+  it.each(['test-app:my-store', 'test-app-name:my-store-id', 'test_app_name:my_store_id'] as const)('accepts %s', async (urn) => {
+    userConfigService.getUserConfig.mockResolvedValue(
+      fromPartial({ dockerCompose: 'version: "3.9"', appEnv: 'KEY=value', sourceCompose: 'version: "3.9"', isEnabled: true }),
+    );
+    expect((await userConfigController.getUserConfig(urn)).dockerCompose).toBe('version: "3.9"');
   });
 });

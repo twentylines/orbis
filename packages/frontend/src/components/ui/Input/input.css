@@ -1,5 +1,4 @@
-.form-control.is-invalid,
-.was-validated .form-control:invalid {
+.form-control.is-invalid {
   background-image: none;
 }
 
@@ -39,7 +38,8 @@
 .orbis-input-character-motion[data-character-ready="true"] > input:is(:autofill, :-webkit-autofill) {
   -webkit-text-fill-color: var(--desktop-ink);
 }
-.orbis-input-character-motion > input:is(:autofill, :-webkit-autofill) + .orbis-character-clip {
+.orbis-input-character-motion > input:is(:autofill, :-webkit-autofill) + .orbis-character-clip,
+html[data-orbis-motion="reduced"] .orbis-character-clip {
   display: none;
 }
 @keyframes orbis-character-in {
@@ -49,9 +49,6 @@
   to {
     opacity: 1;
   }
-}
-html[data-orbis-motion="reduced"] .orbis-character-clip {
-  display: none;
 }
 html[data-orbis-motion="reduced"] .orbis-input-character-motion[data-character-ready="true"] > input {
   -webkit-text-fill-color: currentColor;

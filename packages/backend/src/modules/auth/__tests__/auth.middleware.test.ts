@@ -9,6 +9,8 @@ import { AuthMiddleware } from '../auth.middleware';
 import { issueBrowserSession } from '../browser-session';
 import { NativeDownloadTickets, nativeDownloadPath, nativeDownloadRequestPath, nativeDownloadTickets } from '../native-download-ticket';
 
+const sessionId = '550e8400-e29b-41d4-a716-446655440000';
+
 describe('AuthMiddleware', () => {
   afterEach(() => vi.unstubAllEnvs());
   const user = {
@@ -34,20 +36,32 @@ describe('AuthMiddleware', () => {
     next = vi.fn();
   });
 
-  it('keeps installer health and status checks independent of saved user sessions', async () => {
-    vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', 'f92e8862-38b5-4e81-bc84-f9131944872d');
-    vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-    const req = { cookies: { [SESSION_COOKIE_NAME]: 'saved-session' }, headers: {}, path: '/api/health' } as unknown as Request;
-    await middleware.use(req, {} as Response, next);
-    expect(next).toHaveBeenCalledOnce();
-    expect(cache.get).not.toHaveBeenCalled();
+  const saveSessions = (forwarded: Record<string, string>) => {
+    const values: Record<string, string> = {
+      ...forwarded,
+      [`session:${sessionId}`]: '1',
+      [`browser-session:${sessionId}`]: issueBrowserSession(sessionId, 'https://example.com').record,
+    };
+    cache.get.mockImplementation((key: string) => values[key]);
+  };
+  const expectRefused = (req: Request) => {
+    expect(req.user).toBeUndefined();
+    expect(req.authMethod).toBeUndefined();
     expect(userRepository.getUserDtoById).not.toHaveBeenCalled();
-  });
+    expect(next).toHaveBeenCalledOnce();
+  };
+  const expectForwarded = (req: Request) => {
+    expect(cache.get).toHaveBeenCalledWith('forward-auth-session:forward-session-id');
+    expect(cache.get).toHaveBeenCalledWith(`session:${sessionId}`);
+    expect(req.user).toEqual(user);
+    expect(req.authMethod).toBe('forward-auth');
+    expect(next).toHaveBeenCalledOnce();
+  };
 
   it('ignores dashboard session cookies for traefik auth requests', async () => {
     const req = {
       cookies: {
-        [SESSION_COOKIE_NAME]: '550e8400-e29b-41d4-a716-446655440000',
+        [SESSION_COOKIE_NAME]: sessionId,
       },
       headers: {},
       path: '/auth/traefik',
@@ -58,16 +72,13 @@ describe('AuthMiddleware', () => {
 
     await middleware.use(req, {} as Response, next);
 
-    expect(req.user).toBeUndefined();
-    expect(req.authMethod).toBeUndefined();
-    expect(userRepository.getUserDtoById).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledOnce();
+    expectRefused(req);
   });
 
   it('prefers forward-auth cookies over dashboard session cookies for traefik auth requests', async () => {
     const req = {
       cookies: {
-        [SESSION_COOKIE_NAME]: '550e8400-e29b-41d4-a716-446655440000',
+        [SESSION_COOKIE_NAME]: sessionId,
         [FORWARD_AUTH_COOKIE_NAME]: 'forward-session-id',
       },
       path: '/auth/traefik',
@@ -77,23 +88,12 @@ describe('AuthMiddleware', () => {
       },
     } as unknown as Request;
 
-    cache.get.mockImplementation((key: string) => {
-      if (key === 'forward-auth-session:forward-session-id')
-        return JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' });
-      if (key === 'session:550e8400-e29b-41d4-a716-446655440000') return '1';
-      if (key === 'browser-session:550e8400-e29b-41d4-a716-446655440000')
-        return issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com').record;
-      return undefined;
-    });
+    saveSessions({ 'forward-auth-session:forward-session-id': JSON.stringify({ sessionId, host: 'app.example.com' }) });
     userRepository.getUserDtoById.mockResolvedValue(user);
 
     await middleware.use(req, {} as Response, next);
 
-    expect(cache.get).toHaveBeenCalledWith('forward-auth-session:forward-session-id');
-    expect(cache.get).toHaveBeenCalledWith('session:550e8400-e29b-41d4-a716-446655440000');
-    expect(req.user).toEqual(user);
-    expect(req.authMethod).toBe('forward-auth');
-    expect(next).toHaveBeenCalledOnce();
+    expectForwarded(req);
   });
 
   it('detects traefik auth requests from the original url when path is rewritten', async () => {
@@ -110,23 +110,12 @@ describe('AuthMiddleware', () => {
       url: '/',
     } as unknown as Request;
 
-    cache.get.mockImplementation((key: string) => {
-      if (key === 'forward-auth-session:forward-session-id')
-        return JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' });
-      if (key === 'session:550e8400-e29b-41d4-a716-446655440000') return '1';
-      if (key === 'browser-session:550e8400-e29b-41d4-a716-446655440000')
-        return issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com').record;
-      return undefined;
-    });
+    saveSessions({ 'forward-auth-session:forward-session-id': JSON.stringify({ sessionId, host: 'app.example.com' }) });
     userRepository.getUserDtoById.mockResolvedValue(user);
 
     await middleware.use(req, {} as Response, next);
 
-    expect(cache.get).toHaveBeenCalledWith('forward-auth-session:forward-session-id');
-    expect(cache.get).toHaveBeenCalledWith('session:550e8400-e29b-41d4-a716-446655440000');
-    expect(req.user).toEqual(user);
-    expect(req.authMethod).toBe('forward-auth');
-    expect(next).toHaveBeenCalledOnce();
+    expectForwarded(req);
   });
 
   it('rejects forward-auth cookies issued for a different app host', async () => {
@@ -141,67 +130,46 @@ describe('AuthMiddleware', () => {
       path: '/auth/traefik',
     } as unknown as Request;
 
-    cache.get.mockImplementation((key: string) => {
-      if (key === 'forward-auth-session:forward-session-id')
-        return JSON.stringify({ sessionId: '550e8400-e29b-41d4-a716-446655440000', host: 'app.example.com' });
-      if (key === 'session:550e8400-e29b-41d4-a716-446655440000') return '1';
-      if (key === 'browser-session:550e8400-e29b-41d4-a716-446655440000')
-        return issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com').record;
-      return undefined;
-    });
+    saveSessions({ 'forward-auth-session:forward-session-id': JSON.stringify({ sessionId, host: 'app.example.com' }) });
     userRepository.getUserDtoById.mockResolvedValue(user);
 
     await middleware.use(req, {} as Response, next);
 
     expect(cache.get).toHaveBeenCalledWith('forward-auth-session:forward-session-id');
-    expect(cache.get).not.toHaveBeenCalledWith('session:550e8400-e29b-41d4-a716-446655440000');
-    expect(req.user).toBeUndefined();
-    expect(req.authMethod).toBeUndefined();
-    expect(userRepository.getUserDtoById).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledOnce();
+    expect(cache.get).not.toHaveBeenCalledWith(`session:${sessionId}`);
+    expectRefused(req);
   });
 
   it('does not accept a dashboard session id as a forward-auth cookie value', async () => {
     const req = {
       cookies: {
-        [FORWARD_AUTH_COOKIE_NAME]: '550e8400-e29b-41d4-a716-446655440000',
+        [FORWARD_AUTH_COOKIE_NAME]: sessionId,
       },
       headers: {},
       path: '/auth/traefik',
     } as unknown as Request;
 
-    cache.get.mockImplementation((key: string) => (key === 'session:550e8400-e29b-41d4-a716-446655440000' ? '1' : undefined));
+    cache.get.mockImplementation((key: string) => (key === `session:${sessionId}` ? '1' : undefined));
     userRepository.getUserDtoById.mockResolvedValue(user);
 
     await middleware.use(req, {} as Response, next);
 
-    expect(cache.get).toHaveBeenCalledWith('forward-auth-session:550e8400-e29b-41d4-a716-446655440000');
-    expect(cache.get).not.toHaveBeenCalledWith('session:550e8400-e29b-41d4-a716-446655440000');
-    expect(req.user).toBeUndefined();
-    expect(req.authMethod).toBeUndefined();
-    expect(userRepository.getUserDtoById).not.toHaveBeenCalled();
-    expect(next).toHaveBeenCalledOnce();
+    expect(cache.get).toHaveBeenCalledWith(`forward-auth-session:${sessionId}`);
+    expect(cache.get).not.toHaveBeenCalledWith(`session:${sessionId}`);
+    expectRefused(req);
   });
 
   it('requires an HTTPS origin-bound cookie for a private Tailscale app', async () => {
     const host = 'notes.example-tailnet.ts.net';
-    const appSession = { sessionId: '550e8400-e29b-41d4-a716-446655440000', host, origin: `https://${host}`, appUrn: 'notes:store' };
+    const appSession = { sessionId, host, origin: `https://${host}`, appUrn: 'notes:store' };
     userRepository.getUserDtoById.mockResolvedValue(user);
     for (const [record, forwardedHost, protocol, allowed] of [
       [appSession, host, 'https', true],
       [appSession, `${host}:8443`, 'https', false],
       [appSession, host, 'http', false],
-      [{ sessionId: '550e8400-e29b-41d4-a716-446655440000', host }, host, 'https', false],
+      [{ sessionId, host }, host, 'https', false],
     ] as const) {
-      cache.get.mockImplementation((key) =>
-        key === 'forward-auth-session:app-cookie'
-          ? JSON.stringify(record)
-          : key === 'session:550e8400-e29b-41d4-a716-446655440000'
-            ? '1'
-            : key === 'browser-session:550e8400-e29b-41d4-a716-446655440000'
-              ? issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com').record
-              : undefined,
-      );
+      saveSessions({ 'forward-auth-session:app-cookie': JSON.stringify(record) });
       const req = {
         cookies: { [FORWARD_AUTH_COOKIE_NAME]: 'app-cookie' },
         headers: { 'x-forwarded-host': forwardedHost, 'x-forwarded-proto': protocol },
@@ -257,7 +225,7 @@ describe('AuthMiddleware', () => {
   });
 
   it('does not change existing authorization on unrelated JSON routes', async () => {
-    const issued = issueBrowserSession('550e8400-e29b-41d4-a716-446655440000', 'https://example.com');
+    const issued = issueBrowserSession(sessionId, 'https://example.com');
     const req = {
       method: 'POST',
       originalUrl: '/api/other-action',
@@ -267,11 +235,7 @@ describe('AuthMiddleware', () => {
       body: { orbisDownloadTicket: 'an unrelated field' },
     } as unknown as Request;
     cache.get.mockImplementation((key) =>
-      key === 'session:550e8400-e29b-41d4-a716-446655440000'
-        ? '1'
-        : key === 'browser-session:550e8400-e29b-41d4-a716-446655440000'
-          ? issued.record
-          : undefined,
+      key === `session:${sessionId}` ? '1' : key === `browser-session:${sessionId}` ? issued.record : undefined,
     );
     userRepository.getUserDtoById.mockResolvedValue(user);
     await middleware.use(req, {} as Response, next);

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import fixtures from '../../../common/src/schemas/fixtures/orbis-release-policy.json';
-import { formatOrbisVersion, orbisUpdateHeading } from './orbis-version';
+import { formatOrbisVersion, orbisName, orbisRelease, orbisUpdateHeading, rememberOrbisName } from './orbis-version';
 
 test('shows beta and release-candidate versions with readable stage labels', () => {
   expect(formatOrbisVersion('v1.0.1-beta.1')).toBe('1.0.1 beta 1');
@@ -27,4 +27,16 @@ test('keeps the release identity clear in Orbis and the base version on the upda
     expect(orbisUpdateHeading(tag)).toBe(`Orbis ${expected.split(' beta ')[0]}`);
   }
   expect(orbisUpdateHeading(undefined)).toBe('Updating Orbis');
+});
+
+test('calls a preview by its name and tells it apart by its build', () => {
+  const preview = 'v0.9.15-beta.26122402';
+  expect(formatOrbisVersion(preview)).toBe('Build 261224b');
+  expect(orbisRelease(preview)).toBe('Orbis build 261224b');
+  expect(orbisRelease('v0.9.14')).toBe('Orbis 0.9.14');
+  expect(orbisName(preview)).toBe('Orbis Preview');
+  expect(orbisUpdateHeading(preview)).toBe('Orbis Preview');
+  rememberOrbisName('v1.0.0', 'Orbis 1.0');
+  expect(orbisName('1.0.0')).toBe('Orbis 1.0');
+  expect(orbisUpdateHeading('v1.0.0')).toBe('Orbis 1.0');
 });

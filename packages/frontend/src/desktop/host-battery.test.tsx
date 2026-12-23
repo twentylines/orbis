@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import {
-  BatteryDetails,
-  BatteryGlyph,
-  HostBatteryButton,
-  batteryPanelPosition,
-  batteryStateLabel,
-  batteryTimeLabel,
-  visibleHostBattery,
-} from './host-battery';
+import { BatteryDetails, BatteryGlyph, HostBatteryButton, batteryStateLabel, batteryTimeLabel, visibleHostBattery } from './host-battery';
+import { panelPosition } from './use-panel-position';
 
 describe('host battery indicator', () => {
   it('provides a native named details trigger with its collapsed dialog state', () => {
@@ -76,11 +69,11 @@ describe('host battery indicator', () => {
   });
 
   it('centres the popup when room permits and keeps both narrow viewport gutters', () => {
-    expect(batteryPanelPosition({ left: 600, right: 664, bottom: 60 }, 320, 1280)).toEqual({ left: 472, top: 68 });
+    expect(panelPosition({ left: 600, right: 664, bottom: 60 }, 320, 1280)).toEqual({ left: 472, top: 68 });
     for (const viewportWidth of [320, 390]) {
       const width = Math.min(320, viewportWidth - 32);
       for (const left of [0, viewportWidth - 64]) {
-        const position = batteryPanelPosition({ left, right: left + 64, bottom: 72 }, width, viewportWidth);
+        const position = panelPosition({ left, right: left + 64, bottom: 72 }, width, viewportWidth);
         expect(position.left).toBeGreaterThanOrEqual(16);
         expect(position.left + width).toBeLessThanOrEqual(viewportWidth - 16);
       }
@@ -101,11 +94,13 @@ describe('host battery indicator', () => {
     const unknown = renderToStaticMarkup(<BatteryGlyph battery={{ percent: 100, charging: null }} />);
     expect(unknown).toContain('Host battery 100%');
     expect(unknown).not.toContain('not charging');
-    expect(unknown).toContain('>100</span>');
-    expect(unknown).not.toContain('desktop-battery-number-filled');
+    expect(unknown).toContain('>100</text>');
+    expect(unknown).toContain('desktop-battery-cap');
+    expect(unknown).not.toContain('desktop-battery-charging');
     const panel = renderToStaticMarkup(<BatteryGlyph battery={{ percent: 76, charging: false }} variant="panel" />);
     expect(panel).toContain('data-variant="panel"');
-    expect(panel).toContain('desktop-battery-panel-number');
+    expect(panel).toContain('data-tone="track"');
+    expect(panel).toContain('data-tone="fill"');
     expect(panel).toContain('Host battery 76%, not charging');
   });
 

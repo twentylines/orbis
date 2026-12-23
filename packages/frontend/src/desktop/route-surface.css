@@ -7,7 +7,6 @@
   background: transparent;
   box-shadow: none;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   min-height: max(0px, calc(var(--orbis-tab-height, 100dvh) - var(--orbis-bar-bottom, 88px) - var(--desktop-main-top-gap, 24px)));
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
@@ -58,28 +57,29 @@
   padding: 18px var(--desktop-window-gutter);
   border-bottom: 1px solid var(--desktop-line);
 }
-.desktop-page-label {
+.desktop-page-label,
+.desktop-page-title,
+.desktop-page-toolbar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  flex: 1 1 min-content;
-  gap: 8px 14px;
-  min-block-size: 46px;
   min-width: 0;
   max-width: 100%;
 }
+.desktop-page-label {
+  flex-wrap: wrap;
+  flex: 1 1 min-content;
+  gap: 8px 14px;
+  min-block-size: 46px;
+}
 .desktop-page-title {
-  display: flex;
-  align-items: center;
   gap: 14px;
-  min-width: 0;
-  max-width: 100%;
 }
 .desktop-page-status {
   min-width: 0;
   max-width: 100%;
 }
-.desktop-page-status:empty {
+.desktop-page-status:empty,
+.desktop-page-toolbar:empty {
   display: none;
 }
 .desktop .desktop-route-page .desktop-page-heading h1 {
@@ -184,6 +184,46 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
     padding-bottom: calc(var(--orbis-dock-height, 78px) + 32px);
     scroll-padding-bottom: calc(var(--orbis-dock-height, 78px) + 32px);
   }
+  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="updates"] .desktop-window-content,
+  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="apps"]:not(:has(.store-split-desktop)) .desktop-window-content,
+  :root[data-orbis-header-glass="true"] .desktop-route-page:has(.desktop-route-placeholder) .desktop-window-content {
+    --desktop-route-content-start: var(--desktop-route-header-space);
+    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 8px);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-catalogue-pane {
+    margin-block-start: 0;
+    padding-block-start: var(--desktop-route-header-space);
+    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 6px);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-content {
+    padding-block-start: calc(var(--desktop-route-header-space) + 20px);
+    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 20px);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-controls {
+    padding-block-start: var(--desktop-route-header-space);
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
+    margin-block-start: 0;
+    padding-block-start: var(--desktop-route-header-space);
+    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 4px);
+  }
+  @container monitor (max-width: 52rem) {
+    :root[data-orbis-header-glass="true"] .desktop-route-page .monitor-sections {
+      display: flex;
+      flex-direction: column;
+      overflow-y: auto;
+      will-change: scroll-position;
+      overscroll-behavior-y: contain;
+      padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
+      scroll-padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
+    }
+    :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
+      flex: none;
+      max-height: none;
+      overflow: visible;
+      padding-block: 0 4px;
+    }
+  }
 }
 @media (max-width: 1099px), (max-height: 639px) {
   .desktop-route-page[data-header-internal-scroll] .desktop-window-content {
@@ -192,10 +232,14 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
     overflow-y: auto;
     will-change: scroll-position;
     --desktop-route-content-start: var(--desktop-route-header-space);
-    scroll-padding-block: var(--desktop-route-header-space, 1rem) calc(var(--orbis-dock-height, 78px) + 24px);
+    scroll-padding-block: var(--desktop-route-header-space, 1rem) calc(var(--orbis-dock-height, 78px) + 24px + var(--orbis-viewport-lift, 0px));
   }
   .desktop .desktop-route-page .desktop-window-content {
-    padding-bottom: calc(var(--orbis-dock-height, 78px) + 48px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(var(--orbis-dock-height, 78px) + 48px + env(safe-area-inset-bottom, 0px) + var(--orbis-viewport-lift, 0px));
+  }
+  :root[data-orbis-header-glass="true"] .desktop-route-page:not([data-header-internal-scroll]) .desktop-page-heading {
+    position: sticky;
+    top: var(--orbis-bar-bottom, 76px);
   }
 }
 @media (max-width: 760px) {
@@ -216,14 +260,7 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
 }
 
 .desktop-page-toolbar {
-  display: flex;
-  align-items: center;
   flex: 0 1 auto;
-  min-width: 0;
-  max-width: 100%;
-}
-.desktop-page-toolbar:empty {
-  display: none;
 }
 
 .desktop-route-foreground {
@@ -275,7 +312,6 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
   content: "";
   position: absolute;
   pointer-events: none;
-  -webkit-backdrop-filter: var(--desktop-header-blur);
   backdrop-filter: var(--desktop-header-blur);
   mask-image: var(--desktop-header-mask);
 }
@@ -287,12 +323,6 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
 :root[data-orbis-header-glass="true"] .desktop-route-page:not([data-header-internal-scroll]) .desktop-page-heading::before {
   inset: 0 0 calc(-1 * var(--desktop-route-header-gap));
   z-index: -1;
-}
-@media (max-width: 1099px), (max-height: 639px) {
-  :root[data-orbis-header-glass="true"] .desktop-route-page:not([data-header-internal-scroll]) .desktop-page-heading {
-    position: sticky;
-    top: var(--orbis-bar-bottom, 76px);
-  }
 }
 
 /* Scrolling panes start behind the heading. Their content starts below it. */
@@ -312,46 +342,4 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
     rgb(0 0 0 / 61%) calc(var(--fade-end) * 0.78),
     black var(--fade-end)
   );
-}
-@media (min-width: 1100px) and (min-height: 640px) {
-  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="updates"] .desktop-window-content,
-  :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="apps"]:not(:has(.store-split-desktop)) .desktop-window-content,
-  :root[data-orbis-header-glass="true"] .desktop-route-page:has(.desktop-route-placeholder) .desktop-window-content {
-    --desktop-route-content-start: var(--desktop-route-header-space);
-    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 8px);
-  }
-  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-catalogue-pane {
-    margin-block-start: 0;
-    padding-block-start: var(--desktop-route-header-space);
-    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 6px);
-  }
-  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-content {
-    padding-block-start: calc(var(--desktop-route-header-space) + 20px);
-    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 20px);
-  }
-  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-controls {
-    padding-block-start: var(--desktop-route-header-space);
-  }
-  :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
-    margin-block-start: 0;
-    padding-block-start: var(--desktop-route-header-space);
-    scroll-padding-block-start: calc(var(--desktop-route-header-space) + 4px);
-  }
-  @container monitor (max-width: 52rem) {
-    :root[data-orbis-header-glass="true"] .desktop-route-page .monitor-sections {
-      display: flex;
-      flex-direction: column;
-      overflow-y: auto;
-      will-change: scroll-position;
-      overscroll-behavior-y: contain;
-      padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
-      scroll-padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
-    }
-    :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
-      flex: none;
-      max-height: none;
-      overflow: visible;
-      padding-block: 0 4px;
-    }
-  }
 }

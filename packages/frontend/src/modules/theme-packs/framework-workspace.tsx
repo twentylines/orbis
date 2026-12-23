@@ -1,5 +1,5 @@
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { desktopNavigation } from '@/desktop/navigation';
 import { useDesktopPreferences, useDesktopDisplay } from '@/desktop/preferences';
 import { useReducedMotion } from '@/desktop/motion-preferences';

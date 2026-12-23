@@ -1,4 +1,5 @@
-import { render, screen, userEvent, waitFor } from '@/tests/test-utils';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { AppInfo } from '@/types/app.types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

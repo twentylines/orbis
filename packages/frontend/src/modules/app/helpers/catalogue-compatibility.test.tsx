@@ -73,6 +73,7 @@ test('unsupported metadata remains readable with exact reasons and genuine galle
 test('central-auth install forms render locked authentication and direct-port switches with a usable local route', () => {
   const client = createAppQueryClient();
   client.setQueryData<unknown>(appContextOptions().queryKey, {
+    user: { id: 1, username: 'admin', operator: true },
     userSettings: { guestDashboard: false, localDomain: 'home.arpa', internalIp: '127.0.0.1', domain: 'example.test', maxBackups: 2 },
   });
   const i18n = createInstance();

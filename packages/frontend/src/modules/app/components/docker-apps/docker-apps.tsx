@@ -10,7 +10,7 @@ import { IconBrandDocker, IconRefresh, IconTrash } from '@tabler/icons-react';
 import type { DockerApp, DockerAppRemoval } from '@runtipi/common/schemas';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { containerTelemetryKey } from '@/desktop/containers';

@@ -84,10 +84,12 @@ it('requires every DNS answer to be private before making any request', async ()
 it('pins the original resolved address across requests and preserves verified HTTPS identity', async () => {
   const target = await transport.resolve('https://source.example.test:8443');
   state.addresses = [{ address: '8.8.8.8', family: 4 }];
-  await expect(transport.json(target, 'status', { claimId: 'fixture', claimToken: 'fixture' }, new AbortController().signal)).resolves.toEqual({
+  await expect(
+    transport.json(target, 'request-status', { claimId: 'fixture', claimToken: 'fixture' }, new AbortController().signal),
+  ).resolves.toEqual({
     status: 'approved',
   });
-  await transport.json(target, 'status', {}, new AbortController().signal);
+  await transport.json(target, 'request-status', {}, new AbortController().signal);
   expect(lookup).toHaveBeenCalledTimes(1);
   expect(Object.isFrozen(target)).toBe(true);
   const options = state.requests[0];
@@ -97,7 +99,7 @@ it('pins the original resolved address across requests and preserves verified HT
     port: '8443',
     rejectUnauthorized: true,
     agent: false,
-    path: '/api/system-backups/transfers/peer/status',
+    path: '/api/system-backups/transfers/peer/request-status',
   });
   const callback = vi.fn();
   (options.lookup as (host: string, options: object, callback: (...args: unknown[]) => void) => void)('source.example.test', {}, callback);
@@ -111,15 +113,15 @@ it.each([301, 302, 307, 308, 403, 500])('refuses status %s without following red
     headers: { 'content-type': 'application/json', location: 'https://8.8.8.8/private' },
     chunks: ['{"message":"untrusted remote value"}'],
   };
-  await expect(transport.json(target, 'claim', {}, new AbortController().signal)).rejects.toThrow('source refused');
+  await expect(transport.json(target, 'request', {}, new AbortController().signal)).rejects.toThrow('source refused');
   expect(state.requests).toHaveLength(1);
 });
 it('bounds JSON responses and rejects invalid response types', async () => {
   const target = await transport.resolve('https://source.example.test');
   state.response.chunks = ['x'.repeat(16 * 1024 + 1)];
-  await expect(transport.json(target, 'status', {}, new AbortController().signal)).rejects.toThrow('invalid transfer response');
+  await expect(transport.json(target, 'request-status', {}, new AbortController().signal)).rejects.toThrow('invalid transfer response');
   state.response = { status: 200, headers: { 'content-type': 'text/html' }, chunks: ['<html>proxy</html>'] };
-  await expect(transport.json(target, 'status', {}, new AbortController().signal)).rejects.toThrow('invalid transfer response');
+  await expect(transport.json(target, 'request-status', {}, new AbortController().signal)).rejects.toThrow('invalid transfer response');
 });
 it('requires exact binary length and hands the encrypted stream to the caller without buffering it', async () => {
   const target = await transport.resolve('https://source.example.test');
@@ -135,7 +137,7 @@ it('never opens a request after cancellation and bounds name resolution time', a
   const target = await transport.resolve('https://source.example.test');
   const abort = new AbortController();
   abort.abort();
-  await expect(transport.json(target, 'status', {}, abort.signal)).rejects.toThrow();
+  await expect(transport.json(target, 'request-status', {}, abort.signal)).rejects.toThrow();
   expect(state.requests).toHaveLength(0);
   vi.useFakeTimers();
   vi.mocked(lookup).mockReturnValueOnce(new Promise(() => undefined));
@@ -152,10 +154,9 @@ it('receiver-request peer endpoints keep exact pinned private HTTPS paths, nativ
   }
   const count = state.requests.length;
   await expect(transport.json(target, 'request', { padding: 'x'.repeat(1025) }, new AbortController().signal)).rejects.toThrow('too large');
-  await expect(transport.json(target, '../settings' as never, {}, new AbortController().signal)).rejects.toThrow('unsupported');
   expect(state.requests).toHaveLength(count);
   state.response = { status: 200, headers: { 'content-type': 'application/octet-stream', 'content-length': '64' }, chunks: [Buffer.alloc(64)] };
-  const stream = await transport.download(target, {}, 64, new AbortController().signal, 'request-file');
+  const stream = await transport.download(target, {}, 64, new AbortController().signal);
   expect(state.requests.at(-1)?.path).toBe('/api/system-backups/transfers/peer/request-file');
   expect(stream.readableFlowing).toBe(null);
   stream.destroy();

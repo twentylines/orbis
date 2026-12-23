@@ -43,10 +43,10 @@ let root: string;
 let stage: AppUpdateStage | undefined;
 const modules: TestingModule[] = [];
 const urn = createAppUrn('demo', 'store');
-const imageId = 'sha256:' + 'a'.repeat(64);
+const imageId = `sha256:${'a'.repeat(64)}`;
 const mainId = 'b'.repeat(64);
 const newId = 'c'.repeat(64);
-const mainImage = 'sha256:' + 'd'.repeat(64);
+const mainImage = `sha256:${'d'.repeat(64)}`;
 const host = '/fixture/app-data/store/demo';
 const never = () => ({ Running: false, Paused: false, Restarting: false, Dead: false, Pid: 0, StartedAt: '0001-01-01T00:00:00Z' });
 type Container = {
@@ -74,6 +74,7 @@ async function fixture(
     hidden?: boolean;
     oldVolume?: boolean;
     foreign?: boolean;
+    shared?: boolean;
     fault?: string;
     readonlyVolume?: boolean;
     profiles?: boolean;
@@ -103,7 +104,7 @@ async function fixture(
   }
   for (const id of options.ids ?? ['001-first', '002-current']) {
     await fs.mkdir(path.join(catalogue, 'migrations'), { mode: 0o750, recursive: true });
-    await fs.writeFile(path.join(catalogue, 'migrations', id + '.yml'), 'services: {}', { mode: 0o640 });
+    await fs.writeFile(path.join(catalogue, 'migrations', `${id}.yml`), 'services: {}', { mode: 0o640 });
   }
   const sql = freshInstallSql();
   const repository = new AppsRepository(sql.database);
@@ -131,12 +132,12 @@ async function fixture(
   const children = new Map<string, Container>();
   const volumes = new Map<string, Record<string, unknown>>();
   const named = 'demo_store_db';
-  const anonymous = 'anonymous-' + randomUUID();
-  const metricsAnonymous = anonymous + '-metrics';
+  const anonymous = `anonymous-${randomUUID()}`;
+  const metricsAnonymous = `${anonymous}-metrics`;
   const volume = (name: string, logical?: string) => ({
     Name: name,
     Driver: 'local',
-    Mountpoint: '/var/lib/docker/volumes/' + name + '/_data',
+    Mountpoint: `/var/lib/docker/volumes/${name}/_data`,
     Scope: 'local',
     Options: null,
     Labels: logical ? { 'com.docker.compose.project': 'demo_store', 'com.docker.compose.volume': logical } : {},
@@ -158,8 +159,20 @@ async function fixture(
       Config: { Labels: {} },
       Mounts: [{ Type: 'bind', Source: host, Destination: '/shared', RW: true }],
     });
+  if (options.shared)
+    children.set('d'.repeat(64), {
+      ...structuredClone(main),
+      Id: 'd'.repeat(64),
+      Config: { Labels: {} },
+      Mounts: [{ Type: 'bind', Source: '/fixture', Destination: '/server', RW: true }],
+    });
   const calls: string[] = [];
   const docker = {
+    listContainers: async () => [...children.values()].filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store'),
+    getContainer: (id: string) => ({ remove: async () => children.delete(id) }),
+    listNetworks: async () => [],
+    listVolumes: async () => ({ Volumes: [...volumes.values()] }),
+    getVolume: (name: string) => ({ remove: async () => volumes.delete(name) }),
     modem: {
       dial: (request: { path: string }, callback: (error: unknown, body?: unknown) => void) => {
         calls.push(request.path);
@@ -188,18 +201,11 @@ async function fixture(
   vi.spyOn(AppStorageWitness, 'open').mockImplementation(async () => {
     const stat = await fs.stat(data);
     observation = {
-      schema: 'orbis.app-storage-observation.v1',
       appUrn: urn,
-      nonce: '1'.repeat(64),
-      daemonSha256: '2'.repeat(64),
-      dockerSocket: { device: '1', inode: '2' },
       hostBasePath: '/fixture/app-data',
       hostPath: host,
       containerPath: data,
-      directory: { device: String(stat.dev), inode: String(stat.ino), uid: stat.uid, gid: stat.gid, mode: stat.mode & 0o7777 },
-      mountTablesSha256: '3'.repeat(64),
-      controllerNamespace: '1:2',
-      bindingSha256: '4'.repeat(64),
+      directory: { device: String(stat.dev), inode: String(stat.ino) },
       controller: { id: mainId, imageId: mainImage, startedAt: String(main.State.StartedAt), definitionSha256: '5'.repeat(64) },
     };
     return {
@@ -210,8 +216,8 @@ async function fixture(
   const mountDefinitions: Record<string, unknown>[] = [
     {
       type: 'bind',
-      source: host + '/data',
-      target: '/config',
+      source: `${host}/data${options.shared ? '/' : ''}`,
+      target: options.shared ? '/config/' : '/config',
       read_only: false,
       ...(options.unseededBind && ('bind' in options.unseededBind || 'createHostPath' in options.unseededBind)
         ? {
@@ -222,6 +228,7 @@ async function fixture(
   ];
   if (options.named || options.oldVolume || options.readonlyVolume)
     mountDefinitions.push({ type: 'volume', source: 'db', target: '/database', read_only: !!options.readonlyVolume });
+  if (options.shared) mountDefinitions.push({ type: 'bind', source: '/fixture/media', target: '/media' });
   const effective = {
     name: 'demo_store',
     'x-orbis-fresh-active-services': ['web'],
@@ -239,6 +246,7 @@ async function fixture(
     inputsSha256: '6'.repeat(64),
     pull: async () => {
       pulls++;
+      if (options.fault === 'download') throw new Error('No network');
       return { activationSha256: '7'.repeat(64), imageIds: { web: imageId, ...(options.profiles ? { metrics: imageId } : {}) } };
     },
     isCurrent: async () => {
@@ -262,9 +270,10 @@ async function fixture(
         volumes.set(anonymous, volume(anonymous));
         if (options.profiles) volumes.set(metricsAnonymous, volume(metricsAnonymous));
       }
-      const mounts: Record<string, unknown>[] = [{ Type: 'bind', Source: host + '/data', Destination: '/config', RW: true }];
+      const mounts: Record<string, unknown>[] = [{ Type: 'bind', Source: `${host}/data`, Destination: '/config', RW: true }];
       if (options.named || options.oldVolume || options.readonlyVolume)
         mounts.push({ Type: 'volume', Source: volume(named).Mountpoint, Name: named, Destination: '/database', RW: !options.readonlyVolume });
+      if (options.shared) mounts.push({ Type: 'bind', Source: '/fixture/media', Destination: '/media', RW: true });
       if (options.hidden) mounts.push({ Type: 'volume', Source: volume(anonymous).Mountpoint, Name: anonymous, Destination: '/hidden', RW: true });
       const value: Container = {
         Id: newId,
@@ -317,6 +326,10 @@ async function fixture(
     },
   };
   const service = {
+    prepareAppUninstallCleanup: async () => async () => {},
+    composeApp: async () => {
+      throw new Error('No Compose file');
+    },
     readAppImageUpdateGuard: async () => appUpdateStorage.updateGuard(pins, urn),
     requireAppImagePinUpdate: async (_urn: unknown, id?: string) => requireAppImagePinUpdate(pins, urn, id),
     verifyFreshInstallInputs: async () => {
@@ -324,7 +337,7 @@ async function fixture(
     },
     reopenStagedAppUpdate: async (_urn: unknown, requestId: string, stageId?: string) => {
       stage = await AppUpdateStage.open({ directory: pins, appUrn: urn, metadata, env: path.join(data, 'app.env'), requestId, stageId });
-      return { transaction: stage, retained: false };
+      return stage;
     },
     beginStagedAppUpdate: async (
       _urn: unknown,
@@ -339,7 +352,7 @@ async function fixture(
         requestId: request.requestId,
         ...(freshPreparation ? { freshPreparation } : {}),
       });
-      return { transaction: stage, retained: false };
+      return stage;
     },
     prepareStagedAppUpdate: async () => plan,
     prepareResumedAppUpdate: async () => plan,
@@ -347,6 +360,8 @@ async function fixture(
   };
   const files = {
     getAppPaths: () => ({ appDataDir: data, appInstalledDir: metadata }),
+    deleteAppDataDir: () => fs.rm(data, { recursive: true }),
+    deleteAppFolder: () => fs.rm(metadata, { recursive: true }),
     getInstalledAppInfo: async (_urn: unknown, directory = metadata) => JSON.parse(await fs.readFile(path.join(directory, 'config.json'), 'utf8')),
     getSourceDockerComposeYaml: async (_urn: unknown, directory = metadata) => ({
       path: path.join(directory, 'source.json'),
@@ -384,7 +399,7 @@ async function fixture(
       },
     ],
     [AppHelpers, { renderAppEnv: async () => `APP_DATA_DIR=${host}\nVALUE=prepared` }],
-    [LoggerService, { error: () => {} }],
+    [LoggerService, { error: () => {}, info: () => {} }],
   ]);
   const ref = { get: (token: unknown) => services.get(token) } as ModuleRef;
   const factory = new AppLifecycleCommandFactory(ref, docker);
@@ -398,6 +413,8 @@ async function fixture(
       return releaseNeverStartedInstall(ref, docker, urn, request.requestId, stage.id);
     },
     execute: () => command.execute(urn, form),
+    uninstall: () => factory.createCommand({ command: 'uninstall', requestId: randomUUID(), appUrn: urn, form: {} }).execute(urn, {}),
+    containers: () => docker.listContainers(),
     async redeliver(selectedForm = form) {
       // Fresh service/factory instances deliberately have no live original ownership token.
       const freshFactory = new AppLifecycleCommandFactory(ref, docker);
@@ -419,7 +436,7 @@ async function fixture(
         .compile();
       modules.push(module);
       const reply = vi.fn().mockResolvedValue(undefined);
-      await module.get(AppLifecycleService).invokeCommand(event, reply, true);
+      await module.get(AppLifecycleService).invokeCommand(event, reply, { redelivered: true });
       return { reply: reply.mock.calls[0]?.[0], task: (await tasks.read()).tasks.find((task) => task.id === request.requestId) };
     },
     repository,
@@ -588,10 +605,31 @@ it.each([{ named: true }, { hidden: true }, { named: true, hidden: true }])(
     expect(f.sql.row().migrations_baselined).toBe(true);
   },
 );
+it('installs apps that share media folders, beside programs that see the whole server', async () => {
+  const f = await fixture({ shared: true });
+  expect((await f.execute()).success).toBe(true);
+  expect(f.sql.row().migrations_baselined).toBe(true);
+});
 it('keeps existing read-only volumes usable without treating them as fresh writable data', async () => {
   const f = await fixture({ readonlyVolume: true });
   expect((await f.execute()).success).toBe(true);
 });
+it.each(['download', 'changed-input', 'create-partial', 'already-started', 'start-partial'])(
+  'uninstalls an app whose install failed: %s',
+  async (fault) => {
+    const f = await fixture({ fault, named: true });
+    expect((await f.execute()).success).toBe(false);
+    await stage?.close();
+    await expect(f.uninstall()).rejects.toThrow();
+    f.sql.row().status = 'uninstalling';
+    expect((await f.uninstall()).success).toBe(true);
+    await requireAppImagePinUpdate(f.pins, urn);
+    expect(await f.containers()).toEqual([]);
+    expect([...f.volumes.keys()]).toEqual([]);
+    expect(await hasInstallRequestHold(root, urn)).toBe(false);
+    await expect(fs.stat(f.metadata)).rejects.toThrow('ENOENT');
+  },
+);
 it.each([{ oldVolume: true }, { foreign: true }, { fault: 'already-started' }, { fault: 'changed-input' }])(
   'refuses unqualified state before baseline or first start: %j',
   async (options) => {
@@ -799,7 +837,7 @@ it.each(['edited', 'linked'])('refuses a %s completion intent without clearing t
     value.status = 'stopped';
     await fs.writeFile(name, JSON.stringify(value));
   } else {
-    const saved = name + '.fixture';
+    const saved = `${name}.fixture`;
     await fs.rename(name, saved);
     await fs.symlink(saved, name);
   }
@@ -960,8 +998,8 @@ it.each(['changed', 'extra', 'linked'] as const)('does not create or rewrite a s
   if (point === 'changed') await fs.writeFile(selected, 'retained-user-data');
   if (point === 'extra') await fs.writeFile(path.join(f.data, 'data/extra'), 'retained-user-data');
   if (point === 'linked') {
-    await fs.rename(selected, selected + '.retained');
-    await fs.symlink(selected + '.retained', selected);
+    await fs.rename(selected, `${selected}.retained`);
+    await fs.symlink(`${selected}.retained`, selected);
   }
   expect((await f.redeliver()).reply).toMatchObject({ success: false });
   expect(f.creates()).toBe(0);
@@ -1141,7 +1179,7 @@ it.each(['version', 'ledger', 'inputs', 'storage', 'form'] as const)('holds pre-
   if (point === 'ledger') f.sql.setIds(['unknown-history']);
   if (point === 'inputs') vi.spyOn(f.plan, 'isCurrent').mockResolvedValue(false);
   if (point === 'storage') {
-    await fs.rename(f.data, f.data + '.retained');
+    await fs.rename(f.data, `${f.data}.retained`);
     await fs.mkdir(f.data, { mode: 0o777 });
   }
   expect((await f.redeliver(point === 'form' ? { skipRun: true } : undefined)).reply).toMatchObject({ success: false });
@@ -1164,7 +1202,7 @@ it('does not promote an old unbound target into a fresh preparation request', as
     env: path.join(f.data, 'app.env'),
   });
   await copyAppPackage(path.join(root, 'catalogue'), stage.targetDirectory);
-  await stage.stageTarget('services: {}', 'APP_DATA_DIR=' + host);
+  await stage.stageTarget('services: {}', `APP_DATA_DIR=${host}`);
   await stage.close();
   expect((await f.redeliver()).reply).toMatchObject({ success: false });
   expect(f.pulls()).toBe(0);

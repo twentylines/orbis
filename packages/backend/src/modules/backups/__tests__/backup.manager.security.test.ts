@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { DATA_DIR } from '@/common/constants';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { ArchiveService } from '@/core/archive/archive.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -13,6 +12,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BackupManager } from '../backup.manager';
 
+vi.unmock('fs');
 vi.mock('../backup-capacity', () => ({ requireAppBackupCapacity: vi.fn() }));
 
 const writeFile = async (filePath: string, content: string) => {
@@ -31,26 +31,30 @@ const createLogger = () =>
 describe('BackupManager file security', () => {
   let manager: BackupManager;
 
-  beforeEach(() => {
+  let dataDir: string;
+  beforeEach(async () => {
+    dataDir = await fs.promises.mkdtemp('/tmp/orbis-backup-files-');
     const logger = createLogger();
 
     const config = {
-      get: vi.fn().mockReturnValue({ dataDir: DATA_DIR }),
+      get: vi.fn().mockReturnValue({ dataDir }),
     } as unknown as ConfigurationService;
 
     manager = new BackupManager({} as ArchiveService, logger, config, new FilesystemService(logger), {} as AppFilesManager, {} as AppsRepository);
   });
 
+  afterEach(() => fs.promises.rm(dataDir, { recursive: true, force: true }));
+
   it('does not return backup paths for symlink targets', async () => {
-    const backupPath = path.join(DATA_DIR, 'backups', 'store', 'demo', 'demo-store-1.tar.gz');
+    const backupPath = path.join(dataDir, 'backups', 'store', 'demo', 'demo-store-1.tar.gz');
     await fs.promises.mkdir(path.dirname(backupPath), { recursive: true });
-    await fs.promises.symlink(path.join(DATA_DIR, '.env'), backupPath);
+    await fs.promises.symlink(path.join(dataDir, '.env'), backupPath);
 
     await expect(manager.getBackupPath('demo:store' as AppUrn, 'demo-store-1.tar.gz')).rejects.toThrow('The backup file does not exist');
   });
 
   it('still returns regular backup file paths', async () => {
-    const backupPath = path.join(DATA_DIR, 'backups', 'store', 'demo', 'demo-store-1.tar.gz');
+    const backupPath = path.join(dataDir, 'backups', 'store', 'demo', 'demo-store-1.tar.gz');
     await writeFile(backupPath, 'backup');
 
     await expect(manager.getBackupPath('demo:store' as AppUrn, 'demo-store-1.tar.gz')).resolves.toBe(backupPath);
@@ -101,6 +105,7 @@ describe('BackupManager restore security', () => {
 
     const appFilesManager = {
       getAppPaths: vi.fn().mockReturnValue({ appDataDir, appInstalledDir }),
+      getInstalledAppInfo: vi.fn().mockResolvedValue({ tipi_version: 1 }),
     } as unknown as AppFilesManager;
 
     vi.spyOn(filesystem, 'createTempDirectory').mockResolvedValue(restoreDir);

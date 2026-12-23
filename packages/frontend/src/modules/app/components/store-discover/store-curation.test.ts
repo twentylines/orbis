@@ -30,6 +30,7 @@ const app = (id: string, store = 'official', overrides: Partial<AppInfoSimple> =
 test('mounted app forms give repeated field names distinct controls and matching labels', () => {
   const client = createAppQueryClient();
   client.setQueryData<unknown>(appContextOptions().queryKey, {
+    user: { id: 1, username: 'admin', operator: true },
     userSettings: { guestDashboard: false, localDomain: 'home.arpa', internalIp: '127.0.0.1', domain: 'example.test', maxBackups: 2 },
   });
   const i18n = createInstance();

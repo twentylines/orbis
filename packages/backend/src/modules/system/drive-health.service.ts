@@ -1,13 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { DriveHealth, DriveHealthPoint, DriveHealthSample, DriveHealthState } from '@runtipi/common/schemas/drive-health';
-import { readHostSocket } from './host-socket';
+import { hostRecord, readHostGroup } from './host-readings';
 
 const unavailable = (reason = 'Drive health is unavailable. Check the Orbis host service.'): DriveHealthSample => ({ available: false, reason });
 const states = new Set(['passed', 'warning', 'failed', 'unavailable', 'sleeping']);
-const record = (value: unknown): Record<string, unknown> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid drive reading');
-  return value as Record<string, unknown>;
-};
 const text = (value: unknown, maximum = 128): string => {
   if (typeof value !== 'string' || !value.length || value.length > maximum || /[\p{C}\p{Zl}\p{Zp}]/u.test(value))
     throw new Error('Invalid drive text');
@@ -35,7 +31,7 @@ const timestamp = (value: unknown): string => {
 };
 function list<T>(value: unknown, limit: number, parse: (row: Record<string, unknown>) => T): T[] {
   if (!Array.isArray(value) || value.length > limit) throw new Error('Invalid drive rows');
-  return value.map((row) => parse(record(row)));
+  return value.map((row) => parse(hostRecord(row)));
 }
 const point = (row: Record<string, unknown>): DriveHealthPoint => ({
   at: timestamp(row.at),
@@ -46,7 +42,7 @@ const point = (row: Record<string, unknown>): DriveHealthPoint => ({
   mediaErrors: number(row.mediaErrors),
 });
 export function parseDriveHealth(value: unknown): DriveHealthSample {
-  const data = record(value);
+  const data = hostRecord(value);
   if (data.available === false) {
     const reason = text(data.reason, 256);
     if (data.toolsMissing !== undefined && typeof data.toolsMissing !== 'boolean') throw new Error('Invalid SMART tools status');
@@ -59,7 +55,7 @@ export function parseDriveHealth(value: unknown): DriveHealthSample {
     const id = text(row.id);
     if (!/^drive:[a-f0-9]{24}$/.test(id) || seen.has(id)) throw new Error('Invalid drive identity');
     seen.add(id);
-    const test = record(row.selfTest);
+    const test = hostRecord(row.selfTest);
     if (!Array.isArray(row.reasons) || row.reasons.length > 12) throw new Error('Invalid drive reasons');
     return {
       id,
@@ -136,16 +132,7 @@ export class DriveHealthService {
     if (this.cached && Date.now() - this.cached.at < (this.cached.data.available ? 10_000 : 2000)) return Promise.resolve(this.cached.data);
     if (this.pending) return this.pending;
     const revision = this.revision;
-    const pending = readHostSocket(process.env.ORBIS_HOST_SOCKET, '/v1/drives', parseDriveHealth, (reason) =>
-      unavailable(
-        reason === 'missing'
-          ? 'Connect the Orbis host service to read physical drive health.'
-          : reason === 'older'
-            ? 'Update the Orbis host service to enable drive health.'
-            : undefined,
-      ),
-    )
-      .catch(() => unavailable())
+    const pending = readHostGroup('/v1/drives', parseDriveHealth, unavailable, 'read physical drive health', 'enable drive health')
       .then((data) => {
         if (revision === this.revision) this.cached = { at: Date.now(), data };
         return data;

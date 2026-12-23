@@ -63,7 +63,6 @@ export async function resumeMigratingAppUpdate(input: {
       docker: input.docker,
       journalRoot,
       localDirectory: input.moduleRef.get(AppFilesManager, { strict: false }).getAppPaths(input.appUrn).appDataDir,
-      socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
       archive: input.moduleRef.get(ArchiveService, { strict: false }),
     };
     migrations = firstPreparation

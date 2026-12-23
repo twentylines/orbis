@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -12,12 +13,9 @@ import { AuthService } from '../auth/auth.service';
 import { UserRepository } from '../user/user.repository';
 import { ClusterStateService, clusterName, type ClusterState } from './cluster-state.service';
 import { bindClusterCertificate, clusterCertificate, type ClusterCertificate } from './cluster-certificate';
-import { clusterRequest, digest, accountPairingCodeHash, equalSecret, PAIRING_AUTH_PROTOCOL } from './cluster-transport';
+import { clusterRequest, digest, accountPairingCodeHash, equalSecret, PAIRING_AUTH_PROTOCOL, pairingMessages } from './cluster-transport';
 
-const invalid = 'Pairing code or authorization expired. Generate a new code on the other server.';
-const denied = 'The other server could not authorize pairing. Check its password and authentication code.';
-const uncertain = 'Pairing was not confirmed. Check cluster status on both servers before reconnecting.';
-const limited = 'Too many pairing attempts. Wait five minutes and generate a new code.';
+const { invalid, denied, uncertain, limited, outdated } = pairingMessages;
 const uuid = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value);
 const token = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -37,7 +35,7 @@ type Pending = {
 };
 
 function fields(body: unknown, allowed: string[]): asserts body is Record<string, unknown> {
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !allowed.includes(key)))
+  if (!isRecord(body) || Object.keys(body).some((key) => !allowed.includes(key)))
     throw new BadRequestException('Provide only the requested pairing details.');
 }
 function proposal(input: unknown): Proposal {
@@ -147,7 +145,7 @@ export class ClusterPairingService {
       Date.parse(remote.expiresAt) <= Date.now() ||
       Date.parse(remote.expiresAt) > Date.now() + 120_000
     )
-      throw new ConflictException('Update both servers and generate a new pairing code.');
+      throw new ConflictException(outdated);
     const name = clusterName(remote.name);
     const latest = await this.state.read();
     this.admin(latest, url);
@@ -244,7 +242,7 @@ export class ClusterPairingService {
 
   async challenge(body: Record<string, unknown>) {
     fields(body, ['protocol', 'code', 'proposal', 'target']);
-    if (body.protocol !== PAIRING_AUTH_PROTOCOL) throw new ConflictException('Update both servers and generate a new pairing code.');
+    if (body.protocol !== PAIRING_AUTH_PROTOCOL) throw new ConflictException(outdated);
     const proposed = proposal(body.proposal);
     const destination = target(body.target);
     const current = await this.state.read();

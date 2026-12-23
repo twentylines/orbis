@@ -102,6 +102,14 @@ export function hasDashboardSessionAuthorization() {
   return currentTransport()?.hasAuthorization() === true;
 }
 
+export function watchDashboardSession(changed: () => void) {
+  const stored = (event: StorageEvent) => {
+    if (event.key === SESSION_STORAGE_KEY && event.newValue) changed();
+  };
+  window.addEventListener('storage', stored);
+  return () => window.removeEventListener('storage', stored);
+}
+
 export function observeDashboardResponse(request: Request, response: Response) {
   return currentTransport()?.response(request, response) ?? response;
 }

@@ -1,7 +1,7 @@
-:root :is(.desktop-system-bar, .desktop-dock, .orbis-app-tray, .desktop-window-bar) {
+:root :is(.desktop-system-bar, .desktop-dock, .orbis-app-tray) {
   --desktop-focus: var(--orbis-chrome-focus, var(--desktop-accent));
 }
-:root[data-orbis-transparency="solid"] :is(.cluster-selector, .desktop-search-veil, .modal-backdrop) {
+:root[data-orbis-transparency="solid"] .cluster-selector {
   background: var(--desktop-chrome-opaque);
   opacity: 1;
 }
@@ -33,7 +33,7 @@
   animation: none;
 }
 
-:root[data-orbis-effects="low"] :is(.cluster-rack-shadow, .workspace-app .app-logo, .workspace-drive-stack) {
+:root[data-orbis-effects="low"] :is(.cluster-rack-shadow, .workspace-app .app-logo) {
   filter: none;
 }
 

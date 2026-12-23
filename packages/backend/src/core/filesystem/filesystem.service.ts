@@ -1,3 +1,4 @@
+import { absent, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs';
 import yaml from 'yaml';
 import { EOL } from 'node:os';
@@ -36,45 +37,39 @@ export class FilesystemService {
     throw new Error('File path is not allowed');
   }
 
-  async readJsonFile<T extends object>(filePath: string, schema?: (data: unknown) => T | type.errors): Promise<T | null> {
+  private async readParsed<T extends object>(
+    filePath: string,
+    parse: (content: string) => unknown,
+    schema: ((data: unknown) => T | type.errors) | undefined,
+    failure: string,
+  ): Promise<T | null> {
     try {
-      const fileContent = await fs.promises.readFile(this.getSafeFilePath(filePath), 'utf8');
-      const parsedContent = JSON.parse(fileContent);
-
-      if (schema) {
-        const validatedContent = schema(parsedContent);
-        if (validatedContent instanceof type.errors) {
-          this.logger.debug(`File ${filePath} validation error:`, validatedContent.summary);
-          return null;
-        }
-        return validatedContent;
-      }
-
-      return parsedContent;
+      const content = parse(await fs.promises.readFile(this.getSafeFilePath(filePath), 'utf8'));
+      if (!schema) return content as T;
+      const validated = schema(content);
+      if (!(validated instanceof type.errors)) return validated;
+      this.logger.debug(`File ${filePath} validation error:`, validated.summary);
     } catch (error) {
-      this.logger.debug(`Error reading file ${filePath}:`, error);
-      return null;
+      this.logger.debug(`${failure} ${filePath}:`, error);
     }
+    return null;
   }
 
-  async readYamlFile<T extends object>(filePath: string, schema?: (data: unknown) => T | type.errors): Promise<T | null> {
+  readJsonFile<T extends object>(filePath: string, schema?: (data: unknown) => T | type.errors) {
+    return this.readParsed(filePath, JSON.parse, schema, 'Error reading file');
+  }
+
+  readYamlFile<T extends object>(filePath: string, schema?: (data: unknown) => T | type.errors) {
+    return this.readParsed(filePath, (content) => yaml.parse(content), schema, 'Error reading YAML file');
+  }
+
+  private async attempt(operation: () => Promise<unknown>, failure: string): Promise<boolean> {
     try {
-      const fileContent = await fs.promises.readFile(this.getSafeFilePath(filePath), 'utf8');
-      const parsedContent = yaml.parse(fileContent);
-
-      if (schema) {
-        const validatedContent = schema(parsedContent);
-        if (validatedContent instanceof type.errors) {
-          this.logger.debug(`File ${filePath} validation error:`, validatedContent.summary);
-          return null;
-        }
-        return validatedContent;
-      }
-
-      return parsedContent as T;
+      await operation();
+      return true;
     } catch (error) {
-      this.logger.debug(`Error reading YAML file ${filePath}:`, error);
-      return null;
+      this.logger.error(`${failure}:`, error);
+      return false;
     }
   }
 
@@ -97,24 +92,17 @@ export class FilesystemService {
   }
 
   async writeJsonFile<T>(filePath: string, data: T): Promise<boolean> {
-    try {
-      await fs.promises.writeFile(this.getSafeFilePath(filePath), `${JSON.stringify(data, null, 2)}${EOL}`, 'utf8');
-      return true;
-    } catch (error) {
-      this.logger.error(`Error writing file ${filePath}:`, error);
-      return false;
-    }
+    return this.attempt(
+      () => fs.promises.writeFile(this.getSafeFilePath(filePath), `${JSON.stringify(data, null, 2)}${EOL}`, 'utf8'),
+      `Error writing file ${filePath}`,
+    );
   }
 
   async writeTextFile(filePath: string, content: string, mode?: number): Promise<boolean> {
-    try {
-      await fs.promises.mkdir(this.getSafeFilePath(filePath.split('/').slice(0, -1).join('/')), { recursive: true });
+    return this.attempt(async () => {
+      await fs.promises.mkdir(this.getSafeFilePath(path.dirname(filePath)), { recursive: true });
       await fs.promises.writeFile(this.getSafeFilePath(filePath), `${content}${EOL}`, { encoding: 'utf8', mode });
-      return true;
-    } catch (error) {
-      this.logger.error(`Error writing file ${filePath}:`, error);
-      return false;
-    }
+    }, `Error writing file ${filePath}`);
   }
 
   async writePrivateTextFile(filePath: string, content: string): Promise<boolean> {
@@ -126,7 +114,7 @@ export class FilesystemService {
       for (const part of path.dirname(selected).split(path.sep).filter(Boolean)) {
         directory = path.join(directory, part);
         const info = await fs.promises.lstat(directory).catch(async (error: NodeJS.ErrnoException) => {
-          if (error.code !== 'ENOENT') throw error;
+          if (!isMissing(error)) throw error;
           await fs.promises.mkdir(directory);
           return fs.promises.lstat(directory);
         });
@@ -159,14 +147,10 @@ export class FilesystemService {
   }
 
   async writeBinaryFile(filePath: string, data: Buffer): Promise<boolean> {
-    try {
-      await fs.promises.mkdir(this.getSafeFilePath(filePath.split('/').slice(0, -1).join('/')), { recursive: true });
+    return this.attempt(async () => {
+      await fs.promises.mkdir(this.getSafeFilePath(path.dirname(filePath)), { recursive: true });
       await fs.promises.writeFile(this.getSafeFilePath(filePath), data);
-      return true;
-    } catch (error) {
-      this.logger.error(`Error writing binary file ${filePath}:`, error);
-      return false;
-    }
+    }, `Error writing binary file ${filePath}`);
   }
 
   async pathExists(filePath: string): Promise<boolean> {
@@ -177,23 +161,14 @@ export class FilesystemService {
   }
 
   async copyFile(src: string, dest: string): Promise<boolean> {
-    try {
-      await fs.promises.copyFile(this.getSafeFilePath(src), this.getSafeFilePath(dest));
-      return true;
-    } catch (error) {
-      this.logger.error(`Error copying file from ${src} to ${dest}:`, error);
-      return false;
-    }
+    return this.attempt(
+      () => fs.promises.copyFile(this.getSafeFilePath(src), this.getSafeFilePath(dest)),
+      `Error copying file from ${src} to ${dest}`,
+    );
   }
 
   async createDirectory(dirPath: string): Promise<boolean> {
-    try {
-      await fs.promises.mkdir(this.getSafeFilePath(dirPath), { recursive: true });
-      return true;
-    } catch (error) {
-      this.logger.error(`Error creating directory ${dirPath}:`, error);
-      return false;
-    }
+    return this.attempt(() => fs.promises.mkdir(this.getSafeFilePath(dirPath), { recursive: true }), `Error creating directory ${dirPath}`);
   }
 
   async createDirectories(dirPaths: string[]): Promise<boolean> {
@@ -206,34 +181,21 @@ export class FilesystemService {
   }
 
   async copyDirectory(src: string, dest: string, options: fs.CopyOptions = {}): Promise<boolean> {
-    try {
-      await fs.promises.cp(this.getSafeFilePath(src), this.getSafeFilePath(dest), { recursive: true, ...options });
-      return true;
-    } catch (error) {
-      this.logger.error(`Error copying directory from ${src} to ${dest}:`, error);
-      return false;
-    }
+    return this.attempt(
+      () => fs.promises.cp(this.getSafeFilePath(src), this.getSafeFilePath(dest), { recursive: true, ...options }),
+      `Error copying directory from ${src} to ${dest}`,
+    );
   }
 
   async removeDirectory(dirPath: string): Promise<boolean> {
-    try {
-      await fs.promises.rm(this.getSafeFilePath(dirPath), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
-      return true;
-    } catch (error) {
-      this.logger.error(`Error removing directory ${dirPath}:`, error);
-      return false;
-    }
+    return this.attempt(
+      () => fs.promises.rm(this.getSafeFilePath(dirPath), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }),
+      `Error removing directory ${dirPath}`,
+    );
   }
 
   async removeFile(filePath: string): Promise<boolean> {
-    try {
-      await fs.promises.unlink(this.getSafeFilePath(filePath));
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
-      this.logger.error(`Error removing file ${filePath}:`, error);
-      return false;
-    }
+    return this.attempt(() => fs.promises.unlink(this.getSafeFilePath(filePath)).catch(absent), `Error removing file ${filePath}`);
   }
 
   async listFiles(dirPath: string): Promise<string[]> {

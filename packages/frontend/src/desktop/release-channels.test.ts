@@ -21,15 +21,14 @@ async function captureError(run: () => Promise<unknown> | unknown): Promise<unkn
   }
 }
 
-test('a host capability code gives the operator a safe installer action', async () => {
+test('a host capability code says what to check', async () => {
   await withResponse(
     Response.json({ code: 'host-channel-support-required', message: 'private internal exception details' }, { status: 503 }),
     async () => {
       const error = await captureError(() => enrollOrbisReleaseChannel('nightly', 'revision-1', true));
       expect(error).toBeInstanceOf(ReleaseChannelRequestError);
       expect(error).toMatchObject({
-        message:
-          'The host service needs an update to support release channels. Update the host service using the current installer, then retry this change.',
+        message: 'Orbis Host did not answer. Check it in Sentinel, then try again.',
         canForce: false,
       });
       expect((error as Error).message).not.toContain('private internal');
@@ -60,32 +59,6 @@ test('the existing canForce signal remains available with allowlisted error pars
     expect((error as Error).message).toBe('The release channel change could not be completed. Refresh the status and try again.');
     expect((error as Error).message).not.toContain('internal compatibility detail');
   });
-});
-
-test('a channel storage error code gives a safe repair action on status reads', async () => {
-  const options = orbisReleaseChannelsOptions();
-  const queryFn = options.queryFn;
-  if (!queryFn) throw new Error('Expected release channel query function.');
-
-  await withResponse(
-    Response.json({ code: 'channel-storage-invalid', message: 'private file path and policy internals' }, { status: 503 }),
-    async () => {
-      const error = await captureError(() =>
-        queryFn({
-          client: createAppQueryClient(),
-          queryKey: options.queryKey,
-          signal: new AbortController().signal,
-          meta: undefined,
-        }),
-      );
-      expect(error).toBeInstanceOf(ReleaseChannelsStatusError);
-      expect(error).toMatchObject({
-        status: 503,
-        message: 'The private release channel settings need repair. Update the host service using the current installer, then retry.',
-      });
-      expect((error as Error).message).not.toContain('private file path');
-    },
-  );
 });
 
 test('unknown or malformed channel status bodies fall back to safe status copy', async () => {

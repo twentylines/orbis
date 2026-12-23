@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { sha256Hex } from '@/common/values';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
@@ -6,7 +7,6 @@ import { AuthService } from '../auth/auth.service';
 import { BackupImportsService } from '../system-backups/backup-imports.service';
 import { SystemBackupsService, type TransferArchiveGrant } from '../system-backups/system-backups.service';
 import { sourceCertificate, type SourceCertificateInput } from './transfer-certificates';
-import { TransferCapacity } from './transfer-capacity';
 import { TransferTransport, transferLimits, privateTransferAddress, type TransferTarget } from './transfer-transport';
 import {
   requestFields,
@@ -30,13 +30,11 @@ type Incoming = {
   ownerId?: number;
   reservedBy?: number;
   status: IncomingRequestStatus;
-  createdAt: number;
   expiresAt: number;
   encryption?: RequestEncryption;
   grant?: TransferArchiveGrant;
   bytes: number | null;
   completedBytes: number;
-  release: () => void;
   timer?: ReturnType<typeof setTimeout>;
   output?: Readable;
 };
@@ -57,14 +55,15 @@ type Outgoing = {
   totalBytes: number | null;
   encryption?: RequestEncryption;
   exportProgress?: ExportProgress;
-  release: () => void;
   abort?: AbortController;
   done?: Promise<void>;
 };
 const secret = () => randomBytes(32).toString('hex');
-const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const equal = (a: string, b: string) => timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
 const missing = () => new NotFoundException('This restore request is unavailable or expired. Start a new request.');
+const fail = (value: Incoming) => {
+  if (!requestTerminal.has(value.status)) value.status = 'failed';
+};
 const validCount = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
 const validBytes = (value: unknown): value is number => validCount(value) && value >= 52 && value <= transferLimits.bytes;
 
@@ -72,19 +71,15 @@ const validBytes = (value: unknown): value is number => validCount(value) && val
 export class ReceiverRequestService implements OnModuleDestroy {
   private readonly incoming = new Map<string, Incoming>();
   private readonly outgoing = new Map<string, Outgoing>();
+  private creating = 0;
   private closing = false;
-
-  private readonly unregisterRetention: () => void;
 
   constructor(
     private readonly backups: SystemBackupsService,
     private readonly imports: BackupImportsService,
     private readonly auth: AuthService,
     private readonly transport: TransferTransport,
-    private readonly capacity: TransferCapacity,
-  ) {
-    this.unregisterRetention = this.capacity.registerRetentionCleanup(() => this.clean());
-  }
+  ) {}
 
   private incomingView(value: Incoming) {
     let exportProgress: ExportProgress | undefined;
@@ -147,7 +142,6 @@ export class ReceiverRequestService implements OnModuleDestroy {
       if (now >= value.expiresAt) this.expire(value);
       if (now > value.expiresAt + transferLimits.transferMs) {
         clearTimeout(value.timer);
-        value.release();
         this.incoming.delete(id);
       }
     }
@@ -158,10 +152,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
         value.abort?.abort();
         if (!value.done) this.scrub(value);
       }
-      if (now > value.expiresAt + transferLimits.transferMs && !value.done) {
-        value.release();
-        this.outgoing.delete(id);
-      }
+      if (now > value.expiresAt + transferLimits.transferMs && !value.done) this.outgoing.delete(id);
     }
   }
   list(ownerId: number) {
@@ -196,7 +187,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
       !value ||
       value.peerAddress !== address ||
       value.nonce !== input.nonce ||
-      !equal(value.tokenHash, hash(input.token)) ||
+      !equal(value.tokenHash, sha256Hex(input.token)) ||
       !equal(value.destinationFingerprint, input.destinationFingerprint)
     )
       throw missing();
@@ -213,28 +204,26 @@ export class ReceiverRequestService implements OnModuleDestroy {
       !requestSecret(input.destinationFingerprint)
     )
       throw new BadRequestException('Provide a valid private restore request.');
-    if ([...this.incoming.values()].some((value) => value.nonce === input.nonce))
-      throw new ConflictException('This restore request was already submitted.');
-    if ([...this.incoming.values()].some((value) => value.peerAddress === address && !requestTerminal.has(value.status)))
+    const requests = [...this.incoming.values()];
+    const active = requests.filter((value) => !requestTerminal.has(value.status));
+    if (requests.some((value) => value.nonce === input.nonce)) throw new ConflictException('This restore request was already submitted.');
+    if (active.some((value) => value.peerAddress === address))
       throw new ConflictException('Finish or cancel the existing request from this private peer.');
-    let reserved: Incoming | undefined;
-    const release = this.capacity.reserveSource(() => !reserved || !requestTerminal.has(reserved.status));
+    if (requests.length >= transferLimits.jobs || active.length >= transferLimits.offers)
+      throw new ConflictException('Finish or cancel an existing source transfer before creating another.');
     const token = secret();
     const value: Incoming = {
       id: randomUUID(),
       nonce: input.nonce,
       peerAddress: address,
-      tokenHash: hash(token),
+      tokenHash: sha256Hex(token),
       destinationFingerprint: input.destinationFingerprint,
       sourceFingerprint: secret(),
       status: 'awaiting-approval',
-      createdAt: Date.now(),
       expiresAt: Date.now() + transferLimits.pendingMs,
       bytes: null,
       completedBytes: 0,
-      release,
     };
-    reserved = value;
     this.incoming.set(value.id, value);
     this.deadline(value, value.expiresAt);
     return { ...this.incomingView(value), token };
@@ -243,11 +232,34 @@ export class ReceiverRequestService implements OnModuleDestroy {
     return this.incomingView(this.peer(body, address));
   }
 
-  async approve(id: string, ownerId: number, credentials: Credentials, destinationFingerprint: unknown, encryption: unknown, passphrase?: unknown) {
+  private undecided(id: string) {
     this.clean();
     const value = this.incoming.get(id);
     if (!value || value.status !== 'awaiting-approval' || value.ownerId !== undefined || value.reservedBy !== undefined || this.closing)
       throw missing();
+    return value;
+  }
+  private reserved(value: Incoming, ownerId: number) {
+    return !this.closing && value.status === 'approving' && value.reservedBy === ownerId;
+  }
+  /** Holds the request for one administrator while the answer is prepared. A failed answer leaves it open. */
+  private async decide(value: Incoming, ownerId: number, answer: () => Promise<void>) {
+    value.status = 'approving';
+    value.reservedBy = ownerId;
+    try {
+      await answer();
+      return this.incomingView(value);
+    } catch (error) {
+      if (value.status === 'approving' && value.reservedBy === ownerId) {
+        value.status = 'awaiting-approval';
+        value.reservedBy = undefined;
+      }
+      throw error;
+    }
+  }
+
+  async approve(id: string, ownerId: number, credentials: Credentials, destinationFingerprint: unknown, encryption: unknown, passphrase?: unknown) {
+    const value = this.undecided(id);
     if (!requestSecret(destinationFingerprint) || !equal(destinationFingerprint, value.destinationFingerprint))
       throw new BadRequestException('Compare and confirm the fingerprint displayed on the destination.');
     if (encryption !== 'source-account-password' && encryption !== 'separate-passphrase')
@@ -256,18 +268,10 @@ export class ReceiverRequestService implements OnModuleDestroy {
     const archiveKey = encryption === 'source-account-password' ? credentials.password : passphrase;
     if (typeof archiveKey !== 'string' || archiveKey.length < 8 || !archiveKey.trim() || archiveKey.length > 1024)
       throw new BadRequestException('The backup password must be between 8 and 1024 characters. Choose a separate backup passphrase if needed.');
-    value.status = 'approving';
-    value.reservedBy = ownerId;
-    try {
+    return this.decide(value, ownerId, async () => {
       const expiresAt = Date.now() + transferLimits.transferMs;
       const grant = await this.backups.startTransferExport(ownerId, credentials, archiveKey, value.id, expiresAt);
-      if (
-        this.closing ||
-        value.status !== 'approving' ||
-        value.reservedBy !== ownerId ||
-        Date.now() >= value.expiresAt ||
-        grant.requestId !== value.id
-      ) {
+      if (!this.reserved(value, ownerId) || Date.now() >= value.expiresAt || grant.requestId !== value.id) {
         await grant.cancel();
         throw missing();
       }
@@ -278,20 +282,13 @@ export class ReceiverRequestService implements OnModuleDestroy {
       value.status = 'exporting';
       this.deadline(value, expiresAt);
       this.followExport(value, grant);
-      return this.incomingView(value);
-    } catch (error) {
-      if (value.status === 'approving' && value.reservedBy === ownerId) {
-        value.status = 'awaiting-approval';
-        value.reservedBy = undefined;
-      }
-      throw error;
-    }
+    });
   }
   private followExport(value: Incoming, grant: TransferArchiveGrant) {
     void grant.ready
       .then(async (summary) => {
         if (value.status !== 'exporting' || this.closing || Date.now() >= value.expiresAt || !validBytes(summary.bytes)) {
-          if (!requestTerminal.has(value.status)) value.status = 'failed';
+          fail(value);
           await grant.cancel();
           return;
         }
@@ -299,30 +296,19 @@ export class ReceiverRequestService implements OnModuleDestroy {
         value.status = 'ready';
       })
       .catch(() => {
-        if (!requestTerminal.has(value.status)) value.status = 'failed';
+        fail(value);
       });
   }
   async reject(id: string, ownerId: number, credentials: Credentials) {
-    this.clean();
-    const value = this.incoming.get(id);
-    if (!value || value.status !== 'awaiting-approval' || value.ownerId !== undefined || value.reservedBy !== undefined) throw missing();
-    value.status = 'approving';
-    value.reservedBy = ownerId;
-    try {
+    const value = this.undecided(id);
+    return this.decide(value, ownerId, async () => {
       await this.auth.verifySensitiveAction(ownerId, credentials.password, credentials.totpCode);
-      if (value.status !== 'approving' || value.reservedBy !== ownerId || this.closing) throw missing();
+      if (!this.reserved(value, ownerId)) throw missing();
       value.ownerId = ownerId;
       value.reservedBy = undefined;
       value.status = 'rejected';
       clearTimeout(value.timer);
-      return this.incomingView(value);
-    } catch (error) {
-      if (value.status === 'approving' && value.reservedBy === ownerId) {
-        value.status = 'awaiting-approval';
-        value.reservedBy = undefined;
-      }
-      throw error;
-    }
+    });
   }
   private async cancelSource(value: Incoming) {
     if (requestTerminal.has(value.status)) return this.incomingView(value);
@@ -347,12 +333,12 @@ export class ReceiverRequestService implements OnModuleDestroy {
     if (value.status !== 'ready' || !value.grant || value.bytes === null || Date.now() >= value.expiresAt) throw missing();
     value.status = 'sending';
     const opened = await value.grant.open().catch((error: unknown) => {
-      if (!requestTerminal.has(value.status)) value.status = 'failed';
+      fail(value);
       throw error;
     });
     if (value.status !== 'sending' || Date.now() >= value.expiresAt || opened.bytes !== value.bytes || !validBytes(opened.bytes)) {
       opened.stream.destroy();
-      if (!requestTerminal.has(value.status)) value.status = 'failed';
+      fail(value);
       throw missing();
     }
     const input = opened.stream;
@@ -389,9 +375,9 @@ export class ReceiverRequestService implements OnModuleDestroy {
     if (confirmed !== true) throw new BadRequestException('Confirm that you want to request a backup from this source.');
     this.clean();
     if (this.closing) throw missing();
-    const release = this.capacity.reserveDestination();
+    if (this.outgoing.size + this.creating >= transferLimits.jobs) throw new ConflictException('Finish existing transfers before creating another.');
+    this.creating++;
     let importId: string | undefined;
-    let saved = false;
     try {
       const target = await this.transport.resolve(origin, sourceCertificate(certificateInput));
       const imported = await this.imports.create(ownerId, credentials);
@@ -433,16 +419,14 @@ export class ReceiverRequestService implements OnModuleDestroy {
         expiresAt: Number(response.expiresAt),
         completedBytes: 0,
         totalBytes: null,
-        release,
       };
       this.outgoing.set(value.id, value);
-      saved = true;
       return this.outgoingView(value);
     } catch (error) {
-      if (importId) await this.imports.remove(importId, ownerId);
+      if (importId) await this.imports.remove(importId);
       throw error;
     } finally {
-      if (!saved) release();
+      this.creating--;
     }
   }
   private peerBody(value: Outgoing) {
@@ -461,12 +445,11 @@ export class ReceiverRequestService implements OnModuleDestroy {
     if (this.closing || value.status !== 'awaiting-source-approval' || value.done) throw missing();
     if (confirmed !== true || !requestSecret(sourceFingerprint) || !equal(sourceFingerprint, value.sourceFingerprint))
       throw new BadRequestException('Compare and confirm the source fingerprint before receiving.');
-    const release = this.capacity.reserveTransfer();
+    if ([...this.outgoing.values()].some((other) => other.done)) throw new ConflictException('Wait for the current transfer to finish.');
     value.status = 'checking-approval';
     value.message = 'Waiting for source approval.';
     value.abort = new AbortController();
     value.done = this.receive(value, value.abort.signal).finally(() => {
-      release();
       value.done = undefined;
       value.abort = undefined;
     });
@@ -550,7 +533,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
         value.message = state.status === 'exporting' ? 'The source is creating an encrypted backup.' : 'Approve this request on the source server.';
         await delay(3000, undefined, { signal });
       }
-      stream = await this.transport.download(value.target, credentials, value.totalBytes, signal, 'request-file');
+      stream = await this.transport.download(value.target, credentials, value.totalBytes, signal);
       signal.throwIfAborted();
       value.status = 'receiving';
       value.message = 'Receiving the encrypted backup.';
@@ -573,7 +556,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
       };
       signal.addEventListener('abort', cancelled, { once: true });
       try {
-        const result = await this.imports.receive(value.importId, value.ownerId, metered, String(value.totalBytes));
+        const result = await this.imports.receive(value.importId, metered, String(value.totalBytes));
         signal.throwIfAborted();
         if (result.status !== 'uploaded' || value.completedBytes !== value.totalBytes) throw new Error('Encrypted receive incomplete');
         value.status = 'complete';
@@ -604,7 +587,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
     value.message = 'Transfer cancelled locally. No server data has been restored.';
     value.abort?.abort();
     await value.done;
-    await this.imports.cancel(value.importId, ownerId);
+    await this.imports.cancel(value.importId);
     if (requestSecret(body.token)) {
       try {
         this.status(value, await this.transport.json(target, 'request-cancel', body, AbortSignal.timeout(12_000)));
@@ -616,20 +599,15 @@ export class ReceiverRequestService implements OnModuleDestroy {
     return this.outgoingView(value);
   }
   async onModuleDestroy() {
-    this.unregisterRetention();
     this.closing = true;
     for (const value of this.incoming.values()) {
       clearTimeout(value.timer);
       value.output?.destroy();
       void value.grant?.cancel().catch(() => undefined);
-      value.release();
     }
     for (const value of this.outgoing.values()) value.abort?.abort();
     await Promise.allSettled([...this.outgoing.values()].map((value) => value.done));
-    for (const value of this.outgoing.values()) {
-      this.scrub(value);
-      value.release();
-    }
+    for (const value of this.outgoing.values()) this.scrub(value);
     this.incoming.clear();
     this.outgoing.clear();
   }

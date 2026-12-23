@@ -1,3 +1,4 @@
+import { SHA256 } from '@/common/values';
 import { stripVTControlCharacters } from 'node:util';
 import { readPendingDockerAdoption } from './docker-adoption-journal';
 import fs from 'node:fs/promises';
@@ -7,12 +8,12 @@ import { ConflictException, Inject, Injectable, NotFoundException, ServiceUnavai
 import type Dockerode from 'dockerode';
 import type { DockerAppRemoval, DockerApps } from '@runtipi/common/schemas';
 import { castAppUrn } from '@/common/helpers/app-helpers';
-import { installationHeld } from '@/common/installation-mode';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { TasksService } from '../tasks/tasks.service';
-import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, dockerId, protectedDockerContainer } from './docker-apps.model';
+import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, protectedDockerContainer } from './docker-apps.model';
+import { writePrivateFile } from '@/common/write-private-file';
 
 type Group = { id: string; containers: Dockerode.ContainerInspectInfo[] };
 type Inventory = { groups: Group[]; daemon: string; protectedContainers: number };
@@ -70,7 +71,6 @@ export class DockerAppsService {
   }
 
   private async inventory(): Promise<Inventory> {
-    if (installationHeld()) throw new ServiceUnavailableException('Installation is in progress.');
     try {
       const signal = AbortSignal.timeout(10000);
       // The installed Dockerode supports abortSignal here; its info overload omits the options argument.
@@ -80,7 +80,7 @@ export class DockerAppsService {
         this.docker.listContainers({ all: true, abortSignal: signal }),
         this.apps.getApps(),
       ]);
-      if (!info.ID || all.length > 4096 || all.some((item) => !dockerId.test(item.Id)) || new Set(all.map((item) => item.Id)).size !== all.length) {
+      if (!info.ID || all.length > 4096 || all.some((item) => !SHA256.test(item.Id)) || new Set(all.map((item) => item.Id)).size !== all.length) {
         throw new Error('Invalid Docker inventory');
       }
       const registeredUrns = new Set(registered.map((app) => `${app.appName}:${app.appStoreSlug}`));
@@ -158,7 +158,7 @@ export class DockerAppsService {
   }
 
   private selected(inventory: Inventory, id: string) {
-    if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
+    if (!SHA256.test(id)) throw new NotFoundException('Docker app was not found.');
     const group = inventory.groups.find((item) => item.id === id);
     if (!group) throw new NotFoundException('Docker app changed or is now managed by Orbis. Refresh the app list.');
     return group;
@@ -171,7 +171,7 @@ export class DockerAppsService {
   }
 
   async withDockerApp<T>(id: string, operation: () => Promise<T>) {
-    if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
+    if (!SHA256.test(id)) throw new NotFoundException('Docker app was not found.');
     if (this.changing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
     this.changing.add(id);
     try {
@@ -184,7 +184,7 @@ export class DockerAppsService {
   }
 
   async powerTarget(id: string, powerKey: string) {
-    if (!dockerId.test(powerKey)) throw new ConflictException('Refresh the Docker app list.');
+    if (!SHA256.test(powerKey)) throw new ConflictException('Refresh the Docker app list.');
     if (await readPendingDockerAdoption(this.configuration.get('directories').dataDir, id)) {
       throw new ConflictException('Finish adopting this app first.');
     }
@@ -237,7 +237,7 @@ export class DockerAppsService {
         for (const target of starting ? ordered : ordered.reverse()) {
           const container = this.docker.getContainer(target.Id);
           const current = await container.inspect();
-          if (installationHeld() || dockerContainerDefinition(target) !== dockerContainerDefinition(current)) {
+          if (dockerContainerDefinition(target) !== dockerContainerDefinition(current)) {
             throw new ConflictException('The app changed. Refresh the Docker app list.');
           }
           if (restarting) {
@@ -275,7 +275,7 @@ export class DockerAppsService {
   }
 
   async uninstall(id: string, reviewId: string, name: string) {
-    if (!dockerId.test(id)) throw new NotFoundException('Docker app was not found.');
+    if (!SHA256.test(id)) throw new NotFoundException('Docker app was not found.');
     if (this.changing.has(id)) throw new ConflictException('A Docker operation is already in progress for this app.');
     this.changing.add(id);
     this.epoch++;
@@ -359,21 +359,7 @@ export class DockerAppsService {
     }
   }
 
-  private async writeRecord(file: string, value: Record<string, unknown>) {
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    const handle = await fs.open(temporary, 'wx', 0o600);
-    try {
-      await handle.writeFile(`${JSON.stringify(value)}\n`);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    await fs.rename(temporary, file);
-    const directory = await fs.open(path.dirname(file), 'r');
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+  private writeRecord(file: string, value: Record<string, unknown>) {
+    return writePrivateFile(file, `${JSON.stringify(value)}\n`);
   }
 }

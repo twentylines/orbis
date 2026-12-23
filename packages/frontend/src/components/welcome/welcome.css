@@ -1,7 +1,3 @@
-.desktop-auth.desktop-auth-setup .desktop-auth-container {
-  width: min(100%, 890px);
-  max-width: 890px;
-}
 .desktop-auth-setup {
   --auth-gutter: clamp(22px, 4vw, 40px);
 }
@@ -16,13 +12,6 @@
 .orbis-setup-header {
   display: grid;
   gap: 13px;
-}
-.orbis-setup-eyebrow {
-  font-size: 0.75rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--desktop-muted);
 }
 .orbis-setup-progress-label {
   display: flex;
@@ -85,8 +74,6 @@
   gap: 20px;
   padding: 0;
   margin: 0;
-  min-width: 0;
-  border: 0;
 }
 .orbis-setup-form {
   min-width: 0;
@@ -134,18 +121,20 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   background-color: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   border-color: var(--desktop-accent);
 }
-.orbis-setup :is(.orbis-setup-palette, .orbis-setup-mode > button, .orbis-setup-wallpapers > button, .orbis-setup-performance > button) {
+.orbis-setup :is(.orbis-setup-palette, .orbis-setup-performance > button),
+.orbis-setup-entry-choices > button {
   border: 1px solid var(--desktop-line);
   color: var(--desktop-ink);
   background: var(--desktop-code-background);
-  border-radius: 13px;
   cursor: pointer;
   transition:
     background-color 160ms ease,
     border-color 160ms ease;
 }
-.orbis-setup
-  :is(.orbis-setup-palette, .orbis-setup-mode > button, .orbis-setup-wallpapers > button, .orbis-setup-performance > button)[aria-pressed="true"] {
+.orbis-setup :is(.orbis-setup-palette, .orbis-setup-performance > button) {
+  border-radius: 13px;
+}
+.orbis-setup :is(.orbis-setup-palette, .orbis-setup-performance > button)[aria-pressed="true"] {
   border-color: var(--desktop-accent);
   background-color: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-surface));
 }
@@ -248,46 +237,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   padding: 0;
   margin-bottom: 12px;
 }
-.orbis-setup-mode {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.orbis-setup-mode > button {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  min-height: 48px;
-  flex: 1 1 120px;
-  padding: 12px 16px;
-}
-.orbis-setup-wallpapers {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.orbis-setup-wallpapers > button {
-  min-width: 0;
-  padding: 7px;
-  text-align: left;
-}
-.orbis-setup-wallpapers img {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  display: block;
-  border-radius: 7px;
-}
-.orbis-setup-wallpapers button > span {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-  padding: 10px 5px 5px;
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
 .orbis-setup-performance {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -316,8 +265,7 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   font-size: 0.875rem;
 }
 .orbis-setup-performance button > svg:last-child:not(:first-child) {
-  grid-column: 2;
-  grid-row: 2;
+  grid-area: 2 / 2;
 }
 .orbis-setup-schedule {
   display: grid;
@@ -447,7 +395,8 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   margin: 0;
   flex-shrink: 0;
 }
-.orbis-setup[data-reduced="true"] .orbis-setup-progress > span {
+.orbis-setup[data-reduced="true"] .orbis-setup-progress > span,
+.orbis-setup[data-reduced="true"] .orbis-setup-entry-choices > button {
   transition: none;
 }
 @media (max-width: 600px) {
@@ -459,9 +408,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   }
   .orbis-setup-palettes {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-  }
-  .orbis-setup-wallpapers {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
   }
   .orbis-setup-performance {
     grid-template-columns: minmax(0, 1fr);
@@ -501,11 +447,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
     padding-inline: 12px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .orbis-setup-progress > span {
-    transition: none;
-  }
-}
 @media (forced-colors: active) {
   body:has(.orbis-theme) .orbis-setup :is(button, summary, h2):focus-visible {
     outline: 2px solid Highlight;
@@ -524,16 +465,9 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   min-width: 0;
   min-height: 140px;
   padding: 20px;
-  border: 1px solid var(--desktop-line);
   border-radius: 16px;
-  color: var(--desktop-ink);
-  background: var(--desktop-code-background);
   text-align: left;
   font: inherit;
-  cursor: pointer;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease;
 }
 .orbis-setup-entry-choices > button[aria-pressed="true"] {
   border-color: var(--desktop-accent);
@@ -547,14 +481,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   color: var(--desktop-muted);
   line-height: 1.55;
 }
-.orbis-setup[data-reduced="true"] .orbis-setup-entry-choices > button {
-  transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .orbis-setup-entry-choices > button {
-    transition: none;
-  }
-}
 
 .desktop-auth.desktop-auth-setup .desktop-auth-container {
   display: grid;
@@ -566,6 +492,10 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   max-height: calc(100dvh - 40px);
   min-height: 0;
   padding: 0;
+  transition:
+    opacity 300ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: 50% 45%;
 }
 .desktop-auth-setup .orbis-setup-header {
   margin-inline: 1px;
@@ -594,7 +524,7 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   box-shadow: 0 24px 80px rgb(0 0 0 / 18%);
   background: transparent;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
+  color: var(--desktop-ink);
 }
 .desktop-auth-setup .card::before {
   content: "";
@@ -608,16 +538,9 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 :root:not([data-orbis-transparency="solid"]):not([data-orbis-effects="low"]) .desktop-auth-setup .card {
   background: color-mix(in srgb, var(--desktop-surface) var(--setup-glass-tint, 38%), transparent);
   backdrop-filter: blur(14px) saturate(1.18);
-  -webkit-backdrop-filter: blur(14px) saturate(1.18);
 }
 :root:not([data-orbis-transparency="solid"]):not([data-orbis-effects="low"]) .desktop-auth-setup .card::before {
   background: transparent;
-}
-.desktop-auth.desktop-auth-setup .desktop-auth-container {
-  transition:
-    opacity 300ms ease,
-    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-  transform-origin: 50% 45%;
 }
 .desktop-auth.desktop-auth-setup:where([data-setup-saving="true"]) .desktop-auth-container {
   opacity: 0;
@@ -628,22 +551,27 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   transition-duration: 0.01ms;
 }
 @media (prefers-reduced-motion: reduce) {
+  .orbis-setup-progress > span,
+  .orbis-setup-entry-choices > button {
+    transition: none;
+  }
   .desktop-auth.desktop-auth-setup .desktop-auth-container {
     transition-duration: 0.01ms;
   }
 }
-.desktop-auth-setup .card-body {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  padding: var(--auth-gutter);
-}
+.desktop-auth-setup .card-body,
 .desktop-auth-setup .orbis-setup {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
+}
+.desktop-auth-setup .card-body {
+  padding: var(--auth-gutter);
+  position: relative;
+  z-index: 1;
+}
+.desktop-auth-setup .orbis-setup {
   gap: 24px;
 }
 .desktop-auth-setup .orbis-setup-stage {
@@ -666,32 +594,12 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 .desktop-auth-setup .orbis-setup-error {
   flex-shrink: 0;
 }
-.desktop-auth.desktop-auth-setup .desktop-auth-toolbar .btn {
-  color: #edf0f3;
-  background: rgb(237 240 243 / 7%);
-  border-color: rgb(237 240 243 / 30%);
-}
-.desktop-auth.desktop-auth-setup .desktop-auth-toolbar .btn:hover:not(:disabled) {
-  background: rgb(237 240 243 / 14%);
-}
-.desktop-auth-setup .desktop-auth-toolbar {
-  position: absolute;
-  top: 20px;
-  right: 20px;
-  margin: 0;
-}
 @media (max-width: 640px) {
   .desktop-auth.desktop-auth-setup .desktop-auth-container {
-    height: auto;
-    max-height: calc(100dvh - 40px);
     gap: 20px;
   }
   .desktop-auth-setup .desktop-auth-identity {
     margin-inline: 8px;
-  }
-  .desktop-auth-setup .desktop-auth-toolbar {
-    top: 16px;
-    right: 20px;
   }
   .desktop-auth-setup .card {
     border-radius: 20px;
@@ -699,7 +607,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 }
 @media (max-height: 580px) {
   .desktop-auth.desktop-auth-setup .desktop-auth-container {
-    height: auto;
     min-height: 0;
   }
   .desktop-auth-setup .orbis-setup-stage {
@@ -710,14 +617,6 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 
 .desktop-auth-setup[data-desktop-mode="light"] {
   --setup-glass-tint: 86%;
-}
-.desktop-auth-setup .card {
-  color: var(--desktop-ink);
-}
-
-.desktop-auth-setup .card-body {
-  position: relative;
-  z-index: 1;
 }
 
 .orbis-setup-disabled {

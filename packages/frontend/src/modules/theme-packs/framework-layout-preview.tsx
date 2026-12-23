@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { Switch } from '@/components/ui/Switch';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { ThemeSoundEngine, BrowserDecodedSound } from '@/modules/interface-theme/theme-sound-engine';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';

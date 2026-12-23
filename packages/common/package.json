@@ -68,8 +68,5 @@
   "peerDependencies": {
     "arktype": ">=2",
     "typescript": ">=5"
-  },
-  "dependencies": {
-    "yaml": "^2.9.1"
   }
 }

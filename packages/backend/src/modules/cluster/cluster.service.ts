@@ -1,12 +1,5 @@
-import { randomBytes } from 'node:crypto';
-import {
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-  ServiceUnavailableException,
-} from '@nestjs/common';
+import { isRecord } from '@/common/values';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsService } from '../apps/apps.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
@@ -26,11 +19,10 @@ import { DockerAppsService } from '../docker-apps/docker-apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { ClusterStateService, clusterName } from './cluster-state.service';
-import { CLUSTER_PROTOCOL, clusterRequest, signedHeaders } from './cluster-transport';
+import { clusterRequest, signedHeaders } from './cluster-transport';
 import { ClusterInstallService } from './cluster-install.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
-import { AuthService } from '../auth/auth.service';
-import { bindClusterCertificate, clusterCertificate, pairedClusterCertificate } from './cluster-certificate';
+import { pairedClusterCertificate } from './cluster-certificate';
 
 @Injectable()
 export class ClusterService {
@@ -53,30 +45,10 @@ export class ClusterService {
     private readonly installs: ClusterInstallService,
     private readonly activity: MonitoringActivityService,
     private readonly drives: DriveHealthService,
-    private readonly auth: AuthService,
   ) {}
 
-  private fields(body: unknown, allowed: string[]): asserts body is Record<string, unknown> {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => !allowed.includes(key)))
-      throw new BadRequestException('Provide only the requested pairing details.');
-  }
-
-  private async approveTrust(userId: number, body: Record<string, unknown>) {
-    if (
-      !Number.isSafeInteger(userId) ||
-      userId <= 0 ||
-      typeof body.password !== 'string' ||
-      !body.password ||
-      body.password.length > 1024 ||
-      (body.totpCode !== undefined && (typeof body.totpCode !== 'string' || !/^\d{6}$/.test(body.totpCode)))
-    )
-      throw new BadRequestException('Confirm pairing with your account password and authentication code if enabled.');
-    const user = await this.auth.verifySensitiveAction(userId, body.password, body.totpCode as string | undefined);
-    if (user.operator !== true) throw new ForbiddenException('An operator account is required for pairing.');
-  }
-
   async invite(body: Record<string, unknown>, userId: number) {
-    this.fields(body, []);
+    if (!isRecord(body) || Object.keys(body).length) throw new BadRequestException('Provide only the requested pairing details.');
     if (!Number.isSafeInteger(userId) || userId <= 0) throw new BadRequestException('An operator account is required for pairing.');
     try {
       return await this.state.invite(userId);
@@ -85,78 +57,6 @@ export class ClusterService {
         throw new ServiceUnavailableException('The pairing code could not be saved. Check server storage permissions and free space.');
       throw error;
     }
-  }
-
-  async pair(body: Record<string, unknown>, userId: number) {
-    this.fields(body, [
-      'password',
-      'totpCode',
-      'url',
-      'code',
-      'name',
-      'allowInsecureLan',
-      'peerCertificatePem',
-      'peerCertificateSha256',
-      'confirmPeerCertificate',
-    ]);
-    await this.approveTrust(userId, body);
-    const certificate = clusterCertificate(body);
-    const current = await this.state.read();
-    if (current.role !== 'admin') throw new ForbiddenException('Create a cluster on its admin server first.');
-    if (current.peers.length >= 12) throw new ConflictException('A cluster supports up to 12 paired servers.');
-    const insecureLan = body.allowInsecureLan === true;
-    const url = this.state.validatePeerUrl(body.url, insecureLan);
-    if (current.peers.some((peer) => peer.url === url)) throw new ConflictException('This address is already paired.');
-    const code = typeof body.code === 'string' ? body.code.toUpperCase().replace(/\s/g, '') : '';
-    if (!/^[A-F0-9]{24}$/.test(code)) throw new BadRequestException('Enter the 24-character pairing code from the joining server.');
-    const secret = randomBytes(32).toString('hex');
-    const result = await clusterRequest<{ protocol: string; id: string; name: string }>(
-      url,
-      '/api/cluster/accept',
-      {
-        protocol: CLUSTER_PROTOCOL,
-        code,
-        secret,
-        adminId: current.id,
-        adminName: current.serverName,
-        clusterName: current.name,
-        ...(body.name ? { name: clusterName(body.name) } : {}),
-      },
-      {},
-      insecureLan,
-      certificate,
-    );
-    if (
-      !result ||
-      typeof result !== 'object' ||
-      Array.isArray(result) ||
-      result.protocol !== CLUSTER_PROTOCOL ||
-      typeof result.id !== 'string' ||
-      !/^[a-f0-9-]{36}$/.test(result.id) ||
-      result.id === current.id
-    ) {
-      throw new ConflictException('This server does not support the cluster protocol or is the admin server itself.');
-    }
-    const name = clusterName(result.name);
-    await this.state.transaction((state) => {
-      if (
-        state.role !== 'admin' ||
-        state.id !== current.id ||
-        state.peers.length >= 12 ||
-        state.peers.some((peer) => peer.id === result.id || peer.url === url)
-      ) {
-        throw new ConflictException('Cluster membership changed while pairing. Leave the cluster on the joining server and try again.');
-      }
-      state.peers.push({
-        id: result.id,
-        name,
-        url,
-        secret,
-        insecureLan,
-        ...(certificate ? { tls: bindClusterCertificate(certificate, current.id, result.id, url, secret) } : {}),
-      });
-    });
-    return { paired: true, id: result.id, name, ...(certificate ? { certificateSha256: certificate.sha256 } : {}) };
   }
 
   private async send<T>(id: string, body: object): Promise<T> {
@@ -213,7 +113,7 @@ export class ClusterService {
 
   private record(value: unknown): Record<string, unknown> {
     if (value === undefined) return {};
-    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequestException('Invalid cluster parameters.');
+    if (!isRecord(value)) throw new BadRequestException('Invalid cluster parameters.');
     return value as Record<string, unknown>;
   }
 

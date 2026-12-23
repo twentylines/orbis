@@ -67,18 +67,6 @@ export function validWorkspaceLayout(value: unknown): value is WorkspaceLayout {
     )
   );
 }
-export function legacyWidgetSize(id: string, wide: readonly string[]): WidgetSize {
-  return { columns: wide.includes(id) ? 4 : 2, height: id === 'activity' ? 480 : 320 };
-}
-export function workspaceWidgetSize(layout: WorkspaceLayout | undefined, id: string, wide: readonly string[]): WidgetSize {
-  return layout?.widgets[id] ?? legacyWidgetSize(id, wide);
-}
-export function resizeWidget(size: WidgetSize, dx: number, dy: number, columnWidth: number): WidgetSize {
-  return {
-    columns: Math.max(2, Math.min(4, size.columns + Math.round(dx / Math.max(1, columnWidth)))) as WidgetSize['columns'],
-    height: Math.max(workspaceWidgetHeight.min, Math.min(workspaceWidgetHeight.max, Math.round((size.height + dy) / 40) * 40)),
-  };
-}
 type CompatiblePreferencePayload<T extends { workspace: { layout?: WorkspaceLayout } }> = Omit<T, 'toolbarOrder' | 'workspace'> & {
   toolbarOrder?: ToolbarActionId[];
   workspace: Omit<T['workspace'], 'layout'> & { layout?: WorkspaceLayout };

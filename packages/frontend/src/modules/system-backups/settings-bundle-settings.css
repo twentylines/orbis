@@ -38,9 +38,7 @@
 .settings-bundle-settings li {
   overflow-wrap: anywhere;
 }
-.settings-bundle-settings.system-backups-settings .btn {
-  min-height: 44px;
-}
+.settings-bundle-settings.system-backups-settings .btn,
 .settings-bundle-settings .settings-bundle-form .form-control {
   min-height: 44px;
 }

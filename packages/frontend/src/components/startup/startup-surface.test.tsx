@@ -111,7 +111,6 @@ test('initial loading uses the black starfield and shared scanning light without
   expect(loading).toContain('orbis-session-galaxy');
   expect(loading).toContain('desktop-wallpaper-layer');
   expect(loading).toContain('data-desktop-mode="dark"');
-  expect(loading).not.toContain('depth-travel');
   expect(loading).toContain('orbis-interstellar');
   expect(loading).toContain('orbit-sky');
   expect(loading).not.toContain('orbit-limb');

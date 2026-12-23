@@ -39,4 +39,18 @@ describe('DatabaseService PostgreSQL connection options', () => {
     expect(pool.waitingCount).toBe(0);
     expect(configuration.get).toHaveBeenCalledWith('database');
   });
+
+  it('says once that the database went away, and again only after it was back', () => {
+    const logger = { warn: vi.fn() };
+    const database = { username: 'a', password: 'b', database: 'c', host: 'd', port: 1 };
+    service = new DatabaseService({ get: () => database } as unknown as ConfigurationService, logger as unknown as LoggerService);
+    const pool = (service.db as unknown as { $client: Pool }).$client;
+    const lose = () => pool.emit('error', new Error('terminating connection'), {} as never);
+    lose();
+    lose();
+    expect(logger.warn).toHaveBeenCalledExactlyOnceWith('The database closed its connections: terminating connection');
+    pool.emit('connect', {} as never);
+    lose();
+    expect(logger.warn).toHaveBeenCalledTimes(2);
+  });
 });

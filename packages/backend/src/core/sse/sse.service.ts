@@ -1,3 +1,4 @@
+import { notifyShutdown } from '@/common/restoration-status';
 import { DockerService } from '@/modules/docker/docker.service';
 import { colorizeLogs } from '@/modules/docker/helpers/colorize-logs';
 import { Injectable, type MessageEvent, type OnModuleDestroy } from '@nestjs/common';
@@ -92,6 +93,7 @@ export class SSEService implements OnModuleDestroy {
   onModuleDestroy() {
     if (this.closing) return;
     this.closing = true;
+    notifyShutdown();
     this.stopped.next();
     this.stopped.complete();
     this.cleanupTimer.unsubscribe();

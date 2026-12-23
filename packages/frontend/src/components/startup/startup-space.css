@@ -86,14 +86,14 @@
   display: none;
 }
 html[data-orbis-session-state="logging-out"] .orbis-startup-redesigned .orbis-startup-message-loading,
-.orbis-startup.orbis-startup-redesigned[data-session-state="logging-out"] .orbis-startup-message-loading {
-  display: inline;
-}
-html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-message-loading {
-  display: none;
-}
+.orbis-startup.orbis-startup-redesigned[data-session-state="logging-out"] .orbis-startup-message-loading,
 html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-message-reset {
   display: inline;
+}
+html[data-orbis-reset-startup="true"] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-message-loading,
+html[data-orbis-reset-startup] .orbis-startup-redesigned :is(.orbis-interstellar, .orbis-session-galaxy),
+.orbis-startup-redesigned[data-text-only] .orbis-session-galaxy {
+  display: none;
 }
 .orbis-startup-redesigned[data-landing="true"] {
   --orbis-startup-reveal-duration: 1200ms;
@@ -118,12 +118,6 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready])
     transform: scale(1.035);
   }
 }
-@keyframes orbis-workspace-loading-depart {
-  to {
-    opacity: 0;
-    translate: -40px 0;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .orbis-startup.orbis-startup-redesigned {
     --orbis-startup-reveal-duration: 0ms;
@@ -132,6 +126,9 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready])
   .orbis-startup-redesigned * {
     animation: none;
     transition: none;
+  }
+  :root .orbis-startup-redesigned[data-workspace-space][data-centered-loading] .orbis-startup-content {
+    animation: none;
   }
 }
 :root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup.orbis-startup-redesigned {
@@ -201,36 +198,8 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready])
 .orbis-startup .orbis-startup-mark {
   --orbis-loading-size: inherit;
 }
-@keyframes orbis-workspace-loading-enter {
-  from {
-    opacity: 0;
-    transform: translateX(32px) scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes orbis-workspace-loading-exit {
-  to {
-    opacity: 0;
-    transform: translateX(-40px) scale(0.97);
-  }
-}
 :root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned[data-workspace-space] .orbis-startup-content {
   animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  :root .orbis-startup-redesigned[data-workspace-space][data-centered-loading] .orbis-startup-content {
-    animation: none;
-  }
-}
-@media (max-height: 360px) {
-  .orbis-startup-redesigned[data-centered-loading]:not(.orbis-startup-session) {
-    --orbis-loading-size: max(48px, min(120px, calc(100svh - 140px), calc(100vw - 48px)));
-    --orbis-loading-center-y: calc(50% - 24px);
-    --orbis-loading-copy-gap: 12px;
-  }
 }
 
 .orbis-startup.orbis-startup-redesigned:not(.orbis-startup-session) {
@@ -257,9 +226,6 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned:not([data-reset-ready])
   overflow: visible;
 }
 .orbis-startup-redesigned[data-workspace-space] .orbis-session-galaxy::before {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
   content: "";
   backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
   -webkit-backdrop-filter: var(--desktop-glass-filter, var(--orbis-glass-filter, blur(24px)));
@@ -278,10 +244,6 @@ html[data-orbis-reset-startup] .orbis-startup.orbis-startup-redesigned {
   background: #000;
   color: #f5f5f7;
 }
-html[data-orbis-reset-startup] .orbis-startup-redesigned :is(.orbis-interstellar, .orbis-session-galaxy),
-.orbis-startup-redesigned[data-text-only] .orbis-session-galaxy {
-  display: none;
-}
 /* Keep the server-rendered copy dark until the reset scene owns both layers. */
 html[data-orbis-reset-phase="accepted"] .orbis-startup-redesigned:not([data-reset-ready]) .orbis-startup-copy {
   visibility: hidden;
@@ -290,6 +252,17 @@ html[data-orbis-reset-phase="accepted"] .orbis-startup-redesigned:not([data-rese
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .reset-sky + .orbis-startup-content .orbis-startup-copy {
     animation: reset-copy-in 2100ms ease-in-out both;
     animation-delay: var(--reset-delay);
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned[data-text-only] .orbis-startup-copy {
+    animation: account-start-enter 240ms ease-out;
+  }
+  :root:is([data-orbis-operation-boot="update"], [data-orbis-operation-boot="downgrade"], [data-orbis-update-arrival]):not(
+      [data-orbis-motion="reduced"],
+      [data-orbis-effects="low"]
+    )
+    .orbis-startup-redesigned[data-workspace-space]:not([data-revealing])
+    .orbis-startup-content {
+    animation: orbit-arrival 550ms cubic-bezier(0.18, 0.65, 0.32, 1) both;
   }
 }
 @keyframes reset-copy-in {
@@ -302,6 +275,7 @@ html[data-orbis-reset-phase="accepted"] .orbis-startup-redesigned:not([data-rese
     translate: 0 0;
   }
 }
+.orbis-startup-redesigned[data-workspace-space] .orbis-session-galaxy::before,
 .reset-sky {
   position: absolute;
   inset: 0;
@@ -372,11 +346,6 @@ html[data-orbis-reset-startup] .orbis-startup-redesigned[data-centered-loading]:
 .orbis-startup-redesigned[data-text-only] .orbis-startup-scan {
   width: min(100%, 15rem);
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-redesigned[data-text-only] .orbis-startup-copy {
-    animation: account-start-enter 240ms ease-out;
-  }
-}
 @keyframes account-start-enter {
   from {
     opacity: 0;
@@ -414,6 +383,9 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
     --orbis-loading-center-y: calc(50% - 24px);
     --orbis-loading-copy-gap: 12px;
   }
+  .orbis-startup.orbis-startup-redesigned[data-setup-sign-in][data-centered-loading] {
+    --orbis-loading-size: max(48px, min(176px, calc(100svh - 160px), calc(100vw - 48px)));
+  }
 }
 @media (forced-colors: active) {
   .orbis-startup.orbis-startup-redesigned:not(.orbis-startup-session) {
@@ -425,12 +397,6 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
 .orbis-startup-redesigned:not(.orbis-startup-session) .orbis-logo {
   --orbis-logo-light: #d8e3f0;
   --orbis-logo-colour: #d8e3f0;
-}
-
-@media (max-height: 360px) {
-  .orbis-startup.orbis-startup-redesigned[data-setup-sign-in][data-centered-loading] {
-    --orbis-loading-size: max(48px, min(176px, calc(100svh - 160px), calc(100vw - 48px)));
-  }
 }
 
 .orbis-startup-redesigned .orbis-session-galaxy > .orbis-startup-mark {
@@ -499,16 +465,6 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
   .orbis-startup-redesigned[data-workspace-space]:not(.orbis-startup-overlay)
   .orbis-startup-content {
   visibility: hidden;
-}
-@media (prefers-reduced-motion: no-preference) {
-  :root:is([data-orbis-operation-boot="update"], [data-orbis-operation-boot="downgrade"], [data-orbis-update-arrival]):not(
-      [data-orbis-motion="reduced"],
-      [data-orbis-effects="low"]
-    )
-    .orbis-startup-redesigned[data-workspace-space]:not([data-revealing])
-    .orbis-startup-content {
-    animation: orbit-arrival 550ms cubic-bezier(0.18, 0.65, 0.32, 1) both;
-  }
 }
 @keyframes orbit-arrival {
   from {

@@ -1,10 +1,12 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
 import { gt, lte, rcompare, valid } from 'semver';
+import { rememberOrbisName } from './orbis-version';
 import { type OrbisReleaseChannel, parseOrbisVersion } from '@runtipi/common/schemas/orbis-release-channel';
 
 export type OrbisRelease = {
   tag: string;
+  name?: string;
   publishedAt: string | null;
   body: string;
   url: string;
@@ -13,15 +15,12 @@ export type OrbisRelease = {
   priority?: 'critical';
   criticalThrough?: string;
   installedStatus?: 'deprecated' | 'critical';
-  installerRequired?: true;
-  minimumOtaVersion?: string;
 };
-export type OrbisReleaseCatalog = { releases: OrbisRelease[]; complete: boolean };
-export type OrbisReleaseHistory = OrbisReleaseCatalog & { truncated: boolean; context?: OrbisRelease | null };
+export type OrbisReleaseHistory = { releases: OrbisRelease[]; complete: boolean; truncated: boolean; context?: OrbisRelease | null };
 export type OrbisBuild = {
   version: string;
   internalBuild?: string;
-  buildNumber?: string | null;
+  name?: string | null;
   commit: string | null;
   imageDigest: string | null;
   runtipiCompatibility: string | null;
@@ -47,14 +46,16 @@ function orbisReleaseRequestMessage(path: string, status: number): string {
   return `${subject} could not be checked (HTTP ${status}). Try again.`;
 }
 
-export function orbisReleaseErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof OrbisReleaseRequestError) return error.message;
+export function requestFailureMessage(error: unknown, fallback: string): string {
   if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
     return 'The request took too long. Check the server connection and try again.';
   }
   if (error instanceof TypeError) return 'The server could not be reached. Check the connection and try again.';
   return fallback;
 }
+
+export const orbisReleaseErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof OrbisReleaseRequestError ? error.message : requestFailureMessage(error, fallback);
 
 async function readSystem<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await dashboardFetch(`/api/system/${path}`, {
@@ -74,7 +75,11 @@ const checkOnEntry = {
 export const installedOrbisBuildOptions = () =>
   queryOptions({
     queryKey: ['orbis-installed-build'],
-    queryFn: ({ signal }) => readSystem<OrbisBuild>('build', signal),
+    queryFn: async ({ signal }) => {
+      const build = await readSystem<OrbisBuild>('build', signal);
+      rememberOrbisName(build.version, build.name);
+      return build;
+    },
     ...checkOnEntry,
   });
 export const orbisReleasesOptions = (channel?: OrbisReleaseChannel) =>
@@ -82,6 +87,7 @@ export const orbisReleasesOptions = (channel?: OrbisReleaseChannel) =>
     queryKey: ['orbis-github-releases', channel ?? 'selected'],
     queryFn: async ({ signal }) => {
       const release = await readSystem<OrbisRelease | null>(`orbis-release${channel ? `?channel=${channel}` : ''}`, signal);
+      rememberOrbisName(release?.tag, release?.name);
       return release ? [release] : [];
     },
     ...checkOnEntry,
@@ -102,15 +108,9 @@ export function newerOrbisRelease(release: OrbisRelease | undefined, installed: 
 }
 
 export function availableOrbisUpdate(release: OrbisRelease | undefined, build: OrbisBuild | undefined) {
-  return !release?.installerRequired && newerOrbisRelease(release, build?.version);
+  return newerOrbisRelease(release, build?.version);
 }
 
-export const orbisPublishedReleasesOptions = (channel?: OrbisReleaseChannel) =>
-  queryOptions({
-    queryKey: ['orbis-published-releases', channel ?? 'selected'],
-    queryFn: ({ signal }) => readSystem<OrbisReleaseCatalog>(`orbis-releases${channel ? `?channel=${channel}` : ''}`, signal),
-    ...checkOnEntry,
-  });
 export const orbisReleaseHistoryOptions = (installed: string | undefined, target: string, channel?: OrbisReleaseChannel) =>
   queryOptions({
     queryKey: ['orbis-release-history', installed, target, channel ?? 'selected'],

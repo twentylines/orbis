@@ -8,7 +8,7 @@ import { BackupsService } from '@/modules/backups/backups.service';
 import { BackupsController } from '@/modules/backups/backups.controller';
 import { BackupUploadStorage } from '@/modules/backups/backup-upload.storage';
 import { LoggerService } from '@/core/logger/logger.service';
-import { acquireBackupMaintenance, setBackupRecoveryRequired } from '@/common/backup-maintenance';
+import { acquireBackupMaintenance, setResetRecoveryRequired } from '@/common/backup-maintenance';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AppLifecycleService } from './app-lifecycle.service';
 import { AppJobService } from './services/app-job.service';
@@ -40,7 +40,7 @@ beforeEach(async () => {
   service = module.get(AppLifecycleService);
 });
 afterEach(async () => {
-  setBackupRecoveryRequired(false);
+  setResetRecoveryRequired(false);
   vi.unstubAllEnvs();
   await module.close();
 });
@@ -94,18 +94,11 @@ it.each(['record', 'deletion'] as const)('releases app and maintenance locks aft
 });
 
 it('refuses deletion before app inspection while full-backup recovery is held', async () => {
-  setBackupRecoveryRequired(true);
+  setResetRecoveryRequired(true);
   await expect(service.deleteAppBackup(params)).rejects.toThrow('full backup');
   expect(jobs.hasUnsettledJob).not.toHaveBeenCalled();
   expect(backups.deleteBackup).not.toHaveBeenCalled();
   expect(mutex.resourceLocks.size).toBe(0);
-});
-
-it('refuses deletion while the installer holds the installation', async () => {
-  vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', '00000000-0000-4000-8000-000000000001');
-  vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-  await expect(service.deleteAppBackup(params)).rejects.toThrow('Installation is in progress');
-  expect(backups.deleteBackup).not.toHaveBeenCalled();
 });
 
 it('routes the existing delete endpoint through the protected lifecycle service', async () => {

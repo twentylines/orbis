@@ -10,16 +10,15 @@ import { mock } from 'vitest-mock-extended';
 import { ReposHelpers } from '../repos.helpers';
 import { withAppRepositoryCustody } from '../app-store-lock';
 
-const git = vi.hoisted(() => ({
+const nativeGit = vi.hoisted(() => ({
   clone: vi.fn(),
   currentBranch: vi.fn(),
   fetch: vi.fn(),
   resolveRef: vi.fn(),
-  branch: vi.fn(),
-  checkout: vi.fn(),
+  resetBranch: vi.fn(),
 }));
 
-vi.mock('isomorphic-git', () => ({ default: git }));
+vi.mock('../native-git', () => ({ nativeGit }));
 vi.mock('node:child_process', () => ({ execFileSync: vi.fn() }));
 
 const repoUrl = 'https://example.com/owned-fixture.git';
@@ -31,14 +30,6 @@ const refPath = path.join(repoPath, '.git', 'refs', 'heads', 'main');
 const oldConfig = JSON.stringify({ id: 'demo', tipi_version: 1 });
 const oldSha = '1'.repeat(40);
 const newSha = '2'.repeat(40);
-
-const deferred = () => {
-  let resolve: () => void = () => undefined;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
 
 const writeCheckout = async (directory: string, config = oldConfig) => {
   await fs.promises.mkdir(path.join(directory, 'apps', 'demo'), { recursive: true });
@@ -58,16 +49,31 @@ describe('ReposHelpers staged clones and offline refresh', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    for (const method of Object.values(git)) method.mockReset();
+    for (const method of Object.values(nativeGit)) method.mockReset();
     configuration.get.calledWith('directories').mockReturnValue({ dataDir: DATA_DIR } as never);
     configuration.get.calledWith('__prod__').mockReturnValue(true);
-    git.currentBranch.mockResolvedValue('main');
-    git.resolveRef.mockImplementation(async ({ ref }: { ref: string }) => (ref === 'origin/main' ? newSha : oldSha));
-    git.fetch.mockResolvedValue({ fetchHead: newSha });
-    git.branch.mockResolvedValue(undefined);
-    git.checkout.mockResolvedValue(undefined);
-    git.clone.mockImplementation(async ({ dir }: { dir: string }) => writeCheckout(dir));
+    nativeGit.currentBranch.mockResolvedValue('main');
+    nativeGit.resolveRef.mockImplementation(async (_dir: string, ref: string) => (ref === 'origin/main' ? newSha : oldSha));
+    nativeGit.fetch.mockResolvedValue(undefined);
+    nativeGit.resetBranch.mockResolvedValue(undefined);
+    nativeGit.clone.mockImplementation(async ({ dir }: { dir: string }) => writeCheckout(dir));
     helpers = new ReposHelpers(logger, configuration, filesystem);
+  });
+
+  it('logs why the catalogue could not be downloaded in one line', async () => {
+    const stderr = "Cloning into 'x'...\nfatal: unable to access 'https://example.com/': Could not resolve host\n";
+    nativeGit.clone.mockRejectedValue(Object.assign(new Error('Command failed: git -c a.very=long clone'), { stderr }));
+    expect((await helpers.cloneRepo(repoUrl, slug)).success).toBe(false);
+    expect(logger.error).toHaveBeenCalledExactlyOnceWith(
+      "The app catalogue could not be downloaded: fatal: unable to access 'https://example.com/': Could not resolve host",
+    );
+  });
+
+  it('does not call it an error when Orbis itself ends a download', async () => {
+    nativeGit.clone.mockRejectedValue(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
+    expect((await helpers.cloneRepo(repoUrl, slug)).success).toBe(false);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('because Orbis stops'));
   });
 
   it('creates and reuses the same repository without changing native Git trust', async () => {
@@ -76,8 +82,8 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     expect(await helpers.cloneRepo(repoUrl, slug)).toEqual({ success: true, message: '' });
     expect(await helpers.pullRepo(repoUrl, slug)).toEqual({ success: true, message: '' });
 
-    expect(git.clone).toHaveBeenCalledOnce();
-    expect(git.fetch).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ dir: repoPath, url: repoUrl }));
+    expect(nativeGit.clone).toHaveBeenCalledOnce();
+    expect(nativeGit.fetch).toHaveBeenCalledExactlyOnceWith({ dir: repoPath, url: repoUrl, ref: 'main' });
     expect(modes).toHaveBeenCalledWith(reposPath, 0o755);
     expect(execFileSync).not.toHaveBeenCalled();
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
@@ -85,8 +91,8 @@ describe('ReposHelpers staged clones and offline refresh', () => {
 
   it('holds Git refresh behind a package reader with repository custody', async () => {
     await writeCheckout(repoPath);
-    const entered = deferred();
-    const release = deferred();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const reading = withAppRepositoryCustody(path.resolve(repoPath), async () => {
       entered.resolve();
       await release.promise;
@@ -94,11 +100,11 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     await entered.promise;
     const refresh = helpers.pullRepo(repoUrl, slug);
     await Promise.resolve();
-    expect(git.fetch).not.toHaveBeenCalled();
+    expect(nativeGit.fetch).not.toHaveBeenCalled();
     release.resolve();
     await reading;
     expect((await refresh).success).toBe(true);
-    expect(git.fetch).toHaveBeenCalledOnce();
+    expect(nativeGit.fetch).toHaveBeenCalledOnce();
   });
   it('reports a failed filesystem removal and preserves the repository for retry', async () => {
     await writeCheckout(repoPath);
@@ -133,7 +139,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
   });
 
   it('publishes a completed clone from staging and leaves no staging directories', async () => {
-    git.clone.mockImplementation(async ({ dir }: { dir: string }) => {
+    nativeGit.clone.mockImplementation(async ({ dir }: { dir: string }) => {
       expect(dir).not.toBe(repoPath);
       expect(path.dirname(dir)).toBe(reposPath);
       expect(await filesystem.pathExists(repoPath)).toBe(false);
@@ -142,14 +148,14 @@ describe('ReposHelpers staged clones and offline refresh', () => {
 
     expect(await helpers.cloneRepo(`${repoUrl}/tree/rehearsal`, slug)).toMatchObject({ success: true });
 
-    expect(git.clone).toHaveBeenCalledOnce();
-    expect(git.clone).toHaveBeenCalledWith(expect.objectContaining({ url: repoUrl, ref: 'rehearsal', depth: 1, singleBranch: true }));
+    expect(nativeGit.clone).toHaveBeenCalledOnce();
+    expect(nativeGit.clone).toHaveBeenCalledWith(expect.objectContaining({ url: repoUrl, ref: 'rehearsal' }));
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
     expect(await fs.promises.readdir(reposPath)).toEqual([slug]);
   });
 
   it('removes a failed partial clone without publishing it as a repository', async () => {
-    git.clone.mockImplementation(async ({ dir }: { dir: string }) => {
+    nativeGit.clone.mockImplementation(async ({ dir }: { dir: string }) => {
       await writeCheckout(dir, 'partial clone');
       throw new Error('fixture offline');
     });
@@ -161,7 +167,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
   });
 
   it('retries a failed clone instead of treating its partial directory as a successful checkout', async () => {
-    git.clone.mockImplementationOnce(async ({ dir }: { dir: string }) => {
+    nativeGit.clone.mockImplementationOnce(async ({ dir }: { dir: string }) => {
       await writeCheckout(dir, 'partial clone');
       throw new Error('fixture offline');
     });
@@ -169,7 +175,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     expect((await helpers.cloneRepo(repoUrl, slug)).success).toBe(false);
     expect((await helpers.cloneRepo(repoUrl, slug)).success).toBe(true);
 
-    expect(git.clone).toHaveBeenCalledTimes(2);
+    expect(nativeGit.clone).toHaveBeenCalledTimes(2);
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
     expect(await fs.promises.readdir(reposPath)).toEqual([slug]);
   });
@@ -179,7 +185,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
 
     expect((await helpers.cloneRepo(repoUrl, slug)).success).toBe(true);
 
-    expect(git.clone).not.toHaveBeenCalled();
+    expect(nativeGit.clone).not.toHaveBeenCalled();
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
     expect(await fs.promises.readFile(refPath, 'utf8')).toBe(oldSha);
   });
@@ -187,7 +193,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
   it.each([true, false])('preserves the last good catalogue when fetch fails (production=%s)', async (production) => {
     configuration.get.calledWith('__prod__').mockReturnValue(production);
     await writeCheckout(repoPath);
-    git.fetch.mockRejectedValue(new Error('fixture offline'));
+    nativeGit.fetch.mockRejectedValue(new Error('fixture offline'));
     const remove = vi.spyOn(filesystem, 'removeDirectory');
 
     const result = await helpers.pullRepo(repoUrl, slug);
@@ -196,59 +202,56 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
     expect(await fs.promises.readFile(refPath, 'utf8')).toBe(oldSha);
     expect(await fs.promises.readFile(path.join(repoPath, '.git', 'HEAD'), 'utf8')).toBe('ref: refs/heads/main\n');
-    expect(git.clone).not.toHaveBeenCalled();
-    expect(git.branch).not.toHaveBeenCalled();
-    expect(git.checkout).not.toHaveBeenCalled();
+    expect(nativeGit.clone).not.toHaveBeenCalled();
+    expect(nativeGit.resetBranch).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalledWith(repoPath);
     remove.mockRestore();
   });
 
   it('returns failure when an absent repository cannot be cloned and does not fetch it', async () => {
-    git.clone.mockImplementation(async ({ dir }: { dir: string }) => {
+    nativeGit.clone.mockImplementation(async ({ dir }: { dir: string }) => {
       await writeCheckout(dir, 'partial clone');
       throw new Error('fixture offline');
     });
 
     expect((await helpers.pullRepo(repoUrl, slug)).success).toBe(false);
 
-    expect(git.clone).toHaveBeenCalledOnce();
-    expect(git.fetch).not.toHaveBeenCalled();
-    expect(git.currentBranch).not.toHaveBeenCalled();
+    expect(nativeGit.clone).toHaveBeenCalledOnce();
+    expect(nativeGit.fetch).not.toHaveBeenCalled();
+    expect(nativeGit.currentBranch).not.toHaveBeenCalled();
     expect(await filesystem.pathExists(repoPath)).toBe(false);
     expect(await fs.promises.readdir(reposPath)).toEqual([]);
   });
 
   it('refreshes an existing checkout once on its current branch', async () => {
     await writeCheckout(repoPath);
-    git.checkout.mockImplementation(async () => {
+    nativeGit.resetBranch.mockImplementation(async () => {
       await fs.promises.writeFile(configPath, JSON.stringify({ id: 'demo', tipi_version: 2 }));
       await fs.promises.writeFile(refPath, newSha);
     });
 
     expect((await helpers.pullRepo(`${repoUrl}/tree/main`, slug)).success).toBe(true);
 
-    expect(git.clone).not.toHaveBeenCalled();
-    expect(git.fetch).toHaveBeenCalledOnce();
-    expect(git.fetch).toHaveBeenCalledWith(expect.objectContaining({ url: repoUrl, dir: repoPath, ref: 'main', singleBranch: true }));
-    expect(git.branch).toHaveBeenCalledWith(expect.objectContaining({ dir: repoPath, ref: 'main', object: newSha }));
-    expect(git.checkout).toHaveBeenCalledOnce();
+    expect(nativeGit.clone).not.toHaveBeenCalled();
+    expect(nativeGit.fetch).toHaveBeenCalledOnce();
+    expect(nativeGit.fetch).toHaveBeenCalledWith({ url: repoUrl, dir: repoPath, ref: 'main' });
+    expect(nativeGit.resetBranch).toHaveBeenCalledExactlyOnceWith({ dir: repoPath, branch: 'main', sha: newSha });
     expect(JSON.parse(await fs.promises.readFile(configPath, 'utf8')).tipi_version).toBe(2);
     expect(await fs.promises.readFile(refPath, 'utf8')).toBe(newSha);
   });
 
   it('serves retained package reads during a slow fetch and waits for those reads before checkout', async () => {
     await writeCheckout(repoPath);
-    const fetching = deferred();
-    const allowFetch = deferred();
-    const reading = deferred();
-    const allowRead = deferred();
-    git.fetch.mockImplementation(async () => {
+    const fetching = Promise.withResolvers<void>();
+    const allowFetch = Promise.withResolvers<void>();
+    const reading = Promise.withResolvers<void>();
+    const allowRead = Promise.withResolvers<void>();
+    nativeGit.fetch.mockImplementation(async () => {
       fetching.resolve();
       await allowFetch.promise;
-      return { fetchHead: newSha };
     });
-    const resolvedTarget = deferred();
-    git.resolveRef.mockImplementation(async ({ ref }: { ref: string }) => {
+    const resolvedTarget = Promise.withResolvers<void>();
+    nativeGit.resolveRef.mockImplementation(async (_dir: string, ref: string) => {
       if (ref === 'origin/main') {
         resolvedTarget.resolve();
         return newSha;
@@ -270,12 +273,11 @@ describe('ReposHelpers staged clones and offline refresh', () => {
       await Promise.race([reading.promise, deadline]);
       allowFetch.resolve();
       await resolvedTarget.promise;
-      expect(git.branch).not.toHaveBeenCalled();
-      expect(git.checkout).not.toHaveBeenCalled();
+      expect(nativeGit.resetBranch).not.toHaveBeenCalled();
       allowRead.resolve();
       expect(await read).toBe(oldConfig);
       expect((await refresh).success).toBe(true);
-      expect(git.checkout).toHaveBeenCalledOnce();
+      expect(nativeGit.resetBranch).toHaveBeenCalledOnce();
     } finally {
       clearTimeout(timer);
       allowFetch.resolve();
@@ -286,27 +288,23 @@ describe('ReposHelpers staged clones and offline refresh', () => {
 
   it('restores the previous branch and catalogue after a checkout partially fails', async () => {
     await writeCheckout(repoPath);
-    git.branch.mockImplementation(async ({ object }: { object: string }) => {
-      await fs.promises.writeFile(refPath, object);
-    });
-    git.checkout.mockImplementation(async () => {
-      const currentSha = await fs.promises.readFile(refPath, 'utf8');
-      if (currentSha === newSha) {
+    nativeGit.resetBranch.mockImplementation(async ({ sha }: { sha: string }) => {
+      await fs.promises.writeFile(refPath, sha);
+      if (sha === newSha) {
         await fs.promises.writeFile(configPath, 'partially applied v2');
         throw new Error('checkout interrupted');
       }
-      expect(currentSha).toBe(oldSha);
+      expect(sha).toBe(oldSha);
       await fs.promises.writeFile(configPath, oldConfig);
     });
 
     const result = await helpers.pullRepo(repoUrl, slug);
 
     expect(result).toMatchObject({ success: false, message: 'checkout interrupted' });
-    expect(git.branch.mock.calls.map(([options]) => options.object)).toEqual([newSha, oldSha]);
-    expect(git.checkout).toHaveBeenCalledTimes(2);
+    expect(nativeGit.resetBranch.mock.calls.map(([options]) => options.sha)).toEqual([newSha, oldSha]);
     expect(await fs.promises.readFile(refPath, 'utf8')).toBe(oldSha);
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
-    expect(git.clone).not.toHaveBeenCalled();
+    expect(nativeGit.clone).not.toHaveBeenCalled();
   });
 
   it('serializes concurrent refreshes through checkout while allowing another repository to refresh', async () => {
@@ -314,11 +312,11 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     const otherPath = path.join(reposPath, otherSlug);
     await writeCheckout(repoPath);
     await writeCheckout(otherPath);
-    const enteredCheckout = deferred();
-    const releaseCheckout = deferred();
+    const enteredCheckout = Promise.withResolvers<void>();
+    const releaseCheckout = Promise.withResolvers<void>();
     const events: string[] = [];
     let primaryCheckouts = 0;
-    git.checkout.mockImplementation(async ({ dir }: { dir: string }) => {
+    nativeGit.resetBranch.mockImplementation(async ({ dir }: { dir: string }) => {
       if (dir !== repoPath) return;
       const checkout = ++primaryCheckouts;
       events.push(`start-${checkout}`);
@@ -334,7 +332,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     const second = helpers.pullRepo(repoUrl, slug);
     try {
       expect((await helpers.pullRepo('https://example.com/other.git', otherSlug)).success).toBe(true);
-      expect(git.fetch.mock.calls.filter(([options]) => options.dir === repoPath)).toHaveLength(1);
+      expect(nativeGit.fetch.mock.calls.filter(([options]) => options.dir === repoPath)).toHaveLength(1);
       expect(primaryCheckouts).toBe(1);
     } finally {
       releaseCheckout.resolve();
@@ -343,13 +341,13 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     }
 
     expect(events).toEqual(['start-1', 'finish-1', 'start-2', 'finish-2']);
-    expect(git.fetch.mock.calls.filter(([options]) => options.dir === repoPath)).toHaveLength(2);
+    expect(nativeGit.fetch.mock.calls.filter(([options]) => options.dir === repoPath)).toHaveLength(2);
   });
 
   it('coalesces concurrent initial clones by checking the published checkout after the first clone finishes', async () => {
-    const enteredClone = deferred();
-    const releaseClone = deferred();
-    git.clone.mockImplementation(async ({ dir, url }: { dir: string; url: string }) => {
+    const enteredClone = Promise.withResolvers<void>();
+    const releaseClone = Promise.withResolvers<void>();
+    nativeGit.clone.mockImplementation(async ({ dir, url }: { dir: string; url: string }) => {
       if (url === repoUrl) {
         enteredClone.resolve();
         await releaseClone.promise;
@@ -362,7 +360,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
     const second = helpers.cloneRepo(repoUrl, slug);
     try {
       expect((await helpers.cloneRepo('https://example.com/other.git', 'other-fixture')).success).toBe(true);
-      expect(git.clone.mock.calls.filter(([options]) => options.url === repoUrl)).toHaveLength(1);
+      expect(nativeGit.clone.mock.calls.filter(([options]) => options.url === repoUrl)).toHaveLength(1);
       expect(await filesystem.pathExists(repoPath)).toBe(false);
     } finally {
       releaseClone.resolve();
@@ -370,7 +368,7 @@ describe('ReposHelpers staged clones and offline refresh', () => {
       expect(results.every((result) => result.success)).toBe(true);
     }
 
-    expect(git.clone.mock.calls.filter(([options]) => options.url === repoUrl)).toHaveLength(1);
+    expect(nativeGit.clone.mock.calls.filter(([options]) => options.url === repoUrl)).toHaveLength(1);
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(oldConfig);
     expect((await fs.promises.readdir(reposPath)).sort()).toEqual(['other-fixture', slug].sort());
   });

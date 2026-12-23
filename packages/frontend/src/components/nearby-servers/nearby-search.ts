@@ -47,48 +47,53 @@ export class NearbySearch {
     if (!this.visible || this.snapshot.busy) return Promise.resolve();
     return this.inventory();
   }
-  private async inventory() {
+  private async run<Result extends { available: boolean }>(
+    patch: Partial<NearbySearchSnapshot>,
+    read: (signal: AbortSignal) => Promise<Result>,
+    accept: (result: Result) => unknown,
+  ) {
     const request = this.begin();
-    this.publish({ ...initialNearbySearch, busy: true });
+    this.publish({ ...patch, busy: true });
     try {
-      const result = await this.api.interfaces(request.signal);
+      const result = await read(request.signal);
       if (!this.current(request)) return;
-      if (request.signal.aborted || !result.available || !('interfaces' in result)) throw new Error();
-      this.publish({ interfaces: result.interfaces });
-      const single = result.interfaces.length === 1 ? result.interfaces[0] : undefined;
-      if (single) await this.scan(single.id);
-      else
-        this.publish({
-          message: result.interfaces.length
-            ? 'Choose a private LAN interface to search.'
-            : 'No private IPv4 LAN interface is available. Enter the address manually.',
-        });
+      if (request.signal.aborted || !result.available) throw new Error();
+      await accept(result);
     } catch {
       if (this.current(request)) this.publish({ message: nearbyFallback });
     } finally {
       if (this.current(request)) this.publish({ busy: false });
     }
+  }
+  private inventory() {
+    return this.run({ ...initialNearbySearch }, this.api.interfaces, (result) => {
+      if (!('interfaces' in result)) throw new Error();
+      this.publish({ interfaces: result.interfaces });
+      const single = result.interfaces.length === 1 ? result.interfaces[0] : undefined;
+      if (single) return this.scan(single.id);
+      this.publish({
+        message: result.interfaces.length
+          ? 'Choose a private LAN interface to search.'
+          : 'No private IPv4 LAN interface is available. Enter the address manually.',
+      });
+    });
   }
   select(id: string) {
     if (!this.visible || !this.snapshot.interfaces?.some((item) => item.id === id) || this.snapshot.selected === id) return Promise.resolve();
     return this.scan(id);
   }
-  private async scan(id: string) {
-    const request = this.begin();
-    this.publish({ selected: id, candidates: [], message: '', busy: true });
-    try {
-      const result = await this.api.scan(id, request.signal);
-      if (!this.current(request)) return;
-      if (request.signal.aborted || !result.available || !('candidates' in result)) throw new Error();
-      this.publish({
-        candidates: result.candidates,
-        message: result.candidates.length ? '' : 'No nearby servers replied. Enter the address manually.',
-      });
-    } catch {
-      if (this.current(request)) this.publish({ message: nearbyFallback });
-    } finally {
-      if (this.current(request)) this.publish({ busy: false });
-    }
+  private scan(id: string) {
+    return this.run(
+      { selected: id, candidates: [], message: '' },
+      (signal) => this.api.scan(id, signal),
+      (result) => {
+        if (!('candidates' in result)) throw new Error();
+        this.publish({
+          candidates: result.candidates,
+          message: result.candidates.length ? '' : 'No nearby servers replied. Enter the address manually.',
+        });
+      },
+    );
   }
   choose(id: string, now = Date.now()) {
     if (!this.visible || this.snapshot.busy) return;

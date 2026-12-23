@@ -1,13 +1,13 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { sourceCertificate } from './transfer-certificates';
-import { transferTlsFixture } from './transfer-tls.fixture';
+import { clusterTlsFixture } from '../cluster/cluster-tls.fixture';
 
 vi.unmock('node:fs');
 
-let fixture: ReturnType<typeof transferTlsFixture>;
+let fixture: ReturnType<typeof clusterTlsFixture>;
 beforeAll(() => {
-  fixture = transferTlsFixture();
+  fixture = clusterTlsFixture();
 });
 afterAll(() => fixture?.remove());
 const input = (pem = fixture.root) => ({

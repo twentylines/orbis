@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { PackagePages } from './package-pages';
 import { UpdateDownloadButton } from './update-download-button';
 import { hostPackageInventoryOptions, type HostPackage } from '@/desktop/host-package-inventory';
+import { updateRequestRejected } from '@/desktop/core-update-request';
 import { hostRequest, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { useInstallReview } from './core-install-notice';
 import {
@@ -18,7 +19,7 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisReleaseNotes } from './orbis-release-notes';
-import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { useAppContext } from '@/context/app-context';
@@ -40,10 +41,11 @@ import { useHostUpdateWatch, serverRestartQueryKey, type PackageUpdateStatus, ty
 import { coreUpdatePhaseMessage, coreUpdateTitle, coreWatchIsActive } from '@/desktop/core-update-state';
 import { orbisReleaseErrorMessage, orbisReleasesOptions } from '@/desktop/orbis-release';
 import { useReviewExpired } from '@/desktop/use-review-expired';
+import { useDockSections } from '@/desktop/dock-sections';
 import { releaseChannelErrorMessage } from '@/desktop/release-channels';
-import { formatOrbisVersion } from '@/desktop/orbis-version';
+import { formatOrbisVersion, orbisName } from '@/desktop/orbis-version';
+import { orbisBuildNumber } from '@runtipi/common/schemas/orbis-release-channel';
 import { SentinelStatus } from './sentinel-status';
-import { useSentinelUpdateProgress } from '../sentinel-update-progress';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useTasks } from '@/desktop/tasks';
 import { appUpdateMutationKey } from '@/modules/app/components/app-update-review/use-app-update';
@@ -117,20 +119,29 @@ function LocalUpdates() {
   const [section, setSection] = useState<'system' | 'apps'>(() =>
     new URLSearchParams(location.search).get('section') === 'apps' ? 'apps' : 'system',
   );
+  useDockSections({
+    path: '/updates',
+    label: 'Updates',
+    items: [
+      { id: 'system', label: 'System' },
+      { id: 'apps', label: 'Applications' },
+    ],
+    current: section,
+    choose: (id) => setSection(id === 'apps' ? 'apps' : 'system'),
+  });
   const install = useInstallReview();
   const transfer = install?.transfer;
   const entry = location.key;
   const lastEntry = useRef(entry);
   const checkedEntry = useRef<string | null>(null);
   const visible = useWindowVisible();
-  const sentinelProgress = useSentinelUpdateProgress(visible && section === 'system');
   const { user } = useAppContext();
   const { watch, restart, restartError, offer } = useHostUpdateWatch();
   if (!offer) throw new Error('HostUpdateProvider is missing');
   const { host, build, channels, releases, latest, orbisUpdateAvailable, eligibilityOptions, eligibility, releaseEligible, canPlan, packageJob } =
     offer;
   const queryClient = useQueryClient();
-  const restarting = coreWatchIsActive(watch) && watch?.phase === 'offline';
+  const restarting = coreWatchIsActive(watch) && watch?.phase === 'starting';
   const [restartPlan, setRestartPlan] = useState<{ planId: string; expiresAt: number; rebootRequired: boolean } | null>(null);
   const restartReviewIntent = useRef(0);
   const restartReviewButton = useRef<HTMLButtonElement>(null);
@@ -235,13 +246,11 @@ function LocalUpdates() {
   const buildWarning =
     latest?.installedStatus === 'critical'
       ? 'Critical vulnerability'
-      : latest?.installerRequired
-        ? 'Installer required'
-        : latest?.installedStatus === 'deprecated'
-          ? 'Deprecated build'
-          : latest?.priority === 'critical' && orbisUpdateAvailable
-            ? 'Critical update'
-            : undefined;
+      : latest?.installedStatus === 'deprecated'
+        ? 'Deprecated build'
+        : latest?.priority === 'critical' && orbisUpdateAvailable
+          ? 'Critical update'
+          : undefined;
   const hostUpdateBlocked = eligibility.data?.hostUpdateSupported === false;
   const packageChangelog = useQuery({
     queryKey: ['orbis-host-package-changelog', selectedPackage],
@@ -626,10 +635,10 @@ function LocalUpdates() {
                   {build.data && !build.isError ? (
                     <>
                       <p>
-                        Installed <strong>{formatOrbisVersion(build.data.version)}</strong>
+                        Installed <strong>{orbisName(build.data.version)}</strong>
                       </p>
                       {build.data.internalBuild ? <p className="desktop-build-number">Internal {build.data.internalBuild}</p> : null}
-                      {build.data.buildNumber ? <p className="desktop-build-number">Build {build.data.buildNumber}</p> : null}
+                      {orbisBuildNumber(build.data.version) ? <p className="desktop-build-number">{formatOrbisVersion(build.data.version)}</p> : null}
                     </>
                   ) : null}
                   {build.isPending ? <output>Reading installed version…</output> : null}
@@ -643,13 +652,13 @@ function LocalUpdates() {
                         <p>
                           {canPlan ? (
                             <>
-                              Update available <strong>{formatOrbisVersion(latest.tag)}</strong>
+                              Update available <strong>{orbisName(latest.tag)}</strong>
                             </>
                           ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
                             'Up to date'
                           ) : (
                             <>
-                              Latest release <strong>{formatOrbisVersion(latest.tag)}</strong>
+                              Latest release <strong>{orbisName(latest.tag)}</strong>
                             </>
                           )}
                         </p>
@@ -705,16 +714,7 @@ function LocalUpdates() {
                     {latest?.installedStatus === 'critical' ? (
                       <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
                     ) : null}
-                    {latest?.installerRequired ? (
-                      <p>
-                        {latest.priority === 'critical' ? 'This release includes security fixes. ' : ''}
-                        {latest.minimumOtaVersion
-                          ? `Direct updates require Orbis ${formatOrbisVersion(latest.minimumOtaVersion)} or later on the same major version. `
-                          : 'Major upgrades require the installer. '}
-                        Back up your data and run the <a href="https://github.com/twentylines/orbis#install">CLI installer</a> on this server. Keep
-                        your existing installation.
-                      </p>
-                    ) : latest?.installedStatus === 'deprecated' ? (
+                    {latest?.installedStatus === 'deprecated' ? (
                       <p>
                         Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
                         <a href="https://github.com/twentylines/orbis#install">CLI installer</a>.
@@ -737,7 +737,14 @@ function LocalUpdates() {
               ) : null}
               {host.data?.available && host.data.enrolled && !host.data.imageMatches ? (
                 <p className="desktop-update-note" role="alert">
-                  The installed Orbis image differs from the one registered with the host service. Resolve the mismatch before updating.
+                  {host.data.imageState === 'unknown' ? (
+                    'Orbis Host could not check the installed version. Updates continue once Docker answers.'
+                  ) : (
+                    <>
+                      The running dashboard is not the version that was installed. On the server, run <code>orbis install</code> to repair it before
+                      updating. Your data stays.
+                    </>
+                  )}
                 </p>
               ) : null}
               {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
@@ -789,12 +796,14 @@ function LocalUpdates() {
               </div>
               {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
                 <p className="desktop-update-note" role="alert">
-                  Orbis is checking whether the update started. Check the update status before retrying.
+                  {updateRequestRejected(lastCoreUpdate.error)
+                    ? lastCoreUpdate.error?.message
+                    : 'Orbis is checking whether the update started. Check the update status before retrying.'}
                 </p>
               ) : null}
               {recover.isError ? (
                 <p className="desktop-update-note" role="alert">
-                  Check the latest recovery status in Settings under About.
+                  {updateRequestRejected(recover.error) ? recover.error.message : 'Check the latest recovery status in Settings under About.'}
                 </p>
               ) : null}
             </section>
@@ -1227,7 +1236,7 @@ function LocalUpdates() {
               )}
             />
           </section>
-          <SentinelStatus active={visible && section === 'system'} operator={user?.operator === true} updateProgress={sentinelProgress}>
+          <SentinelStatus active={visible && section === 'system'}>
             {user.operator ? (
               <div id={`${tabsId}-host-help`} className="desktop-sentinel-connection">
                 <h3>System connection</h3>
@@ -1243,7 +1252,7 @@ function LocalUpdates() {
                         <p>Update the system service to enable {missingHostFeatures.join(' and ')}.</p>
                         <a
                           className="desktop-update-action secondary"
-                          href="https://github.com/twentylines/orbis/blob/main/HOST-SERVICE.md#upgrade-an-installed-helper"
+                          href="https://github.com/twentylines/orbis#install"
                           target="_blank"
                           rel="noreferrer"
                         >

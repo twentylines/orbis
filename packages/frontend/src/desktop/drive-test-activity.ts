@@ -1,6 +1,6 @@
+import { readJson } from '@/lib/dashboard-json';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import type { DriveHealthSample } from '@runtipi/common/schemas/drive-health';
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useServerPath } from './cluster-data';
 import { driveTestProgress } from './drive-self-test';
 import { useWindowVisible } from './window-visibility';
@@ -32,9 +32,7 @@ export function driveHealthOptions(path: string) {
   return queryOptions({
     queryKey: ['drive-health', path] as const,
     queryFn: async ({ signal }): Promise<DriveHealthSample> => {
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('Drive health could not be loaded.');
-      const data: DriveHealthSample = await response.json();
+      const data = await readJson<DriveHealthSample>(path, signal, 'Drive health could not be loaded.');
       if (data.available && !data.stale)
         watchDriveTests(
           path,

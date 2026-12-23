@@ -49,13 +49,7 @@
 .secure-access-address > .btn {
   flex: none;
   min-width: 44px;
-  min-height: 44px;
   margin: 0;
-}
-.secure-access-setup .btn {
-  min-height: 44px;
-  max-width: 100%;
-  white-space: normal;
 }
 .secure-access-setup .secure-access-error {
   color: var(--desktop-negative);

@@ -1,4 +1,4 @@
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import type { ReactNode } from 'react';
 import type { SettingToggle } from '../hooks/use-autosaved-toggle';
 import { useSettingsPreferenceActivity } from '../pages/settings-save';

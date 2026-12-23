@@ -1,0 +1,655 @@
+//! Putting a backup in place of what is there. Like an update, it either works or everything returns.
+
+use std::fs::{self, File};
+use std::io;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Map, Value, json};
+
+use crate::archive::{self, Entry, Kind};
+use crate::backup::{self, Backup, Contents, DUMP, Database, FILE, FIRST_LIST, MEDIA, PARTS, SUMMARY, Store, Summary};
+use crate::change::{self, Change, Record, State, Undo, gone, now};
+use crate::docker::{self, Docker};
+use crate::files::{self, setting};
+use crate::guard::identifier;
+use crate::http::refuse;
+use crate::install::{dashboard_answers, own, ports, set};
+use crate::json::Json;
+use crate::launch::{self, last};
+use crate::package::require_spaces;
+use crate::pause;
+use crate::place::Place;
+use crate::power::{CORE, DATABASE, Orbis, PROXY, called};
+use crate::seal::Key;
+use crate::systemd::Units;
+
+/// How this server is reached and which cluster it belongs to stays as it is.
+const OWN: [&str; 5] = [
+    "traefik",
+    "state/cluster.json",
+    "state/secure-access",
+    "state/cluster-sync",
+    "user-config/tipi-compose.yml",
+];
+const OWN_SETTINGS: [&str; 15] = [
+    "appDataPath",
+    "demoMode",
+    "dnsIp",
+    "domain",
+    "forwardAuthUrl",
+    "guestDashboard",
+    "internalIp",
+    "listenIp",
+    "localDomain",
+    "persistTraefikConfig",
+    "port",
+    "postgresPort",
+    "sslPort",
+    "experimental_insecureCookie",
+    "trustedProxyIps",
+];
+/// The dashboard starts these apps once this file says that the restore is final.
+const APPS: &str = "state/restored-apps.json";
+
+/// While this empty file exists, the dashboard keeps everything off that belongs to accounts from before the restore.
+const ACCOUNTS: &str = "state/accounts-replaced";
+
+/// Lets the dashboard start the restored apps. Until this is certain, the restore is not over. `apps` is what the record
+/// says about them, should the list itself be damaged.
+fn release(root: &Path, apps: Option<&Value>) -> io::Result<()> {
+    let path = root.join(APPS);
+    let list: Option<Value> = match fs::read(&path) {
+        // The dashboard removes the list once it is done with it, which it only is after this.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return files::certain(&path),
+        text => serde_json::from_slice(&text?).ok(),
+    };
+    let list = list.or_else(|| apps.map(|apps| json!({ "apps": apps })));
+    let mut list = list.ok_or_else(|| refuse("The list of restored apps is damaged."))?;
+    if list["ready"] == true {
+        return files::certain(&path);
+    }
+    list["ready"] = true.into();
+    files::save(&path, &list)
+}
+
+/// Removes a container of an old app. If Docker cannot do that now, at least its name is free for the new one.
+fn retire(docker: &Docker, id: &str) -> io::Result<()> {
+    files::retry(Duration::from_secs(1), 200, || gone(docker.force_remove(id)))
+        .or_else(|error| {
+            gone(docker.rename(id, &format!("orbis-old-{}", id.get(..12).unwrap_or(id)))).map_err(|_| error)
+        })
+        .map_err(|error| refuse(format!("A container of the old apps could not be removed: {error}")))
+}
+
+/// What is left to do once the restored data runs. It can be repeated until all of it worked.
+pub fn finish(docker: &Docker, record: &mut Record) -> io::Result<()> {
+    for id in &record.change.retired {
+        retire(docker, id)?;
+    }
+    // The containers of the old apps are gone, so the new ones can take their names.
+    let extra = &record.change.extra;
+    let root = extra.get("root").and_then(Value::as_str);
+    release(Path::new(root.ok_or(io::ErrorKind::InvalidData)?), extra.get("apps"))?;
+    record.settle()
+}
+
+fn stop_file(state: &Path, id: &str) -> PathBuf {
+    state.join("keys").join(format!("{id}.stop"))
+}
+
+/// Cancelling and the moment from which that is impossible exclude each other.
+fn decide<T>(state: &Path, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    fs::create_dir_all(state.join("keys"))?;
+    let lock = files::lock_file(&state.join("keys/cancel.lock"))?;
+    if !files::wait_lock(&lock, Duration::from_secs(10))? {
+        return Err(refuse("The restore does not answer. Try again."));
+    }
+    work()
+}
+
+/// Possible until something changed on this server.
+pub fn cancel(state: &Path, id: &str) -> io::Result<Value> {
+    decide(state, || {
+        let change = change::read(state)?
+            .filter(|change| is_restore(change) && change.id == id)
+            .ok_or_else(|| refuse("This restore is over."))?;
+        if change.state != State::Changing || !early(&change.step) {
+            return Err(refuse("The restore cannot be cancelled any more."));
+        }
+        files::replace(&stop_file(state, id), b"", 0o600)
+    })?;
+    Ok(status(state))
+}
+
+pub const CANCELLED: &str = "The restore was cancelled.";
+
+pub fn is_restore(change: &Change) -> bool {
+    change.extra.get("kind") == Some(&json!("restore"))
+}
+
+/// The newest restore, running or finished.
+pub fn status(state: &Path) -> Value {
+    let change = change::read(state).ok().flatten().or_else(|| last(state));
+    let Some(change) = change.filter(is_restore) else {
+        return Value::Null;
+    };
+    json!({
+        "id": change.id,
+        "backup": change.extra.get("backup"),
+        "state": change.state,
+        "step": change.step,
+        "percent": change.percent,
+        "reason": change.problems.first().or(change.reason.as_ref()),
+        "started": change.extra.get("started"),
+        "changed": change.until,
+        "early": early(&change.step),
+    })
+}
+
+/// Until then everything still runs as before.
+pub fn early(step: &str) -> bool {
+    matches!(step, "prepare" | "open")
+}
+
+/// `send` gives the work to the unit it is told.
+pub fn begin(
+    place: &Place,
+    docker: &Docker,
+    units: &dyn Units,
+    root: &Path,
+    backup: &Backup,
+    send: impl FnOnce(&str) -> io::Result<()>,
+) -> io::Result<Value> {
+    let version = crate::cli::installed(Path::new("/"));
+    let extra = json!({ "kind": "restore", "backup": backup.id, "root": root });
+    let change = Change::new(&identifier(), Some(version.clone()), &version, extra);
+    launch::start(place, docker, units, change, send)?;
+    Ok(status(&place.state))
+}
+
+pub struct Restorer<'a> {
+    pub place: &'a Place,
+    pub docker: &'a Docker,
+    pub units: &'a dyn Units,
+    pub root: PathBuf,
+    pub patience: Duration,
+}
+
+/// What was unpacked, and where.
+struct Found {
+    /// Next to Orbis's own data.
+    near: PathBuf,
+    /// Next to the app data, which can be on another disk.
+    apps: PathBuf,
+    data: PathBuf,
+    summary: Summary,
+}
+
+/// Copies one of this server's own things over what came from the backup.
+fn keep_own(from: &Path, to: &Path) -> io::Result<()> {
+    change::remove(to)?;
+    if fs::symlink_metadata(from).is_err() {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    change::copy(from, to)
+}
+
+/// The settings from the backup, except for what describes this server.
+fn settings(mine: &Path, theirs: &Path) -> io::Result<()> {
+    let read = |path: &Path| -> io::Result<Option<Map<String, Value>>> {
+        match fs::read(path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            text => Ok(Some(serde_json::from_slice(&text?).unwrap_or_default())),
+        }
+    };
+    let (mine, theirs_now) = (read(mine)?, read(theirs)?);
+    if mine.is_none() && theirs_now.is_none() {
+        return Ok(());
+    }
+    let (mine, mut result) = (mine.unwrap_or_default(), theirs_now.unwrap_or_default());
+    for key in OWN_SETTINGS {
+        match mine.get(key) {
+            Some(value) => result.insert(key.to_owned(), value.clone()),
+            None => result.remove(key),
+        };
+    }
+    files::save(theirs, &result)
+}
+
+impl Restorer<'_> {
+    pub fn run(&self, backup: &Backup, key: &Key) -> io::Result<()> {
+        let state = &self.place.state;
+        let id = change::read(state)?
+            .filter(|change| is_restore(change) && change.extra["backup"] == backup.id.as_str())
+            .map(|change| change.id)
+            .ok_or_else(|| refuse("This restore is no longer wanted."))?;
+        let mut record = Record::claim(state, &id)?;
+        let open = |record: &mut Record| self.open(record, backup, key);
+        let result = record.carry_out(self.docker, self.units, open, |record, found| {
+            self.go_ahead(record)?;
+            backup::give_way(&self.root, self.docker, self.units);
+            self.change(record, found)?;
+            // From here on nothing is taken back, so it has to survive a power cut.
+            let written = record.change.written.clone();
+            record.complete(&Vec::from_iter(written.iter().map(PathBuf::as_path)))
+        });
+        let _ = fs::remove_file(stop_file(state, &id));
+        let _held = result?.1;
+        finish(self.docker, &mut record)
+    }
+
+    /// Nobody can cancel any more once this returns.
+    fn go_ahead(&self, record: &mut Record) -> io::Result<()> {
+        decide(&self.place.state, || {
+            self.wanted(record)?;
+            record.step("stop", Duration::from_secs(300))
+        })
+    }
+
+    fn wanted(&self, record: &Record) -> io::Result<()> {
+        if stop_file(&self.place.state, &record.change.id).exists() {
+            return Err(refuse(CANCELLED));
+        }
+        Ok(())
+    }
+
+    /// Unpacks everything while the server keeps working.
+    fn open(&self, record: &mut Record, backup: &Backup, key: &Key) -> io::Result<Found> {
+        let data = backup::app_data(self.docker, &self.root)?;
+        let [near, apps] = [&self.root, &data].map(|place| place.join(format!(".orbis-restore-{}", record.change.id)));
+        record.step("open", Duration::from_secs(3600))?;
+        let review = backup.review.clone().unwrap_or_default();
+        let total = review["bytes"].as_u64().unwrap_or(backup.size).max(1);
+        let app_bytes = review["appBytes"].as_u64().unwrap_or(0).min(total);
+        require_spaces(&[(&self.root, total - app_bytes), (&data, app_bytes)])?;
+        record.write(|change| change.copies.extend([near.clone(), apps.clone()]))?;
+        for path in [&near, &apps] {
+            change::remove(path)?;
+            files::directory(path, 0o700)?;
+        }
+        let file = File::open(Store::new(&self.root).of(&backup.id).join(FILE))?;
+        let mut contents = Contents::open(file, key)?;
+        let mut folders: Vec<(Entry, PathBuf)> = Vec::new();
+        let mut done = 0;
+        while let Some(mut entry) = contents.advance()? {
+            done += entry.size;
+            self.wanted(record)?;
+            if [SUMMARY, FIRST_LIST].iter().any(|name| entry.path == Path::new(name)) {
+                continue;
+            }
+            let below = match entry.path.strip_prefix("app-data") {
+                Ok(rest) => {
+                    entry.path = rest.to_owned();
+                    &apps
+                }
+                Err(_) => &near,
+            };
+            if entry.path.as_os_str().is_empty() {
+                continue;
+            }
+            contents.unpacker.place(&entry, below)?;
+            let path = below.join(&entry.path);
+            if entry.kind == Kind::Directory {
+                folders.push((entry, path));
+            } else if entry.path != Path::new(DUMP) {
+                archive::finish(&entry, &path)?;
+            }
+            let percent = (done * 100 / total).min(100) as u8;
+            if record.change.percent != Some(percent) {
+                record.write(|change| {
+                    change.percent = Some(percent);
+                    change.until = now() + 3600;
+                })?;
+            }
+        }
+        for (entry, path) in folders.iter().rev() {
+            archive::finish(entry, path)?;
+        }
+        if let Some(list) = contents.first {
+            finish_first(&list, &near, &apps)?;
+        }
+        let summary = contents
+            .summary
+            .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
+        for needed in [DUMP, "data/.env", "data/state"] {
+            if !near.join(needed).exists() {
+                return Err(refuse("This file is not a complete Orbis backup."));
+            }
+        }
+        let theirs = near.join("data");
+        settings(
+            &self.root.join("state/settings.json"),
+            &theirs.join("state/settings.json"),
+        )?;
+        for name in OWN {
+            keep_own(&self.root.join(name), &theirs.join(name))?;
+        }
+        for left in [
+            "state/power.json",
+            APPS,
+            "state/orbis-reset",
+            pause::HOLD,
+            pause::CHANGES,
+        ] {
+            change::remove(&theirs.join(left))?;
+        }
+        let wanted: Vec<&str> = summary
+            .apps
+            .iter()
+            .filter(|app| app.running)
+            .map(|app| app.urn.as_str())
+            .collect();
+        files::save(&theirs.join(APPS), &json!({ "ready": false, "apps": wanted }))?;
+        record.write(|change| {
+            change.extra.insert("apps".to_owned(), json!(wanted));
+        })?;
+        files::replace(&theirs.join(ACCOUNTS), b"", 0o600)?;
+        Ok(Found {
+            near,
+            apps,
+            data,
+            summary,
+        })
+    }
+
+    /// Puts one directory in place of another, or an empty one with the same rights. Links to it stay, and what was there
+    /// is kept beside it, on the same disk.
+    fn exchange(&self, record: &mut Record, new: &Path, path: &Path) -> io::Result<()> {
+        let path = files::real(path);
+        let name = path
+            .file_name()
+            .ok_or(io::ErrorKind::InvalidFilename)?
+            .to_string_lossy();
+        let kept = path.with_file_name(format!(".orbis-before-{}-{name}", record.change.id));
+        record.write(|change| {
+            change.copies.push(kept.clone());
+            change.written.push(path.clone());
+        })?;
+        let before = fs::metadata(&path).ok();
+        record.move_away(&path, &kept)?;
+        if new.is_dir() {
+            // The new one can be on another disk.
+            return files::rename(new, &path).or_else(|_| change::copy(new, &path));
+        }
+        fs::create_dir(&path)?;
+        if let Some(info) = before {
+            std::os::unix::fs::chown(&path, Some(info.uid()), Some(info.gid()))?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(info.mode() & 0o7777))?;
+        }
+        Ok(())
+    }
+
+    fn change(&self, record: &mut Record, found: &Found) -> io::Result<()> {
+        let id = record.change.id.clone();
+        let orbis = Orbis::new(self.docker, self.units, Some(self.root.clone()), &self.place.state, 30);
+        orbis.stop_other_updates(&id);
+        let mut writers = Vec::new();
+        for name in [CORE, DATABASE, PROXY] {
+            let there = own(self.docker, name, &self.root)?;
+            let there =
+                there.ok_or_else(|| refuse(format!("{} is missing. Install Orbis again first.", called(name))))?;
+            writers.push(there["Id"].text().to_owned());
+        }
+        writers.pop();
+        // Apps and what they consist of, as they are now.
+        let look = |record: &mut Record| -> io::Result<Vec<String>> {
+            let apps = Vec::from_iter(backup::apps(self.docker)?.into_values().flatten());
+            let live = apps
+                .iter()
+                .filter(|app| !app.stopped())
+                .map(|app| app.id.clone())
+                .collect();
+            let all: Vec<String> = apps.into_iter().map(|app| app.id).collect();
+            record.write(|change| {
+                change.undo = vec![
+                    Undo::StartContainers { names: live },
+                    Undo::StartContainers {
+                        names: [DATABASE, CORE, PROXY].map(str::to_owned).to_vec(),
+                    },
+                ];
+                // Docker brings some of them back by itself when the server restarts, and they write to the same places.
+                change.writers = [&writers[..], &all].concat();
+                change.written = vec![files::real(&self.root), found.data.clone()];
+                change.retired.clone_from(&all);
+            })?;
+            Ok(all)
+        };
+        look(record)?;
+        orbis.announce("restore");
+        backup::stop_all(self.docker, &writers[..1])?;
+        // Until the dashboard was gone it could still start, stop or replace them.
+        backup::stop_all(self.docker, &look(record)?)?;
+        backup::stop_all(self.docker, &writers[1..])?;
+
+        record.step("replace", Duration::from_secs(1800))?;
+        let root = files::real(&self.root);
+        record.keep(&root.join(".env"))?;
+        let secret = setting(&found.near.join("data/.env"), "JWT_SECRET");
+        if let Some(secret) = secret.filter(|secret| !secret.contains('\'')) {
+            set(&root.join(".env"), "JWT_SECRET", &secret)?;
+        }
+        let parts = PARTS.iter().chain(found.summary.media.then_some(&MEDIA));
+        for part in parts.filter(|part| !OWN.contains(part)) {
+            self.exchange(record, &found.near.join("data").join(part), &root.join(part))?;
+        }
+        // The directory itself stays, because it can be a disk of its own.
+        let old = found.data.join(format!(".orbis-before-{id}"));
+        record.write(|change| change.copies.push(old.clone()))?;
+        for item in fs::read_dir(&found.data)? {
+            let item = item?;
+            if !item.file_name().to_string_lossy().starts_with(".orbis-") {
+                record.move_away(&item.path(), &old.join(item.file_name()))?;
+            }
+        }
+        for item in fs::read_dir(&found.apps)? {
+            let item = item?;
+            let path = found.data.join(item.file_name());
+            record.can_undo(Undo::Path {
+                path: path.clone(),
+                copy: None,
+            })?;
+            files::rename(&item.path(), &path)?;
+        }
+        for volume in &found.summary.volumes {
+            let new = found.near.join("volumes").join(&volume.name);
+            let details = match docker::found(self.docker.volume(&volume.name))? {
+                Some(details) => details,
+                None => self.docker.create_volume(&volume.name, &volume.labels)?,
+            };
+            if let Some(path) = details["Mountpoint"].as_str().filter(|_| new.is_dir()) {
+                self.exchange(record, &new, Path::new(path))?;
+            }
+        }
+        let database = Database::of(self.docker, &self.root)?;
+        self.exchange(record, &found.near.join("data/postgres"), &database.outside)?;
+        // The dashboard must not find anything of this without the rest, whatever happens to the server.
+        for place in &record.change.written {
+            change::flush(place)?;
+        }
+
+        record.step("start", self.patience * 3 + Duration::from_secs(3600))?;
+        record.can_undo(Undo::StopContainers {
+            names: [DATABASE, CORE].map(str::to_owned).to_vec(),
+        })?;
+        self.docker.start(DATABASE)?;
+        database.fill(&found.near.join(DUMP))?;
+        for name in [CORE, PROXY] {
+            self.docker.revive(name)?;
+            self.docker.wait_healthy(name, self.patience)?;
+        }
+        record.step("check", Duration::from_secs(120))?;
+        let proxy = self.docker.inspect(PROXY).ok();
+        let ports = ports(&self.root, proxy.as_ref());
+        if !dashboard_answers(self.docker, &ports) {
+            return Err(refuse(
+                "Orbis runs with the restored data but does not answer at the usual address.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Backups of earlier versions keep owners, permissions and links in their list.
+fn finish_first(list: &Value, near: &Path, apps: &Path) -> io::Result<()> {
+    let place = |item: &Value| {
+        let name = item["name"].text();
+        let plain = !name.is_empty()
+            && Path::new(name)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+        let path = match name.strip_prefix("app-data/") {
+            Some(rest) => apps.join(rest),
+            None => near.join(name),
+        };
+        plain.then_some(path)
+    };
+    let number = |item: &Value, key: &str| item[key].as_u64().unwrap_or_default() as u32;
+    let each = |key: &str| list[key].each();
+    for item in each("symlinks") {
+        if let (Some(path), Some(target)) = (place(item), item["target"].as_str())
+            && path.parent().is_some_and(Path::is_dir)
+        {
+            symlink(target, &path)?;
+            std::os::unix::fs::lchown(&path, Some(number(item, "uid")), Some(number(item, "gid")))?;
+        }
+    }
+    let mut folders: Vec<&Value> = each("directories").collect();
+    folders.sort_by_key(|item| std::cmp::Reverse(item["name"].text().len()));
+    for (item, kind) in each("files")
+        .map(|item| (item, Kind::File))
+        .chain(folders.into_iter().map(|item| (item, Kind::Directory)))
+    {
+        let Some(path) = place(item).filter(|path| fs::symlink_metadata(path).is_ok_and(|info| !info.is_symlink()))
+        else {
+            continue;
+        };
+        let entry = Entry {
+            kind,
+            mode: number(item, "mode"),
+            owner: number(item, "uid"),
+            group: number(item, "gid"),
+            changed: (item["mtime"].as_f64().unwrap_or_default() / 1000.0) as i64,
+            ..Entry::file("", 0)
+        };
+        archive::finish(&entry, &path)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::change::Turn;
+    use crate::fake::{Fake, Fault, Folder, faulty};
+
+    fn record(root: &Path) -> Record {
+        let change = Change::new("a", None, "1.0.0", json!({ "kind": "restore", "root": root }));
+        let mut record = Turn::take(root, Duration::ZERO)
+            .unwrap()
+            .unwrap()
+            .begin(change)
+            .unwrap();
+        record.step("open", Duration::from_secs(60)).unwrap();
+        record
+    }
+
+    #[test]
+    fn a_restore_is_cancelled_in_time_or_not_at_all() {
+        let root = Folder::new("cancel");
+        let mut record = record(&root);
+        let docker = Docker::at("/nonexistent");
+        let restorer = Restorer {
+            place: &Place {
+                state: root.to_path_buf(),
+                ..Place::under(&root)
+            },
+            docker: &docker,
+            units: &crate::fake::FakeUnits::default(),
+            root: root.to_path_buf(),
+            patience: Duration::ZERO,
+        };
+        assert!(cancel(&root, "b").is_err());
+        cancel(&root, "a").unwrap();
+        assert_eq!(restorer.go_ahead(&mut record).unwrap_err().to_string(), CANCELLED);
+        assert_eq!(record.change.step, "open");
+        fs::remove_file(stop_file(&root, "a")).unwrap();
+        // A request that is just being accepted counts.
+        std::thread::scope(|scope| {
+            let (deciding, start) = std::sync::mpsc::channel();
+            let root = &root;
+            scope.spawn(move || {
+                decide(root, || {
+                    deciding.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(300));
+                    fs::write(stop_file(root, "a"), "")
+                })
+            });
+            start.recv().unwrap();
+            assert!(restorer.go_ahead(&mut record).is_err());
+        });
+        fs::remove_file(stop_file(&root, "a")).unwrap();
+        restorer.go_ahead(&mut record).unwrap();
+        assert!(cancel(&root, "a").is_err(), "nobody is told that it was cancelled");
+        assert!(!stop_file(&root, "a").exists());
+    }
+
+    #[test]
+    fn a_list_that_was_handed_over_is_made_certain_again() {
+        let root = Folder::new("certain");
+        fs::create_dir(root.join("state")).unwrap();
+        let broken = |list: Option<&str>| {
+            if let Some(text) = list {
+                fs::write(root.join(APPS), text).unwrap();
+            }
+            let (_, result) = faulty(Some((0, Fault::Fail(500))), || release(&root, None));
+            result.unwrap().is_err()
+        };
+        assert!(broken(None), "the dashboard is done with it already");
+        assert!(broken(Some(r#"{"ready":true,"apps":[]}"#)));
+        release(&root, None).unwrap();
+        fs::write(root.join(APPS), "{").unwrap();
+        assert!(release(&root, None).is_err(), "nobody knows what was in it");
+        assert_eq!(fs::read_to_string(root.join(APPS)).unwrap(), "{");
+    }
+
+    #[test]
+    fn a_restore_is_over_once_its_apps_can_start() {
+        let root = Folder::new("handoff");
+        let mut record = record(&root);
+        let fake = Fake::new(&root, &["old"]);
+        let docker = fake.docker();
+        let list = root.join(APPS);
+        fs::create_dir_all(list.parent().unwrap()).unwrap();
+        fs::write(&list, r#"{"ready":false,"apps":["one:store"]}"#).unwrap();
+        record.change.retired = vec!["old".into()];
+        record.complete(&[&root]).unwrap();
+        fake.refuse("old", "busy");
+        assert!(finish(&docker, &mut record).unwrap_err().to_string().contains("busy"));
+        fake.refused.lock().unwrap().clear();
+        // The list cannot be read or written now.
+        fs::rename(&list, root.join("aside")).unwrap();
+        fs::create_dir(&list).unwrap();
+        assert!(finish(&docker, &mut record).is_err());
+        assert_eq!(
+            change::read(&root).unwrap().unwrap().state,
+            State::Complete,
+            "it is tried again"
+        );
+        fs::remove_dir(&list).unwrap();
+        fs::rename(root.join("aside"), &list).unwrap();
+        drop(record);
+        let place = Place {
+            state: root.to_path_buf(),
+            ..Place::under(&root)
+        };
+        crate::install::rescue(&place, &docker, &crate::fake::FakeUnits::default(), "power").unwrap();
+        let saved: Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+        assert_eq!(saved, json!({ "ready": true, "apps": ["one:store"] }));
+        assert!(change::read(&root).unwrap().is_none() && fake.running.lock().unwrap().is_empty());
+    }
+}

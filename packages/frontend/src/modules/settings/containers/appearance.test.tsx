@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { Children, isValidElement, type ReactElement, type ReactNode, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription } from '@/components/ui/Dialog/Dialog';
 import { AppearanceReset } from './appearance';
 
 function descendants(node: ReactNode): ReactElement<Record<string, unknown>>[] {

@@ -1,7 +1,8 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
-import fs, { constants, type FileHandle } from 'node:fs/promises';
+import { isRecord } from '@/common/values';
+import { absent, isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
+import { AppHeldException } from '@/common/app-changes';
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -17,11 +18,8 @@ import { releaseAllowedOnChannel } from '@runtipi/common/schemas/orbis-release-c
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
-import { installationMode } from '@/common/installation-mode';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { backupDiskActive } from '@/common/backup-disk';
-import { assertBackupMaintenanceLease, type BackupMaintenanceLease } from '@/common/backup-maintenance-lease';
-import { assertResetExportAccess, type ResetExportPlan, type SettingsExportAccess } from '../system-backups/settings-export-authorization';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AppsRepository } from '../apps/apps.repository';
 import { MarketplaceService } from '../marketplace/marketplace.service';
@@ -52,6 +50,8 @@ import {
   schedulePolicyFor,
   type AutomaticSchedulePolicy,
 } from './automatic-schedule-policy';
+import { writePrivateFile } from '@/common/write-private-file';
+import { syncExactDirectory } from '@/common/sync-directory';
 
 const QUIET_MS = 10 * 60_000;
 const normalApp = new Set(['running', 'stopped']);
@@ -61,6 +61,18 @@ const appCapacityReason = 'Automatic app update tracking reached the 256-app lim
 const appWarningRecord = { version: 1 as const, reason: 'capacity' as const };
 type AppWarningChange = 'capacity-warning' | 'clear-app-warning';
 type AppStateMutation = ((next: AutomaticUpdateState) => void) | ((next: AutomaticUpdateState) => AppWarningChange | undefined);
+
+function validTimezone(value: unknown): value is string {
+  if (typeof value !== 'string' || !value || value.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: value }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}
+const forgetSystemRun = (next: SystemUpdateState) =>
+  Object.assign(next, { attempt: null, phase: null, settingsRevision: null, policyRevision: null });
 
 @Injectable()
 export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
@@ -112,15 +124,6 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   }
 
   private serverTimezone() {
-    const validTimezone = (value: unknown): value is string => {
-      if (typeof value !== 'string' || !value || value.length > 100) return false;
-      try {
-        new Intl.DateTimeFormat('en', { timeZone: value }).format();
-        return true;
-      } catch {
-        return false;
-      }
-    };
     const configured = this.config.get('userSettings').timeZone;
     if (validTimezone(configured)) return configured;
     try {
@@ -131,21 +134,21 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     }
     return 'UTC';
   }
-  private effectiveSchedule() {
-    return { time: this.state.settings.schedule.time, timezone: this.serverTimezone() };
+  private effectiveSchedule(time = this.state.settings.schedule.time) {
+    return { time, timezone: this.serverTimezone() };
   }
   private effectiveCoreSchedule() {
-    return { time: this.schedulePolicy?.orbis.time ?? this.state.settings.schedule.time, timezone: this.serverTimezone() };
+    return this.effectiveSchedule(this.schedulePolicy?.orbis.time);
   }
   private effectiveSystemSchedule() {
-    return this.schedulePolicy?.system.time ? { time: this.schedulePolicy.system.time, timezone: this.serverTimezone() } : null;
+    const time = this.schedulePolicy?.system.time;
+    return time ? this.effectiveSchedule(time) : null;
   }
   private serverTime(timezone: string) {
     return { now: Date.now(), timezone };
   }
 
   async onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
     await this.load();
     this.ensureTimer();
   }
@@ -154,66 +157,25 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
     this.timer = undefined;
   }
-  private file() {
-    return path.join(this.config.get('directories').dataDir, 'state', 'automatic-updates', 'settings.json');
+  private file(name = 'settings.json') {
+    return path.join(this.config.get('directories').dataDir, 'state', 'automatic-updates', name);
   }
   private systemFile() {
-    return path.join(path.dirname(this.file()), 'system.json');
+    return this.file('system.json');
   }
   private scheduleFile() {
-    return path.join(path.dirname(this.file()), 'schedule-policy.json');
+    return this.file('schedule-policy.json');
   }
   private appWarningFile() {
-    return path.join(path.dirname(this.file()), 'app-capacity-warning.json');
+    return this.file('app-capacity-warning.json');
   }
   private async appWarningRecord() {
-    const directory = await fs.lstat(path.dirname(this.appWarningFile())).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
+    const directory = await fs.lstat(path.dirname(this.appWarningFile())).catch(absent);
     if (!directory) return null;
-    if (
-      !directory.isDirectory() ||
-      directory.isSymbolicLink() ||
-      (directory.mode & 0o077) !== 0 ||
-      (process.getuid && directory.uid !== process.getuid())
-    )
-      throw new Error('Unsafe app warning directory');
-    let handle: FileHandle;
-    try {
-      handle = await fs.open(this.appWarningFile(), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
-    try {
-      const before = await handle.stat();
-      if (
-        !before.isFile() ||
-        before.nlink !== 1 ||
-        (before.mode & 0o077) !== 0 ||
-        before.size > 128 ||
-        (process.getuid && before.uid !== process.getuid())
-      )
-        throw new Error('Unsafe app warning file');
-      const buffer = Buffer.alloc(129);
-      const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-      const after = await handle.stat();
-      if (
-        bytesRead > 128 ||
-        bytesRead !== before.size ||
-        before.dev !== after.dev ||
-        before.ino !== after.ino ||
-        before.size !== after.size ||
-        before.mtimeMs !== after.mtimeMs ||
-        before.ctimeMs !== after.ctimeMs ||
-        buffer.subarray(0, bytesRead).toString('utf8').trim() !== JSON.stringify(appWarningRecord)
-      )
-        throw new Error('Invalid app warning record');
-      return before;
-    } finally {
-      await handle.close();
-    }
+    if (!isPrivateDirectory(directory)) throw new Error('Unsafe app warning directory');
+    const record = await readPrivateFile(this.appWarningFile(), { maximum: 128, exact: true }).catch(absent);
+    if (record && record.bytes.toString().trim() !== JSON.stringify(appWarningRecord)) throw new Error('Invalid app warning record');
+    return record?.info;
   }
   private async readAppWarning() {
     try {
@@ -229,22 +191,10 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   private async clearAppWarning() {
     const previous = await this.appWarningRecord();
     if (!previous) return;
-    const current = await fs.lstat(this.appWarningFile());
-    if (
-      previous.dev !== current.dev ||
-      previous.ino !== current.ino ||
-      previous.size !== current.size ||
-      previous.mtimeMs !== current.mtimeMs ||
-      previous.ctimeMs !== current.ctimeMs
-    )
-      throw new Error('App warning changed');
+    const current = await fs.lstat(this.appWarningFile(), { bigint: true });
+    if (previous.dev !== current.dev || previous.ino !== current.ino || previous.ctimeNs !== current.ctimeNs) throw new Error('App warning changed');
     await fs.unlink(this.appWarningFile());
-    const directory = await fs.open(path.dirname(this.appWarningFile()), constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      await directory.sync();
-    } finally {
-      await directory.close();
-    }
+    await syncExactDirectory(path.dirname(this.appWarningFile()));
   }
   private load() {
     this.loading ??= Promise.all([this.readStored(), this.readSystemStored(), this.readAppWarning()]).then(async () => {
@@ -286,16 +236,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   }
   private async readStored() {
     try {
-      const stat = await fs.lstat(this.file());
-      if (
-        !stat.isFile() ||
-        stat.isSymbolicLink() ||
-        stat.size > 256 * 1024 ||
-        (stat.mode & 0o077) !== 0 ||
-        (process.getuid && stat.uid !== process.getuid())
-      )
-        throw new Error('Unsafe automatic update settings');
-      const parsed = automaticUpdateStateSchema(JSON.parse(await fs.readFile(this.file(), 'utf8')));
+      const { bytes } = await readPrivateFile(this.file(), { maximum: 256 * 1024 });
+      const parsed = automaticUpdateStateSchema(JSON.parse(bytes.toString()));
       if (parsed instanceof type.errors) throw new Error('Invalid automatic update settings');
       this.state = parsed;
       this.storedStateExists = true;
@@ -315,7 +257,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         }, false);
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       this.storageError = 'Automatic update settings could not be read safely. Automatic updates are disabled.';
       this.state.settings.orbis.enabled = false;
       this.state.rules = {};
@@ -325,16 +267,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
 
   private async readSystemStored() {
     try {
-      const stat = await fs.lstat(this.systemFile());
-      if (
-        !stat.isFile() ||
-        stat.isSymbolicLink() ||
-        stat.size > 16 * 1024 ||
-        (stat.mode & 0o077) !== 0 ||
-        (process.getuid && stat.uid !== process.getuid())
-      )
-        throw new Error('Unsafe system update settings');
-      const parsed = systemUpdateStateSchema(JSON.parse(await fs.readFile(this.systemFile(), 'utf8')));
+      const { bytes } = await readPrivateFile(this.systemFile(), { maximum: 16 * 1024 });
+      const parsed = systemUpdateStateSchema(JSON.parse(bytes.toString()));
       if (parsed instanceof type.errors) throw new Error('Invalid system update settings');
       this.system = parsed;
       this.storedSystemExists = true;
@@ -349,7 +283,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         }, false);
       }
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       this.systemError = 'System update settings could not be read safely. Automatic system updates are disabled.';
       this.system.enabled = false;
       this.logger.warn(this.systemError);
@@ -358,29 +292,9 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
 
   private async persist(next: AutomaticUpdateState | SystemUpdateState | typeof appWarningRecord | AutomaticSchedulePolicy, file = this.file()) {
     const directory = path.dirname(file);
-    const temporary = `${file}.${randomUUID()}.tmp`;
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    const parent = await fs.lstat(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) !== 0 || (process.getuid && parent.uid !== process.getuid()))
-      throw new Error('Unsafe automatic update directory');
-    try {
-      const handle = await fs.open(temporary, 'wx', 0o600);
-      try {
-        await handle.writeFile(`${JSON.stringify(next)}\n`);
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await fs.rename(temporary, file);
-      const handleDirectory = await fs.open(directory, 'r');
-      try {
-        await handleDirectory.sync();
-      } finally {
-        await handleDirectory.close();
-      }
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
+    if (!isPrivateDirectory(await fs.lstat(directory))) throw new Error('Unsafe automatic update directory');
+    await writePrivateFile(file, `${JSON.stringify(next)}\n`);
   }
   private async persistSchedules(
     state: AutomaticUpdateState,
@@ -510,62 +424,15 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       lastAttempt: this.state.orbis,
     };
   }
-  /** Internal snapshot only: historical attempts are evidence, never instructions to resume. */
-  async snapshotForReset(options: { plan: ResetExportPlan; access: SettingsExportAccess; lease: BackupMaintenanceLease; signal: AbortSignal }) {
-    const plan = structuredClone(options.plan);
-    const guard = async () => {
-      options.signal.throwIfAborted();
-      assertBackupMaintenanceLease(options.lease);
-      await assertResetExportAccess(options.access, plan);
-      options.signal.throwIfAborted();
-      assertBackupMaintenanceLease(options.lease);
-    };
-    await guard();
-    await this.load();
-    const writes = this.writes;
-    await writes;
-    await guard();
-    const fail = () => new ConflictException('Automatic update state needs review before a reset safety backup.');
-    if (!this.policyLoaded || this.storageError || this.systemError || this.pending || this.writes !== writes) throw fail();
-    const value = structuredClone({ state: this.state, system: this.system, policy: this.schedulePolicy });
-    automaticUpdateStateSchema.assert(value.state);
-    systemUpdateStateSchema.assert(value.system);
-    if (await readAutomaticSchedulePending(`${this.scheduleFile()}.pending`)) throw fail();
-    const policy = await readAutomaticSchedulePolicy(this.scheduleFile());
-    if (JSON.stringify(policy) !== JSON.stringify(value.policy)) throw fail();
-    if (
-      policy &&
-      (policy.orbis.revision !== value.state.revision ||
-        policy.system.revision !== value.system.revision ||
-        policy.orbis.enabled !== value.state.settings.orbis.enabled ||
-        policy.system.enabled !== value.system.enabled)
-    )
-      throw fail();
-    await guard();
-    if (this.writes !== writes || JSON.stringify(value) !== JSON.stringify({ state: this.state, system: this.system, policy: this.schedulePolicy }))
-      throw fail();
-    const freeze = <T>(entry: T): T => {
-      if (entry && typeof entry === 'object') {
-        for (const child of Object.values(entry)) freeze(child);
-        Object.freeze(entry);
-      }
-      return entry;
-    };
-    return freeze(value);
-  }
   async update(raw: unknown) {
-    const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
+    const body = isRecord(raw) ? (raw as Record<string, unknown>) : undefined;
     const { orbisSchedule, expectedRevision, ...legacy } = body ?? {};
     if (orbisSchedule !== undefined && !automaticScheduleRequestSchema.allows(orbisSchedule))
       throw new BadRequestException('Choose a valid Orbis update time.');
     if (expectedRevision !== undefined && !automaticScheduleRevisionSchema.allows(expectedRevision))
       throw new BadRequestException('Refresh update settings before saving.');
     const schedule = body?.schedule;
-    const settings = parseAutomaticSettings(
-      schedule && typeof schedule === 'object' && !Array.isArray(schedule)
-        ? { ...legacy, schedule: { ...schedule, timezone: this.serverTimezone() } }
-        : raw,
-    );
+    const settings = parseAutomaticSettings(isRecord(schedule) ? { ...legacy, schedule: { ...schedule, timezone: this.serverTimezone() } } : raw);
     if (this.config.get('demoMode')) throw new BadRequestException('Automatic updates are unavailable in demo mode.');
     const explicitApps = settings.apps !== undefined;
     const installed = settings.apps?.enabled ? await this.storeAppUrns() : undefined;
@@ -613,11 +480,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       '03:00',
     );
     await this.changeSystem((next) => {
+      forgetSystemRun(next);
       next.enabled = false;
-      next.attempt = null;
-      next.phase = null;
-      next.settingsRevision = null;
-      next.policyRevision = null;
       next.pauseReason = null;
       next.revision++;
     });
@@ -683,12 +547,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
           throw new BadRequestException('System update settings changed. Reload them before saving again.');
         if (settings.enabled) {
           next.pauseReason = null;
-          if (!next.attempt || !['accepted', 'applying', 'planning', 'checking'].includes(next.attempt.state)) {
-            next.attempt = null;
-            next.phase = null;
-            next.settingsRevision = null;
-            next.policyRevision = null;
-          }
+          if (!next.attempt || !['accepted', 'applying', 'planning', 'checking'].includes(next.attempt.state)) forgetSystemRun(next);
         }
         next.enabled = settings.enabled;
         next.revision++;
@@ -896,8 +755,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       this.system.enabled &&
       this.effectiveSystemSchedule() !== null &&
       this.system.policyRevision === this.system.revision &&
-      this.system.settingsRevision === this.state.revision &&
-      installationMode().phase === 'normal'
+      this.system.settingsRevision === this.state.revision
     );
   }
   private async recordSystem(attempt: AutomaticUpdateAttempt, pause = false) {
@@ -945,52 +803,44 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       );
     }
   }
+  private async appsStable() {
+    return (await this.apps.getApps()).every((app) => stableApp.has(app.status));
+  }
+  private async systemIdle() {
+    const status = await this.host.status();
+    if (!this.systemReady()) return false;
+    if (!this.healthy(status)) throw new Error('Host not ready');
+    return (await this.appsStable()) && this.systemReady();
+  }
   private async continueSystem() {
     const previous = this.system.attempt;
     if (!previous || previous.state !== 'accepted') return false;
-    if (!previous.jobId || !this.system.phase) {
-      await this.recordSystem({ ...previous, state: 'interrupted', message: 'The system update job could not be verified. Review Updates.' }, true);
+    const settle = async (state: AutomaticUpdateAttempt['state'], message: string, pause = false) => {
+      await this.recordSystem({ ...previous, state, message }, pause);
       return true;
-    }
+    };
+    if (!previous.jobId || !this.system.phase) return settle('interrupted', 'The system update job could not be verified. Review Updates.', true);
     let job: Awaited<ReturnType<HostUpdatesService['packageJob']>>['job'];
     try {
       job = (await this.host.packageJob()).job;
     } catch {
       return true;
     }
-    if (!job || job.id !== previous.jobId || !['queued', 'running', 'complete'].includes(job.state)) {
-      await this.recordSystem({ ...previous, state: 'interrupted', message: 'The scheduled system job needs review in Updates.' }, true);
-      return true;
-    }
-    if ((job.kind === 'refresh') !== (this.system.phase === 'refresh')) {
-      await this.recordSystem({ ...previous, state: 'interrupted', message: 'The scheduled system job type changed. Review Updates.' }, true);
-      return true;
-    }
+    if (!job || job.id !== previous.jobId || !['queued', 'running', 'complete'].includes(job.state))
+      return settle('interrupted', 'The scheduled system job needs review in Updates.', true);
+    if ((job.kind === 'refresh') !== (this.system.phase === 'refresh'))
+      return settle('interrupted', 'The scheduled system job type changed. Review Updates.', true);
     if (job.state !== 'complete') return true;
-    if (this.system.phase === 'install') {
-      await this.recordSystem({
-        ...previous,
-        state: 'complete',
-        message: job.rebootRequired
+    if (this.system.phase === 'install')
+      return settle(
+        'complete',
+        job.rebootRequired
           ? 'System packages updated. Restart the server manually from Updates when ready.'
           : 'System packages updated successfully.',
-      });
-      return true;
-    }
-    if (!this.systemReady()) {
-      await this.recordSystem({
-        ...previous,
-        state: 'complete',
-        message: 'Package lists refreshed. Changed settings stopped the automatic installation.',
-      });
-      return true;
-    }
+      );
+    if (!this.systemReady()) return settle('complete', 'Package lists refreshed. Changed settings stopped the automatic installation.');
     try {
-      const status = await this.host.status();
-      if (!this.systemReady()) return true;
-      if (!this.healthy(status)) throw new Error('Host not ready');
-      const applications = await this.apps.getApps();
-      if (!this.systemReady() || applications.some((app) => !stableApp.has(app.status))) return true;
+      if (!(await this.systemIdle())) return true;
       const inventory = await this.host.packages();
       if (!this.systemReady()) return true;
       if (
@@ -1002,10 +852,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         inventory.packages.length > 250
       )
         throw new Error('Inventory requires manual review');
-      if (!inventory.packages.length) {
-        await this.recordSystem({ ...previous, state: 'no-update', message: 'System package lists refreshed. No updates are available.' });
-        return true;
-      }
+      if (!inventory.packages.length) return settle('no-update', 'System package lists refreshed. No updates are available.');
       const names = inventory.packages.map((item) => item.name);
       if (
         new Set(names).size !== names.length ||
@@ -1035,17 +882,10 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         )
       )
         throw new Error('Package plan changed');
-      const current = await this.host.status();
-      if (!this.systemReady()) return true;
-      if (!this.healthy(current)) throw new Error('Host not ready');
-      const currentApps = await this.apps.getApps();
-      if (!this.systemReady() || currentApps.some((app) => !stableApp.has(app.status))) return true;
+      if (!(await this.systemIdle())) return true;
       await this.dispatchSystem('install', previous.slot, plan.planId);
     } catch {
-      await this.recordSystem(
-        { ...previous, state: 'failed', message: 'Automatic system updates are paused. Review package changes in Updates.' },
-        true,
-      );
+      return settle('failed', 'Automatic system updates are paused. Review package changes in Updates.', true);
     }
     return true;
   }
@@ -1098,9 +938,14 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     });
   }
   private async runCore(slot: string, revision: number) {
-    const record = (attempt: AutomaticUpdateAttempt, pause = false) => this.recordCore(attempt, pause, revision);
     let stage: AutomaticUpdateAttempt['state'] = 'checking';
     let targetTag = this.state.orbis?.slot === slot && this.state.orbis.state === 'deferred' ? this.state.orbis.targetTag : undefined;
+    const record = (state: AutomaticUpdateAttempt['state'], message: string, options: { jobId?: string; pause?: boolean } = {}) =>
+      this.recordCore(
+        { slot, state, ...(targetTag ? { targetTag } : {}), at: Date.now(), ...(options.jobId ? { jobId: options.jobId } : {}), message },
+        options.pause,
+        revision,
+      );
     try {
       const channel = (await this.channels.read()).channel;
       const installed = valid(process.env.ORBIS_VERSION);
@@ -1108,97 +953,46 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       // A manual install can overtake a deferred target between checks.
       if (targetTag && !isUpgrade(targetTag)) targetTag = undefined;
       if (!targetTag) {
-        await record({ slot, state: 'checking', at: Date.now(), message: 'Checking for a newer Orbis release.' });
+        await record('checking', 'Checking for a newer Orbis release.');
         const latest = await this.releases.latest(channel);
-        if (!latest?.imageManifestUrl || !isUpgrade(latest.tag)) {
-          await record({ slot, state: 'no-update', at: Date.now(), message: 'Orbis is up to date.' });
-          return;
-        }
-        if (latest.installerRequired) {
-          await record({ slot, state: 'deferred', at: Date.now(), message: 'Run the Orbis CLI installer on this server to upgrade.' }, true);
-          return;
-        }
+        if (!latest?.imageManifestUrl || !isUpgrade(latest.tag)) return await record('no-update', 'Orbis is up to date.');
         targetTag = latest.tag;
       }
-      if (!this.quiet(revision)) {
-        await record({ slot, state: 'deferred', targetTag, at: Date.now(), message: 'A browser became active. The update will wait.' });
-        return;
-      }
+      if (!this.quiet(revision)) return await record('deferred', 'A browser became active. The update will wait.');
       stage = 'planning';
-      await record({ slot, state: stage, targetTag, at: Date.now(), message: 'Preparing the Orbis update.' });
+      await record(stage, 'Preparing the Orbis update.');
       const plan = await this.host.plan(targetTag);
-      if (plan.appsMustBeStopped !== false) {
-        await record(
-          {
-            slot,
-            state: 'deferred',
-            targetTag,
-            at: Date.now(),
-            message: 'This release requires stopped applications. Review it manually in Updates.',
-          },
-          true,
-        );
-        return;
-      }
+      if (plan.appsMustBeStopped !== false)
+        return await record('deferred', 'This release requires stopped applications. Review it manually in Updates.', { pause: true });
       const status = await this.host.status();
-      const applications = await this.apps.getApps();
+      const appsStable = await this.appsStable();
       if (
         !this.quiet(revision) ||
         !this.healthy(status) ||
-        applications.some((app) => !stableApp.has(app.status)) ||
+        !appsStable ||
         plan.currentTag !== process.env.ORBIS_VERSION ||
         plan.targetTag !== targetTag
-      ) {
-        await record({
-          slot,
-          state: 'deferred',
-          targetTag,
-          at: Date.now(),
-          message: 'Waiting until Orbis is idle and other operations have finished.',
-        });
-        return;
-      }
+      )
+        return await record('deferred', 'Waiting until Orbis is idle and other operations have finished.');
       stage = 'applying';
-      await record({ slot, state: stage, targetTag, at: Date.now(), message: 'Starting the Orbis update.' });
-      if (!this.quiet(revision)) {
-        await record({ slot, state: 'deferred', targetTag, at: Date.now(), message: 'A browser became active. The update will wait.' });
-        return;
-      }
-      const result = await this.host.apply(plan.planId);
-      await record({
-        slot,
-        state: 'accepted',
-        targetTag,
-        at: Date.now(),
-        jobId: result.jobId,
-        message: 'The host accepted the Orbis update.',
-      });
+      await record(stage, 'Starting the Orbis update.');
+      if (!this.quiet(revision)) return await record('deferred', 'A browser became active. The update will wait.');
+      const { jobId } = await this.host.apply(plan.planId);
+      await record('accepted', 'The host accepted the Orbis update.', { jobId });
     } catch {
+      const checking = stage === 'checking';
       await record(
-        {
-          slot,
-          state: 'failed',
-          ...(targetTag ? { targetTag } : {}),
-          at: Date.now(),
-          message:
-            stage === 'checking'
-              ? 'The release check failed. A new check will wait until the next day.'
-              : 'The automatic Orbis update needs review in Updates before it can run again.',
-        },
-        stage !== 'checking',
+        'failed',
+        checking
+          ? 'The release check failed. A new check will wait until the next day.'
+          : 'The automatic Orbis update needs review in Updates before it can run again.',
+        { pause: !checking },
       );
     }
   }
   private async run() {
     await this.load();
-    if (
-      this.stopped ||
-      this.storageError ||
-      this.config.get('demoMode') ||
-      installationMode().phase !== 'normal' ||
-      Date.now() - this.startedAt < QUIET_MS
-    )
-      return;
+    if (this.stopped || this.storageError || this.config.get('demoMode') || Date.now() - this.startedAt < QUIET_MS) return;
     if (await this.continueSystem()) return;
     const installed = this.state.settings.apps?.enabled || Object.keys(this.state.apps).length ? await this.storeAppUrns() : new Set<string>();
     await this.reconcileAppCapacity(installed);
@@ -1209,35 +1003,26 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     const systemSchedule = this.effectiveSystemSchedule();
     const systemSlot = systemSchedule ? dailyUpdateSlot(systemSchedule, now) : null;
     const systemRevision = this.system.revision;
-    const dueSystem =
-      !this.systemError && this.system.enabled && systemSlot !== null && systemSlot.due && this.system.attempt?.slot !== systemSlot.key;
+    const dueSystem = !this.systemError && this.system.enabled && systemSlot?.due && this.system.attempt?.slot !== systemSlot.key;
     const dueCore =
       state.settings.orbis.enabled && slot.due && (state.orbis?.slot !== slot.key || state.orbis.state === 'deferred') && this.quiet(state.revision);
     const appRules = { ...state.rules };
     if (state.settings.apps?.enabled) {
       for (const urn of installed) appRules[urn] ??= { mode: 'global' };
     }
-    const dueApps = Object.entries(appRules).filter(
-      ([urn, rule]) =>
-        rule.mode !== 'disabled' &&
-        (() => {
-          const selected = dailyUpdateSlot({ ...schedule, time: rule.mode === 'custom' ? (rule.time ?? schedule.time) : schedule.time }, now);
-          return selected.due && state.apps[urn]?.slot !== selected.key;
-        })(),
-    );
+    const dueApps = Object.entries(appRules).flatMap(([urn, rule]) => {
+      if (rule.mode === 'disabled') return [];
+      const selected = dailyUpdateSlot({ ...schedule, time: rule.mode === 'custom' ? (rule.time ?? schedule.time) : schedule.time }, now);
+      return selected.due && state.apps[urn]?.slot !== selected.key ? [{ urn, slot: selected.key }] : [];
+    });
     if (!dueCore && !dueSystem && !dueApps.length) return;
     const status = await this.host.status();
     if (this.state.revision !== state.revision || this.stopped) return;
-    if (dueCore && this.healthy(status) && (await this.apps.getApps()).every((app) => stableApp.has(app.status))) {
+    if (dueCore && this.healthy(status) && (await this.appsStable())) {
       await this.runCore(slot.key, state.revision);
       return;
     }
-    if (
-      dueSystem &&
-      this.healthy(status) &&
-      status.capabilities?.includes('packages.refresh.v1') &&
-      (await this.apps.getApps()).every((app) => stableApp.has(app.status))
-    ) {
+    if (dueSystem && this.healthy(status) && status.capabilities?.includes('packages.refresh.v1') && (await this.appsStable())) {
       if (this.system.revision !== systemRevision || this.state.revision !== state.revision) return;
       await this.changeSystem((next) => {
         next.policyRevision = systemRevision;
@@ -1248,10 +1033,13 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     }
     if ((status.available && (status.coreState !== 'running' || busyHost.has(status.job?.state ?? ''))) || this.state.revision !== state.revision)
       return;
-    if ((await this.apps.getApps()).some((app) => !stableApp.has(app.status))) return;
-    for (const [urn, rule] of dueApps) {
-      if (this.stopped || this.state.revision !== state.revision || installationMode().phase !== 'normal') return;
-      const selected = dailyUpdateSlot({ ...schedule, time: rule.mode === 'custom' ? (rule.time ?? schedule.time) : schedule.time }, now);
+    if (!(await this.appsStable())) return;
+    for (const { urn, slot } of dueApps) {
+      if (this.stopped || this.state.revision !== state.revision) return;
+      const checked = (result: 'failed' | 'no-update', message: string) =>
+        this.recordAppAttempt(urn, state.revision, (previous) =>
+          previous?.targetVersion !== undefined ? { ...previous, slot } : { slot, state: result, at: Date.now(), message },
+        );
       const appUrn = this.appUrn(urn);
       const app = await this.apps.getAppByUrn(appUrn);
       if (!app || !normalApp.has(app.status) || urn.endsWith(':_user')) continue;
@@ -1261,38 +1049,19 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       }
       const update = await this.marketplace.getAppUpdateInfo(appUrn).catch(() => null);
       if (!update) {
-        if (
-          !(await this.recordAppAttempt(urn, state.revision, (previous) =>
-            previous?.targetVersion !== undefined
-              ? { ...previous, slot: selected.key }
-              : {
-                  slot: selected.key,
-                  state: 'failed',
-                  at: Date.now(),
-                  message: 'The app update check failed. A new check will wait until the next day.',
-                },
-          ))
-        )
-          return;
+        if (!(await checked('failed', 'The app update check failed. A new check will wait until the next day.'))) return;
         continue;
       }
       if (!Number.isSafeInteger(update.latestVersion) || update.latestVersion <= app.version || app.ignoredVersion === update.latestVersion) {
-        if (
-          !(await this.recordAppAttempt(urn, state.revision, (previous) =>
-            previous?.targetVersion !== undefined
-              ? { ...previous, slot: selected.key }
-              : { slot: selected.key, state: 'no-update', at: Date.now(), message: 'No eligible app update.' },
-          ))
-        )
-          return;
+        if (!(await checked('no-update', 'No eligible app update.'))) return;
         continue;
       }
       if (state.apps[urn]?.targetVersion === update.latestVersion) {
-        if (!(await this.recordAppAttempt(urn, state.revision, (previous) => (previous ? { ...previous, slot: selected.key } : undefined)))) return;
+        if (!(await this.recordAppAttempt(urn, state.revision, (previous) => (previous ? { ...previous, slot } : undefined)))) return;
         continue;
       }
       const attempt: AutomaticUpdateAttempt = {
-        slot: selected.key,
+        slot,
         state: 'applying',
         targetVersion: update.latestVersion,
         at: Date.now(),
@@ -1305,8 +1074,15 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         await this.change((next) => {
           next.apps[urn] = { ...attempt, state: 'accepted', jobId: result.requestId, message: 'The app update was queued with a backup.' };
         });
-      } catch {
+      } catch (error) {
         await this.change((next) => {
+          // A backup of the server only delays the update.
+          if (error instanceof AppHeldException) {
+            const previous = state.apps[urn];
+            if (previous) next.apps[urn] = previous;
+            else delete next.apps[urn];
+            return;
+          }
           next.apps[urn] = { ...attempt, state: 'failed', message: 'This app update failed. Its version will not be retried automatically.' };
         });
       }

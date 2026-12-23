@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useAppContext } from '@/context/app-context';
 import { BackupEncryptionFields, backupEncryptionPassphrase } from '../system-backups/backup-encryption-fields';
 import { approveRestoreRequest, rejectRestoreRequest, RestoreRequestScope, type IncomingRestoreRequest } from './receiver-request-api';
@@ -15,6 +15,34 @@ export function RequestFingerprint({ label, value }: { label: string; value: str
       <span>{label}</span>
       <code>{value.match(/.{1,8}/g)?.join(' ')}</code>
     </div>
+  );
+}
+export function AccountFields({ disabled }: { disabled: boolean }) {
+  const { user } = useAppContext();
+  return (
+    <>
+      <Input
+        name="password"
+        label="Your account password on this server"
+        type="password"
+        autoComplete="current-password"
+        maxLength={1024}
+        required
+        disabled={disabled}
+      />
+      {user?.totpEnabled ? (
+        <Input
+          name="totpCode"
+          label="Authentication code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          required
+          disabled={disabled}
+        />
+      ) : null}
+    </>
   );
 }
 export function SourceRequestReview({
@@ -149,27 +177,7 @@ export function SourceRequestReview({
               <p>Compare with the destination screen. Approval creates a new encrypted backup; apps pause while their data is copied.</p>
               <RequestFingerprint label="Destination fingerprint" value={request.destinationFingerprint} />
               <RequestFingerprint label="Source fingerprint" value={request.sourceFingerprint} />
-              <Input
-                name="password"
-                label="Your account password on this server"
-                type="password"
-                autoComplete="current-password"
-                maxLength={1024}
-                required
-                disabled={busy || disabled}
-              />
-              {user?.totpEnabled ? (
-                <Input
-                  name="totpCode"
-                  label="Authentication code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  maxLength={6}
-                  required
-                  disabled={busy || disabled}
-                />
-              ) : null}
+              <AccountFields disabled={busy || disabled} />
               <BackupEncryptionFields
                 id="source-request-encryption"
                 useAccountPassword={accountPassword}

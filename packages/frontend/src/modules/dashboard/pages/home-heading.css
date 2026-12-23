@@ -55,7 +55,6 @@
   display: inline-block;
   width: 0;
   height: 0;
-  vertical-align: baseline;
 }
 @media (max-width: 650px) {
   .workspace-heading .workspace-greeting h1 {

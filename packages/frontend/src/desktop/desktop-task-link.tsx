@@ -1,8 +1,9 @@
+import { panelPosition, usePanelPosition } from './use-panel-position';
 import { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
 import { AnimatePresence, motion } from 'framer-motion';
 import * as Dialog from '@radix-ui/react-dialog';
 import { IconActivity, IconAlertTriangle } from '@tabler/icons-react';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from './motion-preferences';
@@ -21,10 +22,10 @@ import { useHostUpdateWatch } from './host-update-watch';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import toast from 'react-hot-toast';
-import { useTimeMachineActivity } from '@/modules/time-machine/use-time-machine-activity';
-import { DesktopTaskPanel, taskPanelPosition } from './desktop-task-panel';
-import { useTaskCentreRecords } from './task-centre-records';
+import { DesktopTaskPanel } from './desktop-task-panel';
+import { useAppNames } from './task-centre-records';
 import { useSystemTaskActivity } from './use-system-task-activity';
+import { TaskPillFace, useTaskPill } from './task-pill';
 import '../components/ui/dropdown.css';
 import './desktop-task-panel.css';
 
@@ -46,30 +47,12 @@ function TaskBadge({ alert, reducedMotion, children }: { alert: boolean; reduced
 
 export function DesktopTaskLink() {
   const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 16, top: 72 });
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      if (!trigger.current || !panel.current) return;
-      const next = taskPanelPosition(trigger.current.getBoundingClientRect(), panel.current.offsetWidth, window.innerWidth);
-      setPosition((previous) => (previous.left === next.left && previous.top === next.top ? previous : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    if (panel.current) observer.observe(panel.current);
-    if (trigger.current) observer.observe(trigger.current);
-    window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure, true);
-    };
-  }, [open]);
+  const pill = useTaskPill();
+  // The button grows from its right edge, so the panel hangs from there.
+  const { trigger, panel, position } = usePanelPosition(open, ({ right, bottom }, width, viewport) =>
+    panelPosition({ left: right - 40, right, bottom }, width, viewport),
+  );
   const tasks = useTasks();
-  const capture = useTimeMachineActivity();
   const { user } = useAppContext();
   const { sessionEpoch, sessionAbortSignal } = useUserContext();
   const queryClient = useQueryClient();
@@ -95,7 +78,7 @@ export function DesktopTaskLink() {
   const pending = useRef(new Set<string>());
   const restoreRequests = useRestoreRequests();
   const pendingRequests = restoreRequests?.pendingCount ?? 0;
-  const centre = useTaskCentreRecords(tasks.data?.tasks ?? [], user.id, open);
+  const names = useAppNames(open);
   const systemActivity = useSystemTaskActivity(open);
   const location = useLocation();
   const reducedMotion = Boolean(useReducedMotion());
@@ -175,10 +158,8 @@ export function DesktopTaskLink() {
       ? 0
       : keys.filter((key) => !seen.has(key) && (attentionKnown || key.startsWith('critical:') || key === 'history-unavailable')).length;
   const activeTasks =
-    (tasks.data?.tasks.filter(taskIsActive).length ?? 0) +
-    (capture.activity ? 1 : 0) +
-    systemActivity.records.filter((record) => record.feed === 'drives').length;
-  const count = activeTasks + pendingRequests || alerts;
+    (tasks.data?.tasks.filter(taskIsActive).length ?? 0) + systemActivity.records.filter((record) => record.feed === 'drives').length;
+  const count = (pill ? 0 : activeTasks) + pendingRequests || alerts;
   return (
     <Dialog.Root
       open={open}
@@ -198,13 +179,15 @@ export function DesktopTaskLink() {
           className="desktop-task-trigger"
           data-attention-state={attentionState}
           aria-busy={attentionState === 'loading' || undefined}
-          aria-label={`Open task centre, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}`}
+          aria-label={`Open task centre, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}${pill ? `, ${pill.label}` : ''}`}
         >
-          {saved.isError ? (
-            <IconAlertTriangle size={20} style={{ color: 'var(--orbis-chrome-warning, var(--desktop-warning))' }} aria-hidden="true" />
-          ) : (
-            <IconActivity size={20} aria-hidden="true" />
-          )}
+          <TaskPillFace pill={pill}>
+            {saved.isError ? (
+              <IconAlertTriangle size={20} style={{ color: 'var(--orbis-chrome-warning, var(--desktop-warning))' }} aria-hidden="true" />
+            ) : (
+              <IconActivity size={20} aria-hidden="true" />
+            )}
+          </TaskPillFace>
           <AnimatePresence initial={false}>
             {count > 0 ? (
               <TaskBadge key="activity" alert={alerts > 0} reducedMotion={reducedMotion}>
@@ -233,20 +216,16 @@ export function DesktopTaskLink() {
             visibilityOwner={String(user.id)}
             attentionUnavailable={saved.isError}
             retryAttention={() => saved.refetch({ cancelRefetch: false })}
-            tasks={centre.records}
-            names={centre.names}
-            dismissSetupFailure={centre.dismiss}
+            tasks={tasks.data?.tasks ?? []}
+            names={names}
             restoreRequests={restoreRequests}
             systemActivity={systemActivity}
             loading={tasks.isPending}
             failed={tasks.isError}
             storageUnavailable={tasks.data?.storage === 'unavailable'}
-            capture={capture.activity ? capture.data?.point : null}
-            captureFailed={user.operator === true && capture.isError}
             pendingRequests={pendingRequests}
             criticalUpdate={Boolean(criticalKey)}
             retry={() => tasks.refetch({ cancelRefetch: false })}
-            retryCapture={() => capture.refetch({ cancelRefetch: false })}
             close={() => setOpen(false)}
           />
         </Dialog.Content>

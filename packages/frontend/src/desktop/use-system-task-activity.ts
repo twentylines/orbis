@@ -4,8 +4,6 @@ import { useLocation } from 'react-router';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { readSettingsExports, readSettingsImports, readSettingsRestore, SettingsBundleApiError } from '@/modules/system-backups/settings-bundle-api';
-import { useSentinelUpdateProgress } from '@/modules/updates/sentinel-update-progress';
-import { readTimeMachinePoints } from '@/modules/time-machine/time-machine-api';
 import { useWindowVisible } from './window-visibility';
 import { useHostUpdateWatch } from './host-update-watch';
 import { resolveSettingsSection } from '@/modules/settings/helpers/settings-catalogue';
@@ -44,49 +42,26 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
   const enabled = open && visible && user.operator === true && !sessionAbortSignal.aborted;
   const poll = enabled && systemActivityPollingOwner(surface, location.pathname, location.search);
   const key = ['orbis-settings-bundles', user.id];
+  const reading = (name: string) =>
+    ({ queryKey: [...key, name], enabled, retry: false, staleTime: 1500, refetchIntervalInBackground: false }) as const;
   const exports = useQuery({
-    queryKey: [...key, 'exports'],
+    ...reading('exports'),
     queryFn: ({ signal }) => readSettingsExports(AbortSignal.any([signal, sessionAbortSignal])),
-    enabled,
-    retry: false,
-    staleTime: 1500,
-    refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      systemActivityPollInterval(poll, Boolean(query.state.error), Boolean(query.state.data?.jobs.some(settingsExportActive))),
+    refetchInterval: ({ state }) => systemActivityPollInterval(poll, Boolean(state.error), Boolean(state.data?.jobs.some(settingsExportActive))),
   });
   const imports = useQuery({
-    queryKey: [...key, 'imports'],
+    ...reading('imports'),
     queryFn: ({ signal }) => readSettingsImports(AbortSignal.any([signal, sessionAbortSignal])),
-    enabled,
-    retry: false,
-    staleTime: 1500,
-    refetchIntervalInBackground: false,
-    refetchInterval: (query) =>
-      systemActivityPollInterval(
-        poll,
-        Boolean(query.state.error),
-        Boolean(query.state.data?.available && query.state.data.jobs.some(settingsImportActive)),
-      ),
+    refetchInterval: ({ state }) =>
+      systemActivityPollInterval(poll, Boolean(state.error), Boolean(state.data?.available && state.data.jobs.some(settingsImportActive))),
   });
   const restore = useQuery({
-    queryKey: [...key, 'restore'],
+    ...reading('restore'),
     queryFn: ({ signal }) => readSettingsRestore(AbortSignal.any([signal, sessionAbortSignal])),
-    enabled,
-    retry: false,
-    staleTime: 1500,
-    refetchIntervalInBackground: false,
-    refetchInterval: (query) => systemActivityPollInterval(poll, Boolean(query.state.error), query.state.data?.job?.status === 'running'),
-  });
-  const points = useQuery({
-    queryKey: ['time-machine-points', user.id],
-    queryFn: ({ signal }) => readTimeMachinePoints(AbortSignal.any([signal, sessionAbortSignal])),
-    enabled,
-    staleTime: 10_000,
-    retry: false,
+    refetchInterval: ({ state }) => systemActivityPollInterval(poll, Boolean(state.error), state.data?.job?.status === 'running'),
   });
   const drives = useDriveTestActivity();
   const host = useHostUpdateWatch();
-  const sentinel = useSentinelUpdateProgress(open);
   if (user.operator !== true || sessionAbortSignal.aborted)
     return {
       records: [],
@@ -121,40 +96,22 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
       },
     });
   }
-  if (sentinel.unavailable) notices.push({ message: 'Sentinel update progress is unavailable.' });
-  if (points.isError || (points.data && !points.data.available)) {
-    notices.push({ message: 'Saved-point history could not be refreshed. Open Time Machine to check it.', retry: retryRead(points.refetch) });
-  }
   const records = systemActivityRecords({
     exports: exports.data?.jobs,
     imports: imports.data?.available === false ? undefined : imports.data?.jobs,
     restore: restore.data?.job,
     core: host.core,
     coreStale: updateStatusUnavailable,
-    points: points.data,
-    sentinel: sentinel.jobs,
   });
   return {
     records: drives.concat(
       records.map((record) => ({
         ...record,
-        stale:
-          record.stale ||
-          (record.feed === 'exports'
-            ? exports.isError
-            : record.feed === 'imports'
-              ? imports.isError
-              : record.feed === 'restore'
-                ? restore.isError
-                : record.feed === 'points'
-                  ? points.isError
-                  : false),
+        stale: record.stale || Boolean({ exports, imports, restore }[record.feed as string]?.isError),
       })),
     ),
     notices,
-    loading:
-      enabled &&
-      (exports.isPending || imports.isPending || restore.isPending || sentinel.pending || points.isPending || (!host.core && !host.unavailable)),
+    loading: enabled && (exports.isPending || imports.isPending || restore.isPending || (!host.core && !host.unavailable)),
     incomplete: notices.length > 0 || (!host.core && !enabled),
   };
 }

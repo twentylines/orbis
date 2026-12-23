@@ -1,4 +1,5 @@
-.desktop-toolbar-action {
+.desktop-toolbar-action,
+.desktop-toolbar-content {
   display: contents;
 }
 .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action {
@@ -11,6 +12,7 @@
   border-radius: 13px;
   outline: 1px dashed var(--desktop-line);
   outline-offset: -1px;
+  flex-wrap: nowrap;
 }
 .desktop-toolbar-grip {
   display: grid;
@@ -43,15 +45,10 @@
 }
 @media (max-width: 600px) {
   .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action {
-    flex-wrap: wrap;
     justify-content: center;
   }
   .desktop-toolbar-grip {
     width: 100%;
-    min-height: 44px;
-  }
-  .desktop-system-actions[data-toolbar-editing] [data-action="connection"] {
-    grid-column: span 3;
   }
 }
 
@@ -66,10 +63,6 @@
 
 .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action > :not(.desktop-toolbar-grip) {
   min-height: 44px;
-}
-
-.desktop-toolbar-content {
-  display: contents;
 }
 .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-grip {
   position: absolute;
@@ -86,9 +79,6 @@
   top: 2px;
   width: 8px;
   height: 8px;
-}
-.desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action {
-  flex-wrap: nowrap;
 }
 .desktop-toolbar-content > [role="status"] {
   display: flex;

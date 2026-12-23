@@ -277,21 +277,19 @@ describe('AppConfigService', () => {
   });
 
   describe('syncWithTemplate', () => {
+    const savedTemplate = (content: unknown, current: string | null = 'old-config', id = faker.number.int()) => {
+      const app = fromPartial({ id, appName: 'test-app', appStoreSlug: 'test-store', templateUrn: 'template:test-store', templateVersion: 1 });
+      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(app));
+      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content }));
+      mockFilesystem.readTextFile.mockResolvedValue(current);
+      mockFilesystem.writeTextFile.mockResolvedValue(true);
+      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(app));
+    };
+
     it('should update config and database when syncing', async () => {
       // Arrange
       const templateConfig = 'version: "3"\nservices:\n  app:\n    image: template-image';
-      const mockApp = fromPartial({
-        id: 42,
-        appName: 'test-app',
-        appStoreSlug: 'test-store',
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue('old-config');
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig, 'old-config', 42);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);
@@ -348,16 +346,7 @@ describe('AppConfigService', () => {
       // Arrange
       const localConfig = 'version: "2"';
       const templateConfig = 'version: "3"';
-      const mockApp = fromPartial({
-        id: faker.number.int(),
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue(localConfig);
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig, localConfig);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);
@@ -370,16 +359,7 @@ describe('AppConfigService', () => {
     it('should skip backup when current config does not exist', async () => {
       // Arrange
       const templateConfig = 'version: "3"';
-      const mockApp = fromPartial({
-        id: faker.number.int(),
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue(null);
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig, null);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);
@@ -392,16 +372,7 @@ describe('AppConfigService', () => {
     it('should convert object template content to YAML string when writing', async () => {
       // Arrange
       const templateConfig = { version: '3', services: { app: { image: 'test-image' } } };
-      const mockApp = fromPartial({
-        id: faker.number.int(),
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue('old-config');
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);
@@ -414,16 +385,7 @@ describe('AppConfigService', () => {
     it('should preserve empty named volumes without writing null when syncing object template content', async () => {
       // Arrange
       const templateConfig = { volumes: { nginx_logs: null }, services: { app: { image: 'test-image' } } };
-      const mockApp = fromPartial({
-        id: faker.number.int(),
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue('old-config');
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);
@@ -441,16 +403,7 @@ describe('AppConfigService', () => {
     it('should extract template version from x-runtipi schema_version when syncing', async () => {
       // Arrange
       const templateConfig = { version: '3', 'x-runtipi': { schema_version: 10 } };
-      const mockApp = fromPartial({
-        id: 99,
-        templateUrn: 'template:test-store',
-        templateVersion: 1,
-      });
-      mockAppsRepository.getAppByUrn.mockResolvedValue(fromAny(mockApp));
-      mockMarketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromAny({ content: templateConfig }));
-      mockFilesystem.readTextFile.mockResolvedValue('old-config');
-      mockFilesystem.writeTextFile.mockResolvedValue(true);
-      mockAppsRepository.updateAppById.mockResolvedValue(fromAny(mockApp));
+      savedTemplate(templateConfig, 'old-config', 99);
 
       // Act
       await service.syncWithTemplate(mockAppUrn);

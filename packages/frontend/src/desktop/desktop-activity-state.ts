@@ -1,14 +1,12 @@
-import { sentinelUpdateActive, type SentinelUpdateJob } from '@runtipi/common/schemas/sentinel-update-progress';
-import { describeSentinelUpdate } from '@/modules/updates/sentinel-update-progress';
 import type { TaskRecord } from '@runtipi/common/schemas';
 import { coreUpdateTitle, coreWatchIsActive, type CoreUpdateWatch } from './core-update-state';
-import { formatOrbisVersion } from './orbis-version';
+import { formatOrbisVersion, orbisName } from './orbis-version';
 import { taskProgressLabel } from './task-progress';
 
 export type PackageActivityJob = { id: string; kind?: 'refresh' | 'smart-tools' | 'setup'; state: string; operationCount?: number; message?: string };
 export type DesktopActivityItem = {
   id: string;
-  kind: 'drives' | 'app' | 'core' | 'packages' | 'time-machine' | 'sentinel';
+  kind: 'drives' | 'app' | 'core' | 'packages';
   title: string;
   detail: string;
   state: string;
@@ -36,6 +34,9 @@ const verbs: Record<TaskRecord['action'], string> = {
   update: 'Updating',
 };
 
+export const taskName = (task: TaskRecord, names: ReadonlyMap<string, string>) =>
+  task.displayName || names.get(task.appUrn) || task.appUrn.split(':')[0] || 'Application';
+
 export function desktopActivity(
   tasks: readonly TaskRecord[],
   names: ReadonlyMap<string, string>,
@@ -46,7 +47,7 @@ export function desktopActivity(
   const activeTasks = tasks
     .filter((task) => task.status === 'queued' || task.status === 'running')
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id));
-  const name = (task: TaskRecord) => task.displayName || names.get(task.appUrn) || task.appUrn.split(':')[0] || 'Application';
+  const name = (task: TaskRecord) => taskName(task, names);
   const items: DesktopActivityItem[] = activeTasks.map((task) => ({
     id: task.id,
     kind: 'app',
@@ -107,7 +108,7 @@ export function desktopActivity(
     items.unshift({ id: watch.id, kind: 'core', title, detail: `${formatOrbisVersion(watch.targetTag)} · ${message}`, state: watch.phase });
     summary = {
       title: title.replace(/ Orbis$/, ''),
-      detail: `Orbis ${formatOrbisVersion(watch.targetTag)}`,
+      detail: orbisName(watch.targetTag),
       kind: 'core',
       count: items.length,
     };
@@ -115,7 +116,7 @@ export function desktopActivity(
     const title = 'Initialising update';
     const detail = initialising.applying ? 'Checking the release and update readiness' : 'Checking release compatibility';
     items.unshift({ id: initialising.id, kind: 'core', title, detail, state: 'initialising' });
-    summary = { title, detail: `Orbis ${formatOrbisVersion(initialising.target)}`, kind: 'core', count: items.length };
+    summary = { title, detail: orbisName(initialising.target), kind: 'core', count: items.length };
   }
   return summary ? { ...summary, count: items.length, items } : null;
 }
@@ -126,8 +127,6 @@ export function desktopActivityGroups(
   watch: CoreUpdateWatch | null,
   packages: PackageActivityJob | null,
   checks: Parameters<typeof desktopActivity>[4] = [],
-  capture?: { id: string; title: string; detail: string; stage: string; percentage?: number } | null,
-  sentinel: SentinelUpdateJob[] = [],
   drives: readonly { key: string; title: string; status: string; completed?: number }[] = [],
 ) {
   const groups: (DesktopActivity & { category: string })[] = [];
@@ -155,35 +154,6 @@ export function desktopActivityGroups(
       checks.filter((check) => check.operation === 'downgrade'),
     ),
   );
-  if (capture)
-    add('time-machine', {
-      ...capture,
-      kind: 'time-machine',
-      count: 1,
-      items: [{ id: capture.id, kind: 'time-machine', title: 'Time Machine capture', detail: capture.stage, state: 'running' }],
-    });
-  const sentinelJobs = sentinel.filter(sentinelUpdateActive).sort((a, b) => b.updatedAt - a.updatedAt);
-  const latestSentinel = sentinelJobs[0];
-  if (latestSentinel) {
-    const progress = describeSentinelUpdate(latestSentinel);
-    add('sentinel', {
-      title: 'Updating Sentinel',
-      detail: progress.status,
-      kind: 'sentinel',
-      count: sentinelJobs.length,
-      percentage: sentinelJobs.length === 1 ? progress.percentage : undefined,
-      items: sentinelJobs.map((job) => {
-        const { status, detail } = describeSentinelUpdate(job);
-        return {
-          id: job.id,
-          kind: 'sentinel',
-          title: `Sentinel ${job.version}`,
-          detail: detail ? `${status} · ${detail}` : status,
-          state: job.phase,
-        };
-      }),
-    });
-  }
   const drive = drives[0];
   if (drive)
     add('drives', {

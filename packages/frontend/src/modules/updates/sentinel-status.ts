@@ -1,8 +1,4 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import {
-  parseSentinelSecondaryRecoveryStatus,
-  type SentinelSecondaryRecoveryStatus,
-} from '@runtipi/common/schemas/sentinel-secondary-recovery-status';
 import { queryOptions } from '@tanstack/react-query';
 
 const states = ['unknown', 'healthy', 'unavailable', 'updating', 'recovering'] as const;
@@ -44,21 +40,12 @@ export function parseSentinelStatus(value: unknown): SentinelStatus {
   };
 }
 
-export async function readSentinelJson(
-  endpoint:
-    | '/api/system/sentinel'
-    | '/api/system/sentinel/recovery-access'
-    | '/api/system/sentinel/update-progress'
-    | '/api/system/sentinel/tailscale-recovery-status',
-  signal: AbortSignal,
-  maxBytes = 4096,
-  timeoutMs = 5000,
-): Promise<unknown> {
-  const response = await dashboardFetch(endpoint, {
+async function readSentinelJson(signal: AbortSignal): Promise<unknown> {
+  const response = await dashboardFetch('/api/system/sentinel', {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   });
   if (!response.ok) throw new SentinelStatusError(response.status);
   const reader = response.body?.getReader();
@@ -71,7 +58,7 @@ export async function readSentinelJson(
       const part = await reader.read();
       if (part.done) break;
       bytes += part.value.byteLength;
-      if (bytes > maxBytes) {
+      if (bytes > 4096) {
         await reader.cancel();
         throw new SentinelStatusError();
       }
@@ -85,103 +72,8 @@ export async function readSentinelJson(
 }
 
 export async function readSentinelStatus(signal: AbortSignal): Promise<SentinelStatus> {
-  return parseSentinelStatus(await readSentinelJson('/api/system/sentinel', signal));
+  return parseSentinelStatus(await readSentinelJson(signal));
 }
-
-const enrollmentStages = [
-  'not-started',
-  'staging',
-  'operator-staged',
-  'key-prepared',
-  'key-expired',
-  'key-acknowledged',
-  'activation-pending',
-  'activated',
-] as const;
-export type SentinelEnrollmentStage = (typeof enrollmentStages)[number];
-export const localRecoveryPortal = 'https://localhost:9443/sentinel/recovery/';
-
-export type SentinelRecoveryAccess =
-  | { state: 'missing' | 'unavailable' | 'storage-review'; portalUrl: null; unitState: null }
-  | { state: 'prepared'; portalUrl: typeof localRecoveryPortal; unitState: null }
-  | { state: 'configured'; portalUrl: string; unitState: 'active' | 'inactive' | 'unknown'; enrollment?: SentinelEnrollmentStage };
-
-export async function readSentinelRecoveryAccess(signal: AbortSignal): Promise<SentinelRecoveryAccess> {
-  const value = await readSentinelJson('/api/system/sentinel/recovery-access', signal);
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new SentinelStatusError();
-  const { state, portalUrl, unitState, enrollment } = value as Record<string, unknown>;
-  const keys = Object.keys(value);
-  if (keys.some((key) => !['state', 'portalUrl', 'unitState', 'enrollment'].includes(key))) throw new SentinelStatusError();
-  if (
-    (state === 'missing' || state === 'unavailable' || state === 'storage-review') &&
-    portalUrl === null &&
-    unitState === null &&
-    !keys.includes('enrollment')
-  ) {
-    return { state, portalUrl, unitState };
-  }
-  if (state === 'prepared' && portalUrl === localRecoveryPortal && unitState === null && !keys.includes('enrollment')) {
-    return { state, portalUrl, unitState };
-  }
-  if (
-    state === 'configured' &&
-    (unitState === 'active' || unitState === 'inactive' || unitState === 'unknown') &&
-    typeof portalUrl === 'string' &&
-    portalUrl.length <= 531 &&
-    /^https:\/\/(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::[0-9]{1,5})?\/sentinel\/recovery\/(?![\s\S])/i.test(portalUrl)
-  ) {
-    const url = URL.canParse(portalUrl) ? new URL(portalUrl) : null;
-    if (url && url.port !== '0' && url.pathname === '/sentinel/recovery/') {
-      const stage = enrollmentStages.find((candidate) => candidate === enrollment);
-      if (keys.includes('enrollment') && (!stage || unitState !== 'active')) throw new SentinelStatusError();
-      return stage ? { state, portalUrl, unitState, enrollment: stage } : { state, portalUrl, unitState };
-    }
-  }
-  throw new SentinelStatusError();
-}
-
-export function recoveryAccessNeedsSignIn(error: unknown) {
-  return error instanceof SentinelStatusError && (error.status === 401 || error.status === 403);
-}
-
-export function secondaryRecoveryUnsupported(error: unknown) {
-  return error instanceof SentinelStatusError && error.status === 404;
-}
-
-export async function readSecondaryRecoveryStatus(signal: AbortSignal): Promise<SentinelSecondaryRecoveryStatus> {
-  const value = await readSentinelJson('/api/system/sentinel/tailscale-recovery-status', signal, 512, 8000);
-  const status = parseSentinelSecondaryRecoveryStatus(value);
-  if (!status) throw new SentinelStatusError();
-  return status;
-}
-
-export const sentinelSecondaryRecoveryStatusOptions = (active: boolean) =>
-  queryOptions({
-    queryKey: ['orbis-sentinel-tailscale-recovery-status'],
-    queryFn: ({ signal }) => readSecondaryRecoveryStatus(signal),
-    enabled: active,
-    refetchInterval: (query) =>
-      active && !recoveryAccessNeedsSignIn(query.state.error) && !secondaryRecoveryUnsupported(query.state.error) ? 30_000 : false,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
-
-export const sentinelRecoveryAccessOptions = (active: boolean) =>
-  queryOptions({
-    queryKey: ['orbis-sentinel-recovery-access'],
-    queryFn: ({ signal }) => readSentinelRecoveryAccess(signal),
-    enabled: (query) => active && !recoveryAccessNeedsSignIn(query.state.error),
-    refetchInterval: (query) =>
-      active &&
-      !recoveryAccessNeedsSignIn(query.state.error) &&
-      !(query.state.error instanceof SentinelStatusError && query.state.error.status === 404)
-        ? 15_000
-        : false,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: false,
-    retry: false,
-  });
 
 export const sentinelStatusOptions = (active: boolean) =>
   queryOptions({

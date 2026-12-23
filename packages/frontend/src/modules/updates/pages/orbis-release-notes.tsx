@@ -5,7 +5,7 @@ import { Markdown } from '@/components/markdown/markdown';
 import { includedOrbisReleases, groupOrbisReleaseNotes, orbisReleaseHistoryOptions, type OrbisRelease } from '@/desktop/orbis-release';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import type { OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
-import { formatOrbisVersion } from '@/desktop/orbis-version';
+import { formatOrbisVersion, orbisRelease } from '@/desktop/orbis-version';
 import './orbis-release-notes.css';
 
 function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease; children?: ReactNode; scrollable?: boolean }) {
@@ -113,7 +113,7 @@ export function OrbisReleaseNotes({
       </div>
       {!compact && options.enabled ? (
         <p className="desktop-release-history-intro">
-          This update includes all changes since {formatOrbisVersion(installed ?? '')}, including any updates you skipped.
+          This update includes all changes since {orbisRelease(installed ?? '')}, including any updates you skipped.
         </p>
       ) : null}
       {!compact && options.enabled && history.isPending ? <output>Reading included release notes…</output> : null}

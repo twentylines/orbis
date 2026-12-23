@@ -1,7 +1,8 @@
-import fs, { constants, type FileHandle } from 'node:fs/promises';
+import { sha256Hex } from '@/common/values';
+import { createPrivateFile } from '@/common/write-private-file';
+import { absent, readPrivateFile, requirePrivateDirectory } from '@/common/read-private-file';
+import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
-import type { Stats } from 'node:fs';
 import { type } from 'arktype';
 import {
   automaticUpdateTimeSchema,
@@ -9,6 +10,7 @@ import {
   type AutomaticUpdateState,
   type SystemUpdateState,
 } from './automatic-updates.model';
+import { syncExactDirectory } from '@/common/sync-directory';
 
 const revision = automaticScheduleRevisionSchema;
 export const automaticSchedulePolicySchema = type({
@@ -20,104 +22,45 @@ export const automaticSchedulePolicySchema = type({
   .narrow((value) => !value.system.enabled || value.system.time !== null);
 export type AutomaticSchedulePolicy = typeof automaticSchedulePolicySchema.infer;
 
-async function readPrivateScheduleRecord(file: string): Promise<{ data: string; stat: Stats } | null> {
+async function readScheduleRecord(file: string) {
   const directory = path.dirname(file);
-  try {
-    const parent = await fs.lstat(directory);
-    if (
-      !parent.isDirectory() ||
-      parent.isSymbolicLink() ||
-      parent.mode & 0o077 ||
-      (process.getuid && parent.uid !== process.getuid()) ||
-      (await fs.realpath(directory)) !== directory
-    )
-      throw new Error('Unsafe independent schedule directory');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  let handle: FileHandle;
-  try {
-    handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
-  try {
-    const before = await handle.stat();
-    if (!before.isFile() || before.nlink !== 1 || before.size > 4096 || before.mode & 0o077 || (process.getuid && before.uid !== process.getuid()))
-      throw new Error('Unsafe independent schedule policy');
-    const buffer = Buffer.alloc(4097);
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
-    const data = buffer.subarray(0, bytesRead).toString('utf8');
-    const after = await handle.stat();
-    if (
-      bytesRead !== before.size ||
-      before.ino !== after.ino ||
-      before.dev !== after.dev ||
-      before.size !== after.size ||
-      before.mtimeMs !== after.mtimeMs ||
-      before.ctimeMs !== after.ctimeMs
-    )
-      throw new Error('Independent schedule policy changed');
-    return { data, stat: before };
-  } finally {
-    await handle.close();
-  }
+  if (!(await requirePrivateDirectory(directory, () => new Error('Unsafe independent schedule directory')).catch(absent))) return null;
+  return readPrivateFile(file, { maximum: 4096, fail: () => new Error('Unsafe independent schedule policy') }).catch(absent);
 }
 
 export async function readAutomaticSchedulePolicy(file: string): Promise<AutomaticSchedulePolicy | null> {
-  const record = await readPrivateScheduleRecord(file);
+  const record = await readScheduleRecord(file);
   if (!record) return null;
-  const { data } = record;
+  const data = record.bytes.toString();
   const parsed: unknown = JSON.parse(data);
   const value = automaticSchedulePolicySchema(parsed);
   if (value instanceof type.errors || data.trim() !== JSON.stringify(value)) throw new Error('Invalid independent schedule policy');
   return value;
 }
 
+const pendingSchema = type({ version: '1', sha256: '/^[a-f0-9]{64}$/' }).onUndeclaredKey('reject');
 export async function readAutomaticSchedulePending(file: string) {
-  const record = await readPrivateScheduleRecord(file);
+  const record = await readScheduleRecord(file);
   if (!record) return null;
-  const value: unknown = JSON.parse(record.data);
-  if (
-    !value ||
-    typeof value !== 'object' ||
-    Array.isArray(value) ||
-    Object.keys(value).sort().join(',') !== 'sha256,version' ||
-    (value as { version?: unknown }).version !== 1 ||
-    typeof (value as { sha256?: unknown }).sha256 !== 'string' ||
-    !/^[a-f0-9]{64}$/.test((value as { sha256: string }).sha256) ||
-    record.data.trim() !== JSON.stringify(value)
-  )
-    throw new Error('Invalid pending schedule save');
-  return { ...record.stat, sha256: (value as { sha256: string }).sha256 };
+  const data = record.bytes.toString();
+  const value = pendingSchema(JSON.parse(data));
+  if (value instanceof type.errors || data.trim() !== JSON.stringify(value)) throw new Error('Invalid pending schedule save');
+  return { dev: record.info.dev, ino: record.info.ino, sha256: value.sha256 };
 }
 async function syncScheduleDirectory(file: string) {
-  const handle = await fs.open(path.dirname(file), constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
+  await syncExactDirectory(path.dirname(file));
 }
 export async function beginAutomaticScheduleSave(file: string, policy: AutomaticSchedulePolicy) {
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   if (await readAutomaticSchedulePending(file)) throw new Error('An earlier schedule save requires review');
-  const sha256 = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
-  const handle = await fs.open(file, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-  let stat: Stats;
-  try {
-    await handle.writeFile(JSON.stringify({ version: 1, sha256 }));
-    await handle.sync();
-    stat = await handle.stat();
-  } finally {
-    await handle.close();
-  }
+  const sha256 = sha256Hex(JSON.stringify(policy));
+  await createPrivateFile(file, JSON.stringify({ version: 1, sha256 }));
   await syncScheduleDirectory(file);
-  return { ...stat, sha256 };
+  const saved = await readAutomaticSchedulePending(file);
+  if (saved?.sha256 !== sha256) throw new Error('Pending schedule save changed');
+  return saved;
 }
-export async function finishAutomaticScheduleSave(file: string, proof: { dev: number; ino: number; sha256: string }) {
+export async function finishAutomaticScheduleSave(file: string, proof: { dev: bigint; ino: bigint; sha256: string }) {
   const current = await readAutomaticSchedulePending(file);
   if (!current || current.dev !== proof.dev || current.ino !== proof.ino || current.sha256 !== proof.sha256)
     throw new Error('Pending schedule save changed');

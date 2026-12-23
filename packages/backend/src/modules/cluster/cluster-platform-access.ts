@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { createHmac } from 'node:crypto';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Injectable, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
@@ -22,8 +23,7 @@ type ServerAccess = { dashboardUrl: string; apps: Record<string, AppAccess> } & 
 const transports = ['tcp', 'udp'] as const;
 type ClusterAccess = { version: 1; servers: Record<string, ServerAccess> };
 const unavailable = (reason: string): AppAccess => ({ state: 'unavailable', url: null, reason });
-const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
-const knownReasons = new Set(['not-configured', 'offline', 'route-conflict', 'no-web-interface', 'app-stopped', 'checking', 'auth-required']);
+const knownReasons = new Set(['not-configured', 'offline', 'route-conflict', 'no-web-interface', 'app-stopped', 'names-off']);
 const maxApps = 2048;
 
 function tailnetUrl(value: unknown, dashboard = false) {
@@ -56,7 +56,7 @@ export function signPeerPlatformAccess(context: ProofContext, body: object, payl
 
 export function verifyPeerPlatformAccess(value: unknown, context: ProofContext, body: object): unknown {
   if (
-    !object(value) ||
+    !isRecord(value) ||
     value.protocol !== protocol ||
     typeof value.payload !== 'string' ||
     typeof value.signature !== 'string' ||
@@ -72,94 +72,31 @@ export function verifyPeerPlatformAccess(value: unknown, context: ProofContext, 
   }
 }
 
-export function projectPairedPlatformAccess(local: ServerAccess, responses: ReadonlyMap<string, unknown>): ClusterAccess {
-  const localDashboard = tailnetUrl(local.dashboardUrl, true);
-  if (!localDashboard) return { version: 1, servers: {} };
-
-  const servers = new Map<string, { dashboard: URL; apps: Record<string, unknown>; response: Record<string, unknown> }>();
-  const reservedHosts = new Set([localDashboard.hostname]);
-  const occupiedByLocal = new Set([localDashboard.hostname]);
-  for (const app of Object.values(local.apps)) {
-    const url = app.state === 'ready' ? tailnetUrl(app.url) : null;
-    if (url) {
-      occupiedByLocal.add(url.hostname);
-      reservedHosts.add(url.hostname);
-    }
-  }
-  for (const transport of transports) {
-    for (const endpoints of Object.values(local[`${transport}Endpoints`] ?? {})) {
-      for (const { host } of endpoints) {
-        occupiedByLocal.add(host);
-        reservedHosts.add(host);
-      }
-    }
-  }
-  const dashboardOwners = new Map<string, number>();
+/** Every app lives under the name of its own server, so servers cannot claim each other's addresses. */
+export function projectPairedPlatformAccess(local: string, responses: ReadonlyMap<string, unknown>): ClusterAccess {
+  const own = tailnetUrl(local, true);
+  const servers: ClusterAccess['servers'] = {};
+  if (!own) return { version: 1, servers };
+  const taken = new Set([own.hostname]);
   for (const [id, response] of responses) {
-    if (!object(response) || response.version !== 1 || !object(response.apps) || Object.keys(response.apps).length > maxApps) continue;
+    if (!isRecord(response) || response.version !== 1 || !isRecord(response.apps) || Object.keys(response.apps).length > maxApps) continue;
     const dashboard = tailnetUrl(response.dashboardUrl, true);
-    if (!dashboard || tailnet(dashboard) !== tailnet(localDashboard)) continue;
-    servers.set(id, { dashboard, apps: response.apps, response });
-    reservedHosts.add(dashboard.hostname);
-    dashboardOwners.set(dashboard.hostname, (dashboardOwners.get(dashboard.hostname) ?? 0) + 1);
-  }
-
-  const appOwners = new Map<string, { apps: Record<string, AppAccess>; urn: string }>();
-  const verified = new Map<string, ServerAccess>();
-  for (const [id, server] of servers) {
-    const { hostname } = server.dashboard;
-    if (occupiedByLocal.has(hostname) || dashboardOwners.get(hostname) !== 1) continue;
+    if (!dashboard || tailnet(dashboard) !== tailnet(own) || taken.has(dashboard.hostname)) continue;
+    taken.add(dashboard.hostname);
     const apps: Record<string, AppAccess> = {};
-    verified.set(id, { dashboardUrl: server.dashboard.href, apps });
-    for (const [urn, app] of Object.entries(server.apps)) {
-      if (urn.length > 256 || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn) || !object(app)) continue;
-      if (app.state === 'unavailable' && app.url === null && typeof app.reason === 'string' && knownReasons.has(app.reason)) {
-        apps[urn] = unavailable(app.reason);
-        continue;
-      }
+    for (const [urn, app] of Object.entries(response.apps)) {
+      if (urn.length > 256 || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn) || !isRecord(app)) continue;
       const url = app.state === 'ready' && app.reason === null ? tailnetUrl(app.url) : null;
-      if (!url || reservedHosts.has(url.hostname) || tailnet(url) !== tailnet(localDashboard)) {
-        apps[urn] = unavailable('route-conflict');
-        continue;
-      }
-      const owner = appOwners.get(url.hostname);
-      if (owner) {
-        owner.apps[owner.urn] = unavailable('route-conflict');
-        apps[urn] = unavailable('route-conflict');
-      } else {
-        appOwners.set(url.hostname, { apps, urn });
-        apps[urn] = { state: 'ready', url: url.href, reason: null };
-      }
+      if (url?.hostname.endsWith(`.${dashboard.hostname}`)) apps[urn] = { state: 'ready', url: url.href, reason: null };
+      else apps[urn] = unavailable(typeof app.reason === 'string' && knownReasons.has(app.reason) ? app.reason : 'route-conflict');
+    }
+    servers[id] = { dashboardUrl: dashboard.href, apps };
+    for (const transport of transports) {
+      const endpoints = [...transportDestinations(response, dashboard, transport)].filter(([urn]) => apps[urn] && apps[urn].reason !== 'app-stopped');
+      if (endpoints.length) servers[id][`${transport}Endpoints`] = Object.fromEntries(endpoints);
     }
   }
-  for (const host of appOwners.keys()) reservedHosts.add(host);
-  for (const transport of transports) {
-    const field = `${transport}Endpoints` as const;
-    const owners = new Map<string, { server: ServerAccess; urn: string }>();
-    for (const [id, projected] of verified) {
-      const server = servers.get(id);
-      if (!server) continue;
-      for (const [urn, endpoints] of transportDestinations(server.response, server.dashboard, reservedHosts, transport)) {
-        const app = projected.apps[urn];
-        const host = endpoints[0]?.host;
-        if (!app || !host || app.reason === 'app-stopped' || app.reason === 'auth-required') continue;
-        if (transport === 'tcp' && !host.startsWith(app.reason === 'no-web-interface' ? 'orbis-app-' : 'orbis-tcp-')) continue;
-        const owner = owners.get(host);
-        if (owner) {
-          const previous = owner.server[field];
-          if (previous) {
-            delete previous[owner.urn];
-            if (!Object.keys(previous).length) delete owner.server[field];
-          }
-          continue;
-        }
-        projected[field] ??= {};
-        projected[field][urn] = endpoints;
-        owners.set(host, { server: projected, urn });
-      }
-    }
-  }
-  return { version: 1, servers: Object.fromEntries(verified) };
+  return { version: 1, servers };
 }
 
 @Injectable()
@@ -204,12 +141,12 @@ export class ClusterPlatformAccessService {
 
   private async readPaired(adminId: string, peers: ClusterPeer[], dashboardUrl: string) {
     const responses = await Promise.all(peers.map(async (peer) => [peer, await this.readPeer(adminId, peer)] as const));
-    const [local, status] = await Promise.all([this.access.launches(tailnetUrl(dashboardUrl, true)?.origin), this.access.status(undefined)]);
+    const status = await this.access.status(undefined);
     const current = await this.state.read();
     if (current.role !== 'admin' || current.id !== adminId || status.dashboardUrl !== dashboardUrl) return { version: 1 as const, servers: {} };
     const authorized = new Map(current.peers.map((peer) => [peer.id, peer]));
     return projectPairedPlatformAccess(
-      { ...local, dashboardUrl },
+      dashboardUrl,
       new Map(
         responses.flatMap(([peer, response]) => {
           const paired = authorized.get(peer.id);
@@ -259,7 +196,7 @@ export class ClusterPlatformAccessController {
   @Post('peer')
   @Header('Cache-Control', 'private, no-store')
   peer(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    if (!object(body)) throw new BadRequestException('Invalid private app route request.');
+    if (!isRecord(body)) throw new BadRequestException('Invalid private app route request.');
     return this.access.peer(request.headers, body);
   }
 }

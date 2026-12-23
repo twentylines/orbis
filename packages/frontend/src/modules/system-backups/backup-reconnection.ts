@@ -2,8 +2,7 @@ import { BackupApiError } from './backup-api';
 import type { BackupSnapshot } from './contracts';
 
 function acceptedRestoreSnapshot(data: BackupSnapshot | undefined) {
-  const status = data?.restore.job?.status;
-  return status === 'ready' || status === 'running';
+  return data?.restore.job?.status === 'running';
 }
 
 export function shouldStopBackupStatusPolling(error: unknown, data: BackupSnapshot | undefined) {
@@ -13,7 +12,7 @@ export function shouldStopBackupStatusPolling(error: unknown, data: BackupSnapsh
 }
 
 export function isAcceptedRestoreReconnect(error: unknown, restoreStatus: string | undefined, wasAccepted: boolean) {
-  if (!wasAccepted || !['ready', 'running'].includes(restoreStatus ?? '')) return false;
+  if (!wasAccepted || restoreStatus !== 'running') return false;
   if (error instanceof BackupApiError) return error.status === 0 || error.status === 404 || error.status >= 500;
   return error instanceof TypeError || (error instanceof Error && error.name === 'NetworkError');
 }

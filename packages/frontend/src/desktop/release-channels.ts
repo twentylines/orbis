@@ -1,3 +1,4 @@
+import { requestFailureMessage } from './orbis-release';
 import { coreApplyTimeoutMs } from './core-update-request';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { OrbisReleaseChannel, OrbisReleaseChannelStatus } from '@runtipi/common/schemas/orbis-release-channel';
@@ -36,18 +37,15 @@ export class ReleaseChannelRequestError extends Error {
 }
 
 export class ReleaseChannelsStatusError extends Error {
-  constructor(
-    readonly status: number,
-    code?: string,
-  ) {
-    super(releaseChannelsStatusMessage(status, code));
+  constructor(readonly status: number) {
+    super(releaseChannelsStatusMessage(status));
     this.name = 'ReleaseChannelsStatusError';
   }
 }
 
 function releaseChannelRequestMessage(status: number, code?: string): string {
   if (code === 'host-channel-support-required') {
-    return 'The host service needs an update to support release channels. Update the host service using the current installer, then retry this change.';
+    return 'Orbis Host did not answer. Check it in Sentinel, then try again.';
   }
   if (status === 401 || status === 403) return 'Your session cannot change the release channel. Sign in with an operator account and try again.';
   if (status === 409) return 'Release channel status changed before this request completed. Refresh the status and try again.';
@@ -57,23 +55,14 @@ function releaseChannelRequestMessage(status: number, code?: string): string {
   return `The release channel request could not be completed (HTTP ${status}). Refresh the status and try again.`;
 }
 
-export function releaseChannelsStatusMessage(status: number, code?: string): string {
-  if (code === 'channel-storage-invalid') {
-    return 'The private release channel settings need repair. Update the host service using the current installer, then retry.';
-  }
+export function releaseChannelsStatusMessage(status: number): string {
   if (status === 401 || status === 403) return 'Your session cannot read release channel status. Sign in again and retry.';
   if (status >= 500) return `The host could not read release channel status (HTTP ${status}). Try again.`;
   return `Release channel status could not be read (HTTP ${status}). Try again.`;
 }
 
-export function releaseChannelErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ReleaseChannelRequestError || error instanceof ReleaseChannelsStatusError) return error.message;
-  if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
-    return 'The request took too long. Check the server connection and try again.';
-  }
-  if (error instanceof TypeError) return 'The server could not be reached. Check the connection and try again.';
-  return fallback;
-}
+export const releaseChannelErrorMessage = (error: unknown, fallback: string) =>
+  error instanceof ReleaseChannelRequestError || error instanceof ReleaseChannelsStatusError ? error.message : requestFailureMessage(error, fallback);
 
 async function request<T>(path: string, method: 'POST' | 'PUT', body: object, signal?: AbortSignal): Promise<T> {
   const response = await dashboardFetch(`/api/host-updates/${path}`, {
@@ -109,16 +98,7 @@ export const orbisReleaseChannelsOptions = () =>
         credentials: 'same-origin',
         signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       });
-      if (!response.ok) {
-        let code: string | undefined;
-        try {
-          const payload: unknown = await response.json();
-          code = payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string' ? payload.code : undefined;
-        } catch {
-          // The status code provides safe user-facing context when the body is absent or malformed.
-        }
-        throw new ReleaseChannelsStatusError(response.status, code);
-      }
+      if (!response.ok) throw new ReleaseChannelsStatusError(response.status);
       return response.json();
     },
     staleTime: 30_000,
@@ -146,7 +126,6 @@ export async function refreshReleaseChannelRelatedQueries(queryClient: QueryClie
     queryClient.invalidateQueries({ queryKey: ['orbis-release-channels'] }),
     queryClient.invalidateQueries({ queryKey: ['orbis-installed-build'] }),
     queryClient.invalidateQueries({ queryKey: ['orbis-github-releases'] }),
-    queryClient.invalidateQueries({ queryKey: ['orbis-published-releases'] }),
     queryClient.invalidateQueries({ queryKey: ['orbis-release-history'] }),
     queryClient.invalidateQueries({ queryKey: ['orbis-host-update-status'] }),
   ]);

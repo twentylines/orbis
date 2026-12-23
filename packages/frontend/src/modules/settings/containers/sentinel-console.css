@@ -32,20 +32,11 @@ a.btn {
 .controller-return p {
   margin: 0.75rem 0 0;
 }
-.settings-recovery-summary,
 .settings-recovery-actions {
   display: flex;
   gap: 1rem;
   flex-wrap: wrap;
   align-items: center;
-}
-.settings-recovery-summary > div:first-child {
-  flex: 1 1 22rem;
-}
-.settings-recovery-summary h4 {
-  margin: 0 0 0.5rem;
-  font-size: 1.2rem;
-  color: var(--text);
 }
 .settings-recovery-actions > * {
   flex: 1 1 auto;

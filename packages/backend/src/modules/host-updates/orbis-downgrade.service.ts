@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, IMAGE_ID } from '@/common/values';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { lt, valid } from 'semver';
@@ -14,19 +14,12 @@ import {
 import { DatabaseService } from '@/core/database/database.service';
 import { HostUpdatesService, type HostUpdatePlan } from './host-updates.service';
 import { AutomaticUpdatesService } from './automatic-updates.service';
-import { DesktopPreferencesService, type DesktopPreferences } from '../desktop-preferences/desktop-preferences.service';
-import { fetchPublishedReleaseManifest, publishedReleaseManifest, RELEASE_DIGEST, type PublishedReleaseManifest } from './published-release-manifest';
+import { fetchPublishedReleaseManifest, type PublishedReleaseManifest } from './published-release-manifest';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
 
 // Bump this contract when persisted non-database state becomes incompatible.
 const DATA_CONTRACT = 'orbis.data.v1';
-const LEGACY_90 = {
-  tag: 'v0.1.0-beta.90',
-  commit: 'b2cb88b8f31d2a00d054ec4a62867a8f659eab96',
-  digest: 'sha256:e6fc6d1bd23d97994c780a560fc5ae72133975739831c65a7f54487ffbdf62ef',
-  migrations: 'sha256:ed90c4f22eb28f9c594d4fa56f27eb7447dbd39962659f4a8657cf2a47cca5ae',
-};
 type Review = HostUpdatePlan & {
   expiresAt: number;
   migrationFingerprint: string;
@@ -41,24 +34,11 @@ const FORCE_WARNING =
   'Forcing a downgrade can make current data unreadable, prevent sign-in, or reset settings. Review recovery options before continuing.';
 
 function stateFingerprint(value: unknown) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+  return sha256Hex(JSON.stringify(value));
 }
 
 function incompatibleDowngrade(message: string) {
   return new BadRequestException({ statusCode: 400, error: 'Bad Request', message, canForce: true });
-}
-
-export function requireLegacyDesktopCompatibility(preferences: DesktopPreferences) {
-  const launch = preferences.appLaunch;
-  const wallpaperMode =
-    (preferences.wallpaper && preferences.wallpaper !== 'sandstone') || preferences.appearance?.wallpaperImage ? 'custom' : 'theme';
-  if (
-    (launch && (launch.mode !== 'window' || Object.keys(launch.apps).length > 0)) ||
-    (preferences.wallpaperMode && preferences.wallpaperMode !== wallpaperMode) ||
-    preferences.wallpaperPreset
-  ) {
-    throw incompatibleDowngrade('Beta 90 cannot preserve your app opening or wallpaper settings. Choose beta 91 or later to keep these choices.');
-  }
 }
 
 export function migrationFingerprint(rows: Array<{ created_at: unknown; hash: unknown }>): string {
@@ -72,31 +52,33 @@ export function migrationFingerprint(rows: Array<{ created_at: unknown; hash: un
     previous = createdAt;
     return { createdAt, hash: row.hash };
   });
-  return `sha256:${createHash('sha256').update(JSON.stringify(ledger)).digest('hex')}`;
+  return `sha256:${sha256Hex(JSON.stringify(ledger))}`;
 }
 
-function manifestCompatibility(value: PublishedReleaseManifest, runtime: string, forced: boolean) {
-  if (value.runtipiCompatibility !== runtime.replace(/^v/, '')) {
-    throw new BadRequestException('This release requires a different compatibility base. This operation cannot downgrade the compatibility base.');
-  }
-  const legacy = value.tag === LEGACY_90.tag && value.commit === LEGACY_90.commit && value.digest === LEGACY_90.digest;
-  const migrations = legacy ? LEGACY_90.migrations : value.migrationFingerprint;
+function manifestCompatibility(value: PublishedReleaseManifest, runtime: string, downgrading: boolean, forced: boolean) {
+  const migrations = value.migrationFingerprint;
+  const verified = value.dataCompatibility === DATA_CONTRACT && typeof migrations === 'string' && IMAGE_ID.test(migrations);
   const warnings: string[] = [];
-  if ((!legacy && value.dataCompatibility !== DATA_CONTRACT) || typeof migrations !== 'string' || !RELEASE_DIGEST.test(migrations)) {
-    if (!forced) throw incompatibleDowngrade('This release has no compatible data contract. Downgrades are supported from beta 90 onward.');
-    warnings.push('This release has no verified compatible data contract. Its ability to read current data and settings is unknown.');
-  }
+  const refuse = (message: string, warning: string) => {
+    if (!forced) throw incompatibleDowngrade(message);
+    warnings.push(warning);
+  };
+  if (downgrading && value.runtipiCompatibility !== runtime.replace(/^v/, ''))
+    refuse(
+      `This release is built on Runtipi ${value.runtipiCompatibility}, which may not read data from the installed one.`,
+      'This release is built on another version of Runtipi. Installed apps may need attention after this downgrade.',
+    );
+  if (downgrading && !verified)
+    refuse(
+      'This release does not say which data it can read.',
+      'This release has no verified compatible data contract. Its ability to read current data and settings is unknown.',
+    );
   return {
     digest: value.digest,
-    migrations: typeof migrations === 'string' && RELEASE_DIGEST.test(migrations) ? migrations : null,
-    usernames: !legacy && value.accountIdentifierCompatibility === 'orbis.account-identifier.v1',
-    legacyDesktop: legacy,
+    migrations: verified ? migrations : null,
+    usernames: value.accountIdentifierCompatibility === 'orbis.account-identifier.v1',
     warnings,
   };
-}
-
-export function downgradeManifest(raw: unknown, tag: string, runtime: string, forced = false) {
-  return manifestCompatibility(publishedReleaseManifest(raw, tag), runtime, forced);
 }
 
 @Injectable()
@@ -106,7 +88,6 @@ export class OrbisDowngradeService {
     private readonly host: HostUpdatesService,
     private readonly database: DatabaseService,
     private readonly automaticUpdates: AutomaticUpdatesService,
-    private readonly preferences: DesktopPreferencesService,
     private readonly channels: OrbisReleaseChannelsService,
     private readonly releases: OrbisReleaseService,
   ) {}
@@ -125,27 +106,14 @@ export class OrbisDowngradeService {
     const currentRuntipiVersion = runtime.replace(/^v/, '');
     const targetRuntipiVersion = manifest.runtipiCompatibility;
     const crossesRuntipiBoundary = currentRuntipiVersion !== targetRuntipiVersion;
-    const installed = valid(process.env.ORBIS_VERSION);
-    const to412 =
-      targetRuntipiVersion === '4.12.0' &&
-      (currentRuntipiVersion === '4.12.0' || (currentRuntipiVersion === '4.10.1' && installed !== null && lt(installed, manifest.tag)));
-    const host = to412 ? await this.host.status() : undefined;
-    const hostUpdateSupported =
-      (!crossesRuntipiBoundary && currentRuntipiVersion === '4.10.1') ||
-      Boolean(host?.available && host.enrolled && host.capabilities?.includes('runtipi-412-update.v1'));
+    const host = await this.host.status();
     return {
       tag: manifest.tag,
       currentRuntipiVersion,
       targetRuntipiVersion,
       crossesRuntipiBoundary,
-      hostUpdateSupported,
-      warning: crossesRuntipiBoundary
-        ? `This release moves the compatibility base from ${currentRuntipiVersion} to ${targetRuntipiVersion}. Changing the base prevents downgrading to releases that require the previous base. ${
-            hostUpdateSupported ? 'Orbis will verify a recovery backup before installing.' : 'The current host updater cannot apply this transition.'
-          }`
-        : hostUpdateSupported
-          ? null
-          : 'The current host updater does not support this compatibility base.',
+      hostUpdateSupported: host.available,
+      warning: crossesRuntipiBoundary ? `This release moves Runtipi from ${currentRuntipiVersion} to ${targetRuntipiVersion}.` : null,
     };
   }
 
@@ -185,27 +153,19 @@ export class OrbisDowngradeService {
     } else if (returnToStable) {
       const latest = await this.releases.latest('stable');
       if (channel.channel !== 'nightly' || !isStableOrbisReleaseTag(tag) || latest?.tag !== tag || !latest.imageManifestUrl)
-        throw new BadRequestException('Review the latest published Stable release before leaving Nightly.');
+        throw new BadRequestException('Review the latest published Stable release before leaving Preview.');
       if (!downgrading && forced) throw new BadRequestException('A Stable update does not require a forced downgrade.');
     } else if (!downgradeAllowedOnChannel(tag, installed, channel.channel))
       throw new BadRequestException('Choose an allowed earlier release on this update channel.');
     if (!runtime) throw new BadRequestException('The installed compatibility base is unavailable.');
     const status = await this.host.status();
-    if (
-      !status.available ||
-      !status.enrolled ||
-      !status.imageMatches ||
-      status.coreState !== 'running' ||
-      status.coreHealth !== 'healthy' ||
-      status.currentTag !== installed
-    ) {
-      throw new BadRequestException('The enrolled Orbis release must be running and healthy before downgrading.');
-    }
+    if (!status.available) throw new BadRequestException(status.reason || 'Orbis Host is not answering.');
+    if (status.currentTag !== installed) throw new BadRequestException('Another Orbis version is being installed.');
     if (['queued', 'running', 'recovering', 'interrupted'].includes(status.job?.state ?? '')) {
       throw new BadRequestException('Finish or recover the current host update before downgrading.');
     }
     const published = await fetchPublishedReleaseManifest(tag);
-    const manifest = manifestCompatibility(published, runtime, forced);
+    const manifest = manifestCompatibility(published, runtime, downgrading, forced);
     const warnings = forced ? [FORCE_WARNING, ...manifest.warnings] : [];
     const fingerprint = await this.fingerprint();
     if (downgrading && fingerprint !== manifest.migrations) {
@@ -223,19 +183,7 @@ export class OrbisDowngradeService {
         }
         warnings.push('This release requires email sign-in. Current account identifiers may prevent sign-in after the downgrade.');
       }
-      for (const account of accounts.rows) {
-        const preferences = manifest.legacyDesktop ? await this.preferences.read(account.id) : undefined;
-        accountState.push({ id: account.id, username: account.username, preferences });
-        if (preferences) {
-          try {
-            requireLegacyDesktopCompatibility(preferences);
-          } catch (error) {
-            if (!forced) throw error;
-            const warning = 'Beta 90 cannot preserve current app opening or wallpaper settings. These choices may be reset.';
-            if (!warnings.includes(warning)) warnings.push(warning);
-          }
-        }
-      }
+      accountState.push(...accounts.rows);
     }
     return {
       installed,
@@ -266,17 +214,14 @@ export class OrbisDowngradeService {
       ...plan,
       expiresAt: Date.now() + 15 * 60_000,
       migrationFingerprint: checked.fingerprint,
-      compatibility: forced
-        ? 'Same compatibility base. Data compatibility checks are overridden. Current data or settings may stop working.'
-        : 'Same compatibility base and database schema. Applications and current data are retained.',
+      compatibility: forced ? 'Data compatibility checks are overridden. Current data or settings may stop working.' : 'Your apps and data stay.',
       forced,
       warnings: checked.warnings,
       returnToStable,
       operation: checked.operation,
     };
     if (returnToStable && checked.operation === 'update')
-      review.compatibility =
-        'Installs the reviewed Stable release on the same compatibility base. The channel changes only after healthy verification.';
+      review.compatibility = 'Installs the reviewed Stable release. The channel changes once it is running.';
     if (selection && checked.operation === 'update') review.compatibility = 'Orbis will install the selected version and keep your update channel.';
     if (selection && process.env.ORBIS_INTERNAL_BUILD)
       review.warnings.push('This replaces the internal build with a published release. Private updates will no longer be available.');
@@ -304,7 +249,6 @@ export class OrbisDowngradeService {
     ) {
       throw new BadRequestException('The installation changed. Create a new downgrade review.');
     }
-    await this.host.requireOperationStatus();
     if (this.reviews.get(review.planId) !== review || review.expiresAt <= Date.now()) throw new BadRequestException('Review this version again.');
     this.reviews.delete(review.planId);
     if (review.operation === 'downgrade') await this.automaticUpdates.pauseForDowngrade();

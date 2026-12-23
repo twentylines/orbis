@@ -41,11 +41,6 @@ const searchAppsResponseSchema = type({
   total: 'number',
 });
 
-const appDetailsSchema = type({
-  info: appInfoSchema,
-  metadata: metadataSchema,
-});
-
 const successResponseSchema = type({
   success: 'boolean',
 });
@@ -79,8 +74,6 @@ export class MetadataDto extends createArkDto(metadataSchema, { name: 'MetadataD
 // Search apps
 export class SearchAppsQueryDto extends createArkDto(searchAppQuerySchema, { name: 'SearchAppsQueryDto', input: true }) {}
 export class SearchAppsDto extends createArkDto(searchAppsResponseSchema, { name: 'SearchAppsDto' }) {}
-export class AppDetailsDto extends createArkDto(appDetailsSchema, { name: 'AppDetailsDto' }) {}
-
 // Pull
 export class PullDto extends createArkDto(successResponseSchema, { name: 'PullDto' }) {}
 

@@ -12,11 +12,12 @@ import { isTailscaleAddress } from '@/desktop/platform-access';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from '@/desktop/cluster-platform-access';
 import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
+import { useDockBack } from '@/desktop/dock-back';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import AppDetailsPage from './app-details-page';
 import CustomAppDetailsPage from './custom-app-details-page';
 import { useStorePreview } from './store-preview-context';
@@ -80,21 +81,25 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
           ? appDestinations(entry, inventory.data.addresses, hostname)[0]?.url
           : undefined
       : undefined;
+  const navigate = useNavigate();
+  const docked = useDockBack(entry && !preview?.split ? 'Back to Apps' : null, () => (preview ? preview.close() : void navigate('/apps')));
   if (!entry) return <UnavailablePreview>This app is no longer installed on {server.name}.</UnavailablePreview>;
   return (
     <div className="app-workspace" data-testid="paired-app-details">
-      <Link
-        className="app-workspace-back"
-        to={preview?.closePath ?? '/apps'}
-        onClick={(event) => {
-          if (preview && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-            event.preventDefault();
-            preview.close();
-          }
-        }}
-      >
-        <IconArrowLeft size={16} aria-hidden="true" /> <span className="orbis-control-label">Apps</span>
-      </Link>
+      {docked ? null : (
+        <Link
+          className="app-workspace-back"
+          to={preview?.closePath ?? '/apps'}
+          onClick={(event) => {
+            if (preview && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault();
+              preview.close();
+            }
+          }}
+        >
+          <IconArrowLeft size={16} aria-hidden="true" /> <span className="orbis-control-label">Apps</span>
+        </Link>
+      )}
       <header className="app-workspace-hero">
         <div className="app-workspace-logo">
           <AppLogo urn={urn} url={logoUrl} size={96} alt="" />

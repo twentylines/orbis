@@ -1,3 +1,6 @@
+import { sha256Hex } from '@/common/values';
+import { createPrivateFile, writePrivateFile } from '@/common/write-private-file';
+import { readPrivateFile, isMissing } from '@/common/read-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import {
   BadRequestException,
@@ -6,6 +9,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  type OnApplicationBootstrap,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { orbisVersionOrder } from '@runtipi/common/schemas/orbis-release-channel';
@@ -22,11 +26,13 @@ import {
 import { themeFrameworkApiVersion, themeFrameworkRuntimeAvailable } from '@runtipi/common/schemas/theme-framework-registry';
 import { validateThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-validation';
 import { type } from 'arktype';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ThemeFrameworkCatalogueService } from './theme-framework-catalogue.service';
+import { syncExactDirectory } from '@/common/sync-directory';
+import { removeRetiredThemeFiles } from './retired-theme-files';
 
 const MAX_MANIFEST = 512 * 1024;
 const MAX_REGISTRY = 512 * 1024;
@@ -57,8 +63,6 @@ type Registry = typeof registrySchema.infer;
 type Payload = typeof payloadSchema.infer;
 type AccountFolder = { directory: string; identity: Stats; userId: number };
 const empty = (): Registry => ({ formatVersion: 1, installed: [] });
-const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const storageError = () => new ServiceUnavailableException('Installed theme storage needs a review. Try again or remove and reinstall the package.');
 const packageError = () => new NotFoundException('This installed theme version is unavailable.');
 const assetName = (id: string) => `asset-${id}`;
@@ -67,50 +71,12 @@ function payloads(registry: Registry) {
   return registry.installed.flatMap(({ current, previous }) => (previous ? [current, previous] : [current]));
 }
 
-async function writePrivate(file: string, data: Buffer) {
-  const handle = await fs.open(file, 'wx', 0o600);
-  try {
-    await handle.writeFile(data);
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-}
-
-async function readPrivate(file: string, limit: number) {
-  const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  try {
-    const before = await handle.stat();
-    if (!before.isFile() || before.nlink !== 1 || before.uid !== process.getuid?.() || before.mode & 0o077 || before.size > limit)
-      throw storageError();
-    const bytes = Buffer.alloc(before.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, null);
-      if (!bytesRead) break;
-      length += bytesRead;
-    }
-    const after = await handle.stat();
-    if (length !== before.size || after.size !== length || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw storageError();
-    return bytes.subarray(0, length);
-  } finally {
-    await handle.close();
-  }
-}
+const readPrivate = async (file: string, maximum: number) => (await readPrivateFile(file, { maximum, fail: storageError })).bytes;
 
 async function checkDirectory(directory: string, shared = false) {
   const info = await fs.lstat(directory);
   if (!info.isDirectory() || info.uid !== process.getuid?.() || info.mode & (shared ? 0o002 : 0o077)) throw storageError();
   return info;
-}
-
-async function syncDirectory(directory: string) {
-  const handle = await fs.open(directory, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_DIRECTORY);
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
 }
 
 function checkReference(id: string, version?: string) {
@@ -157,7 +123,7 @@ function installedVersion(registry: Registry, id: string, version: string) {
 }
 
 @Injectable()
-export class ThemeFrameworkInstallService {
+export class ThemeFrameworkInstallService implements OnApplicationBootstrap {
   private readonly logger = new Logger(ThemeFrameworkInstallService.name);
   private busy = false;
 
@@ -165,6 +131,10 @@ export class ThemeFrameworkInstallService {
     private readonly config: ConfigurationService,
     private readonly catalogue: ThemeFrameworkCatalogueService,
   ) {}
+
+  onApplicationBootstrap() {
+    void removeRetiredThemeFiles(this.config.get('directories').dataDir).catch(() => this.logger.warn('Retired theme cleanup was deferred.'));
+  }
 
   private async folder(userId: number, create = false): Promise<AccountFolder> {
     if (!Number.isSafeInteger(userId) || userId < 1) throw new BadRequestException('Invalid account.');
@@ -176,7 +146,7 @@ export class ThemeFrameworkInstallService {
       if (create) {
         try {
           await fs.mkdir(directory, { mode: 0o700 });
-          await syncDirectory(parent);
+          await syncExactDirectory(parent);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
         }
@@ -207,7 +177,7 @@ export class ThemeFrameworkInstallService {
         throw storageError();
       return registry;
     } catch (error) {
-      if (missing(error)) return empty();
+      if (isMissing(error)) return empty();
       throw storageError();
     }
   }
@@ -215,16 +185,8 @@ export class ThemeFrameworkInstallService {
   private async writeRegistry(folder: AccountFolder, registry: Registry) {
     const bytes = Buffer.from(`${JSON.stringify(registry)}\n`);
     if (bytes.length > MAX_REGISTRY) throw storageError();
-    const temporary = path.join(folder.directory, `.registry-${randomUUID()}.tmp`);
-    try {
-      await this.assertFolder(folder);
-      await writePrivate(temporary, bytes);
-      await this.assertFolder(folder);
-      await fs.rename(temporary, path.join(folder.directory, 'registry.json'));
-      await syncDirectory(folder.directory);
-    } finally {
-      await this.cleanupFile(temporary);
-    }
+    await this.assertFolder(folder);
+    await writePrivateFile(path.join(folder.directory, 'registry.json'), bytes, { check: () => this.assertFolder(folder) });
   }
 
   private async cleanupFile(file: string) {
@@ -280,7 +242,7 @@ export class ThemeFrameworkInstallService {
     try {
       return await this.storage(async () => {
         const folder = await this.folder(userId, create).catch((error: unknown) => {
-          if (!create && missing(error)) return null;
+          if (!create && isMissing(error)) return null;
           throw error;
         });
         const registry = folder ? await work(folder, await this.readRegistry(folder)) : empty();
@@ -301,7 +263,7 @@ export class ThemeFrameworkInstallService {
       try {
         return this.summary(await this.readRegistry(await this.folder(userId)));
       } catch (error) {
-        if (missing(error)) return this.summary(empty());
+        if (isMissing(error)) return this.summary(empty());
         throw error;
       }
     });
@@ -328,14 +290,14 @@ export class ThemeFrameworkInstallService {
       const stage = await fs.mkdtemp(path.join(folder.directory, '.stage-'));
       try {
         const document = await this.catalogue.inspectPackage(theme, (asset, data) =>
-          this.storage(() => writePrivate(path.join(stage, assetName(asset.id)), data)),
+          this.storage(() => createPrivateFile(path.join(stage, assetName(asset.id)), data)),
         );
         const raw = Buffer.from(JSON.stringify(document));
         if (raw.length > MAX_MANIFEST) throw new BadRequestException('The saved theme manifest is too large.');
         const current = {
           key,
           version,
-          manifestDigest: hash(raw),
+          manifestDigest: sha256Hex(raw),
           packageDigest: theme.package.sha256,
           name: document.name,
           bytes: raw.length + document.assets.reduce((bytes, asset) => bytes + asset.bytes, 0),
@@ -348,11 +310,11 @@ export class ThemeFrameworkInstallService {
         };
         if (payloads(next).reduce((bytes, item) => bytes + item.bytes, 0) > MAX_BYTES)
           throw new BadRequestException('Theme storage is full. Remove a package and try again.');
-        await writePrivate(path.join(stage, 'manifest.json'), raw);
-        await syncDirectory(stage);
+        await createPrivateFile(path.join(stage, 'manifest.json'), raw);
+        await syncExactDirectory(stage);
         await this.assertFolder(folder);
         await fs.rename(stage, path.join(folder.directory, key));
-        await syncDirectory(folder.directory);
+        await syncExactDirectory(folder.directory);
         await this.writeRegistry(folder, next);
         return next;
       } finally {
@@ -399,7 +361,7 @@ export class ThemeFrameworkInstallService {
     const directory = path.join(folder.directory, payload.key);
     await checkDirectory(directory);
     const raw = await readPrivate(path.join(directory, 'manifest.json'), MAX_MANIFEST);
-    if (hash(raw) !== payload.manifestDigest) throw storageError();
+    if (sha256Hex(raw) !== payload.manifestDigest) throw storageError();
     const parsed = validateThemeFrameworkDocument(JSON.parse(raw.toString('utf8')));
     if (!parsed.valid || parsed.document.id !== id || parsed.document.version !== payload.version) throw storageError();
     if (verifyAssets) {
@@ -410,7 +372,7 @@ export class ThemeFrameworkInstallService {
 
   private async readAsset(directory: string, asset: FrameworkAsset) {
     const data = await readPrivate(path.join(directory, assetName(asset.id)), asset.bytes);
-    if (data.length !== asset.bytes || hash(data) !== asset.sha256) throw storageError();
+    if (data.length !== asset.bytes || sha256Hex(data) !== asset.sha256) throw storageError();
     return data;
   }
 
@@ -422,7 +384,7 @@ export class ThemeFrameworkInstallService {
       const payload = await this.readPayload(folder, id, installedVersion(registry, id, version));
       return { ...payload, profile: preferences(registry) };
     } catch (error) {
-      if (missing(error)) throw packageError();
+      if (isMissing(error)) throw packageError();
       throw error;
     }
   }
@@ -469,7 +431,7 @@ export class ThemeFrameworkInstallService {
     try {
       return preferences(await this.readRegistry(await this.folder(userId))).selection.kind;
     } catch (error) {
-      return missing(error) ? 'inherit' : 'default';
+      return isMissing(error) ? 'inherit' : 'default';
     }
   }
 
@@ -483,7 +445,7 @@ export class ThemeFrameworkInstallService {
       profile = preferences(registry);
     } catch (error) {
       if (error instanceof BadRequestException) throw error;
-      return missing(error) ? { revision: 0, mode: 'inherit' as const } : { revision: null, mode: 'default' as const, reason: 'storage' as const };
+      return isMissing(error) ? { revision: 0, mode: 'inherit' as const } : { revision: null, mode: 'default' as const, reason: 'storage' as const };
     }
     const { revision, selection } = profile;
     if (selection.kind !== 'framework') return { revision, mode: selection.kind };

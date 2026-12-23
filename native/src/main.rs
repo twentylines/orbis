@@ -1,0 +1,156 @@
+use std::io;
+use std::net::SocketAddr;
+use std::os::unix::net::UnixListener;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+use orbis::backup::{Store, Worker};
+use orbis::config::Config;
+use orbis::docker::Docker;
+use orbis::guard::{self, Guard};
+use orbis::host::Host;
+use orbis::host::packages::Packages;
+use orbis::observer::Observer;
+use orbis::place::Place;
+use orbis::restore::Restorer;
+use orbis::seal::Key;
+use orbis::sentinel::{Entrance, Sentinel};
+use orbis::{cli, systemd, tls};
+
+type Outcome = Result<(), Box<dyn std::error::Error>>;
+
+fn variable(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn unix_socket(name: &str, fallback: &str) -> io::Result<UnixListener> {
+    match systemd::listeners().into_iter().next() {
+        Some((_, descriptor)) => Ok(unsafe { systemd::unix_listener(descriptor) }),
+        None => UnixListener::bind(variable(name).unwrap_or_else(|| fallback.to_owned())),
+    }
+}
+
+fn run_guard(exit_when_idle: bool) -> Outcome {
+    let setup = Config::load()
+        .guard()
+        .ok_or("Orbis is not configured on this server.")?;
+    let listener = unix_socket("ORBIS_GUARD_SOCKET", guard::SOCKET)?;
+    Ok(Guard::new(setup).run(listener, exit_when_idle)?)
+}
+
+fn sentinel(observer: Observer) -> Arc<Sentinel> {
+    let guard = variable("ORBIS_GUARD_SOCKET").unwrap_or_else(|| guard::SOCKET.to_owned());
+    Arc::new(Sentinel::new(guard.into(), observer))
+}
+
+fn run_sentinel() -> Outcome {
+    let path = |name| variable(name).map(PathBuf::from);
+    let sentinel = sentinel(Observer::new(
+        path("ORBIS_HOST_PROGRESS"),
+        path("ORBIS_UPDATE_PROGRESS"),
+    ));
+    let listener = unix_socket("ORBIS_SENTINEL_SOCKET", "/run/orbis-sentinel/api.sock")?;
+    if let Some(port) = variable("ORBIS_HTTP_PORT").and_then(|port| port.parse().ok()) {
+        let sentinel = Arc::clone(&sentinel);
+        std::thread::spawn(move || sentinel.watch_proxy(SocketAddr::from(([127, 0, 0, 1], port))));
+    }
+    systemd::notify("READY=1");
+    Ok(sentinel.inside(listener)?)
+}
+
+fn run_packages(id: &str) -> Outcome {
+    let state = Config::load().state.join("state");
+    Ok(Packages::new(&state, std::env::current_exe()?, Box::new(systemd::Systemd)).work(id)?)
+}
+
+fn run_backup(arguments: &[String]) -> Outcome {
+    let [action, id] = arguments else {
+        return Err("Unexpected argument. Run orbis help.".into());
+    };
+    let config = Config::load();
+    let root = config.root.ok_or("Orbis is not configured on this server.")?;
+    let docker = Docker::context(&config.context);
+    let worker = Worker {
+        root: root.clone(),
+        state: config.state.clone(),
+        docker: &docker,
+    };
+    if action != "restore" {
+        return Ok(worker.run(action, id)?);
+    }
+    let key = Key::from(&worker.key(id)?).ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
+    let place = Place {
+        state: config.state,
+        ..Place::default()
+    };
+    let restorer = Restorer {
+        place: &place,
+        docker: &docker,
+        units: &systemd::Systemd,
+        root: root.clone(),
+        patience: Duration::from_secs(300),
+    };
+    Ok(restorer.run(&Store::new(&root).read(id)?, &key)?)
+}
+
+fn run_host() -> Outcome {
+    let config = Config::load();
+    let listener = unix_socket("ORBIS_HOST_SOCKET", "/run/orbis/host.sock")?;
+    let host = Host::new(config, std::env::current_exe()?);
+    systemd::notify("READY=1");
+    Ok(host.run(&listener)?)
+}
+
+fn run_door() -> Outcome {
+    let sentinel = sentinel(Observer::default());
+    let credentials = variable("CREDENTIALS_DIRECTORY").map(|path| PathBuf::from(path).join("certificates"));
+    let config = credentials
+        .and_then(|path| std::fs::read(path).ok())
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .and_then(|pairs| tls::server(&pairs).ok());
+    let mut doors = Vec::new();
+    for (name, descriptor) in systemd::listeners() {
+        let listener = unsafe { systemd::tcp_listener(descriptor) };
+        let port = listener.local_addr().map_or(0, |address| address.port());
+        let secure = name == "https" || variable("ORBIS_HTTPS_PORT").is_some_and(|https| https == port.to_string());
+        let tls = secure.then(|| config.clone());
+        // Without a usable certificate, plain HTTP still leads to recovery.
+        if tls.as_ref().is_some_and(Option::is_none) {
+            continue;
+        }
+        let sentinel = Arc::clone(&sentinel);
+        doors.push(std::thread::spawn(move || {
+            sentinel.outside(&listener, tls.flatten(), Entrance::Door)
+        }));
+    }
+    if doors.is_empty() {
+        return Err("systemd passed no address to serve.".into());
+    }
+    systemd::notify("READY=1");
+    for door in doors {
+        door.join().map_err(|_| "The recovery page stopped.")??;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let result = match arguments.first().map(String::as_str) {
+        Some("guard") => run_guard(!arguments.iter().any(|value| value == "--stay")),
+        Some("sentinel") => run_sentinel(),
+        Some("door") => run_door(),
+        Some("host") => run_host(),
+        Some("backup-work") => run_backup(&arguments[1..]),
+        Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
+        _ => return ExitCode::from(cli::main(&arguments) as u8),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}

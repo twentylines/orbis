@@ -1,4 +1,4 @@
-import { OtpInput } from '@/components/ui/OtpInput';
+import { OtpInput } from '@/components/ui/OtpInput/OtpInput';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
 import { AuthBack, AuthError } from '../auth-stages';

@@ -5,7 +5,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
 import { NearbyDiscoveryController } from './discovery.controller';
 import { NearbyDiscoveryService } from './discovery.service';
-import { discoveryBody, discoveryInterface, discoveryLease, discoveryResponse } from './discovery.contracts';
+import { discoveryBody, discoveryInterface, discoveryResponse } from './discovery.contracts';
 import type { TransferTransport } from '../host-transfer/transfer-transport';
 
 const candidate = {
@@ -31,18 +31,37 @@ describe('nearby discovery bounds and trust', () => {
     ]) {
       expect(() => discoveryResponse({ available: true, candidates: [{ ...candidate, ...change }] }, 'scan')).toThrow();
     }
+    expect(discoveryResponse({ available: true, candidates: [{ ...candidate, kind: 'https', helper: 'detail' }] }, 'scan')).toEqual({
+      available: true,
+      candidates: [candidate],
+    });
     expect(() => discoveryResponse({ available: true, candidates: Array(17).fill(candidate) }, 'scan')).toThrow();
     expect(discoveryResponse({ available: false, reason: 'private helper details' }, 'status')).toEqual({
       available: false,
       reason: 'Nearby discovery is unavailable. Enter the server address manually.',
     });
   });
-  it('rejects extra request fields, interface injection and unbounded leases', () => {
+  it('accepts only complete private IPv4 interfaces', () => {
+    const lan = { id: 'eth0', index: 2, address: '192.168.50.10', prefixLength: 24 };
+    expect(discoveryResponse({ available: true, interfaces: [{ ...lan, helper: 'detail' }] }, 'interfaces')).toEqual({
+      available: true,
+      interfaces: [{ id: 'eth0', address: '192.168.50.10', prefixLength: 24, preferred: false }],
+    });
+    for (const change of [{ index: 0 }, { prefixLength: 7 }, { prefixLength: 31 }, { address: 'fd00::1' }, { id: 'eth0;x' }, { preferred: 'yes' }])
+      expect(() => discoveryResponse({ available: true, interfaces: [{ ...lan, ...change }] }, 'interfaces')).toThrow();
+    expect(() => discoveryResponse({ available: true, interfaces: Array(33).fill(lan) }, 'interfaces')).toThrow();
+  });
+  it('shows shared HTTPS visibility only while sharing is on', () => {
+    const sharing = { origin: 'https://source.example', interface: 'eth0', expiresAt: candidate.expiresAt };
+    const status = { available: true, policyVersion: 1, enabled: true, sharing };
+    expect(discoveryResponse(status, 'status')).toEqual(status);
+    for (const change of [{ enabled: false }, { sharing: undefined }, { sharing: { ...sharing, kind: 'other' } }, { policyVersion: 2 }])
+      expect(() => discoveryResponse({ ...status, ...change }, 'status')).toThrow();
+  });
+  it('rejects extra request fields, and interface injection', () => {
     expect(discoveryBody({ interface: 'eth0' }, ['interface'])).toEqual({ interface: 'eth0' });
     for (const body of [null, [], { interface: 'eth0', password: 'fixture-only' }]) expect(() => discoveryBody(body, ['interface'])).toThrow();
     for (const value of ['', 'eth0;command', '../eth0', 'a'.repeat(16)]) expect(() => discoveryInterface(value)).toThrow();
-    for (const value of [0, 29, 301, true, '120']) expect(() => discoveryLease(value)).toThrow();
-    expect(discoveryLease(120)).toBe(120);
   });
   it('keeps address-only hints separate from HTTPS origins and never upgrades trust', () => {
     const hint = { kind: 'address', id: 'b'.repeat(32), address: '192.168.50.20', port: 80, expiresAt: candidate.expiresAt, verified: false };
@@ -131,7 +150,7 @@ describe('nearby discovery bounds and trust', () => {
       expect(socket.mock.calls.some(([action]) => action === 'configure-address')).toBe(false);
     }
   });
-  it('never resolves or contacts a candidate during scans, status or disable; absent helper is ordinary unavailable', async () => {
+  it('never resolves or contacts a candidate during scans, status or opt-out; absent helper is ordinary unavailable', async () => {
     const resolve = vi.fn();
     const service = new NearbyDiscoveryService({ resolve } as unknown as TransferTransport, config as never);
     const socket = vi
@@ -139,7 +158,7 @@ describe('nearby discovery bounds and trust', () => {
       .mockResolvedValue({ available: false });
     expect(await service.scan({ interface: 'eth0' })).toMatchObject({ available: false });
     expect(await service.status()).toMatchObject({ available: false });
-    expect(await service.disable({})).toMatchObject({ available: false });
+    expect(await service.policy({ enabled: false })).toMatchObject({ available: false });
     expect(resolve).not.toHaveBeenCalled();
     expect(socket).toHaveBeenCalledWith('scan', { interface: 'eth0' });
   });
@@ -241,21 +260,6 @@ describe('nearby discovery bounds and trust', () => {
     expect(socket.mock.calls.filter(([action]) => action === 'configure')).toHaveLength(1);
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(socket).toHaveBeenCalledWith('policy', { enabled: false });
-  });
-  it('held installation roles never request host configuration or resolve names', async () => {
-    vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', '12345678-1234-4123-8123-123456789abc');
-    vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-    try {
-      const resolve = vi.fn();
-      const service = new NearbyDiscoveryService({ resolve } as never, config as never);
-      const socket = vi.spyOn(service as unknown as { request: (...args: unknown[]) => Promise<unknown> }, 'request');
-      await service.reconcile();
-      await service.policy({ enabled: false });
-      expect(resolve).not.toHaveBeenCalled();
-      expect(socket).not.toHaveBeenCalled();
-    } finally {
-      vi.unstubAllEnvs();
-    }
   });
   it('reconciles on module startup and one bounded timer, then cleans up at shutdown', async () => {
     vi.useFakeTimers();

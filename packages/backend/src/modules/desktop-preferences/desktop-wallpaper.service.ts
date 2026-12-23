@@ -1,8 +1,11 @@
+import { KeyedQueue } from '@/common/keyed-queue';
+import { sha256Hex } from '@/common/values';
+import { writePrivateFile, allowExisting } from '@/common/write-private-file';
+import { absent, readPrivateFile, isMissing } from '@/common/read-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { imageDimensionsFromData } from 'image-dimensions';
 import fs from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { DesktopPreferencesService } from './desktop-preferences.service';
 import { WALLPAPER_LIMIT } from './desktop-wallpaper-limits';
@@ -10,7 +13,7 @@ import { WALLPAPER_LIMIT } from './desktop-wallpaper-limits';
 export { WALLPAPER_LIMIT };
 const TYPES = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
 
-function metadata(data: Buffer, hash = createHash('sha256').update(data).digest('hex')) {
+function metadata(data: Buffer, hash = sha256Hex(data)) {
   let size: ReturnType<typeof imageDimensionsFromData>;
   try {
     size = imageDimensionsFromData(data);
@@ -33,7 +36,7 @@ function metadata(data: Buffer, hash = createHash('sha256').update(data).digest(
 
 @Injectable()
 export class DesktopWallpaperService {
-  private readonly operations = new Map<number, Promise<unknown>>();
+  private readonly operations = new KeyedQueue<number>();
 
   constructor(
     private readonly config: ConfigurationService,
@@ -46,10 +49,7 @@ export class DesktopWallpaperService {
     const state = path.join(base, 'state');
     const directory = path.join(state, 'wallpapers');
     for (const folder of [state, directory]) {
-      if (create)
-        await fs.mkdir(folder, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'EEXIST') throw error;
-        });
+      if (create) await fs.mkdir(folder, { mode: 0o700 }).catch(allowExisting);
       const details = await fs.lstat(folder);
       if (
         !details.isDirectory() ||
@@ -63,36 +63,8 @@ export class DesktopWallpaperService {
   }
 
   private async readFile(file: string) {
-    const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === 'ELOOP') throw new BadRequestException('Stored wallpaper needs a permissions review.');
-      throw error;
-    });
-    try {
-      const details = await handle.stat();
-      if (!details.isFile() || details.nlink !== 1 || details.uid !== process.getuid?.() || details.mode & 0o077 || details.size > WALLPAPER_LIMIT) {
-        throw new BadRequestException('Stored wallpaper needs a permissions review.');
-      }
-      const data = Buffer.alloc(details.size + 1);
-      let offset = 0;
-      while (offset < data.length) {
-        const { bytesRead } = await handle.read(data, offset, data.length - offset, null);
-        if (!bytesRead) break;
-        offset += bytesRead;
-      }
-      if (offset !== details.size) throw new BadRequestException('Wallpaper changed while it was being read. Try again.');
-      return data.subarray(0, offset);
-    } finally {
-      await handle.close();
-    }
-  }
-
-  private async existing(file: string) {
-    try {
-      return await this.readFile(file);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
+    const fail = () => new BadRequestException('Stored wallpaper needs a permissions review.');
+    return (await readPrivateFile(file, { maximum: WALLPAPER_LIMIT, fail })).bytes;
   }
 
   async read(userId: number, version?: string) {
@@ -100,15 +72,15 @@ export class DesktopWallpaperService {
     try {
       const file = await this.file(userId);
       for (const candidate of [file, `${file}.saved`]) {
-        const data = await this.existing(candidate);
+        const data = await this.readFile(candidate);
         if (!data) continue;
-        const hash = createHash('sha256').update(data).digest('hex');
+        const hash = sha256Hex(data);
         if (version !== undefined && version !== hash) continue;
         return { ...metadata(data, hash), data };
       }
       throw new NotFoundException('Wallpaper not found.');
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new NotFoundException('Wallpaper not found.');
+      if (isMissing(error)) throw new NotFoundException('Wallpaper not found.');
       throw error;
     }
   }
@@ -123,58 +95,32 @@ export class DesktopWallpaperService {
     }
   }
 
-  private async serial<T>(userId: number, operation: () => Promise<T>): Promise<T> {
-    const pending = (this.operations.get(userId) ?? Promise.resolve()).catch(() => undefined).then(operation);
-    this.operations.set(userId, pending);
-    try {
-      return await pending;
-    } finally {
-      if (this.operations.get(userId) === pending) this.operations.delete(userId);
-    }
-  }
-
   upload(userId: number, data: Buffer) {
     const info = metadata(data);
-    return this.serial(userId, async () => {
+    return this.operations.run(userId, async () => {
       const file = await this.file(userId, true);
-      const previous = await this.existing(file);
-      await this.existing(`${file}.saved`);
+      const previous = await this.readFile(file).catch(absent);
+      await this.readFile(`${file}.saved`).catch(absent);
       const selected = (await this.preferences.read(userId)).appearance?.wallpaperImage;
       // Retain the selected image if navigation interrupts upload before preferences save.
-      if (previous && (!selected || createHash('sha256').update(previous).digest('hex') === selected)) {
-        await this.replace(`${file}.saved`, previous);
+      if (previous && (!selected || sha256Hex(previous) === selected)) {
+        await writePrivateFile(`${file}.saved`, previous);
       }
-      await this.replace(file, data);
+      await writePrivateFile(file, data);
       return info;
     });
   }
 
-  private async replace(file: string, data: Buffer) {
-    const temporary = `${file}.${randomUUID()}.tmp`;
-    try {
-      const handle = await fs.open(temporary, 'wx', 0o600);
-      try {
-        await handle.writeFile(data);
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      await fs.rename(temporary, file);
-    } finally {
-      await fs.rm(temporary, { force: true });
-    }
-  }
-
   remove(userId: number) {
-    return this.serial(userId, async () => {
+    return this.operations.run(userId, async () => {
       try {
         const file = await this.file(userId);
-        const current = await this.existing(file);
-        const saved = await this.existing(`${file}.saved`);
+        const current = await this.readFile(file).catch(absent);
+        const saved = await this.readFile(`${file}.saved`).catch(absent);
         if (current) await fs.unlink(file);
         if (saved) await fs.unlink(`${file}.saved`);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        if (!isMissing(error)) throw error;
       }
       return { removed: true };
     });

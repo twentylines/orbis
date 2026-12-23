@@ -21,8 +21,7 @@
     clip-path 220ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.orbis-dropdown-menu[data-side="top"],
-.orbis-popup-surface[data-side="top"] {
+.orbis-dropdown-menu[data-side="top"] {
   --orbis-menu-offset-y: 4px;
 }
 @starting-style {
@@ -52,8 +51,7 @@
   padding-inline-end: 12px;
   background-image: none;
 }
-.orbis-menu-chevron,
-.orbis-menu-sub-chevron {
+.orbis-menu-chevron {
   display: block;
   flex: none;
   width: 18px;
@@ -65,24 +63,10 @@
 [aria-expanded="true"] > .orbis-menu-chevron {
   rotate: 180deg;
 }
-.orbis-menu-sub-chevron {
-  margin-inline-start: 12px;
-  transition: translate 200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-[data-state="open"] > .orbis-menu-sub-chevron {
-  translate: 2px 0;
-}
-.orbis-menu-sub-chevron:dir(rtl) {
-  rotate: 180deg;
-}
-[data-state="open"] > .orbis-menu-sub-chevron:dir(rtl) {
-  translate: -2px 0;
-}
 @media (prefers-reduced-motion: reduce) {
   .orbis-dropdown-menu,
   .orbis-popup-surface,
-  .orbis-menu-chevron,
-  .orbis-menu-sub-chevron {
+  .orbis-menu-chevron {
     transition: none;
     animation: none;
   }

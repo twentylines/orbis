@@ -50,11 +50,11 @@ export const createMockAppStore = (data: Partial<AppStore> = {}): AppStore => ({
 type AppWithStore = App & { appStore: AppStore };
 
 export const createMockApp = (data: Partial<AppWithStore> = {}): AppWithStore => ({
-  id: faker.number.int(),
+  id: faker.number.int({ min: 1, max: 2_147_483_647 }),
   appName: faker.lorem.words(2),
   appStoreSlug: faker.lorem.slug(),
   config: {},
-  createdAt: faker.date.past().getTime() / 1000,
+  createdAt: Math.floor(faker.date.past().getTime() / 1000),
   domain: null,
   enableAuth: false,
   exposed: false,

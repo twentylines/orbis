@@ -7,7 +7,7 @@ import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, forwardRef, isValidElement, useContext, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../DropdownMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../DropdownMenu/DropdownMenu';
 import { DropdownMenuChevron } from '../DropdownMenu/DropdownMenu';
 import '../dropdown.css';
 

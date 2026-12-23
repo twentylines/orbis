@@ -111,52 +111,27 @@ describe('createAppUrn', () => {
   });
 });
 
-describe('Security Tests', () => {
-  it('should prevent path traversal via URN', () => {
-    const maliciousUrns = [
-      '../../../etc:passwd',
-      'app:../../../etc',
-      '..:app',
-      'app:..',
-      './app:store',
-      'app:./store',
-      '/etc/passwd:app',
-      'app:/etc/passwd',
-    ];
-
-    maliciousUrns.forEach((urn) => {
-      expect(() => validateAppUrn(urn)).toThrow();
-    });
-  });
-
-  it('should prevent command injection via URN', () => {
-    const maliciousUrns = [
-      'app:store;rm -rf /',
-      'app:store|cat /etc/passwd',
-      'app:store$(whoami)',
-      'app:store`whoami`',
-      'app:store&&ls',
-      'app:store||ls',
-    ];
-
-    maliciousUrns.forEach((urn) => {
-      expect(() => validateAppUrn(urn)).toThrow();
-    });
-  });
-
-  it('should prevent null byte injection via URN', () => {
-    const maliciousUrns = ['app\x00:store', 'app:store\x00', 'app\x00\x00:store'];
-
-    maliciousUrns.forEach((urn) => {
-      expect(() => validateAppUrn(urn)).toThrow();
-    });
-  });
-
-  it('should prevent newline injection via URN', () => {
-    const maliciousUrns = ['app\n:store', 'app:store\n', 'app\r\n:store'];
-
-    maliciousUrns.forEach((urn) => {
-      expect(() => validateAppUrn(urn)).toThrow();
-    });
-  });
+it.each([
+  '../../../etc:passwd',
+  'app:../../../etc',
+  '..:app',
+  'app:..',
+  './app:store',
+  'app:./store',
+  '/etc/passwd:app',
+  'app:/etc/passwd',
+  'app:store;rm -rf /',
+  'app:store|cat /etc/passwd',
+  'app:store$(whoami)',
+  'app:store`whoami`',
+  'app:store&&ls',
+  'app:store||ls',
+  'app\x00:store',
+  'app:store\x00',
+  'app\x00\x00:store',
+  'app\n:store',
+  'app:store\n',
+  'app\r\n:store',
+])('refuses the malicious URN %j', (urn) => {
+  expect(() => validateAppUrn(urn)).toThrow();
 });

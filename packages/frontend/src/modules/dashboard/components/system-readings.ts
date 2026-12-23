@@ -41,3 +41,17 @@ export function statusNetwork(host: HostTelemetry | undefined, core: Telemetry |
   const fallback = core?.network.find((item) => item.interface !== 'lo');
   return fallback ? { ...fallback, label: 'Network', speedMbps: null, scope: 'runtime' as const } : null;
 }
+
+export const bytes = (value: number | null) => {
+  if (value === null || !Number.isFinite(value) || value < 0) return 'Unavailable';
+  if (value < 1024) return `${value.toFixed(0)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let amount = value;
+  let index = -1;
+  do {
+    amount /= 1024;
+    index++;
+  } while (amount >= 1024 && index < units.length - 1);
+  return `${amount.toFixed(amount < 10 ? 1 : 0)} ${units[index]}`;
+};
+export const rate = (value: number | null | undefined) => (value === null || value === undefined ? 'Unavailable' : `${bytes(value)}/s`);

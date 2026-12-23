@@ -45,7 +45,6 @@ test('a ready backup read through the existing bounded API appears as recent act
         loading={false}
         failed={false}
         storageUnavailable={false}
-        captureFailed={false}
         pendingRequests={0}
         criticalUpdate={false}
         retry={mock()}
@@ -163,8 +162,7 @@ test('additional feeds are operator/session/visibility gated and reuse cache key
   const source = await Bun.file(new URL('./use-system-task-activity.ts', import.meta.url)).text();
   expect(source).toContain('open && visible && user.operator === true && !sessionAbortSignal.aborted');
   expect(source).toContain("['orbis-settings-bundles', user.id]");
-  expect(source.match(/AbortSignal.any\(\[signal, sessionAbortSignal\]\)/g)?.length).toBe(4);
-  expect(source).toMatch(/queryKey: \['time-machine-points', user.id\][\s\S]*?enabled,/);
+  expect(source.match(/AbortSignal.any\(\[signal, sessionAbortSignal\]\)/g)?.length).toBe(3);
   expect(source).toContain('const host = useHostUpdateWatch()');
   expect(source).not.toContain('/api/host-updates');
   const page = await Bun.file(new URL('../modules/tasks/pages/tasks.tsx', import.meta.url)).text();

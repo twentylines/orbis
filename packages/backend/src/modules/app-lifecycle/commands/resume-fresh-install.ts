@@ -36,7 +36,7 @@ export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: D
     (await moduleRef.get(BackupManager, { strict: false }).hasPendingRestore(appUrn))
   )
     throw freshInstallFailure();
-  const { transaction: stage } = await service.reopenStagedAppUpdate(appUrn, requestId, stageId);
+  const stage = await service.reopenStagedAppUpdate(appUrn, requestId, stageId);
   let storage: FreshAppStorage | undefined;
   try {
     const { context } = await stage.verifyFreshInstall();
@@ -53,7 +53,6 @@ export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: D
       {
         appUrn,
         docker,
-        socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
         localDirectory: moduleRef.get(AppFilesManager, { strict: false }).getAppPaths(appUrn).appDataDir,
       },
       stage,
@@ -80,6 +79,38 @@ export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: D
     await custody.retire();
   } finally {
     await storage?.close();
+    await stage.close();
+  }
+}
+
+/** Otherwise a failed install could never be removed or tried again. */
+export async function abandonFailedInstall(moduleRef: ModuleRef, docker: Dockerode, appUrn: AppUrn, requestId: string, stageId: string) {
+  const stage = await moduleRef.get(DockerService, { strict: false }).reopenStagedAppUpdate(appUrn, requestId, stageId);
+  try {
+    const { freshPreparation } = await stage.read();
+    if (!freshPreparation) return false;
+    const custody = await reopenSpentInstallRequest(
+      moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir,
+      appUrn,
+      requestId,
+    );
+    const app = await moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn);
+    if (
+      app?.status !== 'uninstalling' ||
+      [custody?.reservation?.id, freshPreparation.appId].some((id) => id !== app.id) ||
+      [custody?.reservation?.createdAt, freshPreparation.appCreatedAt].some((time) => time !== app.createdAt)
+    )
+      throw freshInstallFailure();
+    const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
+    for (const { Id } of await docker.listContainers({ all: true, filters })) await docker.getContainer(Id).remove({ force: true, v: true });
+    for (const { Id } of await docker.listNetworks({ filters })) await docker.getNetwork(Id).remove();
+    for (const { Name } of (await docker.listVolumes({ filters })).Volumes) {
+      if (!freshPreparation.initialVolumes.includes(Name)) await docker.getVolume(Name).remove();
+    }
+    await stage.abandonFreshInstall();
+    await custody?.retire();
+    return true;
+  } finally {
     await stage.close();
   }
 }
@@ -147,7 +178,7 @@ export async function reconcileFreshInstall(input: {
       const guard = await service.readAppImageUpdateGuard(input.appUrn);
       if (guard) {
         if (guard.version !== 2 || guard.id !== saved.stageId || guard.requestId !== saved.requestId || !custody?.reservation) return;
-        stage = (await service.reopenStagedAppUpdate(input.appUrn, input.requestId, saved.stageId)).transaction;
+        stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId, saved.stageId);
         if (JSON.stringify(await freshInstallResultBinding(stage)) !== JSON.stringify(saved)) throw freshInstallFailure();
         await stage.reconcileFreshCommitted(repository);
       } else if (!custody && (await hasInstallRequestHold(dataDir, input.appUrn))) return;
@@ -155,7 +186,7 @@ export async function reconcileFreshInstall(input: {
       return { success: true, alreadyCompleted: true, updateStatus: saved.status, message: 'The saved app installation is complete.' };
     }
     if (!custody?.reservation) return;
-    stage = (await service.reopenStagedAppUpdate(input.appUrn, input.requestId)).transaction;
+    stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId);
     let state = await stage.read();
     if (!state.context) {
       await resumeFreshPreparation({ ...input, stage, reservation: custody.reservation, verifyCustody: custody.verify });
@@ -213,7 +244,6 @@ export async function reconcileFreshInstall(input: {
     const storageInput = {
       appUrn: input.appUrn,
       localDirectory: input.moduleRef.get(AppFilesManager, { strict: false }).getAppPaths(input.appUrn).appDataDir,
-      socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
       docker: input.docker,
     };
     storage = state.freshInstall

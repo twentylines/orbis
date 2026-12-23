@@ -43,9 +43,9 @@ describe('Sentinel system readings', () => {
     return socket;
   }
 
-  function reply(response: http.ServerResponse, body: unknown, type = 'application/json') {
+  function reply(response: http.ServerResponse, body: unknown) {
     const json = JSON.stringify(body);
-    response.writeHead(200, { 'content-type': type, 'content-length': Buffer.byteLength(json) });
+    response.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(json) });
     response.end(json);
   }
 
@@ -65,16 +65,18 @@ describe('Sentinel system readings', () => {
       reading(now - 3001),
       { ...value, extra: true },
       { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, model: '' } } },
-      { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, reportedClockGHz: null } } },
+      { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, reportedClockGHz: 0 } } },
       { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, totalPercent: Number.NaN } } },
       { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, perCorePercent: [null, 62] } } },
       { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, perCorePercent: Array(257).fill(1) } } },
       { ...value, sample: { ...value.sample, memory: { ...value.sample.memory, swapFreeBytes: 1 } } },
     ])
       expect(parseSentinelSystemReadings(invalid, now)).toBeNull();
+    const silent = { ...value, sample: { ...value.sample, cpu: { ...value.sample.cpu, reportedClockGHz: null } } };
+    expect(parseSentinelSystemReadings(silent, now)?.cpu).not.toHaveProperty('reportedClockGHz');
   });
 
-  it('uses only the fixed Unix GET and falls back on older helpers, bad framing, oversized bodies and a stalled read', async () => {
+  it('uses only the fixed Unix GET and falls back when Sentinel is missing the reading, answers with something else, too much or not at all', async () => {
     let mode = 'ready';
     const requests: [string | undefined, string | undefined][] = [];
     const socket = await listen((request, response) => {
@@ -82,13 +84,13 @@ describe('Sentinel system readings', () => {
       if (mode === 'old') {
         response.writeHead(404);
         response.end();
-      } else if (mode === 'invalid') reply(response, reading(Date.now()), 'text/plain');
-      else if (mode === 'oversize') reply(response, { body: 'x'.repeat(16 * 1024) });
+      } else if (mode === 'invalid') reply(response, { hello: 1 });
+      else if (mode === 'oversize') reply(response, { body: 'x'.repeat(300 * 1024) });
       else if (mode === 'ready') reply(response, reading(Date.now()));
     });
     expect(await readSentinelSystemReadings(socket)).toMatchObject({ cpu: { reportedClockGHz: 2.4 } });
     for (mode of ['old', 'invalid', 'oversize', 'stall']) expect(await readSentinelSystemReadings(socket)).toBeNull();
-    expect(requests).toEqual(Array(5).fill(['GET', '/v1/sentinel/system-readings']));
+    expect(requests).toEqual(Array(5).fill(['GET', '/sentinel/api/v1/system-readings']));
     expect(await readSentinelSystemReadings('relative')).toBeNull();
   });
 
@@ -106,7 +108,7 @@ describe('Sentinel system readings', () => {
       else if (mode === 'regressed') reply(response, reading(Date.now() - 1500));
       else reply(response, reading(Date.now() - 200));
     });
-    vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+    vi.stubEnv('ORBIS_SENTINEL_SOCKET', socket);
     vi.spyOn(si, 'fsSize').mockResolvedValue([{ mount: '/', fs: 'overlay', used: 30, available: 70, size: 100 }] as never);
     let ticks = 0;
     const readTextFile = vi.fn(async (filename: string) => {
@@ -149,7 +151,7 @@ describe('Sentinel system readings', () => {
   it('uses the legacy group if another runtime probe outlasts a previously fresh Sentinel sample', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(now);
-    vi.stubEnv('ORBIS_HOST_SOCKET', await listen((_, response) => reply(response, reading())));
+    vi.stubEnv('ORBIS_SENTINEL_SOCKET', await listen((_, response) => reply(response, reading())));
     vi.spyOn(si, 'fsSize').mockResolvedValue([]);
     vi.spyOn(si, 'currentLoad').mockResolvedValue({ currentLoad: 0, cpus: [] } as never);
     const service = systemService(

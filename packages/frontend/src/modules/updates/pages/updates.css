@@ -27,13 +27,16 @@
   border-radius: 14px;
   background: var(--desktop-surface);
 }
-.desktop-updates-tabs button {
+.desktop-updates-tabs button,
+.desktop-release-source {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  flex-wrap: nowrap;
   gap: 0.45rem;
   min-height: 44px;
+}
+.desktop-updates-tabs button {
+  justify-content: center;
+  flex-wrap: nowrap;
   min-width: 0;
   padding: 0.4rem 0.75rem;
   border: 1px solid transparent;
@@ -46,7 +49,8 @@
   cursor: pointer;
   transition: color 180ms ease;
 }
-.desktop-updates-tabs button > span {
+.desktop-updates-tabs button > span,
+.desktop .desktop-updates .desktop-updates-settings {
   margin: 0;
 }
 .desktop-updates-tabs button > svg {
@@ -82,9 +86,6 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.desktop .desktop-updates .desktop-updates-settings {
-  margin: 0;
-}
 @container (max-width: 24rem) {
   .desktop-updates-toolbar-actions {
     display: grid;
@@ -97,6 +98,12 @@
   .desktop-updates-tabs {
     width: 100%;
   }
+  .desktop-updates-release .desktop-release-note > :is(header, .desktop-release-note-content) {
+    padding-inline: 0.75rem;
+  }
+  .desktop-updates-release .desktop-update-markdown :is(ul, ol) {
+    padding-inline-start: 1.2em;
+  }
 }
 @container (max-width: 23rem) {
   .desktop-updates-tabs {
@@ -107,9 +114,6 @@
   .desktop-updates-tabs button {
     transition: none;
   }
-}
-.desktop-update-views > [hidden] {
-  display: none;
 }
 .desktop-updates-grid {
   display: grid;
@@ -143,6 +147,7 @@
 }
 .desktop-updates-release .desktop-release-history {
   --release-reading-height: clamp(14rem, 42svh, 35rem);
+  margin: 0;
 }
 .desktop-updates-release .desktop-release-history-list {
   overflow: clip;
@@ -199,14 +204,10 @@
   margin-bottom: 0.8rem;
 }
 .desktop-release-source {
-  display: inline-flex;
-  gap: 0.45rem;
-  align-items: center;
   color: var(--desktop-ink);
   font-weight: 600;
   text-decoration: none;
   line-height: 1.4;
-  min-height: 44px;
   font-size: 0.875rem;
 }
 .desktop .desktop-release-source:hover {
@@ -217,9 +218,6 @@
   outline: 3px solid var(--desktop-focus);
   outline-offset: 3px;
   border-radius: 0.4rem;
-}
-.desktop-updates-release .desktop-release-history {
-  margin: 0;
 }
 .desktop-updates-release .desktop-update-markdown {
   max-inline-size: 85ch;
@@ -240,14 +238,6 @@
 }
 .desktop-updates-release .desktop-release-note-content {
   padding: 1rem;
-}
-@container (max-width: 24rem) {
-  .desktop-updates-release .desktop-release-note > :is(header, .desktop-release-note-content) {
-    padding-inline: 0.75rem;
-  }
-  .desktop-updates-release .desktop-update-markdown :is(ul, ol) {
-    padding-inline-start: 1.2em;
-  }
 }
 .os-setup {
   display: grid;
@@ -281,8 +271,7 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
   }
   .os-actions {
-    grid-column: 3;
-    grid-row: 1;
+    grid-area: 1 / 3;
   }
   .desktop-updates-host .desktop-updates-product-content {
     grid-column: 2;
@@ -335,7 +324,7 @@
 .desktop-updates-sentinel :is(dl, dd, p) {
   margin: 0;
 }
-.desktop-updates-sentinel :is(dl, .desktop-sentinel-connection, .desktop-sentinel-notice, .desktop-sentinel-jobs) {
+.desktop-updates-sentinel :is(dl, .desktop-sentinel-connection, .desktop-sentinel-notice) {
   color: var(--desktop-muted);
   font-size: 0.9375rem;
   line-height: 1.5;
@@ -378,6 +367,7 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
+  padding-block-start: 1rem;
 }
 @container (width < 26rem) {
   .desktop-sentinel-readings {
@@ -397,49 +387,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.desktop-sentinel-expansion {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  transform-origin: top center;
-}
-.desktop-updates-sentinel .desktop-sentinel-notice,
-.desktop-sentinel-jobs {
-  padding-block-start: 1rem;
-}
-.desktop-sentinel-jobs,
-.desktop-sentinel-update-job {
-  display: grid;
-  gap: 0.625rem;
-}
-.desktop-sentinel-job-heading {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 0.25rem 1rem;
-}
-.desktop-sentinel-job-heading output span {
-  color: var(--desktop-muted);
-  font-weight: 400;
-  display: inline-block;
-  max-width: 100%;
-  font-variant-numeric: tabular-nums;
-}
-.desktop-sentinel-update-job .recovery-progress-bar {
-  height: 0.375rem;
-}
-.desktop-sentinel-update-job .recovery-progress-fill {
-  background: var(--desktop-accent);
-}
-.desktop-sentinel-update-job output,
 .desktop-sentinel-notice dd,
 .desktop-sentinel-connection strong {
   font-weight: 600;
   color: var(--desktop-ink);
-}
-.desktop-sentinel-update-job[data-review="true"] output {
-  color: var(--desktop-negative);
 }
 
 .desktop .desktop-updates .desktop-update-action.secondary {
@@ -452,9 +403,7 @@
 }
 .system-update-progress {
   margin: 0;
-  border: 0;
   padding: 0;
-  min-inline-size: 0;
 }
 .system-update-progress:is([data-state="failed"], [data-state="interrupted"]) {
   padding: 16px;
@@ -469,14 +418,8 @@
 .desktop-os-operation > .system-update-progress {
   margin-top: 1rem;
 }
-.desktop-updates-host .desktop-updates-product-content[hidden] {
-  display: none;
-}
 .host-job-summary {
-  display: flex;
-  align-items: center;
   width: 100%;
-  flex-wrap: wrap;
   padding: 0;
   gap: 8px 10px;
   color: var(--desktop-ink);
@@ -504,9 +447,6 @@
   display: block;
   flex: 1 0 100%;
   min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   font-size: 0.8125rem;
   line-height: 1.5;
   font-weight: 400;
@@ -522,9 +462,6 @@
   color: var(--desktop-ink);
 }
 .system-update-progress > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 12px 16px;
 }
 .system-update-progress > header > div {
@@ -535,14 +472,17 @@
   flex: none;
   margin-inline-start: auto;
 }
-.host-job-icon {
+.host-job-icon,
+.desktop-updates-card-icon {
   display: grid;
   place-items: center;
   flex: none;
+  color: var(--desktop-accent);
+}
+.host-job-icon {
   width: 38px;
   height: 38px;
   border-radius: 14px;
-  color: var(--desktop-accent);
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 .system-update-progress:is([data-state="failed"], [data-state="interrupted"]) .host-job-icon {
@@ -580,9 +520,7 @@
   background: color-mix(in srgb, var(--desktop-accent) 14%, transparent);
   accent-color: var(--desktop-accent);
 }
-.host-job-summary > progress::-webkit-progress-bar {
-  background: transparent;
-}
+.host-job-summary > progress::-webkit-progress-bar,
 .host-job-summary > progress:indeterminate::-moz-progress-bar {
   background: transparent;
 }
@@ -647,32 +585,20 @@
   line-height: 1.5;
 }
 .desktop-updates-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 0.7rem 0.65rem;
   margin-bottom: 0.75rem;
 }
 .desktop-updates-card-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 2.1rem;
-  height: 2.1rem;
-  border-radius: 9px;
-  color: var(--desktop-accent);
   background: color-mix(in srgb, var(--desktop-preset-tint) 13%, transparent);
 }
 .desktop-updates-product {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  column-gap: 0.85rem;
-  row-gap: 1rem;
+  gap: 1rem 0.85rem;
 }
 .desktop-updates-product > .desktop-updates-product-head {
-  grid-column: 2;
-  grid-row: 1;
+  grid-area: 1 / 2;
   align-self: center;
   display: grid;
   gap: 0.2rem;
@@ -698,8 +624,7 @@
 }
 .desktop-updates-artwork {
   display: grid;
-  grid-column: 1;
-  grid-row: 1;
+  grid-area: 1 / 1;
   place-items: center;
   inline-size: 3.25rem;
   aspect-ratio: 1;
@@ -746,8 +671,15 @@
   font-size: 1.125rem;
   line-height: 1.4;
 }
+.host-job-summary,
+.system-update-progress > header,
+.desktop-updates-card-head,
 .desktop-update-summary,
-.desktop-update-actions {
+.desktop-update-actions,
+.desktop-host-package-error,
+.package-guidance,
+.desktop-host-package-title,
+.desktop-host-package-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -758,7 +690,8 @@
 .desktop-update-actions {
   gap: 0.75rem 1rem;
 }
-.desktop-update-summary > div:first-child:not(.desktop-update-actions) {
+.desktop-update-summary > div:first-child:not(.desktop-update-actions),
+.desktop-app-update-title {
   min-width: 0;
   flex: 1 1 10rem;
 }
@@ -785,11 +718,9 @@
   max-width: 100%;
   white-space: nowrap;
   flex: none;
-  color: var(--desktop-action-ink);
-  background: var(--desktop-action);
-  border-color: var(--desktop-action);
 }
-.desktop .desktop-updates-apps .desktop-update-actions > .btn:hover {
+.desktop .desktop-updates-apps .desktop-update-actions > .btn:hover,
+.desktop .update-download > button:not(:disabled, [aria-disabled="true"]):hover {
   background: var(--desktop-action-hover);
 }
 .desktop .desktop-update-actions > .btn {
@@ -812,9 +743,6 @@
 .desktop-update-scanning .recovery-progress-bar {
   width: min(15rem, 80%);
 }
-.desktop-update-views[hidden] {
-  display: none;
-}
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-update-check[aria-busy="true"] > svg {
     animation: update-orbit 900ms linear infinite;
@@ -823,6 +751,51 @@
     .desktop-updates[data-check-transition]
     > :is(.desktop-update-scanning, .desktop-update-views:not([hidden])) {
     animation: update-view-reveal 240ms ease-out;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.core-install-space, .host-update-expansion) {
+    transition:
+      grid-template-rows 410ms cubic-bezier(0.48, 0, 0.22, 1) 40ms,
+      transform 360ms cubic-bezier(0.42, -0.18, 0.32, 1),
+      opacity 230ms ease-in 55ms,
+      visibility 0s linear 450ms;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.core-install-space, .host-update-expansion)[data-expanded="true"] {
+    transition:
+      grid-template-rows 440ms cubic-bezier(0.18, 0.86, 0.28, 1),
+      transform 500ms cubic-bezier(0.18, 1.4, 0.36, 1),
+      opacity 200ms ease-out,
+      visibility 0s;
+  }
+  /* The first transfer report replaces a single line in an already open card.
+     Keep the same animation across byte reports and download completion. */
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-card:has(.update-download-progress) {
+    transform-origin: top center;
+    animation: core-download-settle 500ms ease-out;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-readout:has(> .update-download-progress) {
+    display: grid;
+    overflow: clip;
+    animation: core-download-expand 440ms cubic-bezier(0.18, 0.86, 0.28, 1);
+  }
+  .core-install-readout > .update-download-progress {
+    min-height: 0;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-inline button:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  :root:not([data-orbis-motion="reduced"]) .update-disclosure {
+    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.3, 1.18);
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .package-switch > span {
+    transition:
+      opacity 140ms ease-out 100ms,
+      filter 180ms ease-out 100ms;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .package-switch > [aria-hidden="true"] {
+    filter: blur(4px);
+    transition:
+      opacity 100ms ease-in,
+      filter 100ms ease-in;
   }
 }
 @keyframes update-view-reveal {
@@ -837,7 +810,6 @@
 }
 .desktop-os-check-status {
   margin: 0.2rem 0 0;
-  color: var(--desktop-muted);
   font-size: 0.875rem;
 }
 .desktop-updates-host .desktop-host-update-actions {
@@ -854,10 +826,6 @@
 .desktop-updates-host .desktop-update-summary > div:first-child strong {
   font-size: 1.075rem;
 }
-.desktop-app-update-title {
-  flex: 1 1 10rem;
-  min-width: 0;
-}
 .desktop-app-update-title p {
   margin: 0.18rem 0 0;
   color: var(--desktop-muted);
@@ -872,19 +840,19 @@
   block-size: 42px;
   border-radius: 12px;
 }
-.desktop-updates-app-list {
+.desktop-updates-app-list,
+.desktop-host-package-list {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   padding: 0;
   list-style: none;
-  gap: 0;
   margin: 0;
 }
+.desktop-updates-app-list {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
 .desktop-host-package-error {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: 16px;
   margin-block: 16px;
 }
@@ -895,9 +863,9 @@
   line-height: 1.5;
 }
 .desktop-host-package-foot button,
-.desktop-host-changelog button {
+.desktop-host-changelog button,
+.desktop-host-package-selection button {
   min-height: 44px;
-  padding: 7px 12px;
   border: 1px solid var(--desktop-line);
   border-radius: 9px;
   background: var(--desktop-surface);
@@ -906,31 +874,38 @@
   font-weight: 650;
   cursor: pointer;
 }
+.desktop-host-package-foot button,
+.desktop-host-changelog button {
+  padding: 7px 12px;
+}
 .desktop-host-package-foot button:focus-visible,
 .desktop-host-changelog button:focus-visible,
 .desktop-host-package-search input:focus-visible,
-.desktop-host-changelog-body:focus-visible {
+.desktop-host-changelog-body:focus-visible,
+.desktop-host-package-selection button:focus-visible,
+.desktop-host-package-title input:focus-visible,
+.desktop-update-markdown:focus-visible {
   outline: 3px solid var(--desktop-accent);
   outline-offset: 3px;
 }
 .desktop-host-package-search {
-  display: grid;
-  gap: 7px;
   width: 100%;
-  min-width: 0;
   margin: 0;
   color: var(--desktop-ink);
   font-size: 0.8125rem;
   font-weight: 650;
 }
-.desktop-host-package-search input {
+.desktop-host-package-search input,
+.desktop-host-changelog-body {
   width: 100%;
-  min-height: 42px;
-  padding: 9px 12px;
   border: 1px solid var(--desktop-line);
   border-radius: 9px;
-  background: var(--desktop-surface);
   color: var(--desktop-ink);
+}
+.desktop-host-package-search input {
+  min-height: 42px;
+  padding: 9px 12px;
+  background: var(--desktop-surface);
   font: inherit;
 }
 .desktop-host-package-toolbar {
@@ -940,7 +915,9 @@
   gap: 20px;
   margin-block: 20px;
 }
-.desktop-host-package-selection {
+.desktop-host-package-search,
+.desktop-host-package-selection,
+.desktop-host-package {
   display: grid;
   gap: 7px;
   min-width: 0;
@@ -953,32 +930,22 @@
   font-size: 0.8125rem;
 }
 .desktop-host-package-selection button {
-  min-height: 44px;
   padding: 11px 16px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 9px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  font: inherit;
-  font-weight: 650;
   line-height: 1.4;
   text-wrap: balance;
-  cursor: pointer;
   transition: background-color 160ms ease;
 }
+.desktop .desktop-updates-apps .desktop-update-actions > .btn,
 .desktop-host-package-selection button:last-child {
   border-color: var(--desktop-action);
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
-.desktop-host-package-selection button:disabled {
+.desktop-host-package-selection button:disabled,
+.desktop-update-action:disabled,
+.desktop-update-job button:disabled {
   opacity: 0.6;
   cursor: not-allowed;
-}
-.desktop-host-package-selection button:focus-visible,
-.desktop-host-package-title input:focus-visible {
-  outline: 3px solid var(--desktop-accent);
-  outline-offset: 3px;
 }
 body:has(.orbis-theme) .desktop-host-package-selection button:focus-visible {
   outline: none;
@@ -1003,20 +970,13 @@ body:has(.orbis-theme) .desktop-host-package-selection button:last-child:focus-v
   max-height: clamp(23rem, 46dvh, 32rem);
   overflow-y: auto;
   scroll-padding: 6px;
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
 }
 .desktop-host-package {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 10rem;
-  display: grid;
   align-content: start;
-  gap: 7px;
-  min-width: 0;
   padding: 15px;
   border: 1px solid var(--desktop-line);
   border-radius: 11px;
@@ -1025,12 +985,10 @@ body:has(.orbis-theme) .desktop-host-package-selection button:last-child:focus-v
 }
 .desktop-host-package-title,
 .desktop-host-package-foot {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 9px;
 }
-.desktop-host-package-title strong {
+.desktop-host-package-title strong,
+.desktop-critical-update > div {
   min-width: 0;
 }
 .desktop-host-package-title input {
@@ -1061,15 +1019,13 @@ p.desktop-host-package-versions {
   flex: 0 1 auto;
   min-width: 0;
   max-width: calc(50% - 16px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   padding: 0;
   color: inherit;
   background: transparent;
   font-size: 0.8125rem;
 }
-.desktop-host-package-versions > span {
+.desktop-host-package-versions > span,
+.desktop-update-app-info > img {
   flex: none;
 }
 .desktop-host-package small,
@@ -1107,20 +1063,15 @@ p.desktop-host-package-versions {
 }
 .desktop-host-changelog-body {
   display: block;
-  width: 100%;
   height: 330px;
   max-height: 390px;
   margin: 12px 0 0;
   padding: 14px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 9px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
-  color: var(--desktop-ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.75rem;
   line-height: 1.55;
   overflow: auto;
-  resize: vertical;
   overflow-wrap: anywhere;
 }
 @container (max-width: 720px) {
@@ -1149,28 +1100,31 @@ p.desktop-host-package-versions {
   color: inherit;
   text-decoration: none;
 }
-.desktop-update-app-info {
+.desktop-update-app-info,
+.desktop-critical-update {
   display: flex;
-  flex: 1;
   align-items: center;
   gap: 12px;
   min-width: 0;
+}
+.desktop-update-app-info {
+  flex: 1;
   min-height: 44px;
   color: inherit;
   text-decoration: none;
 }
-.desktop-update-app-info > img {
-  flex: none;
-}
 .desktop-update-app-info > span {
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .desktop-update-app strong,
 .desktop-update-app small,
 .desktop-update-app-progress {
   display: block;
 }
+.host-job-detail,
+.desktop-host-package-versions code,
 .desktop-update-app strong {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1190,10 +1144,6 @@ p.desktop-host-package-versions {
   border: 1px solid var(--desktop-line);
   border-radius: 10px;
   background: var(--desktop-surface);
-}
-.desktop-update-markdown:focus-visible {
-  outline: 3px solid var(--desktop-accent);
-  outline-offset: 3px;
 }
 .desktop-update-note {
   display: block;
@@ -1215,8 +1165,7 @@ p.desktop-host-package-versions {
   flex: 0 0 auto;
 }
 .desktop-update-action,
-.desktop-update-job button,
-.desktop-update-plan-actions button {
+.desktop-update-job button {
   min-height: 44px;
   padding: 8px 14px;
   border: 1px solid var(--desktop-accent);
@@ -1227,29 +1176,18 @@ p.desktop-host-package-versions {
   font-weight: 650;
   cursor: pointer;
 }
-.desktop-update-action:disabled,
-.desktop-update-job button:disabled,
-.desktop-update-plan-actions button:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
 .desktop .desktop-updates .desktop-update-action:focus-visible,
 .desktop-update-action:focus-visible,
 .desktop-update-job button:focus-visible,
-.desktop-update-plan-actions button:focus-visible {
+.desktop .update-download > button:focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 3px;
 }
-.desktop-update-job,
-.desktop-update-plan {
+.desktop-update-job {
   display: grid;
   gap: 8px;
   min-width: 0;
   margin-top: 20px;
-  padding: 15px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-  background: var(--desktop-surface);
   overflow-wrap: anywhere;
 }
 .core-install-card,
@@ -1288,8 +1226,7 @@ p.desktop-host-package-versions {
   position: relative;
   display: flex;
   flex-direction: column;
-  overflow-x: visible;
-  overflow-y: clip;
+  overflow: visible clip;
 }
 .host-update-expansion .desktop-update-terminal {
   /* The rounded frame itself shrinks instead of sliding behind a square clip. */
@@ -1328,46 +1265,11 @@ p.desktop-host-package-versions {
     transform: scale(0.996);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.core-install-space, .host-update-expansion) {
-    transition:
-      grid-template-rows 410ms cubic-bezier(0.48, 0, 0.22, 1) 40ms,
-      transform 360ms cubic-bezier(0.42, -0.18, 0.32, 1),
-      opacity 230ms ease-in 55ms,
-      visibility 0s linear 450ms;
-  }
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.core-install-space, .host-update-expansion)[data-expanded="true"] {
-    transition:
-      grid-template-rows 440ms cubic-bezier(0.18, 0.86, 0.28, 1),
-      transform 500ms cubic-bezier(0.18, 1.4, 0.36, 1),
-      opacity 200ms ease-out,
-      visibility 0s;
-  }
-  /* The first transfer report replaces a single line in an already open card.
-     Keep the same animation across byte reports and download completion. */
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-card:has(.update-download-progress) {
-    transform-origin: top center;
-    animation: core-download-settle 500ms ease-out;
-  }
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-readout:has(> .update-download-progress) {
-    display: grid;
-    overflow: clip;
-    animation: core-download-expand 440ms cubic-bezier(0.18, 0.86, 0.28, 1);
-  }
-  .core-install-readout > .update-download-progress {
-    min-height: 0;
-  }
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .core-install-inline button:active:not(:disabled) {
-    transform: scale(0.96);
-  }
-}
 .core-install-inline {
   display: grid;
-  min-inline-size: 0;
   gap: 0.45rem;
   margin: 0;
   padding: 0;
-  border: 0;
 }
 .core-install-inline p {
   color: var(--desktop-muted);
@@ -1395,40 +1297,18 @@ p.desktop-host-package-versions {
   background: var(--desktop-accent);
   color: var(--desktop-surface);
 }
-.core-install-inline button:disabled {
+.core-install-inline button:disabled,
+.desktop .update-download > button:is(:disabled, [aria-disabled="true"]) {
   opacity: 0.55;
   cursor: default;
 }
-.desktop-update-job span,
-.desktop-update-plan p {
+.desktop-update-job span {
   margin: 0;
   color: var(--desktop-muted);
   line-height: 1.5;
 }
 .desktop-update-job button {
   justify-self: start;
-}
-.desktop-update-plan-actions {
-  container-type: inline-size;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  margin: 0;
-  padding: 1rem var(--tblr-modal-padding, 1.5rem);
-}
-.desktop-update-plan-actions > button {
-  margin: 0;
-}
-@container (max-width: 26rem) {
-  .desktop-update-plan-actions > button {
-    flex: 1 1 100%;
-    width: 100%;
-  }
-}
-.desktop-update-plan-actions button:last-child {
-  background: transparent;
-  color: var(--desktop-ink);
-  border-color: var(--desktop-line);
 }
 @container (max-width: 760px) {
   .desktop-update-markdown {
@@ -1471,74 +1351,6 @@ p.desktop-host-package-versions {
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
-.desktop-update-plan-actions button:first-child {
-  background: transparent;
-  color: var(--desktop-ink);
-  border-color: var(--desktop-line);
-}
-.desktop-update-plan-actions button:last-child {
-  background: var(--desktop-action);
-  color: var(--desktop-action-ink);
-  border-color: var(--desktop-action);
-}
-.desktop-update-process {
-  display: grid;
-  gap: 18px;
-  margin: 20px 0;
-  padding-left: 1.5rem;
-}
-.desktop-update-process li {
-  padding-left: 8px;
-  line-height: 1.55;
-}
-.desktop-update-process li::marker {
-  color: var(--desktop-accent);
-  font-weight: 700;
-}
-.desktop-update-process strong,
-.desktop-update-process span {
-  display: block;
-}
-.desktop-update-process span {
-  margin-top: 4px;
-  color: var(--desktop-muted);
-}
-.desktop-update-risk {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid color-mix(in srgb, var(--desktop-negative) 55%, var(--desktop-line));
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--desktop-negative) 8%, var(--desktop-surface));
-  color: var(--desktop-ink);
-  line-height: 1.55;
-  overflow-wrap: break-word;
-}
-.desktop-update-risk p {
-  margin: 0;
-  color: var(--desktop-ink);
-}
-.desktop-update-risk ul {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-  padding-left: 1.25rem;
-}
-.desktop-update-risk button {
-  justify-self: start;
-}
-.desktop-update-action.is-danger,
-.desktop-update-plan-actions button.is-danger {
-  border-color: #b4232f;
-  background: #b4232f;
-  color: #fff;
-}
-.desktop-update-action.is-danger:hover:not(:disabled),
-.desktop-update-plan-actions button.is-danger:hover:not(:disabled) {
-  border-color: #921d27;
-  background: #921d27;
-}
 .desktop-orbis-release-state {
   display: grid;
   gap: 0.65rem;
@@ -1553,10 +1365,6 @@ p.desktop-host-package-versions {
   overflow-wrap: break-word;
 }
 .desktop-critical-update {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
   margin-block-start: var(--update-section-gap);
   padding: 16px;
   border: 1px solid color-mix(in srgb, var(--desktop-negative) 38%, var(--desktop-line));
@@ -1567,9 +1375,6 @@ p.desktop-host-package-versions {
 .desktop-critical-update > svg {
   flex: none;
   color: var(--desktop-negative);
-}
-.desktop-critical-update > div {
-  min-width: 0;
 }
 .desktop-critical-update strong {
   display: block;
@@ -1604,16 +1409,8 @@ p.desktop-host-package-versions {
 button[aria-expanded="true"] > .update-disclosure {
   transform: rotate(180deg);
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"]) .update-disclosure {
-    transition: transform 220ms cubic-bezier(0.2, 0.8, 0.3, 1.18);
-  }
-}
 .desktop-updates-apps .desktop-updates-card-head h2 {
   flex-basis: auto;
-}
-.desktop-update-app-info > span {
-  overflow-wrap: anywhere;
 }
 .desktop-updates-card-orbis {
   --update-section-gap: 1.25rem;
@@ -1654,9 +1451,7 @@ button[aria-expanded="true"] > .update-disclosure {
 }
 
 .package-pages {
-  min-width: 0;
   margin: 0;
-  border: 0;
   padding: 0;
   position: relative;
   overflow: clip;
@@ -1682,9 +1477,6 @@ button[aria-expanded="true"] > .update-disclosure {
   padding: 1rem 4px 4px;
 }
 .package-guidance {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 0.75rem;
 }
 .package-guidance .desktop-update-note {
@@ -1714,19 +1506,6 @@ button[aria-expanded="true"] > .update-disclosure {
   opacity: 0;
   pointer-events: none;
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .package-switch > span {
-    transition:
-      opacity 140ms ease-out 100ms,
-      filter 180ms ease-out 100ms;
-  }
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .package-switch > [aria-hidden="true"] {
-    filter: blur(4px);
-    transition:
-      opacity 100ms ease-in,
-      filter 100ms ease-in;
-  }
-}
 .package-open {
   margin: 0;
   font-size: 0.875rem;
@@ -1746,17 +1525,6 @@ button[aria-expanded="true"] > .update-disclosure {
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
   cursor: pointer;
-}
-.desktop .update-download > button:focus-visible {
-  outline: 3px solid var(--desktop-focus);
-  outline-offset: 3px;
-}
-.desktop .update-download > button:not(:disabled, [aria-disabled="true"]):hover {
-  background: var(--desktop-action-hover);
-}
-.desktop .update-download > button:is(:disabled, [aria-disabled="true"]) {
-  cursor: default;
-  opacity: 0.55;
 }
 .update-download circle {
   stroke-dasharray: 22 78;

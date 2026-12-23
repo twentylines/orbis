@@ -10,7 +10,6 @@
   place-content: start center;
   grid-auto-rows: max-content;
   gap: 10px;
-  box-sizing: border-box;
   width: min(472px, 100vw);
   /* Keep the scrollport stable while the last card springs up from its old row. */
   height: calc(var(--notice-room) + 48px);
@@ -31,7 +30,6 @@
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr) 44px;
   align-items: center;
-  box-sizing: border-box;
   min-width: 0;
   min-height: 68px;
   gap: var(--notice-gap);
@@ -41,7 +39,6 @@
   color: var(--desktop-ink);
   background: var(--desktop-menu-surface);
   box-shadow: 0 4px 12px rgb(0 0 0 / 9%);
-  -webkit-backdrop-filter: var(--desktop-menu-filter);
   backdrop-filter: var(--desktop-menu-filter);
   pointer-events: auto;
 }
@@ -115,8 +112,6 @@
   }
 }
 .orbis-notification-message .btn {
-  max-width: 100%;
-  white-space: normal;
   overflow-wrap: anywhere;
 }
 .orbis-notification-action,
@@ -201,8 +196,7 @@
   }
   .orbis-notification-choices,
   .orbis-notification-dismiss {
-    grid-column: 3;
-    grid-row: 1;
+    grid-area: 1 / 3;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

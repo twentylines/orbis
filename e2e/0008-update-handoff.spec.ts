@@ -69,13 +69,15 @@ async function returnFromUpdate(page: Page, mode: 'signed-out' | 'signed-in' | '
   let waiting = false;
   await page.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
+    // Sentinel keeps answering while the dashboard is being replaced.
+    if (!complete && path !== '/recovery/api/status' && path !== '/api/host-updates/status') return route.fulfill({ status: 503 });
     // During a rollback both progress feeds can arrive before the shared
     // operation status. That ordering must not replay the failed scene.
     if (recovered && documents === 2 && path === '/api/system/operation-status') await new Promise((resolve) => setTimeout(resolve, 120));
     if (mode === 'stalled' && documents === 2 && path === '/api/user-context') return;
     const job = recovered
-      ? { id, targetTag, state: complete ? 'failed' : 'recovering', phase: complete ? 'aborted' : 'recovering' }
-      : { id, targetTag, state: complete ? 'complete' : 'running', phase: complete ? null : 'verifying' };
+      ? { id, targetTag, state: complete ? 'rolled-back' : 'recovering', phase: complete ? 'rolled-back' : 'recovering' }
+      : { id, targetTag, state: complete ? 'complete' : 'running', phase: complete ? 'complete' : 'verifying' };
     const user = {
       isConfigured: true,
       isLoggedIn: signedIn,
@@ -88,16 +90,20 @@ async function returnFromUpdate(page: Page, mode: 'signed-out' | 'signed-in' | '
       config: { domain: 'orbis.test' },
     };
     const replies: Record<string, unknown> = {
-      '/api/system/operation-status': complete
-        ? { state: 'idle' }
-        : recovered
-          ? { state: 'downgrading', operation, stage: 'recovering' }
-          : { state: 'updating', operation, stage: 'verifying' },
-      '/api/system/core-update-progress': { version: 1, job: recovered ? { ...job, phase: 'recovering' } : job },
+      '/api/system/operation-status': { state: 'idle' },
+      '/recovery/api/status': {
+        available: true,
+        coreState: 'running',
+        coreHealth: complete ? 'healthy' : 'starting',
+        standalone: false,
+        suspended: false,
+        job: { ...job, download: null, component: null, issue: null },
+      },
       '/api/host-updates/status': {
         available: true,
         enrolled: true,
         imageMatches: true,
+        imageState: 'matches',
         coreState: 'running',
         coreHealth: 'healthy',
         currentTag,
@@ -147,7 +153,7 @@ async function returnFromUpdate(page: Page, mode: 'signed-out' | 'signed-in' | '
     { id, targetTag, operation },
   );
   await page.goto('/updates');
-  await expect(page.locator('.recovery-update-readout output')).toHaveText(recovered ? 'Restoring the previous version' : 'Finishing the update');
+  await expect(page.locator('.recovery-update-readout output')).toHaveText(recovered ? 'Recovering Orbis' : 'Finishing the update');
   if (!recovered)
     await page.evaluate(() => {
       const stages = document.querySelector('.recovery-update-stages');

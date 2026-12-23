@@ -1,3 +1,4 @@
+import { SHA256, sameJson, isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type Dockerode from 'dockerode';
@@ -17,14 +18,12 @@ import type { AppMigrationImage } from './app-migration-images';
 import {
   inspectMigrationContainer,
   migrationEngineRequest,
-  migrationRecord,
   migrationStopped,
   requireMigrationAppStopped,
   requireMigrationRollbackWriters,
 } from './app-migration-engine';
 
 const prefix = 'io.orbis.app-migration';
-const id = /^[a-f0-9]{64}$/;
 const labels = (state: Readonly<MigrationJournalState>, row: Pick<MigrationRunnerRecord, 'nonce' | 'migrationId'>) => ({
   [prefix]: 'v1',
   [`${prefix}.app`]: state.operation.appUrn,
@@ -33,7 +32,6 @@ const labels = (state: Readonly<MigrationJournalState>, row: Pick<MigrationRunne
   [`${prefix}.migration`]: row.migrationId,
   [`${prefix}.nonce`]: row.nonce,
 });
-const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const environment = (value: unknown) => {
   if (!Array.isArray(value) || value.length > 4096) throw migrationFailure();
   const result: Record<string, string> = {};
@@ -48,18 +46,18 @@ const terminalHash = (value: Record<string, unknown>) => migrationHash({ image: 
 
 function basic(value: Record<string, unknown>, state: Readonly<MigrationJournalState>, row: MigrationRunnerRecord) {
   const pin = state.operation.images.find((entry) => entry.migrationId === row.migrationId);
-  if (!pin || value.Name !== '/' + row.name || value.Image !== pin.imageId || !migrationRecord(value.Config) || !migrationRecord(value.Config.Labels))
+  if (!pin || value.Name !== '/' + row.name || value.Image !== pin.imageId || !isRecord(value.Config) || !isRecord(value.Config.Labels))
     throw migrationFailure();
   if (row.containerId !== null && value.Id !== row.containerId) throw migrationFailure();
   for (const [key, expected] of Object.entries(labels(state, row))) if (value.Config.Labels[key] !== expected) throw migrationFailure();
   const host = value.HostConfig;
   if (
-    !migrationRecord(host) ||
+    !isRecord(host) ||
     host.AutoRemove !== false ||
     host.NetworkMode !== 'none' ||
     host.Privileged !== false ||
     host.ReadonlyRootfs !== true ||
-    !migrationRecord(host.RestartPolicy) ||
+    !isRecord(host.RestartPolicy) ||
     host.RestartPolicy.Name !== 'no'
   )
     throw migrationFailure();
@@ -76,7 +74,7 @@ async function inventory(docker: Dockerode, state: Readonly<MigrationJournalStat
   if (!Array.isArray(listed) || listed.length > 300) throw migrationFailure();
   const result = new Map<string, Record<string, unknown>>();
   for (const item of listed) {
-    if (!migrationRecord(item) || typeof item.Id !== 'string' || !id.test(item.Id)) throw migrationFailure();
+    if (!isRecord(item) || typeof item.Id !== 'string' || !SHA256.test(item.Id)) throw migrationFailure();
     const value = await inspectMigrationContainer(docker, item.Id, signal);
     if (!value) throw migrationFailure();
     const row = state.runners.find((entry) => entry.containerId === item.Id || (entry.phase === 'create-intent' && value.Name === '/' + entry.name));
@@ -94,6 +92,7 @@ async function inventory(docker: Dockerode, state: Readonly<MigrationJournalStat
 }
 
 type Plan = { definition: AppMigrationDefinition; image: AppMigrationImage };
+type Tail<T extends unknown[]> = T extends [unknown, ...infer Rest] ? Rest : never;
 type Recipe = {
   body: Record<string, unknown>;
   expectedEnvironment: Record<string, string>;
@@ -115,7 +114,7 @@ async function recipe(
     image.migrationId !== definition.id ||
     image.sourceSha256 !== definition.sourceSha256 ||
     image.definitionSha256 !== migrationHash(definition) ||
-    !equal(
+    !sameJson(
       state.operation.images.find((entry) => entry.migrationId === definition.id),
       image,
     )
@@ -123,11 +122,11 @@ async function recipe(
     throw migrationFailure();
   const value = await migrationEngineRequest(docker, `/images/${image.imageId}/json`, 'GET', {}, signal);
   if (
-    !migrationRecord(value) ||
+    !isRecord(value) ||
     value.Id !== image.imageId ||
     value.Os !== 'linux' ||
     value.Architecture !== image.platform.split('/')[1] ||
-    !migrationRecord(value.Config)
+    !isRecord(value.Config)
   )
     throw migrationFailure();
   const config = value.Config;
@@ -147,7 +146,7 @@ async function recipe(
   if (
     config.Volumes !== undefined &&
     config.Volumes !== null &&
-    (!migrationRecord(config.Volumes) || Object.keys(config.Volumes).some((target) => !definition.mounts.some((mount) => mount.target === target)))
+    (!isRecord(config.Volumes) || Object.keys(config.Volumes).some((target) => !definition.mounts.some((mount) => mount.target === target)))
   )
     throw migrationFailure();
   for (const mount of definition.mounts) {
@@ -225,22 +224,22 @@ function exact(
   basic(value, state, row);
   const config = value.Config;
   const host = value.HostConfig;
-  if (!migrationRecord(config) || !migrationRecord(host)) throw migrationFailure();
+  if (!isRecord(config) || !isRecord(host)) throw migrationFailure();
   const target = expected.body;
   if (
-    !equal(environment(config.Env ?? []), expected.expectedEnvironment) ||
-    !equal(config.Cmd ?? [], expected.command) ||
-    !equal(config.Entrypoint ?? [], expected.entrypoint) ||
+    !sameJson(environment(config.Env ?? []), expected.expectedEnvironment) ||
+    !sameJson(config.Cmd ?? [], expected.command) ||
+    !sameJson(config.Entrypoint ?? [], expected.entrypoint) ||
     (config.User ?? '') !== target.User ||
     (config.WorkingDir || '/') !== (target.WorkingDir || '/') ||
     config.OpenStdin !== false ||
     config.Tty !== false ||
-    !migrationRecord(config.Healthcheck) ||
-    !equal(config.Healthcheck.Test, ['NONE'])
+    !isRecord(config.Healthcheck) ||
+    !sameJson(config.Healthcheck.Test, ['NONE'])
   )
     throw migrationFailure();
   if (
-    !equal(host.CapDrop, ['ALL']) ||
+    !sameJson(host.CapDrop, ['ALL']) ||
     (host.CapAdd !== null && host.CapAdd !== undefined && (!Array.isArray(host.CapAdd) || host.CapAdd.length > 0)) ||
     !Array.isArray(host.SecurityOpt) ||
     host.SecurityOpt.length !== 1 ||
@@ -261,9 +260,9 @@ function exact(
   )
     throw migrationFailure();
   if (
-    !migrationRecord(host.LogConfig) ||
+    !isRecord(host.LogConfig) ||
     host.LogConfig.Type !== 'none' ||
-    !equal(host.Tmpfs ?? {}, (target.HostConfig as Record<string, unknown>).Tmpfs)
+    !sameJson(host.Tmpfs ?? {}, (target.HostConfig as Record<string, unknown>).Tmpfs)
   )
     throw migrationFailure();
   if (
@@ -272,12 +271,11 @@ function exact(
     value.Mounts.length > definition.mounts.length + definition.temporary.length
   )
     throw migrationFailure();
-  if (new Set(value.Mounts.map((mount) => (migrationRecord(mount) ? mount.Destination : null))).size !== value.Mounts.length)
-    throw migrationFailure();
-  const binds = value.Mounts.filter((mount) => migrationRecord(mount) && mount.Type === 'bind');
+  if (new Set(value.Mounts.map((mount) => (isRecord(mount) ? mount.Destination : null))).size !== value.Mounts.length) throw migrationFailure();
+  const binds = value.Mounts.filter((mount) => isRecord(mount) && mount.Type === 'bind');
   if (binds.length !== definition.mounts.length) throw migrationFailure();
   for (const mount of value.Mounts) {
-    if (!migrationRecord(mount)) throw migrationFailure();
+    if (!isRecord(mount)) throw migrationFailure();
     if (mount.Type === 'tmpfs' && definition.temporary.some((entry) => entry.target === mount.Destination)) continue;
     if (
       mount.Type !== 'bind' ||
@@ -290,6 +288,13 @@ function exact(
   if (migrationHash(expected.body) !== row.specSha256) throw migrationFailure();
 }
 
+async function inspectExact(docker: Dockerode, containerId: string, signal: AbortSignal, ...match: Tail<Parameters<typeof exact>>) {
+  const value = await inspectMigrationContainer(docker, containerId, signal);
+  if (!value) throw migrationFailure();
+  exact(value, ...match);
+  return value;
+}
+
 /** Executes only a checkpointed, storage-bound operation. The command join remains separate. */
 export class AppMigrationRunner {
   constructor(
@@ -297,7 +302,7 @@ export class AppMigrationRunner {
     private readonly storage: AppStorageWitness,
   ) {}
 
-  async run(plans: readonly Plan[], cancellation?: AbortSignal) {
+  run(plans: readonly Plan[], cancellation?: AbortSignal) {
     return this.journal.exclusive(() => this.runSelected(plans, cancellation));
   }
   private async runSelected(plans: readonly Plan[], cancellation?: AbortSignal) {
@@ -309,11 +314,7 @@ export class AppMigrationRunner {
     await this.journal.verifyCheckpoint();
     try {
       if (first.phase === 'migrations-complete') {
-        await this.storage.use(async (docker, observed) => {
-          if (migrationStorageHash(observed) !== first.storageSha256) throw migrationFailure();
-          await requireMigrationAppStopped(docker, first, observed);
-          await inventory(docker, first, AbortSignal.timeout(30_000));
-        });
+        await this.storage.use((docker, observed) => this.requireStopped(docker, observed));
         return;
       }
       for (const image of first.operation.images) {
@@ -321,28 +322,26 @@ export class AppMigrationRunner {
         const previous = state.runners.find((row) => row.migrationId === image.migrationId);
         if (previous && ['terminal', 'removed'].includes(previous.phase)) {
           if (previous.exitCode !== 0) throw migrationFailure();
-          await this.storage.use(async (docker, observed) => {
-            if (migrationStorageHash(observed) !== state.storageSha256) throw migrationFailure();
-            await requireMigrationAppStopped(docker, state, observed);
-            await inventory(docker, state, AbortSignal.timeout(30_000));
-          });
+          await this.storage.use((docker, observed) => this.requireStopped(docker, observed));
           continue;
         }
         const plan = byId.get(image.migrationId);
         if (!plan) throw migrationFailure();
         await this.one(plan, cancellation);
       }
-      await this.storage.use(async (docker, observed) => {
-        const state = await this.journal.read();
-        if (migrationStorageHash(observed) !== state.storageSha256) throw migrationFailure();
-        await requireMigrationAppStopped(docker, state, observed);
-        await inventory(docker, state, AbortSignal.timeout(30_000));
-      });
+      await this.storage.use((docker, observed) => this.requireStopped(docker, observed));
       await this.journal.finishMigrations();
     } catch {
       await this.journal.requireRecovery();
       throw migrationFailure();
     }
+  }
+
+  private async requireStopped(docker: Dockerode, observed: Readonly<AppStorageObservation>, signal = AbortSignal.timeout(30_000)) {
+    const state = await this.journal.read();
+    if (migrationStorageHash(observed) !== state.storageSha256) throw migrationFailure();
+    await requireMigrationAppStopped(docker, state, observed);
+    return { state, known: await inventory(docker, state, signal) };
   }
 
   async verifyRollbackWriters(plans: readonly Plan[]) {
@@ -384,12 +383,10 @@ export class AppMigrationRunner {
     try {
       await this.journal.verifyCheckpoint();
       await this.storage.use(async (docker, observed) => {
-        if (migrationStorageHash(observed) !== initial.storageSha256 || observed.containerPath !== localDirectory) throw migrationFailure();
+        if (observed.containerPath !== localDirectory) throw migrationFailure();
         // A terminal phase alone is not evidence that a writer is still stopped.
         const quiescent = async () => {
-          const state = await this.journal.read();
-          await requireMigrationAppStopped(docker, state, observed);
-          const known = await inventory(docker, state, signal);
+          const { state, known } = await this.requireStopped(docker, observed, signal);
           for (const row of state.runners) {
             if (row.phase === 'removed' || row.phase === 'terminal') continue;
             let current = known.get(row.migrationId);
@@ -408,9 +405,7 @@ export class AppMigrationRunner {
               const containerId = current.Id;
               do {
                 cleanup.throwIfAborted();
-                current = (await inspectMigrationContainer(docker, containerId, cleanup)) ?? undefined;
-                if (!current) throw migrationFailure();
-                exact(current, expected, state, row, plan.definition);
+                current = await inspectExact(docker, containerId, cleanup, expected, state, row, plan.definition);
                 if (!migrationStopped(current.State)) await new Promise((resolve) => setTimeout(resolve, 50));
               } while (!migrationStopped(current.State));
             }
@@ -420,8 +415,7 @@ export class AppMigrationRunner {
         };
         await quiescent();
         if (initial.phase === 'restored') return;
-        let state = await this.journal.read();
-        let attempt = state.restores.at(-1);
+        let attempt = (await this.journal.read()).restores.at(-1);
         if (attempt && attempt.phase !== 'abandoned') {
           const location = path.join(this.journal.directory, `restore-${attempt.id}`);
           const swap = await BackupDirectorySwap.open(location, { id: attempt.id, root: localDirectory });
@@ -431,18 +425,13 @@ export class AppMigrationRunner {
           }
           if (attempt.phase === 'promoting') {
             // A lost commit reply is read-only reconciliation; incomplete moves roll back before retry.
-            let committed = false;
-            try {
-              await swap.commit();
-              committed = true;
-            } catch {
-              await swap.rollback();
-              await swap.cleanup();
-            }
-            if (committed) {
-              await this.journal.restoreStep(attempt.id, 'committed');
-              return;
-            }
+            const committed = await swap.commit().then(
+              () => true,
+              () => false,
+            );
+            if (committed) return void (await this.journal.restoreStep(attempt.id, 'committed'));
+            await swap.rollback();
+            await swap.cleanup();
           } else await swap.discardPrepared();
           await this.journal.restoreStep(attempt.id, 'abandoned');
         }
@@ -458,7 +447,7 @@ export class AppMigrationRunner {
         await fs.chown(swap.incomingDirectory, stagingOwner.uid, stagingOwner.gid);
         await fs.chmod(swap.incomingDirectory, 0o700);
         await this.journal.verifyCheckpoint();
-        await swap.seal(signal, { allowAppDataLinks: 'verbatim' });
+        await swap.seal(signal);
         await this.journal.restoreStep(attempt.id, 'staged');
         await quiescent();
         await this.journal.restoreStep(attempt.id, 'promoting');
@@ -466,8 +455,7 @@ export class AppMigrationRunner {
         await quiescent();
         await swap.commit();
         await this.journal.restoreStep(attempt.id, 'committed');
-        state = await this.journal.read();
-        if (state.targetWritesPossible) throw migrationFailure();
+        if ((await this.journal.read()).targetWritesPossible) throw migrationFailure();
         // Retain the failed data in the swap until command/SQL reconciliation completes.
       });
       if ((await this.journal.read()).phase !== 'restored') await this.journal.restored();
@@ -480,10 +468,7 @@ export class AppMigrationRunner {
   private async one(plan: Plan, cancellation?: AbortSignal) {
     const signal = AbortSignal.any([AbortSignal.timeout(10 * 60 * 1000), ...(cancellation ? [cancellation] : [])]);
     await this.storage.use(async (docker, observed) => {
-      let state = await this.journal.read();
-      if (migrationStorageHash(observed) !== state.storageSha256) throw migrationFailure();
-      await requireMigrationAppStopped(docker, state, observed);
-      await inventory(docker, state, signal);
+      let { state } = await this.requireStopped(docker, observed, signal);
       let captured: Recipe | undefined;
       const existing = state.runners.find((row) => row.migrationId === plan.definition.id);
       // Resolve the fixed recipe before writing intent; only exact immutable local image IDs are inspected.
@@ -508,44 +493,39 @@ export class AppMigrationRunner {
           }
           current = (await inventory(docker, state, AbortSignal.timeout(30_000))).get(row.migrationId);
         }
-        if (!current || typeof current.Id !== 'string' || !id.test(current.Id)) throw migrationFailure();
+        if (!current || typeof current.Id !== 'string' || !SHA256.test(current.Id)) throw migrationFailure();
         exact(current, expected, state, row, plan.definition);
-        if (!migrationStopped(current.State) || !migrationRecord(current.State) || current.State.Status !== 'created') throw migrationFailure();
+        if (!migrationStopped(current.State) || !isRecord(current.State) || current.State.Status !== 'created') throw migrationFailure();
         await this.journal.record(row.migrationId, 'created', current.Id);
       }
       state = await this.journal.read();
       const saved = state.runners.find((item) => item.migrationId === row.migrationId);
       if (!saved?.containerId) throw migrationFailure();
-      current = (await inspectMigrationContainer(docker, saved.containerId, signal)) ?? undefined;
-      if (!current) throw migrationFailure();
-      exact(current, expected, state, saved, plan.definition);
+      const containerId = saved.containerId;
+      const inspect = (limit: AbortSignal) => inspectExact(docker, containerId, limit, expected, state, saved, plan.definition);
+      current = await inspect(signal);
       if (saved.phase === 'created') {
-        if (!migrationStopped(current.State) || !migrationRecord(current.State) || current.State.Status !== 'created') throw migrationFailure();
+        if (!migrationStopped(current.State) || !isRecord(current.State) || current.State.Status !== 'created') throw migrationFailure();
         await requireMigrationAppStopped(docker, state, observed);
-        await this.journal.record(saved.migrationId, 'start-intent', saved.containerId);
+        await this.journal.record(saved.migrationId, 'start-intent', containerId);
         try {
-          await migrationEngineRequest(docker, `/containers/${saved.containerId}/start?`, 'POST', {}, signal);
+          await migrationEngineRequest(docker, `/containers/${containerId}/start?`, 'POST', {}, signal);
         } catch {
           /* Never issue a second start: inspect/wait the same owned process. */
         }
       } else if (saved.phase !== 'start-intent') throw migrationFailure();
       try {
-        await migrationEngineRequest(docker, `/containers/${saved.containerId}/wait?`, 'POST', { condition: 'not-running' }, signal);
+        await migrationEngineRequest(docker, `/containers/${containerId}/wait?`, 'POST', { condition: 'not-running' }, signal);
       } catch {
         const cleanup = AbortSignal.timeout(30_000);
-        const beforeKill = await inspectMigrationContainer(docker, saved.containerId, cleanup);
-        if (!beforeKill) throw migrationFailure();
-        exact(beforeKill, expected, state, saved, plan.definition);
-        if (!migrationStopped(beforeKill.State))
-          await migrationEngineRequest(docker, `/containers/${saved.containerId}/kill?`, 'POST', { signal: 'KILL' }, cleanup).catch(() => undefined);
+        if (!migrationStopped((await inspect(cleanup)).State))
+          await migrationEngineRequest(docker, `/containers/${containerId}/kill?`, 'POST', { signal: 'KILL' }, cleanup).catch(() => undefined);
       }
-      const terminal = await inspectMigrationContainer(docker, saved.containerId, AbortSignal.timeout(30_000));
-      if (!terminal) throw migrationFailure();
-      exact(terminal, expected, state, saved, plan.definition);
+      const terminal = await inspect(AbortSignal.timeout(30_000));
       const end = terminal.State;
       if (
         !migrationStopped(end) ||
-        !migrationRecord(end) ||
+        !isRecord(end) ||
         end.Status !== 'exited' ||
         typeof end.StartedAt !== 'string' ||
         end.StartedAt.startsWith('0001-') ||
@@ -557,7 +537,7 @@ export class AppMigrationRunner {
         Number(end.ExitCode) > 255
       )
         throw migrationFailure();
-      await this.journal.record(saved.migrationId, 'terminal', saved.containerId, Number(end.ExitCode), terminalHash(terminal));
+      await this.journal.record(saved.migrationId, 'terminal', containerId, Number(end.ExitCode), terminalHash(terminal));
       if (end.ExitCode !== 0 || signal.aborted) throw migrationFailure();
       await inventory(docker, await this.journal.read(), AbortSignal.timeout(30_000));
     });

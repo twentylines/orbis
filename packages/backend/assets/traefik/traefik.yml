@@ -3,6 +3,7 @@ api:
   insecure: true
 
 providers:
+  providersThrottleDuration: 200ms
   docker:
     endpoint: "unix:///var/run/docker.sock"
     watch: true
@@ -10,6 +11,10 @@ providers:
   file:
     directory: /etc/traefik/dynamic
     watch: true
+
+serversTransport:
+  forwardingTimeouts:
+    dialTimeout: 5s
 
 entryPoints:
   web:

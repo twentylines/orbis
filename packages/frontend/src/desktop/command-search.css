@@ -21,13 +21,9 @@
   filter: none;
   transition: none;
 }
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-system-bar > * {
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-system-bar > *,
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.desktop-search-query input, .desktop-search-closing-label) {
   transition: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-system-bar :is(.desktop-toolbar-content > *, .desktop-system-actions > *) {
-    transition: none;
-  }
 }
 .desktop-search-backdrop {
   position: fixed;
@@ -81,17 +77,13 @@
   border-radius: 20px;
   background: var(--desktop-menu-surface);
   color: var(--desktop-ink);
-  box-shadow: none;
   backdrop-filter: var(--desktop-search-menu-filter);
-  -webkit-backdrop-filter: var(--desktop-search-menu-filter);
   pointer-events: auto;
 }
 .desktop-search-surface[data-glass-blur="true"] .desktop-search-dropdown {
   background: var(--desktop-menu-surface);
 }
-.desktop-search-surface[data-closing="true"] {
-  pointer-events: none;
-}
+.desktop-search-surface[data-closing="true"],
 .desktop-search-surface[data-closing="true"] :is(.desktop-search-input, .desktop-search-dropdown) {
   pointer-events: none;
 }
@@ -120,23 +112,6 @@
 }
 .desktop-search-input input {
   transition: opacity 90ms ease;
-}
-.desktop-search-surface[data-closing="true"] .desktop-search-query input {
-  opacity: 0;
-}
-.desktop-search-surface[data-closing="true"] .desktop-search-closing-label {
-  opacity: 1;
-}
-@media (prefers-reduced-motion: reduce) {
-  .desktop-search-query input,
-  .desktop-search-closing-label {
-    transition: none;
-  }
-}
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.desktop-search-query input, .desktop-search-closing-label) {
-  transition: none;
-}
-.desktop-search-input input {
   min-width: 0;
   flex: 1;
   min-height: 0;
@@ -150,7 +125,9 @@
   font-size: 0.8125rem;
   line-height: 1.45;
   appearance: none;
-  -webkit-appearance: none;
+}
+.desktop-search-surface[data-closing="true"] .desktop-search-closing-label {
+  opacity: 1;
 }
 .desktop-search-input input::placeholder {
   color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
@@ -178,15 +155,20 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
     outline-offset: -3px;
   }
 }
-.desktop-search-input input::-webkit-search-cancel-button {
+.desktop-search-input input::-webkit-search-cancel-button,
+.desktop-search-dropdown[data-compact="true"] .desktop-search-footer,
+.desktop-search-result-control .form-check-label:empty {
   display: none;
 }
-.desktop-search-close {
+.desktop-search-close,
+.desktop-search-result-icon {
   display: grid;
   place-items: center;
   flex: none;
   width: 40px;
   height: 40px;
+}
+.desktop-search-close {
   padding: 0;
   border: 1px solid transparent;
   border-radius: 11px;
@@ -196,6 +178,7 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
     opacity 90ms ease-out,
     background-color 140ms ease;
 }
+.desktop-search-surface[data-closing="true"] .desktop-search-query input,
 .desktop-search-surface[data-closing="true"] .desktop-search-close {
   opacity: 0;
 }
@@ -222,15 +205,18 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   border: 0;
   margin: 0;
 }
-.desktop-search-discovery button {
+.desktop-search-discovery button,
+.desktop-search-result-action {
   min-height: 44px;
-  padding: 8px 14px;
   border: 1px solid var(--desktop-line);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+.desktop-search-discovery button {
+  padding: 8px 14px;
   border-radius: 11px;
   background: transparent;
   color: var(--desktop-muted);
-  font: inherit;
-  font-size: 0.8125rem;
   font-weight: 600;
   transition:
     background 160ms ease,
@@ -247,11 +233,9 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   margin: -4px;
   scroll-padding: 8px;
 }
-.desktop-search-dropdown[data-compact="true"] .desktop-search-discovery button {
+.desktop-search-dropdown[data-compact="true"] .desktop-search-discovery button,
+.desktop-search-calculator > button > svg {
   flex: none;
-}
-.desktop-search-dropdown[data-compact="true"] .desktop-search-footer {
-  display: none;
 }
 .desktop-search-group .desktop-search-browse {
   margin-left: auto;
@@ -266,7 +250,8 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
 .desktop-search-group {
   margin-bottom: 24px;
 }
-.desktop-search-group h3 {
+.desktop-search-group h3,
+.desktop-search-calculator h3 {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -312,16 +297,12 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
     border-color 180ms ease;
 }
 .desktop-search-result:has(.desktop-search-result-main:hover),
-.desktop-search-result:focus-within {
+.desktop-search-result:focus-within,
+.desktop-search-calculator > button:hover {
   background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
   border-color: var(--desktop-muted);
 }
 .desktop-search-result-icon {
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
   color: var(--desktop-ink);
 }
 .desktop-search-result-text {
@@ -343,7 +324,8 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.desktop-search-result-control {
+.desktop-search-result-control,
+.desktop-search-app-tools {
   display: flex;
   align-items: center;
   padding-inline-end: 16px;
@@ -352,18 +334,13 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   container-type: inline-size;
 }
 .desktop-search-app-tools {
-  display: flex;
-  align-items: center;
   gap: 8px;
-  padding-inline-end: 16px;
 }
 .desktop-search-app-commands {
   display: none;
-  min-width: 0;
   margin: 0;
   gap: 8px;
   padding: 0;
-  border: 0;
 }
 :is(.desktop-search-app-commands, .desktop-search-app-menu) [data-app-command="start"] {
   --search-command-ink: var(--desktop-positive);
@@ -401,18 +378,18 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   padding: 0;
   min-height: 44px;
 }
-.desktop-search-result-control .form-check-label:empty {
-  display: none;
+.desktop-search-result-feedback,
+.desktop-search-footer {
+  display: flex;
+  flex-wrap: wrap;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
 }
 .desktop-search-result-feedback {
   grid-column: 1 / -1;
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   padding: 0 16px 12px;
-  color: var(--desktop-muted);
-  font-size: 0.75rem;
   overflow-wrap: anywhere;
 }
 .desktop-search-result-feedback button {
@@ -424,14 +401,10 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
 }
 .desktop-search-result-action {
   max-width: 10em;
-  min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--desktop-line);
   border-radius: 10px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent);
   color: var(--desktop-ink);
-  font: inherit;
-  font-size: 0.8125rem;
   line-height: 1.4;
 }
 .desktop-search-feedback p {
@@ -445,8 +418,7 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
     grid-template-columns: 40px minmax(0, 1fr);
   }
   .desktop-search-result-icon {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1;
   }
   .desktop-search-result-text {
     grid-column: 1 / -1;
@@ -461,19 +433,20 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   min-height: 40px;
 }
 .desktop-search-footer {
-  display: flex;
-  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
   flex: none;
   padding: 14px 24px;
   border-top: 1px solid var(--desktop-line);
-  color: var(--desktop-muted);
-  font-size: 0.75rem;
 }
 .desktop-search-surface button:focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: -4px;
+}
+@media (max-width: 1100px) {
+  .desktop-search-closing-label {
+    display: none;
+  }
 }
 @media (max-width: 600px) {
   .desktop-search-input {
@@ -494,6 +467,9 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   }
 }
 @media (prefers-reduced-motion: reduce) {
+  .desktop-system-bar :is(.desktop-toolbar-content > *, .desktop-system-actions > *),
+  .desktop-search-query input,
+  .desktop-search-closing-label,
   .desktop-search-result {
     transition: none;
   }
@@ -502,32 +478,21 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   margin-bottom: 24px;
   min-width: 0;
 }
-.desktop-search-calculator h3 {
+.desktop-search-calculator > button,
+.desktop-search-palettes > button {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin: 0 0 12px;
-  font-size: 0.9375rem;
+  border: 1px solid var(--desktop-line);
+  color: var(--desktop-ink);
 }
 .desktop-search-calculator > button {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
   gap: 18px;
   width: 100%;
   padding: 20px;
-  border: 1px solid var(--desktop-line);
   border-radius: 16px;
   background: color-mix(in srgb, var(--desktop-ink) 4%, transparent);
-  color: var(--desktop-ink);
   text-align: left;
-}
-.desktop-search-calculator > button:hover {
-  background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
-  border-color: var(--desktop-muted);
-}
-.desktop-search-calculator > button > svg {
-  flex: none;
 }
 .desktop-search-calculation,
 .desktop-search-calculation-state {
@@ -587,16 +552,12 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   gap: 12px;
 }
 .desktop-search-palettes > button {
-  display: flex;
-  align-items: center;
   gap: 12px;
   min-height: 60px;
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--desktop-line);
   border-radius: 14px;
   background: transparent;
-  color: var(--desktop-ink);
   text-align: start;
 }
 .desktop-search-palettes > button[aria-pressed="true"] {
@@ -620,9 +581,7 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
 }
 
 .desktop-search-setting-choices {
-  min-width: 0;
   margin: 0;
-  border: 0;
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;

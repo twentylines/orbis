@@ -42,25 +42,14 @@ export function frameworkJsonDataAllows(value: unknown, depth = 0, budget = { no
 }
 
 export function frameworkSettingAllows(setting: FrameworkSetting, value: unknown, assets: readonly FrameworkAsset[]): boolean {
-  switch (setting.kind) {
-    case 'boolean':
-      return typeof value === 'boolean';
-    case 'colour':
-      return value === null || (typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value));
-    case 'enum':
-      return setting.options.some((option) => option.value === value);
-    case 'asset':
-      return value === null || assets.some((asset) => asset.id === value && asset.kind === setting.assetKind);
-    case 'integer':
-      return (
-        value === null ||
-        (typeof value === 'number' &&
-          Number.isSafeInteger(value) &&
-          value >= setting.min &&
-          value <= setting.max &&
-          (value - setting.min) % setting.step === 0)
-      );
-  }
+  if (setting.kind === 'boolean') return typeof value === 'boolean';
+  if (setting.kind === 'enum') return setting.options.some((option) => option.value === value);
+  if (value === null) return true;
+  if (setting.kind === 'asset') return assets.some((asset) => asset.id === value && asset.kind === setting.assetKind);
+  if (setting.kind === 'colour') return typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value);
+  return (
+    Number.isSafeInteger(value) && Number(value) >= setting.min && Number(value) <= setting.max && (Number(value) - setting.min) % setting.step === 0
+  );
 }
 
 export function validateThemeFrameworkDocument(value: unknown): FrameworkValidationResult {

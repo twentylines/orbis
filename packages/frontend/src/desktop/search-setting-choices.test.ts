@@ -21,6 +21,20 @@ test('direct search choices preserve per-app overrides and unrelated appearance 
   expect(searchSettingChoices('density', preferences).filter(({ selected }) => selected)).toHaveLength(1);
 });
 
+test('the menu style keeps the bar behaviour it replaces', () => {
+  let preferences = structuredClone(defaultDesktopPreferences);
+  const choose = (id: string, value: string) => {
+    preferences = { ...preferences, ...searchSettingChoices(id, preferences).find((item) => item.value === value)?.patch };
+  };
+  const selected = (id: string) => searchSettingChoices(id, preferences).find((item) => item.selected)?.value;
+  expect(selected('menu-style')).toBe('bar');
+  choose('menu-bar', 'auto');
+  choose('menu-style', 'corner');
+  expect(selected('menu-style')).toBe('corner');
+  choose('menu-style', 'bar');
+  expect(selected('menu-bar')).toBe('auto');
+});
+
 test('menu bar defaults to scroll, saves one behaviour and preserves pinned apps', () => {
   let preferences = structuredClone(defaultDesktopPreferences);
   preferences.appearance.dockPins = ['example:store'];

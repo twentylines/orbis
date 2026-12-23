@@ -91,13 +91,6 @@ describe('install recovery review', () => {
     expect(await f.review.review(urn)).toMatchObject({ state: 'held', hold: { requestId: record.requestId, phase: 'spent', reservation } });
   });
 
-  it('keeps historical non-versioned receipts reviewable without inventing a version match', async () => {
-    const f = setup();
-    const record = receipt();
-    const { version: _version, ...legacy } = app;
-    await reserveInstallRequest(directory, urn, record, async () => legacy);
-    expect(await f.review.review(urn)).toMatchObject({ state: 'held', hold: { requestId: record.requestId, reservation: 'matches' } });
-  });
   it('reports a changed version for a version-bound receipt without authorizing any release', async () => {
     const f = setup();
     const record = receipt();
@@ -146,7 +139,7 @@ describe('install recovery review', () => {
       } else if (issue === 'multiple') {
         await fs.writeFile(path.join(receiptDirectory, randomUUID()), '', { mode: 0o600 });
       } else if (issue === 'wrong app') {
-        await fs.writeFile(file, JSON.stringify([1, record.owner, 42, 1000, 'other', 'store', false]));
+        await fs.writeFile(file, JSON.stringify([2, record.owner, 42, 1000, 'other', 'store', false, app.version]));
       } else {
         f.apps.getAppByUrn.mockImplementation(async () => {
           await fs.rename(file, path.join(receiptDirectory, randomUUID()));

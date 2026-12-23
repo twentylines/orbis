@@ -1,5 +1,5 @@
-import { expect } from 'bun:test';
-import { act } from 'react';
+import { expect, mock } from 'bun:test';
+import { act, type ReactElement } from 'react';
 const events = new EventTarget();
 // React mounts its real provider/hooks; the null-output host does not model browser layout.
 const doc = {
@@ -61,13 +61,19 @@ Object.assign(globalThis, {
   IS_REACT_ACT_ENVIRONMENT: true,
 });
 const { createRoot } = await import('react-dom/client');
-const { SettingsSaveProvider, SettingsSaveActivity } = await import('../pages/settings-save');
+let activity = false;
+mock.module('@/desktop/route-header-status', () => ({
+  RouteHeaderStatus: ({ children }: { children: ReactElement<{ pending: boolean }> }) => {
+    activity = children.props.pending;
+    return null;
+  },
+}));
+const { SettingsSaveProvider, SettingsSaveStatus } = await import('../pages/settings-save');
 const { useDebouncedPreferenceSave } = await import('../hooks/use-debounced-preference-save');
 const scenario = process.argv[2] ?? '';
 let controller = new AbortController();
 let draft: string | null = null;
 let backgroundSaving = false;
-let activity = false;
 let saveState!: ReturnType<typeof useDebouncedPreferenceSave>;
 const commits: string[] = [];
 const deferred = () => {
@@ -93,8 +99,7 @@ function Probe() {
     },
     { signal: controller.signal, delay: scenario === 'global-session-prepare' || scenario === 'global-unmount' ? 60 : 0 },
   );
-  activity = SettingsSaveActivity()?.props.pending ?? false;
-  return null;
+  return <SettingsSaveStatus />;
 }
 const container = {
   nodeType: 1,

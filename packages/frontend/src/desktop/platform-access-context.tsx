@@ -2,14 +2,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useMemo, type PropsWithChildren } from 'react';
 import { useUserContext } from '@/context/user-context';
 import {
-  appsOnDashboardTailnet,
+  appsOnDashboard,
   hasNativeTailscale,
   isTailscaleAddress,
   pairedPlatformAccessKey,
   parsePlatformAccess,
   parsePrivateAppRoutes,
   readPlatformAccess,
-  endpointsOnDashboardTailnet,
+  endpointsOnDashboard,
   type PrivateAppAccessList,
   type PlatformAccessStatus,
   type PrivateTransportEndpoints,
@@ -58,15 +58,15 @@ export function PlatformAccessProvider({ children }: PropsWithChildren) {
     queryKey: ['orbis-platform-access', 'apps', dashboardUrl],
     queryFn: ({ signal }) => readPlatformAccess('/apps', parsePrivateAppRoutes, [signal, sessionAbortSignal]),
     enabled: Boolean(dashboardUrl),
-    refetchInterval: ({ state }) => (Array.from(state.data?.apps?.values() ?? []).some((app) => app.reason === 'checking') ? 1500 : 30_000),
+    refetchInterval: 30_000,
     ...queryBehavior,
   });
   const routes = useMemo(() => {
     if (!dashboardUrl || apps.isError || !apps.data) return undefined;
     return {
-      apps: appsOnDashboardTailnet(apps.data.apps, dashboardUrl),
-      tcpEndpoints: endpointsOnDashboardTailnet(apps.data.tcpEndpoints, dashboardUrl),
-      udpEndpoints: endpointsOnDashboardTailnet(apps.data.udpEndpoints, dashboardUrl),
+      apps: appsOnDashboard(apps.data.apps, dashboardUrl),
+      tcpEndpoints: endpointsOnDashboard(apps.data.tcpEndpoints, dashboardUrl),
+      udpEndpoints: endpointsOnDashboard(apps.data.udpEndpoints, dashboardUrl),
     };
   }, [apps.data, apps.isError, dashboardUrl]);
   return (

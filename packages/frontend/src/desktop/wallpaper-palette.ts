@@ -90,27 +90,3 @@ export function selectWallpaperColours(pixels: ArrayLike<number>): WallpaperColo
     accent: hex(accent.hue, clamp(accent.saturation * 1.25, chromatic ? 0.56 : 0, 0.95), clamp(accent.light, 0.36, 0.55)),
   };
 }
-
-export async function extractWallpaperColours(source: string, signal: AbortSignal): Promise<WallpaperColours> {
-  signal.throwIfAborted();
-  const image = new Image();
-  image.crossOrigin = 'anonymous';
-  const aborted = () => {
-    image.src = '';
-  };
-  signal.addEventListener('abort', aborted, { once: true });
-  try {
-    image.src = source;
-    await image.decode();
-    signal.throwIfAborted();
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 96;
-    const context = canvas.getContext('2d', { willReadFrequently: true });
-    if (!context || !image.naturalWidth || !image.naturalHeight) throw new Error('Wallpaper colours are unavailable.');
-    context.drawImage(image, 0, 0, 96, 96);
-    return selectWallpaperColours(context.getImageData(0, 0, 96, 96).data);
-  } finally {
-    signal.removeEventListener('abort', aborted);
-    image.src = '';
-  }
-}

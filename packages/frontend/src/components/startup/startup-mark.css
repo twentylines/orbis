@@ -30,7 +30,8 @@
 .orbis-startup-mark[data-ready="true"] {
   opacity: 1;
 }
-.orbis-startup-mark[data-resuming] {
+.orbis-startup-mark[data-resuming],
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-mark {
   transition: none;
 }
 :where(.orbis-startup-mark[data-variation="setup"]) > .orbis-startup-orbit {
@@ -54,7 +55,9 @@
   position: absolute;
   inset: 0;
 }
-.orbis-startup-mark[data-variation="workspace"][data-ready] .orbis-startup-beacon {
+.orbis-startup-mark[data-variation="workspace"][data-ready] .orbis-startup-beacon,
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-orbit,
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-mark[data-variation="workspace"] .orbis-startup-beacon {
   animation: none;
 }
 :where(.orbis-startup-mark[data-determinate]) > .orbis-startup-orbit {
@@ -71,26 +74,12 @@
   .orbis-startup-mark {
     transition: none;
   }
-  .orbis-startup-orbit {
-    animation: none;
-  }
+  .orbis-startup-orbit,
   .orbis-startup-mark[data-variation="workspace"] .orbis-startup-beacon {
     animation: none;
   }
 }
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-mark {
-  transition: none;
-}
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-orbit {
-  animation: none;
-}
-:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-mark[data-variation="workspace"] .orbis-startup-beacon {
-  animation: none;
-}
 @media (forced-colors: active) {
-  .orbis-startup-mark {
-    background: transparent;
-  }
   .orbis-startup-orbit {
     fill: CanvasText;
   }

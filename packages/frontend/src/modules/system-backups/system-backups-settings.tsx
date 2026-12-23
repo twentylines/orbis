@@ -1,21 +1,20 @@
-import { BackupEncryptionFields, backupEncryptionPassphrase } from './backup-encryption-fields';
-export { BackupEncryptionFields, backupEncryptionPassphrase };
+import { orbisRelease } from '@/desktop/orbis-version';
+import { BackupAccountFields } from './backup-account-fields';
+import { backupEncryptionPassphrase } from './backup-encryption-fields';
 import { useRestoreDeparture } from '@/components/recovery-progress/use-restore-departure';
 import { armAcceptedRestore, clearMatchingRestoreContinuity, operationContinuityStorage } from '@/components/recovery-progress/operation-continuity';
 import { readOperationStatus } from '@/components/recovery-progress/operation-status';
 import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
-import { measuredPercent, restorePresentation, restoreFailureReason } from '@/components/recovery-progress/restore-presentation';
+import { measuredPercent, restorePresentation } from '@/components/recovery-progress/restore-presentation';
 import { Link } from 'react-router';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
-import { BackupRetentionSettings } from './backup-retention-settings';
 import { SettingsHeaderAction, useSettingsHeaderActionAvailable } from '@/modules/settings/pages/settings-save';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { Alert, InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
@@ -28,7 +27,6 @@ import {
   importSavedBackup,
   downloadBackup,
   readBackups,
-  startExport,
   uploadBackup,
   type BackupCredentials,
 } from './backup-api';
@@ -40,14 +38,14 @@ import {
   restoreJobSchema,
   restoreStatusSchema,
   importJobSchema,
+  importRunning,
   type BackupReview,
-  type BackupSnapshot,
   type ExportJob,
   type ImportJob,
   type RestoreJob,
 } from './contracts';
 import { isAcceptedRestoreReconnect, shouldStopBackupStatusPolling } from './backup-reconnection';
-import { restoreAfterReview, reviewForRestore } from './review-for-restore';
+import { restoreAfterReview, reviewForRestore, submitRestore } from './review-for-restore';
 import { backupFileFamily } from './backup-file-family';
 import { SettingsBundleSettings } from './settings-bundle-settings';
 import { acceptRestoreAttempt, beginRestoreAttempt, restoreCanResume, restoreForAttempt, type RestoreAttempt } from './restore-attempt';
@@ -58,52 +56,36 @@ import type { BackupRemovalRect } from './backup-removal-position';
 import './system-backups-settings.css';
 
 type Action =
-  | { kind: 'export' }
   | { kind: 'upload' }
   | { kind: 'review'; job: ImportJob }
   | { kind: 'restore'; job: ImportJob }
-  | { kind: 'download' | 'recover-export'; job: ExportJob }
-  | { kind: 'cancel-restore' | 'recover-restore' | 'reuse'; job: RestoreJob };
+  | { kind: 'download'; job: ExportJob }
+  | { kind: 'cancel-restore' | 'reuse'; job: RestoreJob };
 const stageLabels: Record<string, string> = {
   preparing: 'Preparing',
-  inventory: 'Checking files',
-  quiescing: 'Pausing apps',
   database: 'Processing database',
   copying: 'Copying app data',
-  archiving: 'Creating archive',
   encrypting: 'Encrypting archive',
-  resuming: 'Restarting apps',
   complete: 'Complete',
   upload: 'Uploading',
-  opening: 'Opening archive',
   inspecting: 'Checking files',
-  checking: 'Checking requirements',
-  files: 'Preparing app data',
-  sealing: 'Verifying prepared data',
-  prepared: 'Ready to restore',
 };
 const actionLabels = {
-  export: 'Create encrypted backup',
   upload: 'Upload encrypted backup',
   review: 'Verify backup',
   reuse: 'Restore saved backup',
   restore: 'Restore backup',
   download: 'Download encrypted backup',
-  'recover-export': 'Recover apps',
   'cancel-restore': 'Stop restore',
-  'recover-restore': 'Recover server',
 };
 
 const submitLabels: Record<Action['kind'], string> = {
-  export: 'Continue',
   upload: 'Restore',
   review: 'Restore',
   reuse: 'Restore',
   restore: 'Restore',
   download: 'Download',
-  'recover-export': 'Recover',
   'cancel-restore': 'Stop',
-  'recover-restore': 'Recover',
 };
 
 export function BackupDownloadReady({
@@ -118,7 +100,7 @@ export function BackupDownloadReady({
   if (job.status !== 'succeeded') return null;
   return (
     <div className="system-backups-download-ready">
-      <p>Save the encrypted backup to your computer.</p>
+      <p>{job.local ? 'This backup has no password. Anyone with the file can open it.' : 'Save the encrypted backup to your computer.'}</p>
       <Button type="button" intent="primary" disabled={disabled} onClick={(event) => onDownload(event.currentTarget)}>
         Download
       </Button>
@@ -126,39 +108,9 @@ export function BackupDownloadReady({
   );
 }
 
-export function exportForDisplay(snapshot: BackupSnapshot | undefined, accepted: ExportJob | null): ExportJob | null {
-  return (accepted && snapshot?.exports.jobs.find((job) => job.id === accepted.id)) || accepted;
-}
+const exportName = (job: ExportJob) => [new Date(job.createdAt).toLocaleString(), job.label].filter(Boolean).join(' · ');
 
-export function acceptedExportStatusError(error: unknown, job: ExportJob | null | undefined): string | null {
-  if (!error || job?.status !== 'running') return null;
-  const auth = error instanceof BackupApiError && (error.status === 401 || error.status === 403) ? ` ${error.message}` : '';
-  return `Backup started. Waiting for its status.${auth}`;
-}
-
-export function BackupMediaOption({ checked, disabled, onChange }: { checked: boolean; disabled: boolean; onChange: (value: boolean) => void }) {
-  return (
-    <div>
-      <Checkbox checked={checked} disabled={disabled} onCheckedChange={onChange} label="Include media libraries" />
-      <p>Orbis settings, accounts and managed app data are included. Shared media is excluded unless you select this option.</p>
-    </div>
-  );
-}
-
-export function exportStatusPollingInterval(
-  snapshot: BackupSnapshot | undefined,
-  visible: boolean,
-  accepted: ExportJob | null,
-  error?: unknown,
-): number | false {
-  const awaitingList = accepted && !snapshot?.exports.jobs.some((job) => job.id === accepted.id);
-  if (shouldStopBackupStatusPolling(error, snapshot) && !(awaitingList && error instanceof BackupApiError && error.status === 404)) return false;
-  if (visible && awaitingList) return 2500;
-  return backupPollingInterval(snapshot, visible);
-}
-
-type ArchiveKeyMode = 'account-password' | 'passphrase';
-type BackupField = 'password' | 'totpCode' | 'passphrase' | 'repeatPassphrase' | 'keyMode' | 'confirmation' | 'file';
+type BackupField = 'password' | 'totpCode' | 'passphrase' | 'confirmation' | 'file';
 export class BackupFormError extends Error {
   constructor(
     public readonly field: BackupField,
@@ -167,45 +119,30 @@ export class BackupFormError extends Error {
     super(message);
   }
 }
+type ProofOptions = { kind: Action['kind']; uploadFromServer?: boolean; restoreProofRequired?: boolean; backupProofRequired?: boolean };
+const proofNeeded = ({ kind, uploadFromServer, restoreProofRequired, backupProofRequired }: ProofOptions) =>
+  Boolean(kind === 'download' ? backupProofRequired : restoreProofRequired || (uploadFromServer && backupProofRequired));
+
 export function prepareBackupSubmission(
   form: Pick<HTMLFormElement, 'querySelectorAll'>,
   values: FormData,
-  options: {
-    kind: Action['kind'];
-    totpEnabled: boolean;
-    useAccountPassword: boolean;
-    archiveKeyMode: ArchiveKeyMode | null;
-    fileValid: boolean;
-    restoreValid: boolean;
-    uploadFromServer?: boolean;
-    restoreProofRequired?: boolean;
-    backupProofRequired?: boolean;
-  },
+  options: ProofOptions & { totpEnabled: boolean; fileValid: boolean; restoreValid: boolean; unlocked?: boolean },
 ) {
   const password = values.get('password');
   const code = values.get('totpCode');
-  const needsCredentials =
-    (['export', 'download', 'recover-export'].includes(options.kind)
-      ? options.backupProofRequired === true
-      : options.restoreProofRequired === true) ||
-    (options.uploadFromServer === true && options.backupProofRequired === true);
+  const needsCredentials = proofNeeded(options);
   if (needsCredentials && (typeof password !== 'string' || !password.length || password.length > 1024))
     throw new BackupFormError('password', 'Enter this server’s current account password.');
   if (needsCredentials && (options.totpEnabled || (code !== null && code !== '')) && (typeof code !== 'string' || !/^\d{6}$/.test(code)))
     throw new BackupFormError('totpCode', 'Enter the six-digit authentication code for this account.');
   let passphrase = '';
-  if (options.kind === 'export' || options.kind === 'review' || options.kind === 'upload' || options.kind === 'reuse') {
-    const keyField = options.kind === 'export' && options.useAccountPassword ? 'password' : 'passphrase';
-    if ((options.kind === 'upload' || options.kind === 'review' || options.kind === 'reuse') && needsCredentials) {
-      const supplied = values.get('passphrase');
-      if (!supplied && typeof password === 'string') values.set('passphrase', password);
-    }
-    if (typeof values.get(keyField) !== 'string') throw new BackupFormError(keyField, 'Enter the backup key.');
+  if (!options.unlocked && ['review', 'upload', 'reuse'].includes(options.kind)) {
+    if (needsCredentials && !values.get('passphrase') && password !== null) values.set('passphrase', password);
+    if (typeof values.get('passphrase') !== 'string') throw new BackupFormError('passphrase', 'Enter the backup key.');
     try {
-      passphrase = backupEncryptionPassphrase(values, options.kind === 'export' ? 'export' : 'review', options.useAccountPassword);
+      passphrase = backupEncryptionPassphrase(values, 'review', false);
     } catch (error) {
-      const repeat = error instanceof Error && error.message === 'The backup passphrases did not match. Enter them again.';
-      throw new BackupFormError(repeat ? 'repeatPassphrase' : keyField, error instanceof Error ? error.message : 'Check the backup key.');
+      throw new BackupFormError('passphrase', error instanceof Error ? error.message : 'Check the backup key.');
     }
   }
   if (options.kind === 'upload' && !options.fileValid) throw new BackupFormError('file', 'Choose a complete encrypted Orbis backup file.');
@@ -218,59 +155,6 @@ export function prepareBackupSubmission(
     } satisfies BackupCredentials,
     passphrase,
   };
-}
-
-export function BackupArchiveKeyFields({
-  mode,
-  disabled,
-  onChange,
-  id,
-}: {
-  mode: ArchiveKeyMode | null;
-  disabled: boolean;
-  onChange: (mode: ArchiveKeyMode) => void;
-  id: string;
-}) {
-  return (
-    <div className="system-backups-archive-key">
-      <p id={`${id}-key-label`}>How was this backup encrypted?</p>
-      <SelectionGroup role="group" aria-labelledby={`${id}-key-label`}>
-        <Button
-          id={`${id}-keyMode`}
-          type="button"
-          variant="outline"
-          aria-pressed={mode === 'account-password'}
-          disabled={disabled}
-          onClick={() => onChange('account-password')}
-        >
-          Account password
-        </Button>
-        <Button type="button" variant="outline" aria-pressed={mode === 'passphrase'} disabled={disabled} onClick={() => onChange('passphrase')}>
-          Separate passphrase
-        </Button>
-      </SelectionGroup>
-      {mode ? (
-        <Input
-          name="passphrase"
-          id={`${id}-passphrase`}
-          label={mode === 'account-password' ? 'Original account password' : 'Backup passphrase'}
-          type="password"
-          autoComplete="off"
-          minLength={8}
-          maxLength={1024}
-          required
-          disabled={disabled}
-        />
-      ) : null}
-      <p>
-        {mode === 'account-password'
-          ? 'Use the account password from when this backup was created.'
-          : mode === 'passphrase'
-            ? 'Use the separate passphrase chosen when this backup was created.'
-            : 'Existing backups do not record this choice. Choose the key you used when creating it.'}
-      </p>
-    </div>
-  );
 }
 
 function Review({ review }: { review: BackupReview }) {
@@ -290,7 +174,7 @@ function Review({ review }: { review: BackupReview }) {
         <div>
           <dt>Versions</dt>
           <dd>
-            Orbis {review.orbisVersion} · Runtipi base {review.runtipiVersion}
+            {orbisRelease(review.orbisVersion)} · Runtipi base {review.runtipiVersion}
           </dd>
         </div>
         <div>
@@ -336,31 +220,26 @@ function Review({ review }: { review: BackupReview }) {
 }
 
 type BackupSettingsProps = {
-  allowCreate?: boolean;
-  restoreOnly?: boolean;
+  /** Lists saved full backups in Settings. Every other use restores one. */
+  downloadsOnly?: boolean;
   recoveryScene?: boolean;
   embedded?: boolean;
   initialImportId?: string;
   onActivityChange?: (active: boolean) => void;
   onDismiss?: () => void;
-  recoveryActions?: ReactNode;
   initialFile?: File;
   onReturn?: () => void;
-  downloadsOnly?: boolean;
 };
 
 export function SystemBackupsSettings({
-  allowCreate = true,
-  restoreOnly = false,
+  downloadsOnly = false,
   recoveryScene = false,
   embedded = false,
   initialImportId,
   onActivityChange,
   onDismiss,
-  recoveryActions,
   initialFile,
   onReturn,
-  downloadsOnly = false,
 }: BackupSettingsProps = {}) {
   const id = useId();
   const reduced = useReducedMotion();
@@ -373,29 +252,21 @@ export function SystemBackupsSettings({
     retry: false,
   });
   const visible = useWindowVisible();
-  const [acceptedExport, setAcceptedExport] = useState<ExportJob | null>(null);
   const status = useQuery({
     queryKey: ['orbis-full-backups', user?.id],
     queryFn: ({ signal }) => readBackups(signal),
     enabled: visible && user?.operator === true,
     retry: false,
-    refetchInterval: (query) => {
-      const error = query.state.error;
-      return exportStatusPollingInterval(query.state.data, visible, acceptedExport, error);
-    },
+    refetchInterval: ({ state }) => !shouldStopBackupStatusPolling(state.error, state.data) && backupPollingInterval(state.data, visible),
     refetchIntervalInBackground: false,
   });
-  const [action, setAction] = useState<Action | null>(() =>
-    initialFile || (restoreOnly && embedded && !initialImportId) ? { kind: 'upload' } : null,
-  );
+  const [action, setAction] = useState<Action | null>(() => (initialFile || (embedded && !initialImportId) ? { kind: 'upload' } : null));
   const [restoreSource, setRestoreSource] = useState<'upload' | 'server'>('upload');
   const [savedBackupId, setSavedBackupId] = useState('');
   const [file, setFile] = useState<File | null>(initialFile ?? null);
+  const [fileUnlocked, setFileUnlocked] = useState(false);
   const [settingsFile, setSettingsFile] = useState<File | null>(null);
   const fileGeneration = useRef(0);
-  const [useAccountPassword, setUseAccountPassword] = useState(true);
-  const [includeMedia, setIncludeMedia] = useState(false);
-  const [archiveKeyMode, setArchiveKeyMode] = useState<ArchiveKeyMode | null>(null);
   const [wizardOpen, setWizardOpen] = useState(Boolean(initialFile) && !embedded);
   const [restoreAttempt, setRestoreAttempt] = useState<RestoreAttempt | null>(null);
   const [, setRestoreSettled] = useState(0);
@@ -418,7 +289,6 @@ export function SystemBackupsSettings({
   const [upload, setUpload] = useState<{ completed: number; total: number; confirmed: boolean } | null>(null);
   const abort = useRef<AbortController | null>(null);
   const downloadCleanup = useRef<(() => void) | null>(null);
-  const creationDownloads = useRef(new Set<string>());
   const credentialsForm = useRef<HTMLFormElement | null>(null);
   const filePicker = useRef<HTMLInputElement | null>(null);
   const mounted = useRef(true);
@@ -432,6 +302,16 @@ export function SystemBackupsSettings({
   const seededImport = useRef<string | null>(null);
   const actionOpener = useRef<HTMLElement | null>(null);
   const actionKeyboard = useRef(false);
+  const clearFeedback = useCallback(() => {
+    setUpload(null);
+    setError(null);
+    setNotice(null);
+  }, []);
+  const showImport = useCallback((job: ImportJob | null) => {
+    setAction(job ? { kind: canRestore(job, Date.now()) ? 'restore' : 'review', job } : { kind: 'upload' });
+    setWizardJob(job && { kind: 'import', id: job.id });
+    setWizardPurpose(job ? 'review' : 'upload');
+  }, []);
   const chooseAction = (next: Action) => {
     fileGeneration.current += 1;
     formOpenedAt.current = Date.now();
@@ -439,14 +319,10 @@ export function SystemBackupsSettings({
     actionOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     actionKeyboard.current = actionOpener.current?.matches(':focus-visible') ?? false;
     credentialsForm.current?.reset();
-    setError(null);
-    setNotice(null);
-    setUpload(null);
-    setUseAccountPassword(true);
-    setArchiveKeyMode(null);
+    clearFeedback();
     setWizardJob(
-      'job' in next && ['review', 'restore', 'download', 'recover-export'].includes(next.kind)
-        ? { kind: next.kind === 'download' || next.kind === 'recover-export' ? 'export' : 'import', id: next.job.id }
+      'job' in next && ['review', 'restore', 'download'].includes(next.kind)
+        ? { kind: next.kind === 'download' ? 'export' : 'import', id: next.job.id }
         : null,
     );
     setWizardPurpose(next.kind);
@@ -473,30 +349,23 @@ export function SystemBackupsSettings({
     } else if (!removalActive.current && (embedded || !wizardOpen) && actionOpener.current?.isConnected) actionOpener.current.focus();
   }, [action, embedded, wizardOpen]);
   const data = status.data;
-  const trackedExport = exportForDisplay(data, acceptedExport);
-  useEffect(() => {
-    if (acceptedExport && data?.exports.jobs.some((job) => job.id === acceptedExport.id)) setAcceptedExport(null);
-  }, [acceptedExport, data]);
   const savedBackups = (data?.exports.jobs ?? []).filter((job) => savedBackupEligible(job)).sort((a, b) => b.createdAt - a.createdAt);
   const selectedSavedBackup = savedBackups.find((job) => job.id === savedBackupId);
   useEffect(() => {
     if (!initialImportId || guidedImportCleared || seededImport.current === initialImportId || action || busy) return;
     const job = data?.imports.jobs.find((entry) => entry.id === initialImportId);
-    if (!job || ['uploading', 'reviewing', 'preparing'].includes(job.status)) return;
-    if (job.uploadedBytes <= 0) {
-      setGuidedImportCleared(true);
-      setAction({ kind: 'upload' });
-      setWizardPurpose('upload');
-      return;
-    }
-    seededImport.current = initialImportId;
-    setArchiveKeyMode(null);
-    setAction({ kind: canRestore(job, Date.now()) ? 'restore' : 'review', job });
-    setWizardJob({ kind: 'import', id: job.id });
-    setWizardPurpose('review');
-    if (!embedded) setWizardOpen(true);
-  }, [initialImportId, guidedImportCleared, data, action, busy, embedded]);
+    if (!job || importRunning(job)) return;
+    if (job.uploadedBytes <= 0) setGuidedImportCleared(true);
+    else seededImport.current = initialImportId;
+    showImport(job.uploadedBytes > 0 ? job : null);
+  }, [initialImportId, guidedImportCleared, data, action, busy, showImport]);
   const restore = restoreForAttempt(restoreAttempt, data?.restore.job);
+  const unlocked =
+    action?.kind === 'upload'
+      ? restoreSource === 'server'
+        ? selectedSavedBackup?.local === true
+        : fileUnlocked
+      : (action?.kind === 'review' || action?.kind === 'reuse') && action.job.local === true;
   const terminalRestore = Boolean(restore && ['succeeded', 'rolled-back'].includes(restore.status));
   const terminalAuthority = useQuery({
     queryKey: ['orbis-restore-terminal-authority', user.id, terminalRestore ? restore?.id : null],
@@ -509,25 +378,16 @@ export function SystemBackupsSettings({
   const restoreSettled = !status.isError && !terminalAuthority.isError && restoreCanResume(restore, terminalAuthority.data);
   const awaitingAcceptedRestore = awaitingRestore.current && !restoreSettled;
   const terminalChecking = terminalRestore && !restoreSettled;
-  const guidedImportId = restoreOnly && embedded && !guidedImportCleared ? initialImportId : undefined;
+  const guidedImportId = guidedImportCleared ? undefined : initialImportId;
   const visibleImports = guidedImportId ? data?.imports.jobs.filter((job) => job.id === guidedImportId) : data?.imports.jobs;
   const selectedImport = visibleImports?.find((job) => job.id === guidedImportId);
   const activeImport = wizardJob?.kind === 'import' ? data?.imports.jobs.find((job) => job.id === wizardJob.id) : selectedImport;
-  const importRunning = activeImport && ['uploading', 'reviewing', 'preparing'].includes(activeImport.status) ? activeImport : undefined;
-  const showImportSummary = !guidedImportId || !action || ['uploading', 'reviewing', 'preparing'].includes(selectedImport?.status ?? '');
-  const restoreActive = Boolean(restore && (!terminalRestore || restore.needsRecovery));
+  const runningImport = activeImport && importRunning(activeImport) ? activeImport : undefined;
+  const exportRunning = data?.exports.jobs.some((job) => job.status === 'running');
+  const restoreActive = Boolean(restore && !terminalRestore);
   useEffect(() => {
     const reset = data?.exports.resetGeneration;
-    if (
-      !reset ||
-      observedReset.current === reset.id ||
-      restoreActive ||
-      data?.restore.job?.needsRecovery ||
-      busy ||
-      importRunning ||
-      data?.exports.jobs.some((job) => job.status === 'running' || job.needsRecovery || job.restartRequired)
-    )
-      return;
+    if (!reset || observedReset.current === reset.id || restoreActive || busy || runningImport || exportRunning) return;
     observedReset.current = reset.id;
     if (formOpenedAt.current >= reset.createdAt) return;
     abort.current?.abort();
@@ -536,25 +396,24 @@ export function SystemBackupsSettings({
     credentialsForm.current?.reset();
     setRestoreAttempt(null);
     setFile(null);
-    setUpload(null);
+    clearFeedback();
     setWizardJob(null);
     setWizardOpen(false);
-    setError(null);
-    setNotice(null);
     setGuidedImportCleared(true);
-    setAction(embedded && restoreOnly ? { kind: 'upload' } : null);
-  }, [data, restoreActive, busy, importRunning, embedded, restoreOnly]);
+    setAction(embedded ? { kind: 'upload' } : null);
+  }, [data, restoreActive, busy, runningImport, exportRunning, embedded, clearFeedback]);
+  const locked = busy || stoppingPreparation || restoreActive || terminalChecking || awaitingAcceptedRestore;
   const continuity = useRestoreDeparture(restore?.status === 'rolled-back' ? null : restore, status.isError);
   useEffect(() => {
-    if (restore && ['ready', 'running', 'recovery-required'].includes(restore.status)) awaitingRestore.current = true;
+    if (restore && restore.status === 'running') awaitingRestore.current = true;
     if (restoreSettled && awaitingRestore.current) {
       awaitingRestore.current = false;
       setRestoreSettled((value) => value + 1);
     }
   }, [restore, restoreSettled]);
   useEffect(() => {
-    onActivityChange?.(busy || stoppingPreparation || Boolean(importRunning) || restoreActive || terminalChecking || awaitingAcceptedRestore);
-  }, [busy, stoppingPreparation, importRunning, restoreActive, terminalChecking, awaitingAcceptedRestore, onActivityChange]);
+    onActivityChange?.(locked || Boolean(runningImport));
+  }, [locked, runningImport, onActivityChange]);
   useEffect(() => {
     if (!error || busy || awaitingAcceptedRestore || !activeImport || !canRestore(activeImport, Date.now())) return;
     if (action?.kind === 'upload' || action?.kind === 'review') {
@@ -563,15 +422,7 @@ export function SystemBackupsSettings({
     }
   }, [error, busy, awaitingAcceptedRestore, activeImport, action?.kind]);
   useEffect(() => () => onActivityChange?.(false), [onActivityChange]);
-  const working =
-    busy ||
-    stoppingPreparation ||
-    restoreActive ||
-    terminalChecking ||
-    awaitingAcceptedRestore ||
-    Boolean(trackedExport && (trackedExport.status === 'running' || trackedExport.needsRecovery || trackedExport.restartRequired)) ||
-    Boolean(data?.exports.jobs.some((job) => job.status === 'running' || job.needsRecovery || job.restartRequired)) ||
-    Boolean(data?.imports.jobs.some((job) => ['uploading', 'reviewing', 'preparing'].includes(job.status)));
+  const working = locked || Boolean(exportRunning) || Boolean(data?.imports.jobs.some(importRunning));
   const refresh = () => {
     void status.refetch();
     if (terminalRestore) void terminalAuthority.refetch();
@@ -637,7 +488,6 @@ export function SystemBackupsSettings({
   const submitAction = (action: Action, form: Pick<HTMLFormElement, 'querySelector' | 'querySelectorAll'>, values: FormData) => {
     if (running.current) return;
     if (action.kind === 'reuse' && retryArchiveKey.current?.restoreId === action.job.id) values.set('passphrase', retryArchiveKey.current.passphrase);
-    const confirmation = 'replace-server';
     let submission: ReturnType<typeof prepareBackupSubmission>;
     try {
       if (action.kind === 'upload' && restoreSource === 'server' && !selectedSavedBackup)
@@ -645,13 +495,10 @@ export function SystemBackupsSettings({
       submission = prepareBackupSubmission(form, values, {
         kind: action.kind,
         totpEnabled: Boolean(user?.totpEnabled),
-        useAccountPassword,
-        archiveKeyMode,
         fileValid: restoreSource === 'server' ? Boolean(selectedSavedBackup) : Boolean(file && file.size >= 52),
         uploadFromServer: action.kind === 'upload' && restoreSource === 'server',
-        restoreProofRequired:
-          accountSecurity.data?.requireRestoreAuthentication === true ||
-          ((action.kind === 'cancel-restore' || action.kind === 'recover-restore') && action.job.requiresFreshAuthentication === true),
+        restoreProofRequired: accountSecurity.data?.requireRestoreAuthentication === true,
+        unlocked,
         backupProofRequired: accountSecurity.data?.requireCaptureAuthentication === true,
         restoreValid: action.kind !== 'restore' || (canRestore(action.job, Date.now()) && Boolean(action.job.review)),
       });
@@ -659,7 +506,7 @@ export function SystemBackupsSettings({
       setError(reason instanceof Error ? reason.message : 'Check the backup password or passphrase.');
       if (reason instanceof BackupFormError) {
         const target =
-          reason.field === 'keyMode' || reason.field === 'file'
+          reason.field === 'file'
             ? form.querySelector<HTMLElement>(`[id="${id}-${reason.field}"]`)
             : form.querySelector<HTMLElement>(`[name="${reason.field}"]`);
         target?.focus();
@@ -668,46 +515,39 @@ export function SystemBackupsSettings({
     }
     const { credentials, passphrase } = submission;
     const selected = action;
-    const newAttempt = ['upload', 'review', 'restore', 'reuse'].includes(selected.kind) ? beginRestoreAttempt(data?.restore.job) : null;
+    const newAttempt = ['download', 'cancel-restore'].includes(selected.kind) ? null : beginRestoreAttempt(data?.restore.job);
     if (newAttempt) setRestoreAttempt(newAttempt);
     const work = run(
       async (signal) => {
-        const verifyAndRestore = async (job: ImportJob) => {
+        const acceptRestore = async (send: (onSubmit: () => void) => Promise<unknown>) => {
           let accepted: unknown;
           try {
-            accepted = await restoreAfterReview(job.id, passphrase, credentials, signal, backupRequest, () => {
+            accepted = await send(() => {
               awaitingRestore.current = true;
             });
-          } catch (error) {
-            if (error instanceof BackupApiError && error.status >= 400 && error.status < 500) awaitingRestore.current = false;
-            throw error;
+          } catch (failure) {
+            if (failure instanceof BackupApiError && failure.status >= 400 && failure.status < 500) awaitingRestore.current = false;
+            throw failure;
           }
           const acceptedJob = restoreJobSchema.allows(accepted) ? accepted : restoreStatusSchema.allows(accepted) ? accepted.job : null;
-          if (!acceptedJob) {
-            awaitingRestore.current = true;
-            throw new Error('Restore status could not be confirmed. Refresh status before trying again.');
-          }
+          if (!acceptedJob) throw new Error('Restore status could not be confirmed. Refresh status before trying again.');
           if (newAttempt) setRestoreAttempt(acceptRestoreAttempt(newAttempt, acceptedJob));
           retryArchiveKey.current = passphrase ? { restoreId: acceptedJob.id, passphrase } : null;
-          if (acceptedJob) {
-            try {
-              armAcceptedRestore(acceptedJob.id, sessionStorage);
-            } catch {
-              /* Status polling can establish a started restore. */
-            }
+          try {
+            armAcceptedRestore(acceptedJob.id, sessionStorage);
+          } catch {
+            /* Status polling can still establish a started restore. */
           }
-          awaitingRestore.current = true;
           setNotice('Restore accepted. Keep this page open while Orbis reconnects and checks completion.');
         };
-        if (selected.kind === 'export') {
-          const job = await startExport(credentials, passphrase, signal, includeMedia);
-          if (job.creationDownloadAvailable) creationDownloads.current.add(job.id);
-          if (mounted.current) {
-            setAcceptedExport(job);
-            setWizardJob({ kind: 'export', id: job.id });
-            setIncludeMedia(false);
-          }
-        } else if (selected.kind === 'upload') {
+        const reviewUpload = async (importId: string) => {
+          const reviewed = await reviewForRestore(importId, passphrase, signal);
+          setRestoreAttempt(null);
+          setWizardPurpose('restore');
+          setAction({ kind: 'restore', job: reviewed });
+          setNotice('Backup verified. Review its contents before restoring.');
+        };
+        if (selected.kind === 'upload') {
           let uploadedJob: ImportJob;
           if (restoreSource === 'server') {
             if (!selectedSavedBackup || !savedBackupEligible(selectedSavedBackup)) throw new Error('Choose an available server backup.');
@@ -729,88 +569,27 @@ export function SystemBackupsSettings({
             });
             if (mounted.current) setUpload({ completed: file.size, total: file.size, confirmed: true });
           }
-          const reviewed = await reviewForRestore(uploadedJob.id, passphrase, signal);
-          setRestoreAttempt(null);
-          setWizardPurpose('restore');
-          setAction({ kind: 'restore', job: reviewed });
-          setNotice('Backup verified. Review its contents before restoring.');
+          await reviewUpload(uploadedJob.id);
         } else if (selected.kind === 'reuse') {
           const reused = await backupRequest(`/restores/${selected.job.id}/reuse`, 'POST', {}, signal);
           if (!importJobSchema.allows(reused) || reused.status !== 'uploaded')
             throw new Error('The saved restore archive is unavailable. Your recovery files have been preserved.');
           setWizardJob({ kind: 'import', id: reused.id });
-          await verifyAndRestore(reused);
+          await acceptRestore((sent) => restoreAfterReview(reused.id, passphrase, credentials, signal, undefined, sent));
         } else if (selected.kind === 'review') {
-          const reviewed = await reviewForRestore(selected.job.id, passphrase, signal);
-          setRestoreAttempt(null);
-          setWizardPurpose('restore');
-          setAction({ kind: 'restore', job: reviewed });
-          setNotice('Backup verified. Review its contents before restoring.');
+          await reviewUpload(selected.job.id);
         } else if (selected.kind === 'download') {
-          downloadCleanup.current?.();
-          downloadCleanup.current = downloadBackup(selected.job.id, credentials, (message) => {
-            if (mounted.current) setError(message);
-          });
-          setNotice('Download requested. Your browser shows its progress and confirms when the file has been saved.');
+          startDownload(selected.job.id, credentials);
         } else if (selected.kind === 'restore') {
-          if (!canRestore(selected.job, Date.now()) || !selected.job.review) throw new Error('Verify this backup again before restoring.');
-          awaitingRestore.current = true;
-          let accepted: unknown;
-          try {
-            accepted = await backupRequest(
-              '/restores',
-              'POST',
-              {
-                ...(credentials.password ? credentials : {}),
-                importId: selected.job.id,
-                manifestSha256: selected.job.review.manifestSha256,
-                confirmation,
-              },
-              signal,
-            );
-          } catch (failure) {
-            if (failure instanceof BackupApiError && failure.status >= 400 && failure.status < 500) awaitingRestore.current = false;
-            throw failure;
-          }
-          const acceptedJob = restoreJobSchema.allows(accepted) ? accepted : restoreStatusSchema.allows(accepted) ? accepted.job : null;
-          if (!acceptedJob) {
-            awaitingRestore.current = true;
-            throw new Error('Restore status could not be confirmed. Refresh status before trying again.');
-          }
-          if (newAttempt) setRestoreAttempt(acceptRestoreAttempt(newAttempt, acceptedJob));
-          retryArchiveKey.current = passphrase ? { restoreId: acceptedJob.id, passphrase } : null;
-          if (acceptedJob) {
-            try {
-              armAcceptedRestore(acceptedJob.id, sessionStorage);
-            } catch {
-              /* Status polling can still establish a started restore. */
-            }
-          }
-          awaitingRestore.current = true;
-          setNotice('Restore accepted. Keep this page open while Orbis reconnects and checks completion.');
+          await acceptRestore(async (sent) => submitRestore(selected.job, credentials, signal, undefined, sent));
         } else {
-          const path =
-            selected.kind === 'recover-export'
-              ? `/${selected.job.id}/recover`
-              : `/restores/${selected.job.id}/${selected.kind === 'cancel-restore' ? 'cancel' : 'recover'}`;
-          await backupRequest(path, 'POST', credentials.password ? credentials : {}, signal);
+          await backupRequest(`/restores/${selected.job.id}/cancel`, 'POST', credentials.password ? credentials : {}, signal);
         }
         if (mounted.current && selected.kind !== 'upload' && selected.kind !== 'review') setAction(null);
       },
       {
         onError: (message) => {
           if (!awaitingRestore.current && newAttempt) setRestoreAttempt(null);
-          if (
-            selected.kind === 'reuse' &&
-            message === 'This saved archive belongs to another account. Sign in with its owner or choose an encrypted backup file.'
-          ) {
-            retryArchiveKey.current = null;
-            setGuidedImportCleared(true);
-            setAction({ kind: 'upload' });
-            setWizardJob(null);
-            setWizardPurpose('upload');
-            setUpload(null);
-          }
           setError(message);
         },
       },
@@ -838,29 +617,31 @@ export function SystemBackupsSettings({
     if (!embedded) setWizardOpen(true);
     submitAction(next, { querySelectorAll: () => [] as unknown as NodeListOf<HTMLInputElement>, querySelector: () => null }, values);
   };
-  const dismissForm = () => {
-    if (running.current || stoppingPreparation || restoreActive || awaitingAcceptedRestore || terminalChecking) return;
+  const closeWizard = () => {
+    if (locked) return;
     fileGeneration.current += 1;
-    retryArchiveKey.current = null;
     credentialsForm.current?.reset();
-    setUpload(null);
-    setError(null);
-    setNotice(null);
+    clearFeedback();
+    setAction(null);
+    setFile(null);
+    setWizardOpen(false);
+    onReturn?.();
+  };
+  const dismissForm = () => {
+    if (running.current || locked) return;
+    retryArchiveKey.current = null;
     setRestoreAttempt(null);
-    if (embedded && onDismiss) {
+    if (!embedded) {
+      closeWizard();
+      return;
+    }
+    fileGeneration.current += 1;
+    credentialsForm.current?.reset();
+    clearFeedback();
+    if (onDismiss) {
       onActivityChange?.(false);
       onDismiss();
-    } else if (embedded) {
-      const retained = action && 'job' in action && ['review', 'restore'].includes(action.kind) ? (action.job as ImportJob) : null;
-      setAction(retained ? { kind: canRestore(retained, Date.now()) ? 'restore' : 'review', job: retained } : { kind: 'upload' });
-      setWizardJob(retained ? { kind: 'import', id: retained.id } : null);
-      setWizardPurpose(retained ? 'review' : 'upload');
-    } else {
-      setAction(null);
-      setFile(null);
-      setWizardOpen(false);
-      onReturn?.();
-    }
+    } else showImport(action?.kind === 'review' || action?.kind === 'restore' ? action.job : null);
   };
   const cancelPreparation = async () => {
     if (cancelPreparationRequested.current || restoreActive || awaitingRestore.current) return;
@@ -876,23 +657,13 @@ export function SystemBackupsSettings({
       await status.refetch();
       if (!mounted.current) return;
       setRestoreAttempt(null);
-      setUpload(null);
+      clearFeedback();
       retryArchiveKey.current = null;
-      setNotice(null);
-      setError(null);
       credentialsForm.current?.reset();
       if (embedded && onDismiss) {
         onActivityChange?.(false);
         onDismiss();
-      } else {
-        setAction(
-          embedded && retained && retained.uploadedBytes > 0
-            ? { kind: canRestore(retained, Date.now()) ? 'restore' : 'review', job: retained }
-            : { kind: 'upload' },
-        );
-        setWizardJob(embedded && retained && retained.uploadedBytes > 0 ? { kind: 'import', id: retained.id } : null);
-        setWizardPurpose(embedded && retained && retained.uploadedBytes > 0 ? 'review' : 'upload');
-      }
+      } else showImport(embedded && retained && retained.uploadedBytes > 0 ? retained : null);
     } catch (failure) {
       if (mounted.current) setError(failure instanceof Error ? failure.message : 'Backup cancellation could not be confirmed. Check status.');
     } finally {
@@ -917,91 +688,64 @@ export function SystemBackupsSettings({
       else setAction({ kind: 'upload' });
     }
   };
-  const simpleAction = (path: string, method = 'POST') =>
+  const simpleAction = (path: string) =>
     void run(async (signal) => {
-      await backupRequest(path, method, undefined, signal);
+      await backupRequest(path, 'POST', undefined, signal);
     });
   const missing = status.error instanceof BackupApiError && status.error.status === 404;
   const reconnectingAcceptedRestore = status.isError && isAcceptedRestoreReconnect(status.error, restore?.status, awaitingRestore.current);
-  const currentExport =
-    wizardJob?.kind === 'export'
-      ? (data?.exports.jobs.find((job) => job.id === wizardJob.id) ?? (trackedExport?.id === wizardJob.id ? trackedExport : null))
-      : null;
-  const exportStatusError = status.isError ? acceptedExportStatusError(status.error, currentExport) : null;
   const unavailable = !data || !data.exports.available || !data.imports.available || status.isError;
   const phraseNeeded =
-    action?.kind === 'review' || action?.kind === 'upload' || (action?.kind === 'reuse' && retryArchiveKey.current?.restoreId !== action.job.id);
+    !unlocked &&
+    (action?.kind === 'review' || action?.kind === 'upload' || (action?.kind === 'reuse' && retryArchiveKey.current?.restoreId !== action.job.id));
   const needsCredentials =
-    Boolean(
-      action &&
-        (['export', 'download', 'recover-export'].includes(action.kind)
-          ? accountSecurity.data?.requireCaptureAuthentication
-          : accountSecurity.data?.requireRestoreAuthentication ||
-            (action.kind === 'upload' && restoreSource === 'server' && accountSecurity.data?.requireCaptureAuthentication)),
-    ) || Boolean((action?.kind === 'cancel-restore' || action?.kind === 'recover-restore') && action.job.requiresFreshAuthentication);
-  const accountEncryption = action?.kind === 'export' && useAccountPassword;
+    action !== null &&
+    proofNeeded({
+      kind: action.kind,
+      uploadFromServer: action.kind === 'upload' && restoreSource === 'server',
+      restoreProofRequired: accountSecurity.data?.requireRestoreAuthentication,
+      backupProofRequired: accountSecurity.data?.requireCaptureAuthentication,
+    });
   const destructive = action?.kind === 'restore';
-  const downloadCreated = (job: ExportJob, opener: HTMLButtonElement) => {
-    const keyboard = opener.matches(':focus-visible');
+  const startDownload = (jobId: string, credentials: Partial<BackupCredentials>) => {
+    downloadCleanup.current?.();
+    downloadCleanup.current = downloadBackup(jobId, credentials, (message) => {
+      if (mounted.current) setError(message);
+    });
+    setNotice('Download requested. Your browser shows its progress and confirms when the file has been saved.');
+  };
+  const requestDownload = (job: ExportJob, opener: HTMLButtonElement) => {
     if (accountSecurity.isPending || accountSecurity.isError) {
       setError('Account security could not be checked. Retry before downloading.');
       return;
     }
-    if (!accountSecurity.data?.requireCaptureAuthentication) {
-      downloadCleanup.current?.();
-      downloadCleanup.current = downloadBackup(job.id, {}, (message) => {
-        if (mounted.current) setError(message);
-      });
-      setNotice('Download requested. Your browser shows its progress and confirms when the file has been saved.');
+    if (!accountSecurity.data.requireCaptureAuthentication) {
+      startDownload(job.id, {});
       return;
     }
-    const confirmLaterDownload = () => {
-      chooseAction({ kind: 'download', job });
-      actionOpener.current = opener;
-      actionKeyboard.current = keyboard;
-    };
-    if (!creationDownloads.current.delete(job.id)) {
-      confirmLaterDownload();
-      return;
-    }
-    downloadCleanup.current?.();
-    downloadCleanup.current = downloadBackup(job.id, { creationSession: true }, (message) => {
-      if (!mounted.current) return;
-      confirmLaterDownload();
-      setError(message);
-    });
-    setNotice('Download requested. Your browser shows its progress and confirms when the file has been saved.');
+    const keyboard = opener.matches(':focus-visible');
+    chooseAction({ kind: 'download', job });
+    actionOpener.current = opener;
+    actionKeyboard.current = keyboard;
   };
   const renderExportJob = (job: ExportJob, inWizard = false) => (
-    <article className="system-backups-job" data-ready={(job.status === 'succeeded' && !job.needsRecovery) || undefined} key={job.id}>
-      <h4>{new Date(job.createdAt).toLocaleString()}</h4>
-      <p role={job.status === 'failed' || job.status === 'interrupted' ? 'alert' : undefined}>
-        {job.status === 'failed'
-          ? 'Backup failed. '
-          : job.status === 'interrupted'
-            ? 'Backup interrupted. '
-            : job.status === 'cancelled'
-              ? 'Backup cancelled. '
-              : ''}
+    <article className="system-backups-job" data-ready={job.status === 'succeeded' || undefined} key={job.id}>
+      <h4>{exportName(job)}</h4>
+      <p role={job.status === 'failed' ? 'alert' : undefined}>
+        {job.status === 'failed' ? 'Backup failed. ' : job.status === 'cancelled' ? 'Backup cancelled. ' : ''}
         {job.message}
       </p>
       {job.status === 'running' ? (
         <RecoveryProgress label={`Backup · ${stageLabels[job.stage] ?? 'Checking progress'}`} completed={job.completedBytes} total={job.totalBytes} />
       ) : null}
-      {job.restartRequired ? <p role="alert">Apps have recovered. Restart Orbis to finish recovery before making further changes.</p> : null}
-      <BackupDownloadReady job={job} disabled={busy || status.isError || !data} onDownload={(opener) => downloadCreated(job, opener)} />
+      <BackupDownloadReady job={job} disabled={busy || status.isError || !data} onDownload={(opener) => requestDownload(job, opener)} />
       <div className="system-backups-actions">
         {job.status === 'running' ? (
           <Button variant="outline" disabled={busy || status.isError} onClick={() => simpleAction(`/${job.id}/cancel`)}>
             Cancel backup
           </Button>
         ) : null}
-        {job.needsRecovery && job.status !== 'running' ? (
-          <Button variant="outline" disabled={busy || status.isError} onClick={() => chooseAction({ kind: 'recover-export', job })}>
-            Recover
-          </Button>
-        ) : null}
-        {!inWizard && job.status !== 'running' && !job.needsRecovery ? (
+        {!inWizard && job.status !== 'running' ? (
           <BackupRemoveTrigger
             disabled={busy || status.isError}
             onClick={(event) => openRemoval({ kind: 'export', id: job.id }, event.currentTarget)}
@@ -1014,7 +758,7 @@ export function SystemBackupsSettings({
     <article className="system-backups-job" key={job.id}>
       <h4>{new Date(job.createdAt).toLocaleString()}</h4>
       <p>{job.message}</p>
-      {['uploading', 'reviewing', 'preparing'].includes(job.status) ? (
+      {importRunning(job) ? (
         <RecoveryProgress
           label={`Verification · ${stageLabels[job.stage] ?? 'Checking progress'}`}
           completed={job.completedBytes}
@@ -1024,7 +768,7 @@ export function SystemBackupsSettings({
       {job.review ? <Review review={job.review} /> : null}
       {job.reviewExpiresAt ? <p>Review expires {new Date(job.reviewExpiresAt).toLocaleTimeString()}. Verify again if it expires.</p> : null}
       <div className="system-backups-actions">
-        {job.uploadedBytes > 0 && !['uploading', 'reviewing', 'preparing'].includes(job.status) ? (
+        {job.uploadedBytes > 0 && !importRunning(job) ? (
           <Button
             intent="danger"
             disabled={working || status.isError}
@@ -1038,7 +782,7 @@ export function SystemBackupsSettings({
             Cancel
           </Button>
         ) : null}
-        {inWizard || ['uploading', 'reviewing', 'preparing'].includes(job.status) ? null : (
+        {inWizard || importRunning(job) ? null : (
           <BackupRemoveTrigger
             disabled={busy || restoreActive || status.isError}
             onClick={(event) => openRemoval({ kind: 'import', id: job.id }, event.currentTarget)}
@@ -1047,35 +791,28 @@ export function SystemBackupsSettings({
       </div>
     </article>
   );
+  const sceneRestore = restore ? restorePresentation(restore, status.isError) : undefined;
   const restorePanel =
     restore && dismissedRestoreId !== restore.id ? (
       <article className="system-backups-job" aria-labelledby={`${id}-restore`}>
         <h3 id={`${id}-restore`}>Server restore</h3>
         <output>{restore.message}</output>
-        {restoreFailureReason(restore) ? <p>{restoreFailureReason(restore)}</p> : null}
-        {restore.preparation ? (
+        {restore.status === 'running' ? (
           <RecoveryProgress
-            label={`Preparation · ${stageLabels[restore.preparation.stage] ?? 'Checking progress'}`}
-            completed={restore.preparation.stage === 'database' ? restore.preparation.records : restore.preparation.completedBytes}
-            total={restore.preparation.stage === 'database' ? restore.preparation.totalRecords : restore.preparation.totalBytes}
-            unit={restore.preparation.stage === 'database' ? 'records' : 'bytes'}
+            label={sceneRestore?.status ?? 'Restoring this server'}
+            completed={restore.percent ?? 0}
+            total={restore.percent === null ? null : 100}
+            unit="percent"
           />
         ) : null}
-        {!restore.preparation && ['ready', 'running'].includes(restore.status) ? <RecoveryProgress label="Restoring this server" /> : null}
         {restore.status === 'succeeded' ? <RecoveryProgress label="Restore complete" completed={0} total={null} settled /> : null}
-        {restore.progressUnavailable ? <p>Detailed progress is unavailable. Recovery controls use the server’s verified restore state.</p> : null}
-        {restore.status === 'running' || restore.status === 'ready' ? (
+        {restore.status === 'running' ? (
           <p>Orbis may disconnect while replacing its configuration and app data. Status is checked automatically when the connection returns.</p>
         ) : null}
         <div className="system-backups-actions">
           {restore.canCancel ? (
             <Button variant="outline" disabled={busy || status.isError} onClick={() => chooseAction({ kind: 'cancel-restore', job: restore })}>
               Cancel
-            </Button>
-          ) : null}
-          {restore.canRecover ? (
-            <Button variant="outline" disabled={busy || status.isError} onClick={() => chooseAction({ kind: 'recover-restore', job: restore })}>
-              Recover
             </Button>
           ) : null}
           {terminalRestore && restoreSettled ? (
@@ -1132,7 +869,7 @@ export function SystemBackupsSettings({
                   <SelectContent>
                     {savedBackups.map((job) => (
                       <SelectItem key={job.id} value={job.id}>
-                        {new Date(job.createdAt).toLocaleString()}
+                        {exportName(job)}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -1151,11 +888,14 @@ export function SystemBackupsSettings({
                       const chosen = event.currentTarget.files?.[0] ?? null;
                       const generation = ++fileGeneration.current;
                       setFile(chosen);
+                      setFileUnlocked(false);
                       setError(null);
                       if (chosen)
                         void backupFileFamily(chosen)
                           .then((family) => {
-                            if (generation === fileGeneration.current && family === 'settings') setSettingsFile(chosen);
+                            if (generation !== fileGeneration.current) return;
+                            setFileUnlocked(family === 'unlocked');
+                            if (family === 'settings') setSettingsFile(chosen);
                           })
                           .catch((failure: unknown) => {
                             if (generation === fileGeneration.current)
@@ -1200,32 +940,9 @@ export function SystemBackupsSettings({
               </p>
             </>
           ) : null}
-          {needsCredentials || accountEncryption ? (
+          {needsCredentials ? (
             <div className="system-backups-fields">
-              <Input
-                name="password"
-                id={`${id}-password`}
-                label={needsCredentials ? 'Current account password' : 'Account password for backup encryption'}
-                type="password"
-                autoComplete="current-password"
-                maxLength={1024}
-                required
-                disabled={busy}
-              />
-              {needsCredentials && user?.totpEnabled ? (
-                <Input
-                  name="totpCode"
-                  id={`${id}-totpCode`}
-                  label="Authentication code"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  pattern="[0-9]{6}"
-                  minLength={6}
-                  maxLength={6}
-                  required
-                  disabled={busy}
-                />
-              ) : null}
+              <BackupAccountFields id={id} label="Current account password" disabled={busy} />
             </div>
           ) : null}
           {phraseNeeded ? (
@@ -1247,20 +964,6 @@ export function SystemBackupsSettings({
                 Retry
               </Button>
             </InlineFeedback>
-          ) : null}
-          {action.kind === 'export' ? (
-            <>
-              <BackupMediaOption checked={includeMedia} disabled={busy} onChange={setIncludeMedia} />
-              <BackupEncryptionFields
-                id={id}
-                useAccountPassword={useAccountPassword}
-                disabled={busy}
-                onChange={(value) => {
-                  setUseAccountPassword(value);
-                  setError(null);
-                }}
-              />
-            </>
           ) : null}
           <div className="system-backups-actions">
             {embedded && action.kind === 'upload' && !onDismiss ? null : (
@@ -1288,7 +991,7 @@ export function SystemBackupsSettings({
                 unavailable ||
                 accountSecurity.isPending ||
                 accountSecurity.isError ||
-                (['export', 'upload', 'review', 'restore', 'reuse'].includes(action.kind) && working) ||
+                (['upload', 'review', 'restore', 'reuse'].includes(action.kind) && working) ||
                 (action.kind === 'upload' && restoreSource === 'upload' && !file) ||
                 (destructive && !canRestore(action.job, Date.now()))
               }
@@ -1319,12 +1022,11 @@ export function SystemBackupsSettings({
       {notice ? <output aria-live="polite">{notice}</output> : null}
     </>
   );
-  const sceneRestore = restore ? restorePresentation(restore, status.isError) : undefined;
   const showRestoreScene = Boolean(restoreActive || awaitingAcceptedRestore || continuity.departing || (busy && action?.kind === 'restore'));
   const showImportScene =
     recoveryScene &&
     !showRestoreScene &&
-    (stoppingPreparation || (!error && Boolean((busy && action && ['upload', 'review', 'reuse'].includes(action.kind)) || importRunning)));
+    (stoppingPreparation || (!error && Boolean((busy && action && ['upload', 'review', 'reuse'].includes(action.kind)) || runningImport)));
   const sceneStatus = showRestoreScene
     ? status.error instanceof BackupApiError && status.error.status === 401
       ? 'Sign in to check restore status'
@@ -1333,40 +1035,24 @@ export function SystemBackupsSettings({
       ? 'Stopping backup preparation'
       : upload && busy && !upload.confirmed
         ? 'Uploading encrypted backup'
-        : importRunning
-          ? (stageLabels[importRunning.stage] ?? 'Checking backup')
+        : runningImport
+          ? (stageLabels[runningImport.stage] ?? 'Checking backup')
           : 'Checking backup';
-  const sceneCompleted = upload && busy && !upload.confirmed ? upload.completed : importRunning?.completedBytes;
-  const sceneTotal = upload && busy && !upload.confirmed ? upload.total : importRunning?.totalBytes;
+  const sceneCompleted = upload && busy && !upload.confirmed ? upload.completed : runningImport?.completedBytes;
+  const sceneTotal = upload && busy && !upload.confirmed ? upload.total : runningImport?.totalBytes;
   const sceneDetail = showRestoreScene
     ? sceneRestore?.detail
     : sceneCompleted !== undefined && sceneTotal != null
       ? `${formatBackupBytes(sceneCompleted)} of ${formatBackupBytes(sceneTotal)}`
       : undefined;
-  const wizardLocked = busy || stoppingPreparation || restoreActive || awaitingAcceptedRestore || terminalChecking;
-  const wizardExport =
-    wizardJob?.kind === 'export'
-      ? (data?.exports.jobs.find((job) => job.id === wizardJob.id) ?? (trackedExport?.id === wizardJob.id ? trackedExport : undefined))
-      : undefined;
+  const wizardExport = wizardJob?.kind === 'export' ? data?.exports.jobs.find((job) => job.id === wizardJob.id) : undefined;
   const wizardImport = wizardJob?.kind === 'import' ? data?.imports.jobs.find((job) => job.id === wizardJob.id) : undefined;
-  const restoringInWizard =
-    restoreActive ||
-    awaitingRestore.current ||
-    wizardPurpose === 'restore' ||
-    wizardPurpose === 'cancel-restore' ||
-    wizardPurpose === 'recover-restore';
-  const closeWizard = () => {
-    if (wizardLocked) return;
-    fileGeneration.current += 1;
-    credentialsForm.current?.reset();
-    setAction(null);
-    setFile(null);
-    setUpload(null);
-    setError(null);
-    setNotice(null);
-    setWizardOpen(false);
-    onReturn?.();
-  };
+  const restoringInWizard = restoreActive || awaitingRestore.current || wizardPurpose === 'restore' || wizardPurpose === 'cancel-restore';
+  const refreshButton = (
+    <Button variant="outline" type="button" onClick={refresh} disabled={status.isFetching || busy}>
+      Refresh
+    </Button>
+  );
   if (settingsFile)
     return (
       <SettingsBundleSettings
@@ -1417,11 +1103,6 @@ export function SystemBackupsSettings({
                 Cancel
               </Button>
             ) : null}
-            {showRestoreScene && restore?.canRecover && !status.isError ? (
-              <Button disabled={busy} onClick={() => chooseAction({ kind: 'recover-restore', job: restore })}>
-                Recover
-              </Button>
-            ) : null}
             {showImportScene && !awaitingRestore.current ? (
               <Button disabled={stoppingPreparation || status.isError} onClick={() => void cancelPreparation()}>
                 {stoppingPreparation ? 'Stopping…' : 'Cancel'}
@@ -1453,40 +1134,21 @@ export function SystemBackupsSettings({
                     Encrypted backup
                   </h3>
                 ) : (
-                  <h2 id={`${id}-title`}>{restoreOnly ? 'Restore a backup' : allowCreate ? 'Full backup & recovery' : 'Older full backups'}</h2>
+                  <h2 id={`${id}-title`}>Restore a backup</h2>
                 )}
-                {hasSettingsHeaderActions && !embedded ? (
-                  <SettingsHeaderAction>
-                    <Button variant="outline" type="button" onClick={refresh} disabled={status.isFetching || busy}>
-                      Refresh
-                    </Button>
-                  </SettingsHeaderAction>
-                ) : (
-                  <Button variant="outline" type="button" onClick={refresh} disabled={status.isFetching || busy}>
-                    Refresh
-                  </Button>
-                )}
+                {hasSettingsHeaderActions && !embedded ? <SettingsHeaderAction>{refreshButton}</SettingsHeaderAction> : refreshButton}
               </div>
             )}
-            {embedded ? null : (
-              <p>
-                {restoreOnly
-                  ? 'Verify the encrypted archive before replacing this server’s configuration and managed app data.'
-                  : allowCreate
-                    ? 'Orbis configuration, accounts and managed app data are backed up together in an encrypted file. Shared media is optional. Apps pause while their data is copied to keep it consistent.'
-                    : 'Download saved full backups or verify an older archive before restoring it. These archives can include managed app data. Restoring one pauses apps and restarts Orbis.'}
-              </p>
-            )}
+            {embedded ? null : <p>Verify the encrypted archive before replacing this server’s configuration and managed app data.</p>}
             {status.isPending ? <output>Reading backup capabilities…</output> : null}
           </div>
           {status.isError ? (
             <InlineFeedback>
-              {exportStatusError ??
-                (reconnectingAcceptedRestore
-                  ? 'Orbis is reconnecting after the accepted restore. The status below shows the last confirmed progress; the new server has not replied yet.'
-                  : missing
-                    ? 'This server does not provide the full backup and restore API. Update Orbis, then refresh status.'
-                    : status.error.message)}
+              {reconnectingAcceptedRestore
+                ? 'Orbis is reconnecting after the accepted restore. The status below shows the last confirmed progress; the new server has not replied yet.'
+                : missing
+                  ? 'This server does not provide the full backup and restore API. Update Orbis, then refresh status.'
+                  : status.error.message}
               {restoreActive && !reconnectingAcceptedRestore ? ' Reconnecting; the last confirmed restore status remains below.' : ''}
               {status.error instanceof BackupApiError && status.error.status === 401 ? (
                 <Button type="button" variant="outline" onClick={() => window.location.reload()}>
@@ -1499,45 +1161,14 @@ export function SystemBackupsSettings({
             <InlineFeedback>Backup storage needs operator review. Existing status remains available; new operations are disabled.</InlineFeedback>
           ) : null}
           {embedded || !wizardOpen ? restorePanel : null}
-          {restoreOnly ? (
-            action || guidedImportId ? null : (
-              <div className="system-backups-actions">
-                <Button type="button" variant="outline" disabled={working || unavailable} onClick={() => chooseAction({ kind: 'upload' })}>
-                  Restore
-                </Button>
-              </div>
-            )
-          ) : (
-            <div className="system-backups-choices">
-              {allowCreate ? (
-                <div>
-                  <h3>Create a backup</h3>
-                  <p>
-                    Encrypt with your account password or a separate backup passphrase. Server copies expire after{' '}
-                    {data?.exports.retentionHours ?? 24} hours.
-                  </p>
-                  <Button type="button" variant="outline" disabled={working || unavailable} onClick={() => chooseAction({ kind: 'export' })}>
-                    Create
-                  </Button>
-                </div>
-              ) : null}
-              <div>
-                <h3>Restore a backup</h3>
-                <p>
-                  Choose a saved server backup or upload an archive, then verify it. Restoring replaces this server’s configuration and managed app
-                  data.
-                </p>
-                <Button type="button" variant="outline" disabled={working || unavailable} onClick={() => chooseAction({ kind: 'upload' })}>
-                  Restore
-                </Button>
-              </div>
+          {action || guidedImportId ? null : (
+            <div className="system-backups-actions">
+              <Button type="button" variant="outline" disabled={working || unavailable} onClick={() => chooseAction({ kind: 'upload' })}>
+                Restore
+              </Button>
             </div>
           )}
-          {restoreOnly ? null : <BackupRetentionSettings key={user?.id} disabled={working || unavailable} />}
-          {embedded || restoreOnly ? null : recoveryActions}
-          {restoreOnly && data?.exports.jobs.some((job) => job.status === 'running' || job.needsRecovery || job.restartRequired) ? (
-            <InlineFeedback>Finish the existing full backup or its app recovery in Settings before starting a restore.</InlineFeedback>
-          ) : null}
+          {exportRunning ? <InlineFeedback>Finish the existing full backup in Settings before starting a restore.</InlineFeedback> : null}
           {embedded ? credentialPanel : null}
         </>
       )}
@@ -1550,9 +1181,7 @@ export function SystemBackupsSettings({
             disabled={terminalChecking}
             onClick={() => {
               setGuidedImportCleared(true);
-              setAction({ kind: 'upload' });
-              setWizardJob(null);
-              setWizardPurpose('upload');
+              showImport(null);
               setError(null);
             }}
           >
@@ -1560,18 +1189,13 @@ export function SystemBackupsSettings({
           </Button>
         </InlineFeedback>
       ) : null}
-      {(!restoreOnly || downloadsOnly) && (data?.exports.jobs.length || trackedExport) ? (
+      {downloadsOnly && data?.exports.jobs.length ? (
         <div className="system-backups-jobs">
           <h3>Server backups</h3>
-          {[
-            ...(data?.exports.jobs ?? []),
-            ...(trackedExport && !data?.exports.jobs.some((job) => job.id === trackedExport.id) ? [trackedExport] : []),
-          ]
-            .sort((a, b) => b.createdAt - a.createdAt)
-            .map((job) => renderExportJob(job))}
+          {[...data.exports.jobs].sort((a, b) => b.createdAt - a.createdAt).map((job) => renderExportJob(job))}
         </div>
       ) : null}
-      {!downloadsOnly && showImportSummary && visibleImports?.length ? (
+      {!downloadsOnly && (!guidedImportId || !action || (selectedImport && importRunning(selectedImport))) && visibleImports?.length ? (
         <div className="system-backups-jobs">
           <h3>{guidedImportId ? 'Backup details' : 'Uploaded backups'}</h3>
           {[...visibleImports].sort((a, b) => b.createdAt - a.createdAt).map((job) => renderImportJob(job))}
@@ -1592,10 +1216,10 @@ export function SystemBackupsSettings({
             }
             size="md"
             className="system-backups-window"
-            closeDisabled={wizardLocked}
+            closeDisabled={locked}
             aria-describedby={undefined}
             onEscapeKeyDown={(event) => {
-              if (wizardLocked) event.preventDefault();
+              if (locked) event.preventDefault();
             }}
             onInteractOutside={(event) => event.preventDefault()}
             onOpenAutoFocus={(event) => {
@@ -1616,10 +1240,9 @@ export function SystemBackupsSettings({
             <div className="modal-body system-backups-window-body" data-reduced={Boolean(reduced)}>
               {status.isError ? (
                 <InlineFeedback>
-                  {exportStatusError ??
-                    (reconnectingAcceptedRestore
-                      ? 'Orbis is reconnecting after the accepted restore. Waiting for confirmed status.'
-                      : status.error.message)}
+                  {reconnectingAcceptedRestore
+                    ? 'Orbis is reconnecting after the accepted restore. Waiting for confirmed status.'
+                    : status.error.message}
                 </InlineFeedback>
               ) : null}
               {credentialPanel}

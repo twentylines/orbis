@@ -1,9 +1,10 @@
+import { absent } from '@/common/read-private-file';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
-import { pLimit, sanitizeFilename } from '@/common/helpers/file-helpers';
+import { sanitizeFilename } from '@/common/helpers/file-helpers';
 import { ArchiveService, type ArchiveEntry } from '@/core/archive/archive.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
@@ -12,11 +13,13 @@ import { BadRequestException, ConflictException, Injectable, type OnModuleInit }
 import { appInfoSchema } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
+import type { AppJobContext } from '../app-lifecycle/services/app-job.service';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { type AppMigrationLedger, appMigrationLedgerSchema } from '../apps/app-migration-ledger';
 import { AppsRepository } from '../apps/apps.repository';
 import { requireAppBackupCapacity } from './backup-capacity';
-import { RestoreTransaction } from './restore-transaction';
+import { type RestoreRequest, RestoreTransaction } from './restore-transaction';
+import { removeRuntipiLeftovers, type RuntipiRecovery, undoRuntipiRestore } from './runtipi-recovery';
 import { validateArchiveLinks, validateBackupTree } from './backup-links';
 import { copyStableBackupFile, copyStableBackupTree } from './stable-backup-copy';
 import { BackupStagingCleanup } from './backup-staging-cleanup';
@@ -26,6 +29,13 @@ const runtipiLedgerFile = 'runtipi-migrations.json';
 const maxLedgerBytes = 48 * 1024;
 const backupLedgerSchema = type({ version: '1', appUrn: 'string', ledger: appMigrationLedgerSchema }).onUndeclaredKey('reject');
 const runtipiLedgerSchema = type({ version: '1', initialized: 'boolean', migrationIds: 'string[]' }).onUndeclaredKey('reject');
+
+function withinArchive(entryPath: string) {
+  const normalized = path.posix.normalize(entryPath.replace(/^(\.\/)+/, ''));
+  if (path.posix.isAbsolute(entryPath) || normalized === '..' || normalized.startsWith('../'))
+    throw new Error('Backup contains unsupported file types');
+  return normalized;
+}
 
 @Injectable()
 export class BackupManager implements OnModuleInit {
@@ -45,32 +55,107 @@ export class BackupManager implements OnModuleInit {
       filesystem,
       logger,
       () => path.join(config.get('directories').dataDir, 'state', 'app-restores'),
-      (appUrn) => {
-        const { appDataDir, appInstalledDir } = appFilesManager.getAppPaths(appUrn);
-        return { 'app-data': appDataDir, app: appInstalledDir, 'user-config': this.getBackupPaths(appUrn).userConfigDir };
-      },
-      async (appUrn, migration) => {
-        const app = await appsRepository.getAppByUrn(appUrn);
-        if (migration && app?.id !== migration.appId) throw new Error('Restore application identity changed');
-        if (!app) return;
-        const installed = await appFilesManager.getInstalledAppInfo(appUrn);
-        const data = {
-          status: 'stopped' as const,
-          ...(typeof installed?.tipi_version === 'number' ? { version: installed.tipi_version } : {}),
-        };
-        if (migration) await appsRepository.replaceMigrationLedger(app.id, migration.ledger, data);
-        else await appsRepository.updateAppById(app.id, data);
-      },
+      (appUrn) => this.restoreLocations(appUrn),
+      (appUrn, migration) => this.settleRestoredApp(appUrn, migration),
     );
   }
 
   async onModuleInit() {
     await this.stagingCleanup.recover();
+    await this.stagingCleanup.removeAbandoned();
   }
 
   public getPendingRestores = () => this.restoreTransaction.pendingApps();
-  public hasPendingRestore = (appUrn: AppUrn) => this.restoreTransaction.isPending(appUrn);
-  public recoverRestore = (appUrn: AppUrn) => this.restoreTransaction.recover(appUrn);
+  public hasPendingOrbisRestore = (appUrn: AppUrn) => this.restoreTransaction.isPending(appUrn);
+
+  public async getRuntipiRecoveries() {
+    return ((await this.appsRepository.getRuntipiRecoveries()) ?? []).filter(({ restore, migration, unreadable }) => {
+      // Any other phase already decided which files are right and only left the others behind.
+      return restore?.phase === 'prepared' || migration || unreadable;
+    });
+  }
+
+  public async getRuntipiRecovery(appUrn: AppUrn) {
+    return (await this.getRuntipiRecoveries()).find(({ urn }) => urn === appUrn);
+  }
+
+  public async hasPendingRestore(appUrn: AppUrn) {
+    return (await this.hasPendingOrbisRestore(appUrn)) || Boolean(await this.getRuntipiRecovery(appUrn));
+  }
+
+  /** Removes what a finished restore left behind, and says whether it was this one. The app may keep running meanwhile. */
+  public async finishRestore(appUrn: AppUrn, restore?: RestoreRequest) {
+    return !(await this.hasPendingOrbisRestore(appUrn)) && (await this.restoreTransaction.recover(appUrn, restore));
+  }
+
+  /** Says whether this very restore had already replaced the app when it was interrupted. An unfinished update of Runtipi goes back to its backup, unless something else replaces the app anyway. */
+  public async recoverRestore(appUrn: AppUrn, replaceable = false, restore?: RestoreRequest) {
+    const replaced = await this.restoreTransaction.recover(appUrn, restore);
+    const runtipi = await this.getRuntipiRecovery(appUrn);
+    if (!runtipi) return replaced;
+    if (runtipi.unreadable && !replaceable)
+      throw new Error(
+        'Runtipi left a restore or update of this app unfinished, and its record is unreadable. Restore a backup or uninstall the app.',
+      );
+    if (runtipi.restore?.phase === 'prepared') {
+      try {
+        await undoRuntipiRestore(runtipi.restore, this.restoreDestinations(appUrn));
+        await this.settleRestoredApp(appUrn);
+        await this.appsRepository.settleRuntipiRestore(runtipi.id);
+        await this.clearRuntipiRestore({ ...runtipi, restore: { ...runtipi.restore, phase: 'recovered' } });
+      } catch (error) {
+        if (!replaceable) throw error;
+        this.logger.warn(`${appUrn} is replaced although Runtipi left an unclear restore of it. Every copy was kept.`, error);
+      }
+    }
+    if (runtipi.migration && !replaceable) {
+      const { backupFilename, migrationIds } = runtipi.migration;
+      await this.restoreApp(appUrn, backupFilename, { id: 'runtipi', replaced: async () => undefined }).catch((error) => {
+        throw new Error(
+          `Runtipi was interrupted while updating this app (${migrationIds.join(', ')}). Its backup ${backupFilename} could not be restored (${error instanceof Error ? error.message : String(error)}). Restore another backup or uninstall the app.`,
+          { cause: error },
+        );
+      });
+    }
+    return replaced;
+  }
+
+  /** Files that a finished restore of Runtipi only had to delete. */
+  public async removeRuntipiLeftovers() {
+    for (const runtipi of (await this.appsRepository.getRuntipiRecoveries()) ?? [])
+      if (runtipi.restore && runtipi.restore.phase !== 'prepared') await this.clearRuntipiRestore(runtipi);
+  }
+
+  private async clearRuntipiRestore({ id, urn, restore }: RuntipiRecovery) {
+    if (!restore) return;
+    try {
+      await removeRuntipiLeftovers(restore, this.restoreDestinations(urn as AppUrn));
+    } catch (error) {
+      this.logger.warn(`Runtipi left files of a finished restore of ${urn} behind that could not be removed.`, error);
+      return;
+    }
+    await this.appsRepository.forgetRuntipiRestore(id);
+  }
+
+  private restoreLocations(appUrn: AppUrn) {
+    const { appDataDir, appInstalledDir } = this.appFilesManager.getAppPaths(appUrn);
+    return { 'app-data': appDataDir, app: appInstalledDir, 'user-config': this.getBackupPaths(appUrn).userConfigDir };
+  }
+
+  private restoreDestinations = (appUrn: AppUrn) => Object.values(this.restoreLocations(appUrn)).map((directory) => path.resolve(directory));
+
+  private async settleRestoredApp(
+    appUrn: AppUrn,
+    { migration, tipiVersion }: { migration?: { appId: number; ledger: AppMigrationLedger }; tipiVersion?: number } = {},
+  ) {
+    const app = await this.appsRepository.getAppByUrn(appUrn);
+    if (migration && app?.id !== migration.appId) throw new Error('Restore application identity changed');
+    if (!app) return;
+    const version = tipiVersion ?? (await this.appFilesManager.getInstalledAppInfo(appUrn))?.tipi_version;
+    const data = { status: 'stopped' as const, ...(typeof version === 'number' ? { version } : {}) };
+    if (migration) await this.appsRepository.replaceMigrationLedger(app.id, migration.ledger, data);
+    else await this.appsRepository.updateAppById(app.id, data);
+  }
 
   private getBackupPaths(appUrn: AppUrn) {
     const { dataDir } = this.config.get('directories');
@@ -132,14 +217,11 @@ export class BackupManager implements OnModuleInit {
 
       const { appDataDir, appInstalledDir } = this.appFilesManager.getAppPaths(appUrn);
 
-      const copyOptions = { signal: job?.signal, check: job ? () => job.check() : undefined, allowLinks: 'verbatim' as const };
+      const copyOptions = { signal: job?.signal, check: job ? () => job.check() : undefined };
       await copyStableBackupTree(appDataDir, path.join(contentDir, 'app-data'), copyOptions);
       await copyStableBackupTree(appInstalledDir, path.join(contentDir, 'app'), copyOptions);
 
-      const userConfig = await fs.promises.lstat(this.filesystem.getSafeFilePath(userConfigDir)).catch((error: NodeJS.ErrnoException) => {
-        if (error.code === 'ENOENT') return null;
-        throw error;
-      });
+      const userConfig = await fs.promises.lstat(this.filesystem.getSafeFilePath(userConfigDir)).catch(absent);
       if (userConfig?.isDirectory()) {
         this.logger.info('Including user configuration in backup...');
         await copyStableBackupTree(userConfigDir, path.join(contentDir, 'user-config'), copyOptions);
@@ -196,7 +278,7 @@ export class BackupManager implements OnModuleInit {
     }
   };
 
-  public restoreApp = async (appUrn: AppUrn, filename: string) => {
+  public restoreApp = async (appUrn: AppUrn, filename: string, restore?: RestoreRequest) => {
     const { backupDir, backupPath: archive } = this.getBackupFilePath(appUrn, filename);
 
     if (!archive.startsWith(backupDir)) {
@@ -220,10 +302,10 @@ export class BackupManager implements OnModuleInit {
         expandedBytes += BigInt(entry.size);
       });
       this.validateRestoreArchiveEntries(entries);
-      const runtipiEntry = entries.find((entry) => this.normalizeArchiveEntryPath(entry.path) === runtipiLedgerFile);
+      const runtipiEntry = entries.find((entry) => withinArchive(entry.path) === runtipiLedgerFile);
       let runtipiLedger: AppMigrationLedger | undefined;
       if (runtipiEntry) {
-        const config = entries.find((entry) => this.normalizeArchiveEntryPath(entry.path) === 'app/config.json');
+        const config = entries.find((entry) => withinArchive(entry.path) === 'app/config.json');
         await this.validateArchivedAppConfig(appUrn, stableArchive, config);
         runtipiLedger = await this.readRuntipiLedger(stableArchive, runtipiEntry);
       }
@@ -238,31 +320,16 @@ export class BackupManager implements OnModuleInit {
           this.logger.debug('stdout:', stdout);
           if (stderr.trim()) throw new Error('The backup archive could not be extracted completely');
 
-          const runValidationFsOperation = pLimit(16);
+          await validateBackupTree(path.join(restoreDir, 'app-data'));
+          await validateBackupTree(path.join(restoreDir, 'app'));
+          const userConfig = path.join(restoreDir, 'user-config');
+          if (await this.filesystem.pathExists(userConfig)) await validateBackupTree(userConfig);
 
-          await this.validateRestoreDirectory(path.join(restoreDir, 'app-data'), { allowSymlinks: true }, undefined, runValidationFsOperation);
-          await this.validateRestoreDirectory(
-            path.join(restoreDir, 'app'),
-            { allowSymlinks: true, rejectHardLinks: true },
-            undefined,
-            runValidationFsOperation,
-          );
-          await this.validateRestoreDirectory(
-            path.join(restoreDir, 'user-config'),
-            {
-              allowSymlinks: true,
-              optional: true,
-              rejectHardLinks: true,
-            },
-            undefined,
-            runValidationFsOperation,
-          );
+          const info = await this.appFilesManager.getInstalledAppInfo(appUrn, path.join(restoreDir, 'app'), { includeDescription: false });
+          if (!info) throw new Error('This backup has no readable app configuration, so the app could not run from it. Nothing was changed.');
 
           const ledgerPath = path.join(restoreDir, ledgerFile);
-          const metadata = await fs.promises.lstat(ledgerPath).catch((error: NodeJS.ErrnoException) => {
-            if (error.code === 'ENOENT') return null;
-            throw error;
-          });
+          const metadata = await fs.promises.lstat(ledgerPath).catch(absent);
           const app = await this.appsRepository.getAppByUrn(appUrn);
           let migration: { appId: number; ledger: AppMigrationLedger } | undefined;
           if (metadata) {
@@ -282,12 +349,13 @@ export class BackupManager implements OnModuleInit {
           }
           return {
             migration,
+            tipiVersion: info.tipi_version,
             'app-data': path.join(restoreDir, 'app-data'),
             app: path.join(restoreDir, 'app'),
-            'user-config': (await this.filesystem.isDirectory(path.join(restoreDir, 'user-config'))) ? path.join(restoreDir, 'user-config') : null,
+            'user-config': (await this.filesystem.isDirectory(userConfig)) ? userConfig : null,
           };
         },
-        { linkPolicy: 'verbatim' },
+        restore,
       );
     } finally {
       await this.stagingCleanup.dispose(appUrn, 'restore', archiveDirectory);
@@ -295,10 +363,10 @@ export class BackupManager implements OnModuleInit {
   };
 
   private validateRestoreArchiveEntries(entries: ArchiveEntry[]) {
-    validateArchiveLinks(entries, (entry) => this.normalizeArchiveEntryPath(entry), 'verbatim');
+    validateArchiveLinks(entries, withinArchive);
     let hasLedger = false;
     for (const entry of entries) {
-      const entryPath = this.normalizeArchiveEntryPath(entry.path).replace(/\/$/, '');
+      const entryPath = withinArchive(entry.path).replace(/\/$/, '');
 
       if (entryPath !== ledgerFile && entryPath !== runtipiLedgerFile) continue;
       if (entry.type !== '-') throw new Error('Invalid application migration ledger in backup');
@@ -319,91 +387,6 @@ export class BackupManager implements OnModuleInit {
     if (Buffer.byteLength(content) > maxLedgerBytes) throw new Error('Invalid application migration ledger in backup');
     const { initialized, migrationIds } = runtipiLedgerSchema.assert(JSON.parse(content));
     return appMigrationLedgerSchema.assert({ baselined: initialized, migrationIds });
-  }
-
-  private normalizeArchiveEntryPath(entryPath: string) {
-    if (path.posix.isAbsolute(entryPath)) {
-      throw new Error('Backup contains unsupported file types');
-    }
-
-    const normalizedPath = path.posix.normalize(entryPath.replace(/^(\.\/)+/, ''));
-
-    if (normalizedPath === '..' || normalizedPath.startsWith('../')) {
-      throw new Error('Backup contains unsupported file types');
-    }
-
-    return normalizedPath;
-  }
-
-  private async validateRestoreDirectory(
-    directory: string,
-    options: { allowSymlinks: boolean; optional?: boolean; rejectHardLinks?: boolean },
-    rootDirectory = directory,
-    runFsOperation = pLimit(16),
-  ) {
-    const directoryStats = await runFsOperation(() => fs.promises.lstat(directory)).catch((error: NodeJS.ErrnoException) => {
-      if (options.optional && error.code === 'ENOENT') {
-        return null;
-      }
-
-      throw error;
-    });
-
-    if (!directoryStats) {
-      return;
-    }
-
-    if (!directoryStats.isDirectory()) {
-      throw new Error('Backup contains unsupported file types');
-    }
-    if (directory === rootDirectory) await validateBackupTree(rootDirectory, options.allowSymlinks ? 'verbatim' : false);
-
-    const entries = await runFsOperation(() => fs.promises.readdir(directory, { withFileTypes: true }));
-    let nextEntryIndex = 0;
-
-    const workers = Array.from({ length: Math.min(16, entries.length) }, async () => {
-      while (nextEntryIndex < entries.length) {
-        const entry = entries[nextEntryIndex];
-        nextEntryIndex += 1;
-
-        if (!entry) {
-          continue;
-        }
-
-        const entryPath = path.join(directory, entry.name);
-
-        if (entry.isSymbolicLink()) {
-          if (!options.allowSymlinks) {
-            throw new Error('Backup contains unsupported file types');
-          }
-
-          // The root audit validated the link text. Never resolve a container
-          // path against this server's filesystem while restoring it.
-          continue;
-        }
-
-        if (entry.isDirectory()) {
-          await this.validateRestoreDirectory(entryPath, options, rootDirectory, runFsOperation);
-          continue;
-        }
-
-        if (entry.isFile()) {
-          if (options.rejectHardLinks) {
-            const stats = await runFsOperation(() => fs.promises.lstat(entryPath));
-
-            if (stats.nlink > 1) {
-              throw new Error('Backup contains unsupported file types');
-            }
-          }
-
-          continue;
-        }
-
-        throw new Error('Backup contains unsupported file types');
-      }
-    });
-
-    await Promise.all(workers);
   }
 
   /**
@@ -514,7 +497,7 @@ export class BackupManager implements OnModuleInit {
       this.validateRestoreArchiveEntries(entries);
       const paths = new Map<string, ArchiveEntry>();
       for (const entry of entries) {
-        const name = this.normalizeArchiveEntryPath(entry.path).replace(/\/$/, '');
+        const name = withinArchive(entry.path).replace(/\/$/, '');
         if (paths.has(name)) throw new Error('Duplicate archive entry');
         paths.set(name, entry);
       }
@@ -537,6 +520,15 @@ export class BackupManager implements OnModuleInit {
       signal?.throwIfAborted();
       this.logger.warn('Rejected an invalid uploaded backup', error instanceof Error ? error.name : 'validation error');
       throw new BadRequestException('The uploaded file is not a valid backup for this app');
+    }
+  }
+
+  private async syncDirectory(directory: string) {
+    const handle = await fs.promises.open(directory, fs.constants.O_RDONLY);
+    try {
+      await handle.sync();
+    } finally {
+      await this.stagingCleanup.closeReadOnly(handle);
     }
   }
 
@@ -566,19 +558,9 @@ export class BackupManager implements OnModuleInit {
       signal?.throwIfAborted();
       await this.validateUploadedArchive(appUrn, source, signal);
       const after = await fs.promises.lstat(source);
-      if (
-        before.ino !== after.ino ||
-        before.dev !== after.dev ||
-        before.size !== after.size ||
-        before.mtimeMs !== after.mtimeMs ||
-        before.ctimeMs !== after.ctimeMs ||
-        before.mode !== after.mode ||
-        before.uid !== after.uid ||
-        before.gid !== after.gid ||
-        after.nlink !== 1
-      ) {
+      const fields = ['ino', 'dev', 'size', 'mtimeMs', 'ctimeMs', 'mode', 'uid', 'gid'] as const;
+      if (fields.some((field) => before[field] !== after[field]) || after.nlink !== 1)
         throw new Error('The uploaded backup changed during validation');
-      }
       await file.sync();
       signal?.throwIfAborted();
       try {
@@ -605,31 +587,14 @@ export class BackupManager implements OnModuleInit {
       signal?.throwIfAborted();
       const staged = await fs.promises.lstat(publishedSource);
       const published = await fs.promises.lstat(backupPath);
-      if (
-        staged.ino !== linked.ino ||
-        staged.dev !== linked.dev ||
-        published.ino !== linked.ino ||
-        published.dev !== linked.dev ||
-        staged.nlink !== 2 ||
-        published.nlink !== 2
-      ) {
+      const identity = linked;
+      if ([staged, published].some(({ ino, dev, nlink }) => ino !== identity.ino || dev !== identity.dev || nlink !== 2))
         throw new Error('The uploaded backup publication changed');
-      }
       // Restore accepts only a single-link archive. Detach the receive file
       // before success even if the controller cannot remove its directory.
       await fs.promises.unlink(publishedSource);
-      const staging = await fs.promises.open(path.dirname(publishedSource), fs.constants.O_RDONLY);
-      try {
-        await staging.sync();
-      } finally {
-        await this.stagingCleanup.closeReadOnly(staging);
-      }
-      const parent = await fs.promises.open(backupDir, fs.constants.O_RDONLY);
-      try {
-        await parent.sync();
-      } finally {
-        await this.stagingCleanup.closeReadOnly(parent);
-      }
+      await this.syncDirectory(path.dirname(publishedSource));
+      await this.syncDirectory(backupDir);
       signal?.throwIfAborted();
       this.logger.info(`Backup uploaded successfully: ${sanitizedFilename}`);
     } catch (error) {
@@ -645,4 +610,3 @@ export class BackupManager implements OnModuleInit {
     }
   }
 }
-import type { AppJobContext } from '../app-lifecycle/services/app-job.service';

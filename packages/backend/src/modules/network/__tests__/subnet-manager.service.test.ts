@@ -40,7 +40,7 @@ describe('SubnetManagerService', () => {
     const otherUrn = 'other:store' as AppUrn;
     const selected = '10.128.10.0/24';
 
-    it('plans without writing and refuses a concurrently claimed subnet', async () => {
+    it('plans without writing, keeps the plan from other apps and refuses a subnet that is taken', async () => {
       const app = { id: 1, subnet: null as string | null };
       const other = { id: 2, subnet: null as string | null };
       appsRepository.getAppByUrn.mockImplementation(async (urn) => fromPartial(urn === updateUrn ? app : other));
@@ -53,10 +53,15 @@ describe('SubnetManagerService', () => {
 
       expect(await service.planUpdateSubnet(updateUrn, null)).toBe(selected);
       expect(appsRepository.updateAppById).not.toHaveBeenCalled();
-      expect(await service.allocateSubnet(otherUrn)).toBe(selected);
+      const next = await service.planUpdateSubnet(otherUrn, null);
+      expect(next).toBe('10.128.11.0/24');
+      await service.reserveUpdateSubnet(otherUrn, null, next);
+      other.subnet = selected;
       await expect(service.reserveUpdateSubnet(updateUrn, null, selected)).rejects.toThrow('no longer available');
-      expect(appsRepository.updateAppById).toHaveBeenCalledExactlyOnceWith(other.id, { subnet: selected });
       expect(app.subnet).toBeNull();
+      other.subnet = next;
+      await service.reserveUpdateSubnet(updateUrn, null, selected);
+      expect([app.subnet, other.subnet]).toEqual([selected, next]);
     });
 
     it('uses its exact reservation for subsequent updates without rewriting the record', async () => {

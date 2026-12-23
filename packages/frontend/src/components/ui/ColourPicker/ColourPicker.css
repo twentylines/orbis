@@ -119,11 +119,7 @@ body:has(.orbis-theme) .colour-picker-trigger {
   background: transparent;
   cursor: pointer;
 }
-.colour-picker-channel input::-webkit-slider-runnable-track {
-  height: 12px;
-  border-radius: 6px;
-  background: var(--colour-track);
-}
+.colour-picker-channel input::-webkit-slider-runnable-track,
 .colour-picker-channel input::-moz-range-track {
   height: 12px;
   border-radius: 6px;

@@ -77,7 +77,6 @@
   flex: 0 1 18rem;
   width: 18rem;
   max-width: 100%;
-  min-width: 0;
   margin: 0;
   padding: 4px;
   border: 1px solid var(--desktop-line);
@@ -94,14 +93,19 @@
   pointer-events: none;
 }
 
+.release-channel-switch > button,
+.modal-content.orbis-dialog-content .release-channel-dialog-actions > .btn {
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  white-space: normal;
+}
+
 .release-channel-switch > button {
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
-  justify-content: center;
-  min-width: 0;
-  min-height: 44px;
   padding: 8px 16px;
   border: 0;
   border-radius: 10px;
@@ -113,7 +117,6 @@
   font-weight: 600;
   line-height: 1.4;
   text-align: center;
-  white-space: normal;
   cursor: pointer;
   transition:
     color 160ms ease,
@@ -137,7 +140,8 @@
   background: color-mix(in srgb, var(--desktop-accent) 32%, var(--desktop-surface));
 }
 
-.release-channel-note {
+.release-channel-note,
+.release-channel-plan dt {
   color: var(--desktop-muted);
   font-size: 0.875rem;
   line-height: 1.45;
@@ -157,11 +161,7 @@
 
 .modal-content.orbis-dialog-content .release-channel-dialog-actions > .btn {
   width: 100%;
-  min-width: 0;
-  min-height: 44px;
   margin: 0;
-  justify-content: center;
-  white-space: normal;
 }
 
 .release-channel-plan {
@@ -189,9 +189,6 @@
 
 .release-channel-plan dt {
   margin: 0 0 5px;
-  color: var(--desktop-muted);
-  font-size: 0.875rem;
-  line-height: 1.45;
 }
 
 .release-channel-plan dd {
@@ -214,13 +211,6 @@
   gap: 6px;
   margin: 8px 0 0;
   padding-left: 20px;
-}
-
-.release-channel-force-risk {
-  padding: 12px 14px;
-  border: 1px solid var(--desktop-negative);
-  border-radius: 10px;
-  color: var(--desktop-negative);
 }
 
 .release-channel-acknowledge {
@@ -255,20 +245,14 @@
     width: 100%;
   }
 
-  .release-channel-settings .release-channel-state .alert-description {
+  .release-channel-settings .release-channel-state .alert-description,
+  .modal-content.orbis-dialog-content .modal-footer.release-channel-dialog-actions,
+  .release-channel-plan dl {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .release-channel-settings .release-channel-state .alert-description > .btn {
     width: 100%;
-  }
-
-  .modal-content.orbis-dialog-content .modal-footer.release-channel-dialog-actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .release-channel-plan dl {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

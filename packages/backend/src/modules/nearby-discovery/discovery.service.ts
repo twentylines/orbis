@@ -1,12 +1,12 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import http from 'node:http';
 import path from 'node:path';
 import { isIP } from 'node:net';
 import { BadRequestException, Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { installationMode } from '@/common/installation-mode';
 import { TransferTransport } from '../host-transfer/transfer-transport';
 import { discoveryBody, discoveryInterface, discoveryResponse, discoveryUnavailable } from './discovery.contracts';
+
+type DiscoveryAction = 'status' | 'interfaces' | 'scan' | 'configure' | 'configure-address' | 'policy' | 'suspend';
 
 @Injectable()
 export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
@@ -22,7 +22,6 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
   ) {}
 
   onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
     if (!this.socketPath || this.config.get('demoMode')) return;
     void this.reconcile();
     this.timer = setInterval(() => void this.reconcile(), 60_000);
@@ -36,6 +35,10 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
     const operation = this.writes.catch(() => undefined).then(work);
     this.writes = operation;
     return operation;
+  }
+  private async lanInterfaces() {
+    const inventory = await this.interfaces();
+    return inventory.available ? inventory.interfaces : [];
   }
   private async secureEndpoint() {
     const { localDomain, sslPort } = this.config.get('userSettings');
@@ -56,8 +59,7 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Configure this server’s private HTTPS hostname before enabling nearby discovery.');
     const target = await this.transport.resolve(`https://${localDomain}${port === 443 ? '' : `:${port}`}`);
     if (target.family !== 4 || target.origin.length > 240) throw new BadRequestException('Nearby discovery requires a private IPv4 HTTPS hostname.');
-    const inventory = await this.read('interfaces');
-    const matches = inventory.available && inventory.interfaces ? inventory.interfaces.filter((item) => item.address === target.address) : [];
+    const matches = (await this.lanInterfaces()).filter((item) => item.address === target.address);
     const selected = matches[0];
     if (matches.length !== 1 || !selected) throw new BadRequestException('A unique private LAN interface must match this server’s HTTPS address.');
     return { interface: selected.id, origin: target.origin, address: target.address };
@@ -73,8 +75,7 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
           ? Number(configuredPort)
           : Number.NaN;
       if (!Number.isInteger(port) || port < 1 || port > 65535) throw new BadRequestException('The configured local HTTP port is unavailable.');
-      const inventory = await this.read('interfaces');
-      const interfaces = inventory.available && inventory.interfaces ? inventory.interfaces : [];
+      const interfaces = await this.lanInterfaces();
       const matches = interfaces.length === 1 ? interfaces : interfaces.filter((item) => item.preferred);
       if (matches.length !== 1 || !matches[0]) throw new BadRequestException('A unique eligible private LAN interface is required for discovery.');
       return { kind: 'address' as const, interface: matches[0].id, port };
@@ -83,16 +84,16 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
   reconcile() {
     if (this.reconciliation) return this.reconciliation;
     this.reconciliation = this.serialize(async () => {
-      if (this.stopped || installationMode().phase !== 'normal') return discoveryUnavailable();
+      if (this.stopped) return discoveryUnavailable();
       const current = await this.status();
-      if (!current.available || !('enabled' in current) || !current.enabled) return current;
+      if (!current.available || !current.enabled) return current;
       try {
-        const endpoint = await this.configuredEndpoint('hintVersion' in current && current.hintVersion === 2);
-        if (this.stopped || installationMode().phase !== 'normal') return discoveryUnavailable();
-        if ('kind' in endpoint) return await this.read('configure-address', { interface: endpoint.interface, port: endpoint.port });
-        return await this.read('configure', endpoint);
+        const endpoint = await this.configuredEndpoint(current.hintVersion === 2);
+        if (this.stopped) return discoveryUnavailable();
+        if ('kind' in endpoint) return await this.read('status', 'configure-address', { interface: endpoint.interface, port: endpoint.port });
+        return await this.read('status', 'configure', endpoint);
       } catch {
-        await this.read('suspend', {});
+        await this.read('status', 'suspend', {});
         return this.status();
       }
     }).finally(() => {
@@ -101,10 +102,7 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
     return this.reconciliation;
   }
 
-  private request(
-    action: 'status' | 'interfaces' | 'scan' | 'advertise' | 'disable' | 'configure' | 'configure-address' | 'policy' | 'suspend',
-    body?: object,
-  ): Promise<unknown> {
+  private request(action: DiscoveryAction, body?: object): Promise<unknown> {
     if (!this.socketPath || !path.isAbsolute(this.socketPath) || this.socketPath.includes('\0')) return Promise.resolve(discoveryUnavailable());
     return new Promise((resolve) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -138,12 +136,9 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
       request.end(payload);
     });
   }
-  private async read(
-    action: 'status' | 'interfaces' | 'scan' | 'advertise' | 'disable' | 'configure' | 'configure-address' | 'policy' | 'suspend',
-    body?: object,
-  ) {
+  private async read<Kind extends 'status' | 'interfaces' | 'scan'>(kind: Kind, action: DiscoveryAction = kind, body?: object) {
     try {
-      return discoveryResponse(await this.request(action, body), action === 'interfaces' || action === 'scan' ? action : 'status');
+      return discoveryResponse(await this.request(action, body), kind);
     } catch {
       return discoveryUnavailable();
     }
@@ -156,11 +151,7 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
   }
   scan(input: unknown) {
     const body = discoveryBody(input, ['interface']);
-    return this.read('scan', { interface: discoveryInterface(body.interface) });
-  }
-  disable(input: unknown) {
-    discoveryBody(input, []);
-    return this.policy({ enabled: false });
+    return this.read('scan', 'scan', { interface: discoveryInterface(body.interface) });
   }
   policy(input: unknown) {
     const body = discoveryBody(input, ['enabled']);
@@ -168,22 +159,16 @@ export class NearbyDiscoveryService implements OnModuleInit, OnModuleDestroy {
     if (this.policyPending) throw new BadRequestException('Wait for the nearby discovery change to finish.');
     this.policyPending = true;
     return this.serialize(async () => {
-      if (this.stopped || installationMode().phase !== 'normal') return discoveryUnavailable();
+      if (this.stopped) return discoveryUnavailable();
       const enabled = body.enabled;
       const current = enabled ? await this.status() : undefined;
       if (enabled && !current?.available) return discoveryUnavailable();
-      const configuration = enabled
-        ? await this.configuredEndpoint(Boolean(current && 'hintVersion' in current && current.hintVersion === 2))
-        : undefined;
-      if (this.stopped || installationMode().phase !== 'normal') return discoveryUnavailable();
-      await this.read('policy', { enabled, ...(configuration ? { configuration } : {}) });
+      const configuration = current?.available ? await this.configuredEndpoint(current.hintVersion === 2) : undefined;
+      if (this.stopped) return discoveryUnavailable();
+      await this.read('status', 'policy', { enabled, ...(configuration ? { configuration } : {}) });
       return this.status();
     }).finally(() => {
       this.policyPending = false;
     });
-  }
-  async advertise(input: unknown) {
-    discoveryBody(input, ['interface', 'origin', 'leaseSeconds']);
-    return discoveryUnavailable();
   }
 }

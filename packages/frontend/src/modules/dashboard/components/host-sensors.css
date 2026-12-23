@@ -73,7 +73,8 @@ body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
 }
 .host-sensor-groups > section,
 .host-sensor-card,
-.host-gpu-facts > div {
+.host-gpu-facts > div,
+.host-sensors-about summary span {
   min-width: 0;
 }
 .host-sensor-groups h3 {
@@ -102,7 +103,8 @@ body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
   margin: 0;
   line-height: 1.6;
 }
-.host-sensor-card h4 {
+.host-sensor-card h4,
+.host-sensor-reading:not([data-status="available"]) {
   font-size: 1em;
 }
 .host-sensors .host-sensor-chip {
@@ -119,9 +121,6 @@ body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
   font-size: 1.5em;
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
-}
-.host-sensor-reading:not([data-status="available"]) {
-  font-size: 1em;
 }
 .host-sensors .host-sensor-threshold {
   margin: 12px 0 0;
@@ -165,9 +164,6 @@ body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
 }
 .host-sensors-about summary::-webkit-details-marker {
   display: none;
-}
-.host-sensors-about summary span {
-  min-width: 0;
 }
 .host-sensors-about summary:hover {
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent);
@@ -228,8 +224,7 @@ body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
     align-items: first baseline;
   }
   .host-sensor-groups h3 {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1;
     margin: 0;
     line-height: 1.6;
   }

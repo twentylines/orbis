@@ -1,18 +1,5 @@
 import { expect, test } from 'bun:test';
-import { setupPreparationMinimum, startupCycleRemaining, startupPhaseDelay, waitForSignInDot, waitForStartupFormation } from './startup-timing';
-
-test('finishes the current boot cycle without restarting or waiting for an extra cycle', () => {
-  for (const [elapsed, remaining] of [
-    [0, 1400],
-    [600, 800],
-    [1399, 1],
-    [1400, 0],
-    [1401, 1399],
-    [4200, 0],
-  ] as const) {
-    expect(startupCycleRemaining(elapsed)).toBe(remaining);
-  }
-});
+import { setupPreparationMinimum, startupPhaseDelay, waitForSignInDot, waitForStartupFormation } from './startup-timing';
 
 test('workspace and setup wait for actual cluster completion and can cancel their handover', async () => {
   let finish = () => {};

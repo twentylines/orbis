@@ -3,7 +3,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
 import type { Request, Response } from 'express';
 import jwt from 'jsonwebtoken';
-import { afterEach, expect, test, vi } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthMiddleware } from '../auth.middleware';
 import { issueBrowserSession } from '../browser-session';
@@ -11,7 +11,6 @@ import { issueBrowserSession } from '../browser-session';
 const encryption = 'encryption-fixture';
 const cli = 'c'.repeat(64);
 const user = { id: 1, operator: true };
-afterEach(() => vi.unstubAllEnvs());
 
 const setup = () => {
   const config = mock<ConfigurationService>();
@@ -39,16 +38,12 @@ test.each([
   expect(users.getFirstOperator).toHaveBeenCalledTimes(accepted ? 1 : 0);
 });
 
-test.each(['absent-key', 'absent-operator', 'wrong-subject', 'expired', 'wrong-scheme', 'extra-token', 'installation-hold'])(
+test.each(['absent-key', 'absent-operator', 'wrong-subject', 'expired', 'wrong-scheme', 'extra-token'])(
   'does not grant CLI authority for %s',
   async (fault) => {
     const { middleware, config, users } = setup();
     if (fault === 'absent-key') config.get.calledWith('cliSecret').mockReturnValue(null);
     if (fault === 'absent-operator') users.getFirstOperator.mockResolvedValue(undefined as never);
-    if (fault === 'installation-hold') {
-      vi.stubEnv('ORBIS_INSTALLER_TRANSACTION', 'f92e8862-38b5-4e81-bc84-f9131944872d');
-      vi.stubEnv('ORBIS_INSTALLER_PHASE', 'hold');
-    }
     const token = jwt.sign({ sub: fault === 'wrong-subject' ? 'session' : 'cli' }, cli, { expiresIn: fault === 'expired' ? -1 : '24h' });
     const req = {
       cookies: {},

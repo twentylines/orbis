@@ -1,12 +1,13 @@
+import { usePanelPosition } from './use-panel-position';
+import { readJson } from '@/lib/dashboard-json';
 import { hostTelemetryQueryKey, telemetryFreshMs } from './telemetry';
 import { useWindowVisible } from './window-visibility';
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useConnectionStore } from '@/stores/connection-store';
 import type { HostBattery, HostTelemetry } from '@runtipi/common/schemas';
 import { useQuery } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
-import { IconBolt, IconBoltFilled, IconClock, IconHeart } from '@tabler/icons-react';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { IconBolt, IconClock, IconHeart } from '@tabler/icons-react';
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import '../components/ui/dropdown.css';
 import './host-battery.css';
 
@@ -31,9 +32,18 @@ export function visibleHostBattery(
   return retrying && previous && recent(previous.receivedAt) ? previous : null;
 }
 
+const cell = { width: 30, height: 16, radius: 5.4 };
+const bolt = 'M30.6 1.4 24.4 9h3.9l-1 5.6L33.6 7h-4Z';
+
 export function BatteryGlyph({ battery, variant = 'toolbar' }: { battery: HostBattery; variant?: 'toolbar' | 'panel' }) {
+  const id = useId();
   const { percent, charging } = battery;
   const label = `Host battery ${percent}%${charging === true ? ', charging' : charging === false ? ', not charging' : ''}`;
+  const number = (tone: 'track' | 'fill') => (
+    <text className="desktop-battery-number" data-tone={tone} x={charging ? 12.6 : 15} y="8" dy="0.35em" data-long={percent > 99 || undefined}>
+      {percent}
+    </text>
+  );
   return (
     <span
       className="desktop-battery"
@@ -41,19 +51,37 @@ export function BatteryGlyph({ battery, variant = 'toolbar' }: { battery: HostBa
       aria-label={label}
       data-state={charging ? 'charging' : percent <= 10 ? 'critical' : percent <= 20 ? 'low' : 'normal'}
       data-variant={variant}
+      style={{ '--battery-level': `${percent}%` } as CSSProperties}
     >
-      <span className="desktop-battery-body" style={{ '--battery-level': `${percent}%` } as CSSProperties}>
-        <span className="desktop-battery-fill" />
-        <span className="desktop-battery-number" aria-hidden="true">
-          {percent}
-        </span>
-        {variant === 'panel' ? (
-          <span className="desktop-battery-number desktop-battery-panel-number" aria-hidden="true">
-            {percent}
-          </span>
-        ) : null}
-      </span>
-      {charging ? <IconBoltFilled className="desktop-battery-charging" aria-hidden="true" /> : null}
+      <svg viewBox="0 0 34 16" aria-hidden="true" focusable="false">
+        <defs>
+          <clipPath id={`${id}cell`}>
+            <rect width={cell.width} height={cell.height} rx={cell.radius} />
+          </clipPath>
+          <clipPath id={`${id}level`}>
+            <rect className="desktop-battery-level" width={cell.width} height={cell.height} />
+          </clipPath>
+          <mask id={`${id}bolt`} maskUnits="userSpaceOnUse" x="0" y="0" width="34" height="16">
+            <rect width="34" height="16" fill="white" />
+            <path d={bolt} fill="black" stroke="black" strokeWidth="4" strokeLinejoin="round" />
+          </mask>
+        </defs>
+        <g mask={charging ? `url(#${id}bolt)` : undefined}>
+          <g clipPath={`url(#${id}cell)`}>
+            <rect className="desktop-battery-track" width={cell.width} height={cell.height} />
+            {number('track')}
+            <g clipPath={`url(#${id}level)`}>
+              <rect className="desktop-battery-fill" width={cell.width} height={cell.height} />
+              {number('fill')}
+            </g>
+          </g>
+        </g>
+        {charging ? (
+          <path className="desktop-battery-charging" d={bolt} />
+        ) : (
+          <path className="desktop-battery-cap" d="M31.4 5h.2A2.4 2.4 0 0 1 34 7.4v1.2a2.4 2.4 0 0 1-2.4 2.4h-.2Z" />
+        )}
+      </svg>
     </span>
   );
 }
@@ -88,10 +116,6 @@ export function batteryTimeLabel(battery: HostBattery) {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
   return { label, value: `${hours ? `${hours}h` : ''}${hours && rest ? ' ' : ''}${rest ? `${rest}m` : ''} estimated` };
-}
-
-export function batteryPanelPosition(anchor: { left: number; right: number; bottom: number }, width: number, viewportWidth: number) {
-  return { left: Math.max(16, Math.min((anchor.left + anchor.right - width) / 2, viewportWidth - width - 16)), top: anchor.bottom + 8 };
 }
 
 export function BatteryDetails({ battery }: { battery: HostBattery }) {
@@ -174,27 +198,7 @@ export function BatteryDetails({ battery }: { battery: HostBattery }) {
 
 export function HostBatteryButton({ battery }: { battery: HostBattery }) {
   const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
-  const [position, setPosition] = useState({ left: 16, top: 72 });
-  useLayoutEffect(() => {
-    if (!open) return;
-    const measure = () => {
-      if (!trigger.current || !panel.current) return;
-      setPosition(batteryPanelPosition(trigger.current.getBoundingClientRect(), panel.current.offsetWidth, window.innerWidth));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    if (panel.current) observer.observe(panel.current);
-    if (trigger.current) observer.observe(trigger.current);
-    window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure, true);
-    };
-  }, [open]);
+  const { trigger, panel, position } = usePanelPosition(open);
   return (
     <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
       <Dialog.Trigger asChild>
@@ -230,11 +234,7 @@ export function HostBatteryIndicator() {
   const query = useQuery<HostTelemetry>({
     queryKey: hostTelemetryQueryKey,
     enabled: visible,
-    queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('Unable to read host devices');
-      return response.json() as Promise<HostTelemetry>;
-    },
+    queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host devices'),
     staleTime: streamFresh ? telemetryFreshMs : 0,
     refetchInterval: streamFresh
       ? false

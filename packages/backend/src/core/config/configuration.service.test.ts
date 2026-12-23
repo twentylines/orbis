@@ -3,7 +3,8 @@ import { EnvUtils } from '@/modules/env/env.utils';
 import fs from 'node:fs';
 import { ConfigurationService, isValidIpOrCidr, parseTrustedProxyIps } from './configuration.service';
 
-const { errorLog, warnLog } = vi.hoisted(() => ({ errorLog: vi.fn(), warnLog: vi.fn() }));
+const { errorLog, warnLog, write } = vi.hoisted(() => ({ errorLog: vi.fn(), warnLog: vi.fn(), write: vi.fn() }));
+vi.mock('@/common/helpers/replace-file', () => ({ replaceFile: write }));
 vi.mock('../logger/logger.service', () => ({
   LOG_LEVEL_ENUM: { debug: 'debug', info: 'info', warn: 'warn', error: 'error' },
   LoggerService: class {
@@ -41,7 +42,7 @@ it('discards retired reporting settings from saved preferences and older client 
     config: { version: 'fixture', demoMode: false, userSettings: { guestDashboard: false } },
   });
   const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify({ allowErrorMonitoring: true, guestDashboard: false }));
-  const write = vi.spyOn(fs.promises, 'writeFile').mockResolvedValue(undefined);
+  write.mockClear();
   try {
     const legacy = { guestDashboard: true, allowErrorMonitoring: true };
     await service.setUserSettings(legacy);
@@ -49,7 +50,6 @@ it('discards retired reporting settings from saved preferences and older client 
     expect(service.get('userSettings')).toEqual({ guestDashboard: true });
   } finally {
     read.mockRestore();
-    write.mockRestore();
   }
 });
 
@@ -58,14 +58,13 @@ it('persists the app backup preference without changing unrelated settings', asy
     config: { userSettings: { guestDashboard: false, backupBeforeAppUpdate: true } },
   });
   const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify({ guestDashboard: false }));
-  const write = vi.spyOn(fs.promises, 'writeFile').mockResolvedValue(undefined);
+  write.mockClear();
   try {
     await service.setUserSettings({ backupBeforeAppUpdate: false });
     expect(JSON.parse(String(write.mock.calls[0]?.[1]))).toEqual({ guestDashboard: false, backupBeforeAppUpdate: false });
     expect(service.get('userSettings').backupBeforeAppUpdate).toBe(false);
   } finally {
     read.mockRestore();
-    write.mockRestore();
   }
 });
 

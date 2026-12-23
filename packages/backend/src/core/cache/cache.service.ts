@@ -1,6 +1,5 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { Injectable } from '@nestjs/common';
-import { restoreStartupRole } from '@/modules/system-backups/backup-restore-startup';
 
 export const ONE_DAY_IN_SECONDS = 60 * 60 * 24;
 
@@ -25,11 +24,8 @@ export class CacheService {
   private db: DatabaseSync;
 
   constructor() {
-    const inMemory = restoreStartupRole() === 'verify';
-    this.db = new DatabaseSync(inMemory ? ':memory:' : '/cache/cache.sqlite');
-    if (!inMemory) {
-      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;');
-    }
+    this.db = new DatabaseSync('/cache/cache.sqlite');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA temp_store = MEMORY;');
     this.db.exec('CREATE TABLE IF NOT EXISTS keyv (key TEXT PRIMARY KEY, value TEXT)');
   }
 

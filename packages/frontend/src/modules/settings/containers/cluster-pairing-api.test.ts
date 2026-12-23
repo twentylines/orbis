@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import {
   ClusterPairingError,
   createClusterInvitation,
-  pairClusterServer,
   type ClusterPairRequest,
   connectClusterServer,
   completeClusterPairing,
@@ -34,6 +33,16 @@ const certificate = {
 };
 const paired = { paired: true as const, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Peer', certificateSha256: 'a'.repeat(64) };
 
+const connection = () => ({
+  pendingId: 'c'.repeat(64),
+  id: paired.id,
+  name: 'Other',
+  origin: 'https://peer.private',
+  totpRequired: true,
+  expiresAt: new Date(Date.now() + 60_000).toISOString(),
+});
+const completion = { pendingId: connection().pendingId, password: 'remote-test-password', totpCode: '123456' };
+
 function pairBody(overrides: Partial<ClusterPairRequest> = {}): ClusterPairRequest {
   return { ...credentials, url: 'https://peer.private', code: 'A'.repeat(24), ...certificate, ...overrides };
 }
@@ -49,21 +58,11 @@ test('invite sends no credentials in a same-origin bounded POST and validates it
   });
 });
 
-test('pair sends reviewed certificate fields and optional fresh authentication code only in the body', async () => {
-  await withFetch(Response.json(paired), async (calls) => {
-    await expect(pairClusterServer(pairBody())).resolves.toEqual(paired);
-    expect(calls[0]?.url).toBe('/api/cluster/pair');
+test('connecting sends reviewed certificate fields and the fresh authentication code only in the body', async () => {
+  await withFetch(Response.json(connection()), async (calls) => {
+    await connectClusterServer(pairBody());
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(pairBody());
     expect(String(calls[0]?.url)).not.toContain('fresh-password');
-  });
-  await withFetch(Response.json({ paired: true, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Peer' }), async (calls) => {
-    await pairClusterServer({ password: credentials.password, url: 'http://peer.private', code: 'A'.repeat(24), allowInsecureLan: true });
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
-      password: credentials.password,
-      url: 'http://peer.private',
-      code: 'A'.repeat(24),
-      allowInsecureLan: true,
-    });
   });
 });
 
@@ -110,7 +109,7 @@ test('oversized responses are cancelled and malformed success shapes are refused
   });
   expect(cancelled).toBe(true);
   await withFetch(Response.json({ paired: true, id: 'private', name: 'Peer' }), async () => {
-    await expect(pairClusterServer(pairBody())).rejects.toThrow(ClusterPairingError);
+    await expect(completeClusterPairing(completion)).rejects.toThrow(ClusterPairingError);
   });
 });
 
@@ -125,17 +124,6 @@ test('fresh authentication and operator failures return actionable safe messages
   }
 });
 
-test('pair result must acknowledge the exact independently confirmed fingerprint', async () => {
-  for (const result of [
-    { ...paired, certificateSha256: 'b'.repeat(64) },
-    { paired: true, id: paired.id, name: paired.name },
-  ]) {
-    await withFetch(Response.json(result), async () => {
-      await expect(pairClusterServer(pairBody())).rejects.toThrow(ClusterPairingError);
-    });
-  }
-});
-
 test('actual sensitive-action HTTP400 translation keys give password and TOTP guidance', async () => {
   for (const [message, guidance] of [
     ['AUTH_ERROR_INVALID_PASSWORD', 'Check your account password'],
@@ -145,21 +133,13 @@ test('actual sensitive-action HTTP400 translation keys give password and TOTP gu
       await expect(createClusterInvitation()).rejects.toThrow('could not be created');
     });
     await withFetch(Response.json({ message }, { status: 400 }), async () => {
-      await expect(pairClusterServer(pairBody())).rejects.toThrow(guidance);
+      await expect(connectClusterServer(pairBody())).rejects.toThrow(guidance);
     });
   }
 });
 
-const connection = () => ({
-  pendingId: 'c'.repeat(64),
-  id: paired.id,
-  name: 'Other',
-  origin: 'https://peer.example.test',
-  totpRequired: true,
-  expiresAt: new Date(Date.now() + 60_000).toISOString(),
-});
 test('connect requests remote authorization only after verified HTTPS succeeds, with no remote password sent', async () => {
-  const body = { ...pairBody(), url: 'https://peer.example.test' };
+  const body = pairBody();
   const expected = connection();
   await withFetch(Response.json(expected), async (calls) => {
     await expect(connectClusterServer(body)).resolves.toEqual(expected);
@@ -167,18 +147,17 @@ test('connect requests remote authorization only after verified HTTPS succeeds, 
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(body);
   });
   await withFetch(Response.json(expected), async (calls) => {
-    await expect(connectClusterServer({ ...body, url: 'http://peer.example.test', allowInsecureLan: true })).rejects.toThrow('HTTPS');
+    await expect(connectClusterServer({ ...body, url: 'http://peer.private' })).rejects.toThrow('HTTPS');
     expect(calls).toHaveLength(0);
   });
 });
 test('remote credentials go only to the same-origin completion endpoint with the pending binding', async () => {
-  const body = { pendingId: connection().pendingId, password: 'remote-test-password', totpCode: '123456' };
   await withFetch(Response.json(paired), async (calls) => {
-    await expect(completeClusterPairing(body)).resolves.toEqual(paired);
+    await expect(completeClusterPairing(completion)).resolves.toEqual(paired);
     expect(calls[0]?.url).toBe('/api/cluster/pairing/complete');
     expect(calls[0]?.init?.credentials).toBe('same-origin');
     expect(calls[0]?.init?.redirect).toBe('error');
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(body);
+    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual(completion);
   });
 });
 test('changed remote origin, malformed or expired challenge never becomes a credential prompt', async () => {
@@ -190,7 +169,7 @@ test('changed remote origin, malformed or expired challenge never becomes a cred
     { expiresAt: new Date(Date.now() - 1000).toISOString() },
   ]) {
     await withFetch(Response.json({ ...connection(), ...change }), async () => {
-      await expect(connectClusterServer({ ...pairBody(), url: 'https://peer.example.test' })).rejects.toThrow(ClusterPairingError);
+      await expect(connectClusterServer(pairBody())).rejects.toThrow(ClusterPairingError);
     });
   }
 });
@@ -210,7 +189,7 @@ test('browser HTTP cannot send local or remote account pairing credentials', asy
   Object.defineProperty(globalThis, 'location', { configurable: true, value: { protocol: 'http:' } });
   try {
     await withFetch(Response.json(connection()), async (calls) => {
-      await expect(connectClusterServer({ ...pairBody(), url: 'https://peer.example.test' })).rejects.toThrow('HTTPS');
+      await expect(connectClusterServer(pairBody())).rejects.toThrow('HTTPS');
       await expect(completeClusterPairing({ pendingId: connection().pendingId, password: 'remote-test-password' })).rejects.toThrow('HTTPS');
       expect(calls).toHaveLength(0);
     });

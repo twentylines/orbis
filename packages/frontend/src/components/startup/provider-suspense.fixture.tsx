@@ -76,16 +76,6 @@ mock.module('./operation-startup', () => ({
     },
   }),
 }));
-mock.module('@/modules/theme-packs/use-theme-apply-startup', () => ({
-  useThemeApplyStartup: () => ({
-    pending: false,
-    active: false,
-    complete() {
-      return undefined;
-    },
-  }),
-}));
-mock.module('@/modules/theme-packs/theme-apply-cover', () => ({ ThemeApplyCover: () => null }));
 mock.module('@/desktop/motion-setting', () => ({ prefersReducedMotion: () => true }));
 mock.module('@/components/providers/i18n/i18n-provider', () => ({ I18nProvider: ({ children }: { children: unknown }) => children }));
 const { createRoot } = await import('react-dom/client');

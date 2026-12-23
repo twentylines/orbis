@@ -8,7 +8,6 @@ const jobService = () => {
   return jobs;
 };
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { AppEventsQueue } from '@/modules/queue/entities/app-events';
 import type { AppUrn } from '@runtipi/common/types';
@@ -16,8 +15,7 @@ import { fromPartial } from '@total-typescript/shoehorn';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { BackupAppHandler } from './backup-app.handler';
-import { RestoreAppHandler } from './restore-app.handler';
-import { StartAppHandler } from './start-app.handler';
+import { AppStateHandler } from './app-state.handler';
 import { StatusManagerService } from '../services/status-manager.service';
 
 const flushPromises = async () => {
@@ -30,7 +28,6 @@ describe('BackupAppHandler', () => {
   const appRepository = mock<AppsRepository>();
   const appEventsQueue = mock<AppEventsQueue>();
   const statusManager = mock<StatusManagerService>();
-  const startAppHandler = mock<StartAppHandler>();
   const config = mock<ConfigurationService>();
 
   beforeEach(() => {
@@ -39,7 +36,6 @@ describe('BackupAppHandler', () => {
     statusManager.transitionTo.mockReset();
     statusManager.emitSuccess.mockReset();
     statusManager.emitError.mockReset();
-    startAppHandler.execute.mockReset();
     config.get.mockReset();
 
     config.get.calledWith('demoMode').mockReturnValue(false);
@@ -49,7 +45,7 @@ describe('BackupAppHandler', () => {
   it('publishes a backup job and restores the previous stopped status on success', async () => {
     appRepository.getAppByUrn.mockResolvedValue(fromPartial({ id: 12, status: 'stopped', config: { foo: 'bar' } }));
 
-    const handler = new BackupAppHandler(appRepository, appEventsQueue, statusManager, startAppHandler, config, jobService());
+    const handler = new BackupAppHandler(appRepository, appEventsQueue, statusManager, config, jobService());
     const result = await handler.execute(appUrn);
     await flushPromises();
 
@@ -69,78 +65,45 @@ describe('BackupAppHandler', () => {
       status: 'stopped',
     });
   });
-
-  it('restarts the app after backing up an app that was running', async () => {
-    appRepository.getAppByUrn.mockResolvedValue(fromPartial({ id: 13, status: 'running', config: {} }));
-
-    const handler = new BackupAppHandler(appRepository, appEventsQueue, statusManager, startAppHandler, config, jobService());
-    await handler.execute(appUrn);
-    await flushPromises();
-
-    expect(startAppHandler.execute).toHaveBeenCalledWith(appUrn);
-    expect(statusManager.emitSuccess).not.toHaveBeenCalled();
-  });
 });
 
-describe('RestoreAppHandler', () => {
+describe('restoring an app', () => {
   const appUrn = 'test:store' as AppUrn;
-  const appRepository = mock<AppsRepository>();
-  const appEventsQueue = mock<AppEventsQueue>();
-  const statusManager = mock<StatusManagerService>();
-  const appFilesManager = mock<AppFilesManager>();
-  const startAppHandler = mock<StartAppHandler>();
+  const fixture = (status: 'running' | 'stopped', reply: object) => {
+    const appRepository = mock<AppsRepository>();
+    const appEventsQueue = mock<AppEventsQueue>();
+    const statusManager = mock<StatusManagerService>();
+    appRepository.getAppByUrn.mockResolvedValue(fromPartial({ id: 21, status, config: { baz: 'qux' } }));
+    appEventsQueue.publish.mockResolvedValue(reply as never);
+    return { appEventsQueue, statusManager, handler: new AppStateHandler(appRepository, appEventsQueue, statusManager) };
+  };
 
-  beforeEach(() => {
-    appRepository.getAppByUrn.mockReset();
-    appRepository.updateAppById.mockReset();
-    appEventsQueue.publish.mockReset();
-    statusManager.transitionTo.mockReset();
-    statusManager.emitSuccess.mockReset();
-    statusManager.emitError.mockReset();
-    appFilesManager.getInstalledAppInfo.mockReset();
-    startAppHandler.execute.mockReset();
-
-    appEventsQueue.publish.mockResolvedValue({ success: true, message: 'ok' });
-    appFilesManager.getInstalledAppInfo.mockResolvedValue(fromPartial({ tipi_version: 4 }));
-  });
-
-  it('publishes a restore job, records the restored version, and restores the previous status', async () => {
-    appRepository.getAppByUrn.mockResolvedValue(fromPartial({ id: 21, status: 'stopped', config: { baz: 'qux' } }));
-
-    const handler = new RestoreAppHandler(appRepository, appEventsQueue, statusManager, appFilesManager, startAppHandler);
-    const result = await handler.execute(appUrn, { filename: 'test-store-1.tar.gz' });
-    await flushPromises();
-
-    expect(result.requestId).toEqual(expect.any(String));
+  it.each(['running', 'stopped'] as const)('tells the worker that the app was %s and leaves the outcome to it', async (status) => {
+    const { handler, appEventsQueue, statusManager } = fixture(status, { success: true, message: 'ok', settled: true });
+    const { requestId, finished } = await handler.restore(appUrn, 'test-store-1.tar.gz');
+    await finished;
     expect(statusManager.transitionTo).toHaveBeenCalledWith(21, appUrn, 'restoring');
-    expect(appEventsQueue.publish).toHaveBeenCalledWith({
+    expect(appEventsQueue.publish).toHaveBeenCalledExactlyOnceWith({
       appUrn,
       command: 'restore',
-      requestId: result.requestId,
+      requestId,
       filename: 'test-store-1.tar.gz',
       form: { baz: 'qux' },
+      wasRunning: status === 'running',
     });
-    expect(appRepository.updateAppById).toHaveBeenCalledWith(21, { version: 4 });
-    expect(statusManager.emitSuccess).toHaveBeenCalledWith({
-      appId: 21,
-      appUrn,
-      event: 'restore_success',
-      status: 'stopped',
-    });
+    expect(statusManager.emitSuccess).not.toHaveBeenCalled();
+    expect(statusManager.emitError).not.toHaveBeenCalled();
   });
 
-  it.each([
-    { appStopped: false, expected: 'running' },
-    { appStopped: true, expected: 'stopped' },
-    { appStopped: undefined, expected: 'stopped' },
-  ] as const)('reports $expected after restore failure with stopped-stage evidence $appStopped', async ({ appStopped, expected }) => {
-    appRepository.getAppByUrn.mockResolvedValue(fromPartial({ id: 23, status: 'running', config: {} }));
-    appEventsQueue.publish.mockResolvedValue({ success: false, message: 'Restore failed', ...(appStopped === undefined ? {} : { appStopped }) });
-    const handler = new RestoreAppHandler(appRepository, appEventsQueue, statusManager, appFilesManager, startAppHandler);
-    await handler.execute(appUrn, { filename: 'saved.tar.gz' });
-    await flushPromises();
-    expect(statusManager.emitError).toHaveBeenCalledWith({ appId: 23, appUrn, event: 'restore_error', status: expected, error: 'Restore failed' });
-    expect(startAppHandler.execute).not.toHaveBeenCalled();
-    expect(appRepository.updateAppById).not.toHaveBeenCalled();
+  it('puts the previous status back when the restore never began', async () => {
+    const { handler, statusManager } = fixture('running', { success: false, message: 'Restore failed' });
+    await (await handler.restore(appUrn, 'saved.tar.gz')).finished;
+    expect(statusManager.emitError).toHaveBeenCalledWith({
+      appId: 21,
+      appUrn,
+      event: 'restore_error',
+      status: 'running',
+      error: 'Restore failed',
+    });
   });
 });

@@ -1,73 +1,43 @@
-import { type } from 'arktype';
-
 export type Topic = 'app' | 'app-logs' | 'runtipi-logs';
 
-const appUrnSchema = type('string').narrow((v, ctx) => (v.split(':').length === 2 ? true : ctx.mustBe('a valid app URN')));
+type AppEventType =
+  | 'status_change'
+  | 'install_success'
+  | 'install_error'
+  | 'uninstall_success'
+  | 'uninstall_error'
+  | 'reset_success'
+  | 'reset_error'
+  | 'update_success'
+  | 'update_error'
+  | 'start_success'
+  | 'start_error'
+  | 'stop_success'
+  | 'stop_error'
+  | 'restart_success'
+  | 'restart_error'
+  | 'generate_env_success'
+  | 'generate_env_error'
+  | 'backup_success'
+  | 'backup_error'
+  | 'restore_success'
+  | 'restore_error';
 
-export const APP_EVENT_TYPES = {
-  STATUS_CHANGE: 'status_change',
-  INSTALL_SUCCESS: 'install_success',
-  INSTALL_ERROR: 'install_error',
-  UNINSTALL_SUCCESS: 'uninstall_success',
-  UNINSTALL_ERROR: 'uninstall_error',
-  RESET_SUCCESS: 'reset_success',
-  RESET_ERROR: 'reset_error',
-  UPDATE_SUCCESS: 'update_success',
-  UPDATE_ERROR: 'update_error',
-  START_SUCCESS: 'start_success',
-  START_ERROR: 'start_error',
-  STOP_SUCCESS: 'stop_success',
-  STOP_ERROR: 'stop_error',
-  RESTART_SUCCESS: 'restart_success',
-  RESTART_ERROR: 'restart_error',
-  GENERATE_ENV_SUCCESS: 'generate_env_success',
-  GENERATE_ENV_ERROR: 'generate_env_error',
-  BACKUP_SUCCESS: 'backup_success',
-  BACKUP_ERROR: 'backup_error',
-  RESTORE_SUCCESS: 'restore_success',
-  RESTORE_ERROR: 'restore_error',
-} as const;
+type AppStatusType =
+  | 'running'
+  | 'stopped'
+  | 'starting'
+  | 'stopping'
+  | 'updating'
+  | 'missing'
+  | 'installing'
+  | 'uninstalling'
+  | 'resetting'
+  | 'restarting'
+  | 'backing_up'
+  | 'restoring';
 
-export const APP_STATUS_TYPES = {
-  RUNNING: 'running',
-  STOPPED: 'stopped',
-  STARTING: 'starting',
-  STOPPING: 'stopping',
-  UPDATING: 'updating',
-  MISSING: 'missing',
-  INSTALLING: 'installing',
-  UNINSTALLING: 'uninstalling',
-  RESETTING: 'resetting',
-  RESTARTING: 'restarting',
-  BACKING_UP: 'backing_up',
-  RESTORING: 'restoring',
-} as const;
-
-export const sseSchema = type.or(
-  type({
-    topic: type.unit('app'),
-    data: {
-      event: type.valueOf(APP_EVENT_TYPES),
-      appUrn: appUrnSchema,
-      appStatus: type.valueOf(APP_STATUS_TYPES).optional(),
-      error: 'string?',
-    },
-  }),
-  type({
-    topic: type.unit('app-logs'),
-    data: {
-      event: type("'newLogs' | 'stopLogs'"),
-      appUrn: appUrnSchema,
-      lines: 'string[]?',
-    },
-  }),
-  type({
-    topic: type.unit('runtipi-logs'),
-    data: {
-      event: type("'newLogs' | 'stopLogs'"),
-      lines: 'string[]?',
-    },
-  }),
-);
-
-export type SSE = typeof sseSchema.infer;
+export type SSE =
+  | { topic: 'app'; data: { event: AppEventType; appUrn: string; appStatus?: AppStatusType; error?: string } }
+  | { topic: 'app-logs'; data: { event: 'newLogs' | 'stopLogs'; appUrn: string; lines?: string[] } }
+  | { topic: 'runtipi-logs'; data: { event: 'newLogs' | 'stopLogs'; lines?: string[] } };

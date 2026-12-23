@@ -1,13 +1,11 @@
+import { sha256Hex } from '@/common/values';
+import { requirePrivateDirectory, isMissing } from '@/common/read-private-file';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { imageDimensionsFromData } from 'image-dimensions';
-import type { ThemePackState } from '@runtipi/common/schemas/theme-pack';
-import type { ThemeSettingsDocument } from '@runtipi/common/schemas/theme-settings';
-import { validateThemeAsset, validateStoredThemeState } from '../theme-packs/theme-packs.service';
-import { validateStoredThemeSettings } from '../theme-settings/theme-settings.service';
 import { backupCipherOverhead, decryptBackup, encryptBackupStream } from './backup-crypto';
 import { validateSettingsPreferencePatch } from './settings-backup-preferences';
 
@@ -15,9 +13,13 @@ type Kind = 'wallpapers' | 'themes';
 type Asset = { id: string; data: Buffer };
 const magic = Buffer.from('ORBISSA1');
 const headerLimit = 256 * 1024;
+// Earlier releases stored theme packs here. The empty form keeps new backups readable by them.
+const retiredThemes = {
+  state: { formatVersion: 1, selected: null, installed: [] },
+  themeSettings: { formatVersion: 1, revision: 0, legacyMigration: 'pending', settings: { formatVersion: 1, entries: [] } },
+};
 const maxPlain = headerLimit + 12 + 24 * 4 * 1024 ** 2 + 32 * 1024 ** 2;
 const fail = () => new Error('The settings backup contents could not be verified. No settings were restored.');
-const sha = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).sort().join('\0') === [...keys].sort().join('\0');
 const same = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<typeof fs.stat>>) =>
@@ -25,18 +27,17 @@ const same = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<type
 const identity = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<typeof fs.stat>>) => a.dev === b.dev && a.ino === b.ino;
 const hashId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 
-function validate(kind: Kind, desktop: unknown, state: unknown, themeSettings: unknown, assets: Asset[]) {
+function validate(kind: Kind, desktop: unknown, assets: Asset[]) {
   if (kind !== 'wallpapers' && kind !== 'themes') throw fail();
   const patch = validateSettingsPreferencePatch(kind, desktop);
   if (!Array.isArray(assets) || assets.length > (kind === 'wallpapers' ? 1 : 24)) throw fail();
   const ids = new Set<string>();
   for (const asset of assets) {
-    if (!exact(asset, ['id', 'data']) || !hashId(asset.id) || !Buffer.isBuffer(asset.data) || ids.has(asset.id) || sha(asset.data) !== asset.id)
+    if (!exact(asset, ['id', 'data']) || !hashId(asset.id) || !Buffer.isBuffer(asset.data) || ids.has(asset.id) || sha256Hex(asset.data) !== asset.id)
       throw fail();
     ids.add(asset.id);
   }
   if (kind === 'wallpapers') {
-    if (state !== undefined || themeSettings !== undefined) throw fail();
     const selected = patch.appearance?.wallpaperImage;
     if ((selected ? 1 : 0) !== assets.length || (selected && assets[0]?.id !== selected)) throw fail();
     if (assets[0]) {
@@ -57,40 +58,15 @@ function validate(kind: Kind, desktop: unknown, state: unknown, themeSettings: u
       )
         throw fail();
     }
-    return { version: 1 as const, desktop: patch, assets };
   }
-  const registry = validateStoredThemeState(state);
-  const settings = validateStoredThemeSettings(themeSettings);
-  const expected = new Set<string>();
-  for (const record of registry.installed.flatMap((item) => [item, ...(item.previous ? [item.previous] : [])])) {
-    const asset = assets.find((item) => item.id === record.manifest.wallpaper);
-    if (!asset) throw fail();
-    validateThemeAsset(record.manifest, asset.data);
-    expected.add(asset.id);
-  }
-  if (expected.size !== assets.length) throw fail();
-  return { version: 1 as const, desktop: patch, state: registry, themeSettings: settings, assets };
+  return { version: 1 as const, desktop: patch, assets: kind === 'themes' ? [] : assets };
 }
 
-async function privateDirectory(directory: string) {
-  if (!path.isAbsolute(directory) || path.resolve(directory) !== directory) throw fail();
-  const stat = await fs.lstat(directory);
-  if (
-    !stat.isDirectory() ||
-    stat.isSymbolicLink() ||
-    stat.mode & 0o077 ||
-    (process.getuid && stat.uid !== process.getuid()) ||
-    (await fs.realpath(directory)) !== directory
-  )
-    throw fail();
-  return stat;
-}
+const privateDirectory = (directory: string) => requirePrivateDirectory(directory, fail);
 
 export async function writeSettingsAssetPart(options: {
   kind: Kind;
   desktop: unknown;
-  state?: ThemePackState;
-  themeSettings?: ThemeSettingsDocument;
   assets: Asset[];
   destination: string;
   passphrase: string;
@@ -98,12 +74,10 @@ export async function writeSettingsAssetPart(options: {
   progress?: (completed: number, total: number) => void;
 }) {
   options.signal.throwIfAborted();
-  validate(options.kind, options.desktop, options.state, options.themeSettings, options.assets);
+  validate(options.kind, options.desktop, options.assets);
   const payload = validate(
     options.kind,
     options.desktop,
-    options.state,
-    options.themeSettings,
     options.assets.map(({ id, data }) => ({ id, data: Buffer.from(data) })),
   );
   const metadata = Buffer.from(
@@ -111,7 +85,7 @@ export async function writeSettingsAssetPart(options: {
       version: 1,
       kind: options.kind,
       desktop: payload.desktop,
-      ...(options.kind === 'themes' ? { state: payload.state, themeSettings: payload.themeSettings } : {}),
+      ...(options.kind === 'themes' ? retiredThemes : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
   );
@@ -269,7 +243,7 @@ export async function readSettingsAssetPart(options: {
         assets.push({ id: entry.id, data: await read(entry.bytes) });
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
-      return validate(options.kind, header.desktop, header.state, header.themeSettings, assets);
+      return validate(options.kind, header.desktop, assets);
     } finally {
       await input.close();
     }
@@ -291,7 +265,7 @@ export async function readSettingsAssetPart(options: {
     }
     if (await stillOwned())
       await fs.rmdir(directory).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOTEMPTY' && error.code !== 'ENOENT') throw error;
+        if (error.code !== 'ENOTEMPTY' && !isMissing(error)) throw error;
       });
   }
 }

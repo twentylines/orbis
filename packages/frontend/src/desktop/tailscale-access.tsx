@@ -2,15 +2,17 @@ import { TailscaleSetup } from './tailscale-setup';
 import { IconBrowser, IconExclamationMark, IconLoader2, IconSettings } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/Button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { DropdownMenuLabel, DropdownMenuSeparator } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useAppContext } from '@/context/app-context';
 import { publicSecureAccessOrigin } from './secure-access';
 import { usePlatformAccess } from './platform-access-context';
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { copyText } from '@/lib/clipboard';
 import {
   accessModeLabel,
-  appsOnDashboardTailnet,
+  appsOnDashboard,
   isTailscaleAddress,
   parsePrivateAppRoutes,
   privateAppAccessMessage,
@@ -20,6 +22,7 @@ import {
   tailscaleSetupMessage,
   tailscaleStatusLabel,
   tailscaleServiceAvailable,
+  tailscaleNamesSetting,
   type AccessMode,
 } from './platform-access';
 import './tailscale-access.css';
@@ -153,15 +156,16 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
     staleTime: 30_000,
     retry: false,
   });
-  const appRoutes =
-    access.apps ?? (privateDashboard && settingsApps.data ? appsOnDashboardTailnet(settingsApps.data.apps, privateDashboard) : undefined);
+  const appRoutes = access.apps ?? (privateDashboard && settingsApps.data ? appsOnDashboard(settingsApps.data.apps, privateDashboard) : undefined);
   const blockedApps = appRoutes
     ? Array.from(appRoutes.entries()).filter(
-        ([, entry]) => entry.state !== 'ready' && entry.reason !== 'no-web-interface' && entry.reason !== 'app-stopped',
+        ([, entry]) => entry.state !== 'ready' && !['no-web-interface', 'app-stopped', 'names-off'].includes(entry.reason ?? ''),
       )
     : [];
   const readyAppCount = appRoutes ? Array.from(appRoutes.values()).filter((entry) => entry.state === 'ready').length : 0;
-  const guidance = privateDashboardOpen ? 'This Dashboard is open through its verified private HTTPS address.' : tailscaleSetupMessage(access.status);
+  const namesOff = operator && access.status?.appNames === false;
+  const guidance =
+    privateDashboardOpen && !namesOff ? 'This Dashboard is open through its verified private HTTPS address.' : tailscaleSetupMessage(access.status);
   return (
     <section id="setting-tailscale" className="tailscale-access-settings" aria-labelledby="tailscale-access-heading">
       <h2 id="tailscale-access-heading" tabIndex={-1}>
@@ -224,7 +228,7 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
             </dd>
           </div>
         ) : null}
-        {privateDashboard && appRoutes ? (
+        {privateDashboard && appRoutes && access.status?.appNames ? (
           <div>
             <dt>Private apps</dt>
             <dd>
@@ -235,6 +239,7 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
         ) : null}
       </dl>
       <p>{waitingForStatus ? 'Checking the server’s Tailscale status…' : guidance}</p>
+      {namesOff ? <code className="tailscale-names-setting">{tailscaleNamesSetting}</code> : null}
       {blockedApps.length ? (
         <ul className="tailscale-blocked-apps" aria-label="Apps needing private access setup">
           {blockedApps.map(([urn, entry]) => (
@@ -261,9 +266,26 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
         <Button type="button" onClick={access.refresh} disabled={access.checking} aria-busy={access.checking || undefined}>
           {access.checking ? 'Refreshing…' : 'Refresh status'}
         </Button>
+        {namesOff ? <TailscaleNames /> : null}
         {operator && !privateDashboard && !waitingForStatus ? <TailscaleSetup /> : null}
       </div>
     </section>
+  );
+}
+
+function TailscaleNames() {
+  const [copied, setCopied] = useState<boolean>();
+  return (
+    <>
+      <Button type="button" onClick={async () => setCopied(await copyText(tailscaleNamesSetting))}>
+        {copied === undefined ? 'Copy line' : copied ? 'Copied' : 'Select the line to copy it'}
+      </Button>
+      <Button asChild intent="primary">
+        <a href="https://login.tailscale.com/admin/acls/file" target="_blank" rel="noreferrer">
+          Open access controls
+        </a>
+      </Button>
+    </>
   );
 }
 

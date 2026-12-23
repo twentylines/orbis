@@ -1,0 +1,1458 @@
+//! Backups of everything Orbis keeps: its settings, accounts and history, and the data of every app.
+//!
+//! Each backup has its own directory with the file and a small record of how it went. The work runs in its own systemd
+//! unit. If that unit is gone while the record still says it works, the apps it stopped are started again.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, BufWriter, Read, Seek};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::archive::{Entry, Packer, Unpacker};
+use crate::docker::{Container, Docker, found};
+use crate::files::{self, setting};
+use crate::guard::{identifier, is_identifier};
+use crate::hold;
+use crate::http::refuse;
+use crate::json::Json;
+use crate::package::{hex, require_space};
+use crate::pause::{self, Pause};
+use crate::place::Place;
+use crate::power::{CORE, DATABASE};
+use crate::seal::{self, Key, Lock, Sealer};
+use crate::systemd::{Units, run};
+
+pub const SUMMARY: &str = "backup.json";
+/// The list inside backups made before 0.9.15 beta 2.
+pub const FIRST_LIST: &str = "manifest.json";
+pub const DUMP: &str = "database.dump";
+pub const FILE: &str = "backup.orbis";
+const RECORD: &str = "backup.json";
+const PARTIAL: &str = "backup.partial";
+/// What belongs to Orbis below its own directory.
+pub const PARTS: [&str; 5] = ["state", "apps", "repos", "user-config", "traefik"];
+pub const MEDIA: &str = "media";
+const MOST: usize = 32;
+const HOUR: u64 = 3_600_000;
+/// How a note about an app ends as long as it does not run again.
+const TRYING: &str = "Orbis keeps trying to start it.";
+const RETRY: u64 = if cfg!(test) { 0 } else { 50_000 };
+/// The units of all backup work.
+pub const UNITS: &str = "orbis-backup-*.service";
+/// How often Host looks for apps that still have to run again: right after it started, and from then on.
+const LOOKS: [Duration; 2] = if cfg!(test) {
+    [Duration::from_millis(20); 2]
+} else {
+    [Duration::from_secs(5), Duration::from_secs(60)]
+};
+/// A database of its own, to prove that a backup can be restored.
+const TRIAL: &str = "orbis_check";
+/// The work the dashboard still has to do. It belongs to one moment on one server.
+const QUEUE_TABLE: &str = "public.orbis_queue_jobs";
+const REVIEWED: Duration = Duration::from_secs(3600);
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum State {
+    /// Room for a file somebody will bring.
+    Waiting,
+    #[default]
+    Working,
+    Ready,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Origin {
+    #[default]
+    Made,
+    Brought,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Backup {
+    pub id: String,
+    pub origin: Origin,
+    pub owner: u64,
+    pub state: State,
+    pub step: String,
+    pub created: u64,
+    pub changed: u64,
+    #[serde(default)]
+    pub expires: Option<u64>,
+    #[serde(default)]
+    pub done: u64,
+    #[serde(default)]
+    pub total: Option<u64>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub media: bool,
+    /// Stays on this server and opens without a password.
+    #[serde(default)]
+    pub local: bool,
+    /// Containers this backup stopped and has to start again.
+    #[serde(default)]
+    pub resume: Vec<String>,
+    /// Copies of app data to delete again.
+    #[serde(default)]
+    pub copies: Vec<PathBuf>,
+    #[serde(default)]
+    pub notes: Vec<String>,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub review: Option<Value>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct App {
+    pub urn: String,
+    pub running: bool,
+    #[serde(default)]
+    pub images: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Volume {
+    pub name: String,
+    #[serde(default)]
+    pub labels: Value,
+}
+
+/// The first thing in every backup.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Summary {
+    pub format: String,
+    pub version: u32,
+    pub created: u64,
+    pub orbis: String,
+    pub runtipi: String,
+    pub architecture: String,
+    pub media: bool,
+    #[serde(default)]
+    pub apps: Vec<App>,
+    #[serde(default)]
+    pub volumes: Vec<Volume>,
+}
+
+pub fn now() -> u64 {
+    files::clock().as_millis() as u64
+}
+
+/// Where app data really is on this server.
+pub fn app_data(docker: &Docker, root: &Path) -> io::Result<PathBuf> {
+    let core = found(docker.inspect(CORE))?.unwrap_or_default();
+    let mounts = core["Mounts"].each();
+    let mounted = mounts
+        .filter(|mount| mount["Destination"] == "/app-data")
+        .find_map(|mount| mount["Source"].as_str().map(PathBuf::from));
+    Ok(files::real(&mounted.unwrap_or_else(|| root.join("app-data"))))
+}
+
+/// Every container of every app, by the name of the app.
+pub fn apps(docker: &Docker) -> io::Result<BTreeMap<String, Vec<Container>>> {
+    let mut apps: BTreeMap<String, Vec<Container>> = BTreeMap::new();
+    for container in docker.list()? {
+        if container.label("runtipi.managed") == Some("true")
+            && let Some(urn) = container.label("runtipi.appurn").filter(|urn| urn.contains(':'))
+        {
+            apps.entry(urn.to_owned()).or_default().push(container);
+        }
+    }
+    Ok(apps)
+}
+
+/// `name:store` is kept in `store/name`.
+pub fn folder(urn: &str) -> Option<PathBuf> {
+    let (name, store) = urn.split_once(':')?;
+    let plain = |text: &str| !text.is_empty() && !text.starts_with('.') && !text.contains('/');
+    (plain(name) && plain(store)).then(|| Path::new(store).join(name))
+}
+
+/// The names of all apps with a directory below `place`.
+fn folders(place: &Path) -> io::Result<BTreeSet<String>> {
+    let below = |path: &Path| match fs::read_dir(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        items => items?.collect::<io::Result<Vec<_>>>(),
+    };
+    let mut found = BTreeSet::new();
+    for store in below(place)?.iter().filter(|store| store.path().is_dir()) {
+        for app in below(&store.path())?.iter().filter(|app| app.path().is_dir()) {
+            let (store, app) = (store.file_name(), app.file_name());
+            let urn = format!("{}:{}", app.to_string_lossy(), store.to_string_lossy());
+            if folder(&urn) == Some(Path::new(&store).join(&app)) {
+                found.insert(urn);
+            }
+        }
+    }
+    Ok(found)
+}
+
+pub fn stop_all(docker: &Docker, containers: &[String]) -> io::Result<()> {
+    std::thread::scope(|scope| {
+        let work: Vec<_> = containers
+            .iter()
+            .map(|id| scope.spawn(move || docker.halt(id, 30)))
+            .collect();
+        work.into_iter().try_for_each(|one| {
+            one.join()
+                .unwrap_or_else(|_| Err(refuse("An app could not be stopped.")))
+        })
+    })
+}
+
+/// Returns the ones that did not start, and why. One that was removed does not have to.
+pub fn start_all(docker: &Docker, containers: &[String]) -> BTreeMap<String, String> {
+    let failed = |id: &String| match docker.start(id) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Some((id.clone(), error.to_string())),
+        _ => None,
+    };
+    containers.iter().filter_map(failed).collect()
+}
+
+/// How PostgreSQL inside its container is told about a file in its data directory.
+pub struct Database<'a> {
+    docker: &'a Docker,
+    pub outside: PathBuf,
+    inside: String,
+    user: String,
+    name: String,
+    password: String,
+}
+
+impl<'a> Database<'a> {
+    pub fn of(docker: &'a Docker, root: &Path) -> io::Result<Self> {
+        let outside = root.join("data/postgres");
+        let container = docker.inspect(DATABASE)?;
+        let inside = container["Mounts"]
+            .each()
+            .filter(|mount| mount["Source"].as_str().map(Path::new) == Some(&outside))
+            .find_map(|mount| mount["Destination"].as_str())
+            .unwrap_or("/var/lib/postgresql/data")
+            .to_owned();
+        let value = |key: &str| setting(&root.join(".env"), key);
+        Ok(Self {
+            docker,
+            outside,
+            inside,
+            user: value("POSTGRES_USERNAME").unwrap_or_else(|| "tipi".to_owned()),
+            name: value("POSTGRES_DBNAME").unwrap_or_else(|| "tipi".to_owned()),
+            password: value("POSTGRES_PASSWORD").unwrap_or_default(),
+        })
+    }
+
+    /// `command` is a program and its fixed options.
+    fn execute(&self, command: &str, options: &[&str], limit: u64) -> io::Result<()> {
+        let environment = [format!("PGPASSWORD={}", self.password)];
+        let words: Vec<&str> = command
+            .split(' ')
+            .chain(["-U", &self.user])
+            .chain(options.iter().copied())
+            .collect();
+        self.docker
+            .execute(DATABASE, &words, &environment, Duration::from_secs(limit))
+    }
+
+    /// While Orbis is suspended or shut down its database only runs for this.
+    fn awake<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        let asleep = self.docker.inspect(DATABASE)?["State"]["Running"] == false;
+        let ready = if asleep {
+            let started = self.docker.start(DATABASE);
+            started.and_then(|()| self.docker.wait_healthy(DATABASE, Duration::from_secs(120)))
+        } else {
+            Ok(())
+        };
+        let result = ready.and_then(|()| work());
+        if asleep {
+            let _ = self.docker.stop(DATABASE, 60);
+        }
+        result
+    }
+
+    /// Room for a file that PostgreSQL can reach, without what an interrupted run left there.
+    fn exchange(&self, name: &str) -> io::Result<(String, PathBuf)> {
+        for item in fs::read_dir(&self.outside)?.flatten() {
+            if item.file_name().to_string_lossy().starts_with(".orbis-") {
+                let _ = fs::remove_file(item.path());
+            }
+        }
+        Ok((format!("{}/{name}", self.inside), self.outside.join(name)))
+    }
+
+    /// Returns a file that has to be deleted once it was used.
+    pub fn dump(&self, id: &str) -> io::Result<PathBuf> {
+        let (inside, outside) = self.exchange(&format!(".orbis-{id}.dump"))?;
+        let command = format!("pg_dump --format=custom --no-owner --no-acl --exclude-table-data={QUEUE_TABLE}");
+        let saved = self.awake(|| self.execute(&command, &["-d", &self.name, "-f", &inside], 3600));
+        saved.map_err(|error| {
+            let _ = fs::remove_file(&outside);
+            refuse(format!("The database could not be saved: {error}"))
+        })?;
+        Ok(outside)
+    }
+
+    fn load(&self, inside: &str, name: &str) -> io::Result<()> {
+        let command = "pg_restore --no-owner --no-acl --exit-on-error --single-transaction";
+        self.execute(command, &["-d", name, inside], 3600)
+    }
+
+    /// Fills a new, empty database.
+    pub fn fill(&self, dump: &Path) -> io::Result<()> {
+        // While PostgreSQL sets itself up it only listens inside, and restarts right after.
+        let ready = || self.execute("pg_isready -h 127.0.0.1", &["-d", &self.name], 20);
+        files::retry(Duration::from_secs(120), 300, ready)
+            .map_err(|error| refuse(format!("The database does not answer: {error}")))?;
+        let (inside, outside) = self.exchange(".orbis-restore.dump")?;
+        fs::copy(dump, &outside)?;
+        fs::set_permissions(&outside, fs::Permissions::from_mode(0o644))?;
+        // Backups of earlier versions still hold work that was waiting then.
+        let forget = format!(
+            "DO $$ BEGIN IF to_regclass('{QUEUE_TABLE}') IS NOT NULL THEN TRUNCATE {QUEUE_TABLE}; END IF; END $$"
+        );
+        let result = self
+            .load(&inside, &self.name)
+            .and_then(|()| self.execute("psql -v ON_ERROR_STOP=1", &["-d", &self.name, "-c", &forget], 300));
+        let _ = fs::remove_file(&outside);
+        result.map_err(|error| refuse(format!("The database could not be restored: {error}")))
+    }
+
+    pub fn forget_trial(&self) -> io::Result<()> {
+        self.execute("dropdb --if-exists --force", &[TRIAL], 120)
+    }
+
+    /// Restores a dump next to the real database and throws the result away. `save` writes the dump where it is told.
+    pub fn trial(&self, size: u64, save: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+        // PostgreSQL itself must not run out of space for this.
+        require_space(&self.outside, size.saturating_mul(5))?;
+        let (inside, outside) = self.exchange(".orbis-check.dump")?;
+        let result = save(&outside).and_then(|()| {
+            fs::set_permissions(&outside, fs::Permissions::from_mode(0o644))?;
+            self.awake(|| {
+                self.forget_trial()?;
+                self.execute("createdb", &[TRIAL], 120)?;
+                let loaded = self.load(&inside, TRIAL);
+                loaded.and(self.forget_trial())
+            })
+        });
+        let _ = fs::remove_file(&outside);
+        result.map_err(|error| refuse(format!("The database in this backup cannot be restored: {error}")))
+    }
+}
+
+/// The file of a backup, entry by entry. What it says about itself is read on the way.
+pub struct Contents {
+    pub unpacker: Unpacker<Box<dyn Read>>,
+    pub summary: Option<Summary>,
+    /// Identifies this very backup.
+    pub seal: String,
+    /// The list inside backups made before 0.9.15 beta 2.
+    pub first: Option<Value>,
+}
+
+impl Contents {
+    pub fn open(file: File, key: &Key) -> io::Result<Self> {
+        let source = seal::open(BufReader::with_capacity(1 << 20, file), None, Some(key))?;
+        Ok(Self {
+            unpacker: Unpacker::new(source),
+            summary: None,
+            seal: String::new(),
+            first: None,
+        })
+    }
+
+    pub fn advance(&mut self) -> io::Result<Option<Entry>> {
+        let entry = self.unpacker.advance()?;
+        let name = entry.as_ref().and_then(|entry| entry.path.to_str()).unwrap_or_default();
+        if name == SUMMARY || name == FIRST_LIST {
+            let mut text = Vec::new();
+            (&mut self.unpacker).take(64 << 20).read_to_end(&mut text)?;
+            self.summary = Some(describe(&text)?);
+            self.seal = hex(Sha256::digest(&text));
+            if name == FIRST_LIST {
+                self.first = serde_json::from_slice(&text).ok();
+            }
+        }
+        Ok(entry)
+    }
+}
+
+/// Everything one backup consists of.
+struct Plan {
+    summary: Summary,
+    /// Every app that could write to something, also one without containers. Each is copied on its own.
+    stages: Vec<String>,
+    volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
+    notes: Vec<String>,
+}
+
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Backup {
+    /// Starts what this backup stopped. What does not start stays in the list, and the notes name it until it does.
+    fn start_apps(&mut self, docker: &Docker) {
+        let left = start_all(docker, &self.resume);
+        self.notes.retain(|note| !note.ends_with(TRYING));
+        for (id, error) in &left {
+            let labels = docker.inspect(id).unwrap_or_default()["Config"]["Labels"].take();
+            let app = labels["runtipi.appurn"].as_str().and_then(|urn| urn.split(':').next());
+            let note = format!("{} did not start again: {error}. {TRYING}", app.unwrap_or("An app"));
+            if !self.notes.contains(&note) {
+                self.notes.push(note);
+            }
+        }
+        self.resume = left.into_keys().collect();
+    }
+
+    fn drop_copies(&mut self) {
+        for path in std::mem::take(&mut self.copies) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+impl Store {
+    pub fn new(root: &Path) -> Self {
+        Self { root: root.to_owned() }
+    }
+
+    pub fn directory(&self) -> PathBuf {
+        self.root.join("backups/orbis")
+    }
+
+    pub fn of(&self, id: &str) -> PathBuf {
+        self.directory().join(id)
+    }
+
+    pub fn read(&self, id: &str) -> io::Result<Backup> {
+        is_identifier(id)
+            .then(|| files::load(&self.of(id).join(RECORD), 4 << 20))
+            .flatten()
+            .ok_or_else(|| refuse("This backup is no longer here."))
+    }
+
+    pub fn save(&self, backup: &mut Backup) -> io::Result<()> {
+        backup.changed = now();
+        files::save(&self.of(&backup.id).join(RECORD), backup)
+    }
+
+    pub fn list(&self) -> Vec<Backup> {
+        let mut all: Vec<Backup> = files::items(self.directory())
+            .filter_map(|item| self.read(item.file_name().to_str()?).ok())
+            .collect();
+        all.sort_by_key(|backup| std::cmp::Reverse(backup.created));
+        all
+    }
+
+    /// How long finished backups stay, and how often that was changed.
+    pub fn retention(&self) -> (u64, u64) {
+        let saved: Value = files::load(&self.directory().join("settings.json"), 4096).unwrap_or_default();
+        (
+            saved["hours"].as_u64().unwrap_or(24 * 7).clamp(24, 8760),
+            saved["revision"].as_u64().unwrap_or(0),
+        )
+    }
+
+    fn create(&self, origin: Origin, owner: u64) -> io::Result<Backup> {
+        for path in [self.root.join("backups"), self.directory()] {
+            if fs::create_dir(&path).is_ok() {
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            }
+        }
+        let known = self.list();
+        if known.len() >= MOST {
+            return Err(refuse("Remove an older backup first."));
+        }
+        let mut backup = Backup {
+            id: identifier(),
+            origin,
+            owner,
+            step: "prepare".to_owned(),
+            created: now(),
+            ..Backup::default()
+        };
+        files::directory(&self.of(&backup.id), 0o700)?;
+        self.save(&mut backup)?;
+        Ok(backup)
+    }
+
+    fn old(&self) -> PathBuf {
+        self.root.join("backups/full")
+    }
+
+    /// Takes over what earlier versions saved.
+    fn adopt(&self) {
+        for item in files::items(self.old()) {
+            let from = item.path();
+            let record: Value = fs::read(from.join("job.json"))
+                .ok()
+                .and_then(|text| serde_json::from_slice(&text).ok())
+                .unwrap_or_default();
+            let (Some(id), true) = (record["id"].as_str(), from.join(FILE).is_file()) else {
+                continue;
+            };
+            if !is_identifier(id) || record["status"] != "succeeded" || self.of(id).exists() {
+                continue;
+            }
+            let Ok(mut backup) = self.create(Origin::Made, record["ownerId"].as_u64().unwrap_or(1)) else {
+                return;
+            };
+            let made = self.of(&backup.id);
+            backup.id = id.to_owned();
+            backup.created = record["createdAt"].as_u64().unwrap_or(backup.created);
+            backup.expires = record["expiresAt"].as_u64();
+            backup.state = State::Ready;
+            backup.step = "complete".to_owned();
+            let moved = fs::rename(from.join(FILE), made.join(FILE)).and_then(|()| fs::rename(&made, self.of(id)));
+            if moved.is_ok() {
+                backup.size = fs::metadata(self.of(id).join(FILE)).map_or(0, |info| info.len());
+                let _ = self.save(&mut backup);
+                let _ = fs::remove_dir_all(from);
+            }
+        }
+        for name in ["full", "imports", "restores", "time-machine"] {
+            let _ = fs::remove_dir(self.root.join("backups").join(name));
+        }
+    }
+}
+
+pub fn unit(id: &str) -> String {
+    format!("orbis-backup-{id}.service")
+}
+
+/// Ends all backup work and starts the apps it had stopped. Updates and power actions never wait for a backup. Only with
+/// the power lock, like everything that settles a backup or lets go of apps.
+pub fn give_way(root: &Path, docker: &Docker, units: &dyn Units) {
+    let store = Store::new(root);
+    let active = units.active(UNITS).unwrap_or_default();
+    let _ = units.end(&active);
+    settle(&store, docker, &[]);
+}
+
+/// Finishes what no unit works on any more.
+fn settle(store: &Store, docker: &Docker, active: &[String]) {
+    for mut backup in store.list() {
+        if active.contains(&unit(&backup.id)) {
+            continue;
+        }
+        if backup.state == State::Working {
+            end(store, docker, backup);
+        } else if active.is_empty() && !backup.resume.is_empty() && backup.changed + RETRY <= now() {
+            // Whatever works now could be copying their data.
+            backup.start_apps(docker);
+            let _ = store.save(&mut backup);
+        }
+    }
+}
+
+/// Starts the apps an interrupted backup had stopped and removes what it left.
+fn end(store: &Store, docker: &Docker, mut backup: Backup) {
+    if !backup.resume.is_empty() && docker.list().is_err() {
+        // Docker is still starting. The next look finishes this.
+        return;
+    }
+    backup.start_apps(docker);
+    pause::release(&store.root, &backup.id);
+    backup.drop_copies();
+    backup.state = State::Failed;
+    backup.reason = Some(if backup.resume.is_empty() {
+        "The backup was interrupted. Apps that were stopped for it run again.".to_owned()
+    } else {
+        "The backup was interrupted.".to_owned()
+    });
+    let _ = fs::remove_file(store.of(&backup.id).join(PARTIAL));
+    let _ = store.save(&mut backup);
+}
+
+pub struct Order<'a> {
+    pub owner: u64,
+    pub password: Option<&'a str>,
+    pub media: bool,
+    pub label: Option<String>,
+}
+
+pub struct Backups {
+    store: Store,
+    state: PathBuf,
+    docker: Docker,
+    units: Box<dyn Units>,
+    program: PathBuf,
+    /// Keys of checked backups, so nobody has to type a password twice.
+    keys: Mutex<HashMap<String, (Key, Instant)>>,
+}
+
+impl Backups {
+    pub fn new(root: &Path, state: PathBuf, docker: Docker, units: Box<dyn Units>, program: PathBuf) -> Self {
+        Self {
+            store: Store::new(root),
+            state,
+            docker,
+            units,
+            program,
+            keys: Mutex::default(),
+        }
+    }
+
+    fn keys(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Key, Instant)>> {
+        let mut keys = crate::files::locked(&self.keys);
+        keys.retain(|_, (_, at)| at.elapsed() < REVIEWED);
+        keys
+    }
+
+    /// Starts what a backup or a change had stopped, for as long as anything is left. Never returns.
+    pub fn keep(&self) {
+        let started = Instant::now();
+        loop {
+            self.look(true);
+            let pending = self.state.join(crate::power::WAITING_APPS).exists()
+                || self.store.list().iter().any(|backup| !backup.resume.is_empty());
+            // After a power cut Docker can need a while.
+            let soon = pending && started.elapsed() < Duration::from_secs(600);
+            std::thread::sleep(LOOKS[usize::from(!soon)]);
+        }
+    }
+
+    pub fn tidy(&self) {
+        self.look(false);
+    }
+
+    fn look(&self, apps: bool) {
+        let expired = |backup: &Backup| {
+            let old = match backup.origin {
+                Origin::Made => backup.expires,
+                // Brought files are only a step on the way to a restore.
+                Origin::Brought => Some(backup.changed + 24 * HOUR),
+            };
+            backup.state != State::Working && old.is_some_and(|old| old < now())
+        };
+        let Ok(active) = self.units.active(UNITS) else { return };
+        let open = |backup: &Backup| match backup.state {
+            State::Working => !active.contains(&unit(&backup.id)),
+            _ => expired(backup) || !backup.resume.is_empty(),
+        };
+        let apps = apps && self.state.join(crate::power::WAITING_APPS).exists();
+        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) {
+            return;
+        }
+        // Whoever has the lock does this, or it is done the next time.
+        let Ok(Some(_power)) = hold::attempt(&self.state, Duration::ZERO) else {
+            return;
+        };
+        let Ok(active) = self.units.active(UNITS) else { return };
+        self.store.adopt();
+        settle(&self.store, &self.docker, &active);
+        for backup in self.store.list().iter().filter(|backup| expired(backup)) {
+            let _ = self.discard(backup);
+        }
+        if apps {
+            crate::power::start_waiting_apps(&self.docker, &*self.units, &self.state);
+        }
+    }
+
+    /// The right to begin, end or remove a backup. Nothing else begins, starts apps or settles a backup until it is gone.
+    fn admitted(&self) -> io::Result<(File, File)> {
+        let admission = hold::admit(&self.state, hold::LONGEST)?;
+        let power = hold::attempt(&self.state, hold::SOON)?;
+        let power = power.ok_or_else(|| refuse("Orbis is just starting or stopping. Try again in a moment."))?;
+        Ok((admission, power))
+    }
+
+    /// The apps it stopped still have to run again when nobody remembers the backup.
+    fn discard(&self, backup: &Backup) -> io::Result<()> {
+        if !backup.resume.is_empty() {
+            crate::power::add_waiting_apps(&self.state, &backup.resume)?;
+        }
+        fs::remove_dir_all(self.store.of(&backup.id))
+    }
+
+    pub fn list(&self) -> Value {
+        self.tidy();
+        let (hours, revision) = self.store.retention();
+        let keys = self.keys();
+        let all = self.store.list().into_iter().map(|backup| {
+            let ready = keys
+                .get(&backup.id)
+                .map(|(_, at)| now() + REVIEWED.saturating_sub(at.elapsed()).as_millis() as u64);
+            let mut value = json!(backup);
+            value["openUntil"] = json!(ready);
+            value
+        });
+        json!({
+            "hours": hours,
+            "revision": revision,
+            "backups": all.collect::<Vec<_>>(),
+            "restore": crate::restore::status(&self.state),
+        })
+    }
+
+    pub fn keep_for(&self, hours: u64, revision: u64) -> io::Result<Value> {
+        if !(24..=8760).contains(&hours) {
+            return Err(refuse("Keep backups between one day and one year."));
+        }
+        let (_, known) = self.store.retention();
+        if known != revision {
+            return Err(refuse("This setting changed. Refresh and try again."));
+        }
+        fs::create_dir_all(self.store.directory())?;
+        let chosen = json!({ "hours": hours, "revision": known + 1 });
+        files::save(&self.store.directory().join("settings.json"), &chosen)?;
+        for mut backup in self.store.list() {
+            if backup.origin == Origin::Made && backup.expires.is_some() {
+                backup.expires = backup.expires.max(Some(backup.created + hours * HOUR));
+                self.store.save(&mut backup)?;
+            }
+        }
+        Ok(chosen)
+    }
+
+    fn free(&self) -> io::Result<()> {
+        if self.store.list().iter().any(|backup| backup.state == State::Working) {
+            return Err(refuse("Wait for the current backup to finish."));
+        }
+        if crate::change::read(&self.state)?.is_some() {
+            return Err(refuse("Wait for the current update or restore to finish."));
+        }
+        Ok(())
+    }
+
+    /// Gives the work to a unit of its own. The key never appears in a command line.
+    fn send(&self, unit: &str, backup: &Backup, action: &str, key: &[u8]) -> io::Result<()> {
+        let keys = self.state.join("keys");
+        files::directory(&keys, 0o700)?;
+        files::replace(&keys.join(&backup.id), key, 0o600)?;
+        let words = [
+            self.program.to_string_lossy().into_owned(),
+            "backup-work".to_owned(),
+            action.to_owned(),
+            backup.id.clone(),
+        ];
+        let started = if action == "restore" {
+            // This one has a watcher.
+            self.units.detach(unit, &words)
+        } else {
+            let mut then = words.clone();
+            then[2] = "end".to_owned();
+            self.units.detach_then(unit, &words, &then)
+        };
+        started.inspect_err(|_| {
+            let _ = fs::remove_file(keys.join(&backup.id));
+        })
+    }
+
+    pub fn make(&self, order: &Order) -> io::Result<Backup> {
+        self.tidy();
+        self.free()?;
+        let lock = Lock::new(order.password.is_some())?;
+        let key = lock.key(order.password)?;
+        let _admitted = self.admitted()?;
+        self.alone()?;
+        let mut backup = self.store.create(Origin::Made, order.owner)?;
+        backup.media = order.media;
+        backup.local = order.password.is_none();
+        backup.label = order.label.clone();
+        self.store.save(&mut backup)?;
+        let both = lock.with(&key);
+        self.start(&mut backup, "make", &both)?;
+        Ok(backup)
+    }
+
+    /// Only what is said here once admitted is certain.
+    fn alone(&self) -> io::Result<()> {
+        self.free()?;
+        // One that is done keeps its unit for a moment.
+        if !files::wait_for(Duration::from_secs(5), 100, || !self.units.busy(UNITS)) {
+            return Err(refuse("Wait for the current backup to finish."));
+        }
+        Ok(())
+    }
+
+    fn start(&self, backup: &mut Backup, action: &str, key: &[u8]) -> io::Result<()> {
+        self.send(&unit(&backup.id), backup, action, key).inspect_err(|error| {
+            backup.state = State::Failed;
+            backup.reason = Some(format!("systemd could not start the backup: {error}"));
+            let _ = self.store.save(backup);
+        })
+    }
+
+    /// Makes room for a file. With `from`, one that is already on this server.
+    pub fn receive(&self, owner: u64, from: Option<&str>) -> io::Result<Backup> {
+        self.tidy();
+        let source = from.map(|id| self.store.read(id)).transpose()?;
+        if source.as_ref().is_some_and(|source| source.state != State::Ready) {
+            return Err(refuse("This backup is not complete."));
+        }
+        let mut backup = self.store.create(Origin::Brought, owner)?;
+        backup.state = State::Waiting;
+        backup.step = "upload".to_owned();
+        if let Some(source) = source {
+            let (from, to) = (
+                self.store.of(&source.id).join(FILE),
+                self.store.of(&backup.id).join(FILE),
+            );
+            fs::hard_link(from, to)?;
+            backup.size = source.size;
+            backup.local = source.local;
+        }
+        self.store.save(&mut backup)?;
+        Ok(backup)
+    }
+
+    /// Says that the file somebody brought is complete.
+    pub fn received(&self, id: &str) -> io::Result<Backup> {
+        let mut backup = self.store.read(id)?;
+        if backup.state != State::Waiting {
+            return Err(refuse("This upload is over. Choose the backup file again."));
+        }
+        let mut file = File::open(self.store.of(id).join(FILE))?;
+        backup.local = !Lock::read(&mut file)?.needs_password();
+        file.sync_all()?;
+        backup.size = file.metadata()?.len();
+        backup.step = "uploaded".to_owned();
+        self.store.save(&mut backup)?;
+        Ok(backup)
+    }
+
+    pub fn check(&self, id: &str, password: Option<&str>) -> io::Result<Backup> {
+        self.free()?;
+        self.store.read(id)?;
+        let path = self.store.of(id).join(FILE);
+        let mut file = File::open(&path).map_err(|_| refuse("Choose the backup file again."))?;
+        let key = Lock::read(&mut file)?.key(password)?;
+        let _admitted = self.admitted()?;
+        self.alone()?;
+        let mut backup = self.store.read(id)?;
+        backup.state = State::Working;
+        backup.step = "check".to_owned();
+        backup.reason = None;
+        backup.review = None;
+        backup.size = file.metadata()?.len();
+        backup.done = 0;
+        backup.total = Some(backup.size);
+        self.store.save(&mut backup)?;
+        self.keys().insert(id.to_owned(), (key.clone(), Instant::now()));
+        self.start(&mut backup, "check", key.bytes())?;
+        Ok(backup)
+    }
+
+    pub fn restore(&self, id: &str, seen: &str) -> io::Result<Value> {
+        self.free()?;
+        let backup = self.store.read(id)?;
+        let review = backup.review.as_ref().filter(|_| backup.state == State::Ready);
+        let review = review.ok_or_else(|| refuse("Check this backup again before restoring it."))?;
+        if review["seal"] != seen {
+            return Err(refuse("This is not the backup you checked."));
+        }
+        if let Some(reason) = review["refused"].as_str() {
+            return Err(refuse(reason));
+        }
+        let key = self.keys().get(id).map(|(key, _)| key.clone());
+        let key = key.ok_or_else(|| refuse("Check this backup again before restoring it."))?;
+        let place = Place {
+            state: self.state.clone(),
+            ..Place::default()
+        };
+        crate::restore::begin(&place, &self.docker, &*self.units, &self.store.root, &backup, |unit| {
+            self.send(unit, &backup, "restore", key.bytes())
+        })
+    }
+
+    pub fn cancel_restore(&self, id: &str) -> io::Result<Value> {
+        crate::restore::cancel(&self.state, id)
+    }
+
+    pub fn cancel(&self, id: &str) -> io::Result<Backup> {
+        let _admission = hold::admit(&self.state, hold::SOON)?;
+        let mut backup = self.store.read(id)?;
+        if backup.state == State::Working {
+            let own = unit(id);
+            let _ = self.units.end(std::slice::from_ref(&own));
+            let active = self.units.active(UNITS)?;
+            if active.contains(&own) {
+                return Err(refuse("The backup could not be stopped. Try again."));
+            }
+            let _power = hold::attempt(&self.state, hold::SOON)?.ok_or_else(|| {
+                refuse("The backup is stopped. Its apps start again as soon as another Orbis command is done.")
+            })?;
+            settle(&self.store, &self.docker, &active);
+            backup = self.store.read(id)?;
+            if backup.state == State::Failed {
+                backup.state = State::Cancelled;
+                backup.reason = Some("The backup was cancelled.".to_owned());
+                self.store.save(&mut backup)?;
+            }
+        } else if backup.state == State::Waiting {
+            backup.state = State::Cancelled;
+            self.store.save(&mut backup)?;
+        }
+        Ok(backup)
+    }
+
+    pub fn remove(&self, id: &str) -> io::Result<()> {
+        let _admitted = self.admitted()?;
+        let backup = self.store.read(id)?;
+        if backup.state == State::Working {
+            return Err(refuse("Cancel this backup before removing it."));
+        }
+        if crate::change::read(&self.state)?.is_some_and(|change| change.extra.get("backup") == Some(&json!(id))) {
+            return Err(refuse("This backup is being restored."));
+        }
+        self.keys().remove(id);
+        self.discard(&backup)
+    }
+}
+
+/// The part that runs in its own unit.
+pub struct Worker<'a> {
+    pub root: PathBuf,
+    pub state: PathBuf,
+    pub docker: &'a Docker,
+}
+
+impl Worker<'_> {
+    /// The key can be read once.
+    pub fn key(&self, id: &str) -> io::Result<Vec<u8>> {
+        if !is_identifier(id) {
+            return Err(refuse("Unknown backup."));
+        }
+        let path = self.state.join("keys").join(id);
+        let key = files::read_trusted(&path, 256);
+        let _ = fs::remove_file(path);
+        key
+    }
+
+    pub fn run(&self, action: &str, id: &str) -> io::Result<()> {
+        if action == "end" {
+            let _ = self.key(id);
+            let store = Store::new(&self.root);
+            if !store.of(id).exists() {
+                // Used and deleted in the meantime.
+                return Ok(());
+            }
+            let backup = store.read(id)?;
+            if backup.state != State::Working {
+                return Ok(());
+            }
+            if backup.step == "check" {
+                // Only where the database still runs. Otherwise the next check does it.
+                let _ = Database::of(self.docker, &self.root).and_then(|database| database.forget_trial());
+            }
+            // Whoever ended this has the lock and does the rest. Otherwise Host does it.
+            if let Some(_power) = hold::attempt(&self.state, Duration::from_secs(1))? {
+                end(&store, self.docker, store.read(id)?);
+            }
+            return Ok(());
+        }
+        let key = self.key(id)?;
+        let store = Store::new(&self.root);
+        let mut backup = store.read(id)?;
+        if backup.state != State::Working {
+            return Err(refuse("This backup is no longer wanted."));
+        }
+        let result = match action {
+            "make" => Pause::everything(self.docker, &self.root, id).and_then(|pause| {
+                let made = self.make(&store, &mut backup, &key, &pause);
+                // Before the dashboard may touch them again.
+                backup.start_apps(self.docker);
+                made
+            }),
+            _ => self.check(&store, &mut backup, &key),
+        };
+        backup.drop_copies();
+        match &result {
+            Ok(()) => {
+                backup.state = State::Ready;
+                backup.step = "complete".to_owned();
+                backup.done = backup.total.unwrap_or(backup.done);
+                backup.total = Some(backup.done);
+            }
+            Err(error) => {
+                backup.state = State::Failed;
+                backup.reason = Some(error.to_string());
+                let _ = fs::remove_file(store.of(id).join(PARTIAL));
+            }
+        }
+        store.save(&mut backup)?;
+        result
+    }
+
+    fn plan(&self, backup: &Backup, data: &Path) -> io::Result<Plan> {
+        let text = |key: &str| setting(&self.root.join(".env"), key);
+        let mut plan = Plan {
+            summary: Summary {
+                format: "orbis-backup".to_owned(),
+                version: 1,
+                created: backup.created,
+                orbis: crate::cli::installed(&self.root),
+                runtipi: text("TIPI_VERSION").unwrap_or_default(),
+                architecture: if cfg!(target_arch = "aarch64") {
+                    "arm64"
+                } else {
+                    "amd64"
+                }
+                .to_owned(),
+                media: backup.media,
+                ..Summary::default()
+            },
+            stages: Vec::new(),
+            volumes: BTreeMap::new(),
+            notes: Vec::new(),
+        };
+        let mut known = apps(self.docker)?;
+        let listed: BTreeSet<String> = known.keys().cloned().chain(folders(&self.root.join("apps"))?).collect();
+        for urn in listed.iter().cloned().chain(folders(data)?) {
+            known.entry(urn).or_default();
+        }
+        let mut storage: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for volume in self.docker.volumes()?["Volumes"].each() {
+            if let Some(project) = volume["Labels"]["com.docker.compose.project"].as_str() {
+                storage
+                    .entry(project.to_owned())
+                    .or_default()
+                    .push(volume["Name"].text().to_owned());
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for (urn, containers) in known {
+            let mut app = App {
+                urn: urn.clone(),
+                ..App::default()
+            };
+            // An app that is stopped has no containers, but its storage is still there.
+            let mut volumes = storage.remove(&urn.replacen(':', "_", 1)).unwrap_or_default();
+            for container in &containers {
+                let details = self.docker.inspect(&container.id)?;
+                app.running |= crate::install::running(&details);
+                app.images
+                    .extend(details["Config"]["Image"].as_str().map(str::to_owned));
+                for mount in details["Mounts"].each() {
+                    let source = mount["Source"].text();
+                    match mount["Type"].as_str() {
+                        Some("volume") => volumes.push(mount["Name"].text().to_owned()),
+                        Some("bind") if mount["RW"] == true && !source.is_empty() => {
+                            let own = [data, &self.root]
+                                .iter()
+                                .any(|place| Path::new(source).starts_with(place));
+                            let system = ["/run", "/var/run", "/dev", "/sys", "/proc", "/tmp"];
+                            let system = system.iter().any(|place| Path::new(source).starts_with(place));
+                            if !own && !system && seen.insert(source.to_owned()) {
+                                plan.notes.push(format!("Not included: {source}, used by {urn}."));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for name in volumes {
+                if name.is_empty() || crate::power::is_container(&name) || !seen.insert(name.clone()) {
+                    continue;
+                }
+                let details = self.docker.volume(&name)?;
+                let path = details["Mountpoint"].as_str().map(PathBuf::from);
+                match path.filter(|path| details["Driver"] == "local" && path.is_dir()) {
+                    Some(path) => {
+                        let volumes = plan.volumes.entry(urn.clone()).or_default();
+                        volumes.push((name.clone(), path));
+                        plan.summary.volumes.push(Volume {
+                            name,
+                            labels: details["Labels"].clone(),
+                        });
+                    }
+                    None => plan.notes.push(format!("Not included: the storage {name} of {urn}.")),
+                }
+            }
+            if listed.contains(&urn) {
+                plan.summary.apps.push(app);
+            }
+            plan.stages.push(urn);
+        }
+        Ok(plan)
+    }
+
+    fn make(&self, store: &Store, backup: &mut Backup, key: &[u8], pause: &Pause) -> io::Result<()> {
+        let (lock, key) = Lock::split(key).ok_or_else(|| refuse("The backup key is missing."))?;
+        let data = app_data(self.docker, &self.root)?;
+        let plan = self.plan(backup, &data)?;
+        backup.notes.clone_from(&plan.notes);
+        let parts: Vec<&str> = PARTS.iter().chain(backup.media.then_some(&MEDIA)).copied().collect();
+        let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
+        let total = parts
+            .iter()
+            .map(|part| crate::install::size(&self.root.join(part)))
+            .sum::<u64>()
+            + crate::install::size(&data)
+            + volumes.map(|path| crate::install::size(path)).sum::<u64>();
+        backup.total = Some(total);
+        backup.step = "database".to_owned();
+        store.save(backup)?;
+        require_space(&store.directory(), total)?;
+
+        let directory = store.of(&backup.id);
+        let partial = directory.join(PARTIAL);
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&partial)?;
+        let mut packer = Packer::new(Sealer::new(BufWriter::new(file), lock, &key)?);
+        let summary = serde_json::to_vec(&plan.summary)?;
+        packer.add(&Entry::file(SUMMARY, summary.len() as u64), &summary[..])?;
+
+        let dump = Database::of(self.docker, &self.root)?.dump(&backup.id)?;
+        let packed = File::open(&dump).and_then(|file| {
+            let size = file.metadata()?.len();
+            packer.add(&Entry::file(DUMP, size), file)
+        });
+        let _ = fs::remove_file(dump);
+        packed?;
+
+        backup.step = "copy".to_owned();
+        let mut shown = Instant::now();
+        let mut progress = |backup: &mut Backup, bytes: u64| {
+            if shown.elapsed() > Duration::from_secs(1) {
+                shown = Instant::now();
+                backup.done = bytes.min(total);
+                let _ = store.save(backup);
+            }
+        };
+        let moment = [pause::HOLD, pause::CHANGES].map(|name| self.root.join(name));
+        let own = |path: &Path| {
+            moment.iter().any(|one| one == path)
+                || path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".orbis-"))
+        };
+        packer.tree(&self.root.join(".env"), Path::new("data/.env"), &own, &mut |_| {})?;
+        let known: Vec<PathBuf> = plan
+            .stages
+            .iter()
+            .filter_map(|urn| folder(urn).map(|folder| data.join(folder)))
+            .collect();
+        let rest = |path: &Path| own(path) || known.iter().any(|one| one == path);
+        packer.tree(&data, Path::new("app-data"), &rest, &mut |bytes| {
+            progress(backup, bytes)
+        })?;
+        let mut copy = |backup: &mut Backup, part: &str| {
+            let to = Path::new("data").join(part);
+            packer.tree(&self.root.join(part), &to, &own, &mut |bytes| progress(backup, bytes))
+        };
+        PARTS.iter().try_for_each(|part| copy(backup, part))?;
+        // What describes the apps is saved. From here on only their own data has to stand still.
+        let mut waiting: Vec<&str> = plan.stages.iter().map(String::as_str).collect();
+        pause.only(None, &waiting)?;
+        if backup.media {
+            copy(backup, MEDIA)?;
+        }
+
+        for urn in &plan.stages {
+            pause.only(Some(urn), &waiting)?;
+            let mut sources = Vec::new();
+            if let Some(folder) = folder(urn) {
+                sources.push((data.join(&folder), Path::new("app-data").join(&folder)));
+            }
+            for (name, path) in plan.volumes.get(urn).into_iter().flatten() {
+                sources.push((path.clone(), Path::new("volumes").join(name)));
+            }
+            // It may have been started, stopped or recreated since the backup began.
+            let containers = apps(self.docker)?.remove(urn).unwrap_or_default();
+            let running = containers.into_iter().filter(|container| !container.stopped());
+            backup.resume.extend(running.map(|container| container.id));
+            sources.retain(|(from, _)| from.is_dir());
+            let copied: Vec<_> = sources
+                .iter()
+                .map(|(from, to)| (from.with_file_name(format!(".orbis-copy-{}", backup.id)), to.clone()))
+                .collect();
+            backup.copies = copied.iter().map(|(path, _)| path.clone()).collect();
+            store.save(backup)?;
+            stop_all(self.docker, &backup.resume)?;
+            // Where the disk can copy in an instant, the app is back before its data is packed.
+            let instant = sources
+                .iter()
+                .zip(&copied)
+                .all(|((from, _), (to, _))| copy_now(from, to));
+            if instant {
+                self.resume(store, backup, pause, &mut waiting)?;
+                sources = copied;
+            }
+            for (from, to) in &sources {
+                packer.tree(from, to, &own, &mut |bytes| progress(backup, bytes))?;
+            }
+            if !instant {
+                self.resume(store, backup, pause, &mut waiting)?;
+            }
+            backup.drop_copies();
+        }
+        pause.check()?;
+
+        backup.step = "seal".to_owned();
+        store.save(backup)?;
+        let output = packer.finish()?.finish()?;
+        let file = output.into_inner().map_err(io::IntoInnerError::into_error)?;
+        file.sync_all()?;
+        backup.size = file.metadata()?.len();
+        fs::rename(&partial, directory.join(FILE))?;
+        files::sync_name(&partial)?;
+        backup.expires = Some(backup.created + store.retention().0 * HOUR);
+        Ok(())
+    }
+
+    /// The first app that waits is copied.
+    fn resume(&self, store: &Store, backup: &mut Backup, pause: &Pause, waiting: &mut Vec<&str>) -> io::Result<()> {
+        backup.start_apps(self.docker);
+        store.save(backup)?;
+        waiting.remove(0);
+        pause.only(None, waiting)
+    }
+
+    /// Reads the whole file and tries its database, so a restore cannot fail halfway because of it.
+    fn check(&self, store: &Store, backup: &mut Backup, key: &[u8]) -> io::Result<()> {
+        let key = Key::from(key).ok_or_else(|| refuse("The backup key is missing."))?;
+        let path = store.of(&backup.id).join(FILE);
+        let file = File::open(&path)?;
+        let mut shown = Instant::now();
+        // Both share one position in the file.
+        let mut position = file.try_clone()?;
+        let mut contents = Contents::open(file, &key)?;
+        let (mut count, mut bytes, mut app_bytes) = (0u64, 0u64, 0u64);
+        let mut dump = None;
+        while let Some(entry) = contents.advance()? {
+            count += u64::from(entry.kind != crate::archive::Kind::Directory);
+            bytes += entry.size;
+            app_bytes += if entry.path.starts_with("app-data") {
+                entry.size
+            } else {
+                0
+            };
+            if entry.path == Path::new(DUMP) {
+                dump = Some(entry.size);
+            }
+            if shown.elapsed() > Duration::from_secs(1) {
+                shown = Instant::now();
+                backup.done = position.stream_position()?;
+                store.save(backup)?;
+            }
+        }
+        let (Some(summary), Some(dump)) = (contents.summary, dump) else {
+            return Err(refuse("This file is not a complete Orbis backup."));
+        };
+        let newer = crate::releases::compare(&summary.orbis, &crate::cli::installed(&self.root))
+            == Some(std::cmp::Ordering::Greater);
+        let refused = newer.then(|| format!("This backup was made with Orbis {}. Update Orbis first.", summary.orbis));
+        if !newer {
+            Database::of(self.docker, &self.root)?.trial(dump, |to| {
+                let mut contents = Contents::open(File::open(&path)?, &key)?;
+                while let Some(entry) = contents.advance()? {
+                    if entry.path == Path::new(DUMP) {
+                        return io::copy(&mut contents.unpacker, &mut File::create(to)?).map(drop);
+                    }
+                }
+                Err(refuse("This file is not a complete Orbis backup."))
+            })?;
+        }
+        backup.media = summary.media;
+        let mut review = json!({
+            "summary": summary,
+            "files": count,
+            "bytes": bytes,
+            "appBytes": app_bytes,
+            "seal": contents.seal,
+            "newer": newer,
+            "refused": refused,
+        });
+        if !newer {
+            review["database"] = json!("restored");
+        }
+        backup.review = Some(review);
+        Ok(())
+    }
+}
+
+/// The summary of a backup of any version.
+pub fn describe(text: &[u8]) -> io::Result<Summary> {
+    let value: Value = serde_json::from_slice(text)?;
+    if value["format"] == "orbis-backup" && value["version"] == 1 {
+        return Ok(serde_json::from_value(value)?);
+    }
+    if value["format"] != "orbis-full-backup" {
+        return Err(refuse("This backup needs a newer version of Orbis."));
+    }
+    let word = |key: &str| value[key].text().to_owned();
+    let mut apps: BTreeMap<String, bool> = BTreeMap::new();
+    for file in value["files"].each() {
+        let name = file["name"].text();
+        let app = name
+            .strip_prefix("data/apps/")
+            .and_then(|name| name.strip_suffix("/config.json"));
+        if let Some((store, name)) = app
+            .and_then(|app| app.split_once('/'))
+            .filter(|(_, name)| !name.contains('/'))
+        {
+            apps.insert(format!("{name}:{store}"), false);
+        }
+    }
+    for container in value["containers"].each() {
+        let project = container["project"].text();
+        let running = container["running"] == true;
+        if let Some((_, known)) = apps.iter_mut().find(|(urn, _)| urn.replacen(':', "_", 1) == project) {
+            *known |= running;
+        }
+    }
+    Ok(Summary {
+        format: "orbis-backup".to_owned(),
+        version: 0,
+        created: value["createdAt"].as_u64().unwrap_or_default(),
+        orbis: word("orbisVersion"),
+        runtipi: word("runtipiVersion"),
+        architecture: word("architecture"),
+        media: value["version"] == 1 || value["mediaPolicy"] == "included",
+        apps: apps
+            .into_iter()
+            .map(|(urn, running)| App {
+                urn,
+                running,
+                images: Vec::new(),
+            })
+            .collect(),
+        volumes: Vec::new(),
+    })
+}
+
+/// A copy that shares its storage with the original. Not every disk can do that.
+fn copy_now(from: &Path, to: &Path) -> bool {
+    let words = [from, to].map(|path| path.to_string_lossy().into_owned());
+    let arguments = ["-a", "--reflink=always", "--", &words[0], &words[1]];
+    run("cp", &arguments, Duration::from_secs(600)).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fake::{Fake, FakeUnits, Folder};
+    use crate::power::{WAITING_APPS, start_waiting_apps};
+
+    #[test]
+    fn a_backup_that_was_deleted_in_the_meantime_ends_quietly() {
+        let root = std::env::temp_dir().join(format!("orbis-gone-{}", std::process::id()));
+        let worker = Worker {
+            root: root.clone(),
+            state: root.join("state"),
+            docker: &Docker::context("default"),
+        };
+        let id = "0b1d4a4e-6a6c-4c0a-8a3e-0c5f0a7b9d11";
+        worker.run("end", id).unwrap();
+        fs::create_dir_all(Store::new(&root).of(id)).unwrap();
+        assert!(worker.run("end", id).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_does_not_start_is_not_forgotten() {
+        let root = Folder::new("resume");
+        let fake = Fake::new(&root, &[]);
+        let docker = fake.docker();
+        let (one, two) = ("1".repeat(64), "2".repeat(64));
+        let labels = json!({ "Config": { "Labels": { "runtipi.appurn": "photos:store" } } });
+        fake.details.lock().unwrap().insert(two.clone(), labels);
+        fake.refuse(&two, "port is taken");
+        let store = Store::new(&root);
+        let mut backup = store.create(Origin::Made, 1).unwrap();
+        backup.resume = vec![one.clone(), two.clone()];
+        store.save(&mut backup).unwrap();
+        give_way(&root, &docker, &FakeUnits::default());
+        let mut backup = store.read(&backup.id).unwrap();
+        assert_eq!((backup.state, &backup.resume), (State::Failed, &vec![two.clone()]));
+        assert!(!backup.reason.as_deref().unwrap().contains("run again"));
+        assert_eq!(
+            backup.notes,
+            [format!("photos did not start again: port is taken. {TRYING}")]
+        );
+        assert_eq!(*fake.running.lock().unwrap(), [one]);
+
+        // Removing the backup leaves the app to somebody else.
+        let backups = Backups::new(
+            &root,
+            root.to_path_buf(),
+            fake.docker(),
+            Box::new(FakeUnits::default()),
+            "/x".into(),
+        );
+        let copy = store.create(Origin::Made, 1).unwrap();
+        fs::remove_dir_all(store.of(&copy.id)).unwrap();
+        backups.remove(&backup.id).unwrap();
+        assert!(!start_waiting_apps(&docker, &FakeUnits::default(), &root) && root.join(WAITING_APPS).exists());
+
+        fake.refused.lock().unwrap().clear();
+        backup.changed = 0;
+        fs::create_dir_all(store.of(&backup.id)).unwrap();
+        fs::write(store.of(&backup.id).join(RECORD), json!(backup).to_string()).unwrap();
+        backups.tidy();
+        let backup = store.read(&backup.id).unwrap();
+        assert!(
+            backup.resume.is_empty() && backup.notes.is_empty(),
+            "{:?}",
+            backup.notes
+        );
+        assert!(start_waiting_apps(&docker, &FakeUnits::default(), &root) && !root.join(WAITING_APPS).exists());
+    }
+
+    #[test]
+    fn a_backup_is_tried_in_a_database_of_its_own() {
+        let root = Folder::new("trial");
+        let folder = root.join("data/postgres");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(".orbis-old.dump"), "left by a killed run").unwrap();
+        let fake = Fake::new(&root, &[]);
+        let docker = fake.docker();
+        let database = Database::of(&docker, &root).unwrap();
+        let inside = "/var/lib/postgresql/data/.orbis-check.dump";
+        let load =
+            format!("pg_restore --no-owner --no-acl --exit-on-error --single-transaction -U tipi -d {TRIAL} {inside}");
+        let drop = format!("dropdb --if-exists --force -U tipi {TRIAL}");
+        let whole = [
+            "start runtipi-db".to_owned(),
+            drop.clone(),
+            format!("createdb -U tipi {TRIAL}"),
+            load.clone(),
+            drop,
+            "stop runtipi-db".to_owned(),
+        ];
+        let save = |to: &Path| fs::write(to, "dump");
+        database.trial(4, save).unwrap();
+        assert_eq!(fake.took(), whole, "a database that sleeps only runs for this");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        fake.refuse("pg_restore", "unexpected end of file");
+        let error = database.trial(4, save).unwrap_err().to_string();
+        assert!(
+            error.contains("cannot be restored: ") && error.contains("unexpected end of file"),
+            "{error}"
+        );
+        assert_eq!(fake.took(), whole, "and nothing of it stays");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+
+        fake.refused.lock().unwrap().clear();
+        fake.running.lock().unwrap().push(DATABASE.to_owned());
+        fs::write(root.join("from"), "dump").unwrap();
+        database.fill(&root.join("from")).unwrap();
+        let calls = fake.took();
+        assert!(
+            calls.last().unwrap().contains(&format!("TRUNCATE {QUEUE_TABLE}")),
+            "{calls:?}"
+        );
+        fs::write(folder.join(".orbis-x.dump"), "").unwrap();
+        database.dump("x").unwrap();
+        assert!(fake.took()[0].contains(&format!("--exclude-table-data={QUEUE_TABLE}")));
+    }
+}

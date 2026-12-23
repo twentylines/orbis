@@ -20,7 +20,13 @@ import { useQuery } from '@tanstack/react-query';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/DropdownMenu';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@/components/ui/DropdownMenu/DropdownMenu';
 import { isComposingInput } from '@/lib/keyboard-input';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { useAppWindowGeometry } from './app-window-geometry';
@@ -174,20 +180,7 @@ export function AppWindow({
   const hidden = !desktop || status === 'minimized';
   const busy = status === 'minimizing' || status === 'closing';
   const flightReady = status !== 'minimizing' || trayReady;
-  const motion = useRef({
-    origin,
-    trayTarget,
-    trayElement,
-    onMinimized,
-    onRemoved,
-    settings,
-    mode,
-    status,
-    automatic: item.automatic,
-    originOpacity,
-    bounds: geometry.bounds,
-  });
-  motion.current = {
+  const motionInputs = {
     origin,
     trayTarget,
     trayElement,
@@ -200,11 +193,11 @@ export function AppWindow({
     originOpacity,
     bounds: geometry.bounds,
   };
+  const motion = useRef(motionInputs);
+  motion.current = motionInputs;
 
   useLayoutEffect(() => {
-    const element = panel.current;
-    if (!element || hidden) return;
-    if (settings) settingsHeading.current?.focus({ preventScroll: true });
+    if (panel.current && !hidden && settings) settingsHeading.current?.focus({ preventScroll: true });
   }, [settings, hidden]);
 
   useLayoutEffect(() => {
@@ -359,9 +352,10 @@ export function AppWindow({
     );
   }, [mode, area, hidden, geometry.bounds, geometry.gestureKind, status]);
 
+  const focusBar = () => bar.current?.focus({ preventScroll: true });
   const closeSettings = () => {
     setSettings(false);
-    bar.current?.focus({ preventScroll: true });
+    focusBar();
   };
   const closeHelp = useCallback(() => {
     setHelp(false);
@@ -384,10 +378,19 @@ export function AppWindow({
     action();
   };
   const place = (next: AppWindowMode) => {
-    placementFrom.current = panel.current?.getBoundingClientRect() ?? null;
     if (next === 'floating') geometry.restoreFloating();
     geometry.cancel();
-    onPlace(next);
+    capturePlacement(next);
+  };
+  const flyoutAnchorFrom = (point: AppFlyoutPoint | null, trigger: HTMLElement) =>
+    panel.current && appFlyoutAnchor(point, panel.current.getBoundingClientRect(), trigger.getBoundingClientRect());
+  const openSplit = (side: 'left' | 'right') => {
+    openingSplit.current = true;
+    place(side);
+  };
+  const beginKeyboard = (kind: 'move' | 'resize') => {
+    keyboardWindow.current = true;
+    geometry.beginKeyboard(kind);
   };
   const preview = geometry.preview === 'maximized' ? area : geometry.preview ? splitAppBounds(geometry.preview, area, ratio) : null;
   return (
@@ -454,14 +457,7 @@ export function AppWindow({
               onClick={(event) => {
                 if (help) closeHelp();
                 else {
-                  if (panel.current)
-                    setHelpAnchor(
-                      appFlyoutAnchor(
-                        event.detail ? { x: event.clientX, y: event.clientY } : null,
-                        panel.current.getBoundingClientRect(),
-                        event.currentTarget.getBoundingClientRect(),
-                      ),
-                    );
+                  setHelpAnchor(flyoutAnchorFrom(event.detail ? { x: event.clientX, y: event.clientY } : null, event.currentTarget));
                   openHelp();
                 }
               }}
@@ -497,14 +493,7 @@ export function AppWindow({
                   size="icon"
                   aria-label="Window layout"
                   onPointerDownCapture={(event) => {
-                    if (event.button === 0 && panel.current)
-                      setLayoutAnchor(
-                        appFlyoutAnchor(
-                          { x: event.clientX, y: event.clientY },
-                          panel.current.getBoundingClientRect(),
-                          event.currentTarget.getBoundingClientRect(),
-                        ),
-                      );
+                    if (event.button === 0) setLayoutAnchor(flyoutAnchorFrom({ x: event.clientX, y: event.clientY }, event.currentTarget));
                   }}
                   onKeyDownCapture={(event) => {
                     if (['Enter', ' ', 'ArrowDown'].includes(event.key)) setLayoutAnchor(null);
@@ -528,34 +517,20 @@ export function AppWindow({
                 }}
                 onCloseAutoFocus={(event) => {
                   event.preventDefault();
-                  if (keyboardWindow.current) {
-                    keyboardWindow.current = false;
-                    bar.current?.focus({ preventScroll: true });
-                  } else if (openingSplit.current) {
-                    openingSplit.current = false;
-                    const target = document.querySelector<HTMLElement>('.app-split-picker:not([inert]) input') ?? bar.current;
-                    target?.focus({ preventScroll: true });
-                  } else bar.current?.focus({ preventScroll: true });
+                  const splitting = openingSplit.current && !keyboardWindow.current;
+                  if (splitting) openingSplit.current = false;
+                  keyboardWindow.current = false;
+                  const picker = splitting ? document.querySelector<HTMLElement>('.app-split-picker:not([inert]) input') : null;
+                  if (picker) picker.focus({ preventScroll: true });
+                  else focusBar();
                 }}
               >
                 <DropdownMenuLabel>Window layout</DropdownMenuLabel>
-                <DropdownMenuItem
-                  disabled={blocked || !canSplitAppWindows(area)}
-                  onSelect={() => {
-                    openingSplit.current = true;
-                    place('left');
-                  }}
-                >
+                <DropdownMenuItem disabled={blocked || !canSplitAppWindows(area)} onSelect={() => openSplit('left')}>
                   <IconLayoutSidebar size={18} aria-hidden="true" />
                   Snap left
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={blocked || !canSplitAppWindows(area)}
-                  onSelect={() => {
-                    openingSplit.current = true;
-                    place('right');
-                  }}
-                >
+                <DropdownMenuItem disabled={blocked || !canSplitAppWindows(area)} onSelect={() => openSplit('right')}>
                   <IconLayoutSidebarRight size={18} aria-hidden="true" />
                   Snap right
                 </DropdownMenuItem>
@@ -563,21 +538,11 @@ export function AppWindow({
                   <IconWindow size={18} aria-hidden="true" />
                   Floating window
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    keyboardWindow.current = true;
-                    geometry.beginKeyboard('move');
-                  }}
-                >
+                <DropdownMenuItem onSelect={() => beginKeyboard('move')}>
                   <IconArrowsMove size={18} aria-hidden="true" />
                   Move with keyboard
                 </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    keyboardWindow.current = true;
-                    geometry.beginKeyboard('resize');
-                  }}
-                >
+                <DropdownMenuItem onSelect={() => beginKeyboard('resize')}>
                   <IconResize size={18} aria-hidden="true" />
                   Resize with keyboard
                 </DropdownMenuItem>
@@ -610,7 +575,7 @@ export function AppWindow({
                 className="app-window-activate"
                 aria-label={`Activate ${request.name} window`}
                 onPointerDown={(event) => event.preventDefault()}
-                onFocus={() => bar.current?.focus({ preventScroll: true })}
+                onFocus={focusBar}
                 onClick={onFocus}
               />
             ) : null}
@@ -773,9 +738,8 @@ const AppFrame = memo(function AppFrame({
     const timer = window.setTimeout(() => setSlowLoad(loadKey), 15_000);
     return () => window.clearTimeout(timer);
   }, [enabled, visible, boundary, awaitingLoad, loadKey]);
-  const reload = () => {
-    setAttempt((value) => value + 1);
-  };
+  const reload = () => setAttempt((value) => value + 1);
+  const leaveHelp = () => (help ? onHelpClose() : helpTrigger?.focus({ preventScroll: true }));
   const warning = warningMode ? (
     <section
       ref={coversFrame ? undefined : helpFlyout.attach}
@@ -820,8 +784,7 @@ const AppFrame = memo(function AppFrame({
                     setAddressWasChanged(true);
                     setTriedAddress(request.launchUrl);
                     reload();
-                    if (help) onHelpClose();
-                    else helpTrigger?.focus({ preventScroll: true });
+                    leaveHelp();
                   }}
                 >
                   Try in window
@@ -867,8 +830,7 @@ const AppFrame = memo(function AppFrame({
                   onClick={() => {
                     setAddressWasChanged(true);
                     setTriedAddress(undefined);
-                    if (help) onHelpClose();
-                    else helpTrigger?.focus({ preventScroll: true });
+                    leaveHelp();
                     onAddressChange?.(url);
                   }}
                 >

@@ -156,7 +156,6 @@
 .app-stores .app-store-actions .btn:focus-visible,
 .app-stores > .mt-3 .btn:focus-visible {
   outline: none;
-  box-shadow: none;
   background: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-surface));
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -168,14 +167,12 @@
   opacity: 0.62;
 }
 
-.app-stores .app-store-actions .btn.btn-danger,
-.app-stores .app-store-actions .btn[intent="danger"] {
+.app-stores .app-store-actions .btn.btn-danger {
   color: var(--desktop-negative);
 }
 
 .app-stores > .mt-3 {
   align-self: flex-end;
-  margin-top: 14px;
 }
 
 .app-store-dialog {
@@ -246,8 +243,7 @@
   }
 
   .app-store-actions {
-    grid-column: 2;
-    grid-row: 2;
+    grid-area: 2 / 2;
   }
 }
 
@@ -270,10 +266,7 @@
     align-self: stretch;
   }
 
-  .app-stores > .mt-3 .btn {
-    width: 100%;
-  }
-
+  .app-stores > .mt-3 .btn,
   .app-store-dialog .modal-footer .btn {
     width: 100%;
   }

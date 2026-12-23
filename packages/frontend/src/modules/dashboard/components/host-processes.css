@@ -44,12 +44,15 @@
   display: block;
   margin-bottom: 20px;
 }
-.host-processes-toolbar {
+.host-processes-toolbar,
+.host-processes-notice {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 24px;
   margin-block: 20px;
+}
+.host-processes-toolbar {
+  gap: 12px 24px;
 }
 .host-processes-toolbar > input {
   flex: 1 1 18rem;
@@ -70,24 +73,23 @@
 .host-processes .host-processes-sort button {
   min-height: 44px;
 }
-body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):focus-visible {
+body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):focus-visible,
+body:has(.orbis-theme) .host-processes-about summary:focus-visible {
   outline: none;
-  box-shadow: none;
-  background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
+}
+body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):focus-visible {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
 }
 .host-processes-empty {
   line-height: 1.7;
   overflow-wrap: anywhere;
 }
 .host-processes-notice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: 16px;
-  margin-block: 20px;
 }
 .host-processes-notice p {
   flex: 1 1 20em;
@@ -166,11 +168,7 @@ body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):f
   cursor: pointer;
 }
 body:has(.orbis-theme) .host-processes-about summary:focus-visible {
-  outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
-  text-decoration: underline;
-  text-decoration-thickness: 2px;
-  text-underline-offset: 4px;
 }
 .host-processes .host-processes-about p {
   margin: 12px 0 0;

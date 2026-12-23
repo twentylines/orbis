@@ -1,0 +1,242 @@
+//! Sentinel's way in behind the proxy.
+//!
+//! The guard opens a listener on the loopback address of the proxy's own network and passes it to Sentinel. Only the
+//! proxy can reach it, so there is no port, container or firewall rule to keep working. The routes live in a file, not
+//! on the dashboard container, so they stay when the dashboard is gone.
+
+use std::fs::File;
+use std::io::{self, IoSlice, IoSliceMut};
+use std::net::{Ipv4Addr, TcpListener};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::http::refuse;
+
+pub const ROUTES: &str = "traefik/dynamic/orbis-sentinel.yml";
+const PORT: u16 = 18_990;
+const ACCEPTED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+const SPACE: usize = unsafe { libc::CMSG_SPACE(size_of::<libc::c_int>() as u32) } as usize;
+
+/// Only a thread that is thrown away afterwards changes its network.
+pub fn open(process: i64) -> io::Result<TcpListener> {
+    let network = File::open(format!("/proc/{process}/ns/net"))?;
+    std::thread::spawn(move || {
+        if unsafe { libc::setns(network.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        TcpListener::bind((Ipv4Addr::LOCALHOST, PORT))
+    })
+    .join()
+    .map_err(|_| refuse("The proxy's network could not be opened"))?
+}
+
+fn message<'a>(data: &'a mut libc::iovec, control: &'a mut [u64; 4]) -> libc::msghdr {
+    const { assert!(SPACE <= size_of::<[u64; 4]>()) };
+    let mut message: libc::msghdr = unsafe { std::mem::zeroed() };
+    message.msg_iov = data;
+    message.msg_iovlen = 1;
+    message.msg_control = control.as_mut_ptr().cast();
+    message.msg_controllen = SPACE as _;
+    message
+}
+
+pub fn send(stream: &UnixStream, listener: &TcpListener) -> io::Result<()> {
+    let mut control = [0; 4];
+    let mut data = IoSlice::new(ACCEPTED);
+    let message = message(unsafe { &mut *(&raw mut data).cast() }, &mut control);
+    let sent = unsafe {
+        let header = libc::CMSG_FIRSTHDR(&message);
+        (*header).cmsg_level = libc::SOL_SOCKET;
+        (*header).cmsg_type = libc::SCM_RIGHTS;
+        (*header).cmsg_len = libc::CMSG_LEN(size_of::<libc::c_int>() as u32) as _;
+        libc::CMSG_DATA(header)
+            .cast::<libc::c_int>()
+            .write_unaligned(listener.as_raw_fd());
+        libc::sendmsg(stream.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
+    };
+    if sent == ACCEPTED.len() as isize {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
+}
+
+/// Asks the guard for the listener that belongs to the proxy running now.
+pub fn request(guard: &Path) -> io::Result<TcpListener> {
+    use std::io::Write;
+    let mut stream = UnixStream::connect(guard)?;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    stream.write_all(b"POST /entrance HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")?;
+    let (mut control, mut bytes) = ([0; 4], [0; 1024]);
+    let mut data = IoSliceMut::new(&mut bytes);
+    let mut message = message(unsafe { &mut *(&raw mut data).cast() }, &mut control);
+    let count = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
+    if count <= 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let header = unsafe { libc::CMSG_FIRSTHDR(&message) };
+    if header.is_null() || unsafe { (*header).cmsg_type } != libc::SCM_RIGHTS {
+        return Err(io::ErrorKind::NotConnected.into());
+    }
+    let descriptor = unsafe { OwnedFd::from_raw_fd(libc::CMSG_DATA(header).cast::<libc::c_int>().read_unaligned()) };
+    Ok(descriptor.into())
+}
+
+fn is_host(name: &&str) -> bool {
+    !name.is_empty()
+        && name.len() < 254
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+}
+
+/// Asking for a certificate for a name nobody can own only uses up the certificate authority's limits.
+fn is_certifiable(host: &str) -> bool {
+    let private = ["lan", "local", "home.arpa", "internal"];
+    let host = host.to_ascii_lowercase();
+    host.contains('.')
+        && !host.ends_with(|last: char| last.is_ascii_digit())
+        && !is_placeholder(&host)
+        && !private.iter().any(|name| host.ends_with(&format!(".{name}")))
+}
+
+/// Runtipi asks for one for the dashboard whatever its name is, and Traefik asks again with every change of a container.
+pub fn without_hopeless_certificates(labels: &mut Value) {
+    let Some(labels) = labels.as_object_mut() else { return };
+    let hopeless: Vec<String> = labels
+        .keys()
+        .filter_map(|key| key.strip_suffix(".tls.certresolver"))
+        .filter(|router| {
+            let rule = labels
+                .get(&format!("{router}.rule"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let mut hosts = rule
+                .split("Host(`")
+                .skip(1)
+                .filter_map(|rest| rest.split('`').next())
+                .peekable();
+            hosts.peek().is_some() && !hosts.any(is_certifiable)
+        })
+        .map(str::to_owned)
+        .collect();
+    for router in hopeless {
+        labels.remove(&format!("{router}.tls.certresolver"));
+        labels.insert(format!("{router}.tls"), json!("true"));
+    }
+}
+
+fn is_placeholder(host: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    [
+        "invalid",
+        "test",
+        "example",
+        "localhost",
+        "example.com",
+        "example.net",
+        "example.org",
+    ]
+    .iter()
+    .any(|name| host == *name || host.ends_with(&format!(".{name}")))
+}
+
+/// The dashboard's own rules are longer, so Traefik prefers them whenever the dashboard runs. The one exception is
+/// `/recovery/`, which always belongs to Sentinel. Rules of apps are never shadowed.
+pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) -> String {
+    let mut routers = String::new();
+    let mut add = |name: &str, rule: &str, priority: u32, entry: &str, extra: &str| {
+        routers.push_str(&format!(
+            "    orbis-sentinel-{name}:\n      rule: '{rule}'\n      priority: {priority}\n      \
+             entryPoints: [{entry}]\n      service: orbis-sentinel\n{extra}"
+        ));
+    };
+    add("page", "PathPrefix(`/recovery/`) || Path(`/recovery`)", 16, "web", "");
+    add("standby", "PathPrefix(`/`)", 1, "web", "");
+    let hosts = [
+        ("domain", domain, "      tls:\n        certResolver: myresolver\n"),
+        ("local", local, "      tls: {}\n"),
+        ("tailnet", tailnet, "      tls: {}\n"),
+    ];
+    for (name, host, tls) in hosts {
+        let Some(host) = host.filter(is_host).filter(|host| !is_placeholder(host)) else {
+            continue;
+        };
+        let tls = if is_certifiable(host) { tls } else { "      tls: {}\n" };
+        let page = format!("Host(`{host}`) && (PathPrefix(`/recovery/`) || Path(`/recovery`))");
+        add(&format!("{name}-page"), &page, 1000, "websecure", tls);
+        let any = format!("Host(`{host}`)");
+        add(&format!("{name}-standby"), &any, 2, "websecure", tls);
+        let upgrade = "      middlewares: [orbis-sentinel-https]\n";
+        add(&format!("{name}-upgrade"), &any, 3, "web", upgrade);
+    }
+    format!(
+        "http:\n  services:\n    orbis-sentinel:\n      loadBalancer:\n        servers:\n          \
+         - url: http://127.0.0.1:{PORT}\n  middlewares:\n    orbis-sentinel-https:\n      redirectScheme:\n        \
+         scheme: https\n  routers:\n{routers}"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_is_asked_for_a_certificate_that_cannot_exist() {
+        let labels = |host: &str| {
+            json!({
+                "traefik.http.routers.dashboard-secure.rule": format!("Host(`{host}`) && PathPrefix(`/`)"),
+                "traefik.http.routers.dashboard-secure.tls.certresolver": "myresolver",
+                "traefik.http.routers.mine.tls.certresolver": "other",
+            })
+        };
+        for host in [
+            "example.com",
+            "home.lan",
+            "192.168.0.10",
+            "192.168.0.10:8091",
+            "server",
+            "a.home.arpa",
+        ] {
+            let mut new = labels(host);
+            without_hopeless_certificates(&mut new);
+            assert_eq!(new["traefik.http.routers.dashboard-secure.tls"], "true", "{host}");
+            assert!(new["traefik.http.routers.dashboard-secure.tls.certresolver"].is_null());
+            assert_eq!(new["traefik.http.routers.mine.tls.certresolver"], "other");
+            assert!(!routes(Some(host), None, None).contains("myresolver"));
+        }
+        let mut new = labels("orbis.some-family.net");
+        without_hopeless_certificates(&mut new);
+        assert_eq!(new, labels("orbis.some-family.net"));
+        assert!(routes(Some("orbis.some-family.net"), None, None).contains("myresolver"));
+    }
+
+    #[test]
+    fn passes_a_listener_between_processes() {
+        let path = std::env::temp_dir().join(format!("orbis-entrance-{}", std::process::id()));
+        let guard = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let sender = std::thread::spawn(move || {
+            let mut stream = guard.accept().unwrap().0;
+            std::io::Read::read(&mut stream, &mut [0; 256]).unwrap();
+            send(&stream, &listener).unwrap();
+        });
+        let received = request(&path).unwrap();
+        sender.join().unwrap();
+        assert_eq!(received.local_addr().unwrap(), address);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn ignores_names_that_are_not_hosts() {
+        let text = routes(Some("home.orbis.dev"), Some("x`) || PathPrefix(`/"), None);
+        assert_eq!(text.matches("Host(`home.orbis.dev`)").count(), 3);
+        assert_eq!(text.matches("Host(").count(), 3);
+        assert!(!routes(Some("orbis.invalid"), None, None).contains("myresolver"));
+    }
+}

@@ -1,3 +1,4 @@
+import { UUID_V4 } from '@/common/values';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
 export const BROWSER_SESSION_TRANSPORT_HEADER = 'x-orbis-session-transport';
@@ -6,7 +7,6 @@ export const BROWSER_SESSION_TRANSPORT = 'authorization-v1';
 const BROWSER_SESSION_MS = 24 * 60 * 60 * 1000;
 
 const BROWSER_SESSION = /^OrbisSession ([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.([A-Za-z0-9_-]{43})$/;
-const SESSION_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 type BrowserSession = {
   sessionId: string;
@@ -28,7 +28,7 @@ function digest(proof: string) {
 }
 
 export function issueBrowserSession(sessionId: string, origin: string, now = Date.now()) {
-  if (!SESSION_ID.test(sessionId) || !canonicalOrigin(origin)) {
+  if (!UUID_V4.test(sessionId) || !canonicalOrigin(origin)) {
     throw new Error('Browser session requires a canonical dashboard origin');
   }
   const proof = randomBytes(32).toString('base64url');
@@ -67,7 +67,7 @@ function readActiveRecord(stored: string | undefined, now: number) {
 }
 
 export function readForwardAuthAccount(cache: { get(key: string): string | undefined }, sessionId: string) {
-  if (!SESSION_ID.test(sessionId) || !readActiveRecord(cache.get(`browser-session:${sessionId}`), Date.now())) return undefined;
+  if (!UUID_V4.test(sessionId) || !readActiveRecord(cache.get(`browser-session:${sessionId}`), Date.now())) return undefined;
   const accountId = Number(cache.get(`session:${sessionId}`));
   return Number.isSafeInteger(accountId) && accountId > 0 ? accountId : undefined;
 }

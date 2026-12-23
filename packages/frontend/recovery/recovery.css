@@ -55,12 +55,8 @@ h2 {
 h3 {
   font-size: 1.2rem;
 }
-p,
-small,
-.settings-recovery-summary output {
-  color: var(--muted);
-}
 .sr,
+.visually-hidden,
 .skip:not(:focus) {
   position: absolute;
   inline-size: 1px;
@@ -92,11 +88,11 @@ select,
   background: var(--field);
   padding: 0.6rem 0.95rem;
 }
-#action-title:focus {
+#action-title:focus,
+.workspace:focus,
+.unlock-panel input:focus,
+.commands button[aria-current]:focus-visible {
   outline: none;
-}
-select.visually-hidden {
-  display: none;
 }
 .sentinel-select {
   min-width: 0;
@@ -163,16 +159,13 @@ button.quiet,
 }
 button.quiet:hover,
 .topbar a:hover,
-.action-pair button:not(:disabled):hover {
+.action-pair button:not(:disabled):hover,
+.commands button:not([aria-current]):not(:disabled):hover {
   background: var(--hover);
 }
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
-}
-.workspace:focus,
-.unlock-panel input:focus {
-  outline: none;
 }
 
 .topbar,
@@ -182,7 +175,6 @@ button.quiet:hover,
 .shortcuts,
 .shortcuts span,
 .return-actions,
-.exceptions label,
 .operation-heading {
   display: flex;
   align-items: center;
@@ -213,11 +205,6 @@ button.quiet:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-#lock-slot:empty,
-#host-slot:empty,
-.compact-name {
-  display: none;
-}
 .bar-tools {
   gap: 1rem;
   margin-left: auto;
@@ -231,9 +218,12 @@ button.quiet:hover,
 .commands button {
   background: transparent;
   color: var(--text);
-}
-.commands button:not([aria-current]):not(:disabled):hover {
-  background: var(--hover);
+  justify-content: flex-start;
+  flex: none;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  border-radius: 1rem;
+  font-size: 1.08rem;
 }
 .timer {
   font-variant-numeric: tabular-nums;
@@ -278,16 +268,7 @@ main {
   gap: 0.38rem;
   align-items: stretch;
   padding: 0.85rem 0.3rem;
-  grid-column: 1;
-  grid-row: 1;
-}
-.commands button {
-  justify-content: flex-start;
-  flex: none;
-  gap: 0.85rem;
-  padding: 0.85rem 1rem;
-  border-radius: 1rem;
-  font-size: 1.08rem;
+  grid-area: 1 / 1;
 }
 .commands strong {
   font-weight: 550;
@@ -299,9 +280,6 @@ main {
 .commands button[aria-current] {
   background: #363639;
   color: var(--accent);
-}
-.commands button[aria-current]:focus-visible {
-  outline: none;
 }
 .commands button[aria-current] svg {
   color: inherit;
@@ -340,7 +318,6 @@ main {
   font-size: 0.9rem;
   color: var(--muted);
 }
-.exceptions small[data-online="true"],
 .service-state[data-online="true"] {
   color: #83d9a1;
 }
@@ -378,16 +355,14 @@ main {
   max-width: 40rem;
   margin-top: 2.25rem;
 }
-.install-history ul,
-.independent-apps ul {
+.install-history ul {
   list-style: none;
   padding: 0.35rem 1.2rem;
   border-radius: 1rem;
   margin: 0.9rem 0 0;
   background: var(--field);
 }
-.install-history li,
-.independent-apps li {
+.install-history li {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -396,62 +371,13 @@ main {
   padding: 0.7rem 0;
   font-weight: 600;
 }
-.independent-apps {
-  margin-top: 0.65rem;
-}
-.independent-apps p,
-.settings h3 + p {
+.settings h3 + p,
+.operation .description,
+.operation .controller-return,
+.receipt output,
+.sign-in output,
+.settings p {
   margin-top: 0.45rem;
-}
-.independent-apps {
-  container-type: inline-size;
-}
-.independent-apps li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 0.6rem 1.4rem;
-  padding-block: 0.75rem;
-  overflow-wrap: anywhere;
-}
-.independent-apps .docker-status small {
-  display: block;
-  color: var(--muted);
-  font-weight: 400;
-}
-.independent-apps small[data-online="true"] {
-  color: var(--success, #75d9a2);
-}
-.independent-apps .exceptions label {
-  padding: 0;
-  min-height: 2.75rem;
-  gap: 0.7rem;
-  color: var(--muted);
-  font-size: 0.92rem;
-  font-weight: 400;
-}
-.independent-apps .docker-power {
-  display: grid;
-  gap: 0.5rem;
-  grid-column: -2;
-  width: 7.5rem;
-}
-@container (width < 32rem) {
-  .independent-apps li {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 0.2rem 0.6rem;
-  }
-  .independent-apps .exceptions {
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
-  .independent-apps .docker-power {
-    width: auto;
-    grid-row: 1;
-  }
-}
-.settings > .exception-note {
-  font-size: 0.96rem;
 }
 .install-history strong,
 .install-history time,
@@ -467,7 +393,11 @@ main {
   justify-content: space-between;
   flex-wrap: wrap;
 }
-.operation-phase {
+p,
+small,
+.operation-phase,
+.settings .return-actions output,
+input::placeholder {
   color: var(--muted);
 }
 .operation {
@@ -480,13 +410,6 @@ main {
 }
 .operation .controller-return > button {
   margin-top: 1rem;
-}
-.operation .description,
-.operation .controller-return,
-.receipt output,
-.sign-in output,
-.settings p {
-  margin-top: 0.45rem;
 }
 .operation .description a {
   margin-left: 0.7rem;
@@ -544,7 +467,8 @@ progress {
   color: #ffc1bd;
   border-color: #593435;
 }
-.action-pair .power-off svg {
+.action-pair .power-off svg,
+.dashboard-power svg {
   color: var(--tint);
 }
 .return-actions button.power-off {
@@ -558,12 +482,8 @@ progress {
 .dashboard-power button:not(:disabled):hover {
   background: color-mix(in srgb, var(--surface), var(--tint) 9%);
 }
-.dashboard-power svg {
-  color: var(--tint);
-}
 .shortcuts {
-  grid-column: 2;
-  grid-row: 3;
+  grid-area: 3 / 2;
   justify-content: center;
   color: var(--muted);
   gap: 1.6rem;
@@ -633,27 +553,14 @@ dialog .return-actions button {
     }
   }
 }
-.exceptions,
 .kept {
-  background: var(--field);
   border-radius: 1.1rem;
-}
-.kept {
   padding: 1rem 1.15rem;
   background: var(--field);
 }
-.exceptions label {
-  justify-content: space-between;
-}
-.exceptions label > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.exceptions label + label {
-  border-top: 1px solid var(--line);
-}
 .return-actions {
   flex-wrap: wrap;
+  justify-content: flex-end;
 }
 .control-review,
 .availability,
@@ -690,61 +597,12 @@ dialog .return-actions button {
   color: var(--text);
   font: 0.92em / 1 var(--mono);
 }
-.return-actions {
-  justify-content: flex-end;
-}
 .return-actions button {
   min-width: 8rem;
-}
-.exceptions label {
-  display: flex;
-  padding: 0.8rem 1.25rem;
-  cursor: pointer;
-}
-.exceptions small {
-  display: block;
-}
-.exceptions input {
-  padding: 0.19rem;
-  width: 2.75rem;
-  min-height: 1.55rem;
-  border-radius: 2rem;
-  background: #50545a;
-  flex: none;
-  cursor: pointer;
-}
-.exceptions input::before {
-  display: block;
-  content: "";
-  width: 1.1rem;
-  height: 1.1rem;
-  border-radius: 50%;
-  background: white;
-  transition: transform 0.18s;
-}
-.exceptions input:checked {
-  background: var(--accent);
-}
-.exceptions input:checked::before {
-  background: var(--field);
-  transform: translateX(1.12rem);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .independent-apps input[aria-busy="true"]::before {
-    animation: saving-rule 0.65s ease-in-out infinite alternate;
-  }
-  @keyframes saving-rule {
-    to {
-      opacity: 0.3;
-    }
-  }
 }
 .settings .return-actions {
   margin-top: 0;
   justify-content: space-between;
-}
-.settings .return-actions output {
-  color: var(--muted);
 }
 .unlock-stage {
   display: grid;
@@ -763,7 +621,6 @@ dialog .return-actions button {
 .unlock-panel {
   text-align: center;
   gap: 1rem;
-  background: var(--panel);
 }
 .unlock-panel h1 {
   font-size: 1.9rem;
@@ -775,6 +632,13 @@ dialog .return-actions button {
   position: relative;
   display: flex;
   align-items: center;
+}
+select.visually-hidden,
+#lock-slot:empty,
+#host-slot:empty,
+.compact-name,
+.password[hidden] {
+  display: none;
 }
 .password svg {
   position: absolute;
@@ -798,9 +662,6 @@ dialog .return-actions button {
 .unlock-panel input[aria-invalid="true"] {
   border-color: #ff7777;
   background: #281719;
-}
-input::placeholder {
-  color: var(--muted);
 }
 
 @media (min-width: 52.01rem) and (max-height: 43rem) {
@@ -860,13 +721,11 @@ input::placeholder {
     height: 1.22rem;
   }
   .workspace {
-    grid-column: 1;
-    grid-row: 2;
+    grid-area: 2 / 1;
     padding: 1.7rem;
   }
   .system-versions {
-    grid-column: 1;
-    grid-row: 3;
+    grid-area: 3 / 1;
     padding: 1rem 0.7rem 0.15rem;
   }
   .components {
@@ -880,9 +739,7 @@ input::placeholder {
   .dashboard {
     gap: 1.75rem;
   }
-  .shortcuts {
-    display: none;
-  }
+  .shortcuts,
   .timer {
     display: none;
   }

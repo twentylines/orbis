@@ -1,10 +1,12 @@
+import { exists, isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
+import { syncDirectory } from '@/common/sync-directory';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { ConflictException, Injectable } from '@nestjs/common';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { syncCategoryList, syncCategorySchema, syncId, syncRevision, syncRevisionsSchema } from './cluster-sync.schema';
+import { writePrivateFile } from '@/common/write-private-file';
 
 export const syncResultSchema = type({
   '+': 'reject',
@@ -46,60 +48,6 @@ const stored = type({
 export type SyncPlan = typeof syncPlanSchema.infer;
 export type SyncStoreState = typeof stored.infer;
 
-const restoreSyncFailure = () => new ConflictException('Destination settings sync needs review before restoring. No server data has been changed.');
-
-export function restoreDestinationSyncSettings(input: Uint8Array | undefined, expectedHostId: string | undefined): Uint8Array | undefined {
-  if (input === undefined) return undefined;
-  try {
-    if (!(input instanceof Uint8Array) || input.byteLength > 128 * 1024 || !syncId.allows(expectedHostId)) throw restoreSyncFailure();
-    const parsed = stored(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(input)));
-    if (parsed instanceof type.errors || parsed.hostId !== expectedHostId) throw restoreSyncFailure();
-    const nextRevision = (revision: number) => {
-      if (!Number.isSafeInteger(revision) || revision < 0 || revision >= Number.MAX_SAFE_INTEGER - 1) throw restoreSyncFailure();
-      return revision + 1;
-    };
-    if (
-      new Set(parsed.plans.map((plan) => plan.hostId)).size !== parsed.plans.length ||
-      parsed.plans.some((plan) => plan.hostId === expectedHostId) ||
-      (parsed.receiving.userId !== null && !Number.isSafeInteger(parsed.receiving.userId)) ||
-      Object.values(parsed.receipts).some((receipt) => receipt && !Number.isSafeInteger(receipt.at))
-    )
-      throw restoreSyncFailure();
-    const state: SyncStoreState = {
-      ...parsed,
-      revision: nextRevision(parsed.revision),
-      receiving: { revision: nextRevision(parsed.receiving.revision), userId: null, categories: [], trustRevision: null },
-      plans: parsed.plans.map((plan) => {
-        if (
-          (plan.sourceUserId !== null && !Number.isSafeInteger(plan.sourceUserId)) ||
-          (plan.lastAttemptAt !== null && (!Number.isSafeInteger(plan.lastAttemptAt) || plan.lastAttemptAt < 0))
-        )
-          throw restoreSyncFailure();
-        return {
-          ...plan,
-          sourceUserId: null,
-          trustRevision: null,
-          revision: nextRevision(plan.revision),
-          automatic: false,
-          expected: {},
-          source: {},
-          status: 'disabled',
-          lastAttemptAt: null,
-          results: [],
-        };
-      }),
-      receipts: {},
-    };
-    const validated = stored(state);
-    if (validated instanceof type.errors) throw restoreSyncFailure();
-    const output = Buffer.from(`${JSON.stringify(validated)}\n`);
-    if (output.byteLength > 128 * 1024) throw restoreSyncFailure();
-    return output;
-  } catch {
-    throw restoreSyncFailure();
-  }
-}
-
 @Injectable()
 export class ClusterSyncStore {
   private queue: Promise<unknown> = Promise.resolve();
@@ -111,22 +59,13 @@ export class ClusterSyncStore {
   private async load(hostId: string): Promise<SyncStoreState> {
     const file = path.join(this.directory(), 'settings.json');
     try {
-      const parent = await fs.lstat(this.directory());
-      if (!parent.isDirectory() || parent.isSymbolicLink() || parent.mode & 0o077 || (process.getuid && parent.uid !== process.getuid()))
-        throw new Error('Unsafe sync directory');
-      const handle = await fs.open(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      try {
-        const stat = await handle.stat();
-        if (!stat.isFile() || stat.size > 128 * 1024 || stat.mode & 0o077 || (process.getuid && stat.uid !== process.getuid()))
-          throw new Error('Unsafe sync state');
-        const result = stored(JSON.parse(await handle.readFile('utf8')));
-        if (result instanceof type.errors || result.hostId !== hostId) throw new Error('Invalid sync state');
-        return result;
-      } finally {
-        await handle.close();
-      }
+      if (!isPrivateDirectory(await fs.lstat(this.directory()))) throw new Error('Unsafe sync directory');
+      const { bytes } = await readPrivateFile(file, { maximum: 128 * 1024 });
+      const result = stored(JSON.parse(bytes.toString()));
+      if (result instanceof type.errors || result.hostId !== hostId) throw new Error('Invalid sync state');
+      return result;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      if (isMissing(error))
         return {
           version: 1,
           hostId,
@@ -138,11 +77,51 @@ export class ClusterSyncStore {
       throw new ConflictException('Settings sync storage needs local operator review. No settings were sent.');
     }
   }
+  /** A restore of the server can bring other accounts. Its marker stays until every choice that an account made is withdrawn for good. */
+  private async withoutReplacedAccounts(state: SyncStoreState): Promise<SyncStoreState> {
+    const marker = path.join(path.dirname(this.directory()), 'accounts-replaced');
+    try {
+      if (!(await exists(marker))) return state;
+      const revoked: SyncStoreState = {
+        ...state,
+        revision: state.revision + 1,
+        receiving: { revision: state.receiving.revision + 1, userId: null, categories: [], trustRevision: null },
+        receipts: {},
+        plans: state.plans.map(({ hostId, revision, categories }) => ({
+          hostId,
+          categories,
+          revision: revision + 1,
+          sourceUserId: null,
+          trustRevision: null,
+          automatic: false,
+          expected: {},
+          source: {},
+          status: 'disabled',
+          lastAttemptAt: null,
+          results: [],
+        })),
+      };
+      if (state.revision) await this.save(revoked);
+      await fs.rm(marker);
+      await syncDirectory(path.dirname(marker));
+      return state.revision ? revoked : state;
+    } catch {
+      throw new ConflictException('Settings sync stays off until the choices of the accounts before the restore are withdrawn.');
+    }
+  }
+  private async save(state: SyncStoreState) {
+    const validated = stored(state);
+    if (validated instanceof type.errors) throw new ConflictException('Settings sync state could not be saved safely.');
+    await fs.mkdir(this.directory(), { recursive: true, mode: 0o700 });
+    if (!isPrivateDirectory(await fs.lstat(this.directory()))) throw new ConflictException('Settings sync storage needs local operator review.');
+    await writePrivateFile(path.join(this.directory(), 'settings.json'), `${JSON.stringify(state)}\n`);
+    this.cached = structuredClone(state);
+  }
   transaction<T>(hostId: string, operation: (state: SyncStoreState) => Promise<T> | T): Promise<T> {
     const pending = this.queue
       .catch(() => undefined)
       .then(async () => {
-        const current = this.cached ?? (await this.load(hostId));
+        const current = await this.withoutReplacedAccounts(this.cached ?? (await this.load(hostId)));
         if (current.hostId !== hostId) throw new ConflictException('Server identity changed. Review local settings sync configuration.');
         const state = structuredClone(current);
         const result = await operation(state);
@@ -150,37 +129,7 @@ export class ClusterSyncStore {
           this.cached = current;
           return result;
         }
-        const validated = stored(state);
-        if (validated instanceof type.errors) throw new ConflictException('Settings sync state could not be saved safely.');
-        await fs.mkdir(this.directory(), { recursive: true, mode: 0o700 });
-        const directory = await fs.lstat(this.directory());
-        if (
-          !directory.isDirectory() ||
-          directory.isSymbolicLink() ||
-          directory.mode & 0o077 ||
-          (process.getuid && directory.uid !== process.getuid())
-        )
-          throw new ConflictException('Settings sync storage needs local operator review.');
-        const temporary = path.join(this.directory(), `.${randomUUID()}.tmp`);
-        try {
-          const handle = await fs.open(temporary, 'wx', 0o600);
-          try {
-            await handle.writeFile(`${JSON.stringify(state)}\n`);
-            await handle.sync();
-          } finally {
-            await handle.close();
-          }
-          await fs.rename(temporary, path.join(this.directory(), 'settings.json'));
-          const parent = await fs.open(this.directory(), 'r');
-          try {
-            await parent.sync();
-          } finally {
-            await parent.close();
-          }
-        } finally {
-          await fs.rm(temporary, { force: true });
-        }
-        this.cached = structuredClone(state);
+        await this.save(state);
         return result;
       });
     this.queue = pending;

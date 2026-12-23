@@ -68,6 +68,11 @@ const forwardAuthSessionKey = (id: string) => `forward-auth-session:${id}`;
 const forwardAuthGrantKey = (id: string) => `forward-auth-grant:${id}`;
 const forwardAuthSessionIndexKey = (sessionId: string, type: 'grant' | 'session', id: string) => `forward-auth-by-session:${sessionId}:${type}:${id}`;
 
+function requireUserId(req: Request) {
+  if (!req.user?.id) throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
+  return req.user.id;
+}
+
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -197,7 +202,10 @@ export class AuthController {
   }
 
   private async finishLogin(
-    { sessionId, totpSessionId }: Awaited<ReturnType<AuthService['login']>>,
+    {
+      sessionId,
+      totpSessionId,
+    }: Awaited<ReturnType<AuthService['login']>> | (Awaited<ReturnType<AuthService['verifyTotp']>> & { totpSessionId?: undefined }),
     res: Response,
     req: Request,
     origin: string,
@@ -296,13 +304,7 @@ export class AuthController {
   @ApiResponse({ type: LoginDto })
   async verifyTotp(@Body() body: VerifyTotpBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
     const origin = this.browserSessionOrigin(req);
-    const { sessionId } = await this.authService.verifyTotp(body);
-
-    this.publishBrowserSession(res, sessionId, req, origin);
-
-    const redirectUrl = body.redirectUrl ? ((await this.createForwardAuthRedirectUrl(sessionId, req, body.redirectUrl)) ?? undefined) : undefined;
-
-    return LoginDto.parse(redirectUrl ? { success: true, redirectUrl } : { success: true }, { reportOnly: true });
+    return this.finishLogin(await this.authService.verifyTotp(body), res, req, origin, body.redirectUrl);
   }
 
   @Post('/register')
@@ -361,11 +363,7 @@ export class AuthController {
   @Patch('/username')
   @UseGuards(AuthGuard)
   async changeUsername(@Body() body: ChangeUsernameBody, @Req() req: Request, @Res() res: Response) {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
-    }
+    const userId = requireUserId(req);
 
     await this.authService.changeUsername({ userId, ...body });
 
@@ -376,11 +374,7 @@ export class AuthController {
   @Patch('/password')
   @UseGuards(AuthGuard)
   async changePassword(@Body() body: ChangePasswordBody, @Req() req: Request, @Res() res: Response) {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
-    }
+    const userId = requireUserId(req);
 
     await this.authService.changePassword({ userId, ...body });
 
@@ -392,11 +386,7 @@ export class AuthController {
   @UseGuards(AuthGuard)
   @ApiResponse({ type: GetTotpUriDto })
   async getTotpUri(@Body() body: GetTotpUriBody, @Req() req: Request) {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
-    }
+    const userId = requireUserId(req);
 
     const res = await this.authService.getTotpUri({ userId, ...body });
     return GetTotpUriDto.parse(res, { reportOnly: true });
@@ -405,11 +395,7 @@ export class AuthController {
   @Patch('/totp/setup')
   @UseGuards(AuthGuard)
   async setupTotp(@Body() body: SetupTotpBody, @Req() req: Request) {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
-    }
+    const userId = requireUserId(req);
 
     await this.authService.setupTotp({ userId, totpCode: body.code });
   }
@@ -417,11 +403,7 @@ export class AuthController {
   @Patch('/totp/disable')
   @UseGuards(AuthGuard)
   async disableTotp(@Body() body: DisableTotpBody, @Req() req: Request) {
-    const userId = req.user?.id;
-
-    if (!userId) {
-      throw new TranslatableError('SYSTEM_ERROR_YOU_MUST_BE_LOGGED_IN');
-    }
+    const userId = requireUserId(req);
 
     await this.authService.disableTotp({ userId, ...body });
   }

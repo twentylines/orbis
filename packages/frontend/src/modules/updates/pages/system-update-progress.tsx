@@ -2,7 +2,6 @@ import { useReducedMotion } from '@/desktop/motion-preferences';
 import { motion, useIsPresent } from 'framer-motion';
 import { useId, useRef, useState } from 'react';
 import { IconChevronDown, IconAlertTriangle } from '@tabler/icons-react';
-import { Link } from 'react-router';
 import { useUpdateExpansion } from './use-update-expansion';
 import { UpdateTerminal } from './update-terminal';
 
@@ -189,22 +188,14 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
 }
 
 export function UpdateRequestError({ error }: { error: Error }) {
-  const captureHeld = /a protected controller capture requires completion or explicit reconciliation/i.test(error.message);
   const removalsRequired = /requires removals or unsupported changes/i.test(error.message);
   return (
     <div className="system-update-error" role="alert">
       <p>
-        {captureHeld
-          ? 'A Time Machine capture is holding system changes. Review the capture before starting an update.'
-          : removalsRequired
-            ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
-            : 'Check for updates again before continuing.'}
+        {removalsRequired
+          ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
+          : 'Check for updates again before continuing.'}
       </p>
-      {captureHeld ? (
-        <Link className="desktop-update-action" to="/settings?tab=time-machine">
-          Review Time Machine
-        </Link>
-      ) : null}
     </div>
   );
 }

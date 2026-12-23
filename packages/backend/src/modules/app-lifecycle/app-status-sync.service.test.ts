@@ -1,6 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type Dockerode from 'dockerode';
+import { createAppUrn } from '@/common/helpers/app-helpers';
 import { LoggerService } from '@/core/logger/logger.service';
 import { SSEService } from '@/core/sse/sse.service';
 import { AppsRepository } from '@/modules/apps/apps.repository';
@@ -35,6 +36,7 @@ beforeEach(() => {
   repository.finishInstallReservation.mockResolvedValue(true);
   docker.listContainers.mockResolvedValue([]);
   config.get.calledWith('userSettings').mockReturnValue({ eventsTimeout: 5 } as never);
+  config.get.calledWith('directories').mockReturnValue({ dataDir: '/data' } as never);
   jobs.hasUnsettledJob.mockResolvedValue(false);
   mutex = new AsyncMutex();
   service = new AppStatusSyncService(mock<LoggerService>(), repository, events, mock<SystemEventsQueue>(), config, docker, mutex, jobs);
@@ -111,6 +113,13 @@ it('keeps recent transitions while reconciling an expired transition after its j
   expect(await service.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1 });
   app.updatedAt = 0;
   expect(await service.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: 1, skippedCount: 0 });
+});
+
+it('gives an app its real status at once after a start, unless a command still waits for it', async () => {
+  app.updatedAt = Math.floor(Date.now() / 1000);
+  expect(await service.syncAllAppStatuses(new Set([createAppUrn('fixture', 'store')]))).toMatchObject({ syncedCount: 0, skippedCount: 1 });
+  expect(await service.syncAllAppStatuses(new Set())).toMatchObject({ syncedCount: 1, skippedCount: 0 });
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status: 'stopped' });
 });
 
 it('retains receipt-backed completion for an idle install reservation', async () => {

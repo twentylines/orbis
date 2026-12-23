@@ -1,6 +1,4 @@
 import type { DesktopAppearance, DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
-import { themePackCacheBootstrap } from '@/modules/theme-packs/theme-pack-cache';
-import { applyThemePackAppearanceRuntime, themePackAppearance } from '@/modules/theme-packs/theme-pack-runtime';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { resolveColourMode } from './colour-mode';
 import { resolveWallpaperKey, themePresets, type ThemePreset } from './wallpaper-presets';
@@ -133,10 +131,9 @@ export const appearanceBootstrap = `(()=>{
   // Match the wake screen before the first frame, even while stylesheets load.
   const scale=stored.appearance?.textScale;
   if(Number.isInteger(scale)&&scale>=85&&scale<=150)root.style?.setProperty('--orbis-text-scale',String(scale/100));
-  ${themePackCacheBootstrap}
+  try { localStorage.removeItem('orbis-public-theme-appearance-v1'); } catch {}
   root.dataset.desktopPreset=preset;
   root.dataset.desktopMode=mode;
-  if(cachedThemePack&&root.style?.setProperty)(${applyThemePackAppearanceRuntime.toString()})(cachedThemePack,mode,cached.wallpaperMode==='theme',publicThemePackWallpaper(cachedThemePack,publicThemePackWallpapers));
   root.dataset.desktopWallpaper=(${resolveWallpaperKey.toString()})(cached);
   if(cached.wallpaperMode==='custom'&&cached.appearance?.wallpaperImage)root.dataset.desktopLocalWallpaper='true';
   const apply=()=>{
@@ -147,7 +144,7 @@ export const appearanceBootstrap = `(()=>{
     if(typeof getComputedStyle!=='function')return;
     const personal=stored.appearance&&typeof stored.appearance==='object'?stored.appearance:{};
     const appearance={...personal,...(${desktopMaterialForMode.toString()})(personal,mode)};
-    (${applyAppearanceRuntime.toString()})(cachedThemePack?(${themePackAppearance.toString()})(cachedThemePack,appearance):appearance,mode);
+    (${applyAppearanceRuntime.toString()})(appearance,mode);
     if(root.dataset.orbisEffects&&typeof document.removeEventListener==='function')document.removeEventListener('load',apply,true);
   };
   if(typeof requestAnimationFrame==='function')requestAnimationFrame(apply);

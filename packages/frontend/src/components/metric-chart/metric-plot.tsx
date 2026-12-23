@@ -1,3 +1,4 @@
+import { formatBytes } from '@/lib/format-bytes';
 import { useId, useMemo, useRef, useState } from 'react';
 import type { MetricSummary } from '@runtipi/common/schemas';
 import './metric-chart.css';
@@ -21,9 +22,7 @@ const nearestPoint = (times: number[], time: number) =>
 export const formatPlotValue = (value: number | null, unit: MetricPlotUnit) => {
   if (value === null) return 'Unavailable';
   if (unit === 'percent') return `${value.toFixed(1)}%`;
-  const units = ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'];
-  const index = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(1, value)) / 10));
-  return `${(value / 1024 ** index).toFixed(index ? 1 : 0)} ${units[index]}`;
+  return `${formatBytes(value)}/s`;
 };
 
 export function MetricPlot({

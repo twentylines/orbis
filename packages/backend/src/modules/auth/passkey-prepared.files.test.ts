@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { PasskeyStore, type PasskeyState, type PreparedPasskeyChange } from './passkey.store';
-import { credentialWriters } from '../sentinel-recovery/writer-gate';
+import { credentialWriters } from './credential-writers';
 import * as passkeySnapshot from './passkey-snapshot';
 
 let root: string;
@@ -15,14 +15,6 @@ const required = <T>(value: T | undefined): T => {
 const initial = (): PasskeyState => ({ version: 1, users: { 1: { handle: 'YWJj', credentials: [] } } });
 const file = () => path.join(root, 'state/auth/passkeys.json');
 const config = { get: (key: string) => (key === 'directories' ? { dataDir } : 'synthetic-jwt') };
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-};
-
 beforeEach(async () => {
   if (!process.env.TMPDIR) throw new Error('Project-scoped TMPDIR required.');
   root = await fs.realpath(await fs.mkdtemp(path.join(process.env.TMPDIR, 'prepared-passkeys-')));
@@ -35,6 +27,10 @@ afterEach(async () => {
   vi.restoreAllMocks();
   await fs.rm(root, { recursive: true, force: true });
 });
+
+const removeUser = (draft: { users: Record<number, unknown> }) => {
+  delete draft.users[1];
+};
 
 it('exposes immutable detached before/after plans without writing before explicit commit', async () => {
   const bytes = await fs.readFile(file());
@@ -104,14 +100,9 @@ it('does not create first-use directories or a file until commit', async () => {
 
 it('leaves old persisted/cache state on a callback failure before commit', async () => {
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      () => {
-        throw new Error('Synthetic precommit refusal');
-      },
-    ),
+    store.withPreparedChange(removeUser, () => {
+      throw new Error('Synthetic precommit refusal');
+    }),
   ).rejects.toThrow('precommit refusal');
   expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual(initial());
   expect(await store.snapshot()).toEqual(initial());
@@ -120,16 +111,11 @@ it('leaves old persisted/cache state on a callback failure before commit', async
 it('preserves a successful committed state when later work fails', async () => {
   let retained: PreparedPasskeyChange<void> | undefined;
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      async (plan) => {
-        retained = plan;
-        await plan.commit();
-        throw new Error('Synthetic postcommit failure');
-      },
-    ),
+    store.withPreparedChange(removeUser, async (plan) => {
+      retained = plan;
+      await plan.commit();
+      throw new Error('Synthetic postcommit failure');
+    }),
   ).rejects.toThrow('postcommit failure');
   expect(retained?.outcome).toBe('committed');
   expect(await store.snapshot()).toEqual({ version: 1, users: {} });
@@ -144,15 +130,10 @@ it('reports uncertainty and disables cache use after an actual rename followed b
   });
   let retained: PreparedPasskeyChange<void> | undefined;
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      async (plan) => {
-        retained = plan;
-        await plan.commit();
-      },
-    ),
+    store.withPreparedChange(removeUser, async (plan) => {
+      retained = plan;
+      await plan.commit();
+    }),
   ).rejects.toThrow('saved safely');
   expect(retained?.outcome).toBe('uncertain');
   expect(retained?.committed).toBe(false);
@@ -169,15 +150,10 @@ it('verifies the actual published bytes before publishing the new cache', async 
   });
   let retained: PreparedPasskeyChange<void> | undefined;
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      async (plan) => {
-        retained = plan;
-        await plan.commit();
-      },
-    ),
+    store.withPreparedChange(removeUser, async (plan) => {
+      retained = plan;
+      await plan.commit();
+    }),
   ).rejects.toThrow('saved safely');
   expect(retained?.outcome).toBe('uncertain');
   expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual(external);
@@ -187,17 +163,12 @@ it('verifies the actual published bytes before publishing the new cache', async 
 it('rejects an externally replaced source without overwriting its bytes', async () => {
   const external = { version: 1, users: { 2: { handle: 'ZGVm', credentials: [] } } };
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      async (plan) => {
-        const replacement = `${file()}.external`;
-        await fs.writeFile(replacement, JSON.stringify(external), { mode: 0o600 });
-        await fs.rename(replacement, file());
-        await plan.commit();
-      },
-    ),
+    store.withPreparedChange(removeUser, async (plan) => {
+      const replacement = `${file()}.external`;
+      await fs.writeFile(replacement, JSON.stringify(external), { mode: 0o600 });
+      await fs.rename(replacement, file());
+      await plan.commit();
+    }),
   ).rejects.toThrow('local review');
   expect(JSON.parse(await fs.readFile(file(), 'utf8'))).toEqual(external);
   await expect(store.snapshot()).rejects.toThrow('read safely');
@@ -206,15 +177,10 @@ it('rejects an externally replaced source without overwriting its bytes', async 
 it('rejects a changed configured directory before saving any candidate', async () => {
   const before = await fs.readFile(file());
   await expect(
-    store.withPreparedChange(
-      (draft) => {
-        delete draft.users[1];
-      },
-      async (plan) => {
-        dataDir = path.join(root, 'other');
-        await plan.commit();
-      },
-    ),
+    store.withPreparedChange(removeUser, async (plan) => {
+      dataDir = path.join(root, 'other');
+      await plan.commit();
+    }),
   ).rejects.toThrow('local review');
   expect(await fs.readFile(file())).toEqual(before);
   await expect(fs.lstat(dataDir)).rejects.toHaveProperty('code', 'ENOENT');
@@ -262,9 +228,9 @@ it('drains a started commit even if the trusted callback does not await it', asy
 });
 
 it('closes commit admission before the final source check releases the operation', async () => {
-  const finalCheck = deferred();
-  const finishCheck = deferred();
-  const attempt = deferred();
+  const finalCheck = Promise.withResolvers<void>();
+  const finishCheck = Promise.withResolvers<void>();
+  const attempt = Promise.withResolvers<void>();
   const pin = passkeySnapshot.pinPasskeySnapshot;
   let checks = 0;
   vi.spyOn(passkeySnapshot, 'pinPasskeySnapshot').mockImplementation(async (...args) => {
@@ -308,8 +274,8 @@ it('closes commit admission before the final source check releases the operation
 });
 
 it('does not queue a writer ahead of a source read that already owns the common gate', async () => {
-  const entered = deferred();
-  const inspect = deferred();
+  const entered = Promise.withResolvers<void>();
+  const inspect = Promise.withResolvers<void>();
   const reader = credentialWriters.read(async () => {
     entered.resolve();
     await inspect.promise;
@@ -326,8 +292,8 @@ it('does not queue a writer ahead of a source read that already owns the common 
 });
 
 it('keeps post-save work before the next admitted mutation', async () => {
-  const entered = deferred();
-  const release = deferred();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
   const events: string[] = [];
   const first = store.change(
     (draft) => {

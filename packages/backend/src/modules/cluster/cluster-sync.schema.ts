@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, SHA256, UUID_V4 } from '@/common/values';
 import { BadRequestException } from '@nestjs/common';
 import { type } from 'arktype';
 import { desktopAppearanceSchema } from '@runtipi/common/schemas';
@@ -13,8 +13,8 @@ export const syncCategoryList = syncCategorySchema
   .array()
   .atMostLength(4)
   .narrow((items) => new Set(items).size === items.length);
-export const syncId = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
-export const syncRevision = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
+export const syncId = type(UUID_V4);
+export const syncRevision = type(SHA256);
 const time = type('string').narrow((value) => /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
 const urn = type('string <= 180').narrow((value) => /^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(value) && !value.endsWith(':_user'));
 export const syncAppearanceKeys = customisationAppearanceKeys;
@@ -82,9 +82,7 @@ export function syncHash(value: unknown): string {
               .map(([key, item]) => [key, canonical(item)]),
           )
         : input;
-  return createHash('sha256')
-    .update(JSON.stringify(canonical(value)))
-    .digest('hex');
+  return sha256Hex(JSON.stringify(canonical(value)));
 }
 export function projectCustomisation(value: DesktopPreferences): SyncValues['customisation'] {
   const appearance = value.appearance ?? {};

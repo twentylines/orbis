@@ -1,3 +1,4 @@
+import { sameJson } from '@/common/values';
 import { resumeExistingAppBaseline } from './resume-existing-app-baseline';
 import { captureStoppedAppBackup } from './capture-stopped-app-backup';
 import path from 'node:path';
@@ -17,7 +18,6 @@ import { requestInputHash } from './update-app-command';
 import { currentContainers, originalStopped, stopOriginalUpdateRuntime, verifyAppUpdateRuntime } from './app-update-runtime';
 
 const recovery = () => new Error('This interrupted app update needs recovery. Its saved files and any new app writes were kept.');
-const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Reopens the recorded request and saved target images. Only explicitly unallocated migration preparation may select its first images. */
 export async function resumeAppUpdate(input: {
@@ -34,7 +34,7 @@ export async function resumeAppUpdate(input: {
   let stage: AppUpdateStage | undefined;
   let plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>> | undefined;
   try {
-    stage = (await service.reopenStagedAppUpdate(input.appUrn, input.requestId)).transaction;
+    stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId);
     let state = await stage.read();
     if (!state.context && state.existingBaseline) {
       await resumeExistingAppBaseline({ ...input, stage });
@@ -74,7 +74,7 @@ export async function resumeAppUpdate(input: {
       throw recovery();
     const ledger = await repository.getMigrationLedger(installed.id);
     if (
-      !equal(ledger, context.previousLedger) ||
+      !sameJson(ledger, context.previousLedger) ||
       (!ledger.baselined && (ledger.migrationIds.length || context.targetMigrationIds.length)) ||
       context.targetMigrationIds.some((id) => !ledger.migrationIds.includes(id))
     )
@@ -133,7 +133,7 @@ export async function reconcileAppUpdateCommit(input: {
   let stage: AppUpdateStage | undefined;
   let journal: AppMigrationJournal | undefined;
   try {
-    stage = (await input.moduleRef.get(DockerService, { strict: false }).reopenStagedAppUpdate(input.appUrn, input.requestId)).transaction;
+    stage = await input.moduleRef.get(DockerService, { strict: false }).reopenStagedAppUpdate(input.appUrn, input.requestId);
     const state = await stage.read();
     const context = state.context;
     if (

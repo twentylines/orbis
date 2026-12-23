@@ -27,29 +27,12 @@ export const defaultSettingsBackupSelection = (): SettingsBackupSelection => ({
   timeMachine: [],
 });
 
-const app = type('string <= 180').narrow((value) => /^[a-zA-Z0-9_-]{1,128}:[a-zA-Z0-9_-]{1,128}$/.test(value));
-export const timeMachineCaptureScopeSchema = type({
-  version: '1',
-  orbis: 'boolean',
-  apps: app
-    .array()
-    .atMostLength(512)
-    .narrow((values) => new Set(values).size === values.length),
-})
-  .onUndeclaredKey('reject')
-  .narrow((value) => value.orbis || value.apps.length > 0);
-
-export type TimeMachineCaptureScope = typeof timeMachineCaptureScopeSchema.infer;
-export const defaultTimeMachineCaptureScope = (): TimeMachineCaptureScope => ({ version: 1, orbis: true, apps: [] });
-
 export const settingsBackupRestoreSelectionSchema = type({
   version: '1',
   reviewId: id,
   archiveSha256: type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value)),
   contents: settingsBackupSelectionSchema,
 }).onUndeclaredKey('reject');
-export type SettingsBackupRestoreSelection = typeof settingsBackupRestoreSelectionSchema.infer;
-
 const size = type('0 <= number.integer <= 2200101191680');
 export const settingsBackupJobSchema = type({
   version: '1',

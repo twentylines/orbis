@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Input } from '@/components/ui/Input';
 import { ClusterPairingError, completeClusterPairing, type ClusterPairConnection, type ClusterPairResult } from './cluster-pairing-api';

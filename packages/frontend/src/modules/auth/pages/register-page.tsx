@@ -1,3 +1,4 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { routeSession } from '@/lib/route-session';
 import { registerMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useStartupSession } from '@/components/startup/startup-boundary';
@@ -6,8 +7,6 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
-import toast from 'react-hot-toast';
-import { useTranslation } from 'react-i18next';
 import { Navigate, redirect } from 'react-router';
 import { RegisterForm } from '../components/register-form';
 
@@ -40,7 +39,7 @@ function contractRegistration() {
 }
 
 export default function RegisterPage() {
-  const { t } = useTranslation();
+  const showError = useErrorToast();
   const session = useStartupSession();
   const pending = useRef<{ exit?: Animation; ready: Promise<void> } | null>(null);
   const { isConfigured, isLoggedIn, refreshUserContext, setUserContext } = useUserContext();
@@ -64,7 +63,7 @@ export default function RegisterPage() {
     },
     onError: (e: TranslatableError) => {
       release();
-      toast.error(t(e.message, e.intlParams));
+      showError(e);
     },
   });
 

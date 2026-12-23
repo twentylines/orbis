@@ -1,11 +1,11 @@
+import { isMissing, absent } from '@/common/read-private-file';
+import { UUID_V4 } from '@/common/values';
 import { randomUUID } from 'node:crypto';
 import fs, { type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
-import { coreCaptureRecoveryRequired, corePreparationRecoveryHeld } from '@/common/backup-maintenance';
-import { installationMode } from '@/common/installation-mode';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { arkAppUrn, type AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
@@ -23,11 +23,9 @@ const recordSchema = type({
 type Record = typeof recordSchema.infer;
 type Kind = Record['kind'];
 const flags = fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK;
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const identity = (entry: BigIntStats) => [entry.dev, entry.ino, entry.mode, entry.uid, entry.gid].join(':');
 const fileIdentity = (entry: BigIntStats) => [identity(entry), entry.nlink, entry.size, entry.mtimeNs, entry.ctimeNs].join(':');
 const currentUid = () => BigInt(process.geteuid?.() ?? -1);
-const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const inside = (root: string, file: string) => {
   const relative = path.relative(root, file);
   return relative !== '' && relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -36,7 +34,7 @@ const pinned = (directory: FileHandle, name: string, fallback: string) =>
   process.platform === 'linux' ? `/proc/self/fd/${directory.fd}/${name}` : path.join(fallback, name);
 
 /** Only failed, already-authorized disposal is recorded. A crash alone never
- * makes an unknown snapshot or recovery journal disposable. */
+ * makes a recovery journal disposable. */
 export class BackupStagingCleanup {
   constructor(
     private readonly dataDir: () => string,
@@ -99,7 +97,7 @@ export class BackupStagingCleanup {
             if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
           });
         const entry = await fs.promises.lstat(directory, { bigint: true }).catch((error) => {
-          if (!create && absent(error)) return null;
+          if (!create && isMissing(error)) return null;
           throw error;
         });
         if (!entry) return null;
@@ -148,7 +146,7 @@ export class BackupStagingCleanup {
         separator < 1 ||
         !/^\d{1,16}$/.test(suffix.slice(0, separator)) ||
         !suffix.endsWith('.partial') ||
-        !uuid.test(suffix.slice(separator + 1, -'.partial'.length))
+        !UUID_V4.test(suffix.slice(separator + 1, -'.partial'.length))
       )
         throw new Error('Invalid partial backup path');
     } else {
@@ -174,17 +172,11 @@ export class BackupStagingCleanup {
 
   private async remove(record: Record) {
     await this.allowed(record.appUrn, record.kind, record.target);
-    const parent = await this.parent(record.target).catch((error) => {
-      if (absent(error)) return null;
-      throw error;
-    });
+    const parent = await this.parent(record.target).catch(absent);
     if (!parent) return;
     try {
       const file = pinned(parent, path.basename(record.target), path.dirname(record.target));
-      const entry = await fs.promises.lstat(file, { bigint: true }).catch((error) => {
-        if (absent(error)) return null;
-        throw error;
-      });
+      const entry = await fs.promises.lstat(file, { bigint: true }).catch(absent);
       if (!entry) return;
       if (!this.matches(record, entry)) throw new Error('Disposable backup staging identity changed');
       await fs.promises.rm(file, { recursive: record.kind !== 'partial', force: true });
@@ -225,10 +217,7 @@ export class BackupStagingCleanup {
           ? path.join(await fs.promises.realpath(tmpdir()), path.relative(path.resolve(tmpdir()), selected))
           : selected;
       await this.allowed(appUrn, kind, target);
-      const entry = await fs.promises.lstat(target, { bigint: true }).catch((error) => {
-        if (absent(error)) return null;
-        throw error;
-      });
+      const entry = await fs.promises.lstat(target, { bigint: true }).catch(absent);
       if (!entry) return;
       const record = recordSchema.assert({
         version: 1,
@@ -253,14 +242,26 @@ export class BackupStagingCleanup {
     }
   }
 
+  /** Copies that only a backup or restore of a killed Orbis can have left. None of them is ever read again. */
+  async removeAbandoned(temporary = tmpdir()) {
+    const children = async (directory: string) =>
+      (await fs.promises.readdir(directory, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() || entry.isFile());
+    const remove = (file: string) => fs.promises.rm(file, { recursive: true, force: true }).catch(() => this.warn());
+    for (const { name } of await children(temporary)) if (/^[^:]+:[^:]+-[A-Za-z0-9]{6}$/.test(name)) await remove(path.join(temporary, name));
+    const backups = path.join(this.dataDir(), 'backups');
+    for (const store of await children(backups))
+      for (const app of await children(path.join(backups, store.name)))
+        for (const { name } of await children(path.join(backups, store.name, app.name)))
+          if (/^\.(orbis-upload-[A-Za-z0-9]{6}|.+\.partial)$/.test(name)) await remove(path.join(backups, store.name, app.name, name));
+  }
+
   async recover() {
-    if (installationMode().phase !== 'normal' || coreCaptureRecoveryRequired() || corePreparationRecoveryHeld()) return;
     try {
       const directory = await this.directory(false);
       if (!directory) return;
       try {
         const names = (await fs.promises.readdir(process.platform === 'linux' ? `/proc/self/fd/${directory.handle.fd}/.` : directory.name)).filter(
-          (name) => name.endsWith('.json') && uuid.test(name.slice(0, -5)),
+          (name) => name.endsWith('.json') && UUID_V4.test(name.slice(0, -5)),
         );
         if (names.length > 1024) this.warn();
         for (const name of names.slice(0, 1024)) {

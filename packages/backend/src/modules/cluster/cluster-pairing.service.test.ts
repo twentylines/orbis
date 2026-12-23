@@ -10,7 +10,7 @@ import type { UserRepository } from '../user/user.repository';
 import { ClusterService } from './cluster.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterPairingService } from './cluster-pairing.service';
-import { clusterRequest, CLUSTER_PROTOCOL, PAIRING_AUTH_PROTOCOL } from './cluster-transport';
+import { clusterRequest, PAIRING_AUTH_PROTOCOL } from './cluster-transport';
 vi.unmock('node:fs');
 vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
 let root: string;
@@ -79,13 +79,6 @@ it('connects first, verifies the remote issuer with MFA, persists only peer trus
   await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
   await expect(remote.authorize(vi.mocked(clusterRequest).mock.calls[1]?.[2] as Record<string, unknown>)).rejects.toThrow('expired');
 });
-it('new codes cannot use legacy code-only accept', async () => {
-  const current = await localState.read();
-  await expect(
-    remoteState.accept({ protocol: CLUSTER_PROTOCOL, code, adminId: current.id, adminName: 'Admin', clusterName: 'Group', secret: 'b'.repeat(64) }),
-  ).rejects.toThrow('other server account');
-  expect((await remoteState.read()).role).toBe('standalone');
-});
 it('checks local fresh approval before contacting the remote host', async () => {
   await expect(local.connect({ ...connectBody(), password: 'remote-only' }, actor)).rejects.toThrow('wrong local account');
   expect(clusterRequest).not.toHaveBeenCalled();
@@ -130,11 +123,6 @@ it('replaced invitation and revoked issuer both refuse remote commit', async () 
   remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: false, totpEnabled: true });
   await expect(local.complete(completeBody(next.pendingId), actor)).rejects.toThrow('could not authorize');
   expect((await remoteState.read()).role).toBe('standalone');
-});
-it('legacy unbound invitations require regeneration for account pairing', async () => {
-  code = (await remoteState.invite()).code;
-  await expect(connect()).rejects.toThrow('expired');
-  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
 });
 it('changed local cluster blocks remote dispatch', async () => {
   const connection = await connect();
@@ -269,9 +257,7 @@ it('changed remote host identity invalidates its pending authorization before co
 });
 
 it('authenticated invitation issuance binds its exact actor and reports storage failures safely', async () => {
-  const issuer = new ClusterService(
-    ...([remoteState, ...Array.from({ length: 17 }, () => ({})), localAuth] as unknown as ConstructorParameters<typeof ClusterService>),
-  );
+  const issuer = new ClusterService(...([remoteState] as unknown as ConstructorParameters<typeof ClusterService>));
   const save = vi.spyOn(remoteState, 'invite').mockRejectedValueOnce(Object.assign(new Error('private storage details'), { code: 'EACCES' }));
   await expect(issuer.invite({}, 1)).rejects.toThrow('storage permissions');
   expect(save).toHaveBeenCalledWith(1);
@@ -285,17 +271,6 @@ it('account invitations cannot match the old verifier even when authorization fi
   expect(invite?.hash).toBe(createHash('sha256').update(`${PAIRING_AUTH_PROTOCOL}\n${code}`).digest('hex'));
   expect(invite?.hash).not.toBe(oldVerifier(code));
   expect(invite?.hash).not.toBe(oldVerifier(`${PAIRING_AUTH_PROTOCOL}\n${code}`));
-});
-it('legacy plain-hash invites remain legacy only and regeneration enables account pairing', async () => {
-  const legacy = await remoteState.invite();
-  const storedLegacy = (await remoteState.read()).invite;
-  expect(storedLegacy?.hash).toBe(createHash('sha256').update(legacy.code).digest('hex'));
-  code = legacy.code;
-  await expect(connect()).rejects.toThrow('expired');
-  code = (await remoteState.invite(42)).code;
-  expect((await remoteState.read()).invite?.hash).not.toBe(storedLegacy?.hash);
-  const connection = await connect();
-  await expect(local.complete(completeBody(connection.pendingId), actor)).resolves.toMatchObject({ paired: true });
 });
 it('a prior plain-hash account invite fails closed until regenerated', async () => {
   await remoteState.transaction((state) => {
@@ -351,16 +326,14 @@ it('only one concurrent remote completion can consume the exact invitation', asy
   expect((await remoteState.read()).invite).toBeUndefined();
 });
 
-it('discarding account metadata cannot turn its separated hash into a legacy invitation', async () => {
+it('an invitation without its account cannot authorize pairing', async () => {
   await remoteState.transaction((state) => {
     if (state.invite) {
       delete state.invite.ownerId;
       delete state.invite.authVersion;
     }
   });
-  const admin = await localState.read();
-  await expect(
-    remoteState.accept({ protocol: CLUSTER_PROTOCOL, code, adminId: admin.id, adminName: 'Admin', clusterName: 'Group', secret: 'b'.repeat(64) }),
-  ).rejects.toThrow('invalid, expired or already used');
+  await expect(connect()).rejects.toThrow('expired');
+  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
   expect((await remoteState.read()).role).toBe('standalone');
 });

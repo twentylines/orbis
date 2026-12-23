@@ -1,3 +1,4 @@
+import { allowExisting } from '@/common/write-private-file';
 import { AppJobService } from '../services/app-job.service';
 import { completeFreshInstall } from './resume-fresh-install';
 import fs, { constants } from 'node:fs/promises';
@@ -36,9 +37,7 @@ async function directory(name: string, mode: number) {
       if (!parent) throw fail();
       current = path.join(current, part);
       const selected = process.platform === 'linux' ? `/proc/self/fd/${parent.handle.fd}/${part}` : current;
-      await fs.mkdir(selected, { mode: current === name ? mode : 0o750 }).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'EEXIST') throw error;
-      });
+      await fs.mkdir(selected, { mode: current === name ? mode : 0o750 }).catch(allowExisting);
       handles.push({ name: current, handle: await fs.open(selected, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW) });
     }
     const last = handles.at(-1);
@@ -110,7 +109,6 @@ export async function installFreshApp(input: {
     const storageInput = {
       appUrn: input.appUrn,
       localDirectory: paths.appDataDir,
-      socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
       docker: input.docker,
     };
     const readStoragePreparation = async () => {
@@ -137,8 +135,8 @@ export async function installFreshApp(input: {
       requestInputSha256: requestInputHash(input.form),
       ...prepared.preparation,
     });
-    if (selected.retained || !(selected.transaction instanceof AppUpdateStage)) throw fail();
-    stage = selected.transaction;
+    if ((await selected.read()).retainedPinsSha256 !== null) throw fail();
+    stage = selected;
     await input.moduleRef.get(MarketplaceService, { strict: false }).stageAppUpdate(input.appUrn, stage.targetDirectory);
     const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
     const source = await files.getSourceDockerComposeYaml(input.appUrn, stage.targetDirectory);

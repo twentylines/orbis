@@ -1,10 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
   defaultWorkspaceLayout,
-  legacyWidgetSize,
   mergeWorkspaceOrder,
   preferencePayload,
-  resizeWidget,
   toolbarActionIds,
   validToolbarOrder,
   validWorkspaceLayout,
@@ -41,14 +39,6 @@ test('versioned sizes preserve future widget metadata but bound count, identity 
   ])
     expect(validWorkspaceLayout({ version: 1, appView: 'cards', widgets })).toBe(false);
   expect(validWorkspaceLayout({ ...defaultWorkspaceLayout, version: 2 })).toBe(false);
-});
-test('resize maps legacy width safely and bounds both axes without changing the source', () => {
-  expect(legacyWidgetSize('applications', ['applications']).columns).toBe(4);
-  expect(legacyWidgetSize('activity', []).columns).toBe(2);
-  const size = { columns: 3 as const, height: 400 };
-  expect(resizeWidget(size, -999, 9999, 100)).toEqual({ columns: 2, height: 960 });
-  expect(resizeWidget(size, 100, -160, 100)).toEqual({ columns: 4, height: 240 });
-  expect(size).toEqual({ columns: 3, height: 400 });
 });
 test('pointer and keyboard placement keep identities and handle either direction and outside targets', () => {
   const ids = ['applications', 'activity', 'storage', 'attention'];

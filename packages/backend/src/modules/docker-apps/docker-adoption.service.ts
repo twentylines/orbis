@@ -1,10 +1,12 @@
+import { UUID_V4, SHA256 } from '@/common/values';
+import { absent } from '@/common/read-private-file';
+import { enterAppChange } from '@/common/app-changes';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { ConflictException, Inject, Injectable } from '@nestjs/common';
 import type Dockerode from 'dockerode';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { enterBackupMutation } from '@/common/backup-maintenance';
-import { installationHeld } from '@/common/installation-mode';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { readFreshInstallResult } from '../app-lifecycle/install-result';
@@ -18,7 +20,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
-import { assertExternalAdoptionSourceAvailable, holdDockerAdoption, readPendingDockerAdoption } from './docker-adoption-journal';
+import { type AdoptionClaim, assertExternalAdoptionSourceAvailable, holdDockerAdoption, readPendingDockerAdoption } from './docker-adoption-journal';
 import { AdoptionStorage, type AdoptionCopy, readAdoptionArchive } from './docker-adoption-storage';
 import {
   adoptionError,
@@ -29,13 +31,11 @@ import {
   type AdoptionTargetBinding,
   pathContains,
 } from './docker-adoption-plan';
-import { dockerAppHash, dockerId, orderedDockerMounts } from './docker-apps.model';
+import { dockerAppHash, orderedDockerMounts } from './docker-apps.model';
 import { DockerAppsService } from './docker-apps.service';
 
 type Container = Dockerode.ContainerInspectInfo;
 const appProject = 'com.docker.compose.project';
-const requestIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const digest = /^[a-f0-9]{64}$/;
 const fingerprint = (value: string) => /^(?:[0-9]+:){4}[0-9]+$/.test(value);
 const networkNames = (item: Container | Dockerode.ContainerInfo) => Object.keys(item.NetworkSettings.Networks ?? {});
 const overlaps = (left: string, right: string) => pathContains(left, right) || pathContains(right, left);
@@ -52,10 +52,10 @@ function readCopies(raw: string, plan: AdoptionPlan) {
     if (
       !copy ||
       copy.relativePath !== plan.storage[index]?.relativePath ||
-      !requestIdPattern.test(copy.snapshotId) ||
+      !UUID_V4.test(copy.snapshotId) ||
       !fingerprint(copy.previous) ||
       !fingerprint(copy.snapshot) ||
-      !digest.test(copy.archiveSha256)
+      !SHA256.test(copy.archiveSha256)
     )
       throw adoptionError('The retained adoption snapshot could not be verified.');
   }
@@ -79,19 +79,13 @@ export class DockerAdoptionService {
     return this.configuration.get('directories').dataDir;
   }
 
-  private requireAvailable() {
-    if (installationHeld()) throw new ConflictException('Finish the installation operation before adopting a Docker app.');
-  }
-
   async status(id: string) {
-    this.requireAvailable();
-    if (!dockerId.test(id)) throw new ConflictException('Choose a detected Docker app.');
+    if (!SHA256.test(id)) throw new ConflictException('Choose a detected Docker app.');
     const claim = await readPendingDockerAdoption(this.dataDir, id);
     return { target: claim ? { urn: claim.target, installId: claim.installId, reviewId: claim.reviewId } : null };
   }
 
   async prepare(id: string, appUrn: AppUrn, form: unknown) {
-    this.requireAvailable();
     await this.external.adoptionCandidate(id);
     await assertExternalAdoptionSourceAvailable(this.dataDir, id);
     const { appStoreId } = extractAppUrn(appUrn);
@@ -104,7 +98,6 @@ export class DockerAdoptionService {
   }
 
   async review(id: string, appUrn: AppUrn, installId: string) {
-    this.requireAvailable();
     if (this.mutex.resourceLocks.has(appUrn)) throw new ConflictException('Wait for the catalogue app installation to finish.');
     const unlock = await this.mutex.acquire(appUrn);
     try {
@@ -138,165 +131,164 @@ export class DockerAdoptionService {
   }
 
   async apply(id: string, appUrn: AppUrn, installId: string, reviewId: string) {
-    this.requireAvailable();
-    if (this.mutex.resourceLocks.has(appUrn)) throw new ConflictException('Wait for the current app operation to finish.');
-    const release = enterBackupMutation();
-    if (!release) throw new ConflictException('Finish the backup or recovery operation before adopting an app.');
-    let unlock: (() => void) | undefined;
     const signal = AbortSignal.timeout(20 * 60 * 1000);
-    try {
-      unlock = await this.mutex.acquire(appUrn);
-      return await this.external.withDockerApp(id, async () => {
-        await assertExternalAdoptionSourceAvailable(this.dataDir, id, reviewId);
-        const witness = await this.openWitness(appUrn, signal);
-        const operation: { claim?: Awaited<ReturnType<typeof holdDockerAdoption>> } = {};
-        try {
-          const result = await this.withWitness(witness, async (observed) => {
-            const recheck = async () => {
-              signal.throwIfAborted();
-              this.requireAvailable();
-              const current = await this.plan(id, appUrn, installId, observed.hostPath, observed.controller.id);
-              if (current.reviewId !== reviewId)
-                throw adoptionError('The deployment or catalogue package changed. Request a new review before adopting it.');
-              return current;
-            };
-            const plan = await recheck();
-            const storage = await AdoptionStorage.open(observed.containerPath, reviewId, true);
-            try {
-              operation.claim = await holdDockerAdoption(this.dataDir, { sourceId: id, target: appUrn, reviewId, installId });
-              const retained = await storage.readProof('snapshot.json').catch((error: NodeJS.ErrnoException) => {
-                if (error.code !== 'ENOENT') throw error;
-              });
-              let copies: AdoptionCopy[];
-              if (retained === undefined) {
-                copies = [];
-                for (const mount of plan.storage) {
-                  await recheck();
-                  copies.push(
-                    await storage.capture(
-                      mount.relativePath,
-                      path.posix.basename(mount.containerPath),
-                      () => this.archive(mount.sourceId, mount.containerPath, signal),
-                      signal,
-                    ),
-                  );
-                }
-                await storage.writeProof('snapshot.json', { reviewId, copies });
-              } else {
-                copies = readCopies(retained, plan);
-                for (const [index, mount] of plan.storage.entries()) {
-                  const original = await readAdoptionArchive(
-                    await this.archive(mount.sourceId, mount.containerPath, signal),
+    const refusals = {
+      busy: 'Wait for the current app operation to finish.',
+      maintenance: 'Finish the backup or recovery operation before adopting an app.',
+    };
+    return this.withStoppedApp(id, appUrn, refusals, async () => {
+      await assertExternalAdoptionSourceAvailable(this.dataDir, id, reviewId);
+      return this.withClaim(
+        appUrn,
+        async (observed, hold) => {
+          const recheck = async () => {
+            signal.throwIfAborted();
+            const current = await this.plan(id, appUrn, installId, observed.hostPath, observed.controller.id);
+            if (current.reviewId !== reviewId)
+              throw adoptionError('The deployment or catalogue package changed. Request a new review before adopting it.');
+            return current;
+          };
+          const plan = await recheck();
+          const storage = await AdoptionStorage.open(observed.containerPath, reviewId, true);
+          try {
+            await hold({ sourceId: id, target: appUrn, reviewId, installId });
+            const retained = await storage.readProof('snapshot.json').catch(absent);
+            let copies: AdoptionCopy[];
+            if (retained === null) {
+              copies = [];
+              for (const mount of plan.storage) {
+                await recheck();
+                copies.push(
+                  await storage.capture(
+                    mount.relativePath,
+                    path.posix.basename(mount.containerPath),
+                    () => this.archive(mount.sourceId, mount.containerPath, signal),
+                    signal,
+                  ),
+                );
+              }
+              await storage.writeProof('snapshot.json', { reviewId, copies });
+            } else {
+              copies = readCopies(retained, plan);
+              for (const [index, mount] of plan.storage.entries()) {
+                const original = await readAdoptionArchive(
+                  await this.archive(mount.sourceId, mount.containerPath, signal),
+                  path.posix.basename(mount.containerPath),
+                  undefined,
+                  signal,
+                );
+                if (original !== copies[index]?.archiveSha256)
+                  throw adoptionError('Original storage changed after the snapshot. Preserve both deployments for recovery.');
+              }
+            }
+            for (const [index, copy] of copies.entries()) {
+              await recheck();
+              await storage.publish(copy);
+              const mount = plan.storage[index];
+              if (
+                !mount ||
+                copy.archiveSha256 !==
+                  (await readAdoptionArchive(
+                    await this.archive(mount.targetId, mount.containerPath, signal),
                     path.posix.basename(mount.containerPath),
                     undefined,
                     signal,
-                  );
-                  if (original !== copies[index]?.archiveSha256)
-                    throw adoptionError('Original storage changed after the snapshot. Preserve both deployments for recovery.');
-                }
-              }
-              for (const [index, copy] of copies.entries()) {
-                await recheck();
-                await storage.publish(copy);
-                const mount = plan.storage[index];
-                if (
-                  !mount ||
-                  copy.archiveSha256 !==
-                    (await readAdoptionArchive(
-                      await this.archive(mount.targetId, mount.containerPath, signal),
-                      path.posix.basename(mount.containerPath),
-                      undefined,
-                      signal,
-                    ))
-                )
-                  throw adoptionError('The catalogue container did not see the verified copy. Keep both deployments stopped and retry this review.');
-              }
-              await recheck();
-              const receipt = { schema: 'orbis.docker-adoption.v1', reviewId, sourceId: id, target: plan.target, storage: copies };
-              const complete = await storage.readProof('complete.json').catch((error: NodeJS.ErrnoException) => {
-                if (error.code !== 'ENOENT') throw error;
-              });
-              if (complete === undefined) await storage.writeProof('complete.json', receipt);
-              else if (dockerAppHash(JSON.parse(complete)) !== dockerAppHash(receipt))
-                throw adoptionError('The saved adoption receipt changed. Keep the original deployment for review.');
-              return { adopted: true, reviewId, appUrn, state: 'stopped' as const, sourceRetained: true };
-            } finally {
-              await storage.close();
+                  ))
+              )
+                throw adoptionError('The catalogue container did not see the verified copy. Keep both deployments stopped and retry this review.');
             }
-          });
-          if (!operation.claim) throw adoptionError('The pending adoption record could not be verified.');
-          await operation.claim.finish();
-          return result;
-        } finally {
-          try {
-            await operation.claim?.close();
+            await recheck();
+            const receipt = { schema: 'orbis.docker-adoption.v1', reviewId, sourceId: id, target: plan.target, storage: copies };
+            const complete = await storage.readProof('complete.json').catch(absent);
+            if (complete === null) await storage.writeProof('complete.json', receipt);
+            else if (dockerAppHash(JSON.parse(complete)) !== dockerAppHash(receipt))
+              throw adoptionError('The saved adoption receipt changed. Keep the original deployment for review.');
+            return { adopted: true, reviewId, appUrn, state: 'stopped' as const, sourceRetained: true };
           } finally {
-            await witness.close();
+            await storage.close();
           }
+        },
+        signal,
+      );
+    });
+  }
+
+  async cancel(id: string, appUrn: AppUrn, reviewId: string) {
+    const refusals = {
+      busy: 'Wait for the current copy to settle before cancelling.',
+      maintenance: 'Finish the backup or recovery operation before cancelling adoption.',
+    };
+    return this.withStoppedApp(id, appUrn, refusals, async () => {
+      const pending = await readPendingDockerAdoption(this.dataDir, id);
+      if (!pending) return { cancelled: true };
+      if (pending.target !== appUrn || pending.reviewId !== reviewId) throw adoptionError('The cancellation does not match the pending adoption.');
+      const { installId } = pending;
+      await this.withClaim(appUrn, async (observed, hold) => {
+        await hold({ sourceId: id, target: appUrn, reviewId, installId });
+        const storage = await AdoptionStorage.open(observed.containerPath, reviewId, false);
+        try {
+          const proof = await storage.readProof('snapshot.json').catch(absent);
+          if (!proof) return;
+          const value = JSON.parse(proof) as { reviewId?: string; copies?: AdoptionCopy[] };
+          if (value.reviewId !== reviewId || !Array.isArray(value.copies) || value.copies.length < 1 || value.copies.length > 16)
+            throw adoptionError('The pending copy needs recovery before it can be cancelled.');
+          try {
+            for (const copy of value.copies) {
+              if ((await storage.verifyTargetEmpty(copy.relativePath)) !== copy.previous) throw adoptionError('');
+            }
+          } catch {
+            throw adoptionError('Verified data has started publishing. Keep both deployments stopped and retry the approved review.');
+          }
+        } finally {
+          await storage.close();
         }
       });
+      return { cancelled: true };
+    });
+  }
+
+  private async withStoppedApp<T>(id: string, appUrn: AppUrn, refusals: { busy: string; maintenance: string }, work: () => Promise<T>) {
+    if (this.mutex.resourceLocks.has(appUrn)) throw new ConflictException(refusals.busy);
+    const release = enterBackupMutation();
+    if (!release) throw new ConflictException(refusals.maintenance);
+    let unlock: (() => void) | undefined;
+    let leave: (() => Promise<void>) | undefined;
+    try {
+      leave = await enterAppChange(appUrn, 'update');
+      unlock = await this.mutex.acquire(appUrn);
+      return await this.external.withDockerApp(id, work);
     } catch (error) {
       throw new ConflictException(errorMessage(error));
     } finally {
       unlock?.();
+      await leave?.();
       release();
     }
   }
 
-  async cancel(id: string, appUrn: AppUrn, reviewId: string) {
-    this.requireAvailable();
-    if (this.mutex.resourceLocks.has(appUrn)) throw new ConflictException('Wait for the current copy to settle before cancelling.');
-    const release = enterBackupMutation();
-    if (!release) throw new ConflictException('Finish the backup or recovery operation before cancelling adoption.');
-    let unlock: (() => void) | undefined;
+  /** The record of a pending adoption ends only when the work under it succeeded. */
+  private async withClaim<T>(
+    appUrn: AppUrn,
+    work: (observed: Readonly<AppStorageObservation>, hold: (claim: AdoptionClaim) => Promise<void>) => Promise<T>,
+    signal?: AbortSignal,
+  ) {
+    const witness = await this.openWitness(appUrn, signal);
+    const operation: { claim?: Awaited<ReturnType<typeof holdDockerAdoption>> } = {};
     try {
-      unlock = await this.mutex.acquire(appUrn);
-      return await this.external.withDockerApp(id, async () => {
-        const pending = await readPendingDockerAdoption(this.dataDir, id);
-        if (!pending) return { cancelled: true };
-        if (pending.target !== appUrn || pending.reviewId !== reviewId) throw adoptionError('The cancellation does not match the pending adoption.');
-        const { installId } = pending;
-        const witness = await this.openWitness(appUrn);
-        const operation: { claim?: Awaited<ReturnType<typeof holdDockerAdoption>> } = {};
-        try {
-          await this.withWitness(witness, async (observed) => {
-            operation.claim = await holdDockerAdoption(this.dataDir, { sourceId: id, target: appUrn, reviewId, installId });
-            const storage = await AdoptionStorage.open(observed.containerPath, reviewId, false);
-            try {
-              const proof = await storage.readProof('snapshot.json').catch((error: NodeJS.ErrnoException) => {
-                if (error.code !== 'ENOENT') throw error;
-              });
-              if (!proof) return;
-              const value = JSON.parse(proof) as { reviewId?: string; copies?: AdoptionCopy[] };
-              if (value.reviewId !== reviewId || !Array.isArray(value.copies) || value.copies.length < 1 || value.copies.length > 16)
-                throw adoptionError('The pending copy needs recovery before it can be cancelled.');
-              try {
-                for (const copy of value.copies) {
-                  if ((await storage.verifyTargetEmpty(copy.relativePath)) !== copy.previous) throw adoptionError('');
-                }
-              } catch {
-                throw adoptionError('Verified data has started publishing. Keep both deployments stopped and retry the approved review.');
-              }
-            } finally {
-              await storage.close();
-            }
-          });
-          if (!operation.claim) throw adoptionError('The pending adoption record could not be verified.');
-          await operation.claim.finish();
-          return { cancelled: true };
-        } finally {
-          try {
-            await operation.claim?.close();
-          } finally {
-            await witness.close();
-          }
-        }
-      });
-    } catch (error) {
-      throw new ConflictException(errorMessage(error));
+      const result = await this.withWitness(witness, (observed) =>
+        work(observed, async (claim) => {
+          operation.claim = await holdDockerAdoption(this.dataDir, claim);
+        }),
+      );
+      if (!operation.claim) throw adoptionError('The pending adoption record could not be verified.');
+      await operation.claim.finish();
+      return result;
     } finally {
-      unlock?.();
-      release();
+      try {
+        await operation.claim?.close();
+      } finally {
+        await witness.close();
+      }
     }
   }
 
@@ -320,7 +312,6 @@ export class DockerAdoptionService {
     return AppStorageWitness.open({
       appUrn,
       localDirectory: this.files.getAppPaths(appUrn).appDataDir,
-      socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
       docker: this.docker,
       signal,
     });
@@ -333,7 +324,7 @@ export class DockerAdoptionService {
   }
 
   private async bindCatalogue(appUrn: AppUrn, installId: string) {
-    if (!requestIdPattern.test(installId)) throw adoptionError('Provide the stopped catalogue install request ID.');
+    if (!UUID_V4.test(installId)) throw adoptionError('Provide the stopped catalogue install request ID.');
     const { appInstalledDir } = this.files.getAppPaths(appUrn);
     const [app, receipt, installedConfig, selectedConfig, installedCompose, selectedCompose, migrations] = await Promise.all([
       this.applications.getAppByUrn(appUrn),
@@ -391,7 +382,7 @@ export class DockerAdoptionService {
       !Array.isArray(info.SecurityOptions) ||
       info.SecurityOptions.some((option: string) => /(?:rootless|userns)/i.test(option)) ||
       all.length > 4096 ||
-      all.some((container) => !dockerId.test(container.Id))
+      all.some((container) => !SHA256.test(container.Id))
     )
       throw adoptionError('Adoption requires the same local rootful Docker daemon without user remapping.');
     const project = appUrn.replace(':', '_');
@@ -434,7 +425,7 @@ export class DockerAdoptionService {
       Promise.all(
         [...names].map(async (name) => {
           const found = await this.docker.getNetwork(name).inspect();
-          if (found.Name !== name || !dockerId.test(found.Id) || found.Scope !== 'local' || found.Driver !== 'bridge')
+          if (found.Name !== name || !SHA256.test(found.Id) || found.Scope !== 'local' || found.Driver !== 'bridge')
             throw adoptionError('The app network is not a verified local bridge.');
           return found.Id;
         }),

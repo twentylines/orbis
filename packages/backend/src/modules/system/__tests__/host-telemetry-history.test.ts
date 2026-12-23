@@ -42,14 +42,6 @@ const reading = (at = Date.now()): Extract<HostTelemetry, { available: true }> =
   unavailable: [],
 });
 
-function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 describe('host cache timing with autonomous history', () => {
   const socket = vi.mocked(readHostSocket);
   let history: HostDeviceHistoryService | undefined;
@@ -105,8 +97,8 @@ describe('host cache timing with autonomous history', () => {
   });
 
   it('expires successful readings after 800 milliseconds from request start while coalescing delayed readers', async () => {
-    const firstGate = deferred<HostTelemetry>();
-    const secondGate = deferred<HostTelemetry>();
+    const firstGate = Promise.withResolvers<HostTelemetry>();
+    const secondGate = Promise.withResolvers<HostTelemetry>();
     releases.push(
       () => firstGate.resolve(reading()),
       () => secondGate.resolve(reading()),
@@ -132,8 +124,8 @@ describe('host cache timing with autonomous history', () => {
   });
 
   it('does not renew successful cache freshness when a coalesced request exceeds the sampling interval', async () => {
-    const firstGate = deferred<HostTelemetry>();
-    const secondGate = deferred<HostTelemetry>();
+    const firstGate = Promise.withResolvers<HostTelemetry>();
+    const secondGate = Promise.withResolvers<HostTelemetry>();
     releases.push(
       () => firstGate.resolve(reading()),
       () => secondGate.resolve(reading()),
@@ -154,7 +146,7 @@ describe('host cache timing with autonomous history', () => {
   });
 
   it.each(['unavailable', 'rejected'])('retains two seconds of unavailable backoff after a delayed %s response', async (kind) => {
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     releases.push(() => gate.resolve());
     socket.mockImplementationOnce(async () => {
       await gate.promise;

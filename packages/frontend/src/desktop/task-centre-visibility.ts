@@ -24,10 +24,7 @@ export function readActivityVisibility(value: string | null): ActivityVisibility
 
 export function canDismissActivity(record: TaskCentreRecord) {
   return (
-    record.bucket !== 'active' &&
-    !record.stale &&
-    !record.dismissed &&
-    (record.outcome === 'succeeded' || record.outcome === 'cancelled' || record.outcome === 'failed')
+    record.bucket !== 'active' && !record.stale && (record.outcome === 'succeeded' || record.outcome === 'cancelled' || record.outcome === 'failed')
   );
 }
 
@@ -41,13 +38,12 @@ export function activityRevision(record: TaskCentreRecord) {
 }
 
 function completionTime(record: TaskCentreRecord) {
-  // Backup exports, captures and core updates expose a start/creation time, not a finish time.
+  // Backup exports and core updates expose a start/creation time, not a finish time.
   // Their known IDs can be hidden explicitly; a new completion must never inherit a start-time cutoff.
   return record.finishedAt ?? (record.task || record.system?.feed === 'imports' ? record.time : undefined);
 }
 
 export function activityIsHidden(record: TaskCentreRecord, state: ActivityVisibility) {
-  if (record.dismissed) return true;
   if (!canDismissActivity(record)) return false;
   const completedAt = completionTime(record);
   return (

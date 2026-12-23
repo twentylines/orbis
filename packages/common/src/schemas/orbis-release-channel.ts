@@ -31,6 +31,16 @@ export function parseOrbisVersion(value: unknown) {
   return { base: numbers.join('.'), numbers, prerelease: (match[4] as 'beta' | 'rc' | undefined) ?? null, iteration };
 }
 
+// A preview is numbered by its build. v0.9.15-beta.27010802 is the second one of 8 January 2027, shown as 270108b.
+export function orbisBuildNumber(value: unknown): string | null {
+  const parsed = parseOrbisVersion(value);
+  const digits = parsed?.prerelease === 'beta' ? String(parsed.iteration) : '';
+  const match = /^(\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))(\d\d)$/.exec(digits);
+  const step = Number(match?.[2]);
+  if (!match || step < 1 || step > 26) return null;
+  return `${match[1]}${step === 1 ? '' : String.fromCharCode(96 + step)}`;
+}
+
 export function isPublishedOrbisReleaseTag(tag: unknown): tag is string {
   return typeof tag === 'string' && tag.startsWith('v') && parseOrbisVersion(tag) !== null;
 }
@@ -56,12 +66,11 @@ export function orbisVersionOrder(first: string, second: string): number | null 
   return stage ? Math.sign(stage) : Math.sign((a.iteration ?? 0) - (b.iteration ?? 0));
 }
 
-export const minimumRecoveryVersion = '0.9.14';
+// The first release that has a package.
+export const minimumRecoveryVersion = '0.9.15-beta.2';
 
 export function recoveryReleaseOperation(target: unknown, installed: unknown, channel: OrbisReleaseChannel) {
   if (!isPublishedOrbisReleaseTag(target) || typeof installed !== 'string' || !releaseAllowedOnChannel(target, channel)) return null;
-  const candidate = parseOrbisVersion(target);
-  if (!candidate || orbisVersionOrder(candidate.base, minimumRecoveryVersion) === -1) return null;
   if (orbisVersionOrder(target, installed) === 1) return 'update';
   return downgradeAllowedOnChannel(target, installed, channel) ? 'downgrade' : null;
 }
@@ -71,7 +80,6 @@ export function downgradeAllowedOnChannel(target: unknown, installed: unknown, c
   const current = parseOrbisVersion(installed);
   const candidate = parseOrbisVersion(target);
   if (!current || !candidate || orbisVersionOrder(target as string, installed) !== -1) return false;
-  if (orbisVersionOrder(current.base, minimumRecoveryVersion) !== -1 && orbisVersionOrder(candidate.base, minimumRecoveryVersion) === -1)
-    return false;
+  if (orbisVersionOrder(target as string, minimumRecoveryVersion) === -1) return false;
   return candidate.prerelease === null || (channel === 'nightly' && candidate.base === current.base);
 }

@@ -1,0 +1,531 @@
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use crate::files;
+use crate::http::{self, invalid, refuse};
+use crate::json::Json;
+use crate::package::hex;
+
+const LIST_LIMIT: usize = 16 * 1024 * 1024;
+
+pub struct Docker {
+    socket: PathBuf,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Container {
+    pub id: String,
+    #[serde(default)]
+    pub names: Vec<String>,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub labels: Option<BTreeMap<String, String>>,
+}
+
+impl Container {
+    pub fn is(&self, name: &str) -> bool {
+        self.names.iter().any(|value| value.trim_start_matches('/') == name)
+    }
+
+    pub fn label(&self, name: &str) -> Option<&str> {
+        self.labels.as_ref()?.get(name).map(String::as_str)
+    }
+
+    pub fn stopped(&self) -> bool {
+        matches!(
+            self.state.as_str(),
+            "exited" | "created" | "dead" | "configured" | "initialized"
+        )
+    }
+}
+
+/// Something that Docker does not have is not a failure.
+pub fn found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+impl Docker {
+    pub fn at(socket: impl Into<PathBuf>) -> Self {
+        Self { socket: socket.into() }
+    }
+
+    pub fn socket(&self) -> &Path {
+        &self.socket
+    }
+
+    pub fn context(name: &str) -> Self {
+        let socket = context_socket(name, Path::new("/root/.docker"));
+        Self::at(socket.unwrap_or_else(|| PathBuf::from("/var/run/docker.sock")))
+    }
+
+    fn get(&self, target: &str, seconds: u64) -> io::Result<Value> {
+        self.send("GET", target, None, Duration::from_secs(seconds))?.json()
+    }
+
+    fn act(&self, method: &str, target: &str, seconds: u64) -> io::Result<()> {
+        self.send(method, target, None, Duration::from_secs(seconds)).map(drop)
+    }
+
+    fn send(&self, method: &str, target: &str, body: Option<&Value>, timeout: Duration) -> io::Result<http::Reply> {
+        if method != "GET" {
+            files::point()?;
+        }
+        let reply = http::call(&self.socket, method, target, &[], body, LIST_LIMIT, timeout).map_err(|error| {
+            // A missing socket must never look like a missing container.
+            let kind = match error.kind() {
+                io::ErrorKind::NotFound => io::ErrorKind::NotConnected,
+                kind => kind,
+            };
+            io::Error::new(kind, format!("Docker does not answer: {error}"))
+        })?;
+        if (200..400).contains(&reply.status) {
+            return Ok(reply);
+        }
+        let message = reply
+            .json()
+            .ok()
+            .and_then(|body| body["message"].as_str().map(str::to_owned));
+        Err(if reply.status == 404 {
+            io::Error::new(io::ErrorKind::NotFound, message.unwrap_or_default())
+        } else {
+            refuse(message.unwrap_or_else(|| format!("Docker answered {}", reply.status)))
+        })
+    }
+
+    /// Whether health checks can be frequent at the start only. Docker 25 and newer can.
+    pub fn checks_slow_down(&self) -> bool {
+        self.get("/version", 10)
+            .is_ok_and(|version| at_least(version["ApiVersion"].text(), (1, 44)))
+    }
+
+    /// Where Docker writes the output of a container that does not say so itself.
+    pub fn log_driver(&self) -> Option<String> {
+        let info = self.get("/info", 20).ok()?;
+        info["LoggingDriver"].as_str().map(str::to_owned)
+    }
+
+    pub fn list(&self) -> io::Result<Vec<Container>> {
+        let list = self.get("/containers/json?all=1", 20)?;
+        serde_json::from_value(list).map_err(|_| invalid("Docker sent an invalid container list"))
+    }
+
+    pub fn inspect(&self, id: &str) -> io::Result<Value> {
+        self.get(&format!("/containers/{id}/json"), 10)
+    }
+
+    pub fn start(&self, id: &str) -> io::Result<()> {
+        self.act("POST", &format!("/containers/{id}/start"), 60)
+    }
+
+    /// Afterwards it runs and reaches Docker, even if it ran before.
+    pub fn revive(&self, id: &str) -> io::Result<()> {
+        self.start(id)?;
+        self.reconnect(id, 30)
+    }
+
+    /// Docker can restart without its containers. They then keep a socket that leads nowhere.
+    pub fn reconnect(&self, id: &str, grace: u64) -> io::Result<()> {
+        let process = &self.inspect(id)?["State"]["Pid"];
+        let mounts = std::fs::read_to_string(format!("/proc/{process}/mountinfo")).unwrap_or_default();
+        if lost_socket(&mounts) {
+            self.restart(id, grace)?;
+        }
+        Ok(())
+    }
+
+    /// Docker kills the container itself once the grace period ends.
+    pub fn stop(&self, id: &str, grace: u64) -> io::Result<()> {
+        self.act("POST", &format!("/containers/{id}/stop?t={grace}"), grace + 15)
+    }
+
+    pub fn restart(&self, id: &str, grace: u64) -> io::Result<()> {
+        self.act("POST", &format!("/containers/{id}/restart?t={grace}"), grace + 45)
+    }
+
+    pub fn kill(&self, id: &str) -> io::Result<()> {
+        self.act("POST", &format!("/containers/{id}/kill"), 15)
+    }
+
+    /// Asks a container to stop, ends it if it does not, and only succeeds once it certainly does not run.
+    pub fn halt(&self, id: &str, grace: u64) -> io::Result<()> {
+        let mut failure = self.stop(id, grace).err();
+        for force in [false, true] {
+            if force {
+                failure = self.kill(id).err().or(failure);
+            }
+            match self.halted(id) {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                Err(error) => failure = Some(error),
+            }
+        }
+        Err(failure.unwrap_or_else(|| refuse(format!("{} does not stop.", crate::power::called(id)))))
+    }
+
+    fn halted(&self, id: &str) -> io::Result<bool> {
+        for _ in 0..20 {
+            match self.inspect(id) {
+                Ok(value) if value["State"]["Running"] == false => return Ok(true),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(true),
+                Err(error) => return Err(error),
+                Ok(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn remove(&self, id: &str) -> io::Result<()> {
+        self.act("DELETE", &format!("/containers/{id}"), 20)
+    }
+
+    pub fn force_remove(&self, id: &str) -> io::Result<()> {
+        self.act("DELETE", &format!("/containers/{id}?force=1"), 60)
+    }
+
+    pub fn images(&self) -> io::Result<Value> {
+        self.get("/images/json", 30)
+    }
+
+    /// Docker refuses this while anything still uses the image.
+    pub fn remove_image(&self, id: &str) -> io::Result<()> {
+        self.act("DELETE", &format!("/images/{id}"), 120)
+    }
+
+    pub fn rename(&self, id: &str, name: &str) -> io::Result<()> {
+        let target = format!("/containers/{id}/rename?name={name}");
+        self.act("POST", &target, 20)
+    }
+
+    pub fn create(&self, name: &str, body: &Value) -> io::Result<String> {
+        let target = format!("/containers/create?name={name}");
+        let reply = self
+            .send("POST", &target, Some(body), Duration::from_secs(120))?
+            .json()?;
+        let id = reply["Id"].as_str().map(str::to_owned);
+        id.ok_or_else(|| invalid("Docker did not name the new container"))
+    }
+
+    pub fn connect(&self, network: &str, id: &str, endpoint: &Value) -> io::Result<()> {
+        let body = json!({ "Container": id, "EndpointConfig": endpoint });
+        let target = format!("/networks/{network}/connect");
+        self.send("POST", &target, Some(&body), Duration::from_secs(30))
+            .map(drop)
+    }
+
+    /// Runs a program inside a container. If it fails, its own words are the error.
+    pub fn execute(&self, id: &str, command: &[&str], environment: &[String], limit: Duration) -> io::Result<()> {
+        let quick = Duration::from_secs(30);
+        let body =
+            json!({ "Cmd": command, "Env": environment, "AttachStdout": true, "AttachStderr": true, "Tty": true });
+        let job = self
+            .send("POST", &format!("/containers/{id}/exec"), Some(&body), quick)?
+            .json()?;
+        let job = job["Id"]
+            .as_str()
+            .ok_or_else(|| invalid("Docker did not start the program"))?;
+        let body = json!({ "Detach": false, "Tty": true });
+        let said = self.send("POST", &format!("/exec/{job}/start"), Some(&body), limit)?;
+        let result = self.get(&format!("/exec/{job}/json"), 30)?;
+        if result["ExitCode"] == 0 {
+            return Ok(());
+        }
+        let last = crate::command::last_words(&said.body);
+        Err(refuse(if last.is_empty() {
+            format!("{} failed in {id}", command[0])
+        } else {
+            last
+        }))
+    }
+
+    pub fn volumes(&self) -> io::Result<Value> {
+        self.get("/volumes", 60)
+    }
+
+    pub fn volume(&self, name: &str) -> io::Result<Value> {
+        self.get(&format!("/volumes/{name}"), 20)
+    }
+
+    pub fn create_volume(&self, name: &str, labels: &Value) -> io::Result<Value> {
+        let body = json!({ "Name": name, "Labels": labels });
+        self.send("POST", "/volumes/create", Some(&body), Duration::from_secs(30))?
+            .json()
+    }
+
+    pub fn image(&self, reference: &str) -> io::Result<Value> {
+        self.get(&format!("/images/{reference}/json"), 20)
+    }
+
+    /// Follows a transfer and reports how many bytes are done, and of how many.
+    fn transfer(
+        &self,
+        target: &str,
+        file: Option<&File>,
+        silence: Duration,
+        mut progress: impl FnMut(u64, u64),
+    ) -> io::Result<()> {
+        let mut layers = BTreeMap::<String, (u64, u64)>::new();
+        let mut failure = None;
+        let status = http::follow(&self.socket, "POST", target, file, silence, |line| {
+            let Ok(news) = serde_json::from_slice::<Value>(line) else {
+                return Ok(());
+            };
+            if let Some(text) = news["error"].as_str().or(news["message"].as_str()) {
+                failure = Some(text.to_owned());
+            }
+            let layer = news["id"].text().to_owned();
+            let detail = &news["progressDetail"];
+            match (
+                news["status"].as_str(),
+                detail["current"].as_u64(),
+                detail["total"].as_u64(),
+            ) {
+                (Some("Downloading"), Some(current), Some(total)) if total > 0 => {
+                    layers.insert(layer, (current.min(total), total));
+                }
+                (Some("Download complete" | "Pull complete"), ..) => {
+                    if let Some((current, total)) = layers.get_mut(&layer) {
+                        *current = *total;
+                    }
+                }
+                _ => return Ok(()),
+            }
+            let (done, all) = layers.values().fold((0, 0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+            if all > 0 {
+                progress(done, all);
+            }
+            Ok(())
+        })?;
+        match failure {
+            Some(text) => Err(refuse(text)),
+            None if (200..300).contains(&status) => Ok(()),
+            None => Err(refuse(format!("Docker answered {status}"))),
+        }
+    }
+
+    pub fn pull(&self, reference: &str, progress: impl FnMut(u64, u64)) -> io::Result<()> {
+        let target = format!("/images/create?fromImage={}", encode(reference));
+        self.transfer(&target, None, Duration::from_secs(120), progress)
+    }
+
+    pub fn load(&self, archive: &Path) -> io::Result<()> {
+        let file = File::open(archive)?;
+        self.transfer(
+            "/images/load?quiet=1",
+            Some(&file),
+            Duration::from_secs(1800),
+            |_, _| {},
+        )
+    }
+
+    pub fn network(&self, name: &str) -> io::Result<Value> {
+        self.get(&format!("/networks/{name}"), 10)
+    }
+
+    pub fn create_network(&self, body: &Value) -> io::Result<()> {
+        self.send("POST", "/networks/create", Some(body), Duration::from_secs(30))
+            .map(drop)
+    }
+
+    /// The newest lines a container wrote, to say why it does not work.
+    fn last_words(&self, id: &str) -> String {
+        let target = format!("/containers/{id}/logs?stdout=1&stderr=1&tail=60");
+        let body = self
+            .send("GET", &target, None, Duration::from_secs(5))
+            .map(|reply| reply.body);
+        let body = body.unwrap_or_default();
+        let mut text = String::new();
+        let mut rest = &body[..];
+        while rest.len() > 8 && rest[0] <= 2 {
+            let size = u32::from_be_bytes([rest[4], rest[5], rest[6], rest[7]]) as usize;
+            let end = (8 + size).min(rest.len());
+            text.push_str(&String::from_utf8_lossy(&rest[8..end]));
+            rest = &rest[end..];
+        }
+        reason(&text)
+    }
+
+    pub fn wait_healthy(&self, id: &str, limit: Duration) -> io::Result<()> {
+        let deadline = std::time::Instant::now() + limit;
+        let mut since: Option<(std::time::Instant, String)> = None;
+        let mut restarts = None;
+        loop {
+            let mut container = self.inspect(id)?;
+            let state = container["State"].take();
+            let count = container["RestartCount"].as_u64().unwrap_or(0);
+            if count >= *restarts.get_or_insert(count) + 3 {
+                return Err(refuse(format!(
+                    "{} keeps stopping with code {}. {}",
+                    crate::power::called(id),
+                    state["ExitCode"],
+                    self.last_words(id)
+                )));
+            }
+            let started = state["StartedAt"].text();
+            // Without a health check, staying up for a moment is the only sign there is.
+            if matches!(state["Health"]["Status"].as_str(), None | Some("")) && state["Running"] == true {
+                match &since {
+                    Some((at, seen)) if seen == started => {
+                        if at.elapsed() >= Duration::from_millis(600) {
+                            return Ok(());
+                        }
+                    }
+                    _ => since = Some((std::time::Instant::now(), started.to_owned())),
+                }
+            }
+            if state["Running"] == true && state["Health"]["Status"] == "healthy" {
+                return Ok(());
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(refuse(format!(
+                    "{} started but did not become healthy in time. {}",
+                    crate::power::called(id),
+                    self.last_words(id)
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+}
+
+fn lost_socket(mounts: &str) -> bool {
+    let mut sources = mounts.lines().filter_map(|line| line.split(' ').nth(3));
+    sources.any(|source| source.ends_with(".sock//deleted"))
+}
+
+fn at_least(version: &str, wanted: (u32, u32)) -> bool {
+    let parsed = version
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse().ok()?, minor.parse().ok()?)));
+    parsed.is_some_and(|version: (u32, u32)| version >= wanted)
+}
+
+fn encode(text: &str) -> String {
+    let plain = |byte: &u8| byte.is_ascii_alphanumeric() || b"-._~/".contains(byte);
+    text.as_bytes()
+        .iter()
+        .map(|byte| {
+            if plain(byte) {
+                (*byte as char).to_string()
+            } else {
+                format!("%{byte:02X}")
+            }
+        })
+        .collect()
+}
+
+fn context_socket(name: &str, config: &Path) -> Option<PathBuf> {
+    if name.is_empty() || name == "default" {
+        return None;
+    }
+    let digest = hex(Sha256::digest(name));
+    let text = std::fs::read(config.join("contexts/meta").join(digest).join("meta.json")).ok()?;
+    let value: Value = serde_json::from_slice(&text).ok()?;
+    value["Endpoints"]["docker"]["Host"]
+        .as_str()?
+        .strip_prefix("unix://")
+        .map(PathBuf::from)
+}
+
+/// The line of a program's last output that says what went wrong.
+fn reason(log: &str) -> String {
+    let mut plain = String::with_capacity(log.len());
+    let mut letters = log.chars();
+    while let Some(letter) = letters.next() {
+        if letter == '\u{1b}' {
+            letters.by_ref().find(|c| c.is_ascii_alphabetic());
+        } else {
+            plain.push(letter);
+        }
+    }
+    let lines = || {
+        plain
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.chars().any(char::is_alphanumeric))
+    };
+    let telling = |line: &&str| {
+        let line = line.to_ascii_lowercase();
+        !line.starts_with("at ")
+            && !line.ends_with(',')
+            && ["error", "fatal", "panic", "cannot", "failed"]
+                .iter()
+                .any(|word| line.contains(word))
+    };
+    let found = lines()
+        .rfind(telling)
+        .or_else(|| lines().next_back())
+        .unwrap_or_default();
+    found
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(300)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_socket_docker_replaced_is_recognised() {
+        let line = |source: &str| {
+            format!("36 35 0:26 / / rw - overlay o rw\n98 36 0:27 {source} /run/docker.sock ro - tmpfs t rw\n")
+        };
+        assert!(lost_socket(&line("/docker.sock//deleted")));
+        assert!(!lost_socket(&line("/docker.sock")));
+        assert!(!lost_socket(&line("/notes//deleted")));
+    }
+
+    #[test]
+    fn compares_api_versions_as_numbers() {
+        assert!(at_least("1.44", (1, 44)) && at_least("1.100", (1, 44)) && at_least("2.0", (1, 44)));
+        assert!(!at_least("1.43", (1, 44)) && !at_least("1.9", (1, 44)) && !at_least("", (1, 44)));
+    }
+
+    #[test]
+    fn resolves_local_contexts_only() {
+        let root = crate::fake::Folder::new("context");
+        let digest = hex(Sha256::digest("lab"));
+        let meta = root.join("contexts/meta").join(digest);
+        std::fs::create_dir_all(&meta).unwrap();
+        let write = |host: &str| {
+            std::fs::write(
+                meta.join("meta.json"),
+                json!({"Endpoints": {"docker": {"Host": host}}}).to_string(),
+            )
+            .unwrap()
+        };
+        write("unix:///run/lab.sock");
+        assert_eq!(context_socket("lab", &root), Some("/run/lab.sock".into()));
+        write("tcp://10.0.0.1:2375");
+        assert_eq!(context_socket("lab", &root), None);
+        assert_eq!(context_socket("default", &root), None);
+        assert_eq!(context_socket("other", &root), None);
+    }
+
+    #[test]
+    fn the_reason_is_the_error_and_not_the_stack() {
+        let log = "starting\n\u{1b}[31m[Nest] 1 ERROR\u{1b}[39m Error: no database\n    at run (main.mjs:1:2)\n  moduleRef: {\n    id: 'x'\n  }\n}\n";
+        assert_eq!(reason(log), "[Nest] 1 ERROR Error: no database");
+        let dump =
+            "error: relation \"app\" already exists\n    at run (x.js:1)\n  severity: 'ERROR',\n  code: '42P07',\n}";
+        assert_eq!(reason(dump), "error: relation \"app\" already exists");
+        assert_eq!(reason("one\ntwo\n"), "two");
+        assert_eq!(reason(""), "");
+    }
+}

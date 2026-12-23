@@ -1,9 +1,8 @@
 import { type } from 'arktype';
 
-export const desktopColourPresets = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush', 'burgundy', 'amber', 'rose', 'orange'] as const;
+const desktopColourPresets = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush', 'burgundy', 'amber', 'rose', 'orange'] as const;
 export const desktopColourPresetSchema = type.enumerated(...desktopColourPresets);
 export const desktopWallpaperPresetSchema = type.enumerated(...desktopColourPresets, null);
-export type DesktopColourPreset = (typeof desktopColourPresets)[number];
 
 const colour = type('string | null').narrow((value) => value === null || /^#[0-9a-f]{6}$/i.test(value));
 const image = type('string | null').narrow((value) => value === null || /^[a-f0-9]{64}$/.test(value));

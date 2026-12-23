@@ -26,7 +26,7 @@ import { AppLifecycleService } from './app-lifecycle.service';
 import { AppStatusSyncService } from './app-status-sync.service';
 import { AppJobService } from './services/app-job.service';
 import { InstallAppHandler } from './handlers/install-app.handler';
-import { StartAppHandler } from './handlers/start-app.handler';
+import { AppStateHandler } from './handlers/app-state.handler';
 import { hasInstallRequestHold, installRequestDirectory, reserveInstallRequest, takeInstallRequestReceipt } from './install-request-receipt';
 import { AppValidationService } from './services/app-validation.service';
 import { StatusManagerService } from './services/status-manager.service';
@@ -98,7 +98,7 @@ describe('install reservation through queue delivery', () => {
     });
     repository.deleteInstallReservation.mockImplementation(async (reservation) => {
       if (!reservationMatches(reservation)) return false;
-      row = undefined;
+      row = 'preserveExisting' in reservation && row ? { ...row, status: 'missing' } : undefined;
       return true;
     });
     repository.finishInstallReservation.mockImplementation(async (reservation, status) => {
@@ -120,7 +120,7 @@ describe('install reservation through queue delivery', () => {
         statusManager,
         mock<AppValidationService>(),
         marketplace,
-        mock<StartAppHandler>(),
+        mock<AppStateHandler>(),
         store,
         mutex,
         config,
@@ -144,7 +144,7 @@ describe('install reservation through queue delivery', () => {
     const service = testingModule.get(AppLifecycleService);
 
     const deliver = (data: AppEvent, reply: (result: AppResult) => Promise<void> = async () => undefined, redelivered = false) =>
-      service.invokeCommand(data, reply, redelivered);
+      service.invokeCommand(data, reply, { redelivered });
     const publish = async (skipRun = false) => {
       const { requestId } = await service.installApp({ appUrn, form: { SERVICE_LABEL: 'fixture' }, skipRun });
       const data = await sent.promise;
@@ -165,7 +165,14 @@ describe('install reservation through queue delivery', () => {
         mutex,
         mock<AppJobService>(),
       ).syncAllAppStatuses();
+    /** A new process, in which the queue still has these requests. */
+    const restart = async (...queued: string[]) => {
+      const next = newHandler();
+      await next.settleUnclaimed(new Set(queued));
+      Object.assign(service, { installAppHandler: next });
+    };
     return {
+      restart,
       current,
       replace,
       repository,
@@ -178,6 +185,7 @@ describe('install reservation through queue delivery', () => {
       rpc,
       backups,
       newHandler,
+      mutex,
       receiptFile,
       reconcile,
     };
@@ -201,51 +209,27 @@ describe('install reservation through queue delivery', () => {
     expect((await f.tasks.read()).tasks[0]?.status).toBe('interrupted');
   });
 
-  it('allows only one winner when the worker and publisher both read the receipt before claiming it', async () => {
+  it('does not take a reservation back while its worker has it', async () => {
     const f = await fixture();
     const data = await f.publish();
-    const receipt = f.receiptFile(data);
-    const bothReady = pending<void>();
-    const continueClaim = pending<void>();
-    const actualRename = fs.rename.bind(fs);
-    const outcomes: string[] = [];
-    let entered = 0;
-    const rename = vi.spyOn(fs, 'rename').mockImplementation(async (file, destination) => {
-      if (file === receipt) {
-        if (++entered === 2) bothReady.settle();
-        await continueClaim.promise;
-      }
-      try {
-        await actualRename(file, destination);
-        if (file === receipt) outcomes.push('renamed');
-      } catch (error) {
-        if (file === receipt) outcomes.push((error as NodeJS.ErrnoException).code ?? 'unknown');
-        throw error;
-      }
+    const entered = pending<void>();
+    const release = pending<AppResult>();
+    f.execute.mockImplementation(async () => {
+      entered.settle();
+      return release.promise;
     });
-    try {
-      const delivery = f.deliver(data);
-      f.rpc.settle({ success: false, message: 'RPC timeout' });
-      await bothReady.promise;
-      expect(f.execute).not.toHaveBeenCalled();
-      expect(f.repository.deleteInstallReservation).not.toHaveBeenCalled();
-      continueClaim.settle();
-      await delivery;
-      await vi.waitFor(() => expect(outcomes.sort()).toEqual(['ENOENT', 'renamed']));
-      await vi.waitFor(() =>
-        expect({ executed: f.execute.mock.calls.length, deleted: f.repository.deleteInstallReservation.mock.calls.length }).toEqual(
-          f.execute.mock.calls.length ? { executed: 1, deleted: 0 } : { executed: 0, deleted: 1 },
-        ),
-      );
-      expect(f.current()?.status).toBe(f.execute.mock.calls.length ? 'running' : undefined);
-    } finally {
-      continueClaim.settle();
-      rename.mockRestore();
-    }
+    const delivery = f.deliver(data);
+    await entered.promise;
+    f.rpc.settle({ success: false, message: 'RPC timeout' });
+    release.settle({ success: true, message: 'Installed' });
+    await delivery;
+    await vi.waitFor(() => expect(f.mutex.resourceLocks.size).toBe(0));
+    expect(f.current()?.status).toBe('running');
+    expect(f.repository.deleteInstallReservation).not.toHaveBeenCalled();
   });
 
   it('allows one claim across repeated real filesystem races and leaves the hold until cleanup', async () => {
-    const app = { id: 42, createdAt: 1000, appName: 'demo', appStoreSlug: 'store' };
+    const app = { id: 42, createdAt: 1000, appName: 'demo', appStoreSlug: 'store', version: 1 };
     const owner = randomUUID();
     for (let round = 0; round < 25; round++) {
       const request = { app, requestId: randomUUID(), owner, skipRun: false };
@@ -306,16 +290,16 @@ describe('install reservation through queue delivery', () => {
     expect(f.execute).toHaveBeenCalledExactlyOnceWith(appUrn, expect.objectContaining({ SERVICE_LABEL: 'fixture', skipRun: true, skipEnv: false }));
   });
 
-  it('still reconciles an expired app install whose worker is inactive', async () => {
+  it('leaves an install alone that still waits for a worker, and reconciles an expired one whose worker is inactive', async () => {
     const f = await fixture();
     const data = await f.publish();
+    expect(await f.reconcile()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1 });
+    f.execute.mockRejectedValue(new Error('Worker lost'));
+    await f.deliver(data);
+    f.replace(createMockApp({ ...f.current(), status: 'installing', updatedAt: 1000 }));
     expect(await f.reconcile()).toMatchObject({ success: true, syncedCount: 1, skippedCount: 0 });
     expect(f.current()?.status).toBe('stopped');
     expect(f.repository.updateAppById).not.toHaveBeenCalled();
-
-    await f.deliver(data);
-
-    expect(f.execute).not.toHaveBeenCalled();
     expect(f.current()?.migrationsBaselined).toBe(false);
   });
 
@@ -346,10 +330,94 @@ describe('install reservation through queue delivery', () => {
     const f = await fixture();
     const data = await f.publish();
     await f.deliver({ ...data, requestId: randomUUID() });
-    await f.deliver(data, undefined, true);
     expect(f.execute).not.toHaveBeenCalled();
-    expect(f.backups.hasPendingRestore).not.toHaveBeenCalled();
     expect(f.current()?.status).toBe('installing');
+    // The receipt is untouched, so an attempt that had begun never came to the installation.
+    await f.deliver(data, undefined, true);
+    await f.deliver(data, undefined, true);
+    expect(f.execute).toHaveBeenCalledOnce();
+  });
+
+  it('gives an install that still waits in the queue to the next process, which executes it once', async () => {
+    const f = await fixture();
+    const data = await f.publish();
+    await f.restart(data.requestId);
+    expect(f.current()?.status).toBe('installing');
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
+    await f.deliver(data);
+    await f.deliver(data, undefined, true);
+    expect(f.execute).toHaveBeenCalledOnce();
+    expect(f.current()?.status).toBe('running');
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+  });
+
+  it.each(['complete', 'unfinished'])(
+    'gives back a %s reservation whose request the queue does not have, so it can be tried again',
+    async (receipt) => {
+      const f = await fixture();
+      if (receipt === 'complete') await f.publish();
+      else {
+        const create = f.repository.createApp.getMockImplementation();
+        f.repository.createApp.mockImplementationOnce(async (values) => {
+          await create?.(values);
+          throw new Error('This process is gone');
+        });
+        await expect(f.publish()).rejects.toThrow('gone');
+      }
+      expect(f.current()?.status).toBe('installing');
+      await f.restart();
+      expect(f.current()).toBeUndefined();
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+      await expect(f.service.installApp({ appUrn, form: {} })).resolves.toHaveProperty('requestId');
+      expect(f.current()?.status).toBe('installing');
+    },
+  );
+
+  it.each(['complete', 'unfinished'])('turns the %s reservation of a custom app back into its draft', async (receipt) => {
+    const f = await fixture();
+    const custom = createAppUrn('demo', '_user');
+    const draft = createMockApp({ id: 7, createdAt: 1000, appName: 'demo', appStoreSlug: '_user', status: 'installing' });
+    f.replace(draft);
+    const reserved = reserveInstallRequest(directory, custom, { requestId: randomUUID(), owner: randomUUID(), skipRun: false }, async () => {
+      if (receipt === 'unfinished') throw new Error('This process is gone');
+      return { ...draft, preserveExisting: true as const };
+    });
+    await (receipt === 'complete' ? reserved : expect(reserved).rejects.toThrow('gone'));
+    await f.restart();
+    expect(f.current()).toEqual({ ...draft, status: 'missing' });
+    expect(await hasInstallRequestHold(directory, custom)).toBe(false);
+  });
+
+  it('keeps a reservation whose app has changed, and one that a worker had already claimed', async () => {
+    const f = await fixture();
+    const data = await f.publish();
+    const replacement = createMockApp({ ...f.current(), createdAt: 1001 });
+    const original = f.current();
+    f.replace(replacement);
+    for (const queued of [[], [data.requestId]]) {
+      await f.restart(...queued);
+      expect(f.current()).toBe(replacement);
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
+    }
+    f.replace(original);
+    await f.restart(data.requestId);
+    f.execute.mockRejectedValue(new Error('Worker lost'));
+    await f.deliver(data);
+    await f.restart();
+    expect(f.current()?.status).toBe('stopped');
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
+  });
+
+  it('finishes giving back a reservation that was interrupted after its app row', async () => {
+    const f = await fixture();
+    await f.publish();
+    const unlink = vi.spyOn(fs, 'unlink').mockRejectedValueOnce(new Error('This process is gone'));
+    await f.restart();
+    unlink.mockRestore();
+    expect(f.current()).toBeUndefined();
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
+    await f.restart();
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
   });
 
   it('rejects a link in place of an otherwise matching ownership receipt', async () => {
@@ -486,9 +554,8 @@ describe('install reservation through queue delivery', () => {
     expect(f.current()?.status).toBe('stopped');
   });
 
-  it('settles an atomically completed fresh install without attempting a second status update', async () => {
-    const f = await fixture();
-    const data = await f.publish();
+  /** A checked stage of a prepared fresh install that belongs to the current reservation. */
+  function preparedStage(f: Awaited<ReturnType<typeof fixture>>, data: Awaited<ReturnType<typeof f.publish>>, updateStatus: 'running' | 'stopped') {
     const row = f.current();
     if (!row) throw new Error('Missing reservation');
     const state = {
@@ -505,7 +572,7 @@ describe('install reservation through queue delivery', () => {
         previousLedger: { baselined: false, migrationIds: [] },
         targetMigrationIds: [],
         originalContainers: [],
-        updateStatus: 'running',
+        updateStatus,
         requestInputSha256: requestInputHash(data.form),
         authoritySha256: '1'.repeat(64),
       },
@@ -513,9 +580,15 @@ describe('install reservation through queue delivery', () => {
       pulledImages: { imageIds: { web: 'sha256:' + '3'.repeat(64) } },
       freshInstall: { phase: 'baselined', imagePinsSha256: '4'.repeat(64) },
     };
+    return { row, stage: Object.assign(Object.create(AppUpdateStage.prototype), { verifyFreshInstall: async () => state }) };
+  }
+
+  it('settles an atomically completed fresh install without attempting a second status update', async () => {
+    const f = await fixture();
+    const data = await f.publish();
+    const { row, stage } = preparedStage(f, data, 'running');
     // SQL commit transport is modeled here; the file tests exercise the real stage and the SQL tests its actual transaction.
-    const checkedStage = Object.assign(Object.create(AppUpdateStage.prototype), { verifyFreshInstall: async () => state });
-    const result = await freshInstallResultBinding(checkedStage);
+    const result = await freshInstallResultBinding(stage);
     f.repository.readFreshInstallCommit.mockImplementation(async (record) => record.operationSha256 === result.operationSha256);
     f.execute.mockImplementation(async () => {
       await retainFreshInstallResult(directory, result);
@@ -534,33 +607,9 @@ describe('install reservation through queue delivery', () => {
   it('does not fall back to legacy settlement when a fresh result lacks its SQL acknowledgement', async () => {
     const f = await fixture();
     const data = await f.publish(true);
-    const row = f.current();
-    if (!row) throw new Error('Missing reservation');
-    const state = {
-      id: randomUUID(),
-      requestId: data.requestId,
-      appUrn,
-      phase: 'committing',
-      context: {
-        purpose: 'fresh-install',
-        appId: row.id,
-        appCreatedAt: row.createdAt,
-        fromVersion: row.version,
-        toVersion: row.version,
-        previousLedger: { baselined: false, migrationIds: [] },
-        targetMigrationIds: [],
-        originalContainers: [],
-        updateStatus: 'stopped',
-        requestInputSha256: requestInputHash(data.form),
-        authoritySha256: '1'.repeat(64),
-      },
-      prepared: { envSha256: '2'.repeat(64) },
-      pulledImages: { imageIds: { web: 'sha256:' + '3'.repeat(64) } },
-      freshInstall: { phase: 'baselined', imagePinsSha256: '4'.repeat(64) },
-    };
-    const checkedStage = Object.assign(Object.create(AppUpdateStage.prototype), { verifyFreshInstall: async () => state });
+    const { stage } = preparedStage(f, data, 'stopped');
     f.execute.mockImplementation(async () => {
-      await retainFreshInstallResult(directory, await freshInstallResultBinding(checkedStage));
+      await retainFreshInstallResult(directory, await freshInstallResultBinding(stage));
       return { success: true, message: 'Unconfirmed reply' };
     });
     f.repository.readFreshInstallCommit.mockResolvedValue(false);

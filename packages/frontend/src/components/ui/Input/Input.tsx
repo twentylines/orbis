@@ -21,17 +21,12 @@ export const Input = ({
   className,
   isInvalid,
   animateCharacters = false,
-  onInput,
-  onSelect,
-  onScroll,
-  onCompositionStart,
-  onCompositionEnd,
   children,
   'aria-describedby': describedBy,
   ...rest
 }: IProps) => {
   const generatedId = useId();
-  const motion = useCharacterMotion(animateCharacters);
+  const motion = useCharacterMotion(animateCharacters, rest);
   const id = providedId ?? name ?? generatedId;
   const hasError = Boolean(error || isInvalid);
   const errorId = error ? `${id}-error` : undefined;
@@ -55,26 +50,7 @@ export const Input = ({
           'is-invalid': hasError,
         })}
         {...rest}
-        onCompositionStart={(event) => {
-          onCompositionStart?.(event);
-          motion.compositionStart(event.currentTarget);
-        }}
-        onCompositionEnd={(event) => {
-          onCompositionEnd?.(event);
-          motion.compositionEnd(event.currentTarget);
-        }}
-        onInput={(event) => {
-          onInput?.(event);
-          motion.enter(event.currentTarget, event.nativeEvent);
-        }}
-        onSelect={(event) => {
-          onSelect?.(event);
-          motion.enter(event.currentTarget);
-        }}
-        onScroll={(event) => {
-          onScroll?.(event);
-          motion.enter(event.currentTarget);
-        }}
+        {...motion.handlers}
       />
       {motion.overlay}
       {children}

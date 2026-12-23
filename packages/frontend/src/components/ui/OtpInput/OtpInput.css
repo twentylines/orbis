@@ -9,10 +9,8 @@
   gap: clamp(4px, 1.5cqi, 8px);
   width: 100%;
   max-width: 360px;
-  min-inline-size: 0;
   margin: 0;
   padding: 0;
-  border: 0;
 }
 .otp-group > .orbis-input-character-motion {
   aspect-ratio: 1;

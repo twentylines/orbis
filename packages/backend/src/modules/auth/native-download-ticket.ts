@@ -1,7 +1,7 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { UUID_V4, sha256Hex } from '@/common/values';
+import { randomBytes } from 'node:crypto';
 
 export const nativeDownloadField = 'orbisDownloadTicket';
-const archiveId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const expiresInMs = 30_000;
 const maximumTickets = 128;
@@ -22,7 +22,7 @@ export function nativeDownloadPath(body: unknown) {
     if (!appUrn.test(body.urn) || !appArchive.test(body.id)) return;
     return `${appBackupPrefix}${body.urn}/${body.id}/download`;
   }
-  if (Object.keys(body).length !== 2 || !archiveId.test(body.id)) return;
+  if (Object.keys(body).length !== 2 || !UUID_V4.test(body.id)) return;
   if (body.kind !== 'backup' && body.kind !== 'capture' && body.kind !== 'settings') return;
   return `${archiveRoutes[body.kind]}/${body.id}/download`;
 }
@@ -43,7 +43,6 @@ export function nativeDownloadRequestPath(path: string | undefined) {
 export const nativeDownloadRequiresOperator = (path: string) => !path.startsWith(appBackupPrefix);
 
 type Grant = { origin: string; path: string; userId: number; sessionId: string; expiresAt: number };
-const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export class NativeDownloadTickets {
   private readonly grants = new Map<string, Grant>();
@@ -54,13 +53,13 @@ export class NativeDownloadTickets {
     }
     if (this.grants.size >= maximumTickets) return;
     const token = randomBytes(32).toString('base64url');
-    this.grants.set(tokenHash(token), { ...grant, expiresAt: now + expiresInMs });
+    this.grants.set(sha256Hex(token), { ...grant, expiresAt: now + expiresInMs });
     return token;
   }
 
   consume(token: unknown, origin: string | undefined, path: string | undefined, now = Date.now()) {
     if (typeof token !== 'string' || !tokenPattern.test(token) || !origin || !path) return;
-    const key = tokenHash(token);
+    const key = sha256Hex(token);
     const grant = this.grants.get(key);
     if (!grant) return;
     if (grant.expiresAt <= now) {

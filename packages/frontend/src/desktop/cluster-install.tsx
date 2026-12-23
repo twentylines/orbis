@@ -8,8 +8,8 @@ import { getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen
 import { useAppContext } from '@/context/app-context';
 import type { AppInfo } from '@/types/app.types';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { ScrollArea } from '@/components/ui/ScrollArea';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { InstallForm, type FormValues, type InstallSettings } from '@/modules/app/components/install-form/install-form';
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
 import { clusterRequest, ServerSelector, useCluster } from './cluster';

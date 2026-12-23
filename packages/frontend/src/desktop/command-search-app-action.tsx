@@ -4,7 +4,7 @@ import { restartApp, startApp, stopApp } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import type { AppCommand } from './search-intent';
 import { appMutationInvalidation } from './app-event-cache';
 

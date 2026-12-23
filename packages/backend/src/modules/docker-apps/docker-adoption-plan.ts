@@ -1,6 +1,7 @@
+import { IMAGE_ID, SHA256 } from '@/common/values';
 import path from 'node:path';
 import type Dockerode from 'dockerode';
-import { dockerAppHash, dockerContainerDefinition, dockerId } from './docker-apps.model';
+import { dockerAppHash, dockerContainerDefinition } from './docker-apps.model';
 
 type Container = Dockerode.ContainerInspectInfo;
 type PortBindings = Record<string, { HostIp?: string; HostPort?: string }[] | null>;
@@ -24,7 +25,6 @@ const validPath = (value: string) =>
 export const pathContains = (parent: string, child: string) =>
   parent !== '' && (parent === child || child.startsWith(parent === '/' ? '/' : `${parent}/`));
 const overlaps = (first: string, second: string) => pathContains(first, second) || pathContains(second, first);
-const hash = /^sha256:[a-f0-9]{64}$/;
 const serviceLabel = 'com.docker.compose.service';
 const projectLabel = 'com.docker.compose.project';
 const sorted = (value: string[] | null | undefined) => [...(value ?? [])].sort();
@@ -58,7 +58,7 @@ export type AdoptionPlan = {
 };
 
 const assertIdentity = (value: Container) => {
-  if (!dockerId.test(value.Id) || !hash.test(value.Image)) throw adoptionError('The container image identity could not be verified.');
+  if (!SHA256.test(value.Id) || !IMAGE_ID.test(value.Image)) throw adoptionError('The container image identity could not be verified.');
 };
 
 const hostname = (value: Container) => (value.Config.Hostname === value.Id.slice(0, 12) ? '' : value.Config.Hostname || '');
@@ -155,7 +155,7 @@ export function createDockerAdoptionPlan(input: {
   const { sources, targets, target, sourceId, targetHostPath } = input;
   if (
     !input.daemon ||
-    !dockerId.test(sourceId) ||
+    !SHA256.test(sourceId) ||
     !validPath(targetHostPath) ||
     sources.length < 1 ||
     sources.length > 8 ||

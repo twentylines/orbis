@@ -8,7 +8,8 @@ import { AppsRepository } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue } from '../../queue/entities/app-events';
 import { StatusManagerService } from '../services/status-manager.service';
-import { type HandlerResult, type ILifecycleHandler, generateRequestId } from './base-handler';
+import type { HandlerResult } from './app-state.handler';
+import { randomUUID } from 'node:crypto';
 import { AppJobService, type JobEvent } from '../services/app-job.service';
 
 export type UpdateAppParams = {
@@ -16,7 +17,7 @@ export type UpdateAppParams = {
 };
 
 @Injectable()
-export class UpdateAppHandler implements ILifecycleHandler<UpdateAppParams> {
+export class UpdateAppHandler {
   constructor(
     private readonly logger: LoggerService,
     private readonly appRepository: AppsRepository,
@@ -45,7 +46,7 @@ export class UpdateAppHandler implements ILifecycleHandler<UpdateAppParams> {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
 
-    const requestId = generateRequestId();
+    const requestId = randomUUID();
     const event: JobEvent = { command: 'update', appUrn, requestId, form: app.config, performBackup, jobVersion: 1 };
     await this.jobs.admit(event, app);
     try {
@@ -59,7 +60,7 @@ export class UpdateAppHandler implements ILifecycleHandler<UpdateAppParams> {
       this.statusManager.emitEvent({ appUrn, event: 'update_error', error: message });
     };
 
-    void this.appEventsQueue
+    const finished = this.appEventsQueue
       .publish(event)
       .then((result) =>
         this.jobs.withCurrent(event, async () => {
@@ -78,6 +79,6 @@ export class UpdateAppHandler implements ILifecycleHandler<UpdateAppParams> {
       )
       .catch(() => reportFailure('The app update outcome could not be confirmed.'));
 
-    return { requestId };
+    return { requestId, finished };
   }
 }

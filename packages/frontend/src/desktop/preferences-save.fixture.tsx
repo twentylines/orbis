@@ -65,23 +65,16 @@ Object.assign(globalThis, {
   },
   IS_REACT_ACT_ENVIRONMENT: true,
 });
-mock.module('@/modules/theme-packs/use-theme-pack', () => ({ useThemePack: () => null }));
-mock.module('@/modules/theme-packs/theme-pack-runtime', () => ({
-  applyThemePackRuntime() {
-    return undefined;
-  },
-  applyThemePackAppearanceRuntime() {
-    return undefined;
-  },
-  themePackAppearance: (_: unknown, v: unknown) => v,
-}));
 mock.module('@/desktop/appearance-runtime', () => ({
   applyAppearanceRuntime() {
     return undefined;
   },
 }));
 mock.module('@/desktop/theme-motion', () => ({ transitionAppearance: (fn: () => void) => fn() }));
-mock.module('@/desktop/motion-preferences', () => ({ MotionPreferences: ({ children }: { children: React.ReactNode }) => children }));
+mock.module('@/desktop/motion-preferences', () => ({
+  MotionPreferences: ({ children }: { children: React.ReactNode }) => children,
+  useReducedMotion: () => false,
+}));
 mock.module('@/components/startup/startup-boundary', () => ({
   useStartupSession: () => ({ setFirstSetup: () => undefined, begin: () => undefined, finish: async () => undefined }),
   useStartupReady() {

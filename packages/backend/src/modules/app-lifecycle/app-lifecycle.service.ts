@@ -1,33 +1,43 @@
+import { isMissing } from '@/common/read-private-file';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { hasPendingDockerAdoption } from '../docker-apps/docker-adoption-journal';
 import { DATA_DIR } from '@/common/constants';
 import { createAppUrn, validateAppUrn } from '@/common/helpers/app-helpers';
 import { LoggerService } from '@/core/logger/logger.service';
+import type { RestoreRequest } from '../backups/restore-transaction';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { DOCKERODE } from '@/modules/docker/docker.module';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
 import type { AsyncMutex } from '@/utils/mutex/async-mutex';
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
 import { AppsRepository } from '../apps/apps.repository';
 import { AppsService } from '../apps/apps.service';
-import { AppEventsQueue, appEventResultSchema, appEventSchema } from '../queue/entities/app-events';
+import { getMigrationProjectName } from '../backups/runtipi-recovery';
+import { AppEventsQueue, type AppEvent, type appEventResultSchema } from '../queue/entities/app-events';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { InstallAppHandler } from './handlers/install-app.handler';
-import { ResetAppHandler } from './handlers/reset-app.handler';
-import { RestartAppHandler } from './handlers/restart-app.handler';
-import { StartAppHandler } from './handlers/start-app.handler';
-import { StopAppHandler } from './handlers/stop-app.handler';
-import { UninstallAppHandler } from './handlers/uninstall-app.handler';
+import { AppStateHandler } from './handlers/app-state.handler';
 import { UpdateAppHandler } from './handlers/update-app.handler';
 import { UpdateConfigHandler } from './handlers/update-config.handler';
 import { BackupAppHandler } from './handlers/backup-app.handler';
-import { RestoreAppHandler } from './handlers/restore-app.handler';
-import { TasksService } from '../tasks/tasks.service';
-import { INSTALLATION_MESSAGE, installationHeld, installationMode } from '@/common/installation-mode';
-import type { RestoreComposeStart } from '../docker/docker.service';
+import { neverStarted, TasksService } from '../tasks/tasks.service';
+import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
 import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
+import type { HandlerResult } from './handlers/app-state.handler';
+import type { QueueDelivery } from '../queue/pg-queue';
+
+type Delivery = Partial<Pick<QueueDelivery, 'redelivered' | 'begin' | 'checkpoint' | 'saveCheckpoint'>>;
+
+type AppResult = typeof appEventResultSchema.infer;
+type UpdateEvent = Extract<AppEvent, { command: 'update' }>;
+
+const refused = (message: string, extra: Omit<AppResult, 'success' | 'message'> = {}): AppResult => ({ success: false, message, ...extra });
+const UNFINISHED = 'Review the unfinished app operation before starting another app action.';
 
 @Injectable()
 export class AppLifecycleService {
@@ -38,292 +48,249 @@ export class AppLifecycleService {
     private readonly appRepository: AppsRepository,
     private readonly appsService: AppsService,
     @Inject(APP_ASYNC_MUTEX) private mutex: AsyncMutex,
-    private readonly startAppHandler: StartAppHandler,
-    private readonly stopAppHandler: StopAppHandler,
-    private readonly restartAppHandler: RestartAppHandler,
+    private readonly appState: AppStateHandler,
     private readonly installAppHandler: InstallAppHandler,
-    private readonly uninstallAppHandler: UninstallAppHandler,
-    private readonly resetAppHandler: ResetAppHandler,
     private readonly updateConfigHandler: UpdateConfigHandler,
     private readonly updateAppHandler: UpdateAppHandler,
     private readonly backupAppHandler: BackupAppHandler,
-    private readonly restoreAppHandler: RestoreAppHandler,
     private readonly tasks: TasksService,
     private readonly backups: BackupManager,
     @Inject(DOCKERODE) private readonly docker: Dockerode,
     private readonly jobs: AppJobService,
   ) {
     this.logger.debug('Subscribing to app events...');
-    this.appEventsQueue.onEvent((data, reply, delivery) => this.invokeCommand(data, reply, delivery?.redelivered ?? false));
+    this.appEventsQueue.onEvent((data, reply, delivery) => this.invokeCommand(data, reply, delivery));
   }
 
   async invokeCommand(
-    data: typeof appEventSchema.infer,
-    deliverResponse: (response: typeof appEventResultSchema.infer) => Promise<void>,
-    redelivered = false,
+    data: AppEvent,
+    deliver: (response: AppResult) => Promise<void>,
+    delivery: Delivery = {},
     verifyBeforeExecution?: () => Promise<void>,
   ) {
-    let reply = deliverResponse;
-    if (installationHeld()) {
-      await reply({ success: false, message: INSTALLATION_MESSAGE });
-      return;
-    }
     await this.tasks.enqueue(data);
+    const leave = await waitForAppChange(data.appUrn, data.command).catch(async (error) => {
+      await this.tasks.finish(data, false);
+      throw error;
+    });
     const release = await this.mutex.acquire(data.appUrn);
     let job: AppJobContext | undefined;
-    let jobSettled = false;
-    let freshJob = false;
-
     try {
-      if (await hasPendingDockerAdoption(DATA_DIR, data.appUrn)) {
-        await this.tasks.finish(data, false);
-        await reply({ success: false, operationBlocked: true, statePreserved: true, message: 'Finish the pending Docker adoption first.' });
-        return;
-      }
-      if (!('jobVersion' in data && data.jobVersion === 1)) {
-        let blocked = true;
-        try {
-          blocked = await this.jobs.hasUnsettledJob(data.appUrn);
-        } catch {
-          this.logger.warn('The current app operation could not be verified. The queued action was preserved without execution.');
-        }
-        if (blocked) {
-          try {
-            const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-            if (previous?.appUrn === data.appUrn && previous.action === data.command && previous.status === 'queued' && previous.startedAt === null)
-              await this.tasks.finish(data, false);
-          } catch {
-            this.logger.warn('The blocked app action could not be recorded in task history.');
-          }
-          await reply({
-            success: false,
-            message: 'Review the unfinished app operation before starting another app action.',
-            statePreserved: true,
-            operationBlocked: true,
-          });
-          return;
-        }
-      }
-      if ('jobVersion' in data && data.jobVersion === 1) {
-        if (data.command !== 'backup' && data.command !== 'update') throw new Error('Invalid app operation command.');
-        const jobEvent = data as JobEvent;
-        const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-        const begun = await this.commandFactory.beginJob(jobEvent, redelivered || previous?.status !== 'queued');
-        if (begun.result) {
-          await reply(begun.result);
-          return;
-        }
-        job = begun.context;
-        if (!job) throw new Error('The app operation worker could not be verified.');
-        freshJob = begun.fresh === true;
-        const deliver = reply;
-        const currentJob = job;
-        const currentEvent = jobEvent;
-        reply = async (result) => {
-          jobSettled = true;
-          await deliver(await this.commandFactory.finishJob(currentEvent, currentJob, result));
-        };
-      }
-      let install: Awaited<ReturnType<InstallAppHandler['claim']>>;
-      if (data.command === 'install') {
-        const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-        if (previous && (previous.appUrn !== data.appUrn || previous.action !== data.command)) {
-          await reply({ success: false, message: 'This install request does not match its recorded operation.' });
-          return;
-        }
-        if (previous?.status === 'cancelled' || previous?.status === 'cancelling') {
-          await reply({ success: false, cancelled: true, message: 'Download cancelled.' });
-          return;
-        }
-        if (previous?.status === 'succeeded') {
-          const completed = await this.reconcileInstall(data);
-          await reply(completed ?? { success: true, message: 'This install request has already completed.', alreadyCompleted: true });
-          return;
-        }
-
-        try {
-          if (!redelivered) install = await this.installAppHandler.claim(data.appUrn, data.requestId, data.form.skipRun === true);
-        } catch {
-          this.logger.warn('An app install receipt could not be verified. Its files were preserved.');
-        }
-        if (!install) {
-          const completed = await this.reconcileInstall(data);
-          if (completed) {
-            await this.tasks.finish(data, true);
-            await reply(completed);
-            return;
-          }
-          await this.tasks.interrupt(data);
-          await reply({ success: false, message: 'This install request no longer owns an app reservation. Review the app before retrying.' });
-          return;
-        }
-      } else if (data.command !== 'stop' && data.command !== 'uninstall') {
-        try {
-          await this.installAppHandler.requireNoInstallHold(data.appUrn);
-        } catch (error) {
-          await this.tasks.finish(data, false);
-          await reply({
-            success: false,
-            message: error instanceof ConflictException ? error.message : 'The app install hold could not be verified.',
-          });
-          return;
-        }
-      }
-      if (data.command === 'generate_env') {
-        const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-        if (previous && (previous.appUrn !== data.appUrn || previous.action !== data.command))
-          throw new Error('Settings request identity does not match its task.');
-        if (redelivered || previous?.status !== 'queued') {
-          const completed = previous?.status === 'succeeded';
-          if (!completed && previous?.status !== 'failed') await this.tasks.interrupt(data);
-          await reply({
-            success: completed,
-            ...(completed ? { alreadyCompleted: true } : {}),
-            message: completed ? 'These settings have already been saved.' : 'This settings request was interrupted. Refresh before saving again.',
-          });
-          return;
-        }
-        if (!data.settingsBinding || (await this.jobs.hasUnsettledJob(data.appUrn)) || (await this.backups.hasPendingRestore(data.appUrn))) {
-          await this.tasks.finish(data, false);
-          await reply({
-            success: false,
-            message: 'Refresh the app and resolve any unfinished operation before saving its settings.',
-            statePreserved: true,
-          });
-          return;
-        }
-      }
-      if (data.command === 'update') {
-        const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-        if (previous && (previous.appUrn !== data.appUrn || previous.action !== data.command)) {
-          await reply({ success: false, message: 'This update request does not match its recorded operation.' });
-          return;
-        }
-        if (previous?.status === 'succeeded') {
-          await reply({ success: true, message: 'This update request has already completed.', alreadyCompleted: true });
-          return;
-        }
-        if (!freshJob && (redelivered || previous?.status !== 'queued')) {
-          if (previous?.status === 'failed') {
-            const committed = await this.reconcileUpdate(data);
-            if (committed) {
-              await this.tasks.finish(data, true);
-              await reply(committed);
-              return;
-            }
-            await reply({ success: false, message: 'This update request has already failed. Review the app before retrying.' });
-            return;
-          }
-          let resumed: typeof appEventResultSchema.infer;
-          try {
-            // A competing restore must never be promoted as a side effect of update redelivery.
-            if (await this.backups.hasPendingRestore(data.appUrn)) throw new Error('Restore recovery is pending.');
-            await this.tasks.start(data);
-            resumed = await this.commandFactory.resumeUpdate(data);
-            if (!resumed) throw new Error('The saved update could not be verified.');
-          } catch {
-            resumed = { success: false, message: 'This update was interrupted. Review the app before starting a new update.' };
-          }
-          if (!job) {
-            if (resumed.success || resumed.statePreserved === true) await this.tasks.finish(data, resumed.success);
-            else await this.tasks.interrupt(data);
-          }
-          await reply(resumed);
-          return;
-        }
-      }
-      if (data.command === 'restore') {
-        const previous = (await this.tasks.read()).tasks.find((task) => task.id === data.requestId);
-        if (previous && (previous.appUrn !== data.appUrn || previous.action !== data.command))
-          throw new Error('Restore request identity does not match its task');
-        if (redelivered || previous?.status !== 'queued') {
-          await this.recoverInterruptedRestore(data.appUrn);
-          await this.tasks.interrupt(data);
-          await reply({
-            success: previous?.status === 'succeeded',
-            message:
-              previous?.status === 'succeeded'
-                ? 'This restore request has already completed.'
-                : previous?.status === 'failed'
-                  ? 'This restore request has already failed. Review the app before retrying.'
-                  : 'This restore was interrupted. Review the app before starting a new restore.',
-          });
-          return;
-        }
-      }
-      await this.tasks.start(data);
-      let result: typeof appEventResultSchema.infer;
+      let result: AppResult;
       try {
-        if (install) {
-          if (await this.backups.hasPendingRestore(data.appUrn))
-            throw new Error('An interrupted restore requires recovery before installing this app.');
-        } else {
-          await this.recoverInterruptedRestore(data.appUrn);
-        }
-        // Inline reset has its own inventory and receipt. Queued removals must finish
-        // under the worker's app mutex even when the original caller has gone away.
-        let uninstallId: number | undefined;
-        if (verifyBeforeExecution) await verifyBeforeExecution();
-        else if (data.command === 'uninstall') {
-          const current = await this.appRepository.getAppByUrn(data.appUrn);
-          if (!current || current.status !== 'uninstalling' || (data.appId !== undefined && data.appId !== current.id))
-            throw new ConflictException('The app changed before uninstall.');
-          uninstallId = current.id;
-        }
-        const command = install
-          ? this.commandFactory.createCommand(data, install.ownership)
-          : job
-            ? this.commandFactory.createCommand(data, undefined, job)
-            : this.commandFactory.createCommand(data);
-        result = await command.execute(data.appUrn, install?.form ?? data.form);
-        if (result.success && uninstallId !== undefined) await this.appRepository.deleteAppById(uninstallId);
-      } catch (err) {
-        this.logger.error('Error invoking command:', err);
-        result = { success: false, message: String(err) };
+        result = await this.runCommand(data, delivery, verifyBeforeExecution, (context) => {
+          job = context;
+        });
+      } catch (error) {
+        if (!job) throw error;
+        result = refused('The app operation was interrupted. Review recovery before retrying.');
       }
-      if (install) {
-        if (!result.success && !result.cancelled && result.statePreserved !== true) result = (await this.reconcileInstall(data)) ?? result;
-        try {
-          await install.settle(result);
-        } catch (err) {
-          this.logger.error('Error settling app install:', err);
-          result = { success: false, message: 'The app install outcome could not be recorded. Review the app before retrying.' };
-        }
-      }
-      if (data.command === 'update' && !result.success && result.statePreserved !== true) result = (await this.reconcileUpdate(data)) ?? result;
-      if (install && result.cancelled && result.statePreserved) await this.tasks.cancelled(data);
-      else if (!job) await this.tasks.finish(data, result.success);
-      await reply(result);
-    } catch (error) {
-      if (job && !jobSettled) {
-        await reply({ success: false, message: 'The app operation was interrupted. Review recovery before retrying.' });
-      } else throw error;
+      await deliver(job ? await this.jobs.finish(data as JobEvent, job, result) : result);
     } finally {
       release();
+      await leave();
     }
   }
 
-  private async reconcileInstall(data: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId' | 'form'>) {
+  private async runCommand(
+    data: AppEvent,
+    { redelivered = false, begin, checkpoint, saveCheckpoint }: Delivery,
+    verifyBeforeExecution: (() => Promise<void>) | undefined,
+    onJob: (context: AppJobContext) => void,
+  ): Promise<AppResult> {
+    const history = await this.tasks.read().then(
+      ({ tasks }) => tasks,
+      () => [],
+    );
+    const previous = history.find((task) => task.id === data.requestId);
+    const matches = !previous || (previous.appUrn === data.appUrn && previous.action === data.command);
+    const fresh = !redelivered && neverStarted(previous);
+    if (await hasPendingDockerAdoption(DATA_DIR, data.appUrn)) {
+      await this.tasks.finish(data, false);
+      return refused('Finish the pending Docker adoption first.', { operationBlocked: true, statePreserved: true });
+    }
+    const restore = data.command === 'restore' && !fresh ? { id: data.requestId, replaced: async () => saveCheckpoint?.('replaced') } : undefined;
+    // From here on this attempt can change something. Until then another one simply does it.
+    await begin?.();
+    let job: AppJobContext | undefined;
+    let freshJob = false;
+    if ('jobVersion' in data && data.jobVersion === 1) {
+      if (data.command !== 'backup' && data.command !== 'update') throw new Error('Invalid app operation command.');
+      const begun = await this.jobs.begin(data as JobEvent, !fresh);
+      if (begun.result) return begun.result;
+      job = begun.context;
+      if (!job) throw new Error('The app operation worker could not be verified.');
+      freshJob = begun.fresh === true;
+      onJob(job);
+    } else if (await this.isBlocked(data.appUrn)) {
+      try {
+        if (previous && matches && neverStarted(previous)) await this.tasks.finish(data, false);
+      } catch {
+        this.logger.warn('The blocked app action could not be recorded in task history.');
+      }
+      return refused(UNFINISHED, { statePreserved: true, operationBlocked: true });
+    }
+
+    let install: Awaited<ReturnType<InstallAppHandler['claim']>>;
+    if (data.command === 'install') {
+      if (!matches) return refused('This install request does not match its recorded operation.');
+      if (previous?.status === 'cancelled' || previous?.status === 'cancelling') return refused('Download cancelled.', { cancelled: true });
+      if (previous?.status === 'succeeded')
+        return (
+          (await this.reconcileInstall(data)) ?? { success: true, message: 'This install request has already completed.', alreadyCompleted: true }
+        );
+      try {
+        // Claiming moves the receipt away, so one that is still there was never worked on.
+        install = await this.installAppHandler.claim(data.appUrn, data.requestId, data.form.skipRun === true);
+      } catch {
+        this.logger.warn('An app install receipt could not be verified. Its files were preserved.');
+      }
+      if (!install) {
+        const completed = await this.reconcileInstall(data);
+        await (completed ? this.tasks.finish(data, true) : this.tasks.interrupt(data));
+        return completed ?? refused('This install request no longer owns an app reservation. Review the app before retrying.');
+      }
+    } else if (data.command !== 'stop' && data.command !== 'uninstall') {
+      try {
+        await this.installAppHandler.requireNoInstallHold(data.appUrn);
+      } catch (error) {
+        await this.tasks.finish(data, false);
+        return refused(error instanceof ConflictException ? error.message : 'The app install hold could not be verified.');
+      }
+    }
+    if (data.command === 'generate_env') {
+      if (!matches) throw new Error('Settings request identity does not match its task.');
+      if (previous?.status === 'succeeded') return { success: true, alreadyCompleted: true, message: 'These settings have already been saved.' };
+      if (!fresh) {
+        if (previous?.status !== 'failed') await this.tasks.interrupt(data);
+        return refused('This settings request was interrupted. Refresh before saving again.');
+      }
+      if (!data.settingsBinding || (await this.backups.hasPendingRestore(data.appUrn))) {
+        await this.tasks.finish(data, false);
+        return refused('Refresh the app and resolve any unfinished operation before saving its settings.', { statePreserved: true });
+      }
+    }
+    if (data.command === 'update') {
+      if (!matches) return refused('This update request does not match its recorded operation.');
+      if (previous?.status === 'succeeded') return { success: true, message: 'This update request has already completed.', alreadyCompleted: true };
+      if (!freshJob && !fresh) return this.continueUpdate(data, previous?.status === 'failed', !job);
+    }
+    if (data.command === 'restore' && !matches) throw new Error('Restore request identity does not match its task');
+    if ((data.command === 'restore' || data.command === 'reset') && previous?.finishedAt && ['succeeded', 'failed'].includes(previous.status)) {
+      await this.recoverInterruptedRestore(data.appUrn, data.command, restore);
+      const success = previous.status === 'succeeded';
+      return {
+        success,
+        message: `This ${data.command} request has already ${success ? 'completed.' : 'failed. Review the app before retrying.'}`,
+        settled: true,
+      };
+    }
+
+    await this.tasks.start(data);
+    let result: AppResult;
+    let replaced = false;
     try {
-      const completed = await this.commandFactory.reconcileInstall(data);
-      return completed?.success && completed.alreadyCompleted ? completed : undefined;
+      if (install) {
+        if (await this.backups.hasPendingRestore(data.appUrn))
+          throw new Error('An interrupted restore requires recovery before installing this app.');
+      } else replaced = await this.recoverInterruptedRestore(data.appUrn, data.command, restore);
+      // Inline reset has its own inventory and receipt. Queued removals must finish
+      // under the worker's app mutex even when the original caller has gone away.
+      let uninstallId: number | undefined;
+      if (verifyBeforeExecution) await verifyBeforeExecution();
+      else if (data.command === 'uninstall') {
+        const current = await this.appRepository.getAppByUrn(data.appUrn);
+        if (!current || current.status !== 'uninstalling' || (data.appId !== undefined && data.appId !== current.id))
+          throw new ConflictException('The app changed before uninstall.');
+        uninstallId = current.id;
+      }
+      const begun = previous?.startedAt ?? previous?.createdAt ?? '';
+      const command = this.commandFactory.createCommand(data, install?.ownership, job, {
+        checkpoint,
+        saveCheckpoint,
+        resumed: !fresh,
+        superseded:
+          !fresh &&
+          ((checkpoint !== undefined && !previous?.startedAt) ||
+            history.some(({ id, appUrn, startedAt }) => id !== data.requestId && appUrn === data.appUrn && startedAt && startedAt > begun)),
+        replaced,
+      });
+      result = await command.execute(data.appUrn, install?.form ?? data.form);
+      if (result.success && uninstallId !== undefined) await this.appRepository.deleteAppById(uninstallId);
+    } catch (err) {
+      this.logger.error('Error invoking command:', err);
+      result = refused(String(err));
+    }
+    if (install) {
+      if (!result.success && !result.cancelled && result.statePreserved !== true) result = (await this.reconcileInstall(data)) ?? result;
+      try {
+        await install.settle(result);
+      } catch (err) {
+        this.logger.error('Error settling app install:', err);
+        result = refused('The app install outcome could not be recorded. Review the app before retrying.');
+      }
+    }
+    if (data.command === 'update' && !result.success && result.statePreserved !== true) result = (await this.reconcileUpdate(data)) ?? result;
+    if (install && result.cancelled && result.statePreserved) await this.tasks.cancelled(data);
+    else if (!job) await this.tasks.finish(data, result.success);
+    return result;
+  }
+
+  private async isBlocked(appUrn: AppUrn) {
+    try {
+      return await this.jobs.hasUnsettledJob(appUrn);
+    } catch {
+      this.logger.warn('The current app operation could not be verified. The queued action was preserved without execution.');
+      return true;
+    }
+  }
+
+  private async continueUpdate(data: UpdateEvent, failed: boolean, recordTask: boolean): Promise<AppResult> {
+    if (failed) {
+      const committed = await this.reconcileUpdate(data);
+      if (committed) await this.tasks.finish(data, true);
+      return committed ?? refused('This update request has already failed. Review the app before retrying.');
+    }
+    let resumed: AppResult;
+    try {
+      // A competing restore must never be promoted as a side effect of update redelivery.
+      if (await this.backups.hasPendingRestore(data.appUrn)) throw new Error('Restore recovery is pending.');
+      await this.tasks.start(data);
+      resumed = await this.commandFactory.resumeUpdate(data);
+      if (!resumed) throw new Error('The saved update could not be verified.');
+    } catch {
+      resumed = refused('This update was interrupted. Review the app before starting a new update.');
+    }
+    if (recordTask) {
+      if (resumed.success || resumed.statePreserved === true) await this.tasks.finish(data, resumed.success);
+      else await this.tasks.interrupt(data);
+    }
+    return resumed;
+  }
+
+  private reconcileInstall(data: Pick<AppEvent, 'appUrn' | 'requestId' | 'form'>) {
+    return this.committed(() => this.commandFactory.reconcileInstall(data));
+  }
+
+  private reconcileUpdate(data: UpdateEvent) {
+    return this.committed(async () => {
+      if (!(await this.backups.hasPendingRestore(data.appUrn))) return this.commandFactory.reconcileUpdate(data);
+    });
+  }
+
+  private async committed(reconcile: () => Promise<AppResult | undefined>) {
+    try {
+      const result = await reconcile();
+      return result?.success && result.alreadyCompleted ? result : undefined;
     } catch {
       return;
     }
   }
 
-  private async reconcileUpdate(data: Extract<typeof appEventSchema.infer, { command: 'update' }>) {
-    try {
-      if (await this.backups.hasPendingRestore(data.appUrn)) return;
-      const committed = await this.commandFactory.reconcileUpdate(data);
-      return committed?.success && committed.alreadyCompleted ? committed : undefined;
-    } catch {
-      return;
-    }
-  }
-
-  private async recoverInterruptedRestore(appUrn: AppUrn) {
-    if (!(await this.backups.hasPendingRestore(appUrn))) return;
+  /** Says whether this restore had already replaced the app when it was interrupted. */
+  private async recoverInterruptedRestore(appUrn: AppUrn, command?: string, restore?: RestoreRequest) {
+    const finished = await this.backups.finishRestore(appUrn, restore);
+    if (!(await this.backups.hasPendingRestore(appUrn))) return finished;
     const containers = await this.docker.listContainers({
       all: true,
       filters: { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] },
@@ -346,35 +313,100 @@ export class AppLifecycleService {
           throw new Error('App containers must be stopped before restore recovery');
       }
     }
-    await this.backups.recoverRestore(appUrn);
-    this.logger.info(`Recovered interrupted restore for ${appUrn}; app remains stopped`);
-  }
-
-  public async requireNoPendingRestores() {
-    if ((await this.backups.getPendingRestores()).length) {
-      throw new Error('An interrupted restore needs recovery before installation can resume.');
+    if (await this.backups.getRuntipiRecovery(appUrn))
+      for (const { Id } of await this.docker.listContainers({
+        all: true,
+        filters: { label: [`com.docker.compose.project=${getMigrationProjectName(appUrn)}`] },
+      }))
+        await this.docker
+          .getContainer(Id)
+          .remove({ force: true })
+          .catch((error: { statusCode?: number }) => {
+            if (error.statusCode !== 404) throw error;
+          });
+    try {
+      const replaced = await this.backups.recoverRestore(appUrn, command === 'restore' || command === 'uninstall', restore);
+      this.logger.info(`Recovered interrupted restore for ${appUrn}; app remains stopped`);
+      return replaced;
+    } catch (error) {
+      // What Runtipi left unfinished must not keep an app from being removed.
+      if (command !== 'uninstall' || (await this.backups.hasPendingOrbisRestore(appUrn))) throw error;
+      this.logger.warn(`${appUrn} is removed with an unfinished restore of Runtipi.`, error);
+      return false;
     }
   }
 
-  public async recoverInterruptedRestores() {
-    for (const appUrn of await this.backups.getPendingRestores()) {
+  /** Commands that were still waiting when Orbis ended begin now. What the queue lost meanwhile is given back. Returns the apps that a command still waits for. */
+  async resumeUnfinished() {
+    try {
+      const queued = await this.appEventsQueue.unfinishedRequests();
+      await this.jobs.release(await this.tasks.settleInherited(queued));
+      await this.installAppHandler.settleUnclaimed(queued);
+      // A restore that is still queued needs its journal to tell how far it got.
+      const waiting = (await this.tasks.read()).tasks.filter(({ id }) => queued.has(id));
+      const resumed = new Set(waiting.filter(({ action }) => action === 'restore').map(({ appUrn }) => appUrn));
+      for (const appUrn of await this.backups.getPendingRestores()) if (!resumed.has(appUrn)) await this.recoverApp(appUrn, enterAppChange);
+      if (waiting.length === queued.size) return new Set(waiting.map(({ appUrn }) => appUrn));
+    } catch (error) {
+      this.logger.error('Unfinished app work could not be resumed. Each app is checked again before its next change.', error);
+    } finally {
+      this.appEventsQueue.start();
+    }
+  }
+
+  /** What a restore of this server or a takeover from Runtipi left to do for the apps. Nothing else waits for it. */
+  async finishAppsAfterStart() {
+    const report = (error: unknown) => this.logger.error('Unfinished app work could not be resumed.', error);
+    await Promise.all([this.startRestoredApps().catch(report), this.finishRuntipiRestores().catch(report)]);
+  }
+
+  private async finishRuntipiRestores() {
+    await this.backups.removeRuntipiLeftovers();
+    for (const { urn } of await this.backups.getRuntipiRecoveries()) {
+      const task = { requestId: randomUUID(), appUrn: urn as AppUrn, command: 'restore' as const };
+      await this.tasks.start(task);
+      await this.tasks.finish(task, await this.recoverApp(task.appUrn, waitForAppChange));
+    }
+  }
+
+  /** An app that cannot be recovered stays held with the reason, without keeping the others from starting. */
+  private async recoverApp(appUrn: AppUrn, enter: typeof enterAppChange) {
+    try {
+      const leave = await enter(appUrn, 'restore');
       const release = await this.mutex.acquire(appUrn);
       try {
         await this.recoverInterruptedRestore(appUrn);
+        return true;
       } finally {
         release();
+        await leave();
       }
+    } catch (error) {
+      this.logger.error(`An interrupted restore of ${appUrn} could not be recovered.`, error);
+      return false;
     }
   }
 
-  private async admitAppRequest<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery = false) {
-    if (await this.jobs.hasUnsettledJob(appUrn))
-      throw new ConflictException('Review the unfinished app operation before starting another app action.');
+  private async admitAppRequest(
+    appUrn: AppUrn,
+    command: string,
+    request: () => Promise<HandlerResult>,
+    allowInstallRecovery = false,
+  ): Promise<Pick<HandlerResult, 'requestId'>> {
+    const { requestId } = await this.admit(appUrn, command, request, allowInstallRecovery);
+    return { requestId };
+  }
+
+  private admit<T extends Pick<HandlerResult, 'finished'>>(appUrn: AppUrn, command: string, request: () => Promise<T>, allowInstallRecovery = false) {
+    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery), command);
+  }
+
+  private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean) {
+    if (await this.jobs.hasUnsettledJob(appUrn)) throw new ConflictException(UNFINISHED);
     if (!allowInstallRecovery && this.mutex.resourceLocks.has(appUrn)) await this.installAppHandler.requireNoInstallHold(appUrn);
     const release = await this.mutex.acquire(appUrn);
     try {
-      if (await this.jobs.hasUnsettledJob(appUrn))
-        throw new ConflictException('Review the unfinished app operation before starting another app action.');
+      if (await this.jobs.hasUnsettledJob(appUrn)) throw new ConflictException(UNFINISHED);
       if (await hasPendingDockerAdoption(DATA_DIR, appUrn)) throw new ConflictException('Finish the pending Docker adoption first.');
       if (!allowInstallRecovery) await this.installAppHandler.requireNoInstallHold(appUrn);
       return await request();
@@ -383,34 +415,26 @@ export class AppLifecycleService {
     }
   }
 
-  async resumeRestoredApp(appUrn: AppUrn, transactionId: string, appId: number, start: RestoreComposeStart) {
-    const mode = installationMode();
-    if (mode.phase !== 'resume' || mode.transactionId !== transactionId) throw new Error('Restore app startup is held.');
-    await this.admitAppRequest(appUrn, async () => {
-      const app = await this.appRepository.getAppById(appId);
-      if (!app || createAppUrn(app.appName, app.appStoreSlug) !== appUrn) throw new Error('Restored app startup ownership changed.');
-      await this.commandFactory.resumeRestoredApp(appUrn, app.config, start);
-    });
-  }
-
   async startApp(params: { appUrn: AppUrn; skipPull?: boolean }) {
-    return this.admitAppRequest(params.appUrn, () => this.startAppHandler.execute(params.appUrn, { skipPull: params.skipPull }));
+    return this.admitAppRequest(params.appUrn, 'start', () => this.appState.start(params.appUrn, { skipPull: params.skipPull }));
   }
 
   async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean }) {
-    return this.installAppHandler.execute(params.appUrn, { form: params.form, skipRun: params.skipRun, requireNew: params.requireNew });
+    const { appUrn, ...rest } = params;
+    const { requestId } = await withAppChange(appUrn, () => this.installAppHandler.execute(appUrn, rest), 'install');
+    return { requestId };
   }
 
   public async stopApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, () => this.stopAppHandler.execute(params.appUrn), true);
+    return this.admitAppRequest(params.appUrn, 'stop', () => this.appState.stop(params.appUrn), true);
   }
 
   public async restartApp(params: { appUrn: AppUrn; skipPull?: boolean }) {
-    return this.admitAppRequest(params.appUrn, () => this.restartAppHandler.execute(params.appUrn, { skipPull: params.skipPull }));
+    return this.admitAppRequest(params.appUrn, 'restart', () => this.appState.restart(params.appUrn, params.skipPull));
   }
 
   public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean }) {
-    return this.admitAppRequest(params.appUrn, () => this.uninstallAppHandler.execute(params.appUrn, { removeBackups: params.removeBackups }), true);
+    return this.admitAppRequest(params.appUrn, 'uninstall', () => this.appState.uninstall(params.appUrn, params.removeBackups), true);
   }
 
   /** Only installed Orbis rows can enter a reset. Never discover targets by enumerating Docker or storage. */
@@ -423,7 +447,7 @@ export class AppLifecycleService {
         !['running', 'stopped'].includes(app.status) ||
         this.mutex.resourceLocks.has(urn) ||
         (await this.jobs.hasUnsettledJob(urn)) ||
-        (await this.backups.hasPendingRestore(urn)) ||
+        (await this.backups.hasPendingOrbisRestore(urn)) ||
         (await hasPendingDockerAdoption(DATA_DIR, urn))
       )
         throw new ConflictException('Finish pending app operations before erasing data.');
@@ -433,7 +457,7 @@ export class AppLifecycleService {
     return targets;
   }
 
-  async eraseResetApps(targets: { id: number; urn: string }[], verify: () => Promise<void>) {
+  async eraseResetApps(targets: { id: number; urn: string }[]) {
     if (!backupMaintenanceLeaseHeld() || !resetOperationActive()) throw new Error('Reset maintenance is not active.');
     const remaining = await this.resetInventory();
     const approved = new Map(targets.map(({ id, urn }) => [id, urn]));
@@ -451,10 +475,9 @@ export class AppLifecycleService {
           await this.appRepository.deleteAppById(id);
           removed = true;
         },
-        false,
+        {},
         async () => {
           // Revalidate after acquiring the app mutex, even if another request held it during admission.
-          await verify();
           const current = await this.appRepository.getAppByUrn(urn);
           if (!current || current.id !== id) throw new ConflictException('The app changed during reset.');
           receipt = await this.installAppHandler.resetReceipt(urn, current);
@@ -467,23 +490,22 @@ export class AppLifecycleService {
   }
 
   public async resetApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, () => this.resetAppHandler.execute(params.appUrn));
+    return this.admitAppRequest(params.appUrn, 'reset', () => this.appState.reset(params.appUrn));
   }
 
   public async updateAppSettings(params: { appUrn: AppUrn; form: unknown }) {
-    if (installationHeld()) throw new ConflictException(INSTALLATION_MESSAGE);
     if (this.mutex.resourceLocks.has(params.appUrn)) throw new ConflictException('Wait for the current app operation to finish.');
-    const pending = await this.admitAppRequest(params.appUrn, async () => {
-      if ((await this.jobs.hasUnsettledJob(params.appUrn)) || (await this.backups.hasPendingRestore(params.appUrn)))
+    const pending = await this.admit(params.appUrn, 'generate_env', async () => {
+      if (await this.backups.hasPendingRestore(params.appUrn))
         throw new ConflictException('Review the unfinished app operation before changing its settings.');
       return this.updateConfigHandler.prepare(params.appUrn, { form: params.form });
     });
     // Publication is admitted under the app lock; waiting for its worker must happen after release.
-    return pending.complete();
+    const { requestId } = await pending.complete();
+    return { requestId };
   }
 
   public async deleteAppBackup(params: { appUrn: AppUrn; filename: string }) {
-    if (installationHeld()) throw new ConflictException(INSTALLATION_MESSAGE);
     const leave = enterBackupMutation();
     if (!leave) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     let release: (() => void) | undefined;
@@ -493,7 +515,7 @@ export class AppLifecycleService {
       await this.installAppHandler.requireNoInstallHold(params.appUrn);
       if ((await this.jobs.hasUnsettledJob(params.appUrn)) || (await this.backups.hasPendingRestore(params.appUrn)))
         throw new ConflictException('Review the unfinished app operation before deleting its backups.');
-      await this.backups.deleteBackup(params.appUrn, params.filename);
+      await withAppChange(params.appUrn, () => this.backups.deleteBackup(params.appUrn, params.filename), 'backup');
     } finally {
       release?.();
       leave();
@@ -501,15 +523,15 @@ export class AppLifecycleService {
   }
 
   public async updateApp(params: { appUrn: AppUrn; performBackup: boolean }) {
-    return this.admitAppRequest(params.appUrn, () => this.updateAppHandler.execute(params.appUrn, { performBackup: params.performBackup }));
+    return this.admitAppRequest(params.appUrn, 'update', () => this.updateAppHandler.execute(params.appUrn, { performBackup: params.performBackup }));
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, () => this.backupAppHandler.execute(params.appUrn));
+    return this.admitAppRequest(params.appUrn, 'backup', () => this.backupAppHandler.execute(params.appUrn));
   }
 
   public async restoreApp(params: { appUrn: AppUrn; filename: string }) {
-    return this.admitAppRequest(params.appUrn, () => this.restoreAppHandler.execute(params.appUrn, { filename: params.filename }));
+    return this.admitAppRequest(params.appUrn, 'restore', () => this.appState.restore(params.appUrn, params.filename));
   }
 
   async getAppsWithAvailableUpdates() {
@@ -522,16 +544,24 @@ export class AppLifecycleService {
     );
   }
 
-  async updateAllApps() {
-    const availableUpdates = await this.getAppsWithAvailableUpdates();
-    for (const { app } of availableUpdates) {
+  /** One app that cannot be changed does not keep the others from it. Only when a backup holds all of them, that is the answer. */
+  private async forEach(apps: AppUrn[], operation: (appUrn: AppUrn) => Promise<unknown>) {
+    let held: unknown;
+    for (const appUrn of apps) {
       try {
-        const appUrn = createAppUrn(app.appName, app.appStoreSlug);
-        await this.updateApp({ appUrn, performBackup: true });
-      } catch (e) {
-        this.logger.error(`Failed to update app ${app.id}`, e);
+        await operation(appUrn);
+        held = null;
+      } catch (error) {
+        if (held !== null && error instanceof AppHeldException) held = error;
+        this.logger.warn(`A bulk app action failed for ${appUrn}. Review its app task before retrying.`, error);
       }
     }
+    if (held) throw held;
+  }
+
+  async updateAllApps() {
+    const apps = (await this.getAppsWithAvailableUpdates()).map(({ app }) => createAppUrn(app.appName, app.appStoreSlug));
+    await this.forEach(apps, (appUrn) => this.updateApp({ appUrn, performBackup: true }));
   }
 
   private async forApps(status: 'running' | 'stopped', operation: (appUrn: AppUrn) => Promise<unknown>) {
@@ -539,21 +569,69 @@ export class AppLifecycleService {
     if (!release) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     try {
       const apps = (await this.appRepository.getApps()).filter((app) => app.status === status);
-      for (const app of apps) {
-        try {
-          await operation(createAppUrn(app.appName, app.appStoreSlug));
-        } catch {
-          this.logger.warn('A bulk app action failed. Review its app task before retrying.');
-        }
-      }
+      await this.forEach(
+        apps.map((app) => createAppUrn(app.appName, app.appStoreSlug)),
+        operation,
+      );
     } finally {
       release();
     }
   }
 
-  restartRunningApps() {
-    return this.forApps('running', (appUrn) => this.startApp({ appUrn, skipPull: true }));
+  /** A restore leaves the list of apps that ran when the backup was made. Each one leaves it when the outcome of its start is known. */
+  async startRestoredApps(directory = DATA_DIR) {
+    const file = path.join(directory, 'state', 'restored-apps.json');
+    const read = async (): Promise<{ ready: boolean; apps: AppUrn[]; requests?: Record<string, string> } | null> =>
+      JSON.parse(
+        await fs.promises.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+          if (isMissing(error)) return 'null';
+          throw error;
+        }),
+      );
+    let wanted = await read();
+    // Until the restore is final this Core can still be replaced by the previous one.
+    while (wanted && wanted.ready !== true) {
+      await pause(2000);
+      wanted = await read();
+    }
+    if (!wanted) return;
+    const requests = new Map(wanted.apps.map((appUrn) => [appUrn, wanted.requests?.[appUrn] ?? randomUUID()]));
+    let saved: Promise<void> = Promise.resolve();
+    const save = () => {
+      saved = saved.then(async () => {
+        if (!requests.size) return fs.promises.rm(file, { force: true });
+        const body = JSON.stringify({ ready: true, apps: [...requests.keys()], requests: Object.fromEntries(requests) });
+        await fs.promises.writeFile(`${file}.tmp`, body, { mode: 0o600 });
+        await fs.promises.rename(`${file}.tmp`, file);
+      });
+      return saved;
+    };
+    await save();
+    await Promise.all(
+      [...requests].map(async ([appUrn, requestId]) => {
+        await this.startUntilSettled(appUrn, requestId);
+        requests.delete(appUrn);
+        await save();
+      }),
+    );
   }
+
+  private async startUntilSettled(appUrn: AppUrn, requestId: string) {
+    for (let attempt = 0; ; attempt++) {
+      const task = (await this.tasks.read()).tasks.find(({ id }) => id === requestId);
+      if (task && ['succeeded', 'failed', 'cancelled'].includes(task.status)) return;
+      if (attempt) await pause(Math.min(attempt * 5000, 300_000));
+      try {
+        if ((await this.appEventsQueue.unfinishedRequests()).has(requestId)) continue;
+        const { finished } = await this.admit(appUrn, 'start', () => this.appState.start(appUrn, { requestId }));
+        await finished;
+      } catch (error) {
+        if (error instanceof HttpException && error.getStatus() === HttpStatus.NOT_FOUND) return;
+        if (!attempt) this.logger.warn(`${appUrn} could not be started after the restore yet.`, error);
+      }
+    }
+  }
+
   startAllApps() {
     return this.forApps('stopped', (appUrn) => this.startApp({ appUrn, skipPull: true }));
   }

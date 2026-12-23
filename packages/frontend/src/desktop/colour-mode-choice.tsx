@@ -1,5 +1,6 @@
 import { IconDeviceDesktop, IconMoon, IconSun } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { ColourMode } from './colour-mode';
 import './colour-mode-choice.css';
@@ -22,7 +23,7 @@ export function ColourModeChoice({
   ] as const;
   return (
     <div className="orbis-colour-mode-setting" data-compact={compact || undefined}>
-      <fieldset className="orbis-colour-mode-choice" aria-label="Display mode">
+      <SelectionGroup as="fieldset" className="orbis-colour-mode-choice" aria-label="Display mode">
         {choices.map(({ value, label, Icon }) => (
           <Button
             key={value}
@@ -36,7 +37,7 @@ export function ColourModeChoice({
             <span>{label}</span>
           </Button>
         ))}
-      </fieldset>
+      </SelectionGroup>
       <div className="orbis-colour-mode-oled">
         <Switch data-setting-focus="oled" label="Use OLED blacks" checked={oledDark} onCheckedChange={(next) => onChange({ mode, oledDark: next })} />
         <small>Applies whenever the active colour mode is dark.</small>

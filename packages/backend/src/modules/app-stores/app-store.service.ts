@@ -193,13 +193,4 @@ export class AppStoreService {
       return created;
     });
   }
-
-  public async getAppCountForStore(slug: string) {
-    return this.appStoreRepository.getAppCountForStore(slug);
-  }
-
-  public async deleteAllRepos() {
-    const removed = await this.repoHelpers.deleteAllRepos();
-    if (!removed.success) throw new TranslatableError('APP_STORE_DELETE_ERROR', {}, HttpStatus.INTERNAL_SERVER_ERROR);
-  }
 }

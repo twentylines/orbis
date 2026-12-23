@@ -1,90 +1,44 @@
-import './elements.css';
-import { removeTableRow, revealTableAction } from './reveal-table-action';
-import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/Table';
-import type { dynamicComposeSchemaArk } from '@runtipi/common/schemas';
-import { IconX } from '@tabler/icons-react';
-import clsx from 'clsx';
-import { useFieldArray, type Control, type FieldErrors, type UseFormRegister } from 'react-hook-form';
-import { Tooltip } from 'react-tooltip';
+import { useFieldArray } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { ConfigTable, InputCell, trimmed, type ServiceConfigProps } from './config-fields';
 
-type Props = {
-  control: Control<typeof dynamicComposeSchemaArk.infer>;
-  register: UseFormRegister<typeof dynamicComposeSchemaArk.infer>;
-  serviceIndex: number;
-  errors?: FieldErrors<typeof dynamicComposeSchemaArk.infer>;
-};
-
-export const EnvironmentConfig = ({ errors, serviceIndex, control, register }: Props) => {
+export const EnvironmentConfig = ({ errors, serviceIndex, control, register }: ServiceConfigProps) => {
   const { t } = useTranslation();
-  const { fields, append, remove } = useFieldArray({
-    control,
-    name: `services.${serviceIndex}.environment`,
-  });
+  const name = `services.${serviceIndex}.environment` as const;
+  const { fields, append, remove } = useFieldArray({ control, name });
+  const rowErrors = errors?.services?.[serviceIndex]?.environment;
 
   return (
-    <div className="row g-4">
-      <div className="col-12 service-config-group">
-        <div className="service-config-toolbar mb-3">
-          <div>
-            <Tooltip className="tooltip" anchorSelect=".my-env-vars">
-              {t('MULTI_SERVICE_ENVIRONMENT_TITLE_TOOLTIP')}
-            </Tooltip>
-            {t('MULTI_SERVICE_ENVIRONMENT_TITLE')} <span className="ms-1 form-help my-env-vars">?</span>
-          </div>
-          <Button type="button" onClick={() => append({ key: '', value: '' })} size="sm">
-            {t('MULTI_SERVICE_ENVIRONMENT_ADD_VARIABLE')}
-          </Button>
-        </div>
-        <Table className={clsx('service-config-table border p-1', { 'd-none': fields.length === 0 })}>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('MULTI_SERVICE_ENVIRONMENT_KEY')}</TableHead>
-              <TableHead>{t('MULTI_SERVICE_ENVIRONMENT_VALUE')}</TableHead>
-              <TableHead className="service-config-actions-cell" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {fields.map((field, index) => (
-              <TableRow key={field.id}>
-                <TableCell scope="row" className="w-50">
-                  <Input
-                    {...register(`services.${serviceIndex}.environment.${index}.key`, { setValueAs: (v) => v.trim() || undefined })}
-                    aria-label={`${t('MULTI_SERVICE_ENVIRONMENT_KEY')} ${index + 1}`}
-                    error={t(errors?.services?.[serviceIndex]?.environment?.[index]?.key?.message as string)}
-                    placeholder="KEY"
-                    className="table-row-input"
-                  />
-                </TableCell>
-                <TableCell className="w-50">
-                  <Input
-                    {...register(`services.${serviceIndex}.environment.${index}.value`, { setValueAs: (v) => v.trim() || undefined })}
-                    aria-label={`${t('MULTI_SERVICE_ENVIRONMENT_VALUE')} ${index + 1}`}
-                    error={t(errors?.services?.[serviceIndex]?.environment?.[index]?.value?.message as string)}
-                    placeholder="value"
-                    className="table-row-input"
-                  />
-                </TableCell>
-                <TableCell className="align-middle service-config-actions-cell">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={(event) => removeTableRow(event, () => remove(index))}
-                    onFocus={revealTableAction}
-                    className="btn-action service-config-remove"
-                    aria-label={`${t('APP_ACTION_REMOVE')}: ${t('MULTI_SERVICE_ENVIRONMENT_TITLE')} ${index + 1}`}
-                  >
-                    <IconX size={20} aria-hidden="true" />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-        {fields.length === 0 && <div className="text-muted small">{t('MULTI_SERVICE_ENVIRONMENT_NO_VARIABLES')}</div>}
-      </div>
-    </div>
+    <ConfigTable
+      title={t('MULTI_SERVICE_ENVIRONMENT_TITLE')}
+      hint={t('MULTI_SERVICE_ENVIRONMENT_TITLE_TOOLTIP')}
+      anchor="my-env-vars"
+      addLabel={t('MULTI_SERVICE_ENVIRONMENT_ADD_VARIABLE')}
+      emptyLabel={t('MULTI_SERVICE_ENVIRONMENT_NO_VARIABLES')}
+      columns={[t('MULTI_SERVICE_ENVIRONMENT_KEY'), t('MULTI_SERVICE_ENVIRONMENT_VALUE')]}
+      rows={fields}
+      onAdd={() => append({ key: '', value: '' })}
+      onRemove={remove}
+    >
+      {(index) => (
+        <>
+          <InputCell
+            {...register(`${name}.${index}.key`, trimmed)}
+            scope="row"
+            width="w-50"
+            aria-label={`${t('MULTI_SERVICE_ENVIRONMENT_KEY')} ${index + 1}`}
+            error={t(rowErrors?.[index]?.key?.message as string)}
+            placeholder="KEY"
+          />
+          <InputCell
+            {...register(`${name}.${index}.value`, trimmed)}
+            width="w-50"
+            aria-label={`${t('MULTI_SERVICE_ENVIRONMENT_VALUE')} ${index + 1}`}
+            error={t(rowErrors?.[index]?.value?.message as string)}
+            placeholder="value"
+          />
+        </>
+      )}
+    </ConfigTable>
   );
 };

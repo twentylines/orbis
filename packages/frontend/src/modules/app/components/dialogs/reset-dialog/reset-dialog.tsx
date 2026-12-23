@@ -1,14 +1,13 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { resetAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
-import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
 interface IProps {
@@ -20,14 +19,13 @@ interface IProps {
 }
 export const ResetDialog: React.FC<IProps> = ({ anchor, menuItem, info, isOpen, onClose }) => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
 
   const resetMutation = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
     ...resetAppMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
     onMutate: () => {
       setOptimisticStatus('resetting', info.urn);
       onClose();

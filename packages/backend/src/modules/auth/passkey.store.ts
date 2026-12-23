@@ -1,3 +1,5 @@
+import { SHA256 } from '@/common/values';
+import { isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -6,7 +8,7 @@ import { BadRequestException, Inject, Injectable, ServiceUnavailableException } 
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { PasskeySnapshotError, pinPasskeySnapshot } from './passkey-snapshot';
-import { credentialWriters } from '../sentinel-recovery/writer-gate';
+import { credentialWriters } from './credential-writers';
 
 const base64 = type('string > 0 & string <= 2048').narrow((v) => /^[A-Za-z0-9_-]+$/.test(v));
 const credentialSchema = type({
@@ -24,7 +26,7 @@ const credentialSchema = type({
 const userKeys = type({
   handle: base64,
   credentials: credentialSchema.array().narrow((v) => v.length <= 10),
-  'totpAfterPasskey?': type('string').narrow((v) => /^[a-f0-9]{64}$/.test(v)),
+  'totpAfterPasskey?': type(SHA256),
 }).onUndeclaredKey('reject');
 const schema = type({
   version: '1',
@@ -69,25 +71,15 @@ export class PasskeyStore {
   }
   private async read() {
     try {
-      const parent = await fs.lstat(path.dirname(this.file()));
-      if (!parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) !== 0 || (process.getuid && parent.uid !== process.getuid()))
-        throw new Error();
-      const stat = await fs.lstat(this.file());
-      if (
-        !stat.isFile() ||
-        stat.isSymbolicLink() ||
-        stat.size > 512 * 1024 ||
-        (stat.mode & 0o077) !== 0 ||
-        (process.getuid && stat.uid !== process.getuid())
-      )
-        throw new Error();
-      const value = schema(JSON.parse(await fs.readFile(this.file(), 'utf8')));
+      if (!isPrivateDirectory(await fs.lstat(path.dirname(this.file())))) throw new Error();
+      const { bytes } = await readPrivateFile(this.file(), { maximum: 512 * 1024 });
+      const value = schema(JSON.parse(bytes.toString()));
       if (value instanceof type.errors) throw new Error();
       const ids = Object.values(value.users).flatMap((u) => u.credentials.map((c) => c.id));
       if (new Set(ids).size !== ids.length) throw new Error();
       this.state = value;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.unavailable = true;
+      if (!isMissing(error)) this.unavailable = true;
     }
   }
   async snapshot() {
@@ -208,7 +200,7 @@ export class PasskeyStore {
                     const info = await fs.lstat(name, { bigint: true });
                     return { name, seal: [info.dev, info.ino, info.uid, info.gid, info.mode].join(':') };
                   } catch (error) {
-                    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+                    if (isMissing(error)) return null;
                     throw error;
                   }
                 }),
@@ -253,15 +245,8 @@ export class PasskeyStore {
                   await checkParents();
                   finalPin = await pinPasskeySnapshot(dataDir, before);
                   checkScope();
-                  const parent = await fs.lstat(directory);
+                  if (!isPrivateDirectory(await fs.lstat(directory))) throw new Error();
                   checkScope();
-                  if (
-                    !parent.isDirectory() ||
-                    parent.isSymbolicLink() ||
-                    (parent.mode & 0o077) !== 0 ||
-                    (process.getuid && parent.uid !== process.getuid())
-                  )
-                    throw new Error();
                   const handle = await fs.open(temporary, 'wx', 0o600);
                   try {
                     checkScope();
@@ -361,19 +346,6 @@ export class PasskeyStore {
         });
       this.queue = task;
       return task;
-    });
-  }
-  removeAll(userId: number) {
-    return this.change((next) => {
-      if (next.users[userId]) {
-        next.users[userId].credentials = [];
-        delete next.users[userId].totpAfterPasskey;
-      }
-    });
-  }
-  clearTotpAfterPasskey(userId: number) {
-    return this.change((next) => {
-      if (next.users[userId]) delete next.users[userId].totpAfterPasskey;
     });
   }
 }

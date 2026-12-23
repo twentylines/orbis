@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readTarArchive, type TarEntry } from '@/core/archive/tar-metadata';
+import { pax } from './tar.fixture';
 
 const octal = (value: number, width: number) => Buffer.from(`${value.toString(8).padStart(width - 1, '0')}\0`);
 const base256 = (value: bigint, width: number) => {
@@ -30,12 +31,6 @@ const header = (name: string, kind = '0', data = Buffer.alloc(0), fields: Record
   const checksum = block.reduce((sum, byte) => sum + byte, 0);
   block.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8);
   return Buffer.concat([block, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
-};
-const pax = (key: string, value: string) => {
-  const record = ` ${key}=${value}\n`;
-  let length = Buffer.byteLength(record) + 1;
-  while (String(length).length + Buffer.byteLength(record) !== length) length = String(length).length + Buffer.byteLength(record);
-  return Buffer.from(`${length}${record}`);
 };
 
 describe('opt-in tar attributes', () => {

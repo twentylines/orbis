@@ -24,6 +24,8 @@ import { TasksService } from '../tasks/tasks.service';
           workers: 3,
           eventSchema: appEventSchema,
           timeout: timeout,
+          held: true,
+          begins: true,
           observer: { queued: (event) => tasks.enqueue(event), unconfirmed: (event) => tasks.unconfirmed(event) },
         });
       },

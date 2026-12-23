@@ -2,7 +2,8 @@ import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
 import { convertLegacyToYaml } from '@runtipi/common/schemas/utils/convert-legacy-schema';
 import { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
 import { useEffect, useState, useCallback } from 'react';
-import { useMultiServiceStore } from '@/stores/multiServiceStore';
+import type { MultiServiceStore } from '@/stores/multiServiceStore';
+import { useStore } from 'zustand';
 import { CodeEditor } from '@/components/code-editor/code-editor';
 import { yaml as yamlLang } from '@codemirror/lang-yaml';
 import { json as jsonLang } from '@codemirror/lang-json';
@@ -15,10 +16,11 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs/tabs';
 import betterAjvErrors from 'better-ajv-errors';
 import Ajv from 'ajv/dist/2020';
 import { portableJsonSchema } from '@runtipi/common/schemas/portable-json-schema';
-import { readComposeYaml, structuredComposeFromYaml } from './compose-form-source';
+import { composeExtras as extrasOf, readComposeYaml, structuredComposeFromYaml } from './compose-form-source';
 
 type Props = {
-  onChange: (value: string, format: 'yaml' | 'json', error?: string) => void;
+  store: MultiServiceStore;
+  onChange: (value: string, format: 'yaml' | 'json', extras: Record<string, unknown>, error?: string) => void;
   initialFormat?: 'yaml' | 'json';
   initialYaml?: string;
   yamlOnly?: boolean;
@@ -31,9 +33,9 @@ const validateJson = ajv.compile(jsonSchema);
 const yamlExtensions = [yamlLang(), EditorView.lineWrapping];
 const jsonExtensions = [jsonLang(), EditorView.lineWrapping];
 
-export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, yamlOnly = false }: Props) => {
+export const ComposeEditor = ({ store, onChange, initialFormat = 'yaml', initialYaml, yamlOnly = false }: Props) => {
   const { t } = useTranslation();
-  const { services, composeExtras, setIsDirty, isDirty: isDirtyStore } = useMultiServiceStore();
+  const { services, composeExtras, setIsDirty, isDirty: isDirtyStore } = useStore(store);
   const [error, setError] = useState<string | undefined>(undefined);
   const [formatNotice, setFormatNotice] = useState<string>();
   const [format, setFormat] = useState<'yaml' | 'json'>(initialYaml === undefined ? initialFormat : 'yaml');
@@ -69,8 +71,11 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
     }
   });
 
+  // JSON shows the services only, so the options around them stay with the YAML of the same draft.
+  const [draftExtras, setDraftExtras] = useState(composeExtras);
+
   const checkDirty = useCallback(
-    (currentVal: string, currentFormat: 'yaml' | 'json', parsedYaml?: unknown) => {
+    (currentVal: string, currentFormat: 'yaml' | 'json', extras: Record<string, unknown>, parsedYaml?: unknown) => {
       if (initialYaml !== undefined) {
         setIsDirty(currentVal !== initialYaml);
         return;
@@ -82,9 +87,14 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
           return;
         }
 
+        if (JSON.stringify(extras) !== JSON.stringify(composeExtras)) {
+          setIsDirty(true);
+          return;
+        }
+
         if (currentFormat === 'yaml') {
           const editorObj = deepClean(parsedYaml);
-          const storeYaml = getCanonicalStoreYamlObject();
+          const storeYaml = deepClean(getCanonicalStoreYamlObject());
           const isDirty = JSON.stringify(editorObj) !== JSON.stringify(storeYaml);
 
           setIsDirty(isDirty);
@@ -100,13 +110,14 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
         setIsDirty(true);
       }
     },
-    [getCanonicalStoreObject, getCanonicalStoreYamlObject, initialYaml, setIsDirty],
+    [composeExtras, getCanonicalStoreObject, getCanonicalStoreYamlObject, initialYaml, setIsDirty],
   );
 
   const validateInput = useCallback(
     (newValue: string, currentFormat: 'yaml' | 'json') => {
       let currentError: string | undefined;
       let parsedYaml: unknown;
+      let extras = draftExtras;
 
       if (newValue) {
         try {
@@ -117,7 +128,8 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
             if (res instanceof type.errors) {
               currentError = res.summary;
             } else {
-              currentError = undefined;
+              extras = extrasOf(res);
+              setDraftExtras(extras);
             }
           } else {
             const parsedValue = JSON.parse(newValue);
@@ -141,13 +153,13 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
       if (currentError) {
         setIsDirty(true);
       } else {
-        checkDirty(newValue, currentFormat, parsedYaml);
+        checkDirty(newValue, currentFormat, extras, parsedYaml);
       }
 
       setError(currentError);
-      onChange(newValue, currentFormat, currentError);
+      onChange(newValue, currentFormat, extras, currentError);
     },
-    [checkDirty, onChange, setIsDirty, t],
+    [checkDirty, draftExtras, onChange, setIsDirty, t],
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only want to run on mount
@@ -198,9 +210,7 @@ export const ComposeEditor = ({ onChange, initialFormat = 'yaml', initialYaml, y
       } else {
         const parsedJson = JSON.parse(jsonValue);
         const legacyInput = { ...parsedJson, schemaVersion: 2 };
-        const parsedYaml = readComposeYaml(yamlValue) as Record<string, unknown>;
-        const yamlExtras = Object.fromEntries(Object.entries(parsedYaml).filter(([key]) => key !== 'services' && key !== 'x-runtipi'));
-        const yamlObj = { ...convertLegacyToYaml(legacyInput), ...yamlExtras };
+        const yamlObj = { ...convertLegacyToYaml(legacyInput), ...draftExtras };
         const newYaml = stringify(yamlObj, { nullStr: '' });
 
         setYamlValue(newYaml);

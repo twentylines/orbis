@@ -1,3 +1,4 @@
+import { withAppChange } from '@/common/app-changes';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { AppsRepository } from '../apps/apps.repository';
@@ -30,7 +31,11 @@ export class UserConfigService {
     };
   }
 
-  async updateUserConfig(appUrn: AppUrn, updateUserConfigDto: UpdateUserConfigDto) {
+  updateUserConfig(appUrn: AppUrn, updateUserConfigDto: UpdateUserConfigDto) {
+    return withAppChange(appUrn, () => this.writeUserConfig(appUrn, updateUserConfigDto));
+  }
+
+  private async writeUserConfig(appUrn: AppUrn, updateUserConfigDto: UpdateUserConfigDto) {
     const userComposeFile = await this.appFilesManager.getUserComposeFile(appUrn);
     if (!(await this.filesystem.writePrivateTextFile(userComposeFile.path, updateUserConfigDto.dockerCompose)))
       throw new Error('The user Compose file could not be saved.');

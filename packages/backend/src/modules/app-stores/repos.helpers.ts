@@ -5,8 +5,6 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
-import git from 'isomorphic-git';
-import { withGitHttp } from './git-http';
 import { nativeGit } from './native-git';
 import { withAppRepositoryCustody, withAppRepositoryWriter } from './app-store-lock';
 
@@ -57,7 +55,13 @@ export class ReposHelpers {
    */
   private handleRepoError(err: unknown) {
     if (err instanceof Error) {
-      this.logger.error(err);
+      if (err.name === 'AbortError') {
+        this.logger.info('The download of the app catalogue ends because Orbis stops. It starts again with Orbis.');
+        return { success: false, message: err.message };
+      }
+      // Git explains itself in its last line. The command and our own call stack say nothing about why.
+      const reason = (err as Error & { stderr?: string }).stderr?.trim().split('\n').at(-1);
+      this.logger.error(reason ? `The app catalogue could not be downloaded: ${reason}` : err);
       return { success: false, message: err.message };
     }
 
@@ -92,11 +96,7 @@ export class ReposHelpers {
       const repoPath = path.join(dataDir, 'repos', id);
 
       if (await this.filesystem.pathExists(repoPath)) {
-        if (process.env.NODE_ENV === 'production') {
-          await nativeGit.resolveRef(repoPath, 'HEAD');
-        } else {
-          await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
-        }
+        await nativeGit.resolveRef(repoPath, 'HEAD');
         await this.ensureDirectoryWithPermissions(path.dirname(repoPath));
         this.logger.debug(`Repo ${url} already exists`);
         return { success: true, message: '' };
@@ -114,21 +114,7 @@ export class ReposHelpers {
       await this.ensureDirectoryWithPermissions(path.dirname(repoPath));
       const clonePath = await fs.promises.mkdtemp(path.join(path.dirname(repoPath), `.${id}-clone-`));
       stagingPath = clonePath;
-      if (process.env.NODE_ENV === 'production') {
-        await nativeGit.clone({ dir: clonePath, url: repoUrl, ref: branch || undefined });
-      } else {
-        await withGitHttp((http) =>
-          git.clone({
-            fs,
-            http,
-            dir: clonePath,
-            url: repoUrl,
-            singleBranch: true,
-            depth: 1,
-            ref: branch || undefined,
-          }),
-        );
-      }
+      await nativeGit.clone({ dir: clonePath, url: repoUrl, ref: branch || undefined });
 
       await withAppRepositoryCustody(path.resolve(repoPath), () => fs.promises.rename(clonePath, repoPath));
       stagingPath = undefined;
@@ -168,73 +154,24 @@ export class ReposHelpers {
 
       this.logger.debug(`Pulling repo ${repoUrl} to ${repoPath}`);
 
-      const currentBranch =
-        process.env.NODE_ENV === 'production'
-          ? await nativeGit.currentBranch(repoPath)
-          : await git.currentBranch({
-              fs,
-              dir: repoPath,
-              fullname: false,
-            });
+      const currentBranch = await nativeGit.currentBranch(repoPath);
       if (!currentBranch) {
         return { success: false, message: `No current branch found for repo ${slug}` };
       }
-      const previousSha =
-        process.env.NODE_ENV === 'production'
-          ? await nativeGit.resolveRef(repoPath, 'HEAD')
-          : await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+      const previousSha = await nativeGit.resolveRef(repoPath, 'HEAD');
       const remoteBranchRef = `origin/${currentBranch}`;
 
-      if (process.env.NODE_ENV === 'production') {
-        await nativeGit.fetch({ dir: repoPath, url: remoteUrl ?? repoUrl, ref: currentBranch });
-      } else {
-        const fetchResult = await withGitHttp((http) =>
-          git.fetch({
-            fs,
-            http,
-            dir: repoPath,
-            url: remoteUrl,
-            ref: currentBranch,
-            depth: 1,
-            singleBranch: true,
-            tags: false,
-          }),
-        );
-        this.logger.debug('Fetch result:', fetchResult, 'Current branch:', currentBranch);
-      }
-      const targetSha =
-        process.env.NODE_ENV === 'production'
-          ? await nativeGit.resolveRef(repoPath, remoteBranchRef)
-          : await git.resolveRef({
-              fs,
-              dir: repoPath,
-              ref: remoteBranchRef,
-            });
+      await nativeGit.fetch({ dir: repoPath, url: remoteUrl ?? repoUrl, ref: currentBranch });
+      const targetSha = await nativeGit.resolveRef(repoPath, remoteBranchRef);
       this.logger.debug('Target SHA:', targetSha);
       await withAppRepositoryCustody(path.resolve(repoPath), async () => {
-        const activeBranch =
-          process.env.NODE_ENV === 'production'
-            ? await nativeGit.currentBranch(repoPath)
-            : await git.currentBranch({ fs, dir: repoPath, fullname: false });
-        const activeSha =
-          process.env.NODE_ENV === 'production'
-            ? await nativeGit.resolveRef(repoPath, 'HEAD')
-            : await git.resolveRef({ fs, dir: repoPath, ref: 'HEAD' });
+        const activeBranch = await nativeGit.currentBranch(repoPath);
+        const activeSha = await nativeGit.resolveRef(repoPath, 'HEAD');
         if (activeBranch !== currentBranch || activeSha !== previousSha) throw new Error('The retained app catalogue changed during fetch.');
         try {
-          if (process.env.NODE_ENV === 'production') {
-            await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: targetSha });
-          } else {
-            await git.branch({ fs, dir: repoPath, ref: currentBranch, object: targetSha, force: true });
-            await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
-          }
+          await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: targetSha });
         } catch (error) {
-          if (process.env.NODE_ENV === 'production') {
-            await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: previousSha });
-          } else {
-            await git.branch({ fs, dir: repoPath, ref: currentBranch, object: previousSha, force: true });
-            await git.checkout({ fs, dir: repoPath, ref: currentBranch, force: true });
-          }
+          await nativeGit.resetBranch({ dir: repoPath, branch: currentBranch, sha: previousSha });
           throw error;
         }
       });
@@ -271,17 +208,5 @@ export class ReposHelpers {
     } catch (err) {
       return this.handleRepoError(err);
     }
-  }
-
-  public async deleteAllRepos() {
-    const { dataDir } = this.configuration.get('directories');
-    const repos = await this.filesystem.listFiles(path.join(dataDir, 'repos'));
-
-    const failed: string[] = [];
-    for (const repo of repos) {
-      if (!(await this.deleteRepo(repo)).success) failed.push(repo);
-    }
-
-    return { success: failed.length === 0, message: failed.join(', ') };
   }
 }

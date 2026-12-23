@@ -1,3 +1,4 @@
+import { withAppChange } from '@/common/app-changes';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -30,7 +31,11 @@ export class AppConfigService {
     return path.join(dataDir, 'apps', appStoreId, appName, APP_REL_COMPOSE_FILENAME);
   }
 
-  async updateAppConfig(appUrn: AppUrn, dto: UpdateAppConfigDto) {
+  updateAppConfig(appUrn: AppUrn, dto: UpdateAppConfigDto) {
+    return withAppChange(appUrn, () => this.writeAppConfig(appUrn, dto));
+  }
+
+  private async writeAppConfig(appUrn: AppUrn, dto: UpdateAppConfigDto) {
     if (this.configService.get('demoMode')) {
       throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     }
@@ -119,7 +124,11 @@ export class AppConfigService {
     };
   }
 
-  async syncWithTemplate(appUrn: AppUrn) {
+  syncWithTemplate(appUrn: AppUrn) {
+    return withAppChange(appUrn, () => this.copyTemplate(appUrn));
+  }
+
+  private async copyTemplate(appUrn: AppUrn) {
     if (this.configService.get('demoMode')) {
       throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     }

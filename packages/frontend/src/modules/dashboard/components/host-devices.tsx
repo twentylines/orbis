@@ -1,13 +1,14 @@
+import { useReadingRetry } from './use-reading-retry';
+import { readJson } from '@/lib/dashboard-json';
 import { readingSchedule } from '@/desktop/telemetry';
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
-import { Fragment, memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useRef, useState } from 'react';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import type { OpenDeviceHistory } from './host-device-history';
 import { useNetworkWarmup } from './network-rate-warmup';
 import './host-devices.css';
@@ -32,12 +33,6 @@ function HistoryButton({ kind, name, onHistory }: { kind: 'network' | 'disk'; na
       View history
     </button>
   );
-}
-
-async function loadHostDevices(signal: AbortSignal, path: string): Promise<HostTelemetry> {
-  const response = await dashboardFetch(path, { credentials: 'include', signal });
-  if (!response.ok) throw new Error('Unable to read host devices');
-  return response.json();
 }
 
 function Facts({ values }: { values: [string, string][] }) {
@@ -111,9 +106,9 @@ export function useHostReadings(active = true) {
   const streamFresh = useConnectionStore((state) => state.hostTelemetryFresh);
   const path = useServerPath()('/api/system/host-telemetry');
   const isLocal = path === '/api/system/host-telemetry';
-  return useQuery({
+  return useQuery<HostTelemetry>({
     queryKey: ['host-telemetry', path],
-    queryFn: ({ signal }) => loadHostDevices(signal, path),
+    queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host devices'),
     enabled: visible && active,
     ...readingSchedule(isLocal && streamFresh),
   });
@@ -138,15 +133,7 @@ export const HostDevices = memo(function HostDevices({ onHistory }: { onHistory:
     (kind === 'all' || kind === 'disks' ? disks.length : 0);
   const returned = ready ? (kind === 'all' ? ready.filesystems.length + ready.network.length + ready.disks.length : ready[kind].length) : 0;
   const heading = useRef<HTMLHeadingElement>(null);
-  const retry = useRef<HTMLButtonElement>(null);
-  const retryFocus = useRef(false);
-  useEffect(() => {
-    if (query.isFetching || !retryFocus.current) return;
-    retryFocus.current = false;
-    const active = document.activeElement;
-    if (active !== document.body && active !== retry.current) return;
-    (ready && !query.isError ? heading.current : retry.current)?.focus({ preventScroll: true });
-  }, [query.isFetching, query.isError, ready]);
+  const retry = useReadingRetry(query, Boolean(ready), heading);
   return (
     <section className="desktop-host-devices" aria-labelledby="host-devices-title">
       <header className="host-devices-heading">
@@ -163,18 +150,7 @@ export const HostDevices = memo(function HostDevices({ onHistory }: { onHistory:
           <p>
             {query.isError ? 'Host readings could not be refreshed. Previous values may be stale.' : data?.available === false ? data.reason : ''}
           </p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            ref={retry}
-            onClick={() => {
-              retryFocus.current = document.activeElement === retry.current;
-              void query.refetch();
-            }}
-            disabled={query.isFetching}
-          >
-            {query.isFetching ? 'Checking…' : 'Retry'}
-          </button>
+          {retry}
         </div>
       ) : null}
       {ready ? (

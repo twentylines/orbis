@@ -1,25 +1,33 @@
-.orbis-app-launcher {
+.orbis-app-launcher,
+.app-launcher-body {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.orbis-app-launcher,
+.app-split-picker {
   position: fixed;
   margin: 0;
-  padding: 0;
+  border: 0;
+  border-radius: 22px;
+}
+.orbis-app-launcher {
   z-index: 45;
   top: calc(var(--orbis-bar-bottom, 90px) + 20px);
   right: auto;
-  display: flex;
-  flex-direction: column;
   min-width: 0;
   max-width: calc(100vw - 32px);
   color: var(--desktop-ink);
   background: transparent;
-  border: 0;
-  border-radius: 22px;
   box-shadow: none;
-  overflow: hidden;
   transform-origin: top left;
   container-type: inline-size;
 }
 .orbis-app-launcher[data-minimizing="true"],
-.orbis-app-launcher[data-closing="true"] {
+.orbis-app-launcher[data-closing="true"],
+.orbis-app-launcher[data-gesturing] .app-window-frame,
+.app-split-picker[data-leaving="true"] {
   pointer-events: none;
 }
 .app-launcher-controls {
@@ -40,14 +48,12 @@
   color: var(--desktop-chrome-ink);
   background: var(--desktop-chrome);
   backdrop-filter: var(--desktop-glass-chrome-filter);
-  -webkit-backdrop-filter: var(--desktop-glass-chrome-filter);
   border-bottom: 1px solid var(--desktop-line);
   font-size: 0.8125rem;
 }
 .orbis-app-launcher .app-launcher-close {
   width: 40px;
   min-width: 40px;
-  min-height: 40px;
   margin: 0;
   padding: 0;
   flex: none;
@@ -56,8 +62,6 @@
   border-color: color-mix(in srgb, var(--desktop-chrome-ink) 14%, transparent);
 }
 .orbis-app-launcher .app-launcher-close > svg {
-  display: block;
-  flex: none;
   width: 20px;
   height: 20px;
   margin: 0;
@@ -66,20 +70,11 @@
   display: none;
 }
 .orbis-app-launcher .app-window-help-button:focus-visible {
-  outline: none;
-  box-shadow: none;
   background: color-mix(in srgb, var(--desktop-chrome-ink) 20%, transparent);
-}
-@media (forced-colors: active) {
-  .orbis-app-launcher .app-window-help-button:focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
 }
 @container (min-width: 880px) {
   .orbis-app-launcher .app-window-help-button {
     width: auto;
-    gap: 8px;
     padding-inline: 12px;
   }
   .app-window-help-button > span {
@@ -90,7 +85,6 @@
   z-index: 1100;
   min-width: 0;
   width: 15rem;
-  box-sizing: border-box;
   padding: 8px;
   overflow-y: auto;
   scroll-padding-block: 8px;
@@ -115,42 +109,43 @@
 }
 .app-launcher-body {
   position: relative;
-  display: flex;
-  flex-direction: column;
   gap: 20px;
   flex: 1;
   min-height: 0;
-  padding: 0;
-  overflow: hidden;
   overscroll-behavior: contain;
   scroll-padding: 8px;
   background: var(--desktop-surface);
 }
-.app-window-frame {
+.app-window-frame,
+.app-window-compatibility {
   display: block;
-  flex: 1;
   width: 100%;
   height: 100%;
-  min-width: 0;
   min-height: 0;
-  border: 0;
   background: var(--desktop-surface);
 }
-.app-window-loading-note {
+.app-window-frame {
+  flex: 1;
+  min-width: 0;
+}
+.app-window-loading-note,
+.app-window-recovery-panel {
   position: absolute;
   top: 12px;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--desktop-line);
+  animation: app-window-load-note 180ms ease-out;
+}
+.app-window-loading-note {
   left: 12px;
   z-index: 2;
-  max-width: calc(100% - 24px);
   padding: 8px 12px;
   color: var(--desktop-muted);
   background: var(--desktop-code-background);
-  border: 1px solid var(--desktop-line);
   border-radius: 10px;
   pointer-events: none;
   font-size: 0.8125rem;
   line-height: 1.5;
-  animation: app-window-load-note 180ms ease-out;
 }
 @keyframes app-window-load-note {
   from {
@@ -162,37 +157,11 @@
     transform: none;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .app-window-loading-note {
-    animation: none;
-  }
-}
-.app-window-recovery {
-  display: flex;
-  justify-content: flex-end;
-  flex: none;
-  padding: 3px 12px;
-  color: var(--desktop-muted);
-  background: var(--desktop-surface);
-  border-top: 1px solid var(--desktop-line);
-}
-.app-window-recovery .btn {
-  min-height: 36px;
-  margin: 0;
-  padding: 4px 8px;
-  color: inherit;
-  font-size: 0.8125rem;
-}
 .app-window-compatibility {
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
   padding: 0;
   overflow: auto;
   scrollbar-gutter: stable both-edges;
   color: var(--desktop-ink);
-  background: var(--desktop-surface);
   text-align: center;
 }
 .app-window-compatibility-content {
@@ -215,7 +184,8 @@
   max-width: 34em;
   margin: 0;
 }
-.app-window-compatibility p {
+.app-window-compatibility p,
+.app-window-recovery-content p {
   color: var(--desktop-muted);
 }
 .app-window-compatibility-actions {
@@ -238,14 +208,9 @@
 .app-window-compatibility .app-window-alternatives {
   justify-content: center;
 }
-.app-window-alternatives .btn {
-  min-height: 44px;
-  white-space: normal;
+.app-window-alternatives .btn,
+.app-opening-overrides strong {
   overflow-wrap: anywhere;
-}
-.orbis-app-launcher[hidden],
-.app-window-frame[hidden] {
-  display: none;
 }
 .orbis-app-launcher :focus-visible {
   outline: 3px solid var(--desktop-focus);
@@ -255,127 +220,6 @@
   outline: none;
   box-shadow: none;
 }
-.orbis-app-tray {
-  box-sizing: border-box;
-  align-self: end;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  --app-tray-inset: 7px;
-  --app-tray-item-width: 118px;
-  --app-tray-restore-width: 52px;
-  --app-tray-close-width: 52px;
-  --app-tray-item-gap: 4px;
-  --app-tray-item-inset: 5px;
-  flex: none;
-  width: var(--orbis-dock-side-width, var(--orbis-app-tray-width, max-content));
-  height: var(--orbis-dock-side-height, 100%);
-  padding: calc(var(--app-tray-inset) - 4px * var(--orbis-dock-fold, 0));
-  margin: 0;
-  border: 1px solid transparent;
-  border-radius: calc(var(--orbis-dock-radius, 20px) + (28px - var(--orbis-dock-radius, 20px)) * var(--orbis-dock-fold, 0));
-  background: var(--desktop-chrome);
-  box-shadow: 0 18px 45px rgba(6, 27, 26, 0.34);
-  backdrop-filter: var(--desktop-chrome-filter);
-  -webkit-backdrop-filter: var(--desktop-chrome-filter);
-  color: var(--desktop-chrome-ink);
-}
-.orbis-app-tray[hidden] {
-  display: none;
-}
-.orbis-app-tray[data-compact] {
-  --app-tray-item-width: 76px;
-  --app-tray-restore-width: 44px;
-  --app-tray-close-width: 26px;
-  --app-tray-item-gap: 2px;
-  --app-tray-item-inset: 2px;
-}
-.app-tray-list {
-  display: flex;
-  gap: 6px;
-  min-width: 0;
-  max-width: 100%;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scroll-padding-inline: 8px;
-  scrollbar-width: none;
-  scroll-snap-type: x mandatory;
-}
-.app-tray-list::-webkit-scrollbar {
-  display: none;
-}
-.app-tray-item {
-  display: flex;
-  align-items: center;
-  gap: calc(var(--app-tray-item-gap) * (1 - var(--orbis-dock-fold, 0)));
-  flex: none;
-  padding: calc(var(--app-tray-item-inset) + (2px - var(--app-tray-item-inset)) * var(--orbis-dock-fold, 0));
-  border-radius: var(--orbis-dock-item-radius, 14px);
-  background: color-mix(in srgb, var(--desktop-chrome-ink) 9%, transparent);
-  scroll-snap-align: start;
-}
-.orbis-app-tray .btn {
-  margin: 0;
-  min-height: 44px;
-  border: 0;
-  color: inherit;
-  background: transparent;
-  box-shadow: none;
-}
-.orbis-app-tray .btn:hover {
-  background: color-mix(in srgb, var(--desktop-chrome-ink) 12%, transparent);
-}
-.orbis-app-tray .app-tray-restore {
-  display: flex;
-  align-items: center;
-  gap: 0;
-  justify-content: center;
-  width: calc(var(--app-tray-restore-width) + (44px - var(--app-tray-restore-width)) * var(--orbis-dock-fold, 0));
-  min-width: 44px;
-  height: calc(52px - var(--orbis-dock-fold, 0) * 8px);
-  flex: none;
-  padding: 8px;
-}
-.orbis-app-tray .app-tray-close {
-  display: grid;
-  place-items: center;
-  width: calc(var(--app-tray-close-width) * (1 - var(--orbis-dock-fold, 0)));
-  min-width: 0;
-  height: calc(52px - var(--orbis-dock-fold, 0) * 8px);
-  padding: 0;
-  flex: none;
-  overflow: hidden;
-  opacity: max(0, calc(1 - var(--orbis-dock-fold, 0) * 2));
-}
-.desktop-dock[data-scroll-collapsed] .app-tray-close {
-  visibility: hidden;
-}
-.desktop .orbis-app-tray :is(.app-tray-restore, .app-tray-close) {
-  border-radius: calc(var(--orbis-dock-item-radius, 14px) - 5px);
-}
-.desktop .orbis-app-tray .btn:focus-visible {
-  outline: none;
-  background: color-mix(in srgb, var(--desktop-accent) 28%, var(--desktop-chrome));
-  box-shadow: none;
-}
-@media (forced-colors: active) {
-  .desktop .orbis-app-tray .btn:focus-visible {
-    outline: 2px solid Highlight;
-    outline-offset: -3px;
-  }
-}
-.app-tray-pair {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.app-tray-restore[data-flying="true"] .app-logo,
-.app-tray-pair [data-flying="true"] .app-logo {
-  opacity: 0;
-}
 
 .app-launcher-heading {
   display: flex;
@@ -383,25 +227,26 @@
   gap: 12px;
   min-width: 0;
 }
-.app-launcher-heading > div {
+.app-launcher-heading > div,
+.app-split-picker li,
+.app-opening-overrides li {
   min-width: 0;
+}
+.app-launcher-heading h2,
+.app-launcher-heading span {
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .app-launcher-heading h2 {
   margin: 0;
   font-size: 1rem;
-  line-height: 1.4;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .app-launcher-heading span {
   display: block;
   font-size: 0.75rem;
-  line-height: 1.4;
   opacity: 0.78;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .app-window-document {
   position: relative;
@@ -412,36 +257,34 @@
   min-height: 0;
 }
 .app-window-recovery-panel {
-  position: absolute;
-  top: 12px;
   right: auto;
   z-index: 3;
   width: 22.5rem;
-  max-width: calc(100% - 24px);
   max-height: calc(100% - 24px);
   overflow: auto;
   overscroll-behavior: contain;
   scroll-padding: 12px;
   padding: 20px;
-  border: 1px solid var(--desktop-line);
   border-radius: 16px;
   color: var(--desktop-ink);
   background: var(--desktop-surface);
   box-shadow: 0 12px 40px rgba(4, 15, 15, 0.25);
   backdrop-filter: var(--desktop-chrome-filter);
-  animation: app-window-load-note 180ms ease-out;
+}
+.app-window-activate,
+.app-window-resize {
+  position: absolute;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .app-window-activate {
-  position: absolute;
   inset: 0;
   z-index: 2;
   display: block;
   width: 100%;
   height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
   cursor: default;
 }
 .app-window-recovery-content {
@@ -462,16 +305,12 @@
   font-size: 0.8125rem;
   line-height: 1.5;
 }
-.app-window-recovery-content p {
-  color: var(--desktop-muted);
-}
 .orbis-app-launcher .app-window-recovery-close {
   position: absolute;
   top: 8px;
   right: 8px;
   width: 44px;
   height: 44px;
-  min-height: 44px;
   margin: 0;
   padding: 0;
   border-color: transparent;
@@ -510,9 +349,7 @@
 }
 .app-window-recovery-panel .btn {
   min-width: 0;
-  min-height: 44px;
   margin: 0;
-  white-space: normal;
   padding: 8px 12px;
   font-size: 0.8125rem;
   line-height: 1.45;
@@ -523,45 +360,31 @@
 .app-window-recovery-panel > .app-window-recovery-content > .btn {
   justify-self: start;
 }
-@media (prefers-reduced-motion: reduce) {
-  .app-window-recovery-panel {
-    animation: none;
-  }
-}
 .app-window-resize {
-  position: absolute;
   z-index: 4;
-  padding: 0;
-  border: 0;
-  margin: 0;
-  background: transparent;
   touch-action: none;
 }
 .app-window-resize[data-edge="n"] {
   top: 0;
-  left: 22px;
-  right: 22px;
+  inset-inline: 22px;
   height: 7px;
   cursor: ns-resize;
 }
 .app-window-resize[data-edge="s"] {
   bottom: 0;
-  left: 22px;
-  right: 22px;
+  inset-inline: 22px;
   height: 7px;
   cursor: ns-resize;
 }
 .app-window-resize[data-edge="w"] {
   left: 0;
-  top: 22px;
-  bottom: 22px;
+  inset-block: 22px;
   width: 7px;
   cursor: ew-resize;
 }
 .app-window-resize[data-edge="e"] {
   right: 0;
-  top: 22px;
-  bottom: 22px;
+  inset-block: 22px;
   width: 7px;
   cursor: ew-resize;
 }
@@ -593,15 +416,11 @@
   outline-offset: -3px;
   border-radius: 6px;
 }
-.orbis-app-launcher[data-gesturing] .app-window-frame {
-  pointer-events: none;
-}
 .orbis-app-launcher[data-gesturing="move"] .app-launcher-bar {
   cursor: grabbing;
 }
-.app-window-settings {
-  position: absolute;
-  inset: 0;
+.app-window-settings,
+.app-split-picker {
   display: flex;
   flex-direction: column;
   overflow: auto;
@@ -610,6 +429,10 @@
   color: var(--desktop-ink);
   background: linear-gradient(to bottom, var(--desktop-surface), var(--desktop-surface)), var(--tblr-bg-surface);
   scroll-padding: 16px;
+}
+.app-window-settings {
+  position: absolute;
+  inset: 0;
 }
 .app-window-settings > header,
 .app-split-picker > header {
@@ -643,17 +466,8 @@
 .app-window-settings-content > .app-opening-select {
   margin-bottom: 28px;
 }
-.app-window-settings-content .form-control,
-.app-window-settings-content .form-select {
-  background-color: var(--desktop-code-background);
-  color: var(--desktop-ink);
-  border-color: var(--desktop-line);
-}
 .app-window-settings-content {
   --tblr-secondary-color: var(--desktop-muted);
-}
-.app-window-settings-content .form-hint {
-  margin-top: 10px;
 }
 .app-snap-preview {
   position: fixed;
@@ -678,23 +492,8 @@
   }
 }
 .app-split-picker {
-  position: fixed;
   z-index: 46;
-  margin: 0;
-  border: 0;
-  padding: 24px;
-  display: flex;
-  flex-direction: column;
-  border-radius: 22px;
-  background: linear-gradient(to bottom, var(--desktop-surface), var(--desktop-surface)), var(--tblr-bg-surface);
-  color: var(--desktop-ink);
   box-shadow: 0 20px 60px rgba(4, 15, 15, 0.2);
-  overflow: auto;
-  overscroll-behavior: contain;
-  scroll-padding: 16px;
-}
-.app-split-picker[data-leaving="true"] {
-  pointer-events: none;
 }
 .app-split-picker h2 {
   margin: 0 0 8px;
@@ -702,6 +501,10 @@
   line-height: 1.4;
 }
 @media (prefers-reduced-motion: reduce) {
+  .app-window-loading-note,
+  .app-window-recovery-panel {
+    animation: none;
+  }
   .app-split-picker,
   .app-snap-preview {
     animation: none;
@@ -738,7 +541,8 @@
   color: var(--desktop-ink);
   font: inherit;
 }
-.app-split-picker > header > .btn {
+.app-split-picker > header > .btn,
+.app-split-picker li button {
   background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-surface));
   color: var(--desktop-ink);
   border: 1px solid var(--desktop-line);
@@ -754,9 +558,6 @@
   margin: 0;
   list-style: none;
 }
-.app-split-picker li {
-  min-width: 0;
-}
 .app-split-picker li button {
   display: flex;
   align-items: center;
@@ -764,10 +565,7 @@
   width: 100%;
   min-height: 80px;
   padding: 16px;
-  border: 1px solid var(--desktop-line);
   border-radius: 14px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-surface));
-  color: var(--desktop-ink);
   text-align: left;
   font: inherit;
 }
@@ -864,16 +662,10 @@ body:has(.orbis-theme) .app-split-picker button:focus-visible {
   margin: 20px 0 0;
   list-style: none;
 }
-.app-opening-overrides li {
-  min-width: 0;
-}
 .app-opening-overrides .app-opening-select {
   grid-template-columns: minmax(0, 1fr) minmax(180px, 260px);
   align-items: center;
   gap: 16px;
-}
-.app-opening-overrides strong {
-  overflow-wrap: anywhere;
 }
 @media (max-width: 600px) {
   .app-opening-overrides .app-opening-select {

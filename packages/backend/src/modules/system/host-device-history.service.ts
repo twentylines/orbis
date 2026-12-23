@@ -1,16 +1,16 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
+import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { createInterface } from 'node:readline';
+import { readHistoryLines } from './history-lines';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { metricHistoryRanges, type HostDeviceHistory, type HostHistorySelection, type MetricHistoryRange } from '@runtipi/common/schemas';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { HistorySampling } from './history-sampling';
 import { LoggerService } from '@/core/logger/logger.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 import { HostTelemetryService } from './host-telemetry.service';
-import { installationHeld } from '@/common/installation-mode';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import {
   decodeHostHistory,
@@ -40,10 +40,7 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
   private present = new Set<string>();
   private recent: HostHistoryBucket[] = [];
   private restoredPartial?: HostHistoryBucket;
-  private timer?: ReturnType<typeof setInterval>;
-  private unsubscribe?: () => void;
   private loading?: Promise<void>;
-  private pending?: Promise<void>;
   private writer?: Promise<void>;
   private writerStartedAt: number | null = null;
   private lastSampleAt: number | null = null;
@@ -57,33 +54,28 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
   private unreadable = false;
   private needsCompact = false;
   private writesSinceCompact = 0;
-  private closed = false;
+  private readonly sampling: HistorySampling;
 
   constructor(
     private readonly host: HostTelemetryService,
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
-    private readonly activity: MonitoringActivityService,
-  ) {}
+    activity: MonitoringActivityService,
+  ) {
+    this.sampling = new HistorySampling(
+      activity,
+      () => this.sample(),
+      () => this.queueCurrent(),
+    );
+  }
 
   async onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
-    if (installationHeld()) return;
     await this.load();
-    if (this.closed || this.timer) return;
-    this.unsubscribe = this.activity.subscribe((active) => {
-      if (!active && !this.closed) this.queueCurrent();
-    });
-    this.timer = setInterval(() => void this.collect(), 10000);
-    this.timer.unref();
-    void this.collect();
+    this.sampling.start();
   }
 
   async onModuleDestroy() {
-    this.closed = true;
-    this.unsubscribe?.();
-    clearInterval(this.timer);
-    await this.pending;
+    await this.sampling.stop();
     this.queueCurrent();
     await this.writer;
   }
@@ -112,28 +104,18 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
       try {
         const stat = await handle.stat();
         if (!stat.isFile() || stat.mode & 0o077 || stat.size > fileLimit) throw new Error('History file is not a bounded private file');
-        const stream = handle.createReadStream({ encoding: 'utf8', autoClose: false });
-        const reader = createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
-        try {
-          for await (const line of reader) {
-            if (!line) continue;
-            if (++records > recordLimit) throw new Error('History record count exceeds its bound');
-            if (Buffer.byteLength(line) > 256 * 1024) throw new Error('History record exceeds its bound');
-            const { bucket, evictedDevices } = decodeHostHistory(JSON.parse(line), Date.now());
-            const tier = this.buckets.get(bucket.seconds);
-            if (!tier) throw new Error('Unknown history tier');
-            const previous = tier.get(bucket.bucketAt);
-            if (previous && previous.lastAt > bucket.lastAt) throw new Error('History record moved backwards');
-            tier.set(bucket.bucketAt, bucket);
-            this.register(bucket);
-            this.enforceSeriesLimit(false);
-            this.evictedDevices = Math.max(this.evictedDevices, evictedDevices);
-            this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
-          }
-        } finally {
-          reader.close();
-          stream.destroy();
-        }
+        records = await readHistoryLines(handle, { records: recordLimit, lineBytes: 256 * 1024 }, (value) => {
+          const { bucket, evictedDevices } = decodeHostHistory(value, Date.now());
+          const tier = this.buckets.get(bucket.seconds);
+          if (!tier) throw new Error('Unknown history tier');
+          const previous = tier.get(bucket.bucketAt);
+          if (previous && previous.lastAt > bucket.lastAt) throw new Error('History record moved backwards');
+          tier.set(bucket.bucketAt, bucket);
+          this.register(bucket);
+          this.enforceSeriesLimit(false);
+          this.evictedDevices = Math.max(this.evictedDevices, evictedDevices);
+          this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
+        });
       } finally {
         await handle.close();
       }
@@ -141,7 +123,7 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
       this.prune();
       this.needsCompact ||= records !== this.allBuckets().length;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       this.unreadable = true;
       this.storage = 'unavailable';
       this.lastSampleAt = this.persistedThrough;
@@ -226,11 +208,11 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
               throw new Error('History file is not a bounded private file');
             bytes = stat.size;
           } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+            if (!isMissing(error)) throw error;
           }
           let written = [...batch.values()];
           let contents = written.map((bucket) => `${encodeHostHistory(bucket, this.evictedDevices)}\n`).join('');
-          const compact = this.needsCompact || this.writesSinceCompact >= 60 || bytes + Buffer.byteLength(contents) > fileLimit;
+          const compact = this.needsCompact || this.writesSinceCompact >= 360 || bytes + Buffer.byteLength(contents) > fileLimit;
           if (compact) {
             written = this.allBuckets().sort((a, b) => a.seconds - b.seconds || a.bucketAt - b.bucketAt);
             contents = written.map((bucket) => `${encodeHostHistory(bucket, this.evictedDevices)}\n`).join('');
@@ -268,20 +250,16 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  collect(): Promise<void> {
-    if (this.closed) return Promise.resolve();
-    this.pending ??= this.sample().finally(() => {
-      this.pending = undefined;
-    });
-    return this.pending;
+  collect() {
+    return this.sampling.collect();
   }
 
   private async sample() {
     await this.load();
-    if (this.closed) return;
+    if (this.sampling.closed) return;
     try {
       const data = await this.host.read();
-      if (this.closed) return;
+      if (this.sampling.closed) return;
       const sample = hostHistorySample(data, Date.now());
       if (!sample) {
         this.collectorAvailable = false;

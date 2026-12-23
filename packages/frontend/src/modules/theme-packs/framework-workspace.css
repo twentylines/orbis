@@ -1,7 +1,7 @@
 .framework-workspace-projection {
   position: fixed;
-  inset: 0;
-  height: 100%;
+  inset: var(--orbis-viewport-drop, 0px) 0 auto;
+  height: calc(100% - var(--orbis-viewport-drop, 0px) - var(--orbis-viewport-lift, 0px));
   pointer-events: none;
 }
 

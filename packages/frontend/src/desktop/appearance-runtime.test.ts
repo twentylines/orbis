@@ -131,11 +131,14 @@ describe('saved appearance applied before hydration and to live materials', () =
     expect(properties.get('--orbis-chrome')).toBe('rgba(8, 8, 8, 0.67)');
     expect(properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0)');
     const reset = apply({ ...changed, dockOpacity: null }, { dark: true });
-    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0.6)');
+    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 1)');
+    expect(reset.properties.get('--orbis-dock-filter')).toBe('none');
+    const glass = apply({ ...changed, dockOpacity: 60 }, { dark: true });
+    expect(glass.properties.has('--orbis-dock-filter')).toBe(false);
     for (const chromeOpacity of [0, 47, 100]) {
       const dock = apply({ ...changed, chromeOpacity, dockOpacity: 60 }, { dark: true }).properties;
-      expect(dock.get('--orbis-dock-backdrop-brightness')).toBe(reset.properties.get('--orbis-dock-backdrop-brightness'));
-      expect(dock.get('--orbis-dock-surface')).toBe(reset.properties.get('--orbis-dock-surface'));
+      expect(dock.get('--orbis-dock-backdrop-brightness')).toBe(glass.properties.get('--orbis-dock-backdrop-brightness'));
+      expect(dock.get('--orbis-dock-surface')).toBe(glass.properties.get('--orbis-dock-surface'));
     }
     const solid = apply({ ...changed, transparency: 'solid' }, { dark: true });
     expect(solid.properties.has('--orbis-dock-surface')).toBe(false);
@@ -183,7 +186,7 @@ describe('saved appearance applied before hydration and to live materials', () =
       '--orbis-chrome-negative',
       '--orbis-chrome-warning',
       '--orbis-control-transition-duration',
-      '--orbis-dock-backdrop-brightness',
+      '--orbis-dock-filter',
       '--orbis-dock-surface',
       '--orbis-focus',
       '--orbis-home-surface',
@@ -376,7 +379,7 @@ describe('saved appearance applied before hydration and to live materials', () =
         const chrome = rgb(properties.get('--orbis-chrome') ?? tokens['--desktop-base-chrome'] ?? '');
         expect(menu[3]).toBe(0.78);
         expect(chrome[3]).toBe(0.47);
-        expect(rgb(properties.get('--orbis-dock-surface') ?? '')[3]).toBe(0.6);
+        expect(rgb(properties.get('--orbis-dock-surface') ?? '')[3]).toBe(1);
         expect(rgb(properties.get('--orbis-pane-surface') ?? '')[3]).toBe(0.9);
         for (const wallpaper of [0, 255]) {
           const behind = composite(menu, wallpaper);

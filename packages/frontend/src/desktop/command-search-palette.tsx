@@ -3,10 +3,12 @@ import { useDesktopPreferences } from './preferences';
 import { presetLabels, presetWallpaperColours, type ThemePreset } from './wallpaper-presets';
 
 export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) {
-  const { preferences, update, commit, syncState, activeThemePack } = useDesktopPreferences();
+  const { preferences, update, commit, syncState } = useDesktopPreferences();
   const [attempt, setAttempt] = useState<ThemePreset | null>(null);
-  const patch = (preset: ThemePreset) =>
-    activeThemePack ? { preset } : { preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } };
+  const patch = (preset: ThemePreset) => ({
+    preset,
+    appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false },
+  });
   const select = (preset: ThemePreset) => {
     setAttempt(preset);
     update(patch(preset));
@@ -35,10 +37,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
               else results[Math.min(next, results.length - 1)]?.focus();
             }}
             aria-label={`Use ${presetLabels[preset]} colour preset`}
-            aria-pressed={
-              preferences.preset === preset &&
-              (Boolean(activeThemePack) || (!preferences.appearance.themeColour && !preferences.appearance.wallpaperColours))
-            }
+            aria-pressed={preferences.preset === preset && !preferences.appearance.themeColour && !preferences.appearance.wallpaperColours}
             disabled={syncState === 'loading'}
             onClick={() => select(preset)}
           >

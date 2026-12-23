@@ -1,9 +1,11 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { sendJson } from '@/lib/dashboard-json';
 import { useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ClusterContext } from './cluster-context';
 import { usePlatformAccess } from './platform-access-context';
 import {
+  appsOnDashboard,
+  endpointsOnDashboard,
   pairedPlatformAccessKey,
   parsePrivateAppRoutes,
   privateAppAccessMessage,
@@ -29,92 +31,37 @@ export function projectPairedPrivateAppAccess(
   value: unknown,
   pairedIds: ReadonlySet<string>,
   localDashboardUrl: string | null | undefined,
-  localApps?: PrivateAppAccessList,
-  localTcpEndpoints?: PrivateTransportEndpoints<'tcp'>,
-  localUdpEndpoints?: PrivateTransportEndpoints<'udp'>,
 ): PairedPlatformAccess {
   const apps = new Map<string, PrivateAppAccess>();
   const dashboards = new Map<string, string>();
   const tcpEndpoints = new Map<string, readonly PrivateTransportEndpoint[]>();
   const udpEndpoints = new Map<string, readonly PrivateTransportEndpoint[]>();
   const local = privateTailscaleUrl(localDashboardUrl);
-  if (!local || !record(value) || value.version !== 1 || !record(value.servers) || Object.keys(value.servers).length > 12)
-    return { apps, dashboards, tcpEndpoints, udpEndpoints };
-  const reserved = new Set([local.hostname]);
-  for (const app of localApps?.values() ?? []) {
-    const url = privateTailscaleUrl(app.url);
-    if (app.state === 'ready' && url) reserved.add(url.hostname);
-  }
-  for (const transport of [localTcpEndpoints, localUdpEndpoints]) {
-    for (const endpoints of transport?.values() ?? []) {
-      for (const { host } of endpoints) reserved.add(host);
-    }
-  }
-  const peers = new Map<string, { dashboard: URL; routes: ReturnType<typeof parsePrivateAppRoutes> }>();
-  const dashboardOwners = new Map<string, number>();
+  const result = { apps, dashboards, tcpEndpoints, udpEndpoints };
+  if (!local || !record(value) || value.version !== 1 || !record(value.servers) || Object.keys(value.servers).length > 12) return result;
+  const taken = new Set([local.hostname]);
   for (const [id, peer] of Object.entries(value.servers)) {
     if (!pairedIds.has(id) || !record(peer) || !record(peer.apps) || Object.keys(peer.apps).length > 2048) continue;
     const dashboard = privateTailscaleUrl(peer.dashboardUrl);
     if (!dashboard || dashboard.pathname !== '/' || dashboard.search || dashboard.hash || zone(dashboard) !== zone(local)) continue;
-    dashboardOwners.set(dashboard.hostname, (dashboardOwners.get(dashboard.hostname) ?? 0) + 1);
-    peers.set(id, {
-      dashboard,
-      routes: parsePrivateAppRoutes({ version: 1, apps: peer.apps, tcpEndpoints: peer.tcpEndpoints, udpEndpoints: peer.udpEndpoints }),
-    });
-  }
-  const owners = new Map<string, string>();
-  const conflict = { state: 'unavailable', url: null, reason: 'route-conflict' } as const;
-  for (const [id, peer] of peers) {
-    if (reserved.has(peer.dashboard.hostname) || dashboardOwners.get(peer.dashboard.hostname) !== 1) continue;
-    dashboards.set(id, peer.dashboard.href);
-    for (const [urn, app] of peer.routes.apps) {
-      if (urn.length > 256 || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn)) continue;
-      const key = `${id}/${urn}`;
-      if (app.state === 'unavailable') {
-        apps.set(key, app);
-        continue;
-      }
-      const url = privateTailscaleUrl(app.url);
-      if (!url || zone(url) !== zone(local) || reserved.has(url.hostname) || dashboardOwners.has(url.hostname)) {
-        apps.set(key, conflict);
-        continue;
-      }
-      const owner = owners.get(url.hostname);
-      if (owner) {
-        apps.set(owner, conflict);
-        apps.set(key, conflict);
-      } else {
-        apps.set(key, app);
-        owners.set(url.hostname, key);
+    if (taken.has(dashboard.hostname)) continue;
+    taken.add(dashboard.hostname);
+    dashboards.set(id, dashboard.href);
+    const routes = parsePrivateAppRoutes({ version: 1, apps: peer.apps, tcpEndpoints: peer.tcpEndpoints, udpEndpoints: peer.udpEndpoints });
+    for (const [urn, app] of appsOnDashboard(routes.apps, dashboard.href)) {
+      if (urn.length <= 256 && /^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn)) apps.set(`${id}/${urn}`, app);
+    }
+    for (const [endpoints, destinations] of [
+      [routes.tcpEndpoints, tcpEndpoints],
+      [routes.udpEndpoints, udpEndpoints],
+    ] as const) {
+      for (const [urn, own] of endpointsOnDashboard<PrivateTransport>(endpoints, dashboard.href)) {
+        const app = apps.get(`${id}/${urn}`);
+        if (app && app.reason !== 'app-stopped') destinations.set(`${id}/${urn}`, own);
       }
     }
   }
-  const transports: [PrivateTransport, Map<string, readonly PrivateTransportEndpoint[]>][] = [
-    ['tcp', tcpEndpoints],
-    ['udp', udpEndpoints],
-  ];
-  for (const [transport, destinations] of transports) {
-    const transportOwners = new Map<string, string>();
-    for (const [id, peer] of peers) {
-      if (!dashboards.has(id)) continue;
-      for (const [urn, endpoints] of peer.routes[`${transport}Endpoints`]) {
-        const key = `${id}/${urn}`;
-        const app = apps.get(key);
-        const host = endpoints[0]?.host;
-        const url = host && privateTailscaleUrl(`https://${host}`);
-        if (!app || !host || !url || zone(url) !== zone(local) || app.reason === 'app-stopped' || app.reason === 'auth-required') continue;
-        if (reserved.has(host) || dashboardOwners.has(host) || owners.has(host)) continue;
-        if (transport === 'tcp' && !host.startsWith(app.reason === 'no-web-interface' ? 'orbis-app-' : 'orbis-tcp-')) continue;
-        const owner = transportOwners.get(host);
-        if (owner) destinations.delete(owner);
-        else {
-          transportOwners.set(host, key);
-          destinations.set(key, endpoints);
-        }
-      }
-    }
-  }
-  return { apps, dashboards, tcpEndpoints, udpEndpoints };
+  return result;
 }
 
 export function usePairedPlatformAccess(needed: boolean) {
@@ -130,12 +77,7 @@ export function usePairedPlatformAccess(needed: boolean) {
     queryKey: [pairedPlatformAccessKey, dashboardUrl, current?.id, peers.map(({ id, url, certificateSha256 }) => [id, url, certificateSha256])],
     queryFn: async ({ signal }): Promise<unknown> => {
       const combined = AbortSignal.any([signal, ...(sessionSignal ? [sessionSignal] : []), AbortSignal.timeout(16_000)]);
-      const response = await dashboardFetch('/api/cluster/platform-access/apps', {
-        credentials: 'same-origin',
-        cache: 'no-store',
-        redirect: 'error',
-        signal: combined,
-      });
+      const response = await sendJson('/api/cluster/platform-access/apps', { signal: combined });
       if (!response.ok) throw new Error('Paired private app addresses could not be checked.');
       const data: unknown = await response.json();
       combined.throwIfAborted();
@@ -147,22 +89,10 @@ export function usePairedPlatformAccess(needed: boolean) {
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: true,
-    refetchInterval: (query) => {
-      const data = query.state.data;
-      return record(data) &&
-        record(data.servers) &&
-        Object.values(data.servers).some(
-          (peer) => record(peer) && record(peer.apps) && Object.values(peer.apps).some((app) => record(app) && app.reason === 'checking'),
-        )
-        ? 1500
-        : 30_000;
-    },
+    refetchInterval: 30_000,
   });
   const data = allowed && !query.isError ? query.data : undefined;
-  const routes = useMemo(
-    () => projectPairedPrivateAppAccess(data, pairedIds, dashboardUrl, local.apps, local.tcpEndpoints, local.udpEndpoints),
-    [data, pairedIds, dashboardUrl, local.apps, local.tcpEndpoints, local.udpEndpoints],
-  );
+  const routes = useMemo(() => projectPairedPrivateAppAccess(data, pairedIds, dashboardUrl), [data, pairedIds, dashboardUrl]);
   return { ...routes, pending: allowed && query.isPending, failed: query.isError };
 }
 

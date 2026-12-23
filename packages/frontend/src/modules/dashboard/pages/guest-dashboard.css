@@ -7,7 +7,6 @@
   color: var(--desktop-ink);
   box-shadow: 0 24px 58px rgb(12 38 34 / 17%);
   backdrop-filter: var(--desktop-pane-filter);
-  -webkit-backdrop-filter: var(--desktop-pane-filter);
 }
 .desktop-guest-main:has(.guest-applications-card) .container-xl {
   max-width: none;
@@ -48,14 +47,11 @@
   background: transparent;
   box-shadow: none;
   backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 @media (max-width: 600px) {
   .guest-applications-card {
     padding: 20px;
   }
-}
-@media (max-width: 600px) {
   .desktop .desktop-guest-bar {
     flex-wrap: nowrap;
   }

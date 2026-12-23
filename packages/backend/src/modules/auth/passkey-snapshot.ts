@@ -1,10 +1,10 @@
+import { absent } from '@/common/read-private-file';
 import { constants, type BigIntStats } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import type { PasskeyState } from './passkey.store';
 
 const maximumBytes = 512 * 1024;
-const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 export class PasskeySnapshotError extends Error {
   constructor() {
     super('Passkey snapshot storage needs local review.');
@@ -37,11 +37,7 @@ export async function pinPasskeySnapshot(dataDir: string, expected: PasskeyState
   const close = async () => {
     await Promise.all([...directories.map((entry) => entry.handle.close()), source?.close() ?? Promise.resolve()]);
   };
-  const current = (name: string) =>
-    fs.lstat(name, { bigint: true }).catch((error: unknown) => {
-      if (missing(error)) return null;
-      throw error;
-    });
+  const current = (name: string) => fs.lstat(name, { bigint: true }).catch(absent);
   const checkDirectories = async () => {
     for (const name of names) {
       const pinned = directories.find((entry) => entry.name === name);

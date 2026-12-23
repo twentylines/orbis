@@ -1,5 +1,4 @@
 import { preferenceStorageKey } from '@/desktop/appearance-cache';
-import { themePackCacheKey } from '@/modules/theme-packs/theme-pack-cache';
 import {
   clearAcceptedReset,
   hasAcceptedReset,
@@ -96,12 +95,10 @@ export function resetCompletion(clearPreferences: () => void, navigate: () => vo
 
 const finishResetOnboarding = resetCompletion(
   () => {
-    for (const key of [preferenceStorageKey, themePackCacheKey]) {
-      try {
-        localStorage.removeItem(key);
-      } catch {
-        // Server preferences remain authoritative if storage is unavailable.
-      }
+    try {
+      localStorage.removeItem(preferenceStorageKey);
+    } catch {
+      // Server preferences remain authoritative if storage is unavailable.
     }
   },
   () => {

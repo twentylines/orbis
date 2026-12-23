@@ -22,8 +22,10 @@ Apps that rely on Umbrel's authentication require Orbis authentication and an Or
 
 ## Network limits
 
-Clone and fetch each receive one ten-minute operation deadline, shared across their HTTP requests, redirects and authentication attempts. A request waiting for headers or the next response chunk aborts after 30 seconds without progress. Upload progress resets the idle limit. Time spent processing a received chunk is covered by the overall deadline rather than the network idle timer.
+Clone and fetch run the system `git` with one ten-minute deadline each. A transfer that receives nothing for 30 seconds is aborted. Both download only the latest commit of one branch, without tags.
 
-The client follows the [isomorphic-git HTTP contract](https://isomorphic-git.org/docs/en/http) and uses Node HTTP/HTTPS request cancellation. Valid custom homelab ports remain supported. Downloads and decompression stream with backpressure. Existing array negotiation bodies are replayable; stream uploads use a bounded binary Readable. Responses are cancelled when the Git operation finishes, including unread authentication/error responses. The repository lock remains held while the awaited Git operation and staging cleanup settle; a timer does not release it independently. This bounds transport buffering; isomorphic-git still collects packfiles internally, so total clone/fetch RAM can grow with repository size.
+Only HTTP and HTTPS addresses are accepted, including custom homelab ports and redirects. File, SSH and external Git transports are disabled, repository hooks never run, and system or user Git configuration is ignored. Git never prompts for a password.
 
-These limits are internal constants. There is no browser setting that can disable them. Custom Node HTTP agents are passed through when supplied. There is no new proxy configuration or SSH Git transport.
+The repository lock stays held until Git has finished and its staging files are gone. An Orbis shutdown stops a running download, which starts again later. Lock files left by a power cut are removed before the next fetch.
+
+These limits are internal constants. There is no browser setting that can disable them.

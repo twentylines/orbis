@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { Client } from 'pg';
+import { migrateDatabase } from '../../core/database/migrate-database';
 import * as schema from '../../core/database/drizzle/schema';
 
 export type TestDatabase = Awaited<ReturnType<typeof createTestDatabase>>;
@@ -27,9 +27,7 @@ export const createTestDatabase = async (testsuite: string) => {
 
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-  await migrate(drizzleClient, { migrationsFolder: path.join(__dirname, '..', '..', 'core', 'database', 'drizzle') }).catch((e) => {
-    console.error('Failed to run migrations', e);
-  });
+  await migrateDatabase(drizzle({ client: drizzleClient.$client }), path.join(__dirname, '..', '..', 'core', 'database', 'drizzle'));
 
   return drizzleClient;
 };

@@ -18,7 +18,6 @@ export class WallpaperTransition {
     source: string,
     style: CSSProperties,
     private render: (frames: WallpaperFrame[]) => void,
-    private displayed: (image: HTMLImageElement) => void,
     private failed: () => void,
     private opacity: (image: HTMLImageElement) => number = (image) => Number.parseFloat(getComputedStyle(image).opacity),
     private reveal?: (image: HTMLImageElement) => void,
@@ -162,7 +161,6 @@ export class WallpaperTransition {
     if (this.preview) this.frames.push(this.preview);
     if (pending) this.frames.push(pending);
     this.render(this.snapshot());
-    this.displayed(image);
     if (pending?.ready) this.start(pending.id);
   }
 

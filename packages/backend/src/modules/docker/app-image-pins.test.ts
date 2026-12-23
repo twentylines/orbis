@@ -3,11 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  beginAppImagePinUpdate,
   discardAppImagePinUpdate,
   appUpdateStorage,
   requireAppImagePinUpdate,
-  requireNoAppImagePinUpdates,
   requireStagedAppUpdateActivation,
   appImagePinSourceSha256,
   readAppImagePins,
@@ -15,6 +13,7 @@ import {
   removeAppImagePins,
   writeAppImagePins,
 } from './app-image-pins';
+import { AppUpdateStage, type AppUpdateContext } from './app-update-stage';
 
 const source = { appUrn: 'app:test', project: 'app_test', sourceSha256: 'a'.repeat(64) };
 const image = `sha256:${'9'.repeat(64)}`;
@@ -28,6 +27,8 @@ beforeEach(async () => {
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
+
+const pendingUpdates = async () => (await fs.readdir(directory).catch(() => [])).filter((name) => name.endsWith('.update.json'));
 
 describe('retained app image pins', () => {
   it('never creates directories on an ordinary missing-pin read', async () => {
@@ -101,9 +102,15 @@ describe('retained app image pins', () => {
 });
 
 describe('retained update metadata barrier', () => {
-  const fixture = async () => {
-    const metadata = path.join(root, 'installed');
-    const data = path.join(root, 'app-data');
+  const requestId = '00000000-0000-4000-8000-000000000001';
+  const stages: AppUpdateStage[] = [];
+  afterEach(async () => {
+    for (const stage of stages.splice(0)) await stage.close();
+  });
+
+  const fixture = async (name = 'installed') => {
+    const metadata = path.join(root, name);
+    const data = path.join(root, `${name}-data`);
     const env = path.join(data, 'app.env');
     await fs.mkdir(metadata, { mode: 0o750 });
     await fs.mkdir(data, { mode: 0o700 });
@@ -114,21 +121,49 @@ describe('retained update metadata barrier', () => {
   };
 
   const binding = { activationSha256: '6'.repeat(64), imageIds: { demo: `sha256:${'4'.repeat(64)}` } };
+  const context: AppUpdateContext = {
+    appId: 1,
+    appCreatedAt: 1,
+    fromVersion: 1,
+    toVersion: 2,
+    requestInputSha256: '7'.repeat(64),
+    authoritySha256: '8'.repeat(64),
+    previousLedger: { baselined: false, migrationIds: [] },
+    targetMigrationIds: [],
+    updateStatus: 'running',
+    originalContainers: [{ id: '9'.repeat(64), imageId: image, service: 'demo', running: true, paused: false, restarting: false }],
+  };
+  const begin = async (f: { metadata: string; env: string }, appUrn = source.appUrn) => {
+    const stage = await AppUpdateStage.create({ directory, appUrn, metadata: f.metadata, env: f.env, requestId });
+    stages.push(stage);
+    return stage;
+  };
 
-  const staged = async (pulled = true) => {
+  const staged = async ({ pulled = true, prepare }: { pulled?: boolean; prepare?: (metadata: string) => Promise<void> } = {}) => {
     const f = await fixture();
+    await prepare?.(f.metadata);
     const original = await fs.stat(f.metadata);
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env, true);
+    const transaction = await begin(f);
     await fs.mkdir(transaction.targetDirectory, { mode: 0o750 });
     await fs.writeFile(path.join(transaction.targetDirectory, 'source.json'), 'new-source', { mode: 0o640 });
     await transaction.stageTarget('services: {}', 'NEW_SETTING=fixture');
-    if (pulled) await transaction.recordPulledImages(binding);
-    return { ...f, original, transaction };
+    if (pulled) {
+      await transaction.recordPulledImages(binding);
+      await transaction.recordContext(context);
+    }
+    const expectOriginal = async () => {
+      expect((await fs.stat(f.metadata)).ino).toBe(original.ino);
+      expect((await fs.stat(path.join(f.metadata, 'source.json'))).mode & 0o777).toBe(0o640);
+      expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
+      expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
+      expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('original-data');
+    };
+    return { ...f, transaction, expectOriginal };
   };
 
   it('releases the verified reset target without touching another app, live data or pins', async () => {
     const f = await staged();
-    const sibling = await beginAppImagePinUpdate(directory, 'other:test', f.metadata, f.env);
+    const sibling = await begin(await fixture('sibling'), 'other:test');
     await writeAppImagePins(directory, source, input);
     await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow();
     await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
@@ -136,8 +171,26 @@ describe('retained update metadata barrier', () => {
     await expect(fs.stat(f.transaction.targetDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await requireAppImagePinUpdate(directory, 'other:test', sibling.id)).toBeTruthy();
     expect(await readAppImagePins(directory, source)).toBeTruthy();
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
+    await f.expectOriginal();
   });
+
+  it('blocks on an update left by an older version until a reset releases it', async () => {
+    const f = await fixture();
+    const id = '12345678-1234-4123-8123-123456789abc';
+    const staging = path.join(directory, `update-${id}`);
+    const guard = { version: 1, appUrn: source.appUrn, id, phase: 'switching' };
+    await fs.mkdir(staging, { recursive: true, mode: 0o700 });
+    await fs.chmod(directory, 0o700);
+    await fs.writeFile(path.join(staging, 'journal.json'), JSON.stringify({ ...guard, metadata: f.metadata, env: f.env }), { mode: 0o600 });
+    await fs.writeFile(appUpdateStorage.updatePath(directory, source.appUrn), JSON.stringify(guard), { mode: 0o600 });
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    await expect(begin(f)).rejects.toThrow('needs recovery');
+    await expect(discardAppImagePinUpdate(directory, source.appUrn, f.metadata, `${f.env}-other`)).rejects.toThrow('explicit recovery');
+    await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
+    expect(await fs.readdir(directory)).toEqual([]);
+    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
+  });
+
   it('preserves malformed guards and staging that cannot be bound to this reset target', async () => {
     const f = await staged();
     const guard = appUpdateStorage.updatePath(directory, source.appUrn);
@@ -152,25 +205,15 @@ describe('retained update metadata barrier', () => {
     expect(await fs.stat(f.transaction.targetDirectory)).toBeTruthy();
   });
 
-  it('prepares only private staged files before the original directory can be switched', async () => {
-    const f = await staged(false);
-    const files = await readStagedAppUpdate(directory, source.appUrn, f.transaction.id);
-    expect(await fs.readFile(files.compose, 'utf8')).toBe('services: {}');
-    expect((await fs.stat(files.env)).mode & 0o777).toBe(0o600);
-    expect((await fs.stat(f.metadata)).ino).toBe(f.original.ino);
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
-    await f.transaction.restoreMetadata();
-    expect((await fs.stat(f.metadata)).ino).toBe(f.original.ino);
-    await expect(requireNoAppImagePinUpdates(directory)).resolves.toBeUndefined();
-  });
-
   it('gates publication on durable evidence of immutable image IDs', async () => {
-    const f = await staged(false);
+    const f = await staged({ pulled: false });
     const files = await readStagedAppUpdate(directory, source.appUrn, f.transaction.id);
-    await expect(f.transaction.publishTarget()).rejects.toThrow('explicit recovery');
-    await expect(f.transaction.recordPulledImages({ ...binding, imageIds: { demo: 'fixture:latest' } })).rejects.toThrow('explicit recovery');
+    expect((await fs.stat(files.env)).mode & 0o777).toBe(0o600);
+    await f.expectOriginal();
+    await expect(f.transaction.publishTarget()).rejects.toThrow('needs recovery');
+    await expect(f.transaction.recordPulledImages({ ...binding, imageIds: { demo: 'fixture:latest' } })).rejects.toThrow('needs recovery');
     await f.transaction.recordPulledImages(binding);
+    await f.transaction.recordContext(context);
     const journal = path.join(files.staging, 'journal.json');
     expect((await fs.stat(journal)).mode & 0o777).toBe(0o600);
     expect(JSON.parse(await fs.readFile(journal, 'utf8')).pulledImages).toEqual(binding);
@@ -186,12 +229,8 @@ describe('retained update metadata barrier', () => {
     await f.transaction.publishTarget();
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('new-source');
     expect(await fs.readFile(f.env, 'utf8')).toBe('NEW_SETTING=fixture');
-
     await f.transaction.restoreMetadata();
-    expect((await fs.stat(f.metadata)).ino).toBe(f.original.ino);
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
-    expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('original-data');
+    await f.expectOriginal();
   });
 
   it.each(['target', 'environment'])('restores the inode and old bytes after a partial %s promotion failure', async (failure) => {
@@ -203,16 +242,14 @@ describe('retained update metadata barrier', () => {
       return rename(from, to);
     });
     try {
-      await expect(f.transaction.publishTarget()).rejects.toThrow('Synthetic rename failure');
+      await expect(f.transaction.publishTarget()).rejects.toThrow('needs recovery');
     } finally {
       fault.mockRestore();
     }
     await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
     await f.transaction.restoreMetadata();
-    expect((await fs.stat(f.metadata)).ino).toBe(f.original.ino);
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
-    await expect(requireNoAppImagePinUpdates(directory)).resolves.toBeUndefined();
+    await f.expectOriginal();
+    expect(await pendingUpdates()).toEqual([]);
   });
 
   it('rejects substituting an equivalent-looking staged directory', async () => {
@@ -221,94 +258,52 @@ describe('retained update metadata barrier', () => {
     await fs.rename(target, `${target}-previous`);
     await fs.cp(`${target}-previous`, target, { recursive: true });
     await expect(readStagedAppUpdate(directory, source.appUrn, f.transaction.id)).rejects.toThrow('explicit recovery');
-    await expect(f.transaction.publishTarget()).rejects.toThrow('explicit recovery');
-    expect((await fs.stat(f.metadata)).ino).toBe(f.original.ino);
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
+    await expect(f.transaction.publishTarget()).rejects.toThrow('needs recovery');
+    await f.expectOriginal();
   });
 
-  it('leaves the new data and update journal in place after the activation barrier', async () => {
+  it('seals and restores portable package links without following them', async () => {
+    const f = await staged({
+      prepare: async (metadata) => {
+        await fs.writeFile(path.join(metadata, 'logo.jpg'), 'old-image', { mode: 0o640 });
+        await fs.symlink('logo.jpg', path.join(metadata, 'image.jpg'));
+      },
+    });
+    await f.transaction.publishTarget();
+    await f.transaction.restoreMetadata();
+    expect(await fs.readlink(path.join(f.metadata, 'image.jpg'))).toBe('logo.jpg');
+    expect(await fs.readFile(path.join(f.metadata, 'image.jpg'), 'utf8')).toBe('old-image');
+  });
+
+  it('durably blocks ordinary operations after activation and preserves any accepted new writes', async () => {
     const f = await staged();
     await f.transaction.publishTarget();
     await f.transaction.activationAttempted();
     await fs.writeFile(path.join(f.data, 'accepted-write'), 'accepted-new-data');
-    await expect(f.transaction.restoreMetadata()).rejects.toThrow('explicit recovery');
-    await expect(requireNoAppImagePinUpdates(directory)).rejects.toThrow('explicit recovery');
+    await expect(f.transaction.restoreMetadata()).rejects.toThrow('needs recovery');
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    expect(await pendingUpdates()).toHaveLength(1);
+    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('new-source');
     expect(await fs.readFile(f.env, 'utf8')).toBe('NEW_SETTING=fixture');
     expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('accepted-new-data');
-  });
-  it('restores only sealed metadata and original permissions before activation, leaving app data untouched', async () => {
-    const f = await fixture();
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
-    await fs.writeFile(path.join(f.metadata, 'source.json'), 'new-source');
-    await fs.writeFile(f.env, 'NEW_SETTING=changed');
-    await transaction.prepare();
-    await transaction.restoreMetadata();
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
-    expect((await fs.stat(path.join(f.metadata, 'source.json'))).mode & 0o777).toBe(0o640);
-    expect(await fs.readFile(f.env, 'utf8')).toBe('OLD_SETTING=kept');
-    expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('original-data');
-    await expect(requireNoAppImagePinUpdates(directory)).resolves.toBeUndefined();
-  });
-  it('seals and restores portable package links through the legacy metadata barrier without following them', async () => {
-    const f = await fixture();
-    await fs.writeFile(path.join(f.metadata, 'logo.jpg'), 'old-image', { mode: 0o640 });
-    await fs.symlink('logo.jpg', path.join(f.metadata, 'image.jpg'));
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
-    await fs.writeFile(path.join(f.metadata, 'logo.jpg'), 'new-image');
-    await transaction.prepare();
-    await transaction.restoreMetadata();
-    expect(await fs.readlink(path.join(f.metadata, 'image.jpg'))).toBe('logo.jpg');
-    expect(await fs.readFile(path.join(f.metadata, 'image.jpg'), 'utf8')).toBe('old-image');
-  });
-  it('durably blocks ordinary operations after activation and preserves any accepted new writes', async () => {
-    const f = await fixture();
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
-    await fs.writeFile(path.join(f.metadata, 'source.json'), 'new-source');
-    await fs.writeFile(f.env, 'NEW_SETTING=changed');
-    await transaction.prepare();
-    await transaction.activationAttempted();
-    await fs.writeFile(path.join(f.data, 'accepted-write'), 'accepted-new-data');
-    await expect(transaction.restoreMetadata()).rejects.toThrow('explicit recovery');
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
-    await expect(requireNoAppImagePinUpdates(directory)).rejects.toThrow('explicit recovery');
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('new-source');
-    expect(await fs.readFile(f.env, 'utf8')).toBe('NEW_SETTING=changed');
-    expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('accepted-new-data');
-    const guard = await requireAppImagePinUpdate(directory, source.appUrn, transaction.id);
-    expect(guard?.phase).toBe('activation-attempted');
+    expect((await requireAppImagePinUpdate(directory, source.appUrn, f.transaction.id))?.phase).toBe('activation-attempted');
     await expect(requireAppImagePinUpdate(directory, 'other:test')).resolves.toBeNull();
   });
+
   it('cleans only owned partial staging when unsafe metadata fails before the mutation guard', async () => {
     const f = await fixture();
     await fs.symlink(path.join(f.data, 'accepted-write'), path.join(f.metadata, 'untrusted-link'));
-    await expect(beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env)).rejects.toThrow('explicit recovery');
+    await expect(begin(f)).rejects.toThrow('needs recovery');
     expect(await fs.readdir(directory)).toEqual([]);
+    expect((await fs.readdir(root)).sort()).toEqual(['installed', 'installed-data', 'pins']);
     expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('original-data');
   });
-  it('retires the selected pin and clears the durable guard only on committed success', async () => {
-    const f = await fixture();
-    await writeAppImagePins(directory, source, input);
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
-    await fs.writeFile(path.join(f.metadata, 'source.json'), 'new-source');
-    await fs.writeFile(f.env, 'NEW_SETTING=changed');
-    await transaction.prepare();
-    await transaction.activationAttempted();
-    await fs.writeFile(path.join(f.data, 'accepted-write'), 'accepted-new-data');
-    await transaction.commit(() => removeAppImagePins(directory, source.appUrn));
-    expect(await readAppImagePins(directory, source)).toBeNull();
-    await expect(requireNoAppImagePinUpdates(directory)).resolves.toBeUndefined();
-    expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('new-source');
-    expect(await fs.readFile(path.join(f.data, 'accepted-write'), 'utf8')).toBe('accepted-new-data');
-    expect(await fs.readdir(directory)).toEqual([]);
-  });
-  it('retains recovery evidence if prepared metadata changed rather than overwriting it', async () => {
-    const f = await fixture();
-    const transaction = await beginAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
-    await fs.writeFile(path.join(f.metadata, 'source.json'), 'new-source');
-    await transaction.prepare();
+
+  it('retains recovery evidence if published metadata changed rather than overwriting it', async () => {
+    const f = await staged();
+    await f.transaction.publishTarget();
     await fs.writeFile(path.join(f.metadata, 'source.json'), 'accepted-metadata-edit');
-    await expect(transaction.restoreMetadata()).rejects.toThrow('explicit recovery');
+    await expect(f.transaction.restoreMetadata()).rejects.toThrow('needs recovery');
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('accepted-metadata-edit');
     await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
   });

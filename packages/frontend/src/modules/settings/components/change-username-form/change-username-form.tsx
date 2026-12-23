@@ -1,15 +1,14 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { changeUsernameMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
-import type { TranslatableError } from '@/types/error.types';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { useMutation } from '@tanstack/react-query';
 import { type } from 'arktype';
 import { useId } from 'react';
 import { useForm } from 'react-hook-form';
-import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { newAccountIdentifier, accountIdentifierHint } from '@/modules/auth/account-identifier';
 
@@ -20,6 +19,7 @@ type Props = {
 export const ChangeUsernameForm = ({ username }: Props) => {
   const changeUsernameDisclosure = useDisclosure();
   const { t } = useTranslation();
+  const showError = useErrorToast();
 
   const schema = type({
     newUsername: newAccountIdentifier,
@@ -34,9 +34,7 @@ export const ChangeUsernameForm = ({ username }: Props) => {
     onSuccess: () => {
       window.location.replace('/login');
     },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
   });
 
   const { register, handleSubmit, formState } = useForm<FormValues>({

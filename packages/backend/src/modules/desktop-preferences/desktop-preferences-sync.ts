@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { type } from 'arktype';
 import { desktopAppearanceSchema, normaliseDesktopAppearance, defaultDesktopAppearance } from '@runtipi/common/schemas';
 import {
@@ -75,7 +76,7 @@ function objectRanges(text: string, start = 0): ObjectRanges {
   throw new UnsupportedDesktopPreferencesError();
 }
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new UnsupportedDesktopPreferencesError();
+  if (!isRecord(value)) throw new UnsupportedDesktopPreferencesError();
   return value as Record<string, unknown>;
 }
 function supportedVersion(value: Record<string, unknown>) {

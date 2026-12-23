@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { queryOptions } from '@tanstack/react-query';
 import type { HostSensors } from '@runtipi/common/schemas';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
@@ -11,11 +11,7 @@ import { sessionSystemHealth } from './system-health-store';
 export function sensorOptions(visible: boolean, path = '/api/system/host-sensors') {
   return queryOptions<HostSensors>({
     queryKey: ['host-sensors', path],
-    queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('Hardware readings are unavailable');
-      return response.json();
-    },
+    queryFn: ({ signal }) => readJson(path, signal, 'Hardware readings are unavailable'),
     enabled: visible,
     refetchInterval: (query) => sensorRefreshInterval(query.state.data),
     refetchIntervalInBackground: false,

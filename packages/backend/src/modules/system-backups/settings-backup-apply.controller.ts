@@ -1,3 +1,5 @@
+import { isRecord } from '@/common/values';
+import { startAfterResponse } from '@/common/start-after-response';
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -18,21 +20,12 @@ export class SettingsBackupApplyController {
   @HttpCode(202)
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   async begin(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('id') id: string, @Body() body: unknown) {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Choose what to restore from the verified backup.');
+    if (!isRecord(body)) throw new BadRequestException('Choose what to restore from the verified backup.');
     const { selection, ...proof } = body as Record<string, unknown>;
     const credentials = backupCredentials(proof, true);
     const accepted = await this.restore.accept(id, backupOperator(request), request, credentials, selection, credentials.passphrase);
     response.setHeader('Cache-Control', 'no-store');
-    let started = false;
-    const start = () => {
-      if (!started) {
-        started = true;
-        accepted.start();
-      }
-    };
-    response.once('finish', start);
-    response.once('close', start);
-    if (request.aborted || response.destroyed) start();
+    startAfterResponse(request, response, accepted.start);
     return accepted.job;
   }
   @Post('restores/:id/rollback')

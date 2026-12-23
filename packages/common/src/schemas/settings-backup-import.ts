@@ -45,8 +45,6 @@ export const settingsBackupReviewSchema = type({
       value.available.timeMachine.every((point) => value.contents.some((entry) => entry.kind === 'time-machine' && entry.id === point))
     );
   });
-export type SettingsBackupReview = typeof settingsBackupReviewSchema.infer;
-
 export const settingsBackupImportJobSchema = type({
   id: uuid,
   status: type.enumerated('awaiting-upload', 'uploading', 'uploaded', 'reviewing', 'reviewed', 'failed', 'consumed'),

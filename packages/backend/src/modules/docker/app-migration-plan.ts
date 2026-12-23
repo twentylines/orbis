@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '@/common/values';
 import path from 'node:path';
 import { isScalar, parseDocument, visit } from 'yaml';
 import { appMigrationFileLimit, appMigrationIdPattern, type AppMigrationSource } from '../apps/app-migrations';
@@ -133,7 +133,7 @@ export function parseAppMigration(
       !Buffer.isBuffer(source.bytes) ||
       !source.bytes.length ||
       source.bytes.length > appMigrationFileLimit ||
-      createHash('sha256').update(source.bytes).digest('hex') !== source.sha256 ||
+      sha256Hex(source.bytes) !== source.sha256 ||
       !canonical(context.appDataHostPath)
     )
       throw invalid();

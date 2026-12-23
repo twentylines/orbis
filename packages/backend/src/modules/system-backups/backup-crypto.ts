@@ -1,9 +1,11 @@
-import { type CipherGCM, type DecipherGCM, createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt } from 'node:crypto';
+import { isPrivateDirectory, requirePrivateDirectory } from '@/common/read-private-file';
+import { type DecipherGCM, createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, scrypt } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { syncDirectory, syncExactDirectory } from '@/common/sync-directory';
 
 const magic = Buffer.from('ORBISBK1');
 const saltSize = 16;
@@ -29,7 +31,7 @@ export class BackupArchiveError extends Error {
   }
 }
 
-export type BackupCryptoOptions = {
+type BackupCryptoOptions = {
   source: string;
   destination: string;
   passphrase: string;
@@ -55,10 +57,14 @@ async function writeAll(file: FileHandle, data: Buffer) {
   }
 }
 
-async function transformBackup(options: BackupCryptoOptions, decrypt: boolean) {
-  const { source, destination, passphrase, signal, onProgress } = options;
+function assertPassphrase(passphrase: string) {
   if (typeof passphrase !== 'string' || passphrase.length < 8 || !passphrase.trim() || passphrase.length > 1024)
     throw new BackupArchiveError('passphrase');
+}
+
+export async function decryptBackup(options: BackupCryptoOptions) {
+  const { source, destination, passphrase, signal, onProgress } = options;
+  assertPassphrase(passphrase);
 
   let input: FileHandle | undefined;
   let output: FileHandle | undefined;
@@ -68,40 +74,29 @@ async function transformBackup(options: BackupCryptoOptions, decrypt: boolean) {
   const temporary = path.join(directory, `.${path.basename(destination)}.${randomUUID()}.partial`);
   try {
     signal?.throwIfAborted();
-    const parent = await fs.lstat(directory);
-    if (!parent.isDirectory() || parent.isSymbolicLink() || (parent.mode & 0o077) !== 0 || (process.getuid && parent.uid !== process.getuid()))
-      throw new Error('Backup staging requires a private directory');
+    if (!isPrivateDirectory(await fs.lstat(directory))) throw new Error('Backup staging requires a private directory');
     input = await fs.open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
     const before = await input.stat();
     if (!before.isFile()) throw new Error('Backup source must be a file');
-    let header: Buffer;
-    if (decrypt) {
-      if (before.size < headerSize + tagSize) throw new BackupArchiveError('invalid-archive');
-      header = Buffer.alloc(headerSize);
-      const { bytesRead } = await input.read(header, 0, header.length, 0);
-      if (bytesRead !== headerSize || !header.subarray(0, magic.length).equals(magic)) throw new BackupArchiveError('invalid-archive');
-    } else header = Buffer.concat([magic, randomBytes(saltSize), randomBytes(nonceSize)]);
+    if (before.size < headerSize + tagSize) throw new BackupArchiveError('invalid-archive');
+    const header = Buffer.alloc(headerSize);
+    const { bytesRead: headerRead } = await input.read(header, 0, header.length, 0);
+    if (headerRead !== headerSize || !header.subarray(0, magic.length).equals(magic)) throw new BackupArchiveError('invalid-archive');
 
     key = await deriveKey(passphrase, header.subarray(magic.length, magic.length + saltSize));
     signal?.throwIfAborted();
     output = await fs.open(temporary, 'wx', 0o600);
-    const nonce = header.subarray(magic.length + saltSize);
-    const transform = decrypt ? createDecipheriv('aes-256-gcm', key, nonce) : createCipheriv('aes-256-gcm', key, nonce);
+    const transform: DecipherGCM = createDecipheriv('aes-256-gcm', key, header.subarray(magic.length + saltSize));
     transform.setAAD(header);
-    if (decrypt) {
-      const tag = Buffer.alloc(tagSize);
-      const { bytesRead } = await input.read(tag, 0, tagSize, before.size - tagSize);
-      if (bytesRead !== tagSize) throw new BackupArchiveError('invalid-archive');
-      (transform as DecipherGCM).setAuthTag(tag);
-    } else await writeAll(output, header);
+    const tag = Buffer.alloc(tagSize);
+    const { bytesRead } = await input.read(tag, 0, tagSize, before.size - tagSize);
+    if (bytesRead !== tagSize) throw new BackupArchiveError('invalid-archive');
+    transform.setAuthTag(tag);
 
-    const total = decrypt ? before.size - headerSize - tagSize : before.size;
+    const total = before.size - headerSize - tagSize;
     let completed = 0;
     onProgress?.(0, total);
-    const stream =
-      total === 0
-        ? Readable.from([])
-        : input.createReadStream({ start: decrypt ? headerSize : 0, end: decrypt ? before.size - tagSize - 1 : before.size - 1, autoClose: false });
+    const stream = total === 0 ? Readable.from([]) : input.createReadStream({ start: headerSize, end: before.size - tagSize - 1, autoClose: false });
     const destinationFile = output;
     await pipeline(
       stream,
@@ -118,7 +113,6 @@ async function transformBackup(options: BackupCryptoOptions, decrypt: boolean) {
       },
       { signal },
     );
-    if (!decrypt) await writeAll(output, (transform as CipherGCM).getAuthTag());
     const after = await input.stat();
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs || completed !== total)
       throw new Error('Backup source changed during transfer');
@@ -128,12 +122,7 @@ async function transformBackup(options: BackupCryptoOptions, decrypt: boolean) {
     output = undefined;
     await fs.link(temporary, destination);
     committed = true;
-    const parentHandle = await fs.open(directory, 'r');
-    try {
-      await parentHandle.sync();
-    } finally {
-      await parentHandle.close();
-    }
+    await syncDirectory(directory);
     return { processedBytes: total };
   } catch (error) {
     if (committed) await fs.rm(destination, { force: true }).catch(() => undefined);
@@ -141,163 +130,13 @@ async function transformBackup(options: BackupCryptoOptions, decrypt: boolean) {
     if (error instanceof BackupArchiveError) throw error;
     if (['ENOSPC', 'EDQUOT', 'EACCES', 'EROFS', 'EMFILE', 'EIO', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? ''))
       throw new BackupArchiveError('operation-failed');
-    throw new BackupArchiveError(decrypt ? 'invalid-archive' : 'operation-failed');
+    throw new BackupArchiveError('invalid-archive');
   } finally {
     key?.fill(0);
     await output?.close().catch(() => undefined);
     await input?.close().catch(() => undefined);
     await fs.rm(temporary, { force: true }).catch(() => undefined);
   }
-}
-
-export const encryptBackup = (options: BackupCryptoOptions) => transformBackup(options, false);
-export const decryptBackup = (options: BackupCryptoOptions) => transformBackup(options, true);
-
-/** Authenticates a ciphertext and hashes its plaintext without writing or returning plaintext. */
-type CipherInspectionOptions = { source: string; passphrase: string; plaintextBytes: number; signal: AbortSignal };
-export const inspectBackupCiphertext = (options: CipherInspectionOptions) => inspectCiphertext(options);
-
-async function inspectCiphertext(options: CipherInspectionOptions, aggregate?: ReturnType<typeof createHash>) {
-  const { source, passphrase, plaintextBytes, signal } = options;
-  if (typeof passphrase !== 'string' || passphrase.length < 8 || !passphrase.trim() || passphrase.length > 1024)
-    throw new BackupArchiveError('passphrase');
-  if (!Number.isSafeInteger(plaintextBytes) || plaintextBytes < 0 || plaintextBytes > backupGcmPlaintextLimit)
-    throw new BackupArchiveError('invalid-archive');
-  let input: FileHandle | undefined;
-  let key: Buffer | undefined;
-  const encrypted = Buffer.alloc(256 * 1024);
-  const identity = (s: Awaited<ReturnType<FileHandle['stat']>>) =>
-    [s.dev, s.ino, s.mode, s.uid, s.gid, s.nlink, s.size, s.mtimeMs, s.ctimeMs].join(':');
-  try {
-    signal.throwIfAborted();
-    const parent = path.dirname(source);
-    if (!path.isAbsolute(source) || path.resolve(source) !== source || (await fs.realpath(parent)) !== parent)
-      throw new BackupArchiveError('invalid-archive');
-    const directory = await fs.lstat(parent);
-    if (!directory.isDirectory() || directory.mode & 0o077 || directory.uid !== process.getuid?.()) throw new BackupArchiveError('invalid-archive');
-    input = await fs.open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const before = await input.stat();
-    if (
-      !before.isFile() ||
-      before.nlink !== 1 ||
-      before.uid !== process.getuid?.() ||
-      before.mode & 0o077 ||
-      before.size !== plaintextBytes + backupCipherOverhead
-    )
-      throw new BackupArchiveError('invalid-archive');
-    const header = Buffer.alloc(headerSize);
-    const tag = Buffer.alloc(tagSize);
-    if (
-      (await input.read(header, 0, headerSize, 0)).bytesRead !== headerSize ||
-      !header.subarray(0, magic.length).equals(magic) ||
-      (await input.read(tag, 0, tagSize, before.size - tagSize)).bytesRead !== tagSize
-    )
-      throw new BackupArchiveError('invalid-archive');
-    key = await deriveKey(passphrase, header.subarray(magic.length, magic.length + saltSize));
-    const cipher = createDecipheriv('aes-256-gcm', key, header.subarray(magic.length + saltSize));
-    cipher.setAAD(header);
-    cipher.setAuthTag(tag);
-    const hash = createHash('sha256');
-    let position = 0;
-    while (position < plaintextBytes) {
-      signal.throwIfAborted();
-      const { bytesRead } = await input.read(encrypted, 0, Math.min(encrypted.length, plaintextBytes - position), headerSize + position);
-      if (!bytesRead) throw new BackupArchiveError('invalid-archive');
-      const plaintext = cipher.update(encrypted.subarray(0, bytesRead));
-      try {
-        hash.update(plaintext);
-        aggregate?.update(plaintext);
-      } finally {
-        plaintext.fill(0);
-      }
-      position += bytesRead;
-    }
-    const last = cipher.final();
-    try {
-      hash.update(last);
-      aggregate?.update(last);
-    } finally {
-      last.fill(0);
-    }
-    signal.throwIfAborted();
-    if (
-      identity(before) !== identity(await input.stat()) ||
-      identity(before) !== identity(await fs.lstat(source)) ||
-      [directory.dev, directory.ino, directory.uid, directory.mode].join(':') !==
-        ((s) => [s.dev, s.ino, s.uid, s.mode].join(':'))(await fs.lstat(parent)) ||
-      (await fs.realpath(parent)) !== parent
-    )
-      throw new BackupArchiveError('invalid-archive');
-    return Object.freeze({ plaintextBytes: position, plaintextSha256: hash.digest('hex') });
-  } catch {
-    throw new BackupArchiveError(signal.aborted ? 'cancelled' : 'invalid-archive');
-  } finally {
-    key?.fill(0);
-    encrypted.fill(0);
-    await input?.close();
-  }
-}
-
-/** Authenticates an ordered sequence, including its combined plaintext digest, without exposing plaintext. */
-export function createBackupCiphertextSequenceInspector(options: { passphrase: string; signal: AbortSignal }) {
-  const { passphrase, signal } = options;
-  const aggregate = createHash('sha256');
-  const verified: Awaited<ReturnType<typeof inspectCiphertext>>[] = [];
-  const sources = new Set<string>();
-  let total = 0;
-  let pending = false;
-  let closed = false;
-  return {
-    async add(chunk: Pick<CipherInspectionOptions, 'source' | 'plaintextBytes'>) {
-      if (closed || pending) {
-        closed = true;
-        throw new BackupArchiveError('invalid-archive');
-      }
-      pending = true;
-      try {
-        const { source, plaintextBytes } = chunk;
-        const next = total + plaintextBytes;
-        if (sources.has(source) || sources.size >= 128 || !Number.isSafeInteger(next) || next < 0 || next > 128 * 1024 ** 3)
-          throw new BackupArchiveError('invalid-archive');
-        const result = await inspectCiphertext({ passphrase, signal, source, plaintextBytes }, aggregate);
-        if (closed) throw new BackupArchiveError('invalid-archive');
-        sources.add(source);
-        total = next;
-        verified.push(result);
-        return result;
-      } catch (error) {
-        closed = true;
-        throw error;
-      } finally {
-        pending = false;
-      }
-    },
-    finish() {
-      if (closed || pending || !verified.length) {
-        closed = true;
-        throw new BackupArchiveError('invalid-archive');
-      }
-      closed = true;
-      signal.throwIfAborted();
-      return Object.freeze({ plaintextBytes: total, plaintextSha256: aggregate.digest('hex'), chunks: Object.freeze(verified) });
-    },
-  };
-}
-
-export async function inspectBackupCiphertextSequence(options: {
-  chunks: readonly Pick<CipherInspectionOptions, 'source' | 'plaintextBytes'>[];
-  passphrase: string;
-  signal: AbortSignal;
-}) {
-  if (!Array.isArray(options.chunks) || options.chunks.length < 1 || options.chunks.length > 128) throw new BackupArchiveError('invalid-archive');
-  const chunks = options.chunks.map(({ source, plaintextBytes }) => ({ source, plaintextBytes }));
-  const { passphrase, signal } = options;
-  const total = chunks.reduce((sum, chunk) => sum + chunk.plaintextBytes, 0);
-  if (!Number.isSafeInteger(total) || total < 0 || total > 128 * 1024 ** 3 || new Set(chunks.map((chunk) => chunk.source)).size !== chunks.length)
-    throw new BackupArchiveError('invalid-archive');
-  const inspector = createBackupCiphertextSequenceInspector({ passphrase, signal });
-  for (const chunk of chunks) await inspector.add(chunk);
-  return inspector.finish();
 }
 
 export async function encryptBackupStream(options: {
@@ -326,14 +165,7 @@ export async function encryptBackupStream(options: {
   signal.addEventListener('abort', abort, { once: true });
   try {
     signal.throwIfAborted();
-    const parent = await fs.lstat(directory);
-    if (
-      !parent.isDirectory() ||
-      parent.mode & 0o077 ||
-      (process.getuid && parent.uid !== process.getuid()) ||
-      (await fs.realpath(directory)) !== path.resolve(directory)
-    )
-      throw new Error('Unsafe backup storage');
+    await requirePrivateDirectory(path.resolve(directory));
     const header = Buffer.concat([magic, randomBytes(saltSize), randomBytes(nonceSize)]);
     key = await deriveKey(passphrase, header.subarray(magic.length, magic.length + saltSize));
     signal.throwIfAborted();
@@ -369,12 +201,7 @@ export async function encryptBackupStream(options: {
     output = undefined;
     await fs.link(temporary, destination);
     linked = true;
-    const parentFile = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    try {
-      await parentFile.sync();
-    } finally {
-      await parentFile.close();
-    }
+    await syncExactDirectory(directory);
     return { processedBytes: completed, bytes: completed + backupCipherOverhead, sha256: hash.digest('hex') };
   } catch {
     if (linked) await fs.rm(destination, { force: true }).catch(() => undefined);
@@ -390,8 +217,7 @@ export async function encryptBackupStream(options: {
 
 // Bounded metadata uses the same authenticated archive format without plaintext staging files.
 export async function backupMetadataBytes(input: Buffer, passphrase: string, decrypt: boolean, maximumBytes = 1024 * 1024) {
-  if (typeof passphrase !== 'string' || passphrase.length < 8 || !passphrase.trim() || passphrase.length > 1024)
-    throw new BackupArchiveError('passphrase');
+  assertPassphrase(passphrase);
   if (
     !Number.isSafeInteger(maximumBytes) ||
     maximumBytes < 1 ||

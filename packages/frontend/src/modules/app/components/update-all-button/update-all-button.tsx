@@ -1,11 +1,11 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { batchUpdateChanged } from '@/desktop/app-event-cache';
 import { updateAllAppsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
-import type { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
 import { useRef } from 'react';
 import toast from 'react-hot-toast';
@@ -15,6 +15,7 @@ export const UpdateAllButton = () => {
   const updateDisclosure = useDisclosure();
   const anchor = useRef<HTMLButtonElement>(null);
   const { t } = useTranslation();
+  const showError = useErrorToast();
 
   const updateAll = useMutation({
     meta: { invalidates: batchUpdateChanged },
@@ -25,9 +26,7 @@ export const UpdateAllButton = () => {
     onSuccess: () => {
       toast.loading(t('MY_APPS_UPDATE_ALL_IN_PROGRESS'), { duration: 3000 });
     },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
   });
 
   return (

@@ -8,7 +8,6 @@ import {
   includedOrbisReleases,
   orbisReleaseHistoryOptions,
   orbisReleasesOptions,
-  orbisPublishedReleasesOptions,
   orbisUpdateNoticeOptions,
   groupOrbisReleaseNotes,
   type OrbisRelease,
@@ -240,8 +239,6 @@ test('Stable and Nightly release queries use distinct keys, request URLs, and ca
     requests.push(url);
     if (url === '/api/system/orbis-release?channel=stable') return Response.json(release('v1.0.0'));
     if (url === '/api/system/orbis-release?channel=nightly') return Response.json(release('v1.1.0-beta.1'));
-    if (url === '/api/system/orbis-releases?channel=stable') return Response.json({ releases: [release('v1.0.0')], complete: true });
-    if (url === '/api/system/orbis-releases?channel=nightly') return Response.json({ releases: [release('v1.1.0-beta.1')], complete: true });
     if (url.includes('/api/system/orbis-release-history?') && url.endsWith('channel=stable'))
       return Response.json({ releases: [release('v1.0.0')], complete: true, truncated: false });
     if (url.includes('/api/system/orbis-release-history?') && url.endsWith('channel=nightly'))
@@ -251,46 +248,36 @@ test('Stable and Nightly release queries use distinct keys, request URLs, and ca
   try {
     const stableLatest = orbisReleasesOptions('stable');
     const nightlyLatest = orbisReleasesOptions('nightly');
-    const stableCatalog = orbisPublishedReleasesOptions('stable');
-    const nightlyCatalog = orbisPublishedReleasesOptions('nightly');
     const stableHistory = orbisReleaseHistoryOptions('v0.1.0-beta.90', 'v1.0.0', 'stable');
     const nightlyHistory = orbisReleaseHistoryOptions('v0.1.0-beta.90', 'v1.1.0-beta.1', 'nightly');
 
     expect(stableLatest.queryKey.join('/')).toBe('orbis-github-releases/stable');
     expect(nightlyLatest.queryKey.join('/')).toBe('orbis-github-releases/nightly');
-    expect(stableCatalog.queryKey.join('/')).toBe('orbis-published-releases/stable');
-    expect(nightlyCatalog.queryKey.join('/')).toBe('orbis-published-releases/nightly');
     expect(stableHistory.queryKey.join('/')).toBe('orbis-release-history/v0.1.0-beta.90/v1.0.0/stable');
     expect(nightlyHistory.queryKey.join('/')).toBe('orbis-release-history/v0.1.0-beta.90/v1.1.0-beta.1/nightly');
     expect(stableLatest.refetchInterval).toBeUndefined();
     expect(nightlyLatest.refetchInterval).toBeUndefined();
     expect(orbisUpdateNoticeOptions(true, 'nightly').refetchIntervalInBackground).toBe(false);
 
-    const [stableValue, nightlyValue, stableCatalogValue, nightlyCatalogValue, stableHistoryValue, nightlyHistoryValue] = await Promise.all([
+    const [stableValue, nightlyValue, stableHistoryValue, nightlyHistoryValue] = await Promise.all([
       client.fetchQuery(stableLatest),
       client.fetchQuery(nightlyLatest),
-      client.fetchQuery(stableCatalog),
-      client.fetchQuery(nightlyCatalog),
       client.fetchQuery(stableHistory),
       client.fetchQuery(nightlyHistory),
     ]);
     expect(stableValue[0]?.tag).toBe('v1.0.0');
     expect(nightlyValue[0]?.tag).toBe('v1.1.0-beta.1');
-    expect(stableCatalogValue.releases[0]?.tag).toBe('v1.0.0');
-    expect(nightlyCatalogValue.releases[0]?.tag).toBe('v1.1.0-beta.1');
     expect(stableHistoryValue.releases[0]?.tag).toBe('v1.0.0');
     expect(nightlyHistoryValue.releases[0]?.tag).toBe('v1.1.0-beta.1');
-    expect(requests).toHaveLength(6);
+    expect(requests).toHaveLength(4);
     expect(requests).toContain('/api/system/orbis-release?channel=stable');
     expect(requests).toContain('/api/system/orbis-release?channel=nightly');
-    expect(requests).toContain('/api/system/orbis-releases?channel=stable');
-    expect(requests).toContain('/api/system/orbis-releases?channel=nightly');
     expect(requests.some((url) => url.includes('channel=stable'))).toBe(true);
     expect(requests.some((url) => url.includes('channel=nightly'))).toBe(true);
 
     await client.fetchQuery(stableLatest);
     await client.fetchQuery(nightlyLatest);
-    expect(requests).toHaveLength(6);
+    expect(requests).toHaveLength(4);
   } finally {
     client.clear();
     globalThis.fetch = originalFetch;

@@ -1,5 +1,5 @@
+import { readJson } from '@/lib/dashboard-json';
 import { IconBrandDocker } from '@tabler/icons-react';
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { TailscaleAccessSettings } from '@/desktop/tailscale-access';
@@ -17,11 +17,12 @@ type DockerIntegrations = {
   } | null;
 };
 
-async function loadDockerIntegrations(signal: AbortSignal): Promise<DockerIntegrations> {
-  const response = await dashboardFetch('/api/system/docker-integrations', { signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) });
-  if (!response.ok) throw new Error('Docker status could not be read.');
-  return response.json();
-}
+const loadDockerIntegrations = (signal: AbortSignal) =>
+  readJson<DockerIntegrations>(
+    '/api/system/docker-integrations',
+    AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+    'Docker status could not be read.',
+  );
 
 function DockerImageName({ image }: { image: string }) {
   const separator = image.includes('@') ? image.indexOf('@') : image.indexOf(':');

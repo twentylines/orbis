@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "operators": [
+    {
+      "id": 1,
+      "password": "$argon2id$v=19$m=65536,t=3,p=4$gtFl4H4LKbMdeKK5BOO6Rg$qzp0MRlkBBNnBoHRS8yE28iaodb8Zda2Xw4y/t+0r5w",
+      "totp": { "secret": "31d1efbc2934f2a2f4ea0f40:9cfb1fc41d96cb94590517e76cd154cc:07c7e2e47b8c066033e55e8dd55423c5", "salt": "fixture-salt" }
+    }
+  ]
+}

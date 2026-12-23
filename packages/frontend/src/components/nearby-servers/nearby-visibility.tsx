@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { sendJson } from '@/lib/dashboard-json';
 import { useEffect } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
@@ -26,12 +26,7 @@ const status = type({
 });
 export type NearbyVisibilityState = { available: false; sharing: null; reasonCode?: NearbyUnavailableCode } | typeof status.infer;
 export async function readNearbyVisibility(signal?: AbortSignal): Promise<NearbyVisibilityState> {
-  const response = await dashboardFetch('/api/nearby-discovery', {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20_000)]),
-  });
+  const response = await sendJson('/api/nearby-discovery', { signal, timeout: 20_000 });
   if (response.status === 404) return { available: false, sharing: null, reasonCode: 'unsupported' };
   if (!response.ok) throw new Error(nearbyUnavailableMessage());
   let raw: unknown;
@@ -60,15 +55,7 @@ export async function readNearbyVisibility(signal?: AbortSignal): Promise<Nearby
   return { ...value, sharing: { ...value.sharing, origin: nearbyOrigin(value.sharing.origin) } };
 }
 export async function setNearbyVisibility(enabled: boolean, signal?: AbortSignal) {
-  const response = await dashboardFetch('/api/nearby-discovery/policy', {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20_000)]),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ enabled }),
-  });
+  const response = await sendJson('/api/nearby-discovery/policy', { body: { enabled }, signal, timeout: 20_000 });
   if (!response.ok) throw new Error('Nearby discovery could not be saved. Refresh its status before trying again.');
   const current = await readNearbyVisibility(signal);
   if (!current.available || current.enabled !== enabled || (enabled && !current.sharing))

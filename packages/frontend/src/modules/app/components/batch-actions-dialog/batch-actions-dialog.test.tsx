@@ -1,5 +1,6 @@
 import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
-import { render, screen, userEvent, waitFor, within } from '@/tests/test-utils';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { createAppQueryClient } from '@/lib/query-client';
 import { expect, it, vi } from 'vitest';
 import { BatchActionsMenu } from './batch-actions-dialog';

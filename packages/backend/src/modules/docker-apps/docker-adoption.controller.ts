@@ -1,3 +1,4 @@
+import { UUID_V4, SHA256 } from '@/common/values';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { createArkDto } from 'nestjs-arktype';
@@ -7,16 +8,17 @@ import { AuthGuard } from '../auth/auth.guard';
 import { DockerAdoptionService } from './docker-adoption.service';
 
 const appUrn = /^[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}:[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}$/;
-const installId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 class PrepareDockerAdoptionDto extends createArkDto(type({ appUrn, form: 'object' }).onUndeclaredKey('reject'), {
   name: 'PrepareDockerAdoptionDto',
 }) {}
-class ReviewDockerAdoptionDto extends createArkDto(type({ appUrn, installId }).onUndeclaredKey('reject'), { name: 'ReviewDockerAdoptionDto' }) {}
+class ReviewDockerAdoptionDto extends createArkDto(type({ appUrn, installId: UUID_V4 }).onUndeclaredKey('reject'), {
+  name: 'ReviewDockerAdoptionDto',
+}) {}
 class ApplyDockerAdoptionDto extends createArkDto(
   type({
     appUrn,
-    installId,
-    reviewId: /^[a-f0-9]{64}$/,
+    installId: UUID_V4,
+    reviewId: SHA256,
     sourceWritersStopped: 'true',
   }).onUndeclaredKey('reject'),
   { name: 'ApplyDockerAdoptionDto' },
@@ -25,7 +27,7 @@ class ApplyDockerAdoptionDto extends createArkDto(
 class CancelDockerAdoptionDto extends createArkDto(
   type({
     appUrn,
-    reviewId: /^[a-f0-9]{64}$/,
+    reviewId: SHA256,
   }).onUndeclaredKey('reject'),
   { name: 'CancelDockerAdoptionDto' },
 ) {}

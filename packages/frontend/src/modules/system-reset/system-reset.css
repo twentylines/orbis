@@ -10,7 +10,9 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
     background-color: rgb(from var(--desktop-menu-surface, Canvas) r g b / 1);
   }
 }
-.system-reset-dialog > :is(.orbis-dialog-header, .system-reset-actions) {
+.system-reset-dialog > :is(.orbis-dialog-header, .system-reset-actions),
+.system-reset-warning-title svg,
+.system-reset-erase svg {
   flex: none;
 }
 .system-reset-pages {
@@ -30,9 +32,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
 }
 .system-reset-body {
   padding: 20px var(--orbis-dialog-gutter, 24px) 6px;
-  display: grid;
-  gap: 20px;
-  min-width: 0;
 }
 .system-reset-body p {
   margin: 0;
@@ -41,10 +40,8 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
 .system-reset-choices {
   margin: 0;
   padding: 0;
-  border: 0;
   display: grid;
   gap: 12px;
-  min-width: 0;
 }
 .system-reset-choices label {
   display: flex;
@@ -70,10 +67,6 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
 .system-reset-erase strong {
   color: color-mix(in srgb, var(--desktop-negative, var(--tblr-danger)) 68%, red);
 }
-.system-reset-warning-title svg,
-.system-reset-erase svg {
-  flex: none;
-}
 .system-reset-choices input {
   order: 1;
   accent-color: var(--desktop-accent, var(--tblr-primary));
@@ -94,6 +87,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[d
 .system-reset-choices strong {
   font-weight: 600;
 }
+.system-reset-body,
 .system-reset-form {
   display: grid;
   gap: 20px;

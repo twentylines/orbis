@@ -1,3 +1,4 @@
+import { sha256Hex } from '@/common/values';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { TranslatableError } from '@/common/error/translatable-error';
@@ -7,7 +8,7 @@ import { EncryptionService } from '@/core/encryption/encryption.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { PasswordService } from '@/core/password/password.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { HttpStatus, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
 import psl from 'psl';
@@ -19,10 +20,8 @@ import { TotpAuthenticator } from './utils/totp-authenticator';
 import { normalizeNewUsername } from './username';
 import { PasskeyStore } from './passkey.store';
 import { sensitiveAccountBinding } from './sensitive-action-context';
-import { credentialWriters } from '../sentinel-recovery/writer-gate';
-import { CredentialSynchronization } from '../sentinel-recovery/credential-synchronization.service';
-import { RecoveryChangeError } from '../sentinel-recovery/change-coordinator';
-import { OwnershipWriteError } from '../sentinel-recovery/ownership-authority';
+import { credentialWriters } from './credential-writers';
+import { CredentialChanges } from './credential-changes';
 
 const TOTP_SESSION_EXPIRATION = 60 * 5;
 const MAX_TOTP_ATTEMPTS = 5;
@@ -45,14 +44,8 @@ export class AuthService {
     private filesystem: FilesystemService,
     private passwordService: PasswordService,
     private passkeys: PasskeyStore,
-    @Optional() private readonly credentialSync?: CredentialSynchronization,
+    private readonly changes: CredentialChanges,
   ) {}
-
-  private credentialChanges() {
-    if (!this.credentialSync)
-      throw new ServiceUnavailableException('The credential change could not be verified. Check recovery before trying again.');
-    return this.credentialSync;
-  }
 
   private async requireCredentialAccount(accountId: number) {
     // Address lookup preserves the existing missing-account policy; all proof
@@ -201,23 +194,8 @@ export class AuthService {
     }
 
     const hash = await this.passwordService.hash(password);
-    const ownership = await this.credentialChanges().beginOwnership('first-registration');
-    let newUser: Awaited<ReturnType<UserRepository['createFirstOperator']>>;
-    try {
-      // register already holds credentialWriters; Root's durable lifecycle hold
-      // must still be current immediately before the SQL writer is invoked.
-      await ownership.beforeWrite();
-      newUser = await this.userRepository.createFirstOperator({ username: identifier, password: hash });
-      if (!newUser) throw new Error('First operator creation did not confirm ownership.');
-      await ownership.finishCommitted();
-    } catch (error) {
-      if (ownership.outcome.writes === 'not-started') {
-        await ownership.cancelUnwritten().catch(() => false);
-      }
-      // A rejected SQL call or lost Root reply cannot prove that no account
-      // was created. Keep the Root hold and never delete the resulting row.
-      throw error instanceof OwnershipWriteError ? error : new OwnershipWriteError(ownership.outcome);
-    }
+    const newUser = await this.userRepository.createFirstOperator({ username: identifier, password: hash });
+    if (!newUser) throw new TranslatableError('AUTH_ERROR_ADMIN_ALREADY_EXISTS', {}, HttpStatus.FORBIDDEN);
 
     const sessionId = await this.sessionManager.createSession(newUser.id);
 
@@ -245,7 +223,7 @@ export class AuthService {
     const { newUsername, password, userId } = params;
     await this.requireCredentialAccount(userId);
     let identifier: string | null = null;
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
       authorize: async (user) => {
         await this.verifyAccountPassword(userId, password, user.password);
@@ -268,7 +246,7 @@ export class AuthService {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const { currentPassword, newPassword, userId } = params;
     await this.requireCredentialAccount(userId);
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
       authorize: async (user) => {
         await this.verifyAccountPassword(userId, currentPassword, user.password);
@@ -293,7 +271,7 @@ export class AuthService {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const { userId, password } = params;
     await this.requireCredentialAccount(userId);
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
       authorize: async (user) => {
         await this.verifyAccountPassword(userId, password, user.password);
@@ -314,7 +292,7 @@ export class AuthService {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const { userId, totpCode } = params;
     await this.requireCredentialAccount(userId);
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
       authorize: (user) =>
         this.attempts.verify('account-action', userId, () => {
@@ -330,7 +308,7 @@ export class AuthService {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const { userId, password } = params;
     await this.requireCredentialAccount(userId);
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
       authorize: async (user) => {
         if (!user.totpEnabled) throw new TranslatableError('AUTH_ERROR_TOTP_NOT_ENABLED');
@@ -375,52 +353,31 @@ export class AuthService {
           throw new TranslatableError('AUTH_ERROR_OPERATOR_NOT_FOUND');
         }
 
-        let cleanupError: TranslatableError | undefined;
-        try {
-          return await this.credentialChanges().change({
-            accountId: user.id,
-            authorize: async () => {
-              if (!(await this.checkPasswordChangeRequest()))
-                throw new TranslatableError('AUTH_ERROR_NO_CHANGE_PASSWORD_REQUEST', {}, HttpStatus.BAD_REQUEST);
-            },
-            plan: async (account, draft) => {
-              delete draft.users[String(account.id)];
-              return {
-                patch: { password: await this.passwordService.hash(newPassword), totpEnabled: false, totpSecret: null },
-                value: { email: account.username },
-              };
-            },
-            afterSuccess: async (value: { email: string }) => {
-              try {
-                await this.sessionManager.destroyAllSessionsByUserId(user.id);
-              } catch {
-                cleanupError = new TranslatableError('AUTH_ERROR_RESET_SESSION_CLEANUP');
-                throw cleanupError;
-              }
-              const { dataDir } = this.config.get('directories');
-              const cleared = await this.filesystem.removeFile(path.join(dataDir, 'state', 'password-change-request'));
-              if (!cleared) {
-                cleanupError = new TranslatableError('AUTH_ERROR_RESET_REQUEST_CLEANUP');
-                throw cleanupError;
-              }
-              return value;
-            },
-          });
-        } catch (error) {
-          if (
-            cleanupError &&
-            error instanceof RecoveryChangeError &&
-            error.outcome.phase === 'after-success' &&
-            error.outcome.sql === 'committed' &&
-            error.outcome.recovery === 'completed'
-          ) {
-            // Preserve existing cleanup guidance without losing the internal fact
-            // that credentials/Root committed. Nothing here claims a rollback.
-            Object.defineProperty(cleanupError, 'recoveryOutcome', { value: error.outcome });
-            throw cleanupError;
-          }
-          throw error;
-        }
+        return this.changes.change({
+          accountId: user.id,
+          authorize: async () => {
+            if (!(await this.checkPasswordChangeRequest()))
+              throw new TranslatableError('AUTH_ERROR_NO_CHANGE_PASSWORD_REQUEST', {}, HttpStatus.BAD_REQUEST);
+          },
+          plan: async (account, draft) => {
+            delete draft.users[String(account.id)];
+            return {
+              patch: { password: await this.passwordService.hash(newPassword), totpEnabled: false, totpSecret: null },
+              value: { email: account.username },
+            };
+          },
+          afterSuccess: async (value: { email: string }) => {
+            try {
+              await this.sessionManager.destroyAllSessionsByUserId(user.id);
+            } catch {
+              throw new TranslatableError('AUTH_ERROR_RESET_SESSION_CLEANUP');
+            }
+            const { dataDir } = this.config.get('directories');
+            if (!(await this.filesystem.removeFile(path.join(dataDir, 'state', 'password-change-request'))))
+              throw new TranslatableError('AUTH_ERROR_RESET_REQUEST_CLEANUP');
+            return value;
+          },
+        });
       });
     } finally {
       this.operatorResetInProgress = false;
@@ -462,7 +419,7 @@ export class AuthService {
       throw new UnauthorizedException('Sign in again before confirming this action.');
     return {
       userId: current.id,
-      sessionBinding: crypto.createHash('sha256').update(session).digest('hex'),
+      sessionBinding: sha256Hex(session),
       securityBinding: sensitiveAccountBinding(current, state),
     };
   }
@@ -516,20 +473,4 @@ export class AuthService {
       return false;
     }
   };
-
-  /*
-   * If there is a pending password change request, remove it
-   * Returns true if the file is removed successfully
-   *
-   * @returns {boolean} - A boolean indicating if the file is removed successfully or not
-   * @throws {Error} - If the file cannot be removed
-   */
-  public cancelPasswordChangeRequest = credentialWriters.wrap(async () => {
-    const { dataDir } = this.config.get('directories');
-    const changeRequestPath = path.join(dataDir, 'state', 'password-change-request');
-
-    await this.filesystem.removeFile(changeRequestPath);
-
-    return true;
-  });
 }

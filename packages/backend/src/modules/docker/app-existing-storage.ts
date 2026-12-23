@@ -1,3 +1,4 @@
+import { SHA256, isRecord } from '@/common/values';
 import path from 'node:path';
 import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
@@ -6,28 +7,27 @@ import { readAppMigrationIds } from '../apps/app-migrations';
 import { migrationHash, migrationStorageHash } from '../backups/app-migration-journal';
 import { AppStorageWitness } from '../host-updates/app-storage-observation';
 import { appUpdateStorage } from './app-image-pins';
-import { migrationRecord as record } from './app-migration-engine';
 import { appContainerMounts, readAppContainerInventory, requireAppStorageOwners } from './app-storage-inventory';
 import { AppUpdateStage, type AppUpdateContext } from './app-update-stage';
 import type { DockerService } from './docker.service';
 
 const live = new WeakMap<ExistingAppBaseline, { stage: AppUpdateStage; verify: () => Promise<ExistingBaselineBinding> }>();
 const same = (left: unknown, right: unknown) => migrationHash(left) === migrationHash(right);
-const hash = /^[a-f0-9]{64}$/;
 const projectContainers = (values: Record<string, unknown>[], appUrn: AppUrn) =>
   values.filter(
-    (value) => record(value.Config) && record(value.Config.Labels) && value.Config.Labels['com.docker.compose.project'] === appUrn.replace(':', '_'),
+    (value) =>
+      isRecord(value.Config) && isRecord(value.Config.Labels) && value.Config.Labels['com.docker.compose.project'] === appUrn.replace(':', '_'),
   );
 
 function footprint(values: Record<string, unknown>[], appUrn: AppUrn) {
   return values
     .map((value) => {
-      if (!record(value.Config) || !record(value.Config.Labels) || !record(value.State)) throw fail();
+      if (!isRecord(value.Config) || !isRecord(value.Config.Labels) || !isRecord(value.State)) throw fail();
       const labels = value.Config.Labels;
       const state = value.State;
       if (
         typeof value.Id !== 'string' ||
-        !hash.test(value.Id) ||
+        !SHA256.test(value.Id) ||
         typeof value.Image !== 'string' ||
         !/^sha256:[a-f0-9]{64}$/.test(value.Image) ||
         labels['com.docker.compose.project'] !== appUrn.replace(':', '_') ||
@@ -35,7 +35,7 @@ function footprint(values: Record<string, unknown>[], appUrn: AppUrn) {
         labels['runtipi.managed'] !== 'true' ||
         typeof labels['com.docker.compose.service'] !== 'string' ||
         typeof labels['com.docker.compose.config-hash'] !== 'string' ||
-        !hash.test(labels['com.docker.compose.config-hash']) ||
+        !SHA256.test(labels['com.docker.compose.config-hash']) ||
         ['Running', 'Paused', 'Restarting'].some((key) => typeof state[key] !== 'boolean') ||
         state.Dead !== false ||
         !Number.isSafeInteger(state.Pid) ||
@@ -68,7 +68,6 @@ type ExistingBaselineInput = {
   docker: Dockerode;
   appUrn: AppUrn;
   localDirectory: string;
-  socketPath: string;
   appId: number;
   appCreatedAt: number;
   version: number;
@@ -96,7 +95,7 @@ export class ExistingAppBaseline {
       const config = JSON.parse(
         new TextDecoder('utf-8', { fatal: true }).decode(await appUpdateStorage.readOwned(path.join(source.metadata, 'config.json'), 1024 * 1024)),
       );
-      if (!record(config) || config.tipi_version !== input.version) throw fail();
+      if (!isRecord(config) || config.tipi_version !== input.version) throw fail();
       const migrationIds = [...(await readAppMigrationIds(source.metadata))].sort();
       const initial = await witness.use(async (docker, observation) => {
         if (observation.appUrn !== input.appUrn || observation.containerPath !== input.localDirectory) throw fail();
@@ -113,7 +112,7 @@ export class ExistingAppBaseline {
         throw fail();
       const markers: Record<string, string> = Object.create(null);
       for (const value of initial.rows) {
-        if (!record(value.Config) || !record(value.Config.Labels)) throw fail();
+        if (!isRecord(value.Config) || !isRecord(value.Config.Labels)) throw fail();
         const labels = value.Config.Labels;
         const marker = labels['io.orbis.app-update.stage'];
         if (marker !== undefined) {

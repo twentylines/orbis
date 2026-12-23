@@ -9,7 +9,7 @@ import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-updat
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
 import { coreHostCanPlan, coreWatchIsActive, validCoreUpdate } from '@/desktop/core-update-state';
 import { rememberAcceptedCoreUpdate, useHostUpdateWatch } from '@/desktop/host-update-watch';
-import { formatOrbisVersion } from '@/desktop/orbis-version';
+import { orbisName } from '@/desktop/orbis-version';
 import { useReviewExpired } from '@/desktop/use-review-expired';
 
 type InstallReview = ReleaseCompatibility & { installed: string; deadline: number; plan?: { planId: string } };
@@ -172,11 +172,7 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
         <SystemPrompt
           message={
             <>
-              <strong>
-                {review.crossesRuntipiBoundary
-                  ? `${title} · ${formatOrbisVersion(review.tag)}`
-                  : `Update to Orbis ${formatOrbisVersion(review.tag)}?`}
-              </strong>
+              <strong>{review.crossesRuntipiBoundary ? `${title} · ${orbisName(review.tag)}` : `Update to ${orbisName(review.tag)}?`}</strong>
               <div>{detail}</div>
             </>
           }

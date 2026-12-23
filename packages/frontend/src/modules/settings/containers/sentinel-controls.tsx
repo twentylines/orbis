@@ -1,13 +1,11 @@
 import { SentinelSelect } from './sentinel-select';
 import { SentinelVersions } from './sentinel-versions';
-import { SentinelSettings, useShutdownSettings, appLabel } from './sentinel-access';
 import {
   IconAdjustmentsHorizontal,
   IconArrowLeft,
   IconArrowUp,
   IconArrowDown,
   IconArrowRight,
-  IconSettings,
   IconVersions,
   IconMoon,
   IconRestore,
@@ -18,6 +16,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { openSuspensionScreen } from '@/lib/suspension';
+import { sentinelReason, sentinelRequest } from './sentinel-access';
 import { resetPhrase, submitReset } from '@/modules/system-reset/reset-api';
 import { rememberResetCompletion } from '@/modules/system-reset/reset-completion';
 import { ResetBlackout } from '@/modules/system-reset/reset-blackout';
@@ -46,7 +45,7 @@ const actions = {
     title: 'Shut down Orbis',
     detail: (
       <>
-        Orbis, Sentinel and all apps managed by Orbis will stop. The server stays on, but you’ll lose browser access to Orbis.
+        Orbis and Sentinel will stop. Your apps keep running at their direct addresses. The server stays on, but you’ll lose browser access to Orbis.
         {startInstruction}
       </>
     ),
@@ -74,11 +73,10 @@ const actions = {
 } as const;
 const options = {
   overview: [IconAdjustmentsHorizontal, 'System status'],
-  settings: [IconSettings, 'Manage shutdown exceptions'],
   versions: [IconVersions, 'Choose an update or downgrade'],
   suspend: [IconMoon, 'Pause Orbis services and keep your apps running'],
   'restart-orbis': [IconRefresh, 'Restart only the dashboard'],
-  'stop-orbis': [IconPower, 'Stop Orbis and managed apps except those you choose in Settings'],
+  'stop-orbis': [IconPower, 'Stop Orbis and keep your apps running'],
   reset: [IconRestore, 'Clear preferences and return to setup'],
   uninstall: [IconTrash, 'Keep apps and their data'],
   restart: [IconRefresh, 'Restart the server and all apps'],
@@ -87,11 +85,12 @@ const options = {
 type Action = keyof typeof actions;
 type Selection = keyof typeof options;
 
-async function submit(action: Action, data: FormData, recoveryToken: string, onLock: () => void) {
+const packagesActive = 'This server is installing system updates. Turning it off now can damage Linux.';
+
+async function submit(action: Action, data: FormData, recoveryToken: string, onLock: () => void, force: boolean) {
   const confirmation = String(data.get('confirmation') ?? '')
     .trim()
     .toUpperCase();
-  const signal = AbortSignal.timeout(70_000);
   if (action === 'reset') {
     const accounts = data.get('accounts');
     if (accounts !== 'remove' && accounts !== 'keep' && accounts !== 'erase') return 'Choose what to erase.';
@@ -101,7 +100,7 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
       accounts === 'erase'
         ? { method: 'password', password: String(data.get('password') ?? ''), totpCode: String(data.get('totpCode') ?? '') || undefined }
         : { method: 'sentinel', recoveryToken },
-      signal,
+      AbortSignal.timeout(70_000),
     );
     rememberResetCompletion(receipt);
     markResetAccepted();
@@ -109,31 +108,29 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
     window.location.assign('/');
     return;
   }
-  const response = await dashboardFetch('/api/system-reset/control', {
-    method: 'POST',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal,
-    headers: { 'Content-Type': 'application/json' },
-    // The explicit shutdown button supplies the acknowledgement expected by existing Hosts.
-    body: JSON.stringify({
+  let receipt: { state?: string; jobId?: string };
+  try {
+    receipt = await sentinelRequest('control', {
       action,
       recoveryToken,
       confirmation: action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : action === 'uninstall' ? confirmation : undefined,
-    }),
-  });
-  if (!response.ok) {
-    if (response.status === 429) return 'Wait a minute before trying again.';
-    if (response.status === 409 || response.status === 503) return 'The server is busy. Check system status before trying again.';
-    if (response.status === 401 || response.status === 403) {
+      force: force || undefined,
+    });
+  } catch (error) {
+    const { status } = error as { status?: number };
+    if (!status) throw error;
+    if (status === 423) return packagesActive;
+    if (status === 401 || status === 403) {
       onLock();
       return 'Unlock Sentinel again.';
     }
-    if (response.status === 400) return 'Check the confirmation and try again.';
-    return 'Check the server status before trying again.';
+    return (
+      sentinelReason(error) ??
+      (status === 409 || status === 503
+        ? 'The server is busy. Check system status before trying again.'
+        : 'Check the server status before trying again.')
+    );
   }
-  const receipt = await response.json();
   if (
     receipt?.state !==
       (action === 'suspend' || action === 'stop-orbis' || action === 'restart-orbis' || action === 'uninstall' ? 'accepted' : 'restarting') ||
@@ -149,6 +146,7 @@ export function SentinelControls({
   blocked,
   suspendBlocked = blocked,
   recoveryRequired,
+  unavailable = 'Restart Orbis first. This action needs the dashboard.',
   token,
   onLock,
   onShutdown,
@@ -162,6 +160,7 @@ export function SentinelControls({
   blocked: boolean;
   suspendBlocked?: boolean;
   recoveryRequired: boolean;
+  unavailable?: string;
 }) {
   const [selected, select] = useState<Selection>('overview');
   const [sending, setSending] = useState(false);
@@ -183,7 +182,10 @@ export function SentinelControls({
     }, 250);
     return () => window.clearInterval(tick);
   }, [action]);
-  const actionBlocked = action === 'restart-orbis' ? recoveryRequired : action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && blocked;
+  const hostPower = action === 'restart' || action === 'shutdown';
+  const force = hostPower && feedback === packagesActive;
+  const actionBlocked =
+    action === 'restart-orbis' ? recoveryRequired : action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && !hostPower && blocked;
   const page = action ? 'overview' : selected;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -194,9 +196,6 @@ export function SentinelControls({
     if (action === 'reset') panel.querySelector<HTMLElement>('#action-title')?.focus({ preventScroll: true });
     return () => panel.close?.();
   }, [action]);
-  const policy = useShutdownSettings(token, action === 'stop-orbis');
-  const running = policy.data?.apps.filter((app) => app.running) ?? [];
-  const exceptions = running.filter((app) => policy.data?.keepRunning.includes(app.urn)).map((app) => app.urn);
   const nav = useRef<HTMLElement>(null);
   const [resetScope, setResetScope] = useState<'keep' | 'remove' | 'erase' | null>(null);
   const phrase = action === 'uninstall' ? 'UNINSTALL ORBIS' : action === 'reset' && resetScope ? resetPhrase(resetScope) : null;
@@ -247,7 +246,7 @@ export function SentinelControls({
       if (field instanceof HTMLInputElement) field.value = '';
     }
     try {
-      const problem = await submit(action, data, token, onLock);
+      const problem = await submit(action, data, token, onLock, force);
       if (!problem) {
         if (action === 'suspend') return openSuspensionScreen();
         if (action === 'stop-orbis' || action === 'shutdown') {
@@ -281,9 +280,7 @@ export function SentinelControls({
       const top = event.key === 'ArrowUp';
       const vertical = top || event.key === 'ArrowDown';
       if (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable="true"],[role="listbox"]')) {
-        const toggle = event.target.matches('input[role="switch"]');
-        const filter = vertical && event.target.matches('.settings input[type="search"]');
-        if (!toggle && !filter) return;
+        return;
       }
       event.preventDefault();
       const list = nav.current;
@@ -310,15 +307,6 @@ export function SentinelControls({
         next = moveTab ? tabs[(position + delta + tabs.length) % tabs.length] : delta < 0 ? controls.at(-1) : controls[0];
       } else {
         next = controls[index + delta * (vertical ? columns : 1)];
-        // Move vertically between Docker rows, keeping the same control when possible.
-        const row = vertical && current.closest('.independent-apps li');
-        if (row) {
-          let i = index + delta;
-          while (row.contains(controls[i] ?? null)) i += delta;
-          next = controls[i];
-          const adjacent = next?.closest('.independent-apps li');
-          if (adjacent) next = available(adjacent).find((item) => item.tagName === current.tagName) ?? next;
-        }
         if (sideNav && !action && event.key === 'ArrowLeft' && current === current.closest('.action-pair')?.firstElementChild) next = tab;
         if (!next) next = action ? (delta === 1 ? controls[0] : controls.at(-1)) : tab;
       }
@@ -381,7 +369,6 @@ export function SentinelControls({
     <nav className="commands" ref={nav} aria-label="Recovery controls">
       {item('overview', 'Controls')}
       {item('versions', 'Switch version')}
-      {item('settings', 'Settings')}
     </nav>
   );
   return (
@@ -420,8 +407,6 @@ export function SentinelControls({
               </div>
             </section>
           </section>
-        ) : selected === 'settings' ? (
-          <SentinelSettings token={token} onLock={onLock} onSubmitting={setSending} />
         ) : selected === 'versions' ? (
           <>
             {recoveryRequired ? overview : null}
@@ -442,41 +427,12 @@ export function SentinelControls({
               <h2 id="action-title" tabIndex={-1}>
                 {actions[action].title}
               </h2>
-              <p>
-                {action === 'stop-orbis' && !policy.data ? (
-                  policy.isError ? (
-                    'Saved shutdown settings still apply. The list of affected apps is unavailable.'
-                  ) : (
-                    'Orbis will stop using your saved shutdown settings. The host stays on.'
-                  )
-                ) : action === 'stop-orbis' && exceptions.length ? (
-                  <>Orbis, Sentinel and other managed apps will stop. The host stays on. {startInstruction}</>
-                ) : (
-                  actions[action].detail
-                )}
-              </p>
-              {action === 'stop-orbis' && policy.isError ? (
-                <button type="button" className="quiet" onClick={() => void policy.refetch()}>
-                  Retry loading shutdown settings
-                </button>
-              ) : null}
-              {action === 'stop-orbis' && policy.data?.stopDocker?.length ? (
-                <div className="kept">
-                  <strong>Stop with Orbis if running</strong>
-                  <p>{policy.data.stopDocker.map((choice) => choice.name).join(', ')}</p>
-                </div>
-              ) : null}
-              {action === 'stop-orbis' && exceptions.length ? (
-                <div className="kept">
-                  <strong>Keep running</strong>
-                  <p>{exceptions.map(appLabel).join(', ')}</p>
-                </div>
-              ) : null}
+              <p>{actions[action].detail}</p>
               {actionBlocked ? (
                 recoveryRequired ? (
                   overview
                 ) : (
-                  <output>Recovery needs a working controller. Run orbis recovery on the server.</output>
+                  <output>{unavailable}</output>
                 )
               ) : (
                 <>
@@ -534,7 +490,11 @@ export function SentinelControls({
                       ? `Wait ${delay}s`
                       : action === 'reset' && resetScope === 'erase'
                         ? 'Erase data'
-                        : actions[action].title}
+                        : force
+                          ? action === 'restart'
+                            ? 'Restart anyway'
+                            : 'Shut down anyway'
+                          : actions[action].title}
                 </button>
               </div>
             </form>

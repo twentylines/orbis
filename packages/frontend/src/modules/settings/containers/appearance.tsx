@@ -1,4 +1,4 @@
-import { ThemePacksCatalogue } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeSetting } from '@/modules/theme-packs/theme-packs-catalogue';
 import {
   defaultDesktopPreferences,
   isPreferences,
@@ -16,8 +16,8 @@ import { AppOpeningSettings } from '@/desktop/app-opening-settings';
 import { presetLabels, presetWallpaperPreviews, visibleThemePresets } from '@/desktop/wallpaper-presets';
 import { AppearanceRange } from './appearance-controls';
 import { Button } from '@/components/ui/Button';
-import { Switch } from '@/components/ui/Switch';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Switch } from '@/components/ui/Switch/Switch';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import './appearance.css';
 import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-save';
 import { useUserContext } from '@/context/user-context';
@@ -103,8 +103,8 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 }
 
 export const Appearance = () => {
-  const { preferences, activeThemePack, frameworkAppearanceMode, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
-  const themed = Boolean(activeThemePack) || frameworkAppearanceMode === 'framework';
+  const { preferences, frameworkAppearanceMode, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
+  const themed = frameworkAppearanceMode === 'framework';
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
@@ -213,7 +213,7 @@ export const Appearance = () => {
         </div>
       </section>
       <div id="setting-theme-packs">
-        <ThemePacksCatalogue />
+        <ThemeSetting />
       </div>
       {frameworkAppearanceMode === 'framework' ? <ThemeSoundSettings accountId={user.id} /> : null}
       <section className="appearance-section" aria-labelledby="appearance-preset">
@@ -221,7 +221,7 @@ export const Appearance = () => {
           <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>
           <p>
             {themed
-              ? `${activeThemePack?.name ?? 'The current theme'} supplies the palette. This preset returns when you stop using the theme. Your custom colours stay in place.`
+              ? 'The current theme supplies the palette. This preset returns when you stop using the theme. Your custom colours stay in place.'
               : 'Applies to buttons, the logo, panels, menus and notifications. Each preset has light and dark colours.'}
           </p>
         </div>

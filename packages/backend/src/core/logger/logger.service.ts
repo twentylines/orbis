@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import * as readline from 'node:readline';
+import { pipeline } from 'node:stream/promises';
 import { Injectable } from '@nestjs/common';
 import { type Logger, createLogger, format, transports } from 'winston';
 import { type } from 'arktype';
@@ -21,6 +21,8 @@ const printConsole = printf((info) => `${info.timestamp} - ${info.level} > ${inf
 const fileFormat = combine(format.uncolorize(), timestamp(), align(), printFile);
 const consoleFormat = combine(colorize(), timestamp({ format: 'HH:mm:ss' }), align(), printConsole);
 
+const limits = { maxsize: 10_000_000, maxFiles: 3, tailable: true };
+
 const REDACTED = '[REDACTED]';
 const SENSITIVE_KEY_PATTERN = /authorization|cookie|password|secret|token|private.?key|api.?key|dsn/i;
 
@@ -40,6 +42,7 @@ export const newLogger = (_: string, logsFolder: string, logLevel: LogLevel = LO
     tr.push(
       new transports.File({
         filename: path.join(logsFolder, 'error.log'),
+        ...limits,
         format: fileFormat,
         level: 'error',
       }),
@@ -47,6 +50,7 @@ export const newLogger = (_: string, logsFolder: string, logLevel: LogLevel = LO
     tr.push(
       new transports.File({
         filename: path.join(logsFolder, 'app.log'),
+        ...limits,
         format: fileFormat,
         level: logLevel,
       }),
@@ -105,72 +109,22 @@ export class LoggerService {
     this.logsFolder = folder;
   }
 
-  private streamLogToHistory(logFile: string) {
-    const maxLines = 10_000;
-    const logFilePath = path.join(this.logsFolder, logFile);
-    const historyFilePath = path.join(this.logsFolder, `${logFile}.history`);
-    const tempHistoryPath = `${historyFilePath}.tmp`;
-
-    return new Promise<void>((resolve, reject) => {
-      try {
-        const tempHistoryWriteStream = fs.createWriteStream(tempHistoryPath);
-
-        if (fs.existsSync(historyFilePath)) {
-          const historyReadStream = fs.createReadStream(historyFilePath, 'utf-8');
-          const historyLineReader = readline.createInterface({ input: historyReadStream });
-
-          const lineBuffer: string[] = [];
-          historyLineReader.on('line', (line) => {
-            lineBuffer.push(line);
-            if (lineBuffer.length > maxLines) {
-              lineBuffer.shift();
-            }
-          });
-
-          historyLineReader.on('close', () => {
-            // Write the last `maxLines` lines to the temp file
-            for (const line of lineBuffer) {
-              tempHistoryWriteStream.write(`${line}\n`);
-            }
-            appendLogFile();
-          });
-
-          historyReadStream.on('error', reject);
-        } else {
-          appendLogFile();
-        }
-
-        function appendLogFile() {
-          const logReadStream = fs.createReadStream(logFilePath, 'utf-8');
-          logReadStream.pipe(tempHistoryWriteStream, { end: false });
-
-          logReadStream.on('end', async () => {
-            tempHistoryWriteStream.end();
-
-            await fs.promises.rename(tempHistoryPath, historyFilePath);
-
-            await fs.promises.writeFile(logFilePath, '', 'utf-8');
-            resolve();
-          });
-
-          logReadStream.on('error', reject);
-        }
-
-        tempHistoryWriteStream.on('error', reject);
-      } catch (error) {
-        reject(error);
-      }
-    });
+  /** Moves what the last run wrote behind the end of the older lines. */
+  private async keepHistory(logFile: string) {
+    const file = path.join(this.logsFolder, logFile);
+    if (!fs.existsSync(file) || fs.statSync(file).size === 0) return;
+    const history = `${file}.history`;
+    const older = fs.existsSync(history) ? (await fs.promises.readFile(history, 'utf-8')).split('\n').slice(-10_001).join('\n') : '';
+    await fs.promises.writeFile(`${history}.tmp`, older);
+    await pipeline(fs.createReadStream(file), fs.createWriteStream(`${history}.tmp`, { flags: 'a' }));
+    await fs.promises.rename(`${history}.tmp`, history);
+    await fs.promises.truncate(file);
   }
 
   public flush = async () => {
     try {
-      if (fs.existsSync(path.join(this.logsFolder, 'app.log'))) {
-        await this.streamLogToHistory('app.log');
-      }
-      if (fs.existsSync(path.join(this.logsFolder, 'error.log'))) {
-        await this.streamLogToHistory('error.log');
-      }
+      await this.keepHistory('app.log');
+      await this.keepHistory('error.log');
       this.winstonLogger.info('Logs flushed');
     } catch (error) {
       this.winstonLogger.error('Error flushing logs', error);
@@ -180,7 +134,7 @@ export class LoggerService {
   private log = (level: string, messages: unknown[]) => {
     const stringMessages = messages.flatMap((m) => {
       if (m instanceof Error) {
-        return [m.message, m.stack];
+        return m.stack?.includes(m.message) ? m.stack : [m.message, m.stack];
       }
 
       if (typeof m === 'object') {

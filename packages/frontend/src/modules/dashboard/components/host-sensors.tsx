@@ -1,20 +1,14 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { useReadingRetry } from './use-reading-retry';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
-import type { HostSensors, HostSensorStatus } from '@runtipi/common/schemas';
-import { memo, useEffect, useRef } from 'react';
+import type { HostSensorStatus } from '@runtipi/common/schemas';
+import { memo, useRef } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { resourceBytes } from '@/components/container-resources/container-resources';
+import { formatBytes } from '@/lib/format-bytes';
 import './host-sensors.css';
-import { sensorRefreshInterval } from './system-readings';
+import { sensorOptions } from './use-system-health';
 import { highTemperature, temperatureLimit } from './system-health';
-
-async function loadSensors(signal: AbortSignal, path: string): Promise<HostSensors> {
-  const response = await dashboardFetch(path, { credentials: 'include', signal });
-  if (!response.ok) throw new Error('Unable to read hardware sensors');
-  return response.json();
-}
 
 const sensorState: Record<HostSensorStatus, string> = {
   available: '',
@@ -36,25 +30,12 @@ function SensorCoverage({ omitted, unavailable }: { omitted: number; unavailable
 export const HostSensorsView = memo(function HostSensorsView() {
   const visible = useWindowVisible();
   const path = useServerPath()('/api/system/host-sensors');
-  const query = useQuery({
-    queryKey: ['host-sensors', path],
-    queryFn: ({ signal }) => loadSensors(signal, path),
-    enabled: visible,
-    refetchInterval: (query) => sensorRefreshInterval(query.state.data),
-    refetchIntervalInBackground: false,
-  });
+  const query = useQuery(sensorOptions(visible, path));
   const data = query.data;
   const ready = data?.available ? data : null;
   const stale = query.isError || Boolean(ready?.stale);
   const heading = useRef<HTMLHeadingElement>(null);
-  const retry = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(() => {
-    if (query.isFetching || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (document.activeElement !== document.body && document.activeElement !== retry.current) return;
-    (ready && !query.isError ? heading.current : retry.current)?.focus({ preventScroll: true });
-  }, [query.isFetching, query.isError, ready]);
+  const retry = useReadingRetry(query, Boolean(ready), heading);
 
   return (
     <section className="host-sensors" id="sensors" aria-labelledby="host-sensors-title">
@@ -70,18 +51,7 @@ export const HostSensorsView = memo(function HostSensorsView() {
       {query.isError || data?.available === false ? (
         <div className="host-sensors-notice" role={query.isError ? 'alert' : 'status'}>
           <p>{query.isError ? 'Hardware readings could not be refreshed.' : data?.available === false ? data.reason : ''}</p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            ref={retry}
-            disabled={query.isFetching}
-            onClick={() => {
-              restoreFocus.current = document.activeElement === retry.current;
-              void query.refetch();
-            }}
-          >
-            {query.isFetching ? 'Checking…' : 'Retry'}
-          </button>
+          {retry}
         </div>
       ) : null}
       {ready ? (
@@ -167,11 +137,11 @@ export const HostSensorsView = memo(function HostSensorsView() {
                         </div>
                         <div>
                           <dt>VRAM used</dt>
-                          <dd>{gpu.memoryUsedBytes === null ? 'Unavailable' : resourceBytes(gpu.memoryUsedBytes)}</dd>
+                          <dd>{gpu.memoryUsedBytes === null ? 'Unavailable' : formatBytes(gpu.memoryUsedBytes)}</dd>
                         </div>
                         <div>
                           <dt>VRAM capacity</dt>
-                          <dd>{gpu.memoryTotalBytes === null ? 'Unavailable' : resourceBytes(gpu.memoryTotalBytes)}</dd>
+                          <dd>{gpu.memoryTotalBytes === null ? 'Unavailable' : formatBytes(gpu.memoryTotalBytes)}</dd>
                         </div>
                       </dl>
                     </article>

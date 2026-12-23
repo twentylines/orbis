@@ -1,11 +1,8 @@
 import { useMemo } from 'react';
 import type { MetricHistory } from '@runtipi/common/schemas';
-import { MetricPlot, formatPlotValue, type MetricPlotHistory } from './metric-plot';
+import { MetricPlot, type MetricPlotHistory } from './metric-plot';
 
 type Field = 'cpu' | 'memory' | 'download' | 'upload';
-export const formatMetricValue = (value: number | null, field: Field) =>
-  formatPlotValue(value, field === 'cpu' || field === 'memory' ? 'percent' : 'bytesPerSecond');
-
 export function MetricChart({
   history,
   field,

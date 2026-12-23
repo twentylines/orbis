@@ -1,11 +1,9 @@
 import { expect, test } from 'bun:test';
 import {
   defaultSettingsBackupSelection,
-  defaultTimeMachineCaptureScope,
   settingsBackupSelectionContained,
   settingsBackupSelectionSchema,
   settingsBackupRestoreSelectionSchema,
-  timeMachineCaptureScopeSchema,
   settingsBackupJobSchema,
 } from './settings-backup.js';
 
@@ -25,23 +23,6 @@ test('the user may export any nonempty combination, including only chosen captur
   expect(settingsBackupSelectionSchema.allows({ ...none, timeMachine: [point] })).toBe(true);
   for (const timeMachine of [[point, point], ['../capture'], Array(17).fill(point)])
     expect(settingsBackupSelectionSchema.allows({ ...none, timeMachine })).toBe(false);
-});
-
-test('automatic and manual scope defaults never opt Docker apps in implicitly', () => {
-  const automatic = defaultTimeMachineCaptureScope();
-  const manual = defaultTimeMachineCaptureScope();
-  expect(automatic).toEqual({ version: 1, orbis: true, apps: [] });
-  automatic.apps.push('jellyfin:store');
-  expect(manual.apps).toEqual([]);
-});
-
-test('captures allow Orbis, selected apps or both, without accepting OS snapshots or ambiguous app IDs', () => {
-  expect(timeMachineCaptureScopeSchema.allows({ version: 1, orbis: false, apps: [] })).toBe(false);
-  expect(timeMachineCaptureScopeSchema.allows({ version: 1, orbis: false, apps: ['custom:_user'] })).toBe(true);
-  expect(timeMachineCaptureScopeSchema.allows({ version: 1, orbis: true, apps: ['jellyfin:store'] })).toBe(true);
-  for (const apps of [['a:b', 'a:b'], ['../a:b'], ['a:b:c'], Array(513).fill('a:b')])
-    expect(timeMachineCaptureScopeSchema.allows({ version: 1, orbis: true, apps })).toBe(false);
-  expect(timeMachineCaptureScopeSchema.allows({ ...defaultTimeMachineCaptureScope(), os: true })).toBe(false);
 });
 
 test('restore can choose a subset of verified contents but cannot silently add anything', () => {

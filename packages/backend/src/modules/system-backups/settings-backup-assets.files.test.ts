@@ -3,8 +3,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { backupMetadataBytes } from './backup-crypto';
-import { legacyThemePacks } from '../theme-packs/theme-pack-catalogue';
 import { stabilizeDarwinFixtureCreation, stabilizeExistingDarwinFixtures } from './darwin-files.fixture';
+import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { readSettingsAssetPart, writeSettingsAssetPart } from './settings-backup-assets';
 
 let root: string;
@@ -117,57 +117,37 @@ it('does not overwrite existing paths, follow symlinks, or proceed after cancell
   ).rejects.toThrow();
 });
 
-it('round trips registered theme assets and overrides while rejecting missing or extra assets', async () => {
-  const manifest = legacyThemePacks.find((item) => item.id === 'alpine' && item.version === '1.1.0');
-  const previous = legacyThemePacks.find((item) => item.id === 'alpine' && item.version === '1.0.0');
-  if (!previous || previous.wallpaper !== manifest?.wallpaper) throw new Error('Missing previous theme fixture');
-  if (!manifest?.assets[0]) throw new Error('Missing theme fixture');
-  const data = await fs.readFile(path.resolve(import.meta.dirname, '../../../../frontend/public/wallpapers', manifest.assets[0].path));
-  const state = {
-    formatVersion: 1 as const,
-    selected: { id: manifest.id, version: manifest.version },
-    installed: [
-      {
-        manifest,
-        digest: sha(Buffer.from(JSON.stringify(manifest))),
-        installedAt: '2026-10-01T00:00:00.000Z',
-        updatedAt: '2026-10-01T00:00:00.000Z',
-        previous: { manifest: previous, digest: sha(Buffer.from(JSON.stringify(previous))) },
-      },
-    ],
+it('keeps the colours of an old theme part, skips its packs and still refuses damaged content', async () => {
+  const file = path.join(root, 'theme');
+  const read = async (damage?: (image: Buffer) => void) => {
+    const part = await writeRetiredThemesPart(file, passphrase, { mode: 'dark' }, damage);
+    stabilizeExistingDarwinFixtures(root);
+    return { ...part, directory: root, passphrase, signal };
   };
-  const themeSettings = {
-    formatVersion: 1 as const,
-    revision: 2,
-    legacyMigration: 'complete' as const,
-    settings: { formatVersion: 1 as const, entries: [{ id: 'orbis-builtin', settingsVersion: 1, values: [{ key: 'accent', value: '#123456' }] }] },
-  };
-  const options = {
-    kind: 'themes' as const,
+  const part = await read();
+  expect(await readSettingsAssetPart(part)).toEqual({ version: 1, desktop: { mode: 'dark' }, assets: [] });
+  await expect(readSettingsAssetPart({ ...part, sha256: 'a'.repeat(64) })).rejects.toThrow();
+  const damaged = await read((image) => image.fill(0));
+  await expect(readSettingsAssetPart(damaged)).rejects.toThrow('could not be verified');
+});
+
+it('writes a themes part that earlier releases can still read', async () => {
+  const part = await writeSettingsAssetPart({
+    kind: 'themes',
     desktop: { mode: 'dark' },
-    state,
-    themeSettings,
-    assets: [{ id: manifest.wallpaper, data }],
+    assets: [],
     destination: path.join(root, 'theme'),
     passphrase,
     signal,
-  };
-  await expect(
-    writeSettingsAssetPart({
-      ...options,
-      themeSettings: { ...themeSettings, settings: { formatVersion: 1, entries: [{ id: 'unknown-theme', settingsVersion: 1, values: [] }] } },
-    }),
-  ).rejects.toThrow();
-  await expect(writeSettingsAssetPart({ ...options, assets: [] })).rejects.toThrow();
-  await expect(writeSettingsAssetPart({ ...options, assets: [...options.assets, asset] })).rejects.toThrow();
-  const part = await writeSettingsAssetPart(options);
-  stabilizeExistingDarwinFixtures(root);
-  expect(await readSettingsAssetPart({ ...part, directory: root, passphrase, signal })).toEqual({
+  });
+  const plain = await backupMetadataBytes(await fs.readFile(part.file), passphrase, true);
+  expect(JSON.parse(plain.subarray(12).toString())).toEqual({
     version: 1,
-    desktop: options.desktop,
-    state,
-    themeSettings,
-    assets: options.assets,
+    kind: 'themes',
+    desktop: { mode: 'dark' },
+    state: { formatVersion: 1, selected: null, installed: [] },
+    themeSettings: { formatVersion: 1, revision: 0, legacyMigration: 'pending', settings: { formatVersion: 1, entries: [] } },
+    assets: [],
   });
 });
 

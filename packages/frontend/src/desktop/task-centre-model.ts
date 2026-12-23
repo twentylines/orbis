@@ -1,9 +1,6 @@
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
-import type { TimeMachinePoint } from '@runtipi/common/schemas/time-machine';
 import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } from '@/modules/host-transfer/receiver-request-api';
 import { restoreExportStage } from '@/modules/host-transfer/receiver-request-api';
-import { capturePresentation } from '@/modules/time-machine/capture-presentation';
-import { isSetupFailureTask } from './task-centre-records';
 import { taskLabels, taskStates, taskIsActive } from './tasks';
 import type { SystemActivityRecord } from './system-task-activity';
 import { taskProgressLabel } from './task-progress';
@@ -26,7 +23,6 @@ export type TaskCentreRecord = {
   message?: string;
   progress?: { completed: number; total?: number | null };
   stale?: boolean;
-  dismissed?: boolean;
   task?: TaskRecord;
   system?: SystemActivityRecord;
   incoming?: IncomingRestoreRequest;
@@ -41,8 +37,6 @@ const systemSources = {
   imports: 'Settings imports',
   restore: 'Settings restore',
   core: 'Orbis updates',
-  sentinel: 'Sentinel updates',
-  points: 'Time Machine',
 };
 const dateValue = (record: TaskCentreRecord) => record.time ?? 0;
 const byTime = (left: TaskCentreRecord, right: TaskCentreRecord) => dateValue(right) - dateValue(left) || left.key.localeCompare(right.key);
@@ -51,7 +45,6 @@ function systemOutcome(record: SystemActivityRecord): TaskCentreOutcome {
   if (record.bucket === 'active') return 'active';
   if (record.state === 'failed' || /failed/i.test(record.status)) return 'failed';
   if (record.state === 'interrupted') return 'interrupted';
-  if (record.feed === 'sentinel' && record.state === 'prepared') return 'unconfirmed';
   if (['cancelled', 'rejected', 'expired'].includes(record.state ?? '')) return 'cancelled';
   return record.bucket === 'review' ? 'review' : 'succeeded';
 }
@@ -60,54 +53,41 @@ export function taskCentreRecords({
   tasks,
   names = new Map(),
   system = [],
-  capture,
-  captureFailed,
   requests,
   now = Date.now(),
 }: {
   tasks: TaskRecord[];
   names?: Map<string, string>;
   system?: SystemActivityRecord[];
-  capture?: TimeMachinePoint | null;
-  captureFailed?: boolean;
   requests?: RestoreRequests;
   now?: number;
 }): TaskCentreRecord[] {
   const records: TaskCentreRecord[] = tasks.map((task) => {
-    const setup = isSetupFailureTask(task) ? task : null;
     const source = names.get(task.appUrn) ?? task.displayName ?? task.appUrn.split(':')[0] ?? 'Application';
     const [appId, storeId] = task.appUrn.split(':');
-    const bucket = taskIsActive(task)
-      ? 'active'
-      : task.status === 'succeeded' || task.status === 'cancelled' || setup?.setupFailureDismissed
-        ? 'recent'
-        : 'review';
+    const bucket = taskIsActive(task) ? 'active' : task.status === 'succeeded' || task.status === 'cancelled' ? 'recent' : 'review';
     return {
       key: `app:${task.id}`,
-      title: `${setup ? (setup.setupFailureOutcome === 'preferences-save-failed' ? 'Save' : 'Capture') : taskLabels[task.action]} ${source}`,
+      title: `${taskLabels[task.action]} ${source}`,
       source,
       sourceKey: task.appUrn,
-      status: `${taskProgressLabel(task) ?? taskStates[task.status]}${setup?.setupFailureDismissed ? ' · dismissed' : ''}`,
+      status: taskProgressLabel(task) ?? taskStates[task.status],
       bucket,
       outcome: task.status === 'queued' || task.status === 'running' || task.status === 'cancelling' ? 'active' : task.status,
       time: timestamp(task.finishedAt) ?? timestamp(task.updatedAt),
       startedAt: timestamp(task.startedAt),
       finishedAt: timestamp(task.finishedAt),
       task,
-      dismissed: setup?.setupFailureDismissed,
-      message: setup?.setupFailureReason,
-      actions: setup
-        ? [{ label: 'Review Time Machine', path: '/settings?tab=time-machine' }]
-        : [
-            {
-              label: 'View application',
-              path:
-                storeId === '_user'
-                  ? `/apps/${encodeURIComponent(appId ?? '')}`
-                  : `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`,
-            },
-            { label: 'Orbis logs', path: '/settings?tab=logs' },
-          ],
+      actions: [
+        {
+          label: 'View application',
+          path:
+            storeId === '_user'
+              ? `/apps/${encodeURIComponent(appId ?? '')}`
+              : `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`,
+        },
+        { label: 'Orbis logs', path: '/settings?tab=logs' },
+      ],
     };
   });
   for (const record of system)
@@ -127,28 +107,6 @@ export function taskCentreRecords({
       system: record,
       actions: [{ label: record.action, path: record.path }],
     });
-  if (capture) {
-    const presentation = capturePresentation(capture, captureFailed);
-    const key = `point:${capture.id}`;
-    const index = records.findIndex((record) => record.key === key);
-    const record: TaskCentreRecord = {
-      key,
-      title: 'Time Machine capture',
-      source: 'Time Machine',
-      sourceKey: 'system:points',
-      time: capture.createdAt,
-      status: captureFailed ? 'Status unavailable' : capture.status === 'capturing' ? 'Capturing' : presentation.title,
-      bucket: capture.status === 'capturing' ? 'active' : capture.status === 'sealed' ? 'recent' : 'review',
-      outcome: capture.status === 'capturing' ? 'active' : capture.status === 'sealed' ? 'succeeded' : capture.status,
-      phase: presentation.stage,
-      message: capture.issue?.message,
-      stale: captureFailed,
-      progress: { completed: capture.completedBytes, total: capture.totalBytes },
-      actions: [{ label: 'Open Time Machine', path: '/settings?tab=time-machine' }],
-    };
-    if (index >= 0) records[index] = record;
-    else records.push(record);
-  }
   for (const direction of ['incoming', 'outgoing'] as const)
     for (const request of requests?.[direction] ?? []) {
       const stopped = ['complete', 'rejected', 'cancelled', 'expired', 'failed'].includes(request.status);
@@ -203,7 +161,7 @@ export function groupTaskCentreAttempts(records: TaskCentreRecord[]): TaskCentre
   const groups: TaskCentreGroup[] = [];
   const previous = new Map<string, TaskCentreGroup>();
   for (const record of [...records].sort(byTime)) {
-    const operation = record.task && !isSetupFailureTask(record.task) ? `${record.task.appUrn}:${record.task.action}` : null;
+    const operation = record.task ? `${record.task.appUrn}:${record.task.action}` : null;
     const group = operation ? previous.get(operation) : undefined;
     if (
       operation &&
@@ -229,7 +187,6 @@ export function filterTaskCentreRecords(records: TaskCentreRecord[], filters: Ta
   const terms = filters.query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   return records.filter((record) => {
     if (filters.view === 'history' ? record.bucket === 'active' : filters.view !== 'all' && record.bucket !== filters.view) return false;
-    if (record.dismissed && filters.view !== 'history') return false;
     if (filters.source !== 'all' && record.sourceKey !== filters.source) return false;
     if (filters.outcome !== 'all' && record.outcome !== filters.outcome) return false;
     if (filters.days !== 'all' && (!record.time || record.time < now - Number(filters.days) * 86_400_000)) return false;

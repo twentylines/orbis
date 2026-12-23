@@ -15,7 +15,6 @@ import type { AppUrn } from '@runtipi/common/types';
 import { describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { StatusManagerService } from '../services/status-manager.service';
-import { StartAppHandler } from './start-app.handler';
 import { BackupAppHandler } from './backup-app.handler';
 
 describe('BackupAppHandler runtime preservation', () => {
@@ -30,7 +29,6 @@ describe('BackupAppHandler runtime preservation', () => {
     const repository = mock<AppsRepository>();
     const queue = mock<AppEventsQueue>();
     const status = mock<StatusManagerService>();
-    const start = mock<StartAppHandler>();
     const config = mock<ConfigurationService>();
     const urn = 'demo:store' as AppUrn;
     repository.getAppByUrn.mockResolvedValue(createMockApp({ id: 12, status: test.initial }));
@@ -40,25 +38,11 @@ describe('BackupAppHandler runtime preservation', () => {
       ...(test.statePreserved === undefined ? {} : { statePreserved: test.statePreserved }),
     });
     queue.publish.mockResolvedValue(reply);
-    const handler = new BackupAppHandler(repository, queue, status, start, config, jobService());
+    const handler = new BackupAppHandler(repository, queue, status, config, jobService());
 
     await handler.execute(urn);
     const emit = test.success ? status.emitSuccess : status.emitError;
     await vi.waitFor(() => expect(emit).toHaveBeenCalledOnce());
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ appId: 12, appUrn: urn, status: test.expected }));
-    expect(start.execute).not.toHaveBeenCalled();
-  });
-
-  it('still handles a successful legacy worker response without preservation metadata', async () => {
-    const repository = mock<AppsRepository>();
-    const queue = mock<AppEventsQueue>();
-    const status = mock<StatusManagerService>();
-    const start = mock<StartAppHandler>();
-    const config = mock<ConfigurationService>();
-    const urn = 'demo:store' as AppUrn;
-    repository.getAppByUrn.mockResolvedValue(createMockApp({ status: 'running' }));
-    queue.publish.mockResolvedValue({ success: true, message: 'Backup completed' });
-    await new BackupAppHandler(repository, queue, status, start, config, jobService()).execute(urn);
-    await vi.waitFor(() => expect(start.execute).toHaveBeenCalledExactlyOnceWith(urn));
   });
 });

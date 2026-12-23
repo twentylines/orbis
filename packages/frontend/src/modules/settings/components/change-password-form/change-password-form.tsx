@@ -1,7 +1,7 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { changePasswordMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import type { TranslatableError } from '@/types/error.types';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { useMutation } from '@tanstack/react-query';
 import { type } from 'arktype';
@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 
 export const ChangePasswordForm = () => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
 
   const schema = type({
     currentPassword: type('string').atLeastLength(1),
@@ -29,9 +30,7 @@ export const ChangePasswordForm = () => {
 
   const changePassword = useMutation({
     ...changePasswordMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
     onSuccess: () => {
       toast.success(t('SETTINGS_SECURITY_PASSWORD_CHANGE_SUCCESS'));
     },

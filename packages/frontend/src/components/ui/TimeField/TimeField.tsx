@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { InlineFeedback } from '../Alert/Alert';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../Select/Select';
 import {
   changeTimeFormat,
   createTimeField,

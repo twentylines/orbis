@@ -4,7 +4,6 @@ import {
   canRestore,
   exportListSchema,
   savedBackupEligible,
-  backupRetentionSchema,
   importJobSchema,
   parseBackupResponse,
   progressPercent,
@@ -113,17 +112,15 @@ test('empty capabilities and recovery status are real server states', () => {
   expect(parseBackupResponse(restoreStatusSchema, { job: null }).job).toBeNull();
   const job = {
     id,
-    status: 'recovery-required',
-    stage: 'files',
-    phase: 'staging',
-    message: 'Recovery needs review.',
-    needsRecovery: true,
-    progressUnavailable: true,
+    status: 'running',
+    stage: 'open',
+    message: 'Opening the backup.',
     canCancel: true,
-    canRecover: true,
+    updatedAt: 1,
+    percent: 40,
   };
-  expect(parseBackupResponse(restoreStatusSchema, { job }).job?.canRecover).toBe(true);
-  expect(() => parseBackupResponse(restoreStatusSchema, { job: { ...job, canRecover: 'yes' } })).toThrow();
+  expect(parseBackupResponse(restoreStatusSchema, { job }).job?.percent).toBe(40);
+  expect(() => parseBackupResponse(restoreStatusSchema, { job: { ...job, percent: 101 } })).toThrow();
 });
 
 test('idle status polls slowly, active recovery polls promptly and hidden windows stop polling', () => {
@@ -138,7 +135,7 @@ test('idle status polls slowly, active recovery polls promptly and hidden window
   expect(backupPollingInterval({ ...idle, imports: { ...idle.imports, jobs: [{ ...reviewed, status: 'reviewing' }] } }, true)).toBe(2500);
 });
 
-test('saved backup selection excludes incomplete, expired and recovery-blocked archives', () => {
+test('saved backup selection excludes incomplete and expired backups', () => {
   const job = {
     id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
     createdAt: 1000,
@@ -148,18 +145,9 @@ test('saved backup selection excludes incomplete, expired and recovery-blocked a
     completedBytes: 52,
     totalBytes: 52,
     message: 'Ready',
-    needsRecovery: false,
-    restartRequired: false,
     expiresAt: 5000,
   } as const;
   expect(savedBackupEligible(job, 4999)).toBe(true);
-  for (const entry of [
-    { ...job, status: 'running' as const },
-    { ...job, needsRecovery: true },
-    { ...job, restartRequired: true },
-  ])
-    expect(savedBackupEligible(entry, 2000)).toBe(false);
+  expect(savedBackupEligible({ ...job, status: 'running' }, 2000)).toBe(false);
   expect(savedBackupEligible(job, 5000)).toBe(false);
-  expect(backupRetentionSchema.allows({ version: 1, revision: 0, retentionHours: 24 })).toBe(true);
-  expect(backupRetentionSchema.allows({ version: 1, revision: 0, retentionHours: 23 })).toBe(false);
 });

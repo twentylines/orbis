@@ -148,19 +148,12 @@ async function prepare(exitCode = 0) {
   expect(pin.imageId).toBe(imageId);
   const info = await fs.stat(data);
   const observed: AppStorageObservation = {
-    schema: 'orbis.app-storage-observation.v1',
     appUrn,
-    nonce: '1'.repeat(64),
     controller: { id: '2'.repeat(64), imageId, startedAt: 'isolated-engine-fixture', definitionSha256: '3'.repeat(64) },
-    daemonSha256: '4'.repeat(64),
-    dockerSocket: { device: '1', inode: '2' },
     hostBasePath: root,
     hostPath: data,
     containerPath: data,
-    directory: { device: String(info.dev), inode: String(info.ino), uid: info.uid, gid: info.gid, mode: info.mode & 0o7777 },
-    mountTablesSha256: '5'.repeat(64),
-    controllerNamespace: 'isolated-engine-fixture',
-    bindingSha256: '6'.repeat(64),
+    directory: { device: String(info.dev), inode: String(info.ino) },
   };
   // This intentionally models Host admission. Docker, PostgreSQL, the journal,
   // checkpoint and restore are real. It is not native Host enrollment proof.

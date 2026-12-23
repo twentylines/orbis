@@ -36,7 +36,7 @@ export function MonitorUsage() {
           {allContainers ? null : <p className="monitor-usage-scope">Top four running containers, ordered by the selected metric.</p>}
         </>
       ) : (
-        <HostProcessesView limit={6} />
+        <HostProcessesView />
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import { isMissing } from '@/common/read-private-file';
 import crypto from 'node:crypto';
 import fs, { constants } from 'node:fs';
 import path from 'node:path';
@@ -57,7 +58,7 @@ export function readCliSecret(dataDir: string): string | null {
     if ((stat.mode & 0o7777) !== 0o600 || !/^[a-f0-9]{64}$/.test(secret)) throw invalid();
     return secret;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    if (isMissing(error)) return null;
     throw invalid();
   }
 }
@@ -96,7 +97,7 @@ async function initialize(dataDir: string) {
   try {
     original = inspectKey(dataDir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    if (!isMissing(error)) throw error;
   }
   if (original && (original.stat.mode & 0o7777) === 0o600 && /^[a-f0-9]{64}$/.test(original.secret)) {
     const file = await fs.promises.open(path.join(directory, 'cli-secret'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -144,7 +145,7 @@ async function initialize(dataDir: string) {
   try {
     await fs.promises.unlink(temporary);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+    if (!isMissing(error)) {
       if (failed) throw new AggregateError([operationError, error], 'CLI authentication key cleanup failed');
       throw error;
     }

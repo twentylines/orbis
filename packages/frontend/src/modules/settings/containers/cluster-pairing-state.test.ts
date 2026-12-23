@@ -1,12 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  authorityRequestGate,
-  certificateReadGate,
-  pairingConnectionRequest,
-  pairingRequest,
-  requestScope,
-  type PairingDraft,
-} from './cluster-pairing-state';
+import { authorityRequestGate, certificateReadGate, pairingRequest, requestScope, type PairingDraft } from './cluster-pairing-state';
 const certificate = { pem: 'public-certificate-only', sha256: 'a'.repeat(64), confirmed: false };
 const draft = (overrides: Partial<PairingDraft> = {}): PairingDraft => ({
   url: 'https://peer.home.arpa',
@@ -14,7 +7,6 @@ const draft = (overrides: Partial<PairingDraft> = {}): PairingDraft => ({
   name: 'Peer',
   password: 'unit-password',
   totpCode: '123456',
-  allowInsecureLan: false,
   certificateMode: 'peer',
   certificate,
   confirmedCertificate: true,
@@ -63,7 +55,7 @@ for (const overrides of [
   { url: 'https://peer.home.arpa?code=secret' },
   { url: 'https://peer.home.arpa#trust' },
   { url: 'file:///private' },
-  { url: 'http://peer.home.arpa', allowInsecureLan: true },
+  { url: 'http://peer.home.arpa' },
   { code: 'bad' },
   { password: '' },
   { totpCode: '123' },
@@ -72,16 +64,9 @@ for (const overrides of [
   test(`unreviewed or malformed pairing details refuse before request: ${JSON.stringify(Object.keys(overrides))}`, () => {
     expect(() => pairingRequest(draft(overrides))).toThrow();
   });
-test('legacy HTTP requires its own explicit warning and cannot include certificate fields', () => {
-  expect(() => pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode: 'system', allowInsecureLan: false }))).toThrow('unencrypted');
-  expect(pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode: 'system', allowInsecureLan: true }))).toEqual({
-    url: 'http://peer.home.arpa',
-    code: 'A'.repeat(24),
-    name: 'Peer',
-    password: 'unit-password',
-    totpCode: '123456',
-    allowInsecureLan: true,
-  });
+test('account pairing refuses HTTP', () => {
+  for (const certificateMode of ['system', 'peer'] as const)
+    expect(() => pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode }))).toThrow('unencrypted');
 });
 
 test('deferred invitation and paired result cannot repopulate a changed authority or unmounted view', async () => {
@@ -172,9 +157,4 @@ test('same numeric account id cannot retain an old request across username or se
     gate.bind({ ...next });
     expect(current.current()).toBe(true);
   }
-});
-
-test('account pairing cannot opt into HTTP even though existing legacy peers remain supported', () => {
-  expect(() => pairingConnectionRequest(draft({ url: 'http://peer.home.arpa', certificateMode: 'system', allowInsecureLan: true }))).toThrow('HTTPS');
-  expect(pairingConnectionRequest(draft())).toEqual(pairingRequest(draft()));
 });

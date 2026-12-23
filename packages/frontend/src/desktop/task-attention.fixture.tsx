@@ -91,6 +91,7 @@ mock.module('framer-motion', () => ({
 mock.module('@/desktop/motion-preferences', () => ({ useReducedMotion: () => true, useReducedTransparency: () => false }));
 const icons = await import('@tabler/icons-react');
 mock.module('@tabler/icons-react', () => ({ ...icons, IconActivity: () => null, IconAlertTriangle: () => null }));
+mock.module('./task-pill', () => ({ useTaskPill: () => null, TaskPillFace: () => null }));
 let saveErrors = 0;
 mock.module('react-hot-toast', () => ({
   default: {

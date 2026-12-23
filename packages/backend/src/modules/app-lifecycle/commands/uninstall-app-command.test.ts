@@ -17,7 +17,7 @@ import { AppEventsQueue, appEventSchema } from '@/modules/queue/entities/app-eve
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { createMockApp } from '@/tests/helpers/app-mocks';
 import { AppLifecycleCommandFactory } from '../app-lifecycle-command.factory';
-import { UninstallAppHandler } from '../handlers/uninstall-app.handler';
+import { AppStateHandler } from '../handlers/app-state.handler';
 import { StatusManagerService } from '../services/status-manager.service';
 
 const appUrn = createAppUrn('demo', 'store');
@@ -60,8 +60,8 @@ const event = (removeBackups?: boolean) =>
   appEventSchema.assert({ command: 'uninstall', appUrn, requestId, form: {}, ...(removeBackups === undefined ? {} : { removeBackups }) });
 
 it('queues the selected choice without deleting archives until the guarded worker executes it', async () => {
-  const handler = new UninstallAppHandler(apps, queue, status);
-  await handler.execute(appUrn, { removeBackups: true });
+  const handler = new AppStateHandler(apps, queue, status);
+  await handler.uninstall(appUrn, true);
   expect(backups.deleteAppBackupsByUrn).not.toHaveBeenCalled();
   expect(files.deleteAppFolder).not.toHaveBeenCalled();
   expect(queue.publish).toHaveBeenCalledWith(expect.objectContaining({ command: 'uninstall', appUrn, removeBackups: true }));
@@ -103,7 +103,7 @@ it('does not remove the app when explicitly selected archive removal fails', asy
 
 it('does not remove archives if the status transition refuses the request', async () => {
   status.transitionTo.mockRejectedValue(new Error('App is busy.'));
-  await expect(new UninstallAppHandler(apps, queue, status).execute(appUrn, { removeBackups: true })).rejects.toThrow('App is busy.');
+  await expect(new AppStateHandler(apps, queue, status).uninstall(appUrn, true)).rejects.toThrow('App is busy.');
   expect(queue.publish).not.toHaveBeenCalled();
   expect(backups.deleteAppBackupsByUrn).not.toHaveBeenCalled();
 });

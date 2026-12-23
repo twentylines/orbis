@@ -1,6 +1,7 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { sameJson } from '@/common/values';
 import type { Database } from '@/core/database/database.module';
-import { app, appMigration } from '@/core/database/drizzle/schema';
+import { appMigration } from '@/core/database/drizzle/schema';
+import { lockApp, readMigrationIds, sameApp, serializable, updateLockedApp } from './app-row';
 import { AppUpdateStage } from '../docker/app-update-stage';
 
 const failure = () => new Error('The fresh install migration baseline could not be verified. Its saved operation was kept.');
@@ -22,70 +23,38 @@ async function binding(stage: AppUpdateStage) {
     throw failure();
   return { state, context };
 }
-async function inspect(transaction: Database, stage: AppUpdateStage) {
+async function inspect(database: Database, stage: AppUpdateStage) {
   const { context, state } = await binding(stage);
-  const [current] = await transaction.select().from(app).where(eq(app.id, context.appId)).for('update');
-  const [name, store] = state.appUrn.split(':');
-  if (
-    !current ||
-    current.id !== context.appId ||
-    current.createdAt !== context.appCreatedAt ||
-    current.appName !== name ||
-    current.appStoreSlug !== store ||
-    current.version !== context.toVersion ||
-    !['installing', 'stopped'].includes(current.status)
-  )
+  const { appId, appCreatedAt: createdAt, toVersion: version } = context;
+  const current = await lockApp(database, appId);
+  const baselined = current?.migrationsBaselined === true;
+  if (!sameApp(current, { appUrn: state.appUrn, createdAt, version, baselined }) || !['installing', 'stopped'].includes(current.status))
     throw failure();
-  const rows = await transaction
-    .select({ migrationId: appMigration.migrationId })
-    .from(appMigration)
-    .where(eq(appMigration.appId, context.appId))
-    .orderBy(asc(appMigration.migrationId));
-  return { current, context, ids: rows.map(({ migrationId }) => migrationId) };
+  return { current, context, ids: await readMigrationIds(database, appId) };
 }
-export async function commitFreshInstallBaseline(database: Database, stage: AppUpdateStage) {
-  try {
-    const initial = await binding(stage);
-    if (initial.state.freshInstall?.phase !== 'baseline-intent') throw failure();
-    return await database.transaction(
-      async (transaction) => {
-        const { current, context, ids } = await inspect(transaction as unknown as Database, stage);
+const verified = <T>(work: Promise<T>) =>
+  work.catch(() => {
+    throw failure();
+  });
+export const commitFreshInstallBaseline = (database: Database, stage: AppUpdateStage) =>
+  verified(
+    (async () => {
+      const initial = await binding(stage);
+      if (initial.state.freshInstall?.phase !== 'baseline-intent') throw failure();
+      return serializable(database, async (db) => {
+        const { current, context, ids } = await inspect(db, stage);
         if (current.migrationsBaselined || ids.length) throw failure();
-        const updated = await transaction
-          .update(app)
-          .set({ migrationsBaselined: true, updatedAt: Math.floor(Date.now() / 1000) })
-          .where(
-            and(
-              eq(app.id, context.appId),
-              eq(app.createdAt, context.appCreatedAt),
-              eq(app.version, context.toVersion),
-              eq(app.status, current.status),
-              eq(app.migrationsBaselined, false),
-            ),
-          )
-          .returning({ id: app.id });
-        if (updated.length !== 1) throw failure();
+        if (!(await updateLockedApp(db, current, { migrationsBaselined: true }))) throw failure();
         if (context.targetMigrationIds.length)
-          await transaction.insert(appMigration).values(context.targetMigrationIds.map((migrationId) => ({ appId: context.appId, migrationId })));
+          await db.insert(appMigration).values(context.targetMigrationIds.map((migrationId) => ({ appId: context.appId, migrationId })));
         return true;
-      },
-      { isolationLevel: 'serializable' },
-    );
-  } catch {
-    throw failure();
-  }
-}
-export async function readFreshInstallBaseline(database: Database, stage: AppUpdateStage) {
-  try {
-    await binding(stage);
-    return await database.transaction(
-      async (transaction) => {
-        const { current, context, ids } = await inspect(transaction as unknown as Database, stage);
-        return current.migrationsBaselined && JSON.stringify(ids) === JSON.stringify([...context.targetMigrationIds].sort());
-      },
-      { isolationLevel: 'serializable' },
-    );
-  } catch {
-    throw failure();
-  }
-}
+      });
+    })(),
+  );
+export const readFreshInstallBaseline = (database: Database, stage: AppUpdateStage) =>
+  verified(
+    serializable(database, async (db) => {
+      const { current, context, ids } = await inspect(db, stage);
+      return current.migrationsBaselined && sameJson(ids, [...context.targetMigrationIds].sort());
+    }),
+  );

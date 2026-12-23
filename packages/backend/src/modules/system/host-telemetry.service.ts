@@ -1,13 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { HostTelemetry, HostNetwork, HostBattery } from '@runtipi/common/schemas';
-import { readHostSocket } from './host-socket';
+import { isRecord } from '@/common/values';
+import { hostRecord, cachedReading, readHostGroup } from './host-readings';
 
 const unavailable = (reason = 'Host readings are unavailable. Check the Orbis host service.'): HostTelemetry => ({ available: false, reason });
-
-function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid host reading');
-  return value as Record<string, unknown>;
-}
 
 function text(value: unknown, length = 128): string {
   if (
@@ -42,8 +38,8 @@ const list = (value: unknown): unknown[] => {
 };
 
 export function parseHostBattery(data: unknown): HostBattery | null {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const value = data as Record<string, unknown>;
+  if (!isRecord(data)) return null;
+  const value = data;
   if (
     typeof value.percent !== 'number' ||
     !Number.isInteger(value.percent) ||
@@ -81,13 +77,13 @@ export function parseHostBattery(data: unknown): HostBattery | null {
 }
 
 export function parseHostTelemetry(value: unknown, now = Date.now()): HostTelemetry {
-  const data = record(value);
+  const data = hostRecord(value);
   if (data.available === false) return unavailable(data.reason === 'Collecting host readings.' ? data.reason : undefined);
   if (data.available !== true || typeof data.stale !== 'boolean') throw new Error('Invalid host sample');
   const sampledAt = text(data.sampledAt, 40);
   const timestamp = Date.parse(sampledAt);
   if (!/^\d{4}-\d{2}-\d{2}T/.test(sampledAt) || !Number.isFinite(timestamp) || timestamp > now + 5000) throw new Error('Invalid host timestamp');
-  const omitted = record(data.omitted);
+  const omitted = hostRecord(data.omitted);
   const missing = data.unavailable;
   if (!Array.isArray(missing) || missing.length > 3 || !missing.every((v) => ['filesystems', 'network', 'disks'].includes(v)))
     throw new Error('Invalid host availability');
@@ -99,7 +95,7 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
     stale: data.stale || now - timestamp > 30_000,
     battery,
     filesystems: list(data.filesystems).map((value) => {
-      const row = record(value);
+      const row = hostRecord(value);
       const sizeBytes = integer(row.sizeBytes);
       const usedBytes = integer(row.usedBytes);
       const availableBytes = integer(row.availableBytes);
@@ -109,7 +105,7 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
       return { mount, filesystem: text(row.filesystem), sizeBytes, usedBytes, availableBytes, readOnly: row.readOnly };
     }),
     network: list(data.network).map((value) => {
-      const row = record(value);
+      const row = hostRecord(value);
       if (!['up', 'down', 'unknown'].includes(row.state as string)) throw new Error('Invalid interface state');
       return {
         interface: text(row.interface),
@@ -123,7 +119,7 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
       };
     }),
     disks: list(data.disks).map((value) => {
-      const row = record(value);
+      const row = hostRecord(value);
       const busyPercent = nullable(row.busyPercent);
       if (busyPercent !== null && busyPercent > 100) throw new Error('Invalid disk activity');
       return {
@@ -144,36 +140,12 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
 
 @Injectable()
 export class HostTelemetryService {
-  private readonly socketPath = process.env.ORBIS_HOST_SOCKET;
-  private cached: { expiresAt: number; result: HostTelemetry } | null = null;
-  private pending: Promise<HostTelemetry> | null = null;
+  private readonly reading = cachedReading(
+    () => readHostGroup('/v1/telemetry', parseHostTelemetry, unavailable, 'see host devices'),
+    (result, startedAt) => (result.available && !result.stale ? startedAt + 800 : Date.now() + 2000),
+  );
 
   read(): Promise<HostTelemetry> {
-    if (this.cached && this.cached.expiresAt > Date.now()) return Promise.resolve(this.cached.result);
-    if (!this.pending) {
-      const startedAt = Date.now();
-      this.pending = this.fetch()
-        .catch(() => unavailable())
-        .then((result) => {
-          this.cached = { expiresAt: result.available && !result.stale ? startedAt + 800 : Date.now() + 2000, result };
-          return result;
-        })
-        .finally(() => {
-          this.pending = null;
-        });
-    }
-    return this.pending;
-  }
-
-  private async fetch(): Promise<HostTelemetry> {
-    return readHostSocket(this.socketPath, '/v1/telemetry', parseHostTelemetry, (reason) =>
-      unavailable(
-        reason === 'missing'
-          ? 'Connect the Orbis host service to see host devices.'
-          : reason === 'older'
-            ? 'Update the Orbis host service to see host devices.'
-            : undefined,
-      ),
-    );
+    return this.reading.read();
   }
 }

@@ -5,8 +5,8 @@ import { isAcceptedRestoreReconnect, shouldStopBackupStatusPolling } from './bac
 
 const snapshot = (status: string): BackupSnapshot => ({ restore: { job: { status } } }) as unknown as BackupSnapshot;
 
-test('accepted ready and running restores keep polling through temporary 404s', () => {
-  for (const restoreStatus of ['ready', 'running']) {
+test('an accepted restore keeps polling through temporary 404s', () => {
+  for (const restoreStatus of ['running']) {
     const lastConfirmed = snapshot(restoreStatus);
     const error = new BackupApiError(404);
     expect(shouldStopBackupStatusPolling(error, lastConfirmed)).toBe(false);

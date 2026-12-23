@@ -1,6 +1,6 @@
-import { dockMode, dockModes, dockSettings } from '@/desktop/dock-scroll-state';
+import { dockMode, dockModes, dockSettings, dockStyle, dockStyles, dockStyleSettings } from '@/desktop/dock-scroll-state';
 import { desktopMaterialForMode } from '@/desktop/appearance-cache';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useReducedTransparency } from '@/desktop/motion-preferences';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -9,8 +9,6 @@ import { applyAppearanceRuntime } from '@/desktop/appearance-runtime';
 import { wallpaperColourOverrides } from '@/desktop/wallpaper-presets';
 import type { DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
 import { ColourPicker } from '@/components/ui/ColourPicker/ColourPicker';
-import { themePackAppearanceSnapshot, type ThemePackAppearance } from '@/modules/theme-packs/theme-pack-cache';
-import { themePackAppearance } from '@/modules/theme-packs/theme-pack-runtime';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 
 function effectiveOpacity(style: CSSStyleDeclaration, property: string) {
@@ -33,7 +31,7 @@ function AppearanceColourSetting({
   presetToken: string;
   fallback: string;
 }) {
-  const { preferences, resolvedMode, activeThemePack, updateAppearance } = useDesktopPreferences();
+  const { preferences, resolvedMode, updateAppearance } = useDesktopPreferences();
   const saved = preferences.appearance[appearanceKey];
   const section = useRef<HTMLElement>(null);
   const id = appearanceKey === 'accent' ? 'appearance-accent' : 'appearance-theme-colour';
@@ -42,7 +40,7 @@ function AppearanceColourSetting({
   useEffect(() => {
     const inherited = section.current ? getComputedStyle(section.current).getPropertyValue(presetToken).trim() : '';
     setPresetColour(HEX_COLOUR.test(inherited) ? inherited : fallback);
-  }, [preferences.preset, resolvedMode, activeThemePack?.id, activeThemePack?.version, presetToken, fallback]);
+  }, [preferences.preset, resolvedMode, presetToken, fallback]);
   const save = (next: string | null) => {
     if (next !== saved) updateAppearance({ [appearanceKey]: next });
   };
@@ -55,7 +53,7 @@ function AppearanceColourSetting({
       <ColourPicker
         label={title}
         value={saved ?? presetColour}
-        sourceKey={JSON.stringify([preferences.preset, resolvedMode, activeThemePack?.id, activeThemePack?.version, saved])}
+        sourceKey={JSON.stringify([preferences.preset, resolvedMode, saved])}
         onChange={save}
         onReset={() => save(null)}
       />
@@ -128,8 +126,9 @@ export function ColourSettings() {
 }
 
 export function MaterialSettings() {
-  const { preferences, resolvedMode, activeThemePack, displayedWallpaperColours, updateAppearance } = useDesktopPreferences();
+  const { preferences, resolvedMode, displayedWallpaperColours, updateAppearance } = useDesktopPreferences();
   const appearance = preferences.appearance;
+  const corner = dockStyle(appearance) === 'corner';
   const materialKey = resolvedMode === 'dark' ? 'darkMaterial' : 'lightMaterial';
   const material = desktopMaterialForMode(appearance, resolvedMode);
   const value = { ...appearance, ...material };
@@ -147,16 +146,9 @@ export function MaterialSettings() {
     chrome: null,
     dock: null,
   });
-  const previewPack = useRef<ThemePackAppearance | null>(null);
-  const packId = activeThemePack?.id;
-  const packVersion = activeThemePack?.version;
-  useEffect(() => {
-    const cachedPack = packId ? themePackAppearanceSnapshot() : null;
-    previewPack.current = cachedPack?.id === packId && cachedPack?.version === packVersion ? cachedPack : null;
-  }, [packId, packVersion]);
   const preview = (key: keyof Omit<DesktopMaterial, 'transparency' | 'materialMode'>) => (next: number) => {
     const colours = wallpaperColourOverrides(value.wallpaperColours ? displayedWallpaperColours : null);
-    applyAppearanceRuntime(themePackAppearance(previewPack.current, { ...value, ...colours, [key]: next }), resolvedMode);
+    applyAppearanceRuntime({ ...value, ...colours, [key]: next }, resolvedMode);
   };
   const section = useRef<HTMLElement>(null);
   // Read the effective glass defaults when no saved numeric request overrides them.
@@ -177,8 +169,6 @@ export function MaterialSettings() {
     opaque,
     resolvedMode,
     preferences.preset,
-    activeThemePack?.id,
-    activeThemePack?.version,
     value.surfaceOpacity,
     value.chromeOpacity,
     value.dockOpacity,
@@ -248,7 +238,7 @@ export function MaterialSettings() {
                   <AppearanceRange
                     label="Dock opacity"
                     max={100}
-                    value={value.dockOpacity ?? defaults.dock ?? 60}
+                    value={value.dockOpacity ?? defaults.dock ?? 100}
                     disabled={opaque}
                     onPreview={preview('dockOpacity')}
                     onChange={(dockOpacity) => updateMaterial({ dockOpacity })}
@@ -314,16 +304,34 @@ export function MaterialSettings() {
       <section className="appearance-section" aria-labelledby="appearance-menu-bar">
         <div>
           <h2 id="appearance-menu-bar">Menu bar</h2>
-          <p>Auto-hide compacts the bar after a few seconds of inactivity. Scroll to reveal the back-to-top button.</p>
+          <p>
+            {corner
+              ? 'One button in the bottom-right corner. Tap it to fan out every page, or slide from it straight to one.'
+              : 'Auto-hide compacts the bar after a few seconds of inactivity. Scroll to reveal the back-to-top button.'}
+          </p>
         </div>
         <div className="appearance-material-controls">
-          <SelectionGroup as="fieldset" className="appearance-choice appearance-dock-modes" aria-label="Menu bar behaviour">
-            {dockModes.map(({ value: mode, label }) => (
-              <button key={mode} type="button" aria-pressed={dockMode(appearance) === mode} onClick={() => updateAppearance(dockSettings(mode))}>
+          <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Menu style">
+            {dockStyles.map(({ value: style, label }) => (
+              <button
+                key={style}
+                type="button"
+                aria-pressed={dockStyle(appearance) === style}
+                onClick={() => updateAppearance(dockStyleSettings(style))}
+              >
                 <span className="orbis-control-label">{label}</span>
               </button>
             ))}
           </SelectionGroup>
+          {corner ? null : (
+            <SelectionGroup as="fieldset" className="appearance-choice appearance-dock-modes" aria-label="Menu bar behaviour">
+              {dockModes.map(({ value: mode, label }) => (
+                <button key={mode} type="button" aria-pressed={dockMode(appearance) === mode} onClick={() => updateAppearance(dockSettings(mode))}>
+                  <span className="orbis-control-label">{label}</span>
+                </button>
+              ))}
+            </SelectionGroup>
+          )}
         </div>
       </section>
       <section className="appearance-section" aria-labelledby="appearance-motion">

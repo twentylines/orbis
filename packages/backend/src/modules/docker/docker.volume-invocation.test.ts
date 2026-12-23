@@ -1,4 +1,3 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -13,33 +12,39 @@ import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
 import { DockerService } from './docker.service';
 
-const mocks = vi.hoisted(() => ({ spawn: vi.fn(), read: vi.fn(), prepare: vi.fn(), authority: vi.fn() }));
+const mocks = vi.hoisted(() => ({ spawn: vi.fn(), read: vi.fn(), prepare: vi.fn() }));
 vi.mock('node:child_process', async (original) => ({ ...(await original<typeof import('node:child_process')>()), spawn: mocks.spawn }));
 vi.mock('./app-volume-invocation', () => ({
   readEffectiveAppCompose: mocks.read,
-  prepareAppVolumeInvocation: mocks.prepare,
   prepareFrozenUpdateInvocation: mocks.prepare,
 }));
-vi.mock('./app-volume-authority', () => ({ readAppVolumeAuthority: mocks.authority }));
 const urn = 'app:test' as AppUrn;
-const pins = {
-  version: 1 as const,
-  appUrn: urn,
-  project: 'app_test',
-  services: [{ name: 'web', mounts: [{ target: '/data', volume: 'restored', readOnly: false }] }],
-};
+const migratedUrn = 'jellyfin:migrated' as AppUrn;
 let root: string;
 let service: DockerService;
 let apps: ReturnType<typeof mock<AppsService>>;
 let release: ReturnType<typeof vi.fn>;
 let logger: ReturnType<typeof mock<LoggerService>>;
 let child: EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: ReturnType<typeof vi.fn> };
-const frozenArgs = ['--project-name', 'app_test', '--project-directory', '/project', '--file', '/proc/self/fd/3'];
+const frozenArgs = ['--project-name', 'jellyfin_migrated', '--project-directory', '/project', '--file', '/proc/self/fd/3'];
+
+const repairableMigratedCompose = () => ({
+  name: 'jellyfin_migrated',
+  services: {
+    web: {
+      labels: {
+        'runtipi.appurn': migratedUrn,
+        'runtipi.managed': 'true',
+        'traefik.http.routers.jellyfin.rule': 'Host(`192.0.2.42:8080`)',
+        'traefik.http.routers.jellyfin.tls.certresolver': 'myresolver',
+      },
+    },
+  },
+});
 
 beforeEach(async () => {
   vi.clearAllMocks();
   vi.stubEnv('ORBIS_PARENT_ONLY_CANARY', 'excluded-from-app-interpolation');
-  mocks.authority.mockResolvedValue(null);
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'docker-volume-invocation-')));
   const config = mock<ConfigurationService>();
   config.get.calledWith('directories').mockReturnValue({ dataDir: root } as never);
@@ -53,7 +58,7 @@ beforeEach(async () => {
   logger = mock<LoggerService>();
   service = new DockerService(logger, config, files, mock<FilesystemService>(), apps);
   release = vi.fn().mockResolvedValue(undefined);
-  mocks.read.mockResolvedValue({ effective: 'model' });
+  mocks.read.mockImplementation(async () => repairableMigratedCompose());
   mocks.prepare.mockImplementation(async () => ({ args: [...frozenArgs], fd: 42, release }));
   child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), kill: vi.fn() });
   mocks.spawn.mockReturnValue(child);
@@ -87,117 +92,13 @@ it('retains the complete Compose error across stderr chunks', async () => {
   await expect(run).rejects.toThrow('first part\nlast part');
 });
 
-it.each([
-  { enabled: true, explicit: false },
-  { enabled: false, explicit: false },
-  { enabled: true, explicit: true },
-  { enabled: false, explicit: true },
-])('freezes the final pre-pin args with user config $enabled and explicit update $explicit', async ({ enabled, explicit }) => {
-  mocks.authority.mockResolvedValue({ pins });
-  apps.getApp.mockResolvedValue({ app: { userConfigEnabled: enabled } } as never);
-  const tx = randomUUID();
-  let options: { imagePins?: 'explicit-update'; imagePinUpdate?: string } = {};
-  if (explicit) {
-    const dir = path.join(root, 'state', 'time-machine', 'image-pins');
-    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
-    const file = path.join(dir, `${createHash('sha256').update(urn).digest('hex')}.update.json`);
-    await fs.writeFile(file, JSON.stringify({ version: 1, appUrn: urn, id: tx, phase: 'prepared' }), { mode: 0o600 });
-    options = { imagePins: 'explicit-update', imagePinUpdate: tx };
-  } else {
-    vi.spyOn(service, 'readAppImagePins').mockResolvedValue({ pins: {} as never, path: '/image-pins.json' });
-  }
-  const expected = [
-    '--env-file',
-    '/app.env',
-    ...(enabled ? ['--env-file', '/user.env'] : []),
-    '--project-name',
-    'app_test',
-    '-f',
-    '/project/generated.yml',
-    ...(enabled ? ['--file', '/user.yml'] : []),
-    ...(explicit ? [] : ['--file', '/image-pins.json']),
-  ];
-  const run = service.composeApp(urn, 'up --detach', options);
-  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
-  expect(mocks.read).toHaveBeenCalledWith(expected, undefined);
-  expect(mocks.prepare).toHaveBeenCalledWith({
-    effective: { effective: 'model' },
-    pins,
-    projectDirectory: '/project',
-    directory: path.join(root, 'state', 'app-volume-invocations'),
-  });
-  expect(mocks.read.mock.invocationCallOrder[0]).toBeLessThan(mocks.prepare.mock.invocationCallOrder[0] ?? 0);
-  expect(mocks.spawn).toHaveBeenCalledWith(
-    'docker-compose',
-    [...frozenArgs, 'up', '--detach', ...(explicit ? [] : ['--no-build', '--pull', 'never'])],
-    {
-      env: expect.objectContaining({ DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_CONTEXT: '', DOCKER_TLS_VERIFY: '' }),
-      stdio: ['pipe', 'pipe', 'pipe', 42],
-    },
-  );
-  expect(mocks.spawn.mock.calls[0]?.[2].env).not.toHaveProperty('ORBIS_PARENT_ONLY_CANARY');
-  expect(release).not.toHaveBeenCalled();
-  child.emit('close', 0);
-  await expect(run).resolves.toMatchObject({ success: true });
-  expect(release).toHaveBeenCalledOnce();
-});
-
-it('runs the restore gate after final Compose preparation and skips spawn on a late refusal', async () => {
-  mocks.authority.mockResolvedValue({ pins });
-  await expect(
-    service.composeApp(urn, 'up --detach', {
-      restoreStart: async () => {
-        expect(mocks.prepare).toHaveBeenCalledOnce();
-        throw new Error('live restore hold');
-      },
-    }),
-  ).rejects.toThrow('live restore hold');
-  expect(mocks.spawn).not.toHaveBeenCalled();
-  expect(release).toHaveBeenCalledOnce();
-});
-
-it('dispatches an admitted restore using the pinned local Docker endpoint', async () => {
-  mocks.authority.mockResolvedValue({ pins });
-  const run = service.composeApp(urn, 'up --detach', {
-    restoreStart: async (effect) => {
-      expect(mocks.prepare).toHaveBeenCalledOnce();
-      expect(mocks.spawn).not.toHaveBeenCalled();
-      return effect();
-    },
-  });
-  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
-  expect(mocks.spawn).toHaveBeenCalledWith('docker-compose', [...frozenArgs, 'up', '--detach'], {
-    env: expect.objectContaining({ DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_CONTEXT: '' }),
-    stdio: ['pipe', 'pipe', 'pipe', 42],
-  });
-  child.emit('close', 0);
-  await expect(run).resolves.toMatchObject({ success: true });
-  expect(release).toHaveBeenCalledOnce();
-});
-
-it('keeps a log-stream descriptor until the child exits and releases it after close', async () => {
-  mocks.authority.mockResolvedValue({ pins });
-  const stream = await service.getLogsStream(25, urn);
-  expect(mocks.spawn).toHaveBeenCalledWith('docker-compose', [...frozenArgs, 'logs', '--follow', '-n', '25'], {
-    env: expect.objectContaining({ DOCKER_HOST: 'unix:///var/run/docker.sock', DOCKER_CONTEXT: '' }),
-    stdio: ['pipe', 'pipe', 'pipe', 42],
-  });
-  expect(mocks.spawn.mock.calls[0]?.[2].env).not.toHaveProperty('ORBIS_PARENT_ONLY_CANARY');
-  expect(release).not.toHaveBeenCalled();
-  stream.kill();
-  expect(child.kill).toHaveBeenCalledWith('SIGINT');
-  child.emit('close', 0);
-  await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
-});
-
 it('releases the descriptor on spawn error and on nonzero exit', async () => {
-  mocks.authority.mockResolvedValue({ pins });
-  const first = service.composeApp(urn, 'up');
+  const first = service.composeApp(migratedUrn, 'up');
   await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
   child.emit('error', new Error('spawn failed'));
   await expect(first).rejects.toThrow('spawn failed');
   expect(release).toHaveBeenCalledTimes(1);
-  const second = service.composeApp(urn, 'up');
+  const second = service.composeApp(migratedUrn, 'up');
   await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledTimes(2));
   child.stderr.emit('data', 'compose failed');
   child.emit('close', 1);
@@ -206,9 +107,8 @@ it('releases the descriptor on spawn error and on nonzero exit', async () => {
 });
 
 it('terminates an aborted invocation and releases its descriptor after child exit', async () => {
-  mocks.authority.mockResolvedValue({ pins });
   const abort = new AbortController();
-  const run = service.composeApp(urn, 'up', { signal: abort.signal });
+  const run = service.composeApp(migratedUrn, 'up', { signal: abort.signal });
   await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
   abort.abort(new Error('cancelled'));
   expect(child.kill).toHaveBeenCalledWith('SIGTERM');
@@ -218,7 +118,7 @@ it('terminates an aborted invocation and releases its descriptor after child exi
   expect(release).toHaveBeenCalledOnce();
 });
 
-it('keeps ordinary no-pin arguments and configured transport while excluding parent app values', async () => {
+it('keeps ordinary arguments and configured transport while excluding parent app values', async () => {
   vi.stubEnv('DOCKER_HOST', 'tcp://example.invalid:2376');
   const run = service.composeApp(urn, 'up --detach');
   await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
@@ -248,14 +148,6 @@ it('keeps ordinary no-pin arguments and configured transport while excluding par
   expect(release).not.toHaveBeenCalled();
 });
 
-it('never runs compose when durable storage authority is missing or invalid', async () => {
-  mocks.authority.mockRejectedValue(new Error('App storage protection is not ready.'));
-  await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('storage protection');
-  expect(mocks.read).not.toHaveBeenCalled();
-  expect(mocks.prepare).not.toHaveBeenCalled();
-  expect(mocks.spawn).not.toHaveBeenCalled();
-});
-
 it.each([
   ['192.0.2.42:8080', 'myresolver', 'jellyfin:migrated', true],
   ['example.com', 'myresolver', 'jellyfin:migrated', true],
@@ -263,7 +155,6 @@ it.each([
   ['example.com', 'custom', 'jellyfin:migrated', false],
   ['example.com', 'myresolver', 'another:migrated', false],
 ])('repairs only the managed default certificate resolver (%s, %s, %s)', async (host, resolver, owner, repaired) => {
-  const app = 'jellyfin:migrated' as AppUrn;
   const prefix = 'traefik.http.routers.jellyfin.';
   const labels: Record<string, string> = {
     'runtipi.appurn': owner,
@@ -274,7 +165,7 @@ it.each([
     'traefik.http.routers.custom.tls.certresolver': 'myresolver',
   };
   mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services: { web: { labels } } });
-  const run = service.composeApp(app, 'up --detach');
+  const run = service.composeApp(migratedUrn, 'up --detach');
   await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
   child.emit('close', 0);
   await run;

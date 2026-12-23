@@ -1,3 +1,6 @@
+import { allowExisting } from '@/common/write-private-file';
+import { isMissing } from '@/common/read-private-file';
+import { sha256Hex } from '@/common/values';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants, type BigIntStats } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
@@ -108,9 +111,7 @@ export async function readAdoptionArchive(source: Readable, archiveRoot: string,
         }
       }
     }
-    return createHash('sha256')
-      .update(JSON.stringify([...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))))
-      .digest('hex');
+    return sha256Hex(JSON.stringify([...entries].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))));
   } finally {
     await current?.file?.close().catch(() => undefined);
     source.destroy();
@@ -149,9 +150,7 @@ export class AdoptionStorage {
     try {
       const directory = `/proc/self/fd/${root.fd}/.orbis-adoption-${reviewId}`;
       if (create) {
-        await fs.mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-          if (error.code !== 'EEXIST') throw error;
-        });
+        await fs.mkdir(directory, { mode: 0o700 }).catch(allowExisting);
         await root.sync();
       }
       prepared = await fs.open(directory, folderFlags);
@@ -225,7 +224,7 @@ export class AdoptionStorage {
             throw invalid();
           },
           (error: NodeJS.ErrnoException) => {
-            if (error.code !== 'ENOENT') throw error;
+            if (!isMissing(error)) throw error;
           },
         );
         await this.prepared.sync();

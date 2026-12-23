@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@/tests/test-utils';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { faker } from '@faker-js/faker';
 import { describe, expect, it, vi } from 'vitest';
 import { OtpInput } from './OtpInput';

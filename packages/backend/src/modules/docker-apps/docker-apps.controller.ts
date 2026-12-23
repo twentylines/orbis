@@ -1,3 +1,4 @@
+import { SHA256 } from '@/common/values';
 import type { Request } from 'express';
 import { Body, Controller, ForbiddenException, Get, Header, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { createArkDto } from 'nestjs-arktype';
@@ -9,24 +10,21 @@ function requireDockerOperator(request: Request) {
   if (request.authMethod !== 'session' || request.user?.operator !== true) throw new ForbiddenException('Sign in as an operator.');
 }
 
-class DockerLogsDto extends createArkDto(type({ containerId: /^[a-f0-9]{64}$/, powerKey: /^[a-f0-9]{64}$/ }).onUndeclaredKey('reject'), {
+class DockerLogsDto extends createArkDto(type({ containerId: SHA256, powerKey: SHA256 }).onUndeclaredKey('reject'), {
   name: 'DockerLogsDto',
 }) {}
 
-class DockerPowerDto extends createArkDto(type({ action: "'start' | 'stop' | 'restart'", powerKey: /^[a-f0-9]{64}$/ }).onUndeclaredKey('reject'), {
+class DockerPowerDto extends createArkDto(type({ action: "'start' | 'stop' | 'restart'", powerKey: SHA256 }).onUndeclaredKey('reject'), {
   name: 'DockerPowerDto',
 }) {}
 
-class UninstallDockerAppDto extends createArkDto(type({ reviewId: /^[a-f0-9]{64}$/, name: type('string').moreThanLength(0).lessThanLength(512) }), {
+class UninstallDockerAppDto extends createArkDto(type({ reviewId: SHA256, name: type('string').moreThanLength(0).lessThanLength(512) }), {
   name: 'UninstallDockerAppDto',
 }) {}
 
 class DockerReviewsDto extends createArkDto(
   type({
-    ids: type(/^[a-f0-9]{64}$/)
-      .array()
-      .atLeastLength(1)
-      .atMostLength(512),
+    ids: type(SHA256).array().atLeastLength(1).atMostLength(512),
   }),
   {
     name: 'DockerReviewsDto',

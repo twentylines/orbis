@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import {
   type ArgumentsHost,
   Body,
@@ -21,11 +22,11 @@ import { assertPrivateTransferPeer } from '../host-transfer/transfer-peer';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
-import { digest } from './cluster-transport';
+import { digest, pairingMessages } from './cluster-transport';
 import { ClusterPairingService } from './cluster-pairing.service';
 
 export function pairingInput(request: Request, body: Record<string, unknown>) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+  if (!isRecord(body)) {
     request.body = {};
     throw new BadRequestException('Provide only the requested pairing details.');
   }
@@ -48,7 +49,7 @@ export class ClusterPairingExceptionFilter implements ExceptionFilter {
       statusCode: status,
       message:
         status >= 500 && message !== 'The pairing code could not be saved. Check server storage permissions and free space.'
-          ? 'Pairing was not confirmed. Check cluster status on both servers before reconnecting.'
+          ? pairingMessages.uncertain
           : message,
     });
   }
@@ -66,7 +67,7 @@ export class ClusterPairingController {
     try {
       assertPrivateTransferPeer(request, this.config.get('traefik').trustedProxyIps);
     } catch {
-      throw new ForbiddenException('Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.');
+      throw new ForbiddenException(pairingMessages.ingress);
     }
   }
 
@@ -91,7 +92,7 @@ export class ClusterPairingController {
       this.ingress(request);
       return { available: true };
     } catch {
-      return { available: false, message: 'Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.' };
+      return { available: false, message: pairingMessages.ingress };
     }
   }
 

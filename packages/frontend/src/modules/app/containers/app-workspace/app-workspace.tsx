@@ -1,5 +1,6 @@
 import { useStorePreview } from '../../pages/store-preview-context';
 import { nextStorePreviewHistory, type StorePreviewHistory } from '../../pages/store-preview-navigation';
+import { useDockBack } from '@/desktop/dock-back';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { appHealthSnapshot, displayedAppStatus } from '@/desktop/container-health';
 import { useAppContext } from '@/context/app-context';
@@ -9,7 +10,7 @@ import type { AppDetails, AppInfo, AppMetadata } from '@/types/app.types';
 import { IconActivity, IconArrowLeft } from '@tabler/icons-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppStatus } from '../../components/app-status/app-status';
 import { AppActions } from '../app-actions/app-actions';
 import { AppDetailsTabs } from '../app-details-tabs/app-details-tabs';
@@ -22,6 +23,7 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
   const { userSettings, user } = useAppContext();
   const { t } = useTranslation();
   const location = useLocation();
+  const navigate = useNavigate();
   const preview = useStorePreview();
   const [, setParams] = useSearchParams();
   const containers = useContainerTelemetry('health', Boolean(app && app.status !== 'missing'));
@@ -30,26 +32,31 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
   const storeId = info.urn.split(':')[1];
   const fromStore = location.pathname.startsWith('/app-store/');
   const updateAvailable = app && app.version < metadata.latestVersion && app.ignoredVersion !== metadata.latestVersion;
+  const back = preview?.closePath ?? (fromStore ? `/app-store/${encodeURIComponent(storeId ?? '')}` : '/apps');
+  const section = fromStore ? t('HEADER_APP_STORE') : t('HEADER_APPS');
+  const docked = useDockBack(preview?.split ? null : `Back to ${section}`, () => (preview ? preview.close() : void navigate(back)));
 
   return (
     <div ref={preview?.onDetailsMount} className="app-workspace" data-testid="app-details">
-      <Link
-        className="app-workspace-back"
-        to={preview?.closePath ?? (fromStore ? `/app-store/${encodeURIComponent(storeId ?? '')}` : '/apps')}
-        onClick={
-          preview
-            ? (event) => {
-                if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-                  event.preventDefault();
-                  preview.close();
+      {docked ? null : (
+        <Link
+          className="app-workspace-back"
+          to={back}
+          onClick={
+            preview
+              ? (event) => {
+                  if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault();
+                    preview.close();
+                  }
                 }
-              }
-            : undefined
-        }
-      >
-        <IconArrowLeft size={16} aria-hidden="true" />
-        <span className="orbis-control-label">{fromStore ? t('HEADER_APP_STORE') : t('HEADER_APPS')}</span>
-      </Link>
+              : undefined
+          }
+        >
+          <IconArrowLeft size={16} aria-hidden="true" />
+          <span className="orbis-control-label">{section}</span>
+        </Link>
+      )}
       <header className="app-workspace-hero">
         <div className="app-workspace-logo">{logo ?? <AppLogo urn={info.urn} size={96} alt="" />}</div>
         <div className="app-workspace-identity">

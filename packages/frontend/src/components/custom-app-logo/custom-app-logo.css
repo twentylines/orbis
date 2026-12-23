@@ -56,7 +56,6 @@
   line-height: 1.2;
 }
 
-/* Animation for uploading state */
 @keyframes pulse {
   0%,
   100% {

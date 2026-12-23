@@ -31,7 +31,6 @@ const backupRequestSchema = type({
   requestId: 'string.uuid',
 });
 
-export class BackupDto extends createArkDto(backupSchema, { name: 'BackupDto' }) {}
 export class RestoreAppBackupDto extends createArkDto(restoreAppBackupSchema, { name: 'RestoreAppBackupDto', input: true }) {}
 export class GetAppBackupsDto extends createArkDto(getAppBackupsSchema, { name: 'GetAppBackupsDto' }) {}
 export class GetAppBackupsQueryDto extends createArkDto(getAppBackupsQuerySchema, { name: 'GetAppBackupsQueryDto', input: true }) {}

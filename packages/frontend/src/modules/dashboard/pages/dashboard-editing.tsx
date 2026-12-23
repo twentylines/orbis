@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { IconPin } from '@tabler/icons-react';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import '@/components/ui/dropdown.css';
 import type { WorkspacePreferences, WidgetId } from '@/desktop/preferences';
 import { maximumHomePins } from '@/desktop/workspace-apps';

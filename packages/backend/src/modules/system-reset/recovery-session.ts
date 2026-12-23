@@ -1,28 +1,29 @@
-import { randomBytes } from 'node:crypto';
-import { UnauthorizedException } from '@nestjs/common';
-import type { AuthService } from '../auth/auth.service';
+import http from 'node:http';
+import { ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
+import { sentinelSocket } from '../system/host-socket';
 
-type Operator = Awaited<ReturnType<AuthService['operatorActionContext']>>;
-const lifetime = 10 * 60_000;
-const grants = new Map<string, { actor: Operator; until: number }>();
-
-export const sameOperator = (a: Operator, b: Operator) =>
-  a.userId === b.userId && a.sessionBinding === b.sessionBinding && a.securityBinding === b.securityBinding;
-
-// A short-lived proof for this process and browser tab. It cannot stand in for
-// a dashboard session, survive a password change or authorize unrelated APIs.
-export function unlockRecovery(actor: Operator) {
-  const now = Date.now();
-  for (const [key, grant] of grants) if (grant.until <= now || grant.actor.sessionBinding === actor.sessionBinding) grants.delete(key);
-  if (grants.size >= 256) grants.delete(grants.keys().next().value as string);
-  const recoveryToken = randomBytes(32).toString('hex');
-  grants.set(recoveryToken, { actor, until: now + lifetime });
-  return { recoveryToken, lifetime };
-}
-
-export function requireRecovery(actor: Operator, token: unknown, revoke = false) {
-  if (typeof token !== 'string' || token.length !== 64) throw new UnauthorizedException('Unlock Sentinel again.');
-  const grant = grants.get(token);
-  if (!grant || grant.until <= Date.now() || !sameOperator(grant.actor, actor)) throw new UnauthorizedException('Unlock Sentinel again.');
-  if (revoke) grants.delete(token);
+/** Sentinel checks the operator and owns every unlock. Core only asks whether this one still counts. */
+export async function requireRecovery(token: unknown) {
+  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) throw new UnauthorizedException('Unlock Sentinel again.');
+  const body = JSON.stringify({ recoveryToken: token });
+  const status = await new Promise<number | undefined>((resolve, reject) => {
+    const request = http.request(
+      {
+        socketPath: sentinelSocket() ?? '/run/orbis/sentinel.sock',
+        path: '/recovery/api/session',
+        method: 'POST',
+        agent: false,
+        signal: AbortSignal.timeout(5000),
+        headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) },
+      },
+      (response) => {
+        response.resume();
+        resolve(response.statusCode);
+      },
+    );
+    request.on('error', reject);
+    request.end(body);
+  }).catch(() => undefined);
+  if (status === 401) throw new UnauthorizedException('Unlock Sentinel again.');
+  if (status !== 204) throw new ServiceUnavailableException('Sentinel is not running. Try again in a moment.');
 }

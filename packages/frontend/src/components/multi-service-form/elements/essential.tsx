@@ -1,60 +1,45 @@
 import { Input } from '@/components/ui/Input';
-import type { dynamicComposeSchemaArk } from '@runtipi/common/schemas';
-import type { FieldErrors, UseFormRegister } from 'react-hook-form';
-import { Tooltip } from 'react-tooltip';
 import { useTranslation } from 'react-i18next';
+import { HintedLabel, trimmed, type ServiceConfigProps } from './config-fields';
 
-type Props = {
-  register: UseFormRegister<typeof dynamicComposeSchemaArk.infer>;
-  serviceIndex: number;
-  errors?: FieldErrors<typeof dynamicComposeSchemaArk.infer>;
-};
-
-export const EssentialConfig = ({ register, errors, serviceIndex }: Props) => {
+export const EssentialConfig = ({ register, errors, serviceIndex }: Omit<ServiceConfigProps, 'control'>) => {
   const { t } = useTranslation();
+  const name = `services.${serviceIndex}` as const;
+  const serviceErrors = errors?.services?.[serviceIndex];
   return (
     <div className="row g-4">
       <div className="col-md-6">
         <Input
-          {...register(`services.${serviceIndex}.name`, { setValueAs: (v) => v.trim() || undefined })}
-          error={t(errors?.services?.[serviceIndex]?.name?.message as string)}
+          {...register(`${name}.name`, trimmed)}
+          error={t(serviceErrors?.name?.message as string)}
           label={
-            <>
-              <Tooltip className="tooltip" anchorSelect=".my-service">
-                {t('MULTI_SERVICE_ESSENTIALS_SERVICE_NAME_TOOLTIP')}
-              </Tooltip>
-              {t('MULTI_SERVICE_ESSENTIALS_SERVICE_NAME')} <span className="ms-1 form-help my-service">?</span>
-            </>
+            <HintedLabel
+              label={t('MULTI_SERVICE_ESSENTIALS_SERVICE_NAME')}
+              hint={t('MULTI_SERVICE_ESSENTIALS_SERVICE_NAME_TOOLTIP')}
+              anchor="my-service"
+            />
           }
           placeholder="my-service"
         />
       </div>
       <div className="col-md-6">
         <Input
-          {...register(`services.${serviceIndex}.image`, { setValueAs: (v) => v.trim() || undefined })}
-          error={t(errors?.services?.[serviceIndex]?.image?.message as string)}
-          label={
-            <>
-              <Tooltip className="tooltip" anchorSelect=".my-image">
-                {t('MULTI_SERVICE_ESSENTIALS_IMAGE_TOOLTIP')}
-              </Tooltip>
-              {t('MULTI_SERVICE_ESSENTIALS_IMAGE')} <span className="ms-1 form-help my-image">?</span>
-            </>
-          }
+          {...register(`${name}.image`, trimmed)}
+          error={t(serviceErrors?.image?.message as string)}
+          label={<HintedLabel label={t('MULTI_SERVICE_ESSENTIALS_IMAGE')} hint={t('MULTI_SERVICE_ESSENTIALS_IMAGE_TOOLTIP')} anchor="my-image" />}
           placeholder="nginx:latest"
         />
       </div>
       <div className="col-md-6">
         <Input
-          {...register(`services.${serviceIndex}.internalPort`)}
-          error={t(errors?.services?.[serviceIndex]?.internalPort?.message as string)}
+          {...register(`${name}.internalPort`)}
+          error={t(serviceErrors?.internalPort?.message as string)}
           label={
-            <>
-              <Tooltip className="tooltip" anchorSelect=".my-internal-port">
-                {t('MULTI_SERVICE_ESSENTIALS_INTERNAL_PORT_TOOLTIP')}
-              </Tooltip>
-              {t('MULTI_SERVICE_ESSENTIALS_INTERNAL_PORT')} <span className="ms-1 form-help my-internal-port">?</span>
-            </>
+            <HintedLabel
+              label={t('MULTI_SERVICE_ESSENTIALS_INTERNAL_PORT')}
+              hint={t('MULTI_SERVICE_ESSENTIALS_INTERNAL_PORT_TOOLTIP')}
+              anchor="my-internal-port"
+            />
           }
           placeholder="8080"
         />

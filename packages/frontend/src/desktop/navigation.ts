@@ -1,63 +1,69 @@
-import { IconActivity, IconApps, IconBrandAppstore, IconDeviceDesktopAnalytics, IconHome, IconRefresh, IconSettings } from '@tabler/icons-react';
+import { IconActivity, IconGauge, IconHome, IconLayoutGrid, IconRefresh, IconSettings, IconShoppingBag, type Icon } from '@tabler/icons-react';
 
-export const desktopNavigation = [
+type DesktopSection = { path: string; label: string; dockLabel?: string; Icon: Icon; keywords: string };
+
+export const dockNavigation: DesktopSection[] = [
   { path: '/dashboard', label: 'Workspace', dockLabel: 'Home', Icon: IconHome, keywords: 'home dashboard' },
-  { path: '/apps', label: 'Apps', dockLabel: 'Apps', Icon: IconApps, keywords: 'applications installed docker containers' },
-  { path: '/app-store', label: 'Store', Icon: IconBrandAppstore, keywords: 'app store install catalogue marketplace' },
-  { path: '/monitor', label: 'Monitor', Icon: IconDeviceDesktopAnalytics, keywords: 'status system cpu memory storage resources processes usage' },
+  { path: '/apps', label: 'Apps', Icon: IconLayoutGrid, keywords: 'applications installed docker containers' },
+  { path: '/app-store', label: 'Store', Icon: IconShoppingBag, keywords: 'app store install catalogue marketplace' },
+  { path: '/monitor', label: 'Monitor', Icon: IconGauge, keywords: 'status system cpu memory storage resources processes usage' },
   { path: '/updates', label: 'Updates', Icon: IconRefresh, keywords: 'orbis server system changelog release upgrade' },
   { path: '/settings', label: 'Settings', Icon: IconSettings, keywords: 'configuration preferences' },
+];
+
+export const desktopNavigation: DesktopSection[] = [
+  ...dockNavigation,
   { path: '/tasks', label: 'Task centre', Icon: IconActivity, keywords: 'task center operations activity history' },
 ];
 
-export const desktopSearchSections = [
+export const desktopSearchSections: DesktopSection[] = [
   ...desktopNavigation,
   {
     path: '/monitor?section=performance',
     label: 'Performance',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'utilisation utilization charts processor ram bandwidth metrics',
   },
   {
     path: '/monitor?section=performance&metric=cpu#telemetry-cpu-title',
     label: 'CPU',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'processor performance utilisation utilization clock frequency cores logical processors recorded history',
   },
   {
     path: '/monitor?section=performance&metric=memory#telemetry-memory-title',
     label: 'Memory',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'ram performance utilisation utilization swap capacity recorded history',
   },
   {
     path: '/monitor?section=performance&metric=network#monitor-network-history-title',
     label: 'Network',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'performance traffic bandwidth download upload speed interface recorded history',
   },
   {
     path: '/monitor?section=devices#host-storage-title',
     label: 'Storage',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'disk filesystem filesystems mount capacity space usage',
   },
   {
     path: '/monitor?section=devices',
     label: 'Devices',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'host disks network interfaces hardware activity',
   },
   {
     path: '/monitor?section=sensors#host-gpus-title',
     label: 'GPU',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'graphics video utilisation utilization temperature vram',
   },
   {
     path: '/monitor?section=sensors#host-temperatures-title',
     label: 'Sensors',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'temperature heat thermal fans cooling rpm hardware',
   },
   {
@@ -70,13 +76,13 @@ export const desktopSearchSections = [
   {
     path: '/monitor#device-history',
     label: 'Device history',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'host network interface disk activity charts recorded history',
   },
   {
     path: '/monitor?section=drives#drive-health-title',
     label: 'Drive health',
-    Icon: IconDeviceDesktopAnalytics,
+    Icon: IconGauge,
     keywords: 'disk smart nvme temperature wear health self test storage scrutiny',
   },
   { path: '/settings?tab=customise', label: 'Customise', Icon: IconSettings, keywords: 'theme wallpaper light dark mode personalisation' },
@@ -85,7 +91,7 @@ export const desktopSearchSections = [
   {
     path: '/settings?tab=store',
     label: 'Store settings',
-    Icon: IconBrandAppstore,
+    Icon: IconShoppingBag,
     keywords: 'app stores repositories sources catalogue suggestions',
   },
   { path: '/settings?tab=updates', label: 'Update settings', Icon: IconRefresh, keywords: 'automatic updates channel schedule' },

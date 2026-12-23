@@ -28,52 +28,35 @@ export class TraefikLabelsBuilder {
     };
   }
 
-  addExposedLabels() {
-    if (this.params.exposed) {
-      const tls = `traefik.http.routers.${this.params.appId}-${this.params.storeId}.tls`;
-      Object.assign(this.labels, {
-        'traefik.enable': true,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-insecure.rule`]: 'Host(`${APP_DOMAIN}`)',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-insecure.entrypoints`]: 'web',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-insecure.service`]: `${this.params.appId}-${this.params.storeId}`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-insecure.middlewares`]: `${this.params.appId}-${this.params.storeId}-web-redirect`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.rule`]: 'Host(`${APP_DOMAIN}`)',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.entrypoints`]: 'websecure',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.service`]: `${this.params.appId}-${this.params.storeId}`,
-        ...(supportsPublicCertificate(this.params.domain) ? { [`${tls}.certresolver`]: 'myresolver' } : { [tls]: true }),
-      });
+  private route(name: string, rule: string, tls: Record<string, string | boolean>) {
+    const service = `${this.params.appId}-${this.params.storeId}`;
+    const router = `traefik.http.routers.${name}`;
+    Object.assign(this.labels, {
+      'traefik.enable': true,
+      [`${router}-insecure.rule`]: rule,
+      [`${router}-insecure.entrypoints`]: 'web',
+      [`${router}-insecure.service`]: service,
+      [`${router}-insecure.middlewares`]: `${service}-web-redirect`,
+      [`${router}.rule`]: rule,
+      [`${router}.entrypoints`]: 'websecure',
+      [`${router}.service`]: service,
+      ...Object.fromEntries(Object.entries(tls).map(([key, value]) => [`${router}.${key}`, value])),
+      ...(this.params.enableAuth && { [`${router}.middlewares`]: 'runtipi' }),
+    });
+  }
 
-      if (this.params.enableAuth) {
-        Object.assign(this.labels, {
-          [`traefik.http.routers.${this.params.appId}-${this.params.storeId}.middlewares`]: 'runtipi',
-        });
-      }
+  addExposedLabels() {
+    const { exposed, appId, storeId, domain } = this.params;
+    if (exposed) {
+      const certificate: Record<string, string | boolean> = supportsPublicCertificate(domain) ? { 'tls.certresolver': 'myresolver' } : { tls: true };
+      this.route(`${appId}-${storeId}`, 'Host(`${APP_DOMAIN}`)', certificate);
     }
     return this;
   }
 
   addExposedLocalLabels() {
-    if (this.params.exposedLocal) {
-      const subdomain = this.params.localSubdomain ? this.params.localSubdomain : `${this.params.appId}-${this.params.storeId}`;
-
-      Object.assign(this.labels, {
-        'traefik.enable': true,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local-insecure.rule`]: `Host(\`${subdomain}.\${LOCAL_DOMAIN}\`)`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local-insecure.entrypoints`]: 'web',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local-insecure.service`]: `${this.params.appId}-${this.params.storeId}`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local-insecure.middlewares`]: `${this.params.appId}-${this.params.storeId}-web-redirect`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local.rule`]: `Host(\`${subdomain}.\${LOCAL_DOMAIN}\`)`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local.entrypoints`]: 'websecure',
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local.service`]: `${this.params.appId}-${this.params.storeId}`,
-        [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local.tls`]: true,
-      });
-
-      if (this.params.enableAuth) {
-        Object.assign(this.labels, {
-          [`traefik.http.routers.${this.params.appId}-${this.params.storeId}-local.middlewares`]: 'runtipi',
-        });
-      }
-    }
+    const { exposedLocal, appId, storeId, localSubdomain } = this.params;
+    if (exposedLocal) this.route(`${appId}-${storeId}-local`, `Host(\`${localSubdomain || `${appId}-${storeId}`}.\${LOCAL_DOMAIN}\`)`, { tls: true });
     return this;
   }
 

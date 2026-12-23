@@ -1,3 +1,4 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { pullAppStoresMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
@@ -6,12 +7,11 @@ import { IconRefresh } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
-import { useTranslation } from 'react-i18next';
 import './refresh-app-stores.css';
 
 export function RefreshAppStoresButton() {
   const queryClient = useQueryClient();
-  const { t } = useTranslation();
+  const showError = useErrorToast();
   const [showProgress, setShowProgress] = useState(false);
   const refresh = useMutation({
     ...pullAppStoresMutation(),
@@ -22,7 +22,7 @@ export function RefreshAppStoresButton() {
       await queryClient.invalidateQueries({ predicate: ({ queryKey }) => affectsCatalogue(queryKey) });
       toast.success('App stores refreshed.');
     },
-    onError: (error: TranslatableError) => toast.error(t(error.message, error.intlParams)),
+    onError: (error: TranslatableError) => showError(error),
   });
   useEffect(() => {
     if (!refresh.isPending) {

@@ -1,18 +1,4 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  ForbiddenException,
-  Get,
-  Header,
-  HttpCode,
-  Param,
-  Post,
-  Query,
-  Req,
-  Res,
-  UseGuards,
-} from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Header, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { LoadDto } from './dto/system.dto';
@@ -31,7 +17,6 @@ import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/sc
 import { requireReleaseChannel } from './orbis-release-channel';
 import { OrbisReleaseChannelsService } from './orbis-release-channels.service';
 import { SentinelService } from './sentinel.service';
-import { SentinelReleasesService } from './sentinel-releases.service';
 import { InstalledSoftwareService } from './installed-software.service';
 
 @Controller('system')
@@ -48,7 +33,6 @@ export class SystemController {
     private readonly drives: DriveHealthService,
     private readonly channels: OrbisReleaseChannelsService,
     private readonly sentinel: SentinelService,
-    private readonly sentinelReleases: SentinelReleasesService,
     private readonly installedSoftware: InstalledSoftwareService,
   ) {}
 
@@ -124,7 +108,7 @@ export class SystemController {
     return {
       ...(internalBuild ? { internalBuild } : {}),
       version: process.env.ORBIS_VERSION || 'development',
-      buildNumber: !internalBuild && /^\d{6}[a-z]*$/.test(process.env.ORBIS_BUILD_NUMBER ?? '') ? process.env.ORBIS_BUILD_NUMBER : null,
+      name: process.env.ORBIS_NAME || null,
       commit: process.env.ORBIS_COMMIT || null,
       imageDigest: process.env.ORBIS_IMAGE_DIGEST || null,
       runtipiCompatibility: process.env.TIPI_VERSION?.replace(/^v(?=\d)/, '') || null,
@@ -152,88 +136,6 @@ export class SystemController {
   }
 
   @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @Get('/sentinel/update-progress')
-  sentinelUpdateProgress(@Req() request: Request) {
-    if (request.user?.operator !== true) throw new ForbiddenException('An operator session is required.');
-    return this.sentinel.readUpdateProgress();
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @Get('/sentinel/recovery-access')
-  sentinelRecoveryAccess(@Req() request: Request) {
-    if (request.user?.operator !== true) throw new ForbiddenException('An operator session is required.');
-    return this.sentinel.readRecoveryAccess();
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'private, no-store')
-  @Get('/sentinel/tailscale-recovery-status')
-  sentinelSecondaryRecoveryStatus(@Req() request: Request) {
-    if (request.user?.operator !== true) throw new ForbiddenException('An operator session is required.');
-    return this.sentinel.readSecondaryRecoveryStatus();
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @HttpCode(200)
-  @Post('/sentinel/enrollment/save-key')
-  saveSentinelEmergencyKey(@Req() request: Request, @Body() body: unknown) {
-    this.requireRecoveryOperator(request);
-    return this.sentinel.recoveryKeyHandoff('save', body);
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @HttpCode(200)
-  @Post('/sentinel/enrollment/confirm-key')
-  confirmSentinelEmergencyKey(@Req() request: Request, @Body() body: unknown) {
-    this.requireRecoveryOperator(request);
-    return this.sentinel.recoveryKeyHandoff('confirm', body);
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @HttpCode(200)
-  @Post('/sentinel/controller-handoff/plan')
-  reviewControllerHandoff(@Req() request: Request, @Body() body: unknown) {
-    this.requireRecoveryOperator(request);
-    return this.sentinel.reviewControllerHandoff(body);
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @HttpCode(202)
-  @Post('/sentinel/controller-handoff/apply')
-  applyControllerHandoff(@Req() request: Request, @Body() body: unknown) {
-    this.requireRecoveryOperator(request);
-    return this.sentinel.applyControllerHandoff(body);
-  }
-
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'no-store')
-  @Get('/sentinel/controller-handoff/:planId/status')
-  controllerHandoffStatus(@Req() request: Request, @Param('planId') planId: string) {
-    this.requireRecoveryOperator(request);
-    return this.sentinel.controllerHandoffStatus(planId);
-  }
-
-  private requireRecoveryOperator(request: Request) {
-    if (request.user?.operator !== true || request.authMethod !== 'session' || !request.secure) {
-      throw new ForbiddenException('An HTTPS operator session is required.');
-    }
-  }
-
-  @UseGuards(AuthGuard)
-  @Get('/sentinel-releases')
-  sentinelReleaseCatalog(@Query('channel') channel: unknown) {
-    if (channel !== undefined && channel !== 'stable' && channel !== 'nightly')
-      throw new BadRequestException('Choose a valid Sentinel release channel.');
-    return this.sentinelReleases.list(channel ?? 'stable');
-  }
-
-  @UseGuards(AuthGuard)
   @Get('/orbis-release-channels')
   orbisReleaseChannels() {
     return this.channels.status();
@@ -245,12 +147,6 @@ export class SystemController {
     const selected = requireReleaseChannel(channel) ?? (await this.channels.read()).channel;
     const [release, installedStatus] = await Promise.all([this.orbisReleases.latest(selected), this.orbisReleases.installedStatus()]);
     response.json(release && installedStatus ? { ...release, installedStatus } : release);
-  }
-
-  @UseGuards(AuthGuard)
-  @Get('/orbis-releases')
-  async publishedOrbisReleases(@Query('channel') channel: unknown) {
-    return this.orbisReleases.listPublished(requireReleaseChannel(channel) ?? (await this.channels.read()).channel);
   }
 
   @UseGuards(AuthGuard)

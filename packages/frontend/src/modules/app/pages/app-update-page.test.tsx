@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import i18next from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { render, screen } from '@/tests/test-utils';
+import { render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import AppUpdatePage from './app-update-page';
 
@@ -61,7 +61,7 @@ vi.mock('@/components/ui/Button', () => ({
   Button: ({ children, ...props }: { children: ReactNode }) => <button {...props}>{children}</button>,
 }));
 
-vi.mock('@/components/ui/ScrollArea', () => ({
+vi.mock('@/components/ui/ScrollArea/ScrollArea', () => ({
   ScrollArea: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
@@ -72,7 +72,7 @@ vi.mock('@/components/ui/Stepper/Stepper', () => ({
   StepTriggerList: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock('@/components/ui/Switch', () => ({
+vi.mock('@/components/ui/Switch/Switch', () => ({
   Switch: ({ label }: { label: string }) => (
     <label>
       <input type="checkbox" />
@@ -117,14 +117,11 @@ beforeEach(async () => {
         en: {
           translation: {
             APP_ACTION_CANCEL: 'Cancel',
-            APP_UPDATE_BACKUP_SUBTITLE: 'Backup before updating.',
-            APP_UPDATE_BACKUP_TITLE: 'Backup',
             APP_UPDATE_COMPOSE_SUBTITLE: 'Compose review.',
             APP_UPDATE_COMPOSE_TITLE: 'Compose',
             APP_UPDATE_CONFIGURATION_SUBTITLE: 'Configuration review.',
             APP_UPDATE_CONFIGURATION_TITLE: 'Configuration',
             APP_UPDATE_FORM_BACK: 'Back',
-            APP_UPDATE_FORM_BACKUP: 'Create a backup',
             APP_UPDATE_FORM_NEXT: 'Next',
             APP_UPDATE_FORM_SUBMIT: 'Update',
             APP_UPDATE_FORM_TITLE: 'Update {{name}}',

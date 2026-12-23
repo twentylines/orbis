@@ -1,7 +1,7 @@
 import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { appUpdateScheduleOptions, saveAppUpdateSchedule, type AppUpdateRule } from '@/desktop/automatic-updates-api';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { appUpdateModeDraft, appUpdateRuleForSave } from '@/desktop/automatic-update-time';

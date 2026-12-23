@@ -61,7 +61,6 @@ const getConfigDiffSchema = type({
   new: 'string | null',
 });
 
-export class AppDto extends createArkDto(appSchema, { name: 'AppDto' }) {}
 export class MyAppsDto extends createArkDto(myAppsSchema, {
   name: 'MyAppsDto',
 }) {}

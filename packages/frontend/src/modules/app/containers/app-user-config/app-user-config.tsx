@@ -1,5 +1,6 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { Button } from '@/components/ui/Button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs/tabs';
 import { useMutation, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
 import { CodeEditor } from '@/components/code-editor/code-editor';
 import { yaml } from '@codemirror/lang-yaml';
@@ -14,7 +15,6 @@ import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
 import { appDetailsChanged, appMutationInvalidation } from '@/desktop/app-event-cache';
 import toast from 'react-hot-toast';
-import type { TranslatableError } from '@/types/error.types';
 import './app-user-config.css';
 
 interface AppUserConfigProps {
@@ -46,6 +46,7 @@ export const AppUserConfig = (props: AppUserConfigProps) => {
 
 export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose, initialSourceCompose, initialIsEnabled }: AppUserConfigProps) => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const client = useQueryClient();
   const [activeTab, setActiveTab] = useState('docker-compose');
 
@@ -70,9 +71,7 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
     onSuccess: () => {
       toast.success(t('USER_CONFIG_UPDATE_SUCCESS'));
     },
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
   });
 
   const overrides = useAutosavedToggle({

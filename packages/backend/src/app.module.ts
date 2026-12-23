@@ -40,12 +40,10 @@ import { AppConfigModule } from './modules/app-config/app-config.module';
 import { CustomAppsModule } from './modules/custom-apps/custom-apps.module';
 import { DesktopPreferencesModule } from './modules/desktop-preferences/desktop-preferences.module';
 import { HostUpdatesModule } from './modules/host-updates/host-updates.module';
-import { installationMiddleware } from './common/installation.middleware';
 import { restorationMiddleware } from './common/restoration-status';
 import { DockerAppsModule } from './modules/docker-apps/docker-apps.module';
 import { ClusterModule } from './modules/cluster/cluster.module';
 import { SystemBackupsModule } from './modules/system-backups/system-backups.module';
-import { ThemePacksModule } from './modules/theme-packs/theme-packs.module';
 import { HostTransferModule } from './modules/host-transfer/host-transfer.module';
 import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './common/backup-maintenance';
 import { ResetModule } from './modules/system-reset/reset.module';
@@ -56,7 +54,10 @@ const DEFAULT_THROTTLE_TTL = 60_000;
 const DEFAULT_THROTTLE_LIMIT = 300;
 
 const imports: NonNullable<ModuleMetadata['imports']> = [
-  ThrottlerModule.forRoot([{ ttl: DEFAULT_THROTTLE_TTL, limit: DEFAULT_THROTTLE_LIMIT }]),
+  ThrottlerModule.forRoot({
+    throttlers: [{ ttl: DEFAULT_THROTTLE_TTL, limit: DEFAULT_THROTTLE_LIMIT }],
+    errorMessage: 'Too many tries. Wait a minute, then try again.',
+  }),
   SystemModule,
   PlatformAccessModule,
   I18nModule,
@@ -89,7 +90,6 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   ClusterModule,
   SystemBackupsModule,
   HostTransferModule,
-  ThemePacksModule,
   ThemeFrameworkCatalogueModule,
   NearbyDiscoveryModule,
   ResetModule,
@@ -142,6 +142,6 @@ if (process.env.NODE_ENV === 'production') {
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer) {
-    consumer.apply(restorationMiddleware, installationMiddleware, backupMaintenanceMiddleware, AuthMiddleware).forRoutes('*all');
+    consumer.apply(restorationMiddleware, backupMaintenanceMiddleware, AuthMiddleware).forRoutes('*all');
   }
 }

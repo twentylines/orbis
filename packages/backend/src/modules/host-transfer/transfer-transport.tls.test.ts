@@ -4,13 +4,13 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { sourceCertificate } from './transfer-certificates';
 import { TransferTransport, type TransferTarget } from './transfer-transport';
-import { transferTlsFixture } from './transfer-tls.fixture';
+import { clusterTlsFixture } from '../cluster/cluster-tls.fixture';
 
 vi.unmock('node:fs');
 
-let fixture: ReturnType<typeof transferTlsFixture>;
+let fixture: ReturnType<typeof clusterTlsFixture>;
 beforeAll(() => {
-  fixture = transferTlsFixture();
+  fixture = clusterTlsFixture();
 });
 afterAll(() => fixture?.remove());
 const trust = (pem: string) =>
@@ -49,9 +49,9 @@ const target = (port: string, hostname = 'source.example.test', pem?: string): T
     ...(pem ? { certificate: trust(pem) } : {}),
   });
 const request = (value: TransferTarget) =>
-  new TransferTransport().json(value, 'claim', { code: 'disposable-code-not-sent-before-TLS' }, AbortSignal.timeout(5000));
+  new TransferTransport().json(value, 'request', { nonce: 'disposable-value-not-sent-before-TLS' }, AbortSignal.timeout(5000));
 
-it('performs a real verified TLS handshake with uploaded private root and hostname or IP SAN, then sends the claim', async () => {
+it('performs a real verified TLS handshake with uploaded private root and hostname or IP SAN, then sends the request', async () => {
   await serverTest(fixture.leaf, async (port, requests) => {
     await expect(request(target(port, 'source.example.test', fixture.root))).resolves.toEqual({ status: 'approved' });
     await expect(request(target(port, '127.0.0.1', fixture.root))).resolves.toEqual({ status: 'approved' });
@@ -69,7 +69,7 @@ it('supports stock self-signed TLS while keeping hostname verification and trust
   });
 });
 
-it('sends no claim over TLS with wrong root, wrong name or untrusted issuer', async () => {
+it('sends no request over TLS with wrong root, wrong name or untrusted issuer', async () => {
   await serverTest(fixture.leaf, async (port, requests) => {
     await expect(request(target(port, 'source.example.test', fixture.self))).rejects.toThrow('certificate trust');
     await expect(request(target(port, 'wrong.example.test', fixture.root))).rejects.toThrow('certificate trust');

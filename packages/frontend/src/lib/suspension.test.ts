@@ -15,7 +15,7 @@ function response(url = `${origin}/api/health`, status = 503, marked = true, red
 beforeEach(() => {
   vi.useFakeTimers();
   vi.resetAllMocks();
-  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { origin, replace }, setInterval, clearInterval }));
+  vi.stubGlobal('window', Object.assign(new EventTarget(), { location: { origin, pathname: '/dashboard', replace }, setInterval, clearInterval }));
   vi.stubGlobal('fetch', probe);
   vi.stubGlobal(
     'BroadcastChannel',
@@ -87,4 +87,12 @@ test('a probe resolving after unmount cannot redirect the user', async () => {
   expect(close).toHaveBeenCalledTimes(1);
   expect(probe).toHaveBeenCalledTimes(1);
   expect(replace).not.toHaveBeenCalled();
+});
+
+test('Sentinel stays open while Orbis sleeps, unless it was the one asked to suspend', () => {
+  window.location.pathname = '/recovery/';
+  observeSuspension(response());
+  expect(replace).not.toHaveBeenCalled();
+  openSuspensionScreen();
+  expect(replace).toHaveBeenCalledExactlyOnceWith('/');
 });

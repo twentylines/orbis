@@ -18,7 +18,9 @@ export function characterEntry(input: Field, inserted?: string) {
 type Model = NonNullable<ReturnType<typeof characterEntry>> & { sequence: number; clip: CSSProperties; run: CSSProperties };
 const pixels = (value: number) => `${Math.round(value * 1000) / 1000}px`;
 const supportsCharacterMotion = () => typeof ResizeObserver === 'function' && globalThis.CSS?.supports?.('-webkit-text-fill-color', 'transparent');
-export function useCharacterMotion(enabled: boolean) {
+type InputProps = InputHTMLAttributes<HTMLInputElement>;
+
+export function useCharacterMotion(enabled: boolean, props: InputProps) {
   const root = useRef<HTMLDivElement>(null);
   const previous = useRef<Model | null>(null);
   const [model, setModel] = useState<Model | null>(null);
@@ -123,53 +125,39 @@ export function useCharacterMotion(enabled: boolean) {
   return {
     root,
     ready: Boolean(model),
-    enter: sync,
-    compositionStart: (input: HTMLInputElement) => {
-      composing.current = true;
-      sync(input);
-    },
-    compositionEnd: (input: HTMLInputElement) => {
-      composing.current = false;
-      sync(input);
-    },
+    handlers: {
+      onCompositionStart: (event) => {
+        props.onCompositionStart?.(event);
+        composing.current = true;
+        sync(event.currentTarget);
+      },
+      onCompositionEnd: (event) => {
+        props.onCompositionEnd?.(event);
+        composing.current = false;
+        sync(event.currentTarget);
+      },
+      onInput: (event) => {
+        props.onInput?.(event);
+        sync(event.currentTarget, event.nativeEvent);
+      },
+      onSelect: (event) => {
+        props.onSelect?.(event);
+        sync(event.currentTarget);
+      },
+      onScroll: (event) => {
+        props.onScroll?.(event);
+        sync(event.currentTarget);
+      },
+    } satisfies InputProps,
     overlay,
   };
 }
 
-export function CharacterInput({
-  onInput,
-  onSelect,
-  onScroll,
-  onCompositionStart,
-  onCompositionEnd,
-  ...props
-}: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
-  const motion = useCharacterMotion(true);
+export function CharacterInput(props: InputProps & { ref?: Ref<HTMLInputElement> }) {
+  const motion = useCharacterMotion(true, props);
   return (
     <div ref={motion.root} className="orbis-input-character-motion" data-character-ready={motion.ready}>
-      <input
-        {...props}
-        onCompositionStart={(event) => {
-          onCompositionStart?.(event);
-          motion.compositionStart(event.currentTarget);
-        }}
-        onCompositionEnd={(event) => {
-          onCompositionEnd?.(event);
-          motion.compositionEnd(event.currentTarget);
-        }}
-        onInput={(event) => {
-          onInput?.(event);
-          motion.enter(event.currentTarget, event.nativeEvent);
-        }}
-        onSelect={(event) => {
-          onSelect?.(event);
-          motion.enter(event.currentTarget);
-        }}
-        onScroll={(event) => {
-          onScroll?.(event);
-          motion.enter(event.currentTarget);
-        }}
-      />
+      <input {...props} {...motion.handlers} />
       {motion.overlay}
     </div>
   );

@@ -1,3 +1,4 @@
+import { orbisRelease } from '@/desktop/orbis-version';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -13,8 +14,8 @@ import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { preferenceStorageKey } from '@/desktop/appearance-cache';
 import { hasDashboardSessionAuthorization } from '@/lib/dashboard-session-transport';
-import { themePackCacheKey } from '@/modules/theme-packs/theme-pack-cache';
 import type { SettingsBackupRestoreJob } from '@runtipi/common/schemas/settings-backup-import';
+import { BackupAccountFields } from './backup-account-fields';
 import { backupFileFamily } from './backup-file-family';
 import { downloadBackup } from './backup-api';
 import { SystemBackupsSettings } from './system-backups-settings';
@@ -41,6 +42,16 @@ export function settingsRestoreCanReload(job: SettingsBackupRestoreJob | null | 
 export function pendingAcceptedExport(accepted: SettingsBackupJob | null, jobs: SettingsBackupJob[]) {
   return accepted && !jobs.some((job) => job.id === accepted.id) ? accepted : null;
 }
+const actionText = {
+  create: ['Create backup', 'Create'],
+  upload: ['Open backup', 'Upload'],
+  remove: ['Remove backup', 'Remove'],
+  review: ['Review contents', 'Review'],
+  restore: ['Restore selected items', 'Restore'],
+  rollback: ['Roll back restore', 'Roll back'],
+  'resume-upload': ['Continue upload', 'Upload'],
+  'remove-import': ['Remove uploaded backup', 'Remove'],
+} as const;
 type Action = { kind: 'create' | 'upload' } | { kind: 'remove' | 'review' | 'restore' | 'rollback' | 'resume-upload' | 'remove-import'; id: string };
 const bytes = (value: number) =>
   value < 1024
@@ -186,12 +197,10 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
     if (restore?.status === 'running' || restore?.needsRecovery) observedRestore.current = restore.id;
     if (!restoreFresh || !restore || !settingsRestoreCanReload(restore, observedRestore.current, completedRestore.current)) return;
     completedRestore.current = restore.id;
-    for (const name of [preferenceStorageKey, themePackCacheKey]) {
-      try {
-        localStorage.removeItem(name);
-      } catch {
-        /* Server state remains authoritative. */
-      }
+    try {
+      localStorage.removeItem(preferenceStorageKey);
+    } catch {
+      /* Server state remains authoritative. */
     }
     window.location.replace('/dashboard');
   }, [restore, restoreFresh]);
@@ -210,6 +219,12 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
   const shownJobs = accepted && !jobs.some((job) => job.id === accepted.id) ? [accepted, ...jobs] : jobs;
   const imports = importsQuery.data?.jobs ?? [];
   const reviewed = action?.kind === 'restore' ? imports.find((job) => job.id === action.id)?.review : undefined;
+  const ready = (kind: Action['kind']) => {
+    if (kind === 'rollback') return restoreFresh;
+    if (kind === 'remove') return exportsFresh;
+    return (kind === 'create' ? exportsFresh : importsFresh) && !restoreHeld && (kind !== 'restore' || !acceptedRestore);
+  };
+  const returnFocus = () => requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : sectionHeading.current)?.focus());
   const open = (next: Action) => {
     if (busyRef.current) return;
     fileGeneration.current += 1;
@@ -226,15 +241,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!action || busyRef.current || user?.operator !== true) return;
-    const canAct =
-      action.kind === 'create' || action.kind === 'remove'
-        ? exportsFresh && (action.kind !== 'create' || !restoreHeld)
-        : action.kind === 'restore'
-          ? importsFresh && restoreFresh && !acceptedRestore && restore?.status !== 'running' && !restore?.needsRecovery
-          : action.kind === 'rollback'
-            ? restoreFresh
-            : importsFresh && !restoreHeld;
-    if (!canAct) {
+    if (!ready(action.kind)) {
       setError('Refresh status before continuing.');
       return;
     }
@@ -301,7 +308,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
       setAction(null);
       setSelectedFile(null);
       setUploadProgress(null);
-      requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : sectionHeading.current)?.focus());
+      returnFocus();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The request did not finish. Refresh status before retrying.');
     } finally {
@@ -317,8 +324,6 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
   if (legacyFile)
     return (
       <SystemBackupsSettings
-        allowCreate={false}
-        restoreOnly
         initialFile={legacyFile}
         onReturn={() => {
           setLegacyFile(null);
@@ -371,7 +376,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
               type="button"
               intent="primary"
               data-setting-review="create-backup"
-              disabled={busy || restoreHeld || user?.operator !== true || !exportsFresh || !settingsBackupSelectionSchema.allows(selection)}
+              disabled={busy || !ready('create') || user?.operator !== true || !settingsBackupSelectionSchema.allows(selection)}
               onClick={() => open({ kind: 'create' })}
             >
               Create backup
@@ -431,7 +436,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
           <Button
             type="button"
             variant="outline"
-            disabled={busy || restoreHeld || !importsFresh || !importsQuery.data?.available}
+            disabled={busy || !ready('upload') || !importsQuery.data?.available}
             data-setting-review="restore-backup"
             onClick={() => open({ kind: 'upload' })}
           >
@@ -447,7 +452,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
           {job.review ? (
             <>
               <p>
-                Backup from {new Date(job.review.createdAt).toLocaleString()} · Orbis {job.review.orbisVersion}
+                Backup from {new Date(job.review.createdAt).toLocaleString()} · {orbisRelease(job.review.orbisVersion)}
               </p>
               <ul>
                 {job.review.contents.map((item) => (
@@ -468,30 +473,25 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
           ) : null}
           <div className="system-backups-actions">
             {job.status === 'awaiting-upload' ? (
-              <Button type="button" disabled={busy || restoreHeld || !importsFresh} onClick={() => open({ kind: 'resume-upload', id: job.id })}>
+              <Button type="button" disabled={busy || !ready('resume-upload')} onClick={() => open({ kind: 'resume-upload', id: job.id })}>
                 Choose file
               </Button>
             ) : null}
             {job.status === 'uploaded' || (job.status === 'reviewed' && job.review && job.review.expiresAt <= now) ? (
-              <Button type="button" disabled={busy || restoreHeld || !importsFresh} onClick={() => open({ kind: 'review', id: job.id })}>
+              <Button type="button" disabled={busy || !ready('review')} onClick={() => open({ kind: 'review', id: job.id })}>
                 Review contents
               </Button>
             ) : null}
             <Button
               type="button"
               variant="outline"
-              disabled={busy || restoreHeld || !importsFresh || job.status === 'uploading' || job.status === 'reviewing'}
+              disabled={busy || !ready('remove-import') || job.status === 'uploading' || job.status === 'reviewing'}
               onClick={() => open({ kind: 'remove-import', id: job.id })}
             >
               Remove upload
             </Button>
             {job.review && job.review.expiresAt > now ? (
-              <Button
-                type="button"
-                intent="primary"
-                disabled={busy || !importsFresh || !restoreFresh || !!acceptedRestore || restore?.status === 'running' || !!restore?.needsRecovery}
-                onClick={() => open({ kind: 'restore', id: job.id })}
-              >
+              <Button type="button" intent="primary" disabled={busy || !ready('restore')} onClick={() => open({ kind: 'restore', id: job.id })}>
                 Choose what to restore
               </Button>
             ) : null}
@@ -527,18 +527,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
       {action ? (
         <form className="system-backups-form settings-bundle-form" onSubmit={(event) => void submit(event)}>
           <h3 ref={formHeading} tabIndex={-1}>
-            {
-              {
-                create: 'Create backup',
-                upload: 'Open backup',
-                remove: 'Remove backup',
-                review: 'Review contents',
-                restore: 'Restore selected items',
-                rollback: 'Roll back restore',
-                'resume-upload': 'Continue upload',
-                'remove-import': 'Remove uploaded backup',
-              }[action.kind]
-            }
+            {actionText[action.kind][0]}
           </h3>
           {action.kind === 'restore' && reviewed && restoreSelection ? (
             <>
@@ -585,32 +574,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
               </div>
             </>
           ) : null}
-          {action.kind !== 'upload' && action.kind !== 'resume-upload' ? (
-            <>
-              <Input
-                label="Account password"
-                name="password"
-                type="password"
-                autoComplete="current-password"
-                maxLength={1024}
-                disabled={busy}
-                required
-              />
-              {user?.totpEnabled ? (
-                <Input
-                  label="Authentication code"
-                  name="totpCode"
-                  autoComplete="one-time-code"
-                  inputMode="numeric"
-                  pattern="[0-9]{6}"
-                  minLength={6}
-                  maxLength={6}
-                  disabled={busy}
-                  required
-                />
-              ) : null}
-            </>
-          ) : null}
+          {action.kind !== 'upload' && action.kind !== 'resume-upload' ? <BackupAccountFields label="Account password" disabled={busy} /> : null}
           {passphraseNeeded ? (
             <Checkbox
               label={action.kind === 'create' ? 'Use a separate backup password' : 'This backup uses a different password'}
@@ -649,30 +613,13 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
               intent="primary"
               disabled={
                 busy ||
-                (action.kind === 'create' || action.kind === 'remove'
-                  ? !exportsFresh || (action.kind === 'create' && restoreHeld)
-                  : action.kind === 'restore'
-                    ? !importsFresh || !restoreFresh || !!acceptedRestore || restore?.status === 'running' || !!restore?.needsRecovery
-                    : action.kind === 'rollback'
-                      ? !restoreFresh
-                      : !importsFresh || restoreHeld) ||
+                !ready(action.kind) ||
                 (action.kind === 'restore' &&
                   (!reviewed || reviewed.expiresAt <= now || !restoreSelection || !settingsBackupSelectionSchema.allows(restoreSelection)))
               }
               loading={busy}
             >
-              {
-                {
-                  create: 'Create',
-                  upload: 'Upload',
-                  remove: 'Remove',
-                  review: 'Review',
-                  restore: 'Restore',
-                  rollback: 'Roll back',
-                  'resume-upload': 'Upload',
-                  'remove-import': 'Remove',
-                }[action.kind]
-              }
+              {actionText[action.kind][1]}
             </Button>
             <Button
               type="button"
@@ -687,7 +634,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
                   onReturn();
                   return;
                 }
-                requestAnimationFrame(() => (opener.current?.isConnected ? opener.current : sectionHeading.current)?.focus());
+                returnFocus();
               }}
             >
               Cancel

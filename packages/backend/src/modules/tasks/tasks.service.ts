@@ -1,4 +1,5 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
+import { KeyedQueue } from '@/common/keyed-queue';
+import { isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -9,14 +10,17 @@ import { taskRecordSchema, type TaskAction, type TaskHistory, type TaskRecord } 
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/schemas/task-history';
-import { installationHeld } from '@/common/installation-mode';
 import { Subject } from 'rxjs';
 import { taskPhaseSchema, type TaskPhase } from '@runtipi/common/schemas/task-history';
+import { writePrivateFile } from '@/common/write-private-file';
 
 type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string };
 const limit = 300;
 const retentionDays = 30;
 const active = new Set<TaskRecord['status']>(['queued', 'running', 'cancelling', 'unconfirmed']);
+/** Its worker never began, so doing it now cannot repeat anything. */
+export const neverStarted = (task: TaskRecord | undefined) =>
+  task?.startedAt === null && ['queued', 'unconfirmed', 'interrupted'].includes(task.status);
 const storedHistory = taskRecordSchema.array().narrow((tasks) => tasks.length <= limit);
 
 @Injectable()
@@ -26,7 +30,8 @@ export class TasksService implements OnModuleInit {
   private writes: Promise<void> = Promise.resolve();
   private storage: TaskHistory['storage'] = 'persistent';
   private unreadable = false;
-  private readonly attentionWrites = new Map<number, Promise<unknown>>();
+  private inherited: TaskRecord[] = [];
+  private readonly attentionWrites = new KeyedQueue<number>();
   private readonly changes = new Subject<void>();
 
   changesForClient() {
@@ -43,8 +48,6 @@ export class TasksService implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
-    if (installationHeld()) return;
     await this.load();
   }
 
@@ -74,7 +77,8 @@ export class TasksService implements OnModuleInit {
       const now = new Date().toISOString();
       this.tasks = parsed.map((task) => {
         if (task.cancellable !== undefined) task.cancellable = false;
-        if (active.has(task.status)) {
+        if (task.startedAt === null && !task.finishedAt) this.inherited.push(task);
+        if (active.has(task.status) && !neverStarted(task)) {
           this.transition(task, 'interrupted');
           task.updatedAt = now;
         }
@@ -83,7 +87,7 @@ export class TasksService implements OnModuleInit {
       this.prune();
       await this.persist();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       this.unreadable = true;
       this.storage = 'unavailable';
       this.logger.warn('Task history could not be loaded. Operations continue; new history is available in memory only.');
@@ -202,9 +206,18 @@ export class TasksService implements OnModuleInit {
     });
   }
 
+  /** What an earlier process queued only waits as long as the queue still has it. */
+  async settleInherited(unfinished: ReadonlySet<string>) {
+    await this.load();
+    const lost = this.inherited.filter((task) => neverStarted(task) && !unfinished.has(task.id));
+    this.inherited = [];
+    for (const task of lost) await this.interrupt({ requestId: task.id, appUrn: task.appUrn, command: task.action });
+    return lost;
+  }
+
   requeue(task: TaskRecord) {
     return this.change({ requestId: task.id, appUrn: task.appUrn, command: task.action }, (current) => {
-      if (current.status !== 'interrupted' || current.startedAt !== null) return;
+      if (!neverStarted(current)) return;
       current.status = 'queued';
       current.cancellable = true;
       current.updatedAt = new Date().toISOString();
@@ -252,25 +265,18 @@ export class TasksService implements OnModuleInit {
 
   private async storedAttention(userId: number): Promise<string[]> {
     try {
-      const handle = await fs.open(this.attentionFile(userId), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      try {
-        const info = await handle.stat();
-        if (!info.isFile() || info.nlink !== 1 || info.size > 256 * 1024 || info.mode & 0o077 || (process.getuid && info.uid !== process.getuid()))
-          throw new Error();
-        const parsed = taskAttentionLedgerSchema(JSON.parse(await handle.readFile('utf8')));
-        if (parsed instanceof type.errors) throw new Error();
-        return parsed.keys;
-      } finally {
-        await handle.close();
-      }
+      const { bytes } = await readPrivateFile(this.attentionFile(userId), { maximum: 256 * 1024 });
+      const parsed = taskAttentionLedgerSchema(JSON.parse(bytes.toString()));
+      if (parsed instanceof type.errors) throw new Error();
+      return parsed.keys;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      if (isMissing(error)) return [];
       throw new ServiceUnavailableException('Task acknowledgements could not be read. Existing records were preserved.');
     }
   }
 
   async readAttention(userId: number) {
-    await this.attentionWrites.get(userId);
+    await this.attentionWrites.settled(userId);
     return { version: 1 as const, keys: await this.storedAttention(userId) };
   }
 
@@ -279,7 +285,7 @@ export class TasksService implements OnModuleInit {
     if (parsed instanceof type.errors || parsed.keys.length > limit) throw new BadRequestException('Choose up to 300 observed task alerts.');
     this.attentionFile(userId);
     if (parsed.keys.length === 0) return this.readAttention(userId);
-    const operation = async () => {
+    return this.attentionWrites.run(userId, async () => {
       const history = await this.read();
       const current = new Set(history.tasks.map(taskAttentionKey).filter((key): key is string => Boolean(key)));
       if (parsed.keys.some((key) => !current.has(key))) throw new ConflictException('Tasks changed. Refresh task history before acknowledging them.');
@@ -290,39 +296,15 @@ export class TasksService implements OnModuleInit {
         throw new ServiceUnavailableException('Task acknowledgement storage is full. Existing acknowledgements were preserved.');
       const file = this.attentionFile(userId);
       const directory = path.dirname(file);
-      const temporary = `${file}.${randomUUID()}.tmp`;
       try {
         await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-        const parent = await fs.lstat(directory);
-        if (!parent.isDirectory() || parent.isSymbolicLink() || parent.mode & 0o077 || (process.getuid && parent.uid !== process.getuid()))
-          throw new Error();
-        const handle = await fs.open(temporary, 'wx', 0o600);
-        try {
-          await handle.writeFile(`${JSON.stringify({ version: 1, keys })}\n`);
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        await fs.rename(temporary, file);
-        const parentHandle = await fs.open(directory, fs.constants.O_RDONLY);
-        try {
-          await parentHandle.sync();
-        } finally {
-          await parentHandle.close();
-        }
+        if (!isPrivateDirectory(await fs.lstat(directory))) throw new Error();
+        await writePrivateFile(file, `${JSON.stringify({ version: 1, keys })}\n`);
       } catch {
         throw new ServiceUnavailableException('Task acknowledgements could not be saved. Existing records were preserved.');
-      } finally {
-        await fs.rm(temporary, { force: true }).catch(() => undefined);
       }
       return { version: 1 as const, keys };
-    };
-    const result = (this.attentionWrites.get(userId) ?? Promise.resolve()).then(operation, operation);
-    this.attentionWrites.set(
-      userId,
-      result.catch(() => undefined),
-    );
-    return result;
+    });
   }
 
   async read(): Promise<TaskHistory> {

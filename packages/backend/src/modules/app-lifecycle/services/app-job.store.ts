@@ -1,8 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
+import { sha256Hex, canonicalJson } from '@/common/values';
+import { writePrivateFile, allowExisting } from '@/common/write-private-file';
+import { absent, readPrivateFile, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { type } from 'arktype';
+import type { AppEvent } from '@/modules/queue/entities/app-events';
 import { arkAppUrn } from '@runtipi/common/types';
 
 const jobRecordSchema = type({
@@ -23,17 +25,12 @@ const jobRecordSchema = type({
 }).onUndeclaredKey('reject');
 export type AppJobRecord = typeof jobRecordSchema.infer;
 export const jobStoreError = () => new Error('The app operation record could not be verified. Review the operation before retrying.');
-export function jobInputHash(form: unknown, performBackup?: boolean) {
-  const body = JSON.stringify({ form, ...(performBackup === undefined ? {} : { performBackup }) }, (_key, value) =>
-    value && typeof value === 'object' && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : value,
-  );
+export function jobInputHash(event: AppEvent & { command: 'backup' | 'update' }) {
+  const body = canonicalJson({ form: event.form, ...(event.command === 'update' ? { performBackup: event.performBackup } : {}) });
   if (!body || Buffer.byteLength(body) > 2 * 1024 * 1024) throw jobStoreError();
-  return createHash('sha256').update(body).digest('hex');
+  return sha256Hex(body);
 }
 const identity = (value: import('node:fs').Stats) => [value.dev, value.ino, value.mode, value.uid, value.gid].join(':');
-const fileIdentity = (value: import('node:fs').Stats) => [identity(value), value.nlink, value.size, value.mtimeMs, value.ctimeMs].join(':');
 
 export class AppJobStore {
   constructor(private readonly dataDir: string) {}
@@ -44,10 +41,7 @@ export class AppJobStore {
     const directory = path.join(this.dataDir, 'state', 'orbis-app-jobs');
     for (const name of [this.dataDir, path.dirname(directory), directory]) {
       try {
-        if (create && name !== this.dataDir)
-          await fs.mkdir(name, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
-            if (error.code !== 'EEXIST') throw error;
-          });
+        if (create && name !== this.dataDir) await fs.mkdir(name, { mode: 0o700 }).catch(allowExisting);
         const info = await fs.lstat(name);
         if (
           !info.isDirectory() ||
@@ -56,7 +50,7 @@ export class AppJobStore {
         )
           throw jobStoreError();
       } catch (error) {
-        if (!create && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
+        if (!create && isMissing(error)) return;
         throw error;
       }
     }
@@ -68,79 +62,43 @@ export class AppJobStore {
     return path.join(directory, `${requestId}.json`);
   }
 
+  private currentFilename(directory: string, appUrn: string) {
+    return path.join(directory, `app-${sha256Hex(appUrn)}.json`);
+  }
+
   async read(requestId: string): Promise<AppJobRecord | null> {
-    const value = await this.readFile(requestId);
+    const directory = await this.directory(false);
+    const value = directory ? await this.readFile(directory, this.filename(directory, requestId)) : null;
     if (value && value.requestId !== requestId) throw jobStoreError();
     return value;
   }
   async current(appUrn: string): Promise<AppJobRecord | null> {
-    const value = await this.readFile(appUrn, true);
+    const directory = await this.directory(false);
+    const value = directory ? await this.readFile(directory, this.currentFilename(directory, appUrn)) : null;
     if (value && value.appUrn !== appUrn) throw jobStoreError();
     return value;
   }
-  private async readFile(key: string, current = false): Promise<AppJobRecord | null> {
-    const directory = await this.directory(false);
-    if (!directory) return null;
-    const filename = current ? path.join(directory, `app-${createHash('sha256').update(key).digest('hex')}.json`) : this.filename(directory, key);
+  private async readFile(directory: string, filename: string): Promise<AppJobRecord | null> {
     const parent = await fs.lstat(directory);
-    const handle = await fs.open(filename, constants.O_RDONLY | constants.O_NOFOLLOW).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return null;
-    });
-    if (!handle) return null;
-    try {
-      const info = await handle.stat();
-      if (
-        !info.isFile() ||
-        info.nlink !== 1 ||
-        info.size < 1 ||
-        info.size > 8192 ||
-        info.mode & 0o077 ||
-        (process.geteuid && info.uid !== process.geteuid())
-      )
-        throw jobStoreError();
-      const bytes = await handle.readFile();
-      if (
-        bytes.length !== info.size ||
-        fileIdentity(await handle.stat()) !== fileIdentity(info) ||
-        fileIdentity(await fs.lstat(filename)) !== fileIdentity(info) ||
-        identity(await fs.lstat(directory)) !== identity(parent)
-      )
-        throw jobStoreError();
-      const value = jobRecordSchema.assert(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-      return value;
-    } finally {
-      await handle.close();
-    }
+    const file = await readPrivateFile(filename, { maximum: 8192, exact: true, fail: jobStoreError }).catch(absent);
+    if (!file) return null;
+    if (identity(await fs.lstat(directory)) !== identity(parent)) throw jobStoreError();
+    return jobRecordSchema.assert(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)));
   }
 
   async write(value: AppJobRecord, expected?: AppJobRecord, current = false) {
     jobRecordSchema.assert(value);
     const directory = await this.directory(true);
     if (!directory) throw jobStoreError();
-    const filename = current
-      ? path.join(directory, `app-${createHash('sha256').update(value.appUrn).digest('hex')}.json`)
-      : this.filename(directory, value.requestId);
+    const filename = current ? this.currentFilename(directory, value.appUrn) : this.filename(directory, value.requestId);
     const before = await fs.lstat(directory);
     if (expected && JSON.stringify(current ? await this.current(value.appUrn) : await this.read(value.requestId)) !== JSON.stringify(expected))
       throw jobStoreError();
-    const target = expected ? path.join(directory, `.${randomUUID()}.tmp`) : filename;
-    const handle = await fs.open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-    try {
-      await handle.writeFile(JSON.stringify(value));
-      await handle.sync();
-      await handle.close();
-      if (identity(await fs.lstat(directory)) !== identity(before)) throw jobStoreError();
-      if (expected) await fs.rename(target, filename);
-      const parent = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-      try {
-        await parent.sync();
-      } finally {
-        await parent.close();
-      }
-    } finally {
-      await handle.close().catch(() => undefined);
-      if (expected) await fs.rm(target, { force: true });
-    }
+    await writePrivateFile(filename, JSON.stringify(value), {
+      exclusive: !expected,
+      check: async () => {
+        if (identity(await fs.lstat(directory)) !== identity(before)) throw jobStoreError();
+      },
+    });
   }
 }

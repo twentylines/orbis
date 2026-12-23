@@ -44,7 +44,7 @@ test.each([undefined, false, true])('the top bar offers only a verified compatib
     capabilities: ['runtipi-412-update.v1'],
   });
   if (compatible !== undefined)
-    client.setQueryData(orbisUpdateEligibilityOptions(target, 7, installed, '4.10.1', true).queryKey, {
+    client.setQueryData(orbisUpdateEligibilityOptions(target, 7, installed, '4.10.1').queryKey, {
       tag: target,
       currentRuntipiVersion: '4.10.1',
       targetRuntipiVersion: '4.12.0',

@@ -1,13 +1,12 @@
 import { expect, mock, test } from 'bun:test';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
-import type { TimeMachinePoint } from '@runtipi/common/schemas/time-machine';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { DesktopTaskPanel, TaskDetails, taskPanelPosition } from './desktop-task-panel';
+import { DesktopTaskPanel, TaskDetails } from './desktop-task-panel';
+import { panelPosition } from './use-panel-position';
 import { groupTaskCentreAttempts, taskCentreRecords } from './task-centre-model';
 import { RestoreRequestsContext } from '@/modules/host-transfer/receiver-request-context';
 import type { IncomingRestoreRequest } from '@/modules/host-transfer/receiver-request-api';
-import type { SetupFailureTask } from '@/components/welcome/setup-capture-task';
 function task(status: TaskRecord['status'], index = 1): TaskRecord {
   return {
     id: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
@@ -29,7 +28,6 @@ function render(overrides: Partial<Parameters<typeof DesktopTaskPanel>[0]> = {})
         loading={false}
         failed={false}
         storageUnavailable={false}
-        captureFailed={false}
         pendingRequests={0}
         criticalUpdate={false}
         retry={mock()}
@@ -54,19 +52,6 @@ test('every row keeps a details action even when activity visibility is unavaila
   const markup = render({ tasks: [task('failed'), task('succeeded', 2)] });
   expect(markup.match(/class="task-centre-row-action"/g)).toHaveLength(2);
   expect(markup).not.toContain('Dismiss Update Jellyfin from activity');
-});
-
-test('already dismissed setup records and history retention copy do not enter All', () => {
-  const dismissed: SetupFailureTask = {
-    ...task('failed'),
-    setupFailureOutcome: 'capture-failed',
-    setupFailureDismissed: true,
-  };
-  const markup = render({ tasks: [dismissed] });
-  expect(markup).not.toContain('Failed · dismissed');
-  expect(markup).not.toContain('300 operations');
-  expect(markup).not.toContain('data-task-key=');
-  expect(markup).toContain('<strong>1</strong><span>History</span>');
 });
 
 test('compact rows open details, keep failures grouped, and do not expose link clutter or invented progress', () => {
@@ -102,7 +87,6 @@ test('partial counts stay plain and failures share one collapsed warning with a 
   const markup = render({
     tasks: [task('failed'), task('succeeded', 2)],
     failed: true,
-    captureFailed: true,
     systemActivity: {
       records: [],
       notices: [{ message: 'Orbis update status is unavailable.', retry: mock() }, { message: 'Settings backups could not be refreshed.' }],
@@ -119,7 +103,6 @@ test('partial counts stay plain and failures share one collapsed warning with a 
   expect(markup).toContain('Orbis update status is unavailable.');
   expect(markup).toContain('Task history could not be refreshed.');
   expect(markup).toContain('Settings backups could not be refreshed.');
-  expect(markup).toContain('Capture status could not be refreshed.');
   expect(markup).not.toContain('<small>available</small>');
   expect(markup).not.toContain('2+');
   expect(markup.match(/data-task-key=/g)).toHaveLength(2);
@@ -157,26 +140,6 @@ test('detail view retains exact attempts and supported diagnostics without decor
   expect(markup).not.toContain('>Cancel<');
 });
 
-test('capture uses actual bytes while unknown or stale totals stay indeterminate', () => {
-  const capture: TimeMachinePoint = {
-    id: task('running').id,
-    createdAt: Date.now(),
-    status: 'capturing',
-    stage: 'copying-files',
-    completedBytes: 512,
-    totalBytes: 1024,
-    issue: null,
-    backupJobId: null,
-    metadata: null,
-  };
-  const markup = render({ capture });
-  expect(markup).toContain('value="512"');
-  expect(markup).toContain('max="1024"');
-  expect(markup).toContain('Copying');
-  expect(render({ capture, captureFailed: true })).not.toContain('<progress');
-  expect(render({ capture: { ...capture, totalBytes: null } })).not.toContain('<progress');
-});
-
 test('incoming restore controls remain mounted for actual cancellation and transfer progress', () => {
   const request: IncomingRestoreRequest = {
     version: 1,
@@ -208,7 +171,6 @@ test('incoming restore controls remain mounted for actual cancellation and trans
           loading={false}
           failed={false}
           storageUnavailable={false}
-          captureFailed={false}
           pendingRequests={0}
           criticalUpdate={false}
           retry={mock()}
@@ -229,7 +191,7 @@ test('phone and desktop positioning maintains outer gutters for the new panel wi
   for (const viewport of [320, 390, 1280])
     for (const left of [16, viewport / 2, viewport - 60]) {
       const width = Math.min(540, viewport - 32);
-      const position = taskPanelPosition({ left, right: left + 44, bottom: 64 }, width, viewport);
+      const position = panelPosition({ left, right: left + 44, bottom: 64 }, width, viewport);
       expect(position.left).toBeGreaterThanOrEqual(16);
       expect(position.left + width).toBeLessThanOrEqual(viewport - 16);
       expect(position.top).toBe(72);
@@ -240,12 +202,9 @@ test('popup and full Tasks page use the same record aggregation and rendered vie
   const page = await Bun.file(new URL('../modules/tasks/pages/tasks.tsx', import.meta.url)).text();
   const trigger = await Bun.file(new URL('./desktop-task-link.tsx', import.meta.url)).text();
   const panel = await Bun.file(new URL('./desktop-task-panel.tsx', import.meta.url)).text();
-  const shared = await Bun.file(new URL('./task-centre-records.ts', import.meta.url)).text();
   expect(page).toContain('<DesktopTaskPanel');
   expect(trigger).toContain('<DesktopTaskPanel');
   expect(panel).toContain('<SourceRestoreRequests requestId=');
-  expect(shared).toContain('setupFailureTasks(ownerId, undefined, true)');
-  expect(shared).not.toContain('refetchInterval');
   expect(trigger).toContain('modal={false}');
 });
 

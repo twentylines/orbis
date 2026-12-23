@@ -1,15 +1,13 @@
+import { orbisName } from './orbis-version';
 import type { SettingsBackupJob } from '@runtipi/common/schemas/settings-backup';
 import type { SettingsBackupImportJob, SettingsBackupRestoreJob } from '@runtipi/common/schemas/settings-backup-import';
-import type { TimeMachineList } from '@runtipi/common/schemas/time-machine';
-import { sentinelUpdateActive, type SentinelUpdateJob } from '@runtipi/common/schemas/sentinel-update-progress';
-import { describeSentinelUpdate } from '@/modules/updates/sentinel-update-progress';
 import { coreJobIsActive, validCoreUpdate, type CoreUpdateStatus } from './core-update-state';
 import { readDownloadProgress } from './download-progress';
 
 export type SystemActivityBucket = 'active' | 'review' | 'recent';
 export type SystemActivityRecord = {
   key: string;
-  feed: 'drives' | 'exports' | 'imports' | 'restore' | 'core' | 'points' | 'sentinel';
+  feed: 'drives' | 'exports' | 'imports' | 'restore' | 'core';
   title: string;
   status: string;
   state?: string;
@@ -42,8 +40,6 @@ export function systemActivityRecords(input: {
   restore?: SettingsBackupRestoreJob | null;
   core?: CoreUpdateStatus;
   coreStale?: boolean;
-  points?: TimeMachineList;
-  sentinel?: SentinelUpdateJob[];
 }) {
   const records: SystemActivityRecord[] = [];
   for (const job of input.exports ?? []) {
@@ -131,7 +127,7 @@ export function systemActivityRecords(input: {
       state: core.state,
       phase: core.phase ?? undefined,
       message: core.message,
-      title: `Orbis ${core.targetTag}`,
+      title: orbisName(core.targetTag),
       status: states[core.state] ?? 'Status not confirmed',
       bucket: coreJobIsActive(core) ? 'active' : ['complete', 'succeeded', 'rolled-back'].includes(core.state) ? 'recent' : 'review',
       ...(typeof core.startedAt === 'number' && core.startedAt > 0 ? { time: core.startedAt } : {}),
@@ -139,45 +135,6 @@ export function systemActivityRecords(input: {
       path: '/updates',
       action: 'View update',
       stale: input.coreStale,
-    });
-  }
-  for (const job of input.sentinel ?? []) {
-    const { status, detail } = describeSentinelUpdate(job);
-    records.push({
-      key: `sentinel:${job.id}`,
-      feed: 'sentinel',
-      state: job.phase,
-      title: `Sentinel ${job.version}`,
-      status,
-      message: detail,
-      bucket: sentinelUpdateActive(job) ? 'active' : ['prepared', 'complete'].includes(job.phase) ? 'recent' : 'review',
-      time: job.updatedAt,
-      path: '/updates',
-      action: 'View Sentinel update',
-    });
-  }
-  for (const point of input.points?.available ? input.points.points : []) {
-    records.push({
-      key: `point:${point.id}`,
-      feed: 'points',
-      state: point.status,
-      phase: point.stage,
-      message: point.issue?.message,
-      title: 'Time Machine capture',
-      status:
-        point.status === 'capturing'
-          ? 'Capturing'
-          : point.status === 'sealed'
-            ? 'Capture saved'
-            : point.status === 'failed'
-              ? 'Capture failed'
-              : 'Capture interrupted',
-      bucket: point.status === 'capturing' ? 'active' : point.status === 'sealed' ? 'recent' : 'review',
-      time: point.createdAt,
-      completed: point.completedBytes,
-      total: point.totalBytes,
-      path: '/settings?tab=time-machine',
-      action: 'View Time Machine',
     });
   }
   return records.sort(systemActivitySort);

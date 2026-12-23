@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef, type PropsWithChildren, type RefObject } from 
 import { Link, useLocation, useNavigationType } from 'react-router';
 import * as Tabs from '@radix-ui/react-tabs';
 import { IconActivity, IconCpu, IconDatabase, IconDeviceDesktopAnalytics, IconNetwork, IconTemperature } from '@tabler/icons-react';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { dockCollapseForMonitorChart } from '@/desktop/dock-scroll-state';
+import { pageScroller } from '@/desktop/page-scroll';
 import { revealPageFocus, routeScrollPane } from '@/desktop/window-viewport';
 
 export const monitorSections = [
@@ -94,7 +95,7 @@ function positionChart(target: HTMLElement) {
   const panel = target.closest<HTMLElement>('[role="tabpanel"]');
   const pane = panel?.parentElement;
   const inner = pane && ['auto', 'scroll'].includes(getComputedStyle(pane).overflowY) ? pane : routeScrollPane(target);
-  const scroller = inner ?? document.scrollingElement;
+  const scroller = inner ?? pageScroller();
   scroller?.scrollTo({ top: 0, behavior: 'instant' });
   const paneBounds = inner?.getBoundingClientRect();
   const systemBottom = document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0;

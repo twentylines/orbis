@@ -74,22 +74,25 @@
   visibility: hidden;
   pointer-events: none;
 }
-.orbis-store-view-choice > button {
+.orbis-store-view-choice > button,
+.orbis-store-result-heading button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: 1 1 auto;
-  gap: 8px;
   min-height: 44px;
-  padding: 7px 12px;
   border: 0;
-  border-radius: 9px;
   background: transparent;
-  color: var(--desktop-muted);
   font: inherit;
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.4;
+}
+.orbis-store-view-choice > button {
+  flex: 1 1 auto;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  color: var(--desktop-muted);
 }
 .orbis-store-view-choice > button[aria-pressed="true"] {
   background: color-mix(in srgb, var(--desktop-preset-tint) 15%, var(--desktop-surface));
@@ -105,18 +108,15 @@
 .orbis-store-filters:not(:has(.orbis-store-source)) {
   flex-basis: 11rem;
 }
-.orbis-store-filters:not(:has(.orbis-store-category)) {
-  flex-basis: 12rem;
-}
 .orbis-store-compact-filter-name {
   display: none;
 }
 .orbis-store-category,
 .orbis-store-source {
   flex: 1 1 11rem;
-  min-width: min(100%, 9rem);
   max-width: 100%;
 }
+.orbis-store-filters:not(:has(.orbis-store-category)),
 .orbis-store-source {
   flex-basis: 12rem;
 }
@@ -139,9 +139,7 @@
 }
 .orbis-store-category .form-select,
 .orbis-store-source .form-select {
-  min-height: 44px;
   padding-block: 10px;
-  border-radius: 12px;
   font-size: 0.875rem;
   line-height: 1.4;
 }
@@ -176,10 +174,8 @@
 }
 .orbis-store-toolbar .refresh-app-stores {
   width: 100%;
-  min-height: 44px;
   align-self: stretch;
   padding: 10px 12px;
-  border-radius: 12px;
   font-size: 0.875rem;
   line-height: 1.4;
 }
@@ -223,19 +219,9 @@
   line-height: 1.5;
 }
 .orbis-store-result-heading button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
-  min-height: 44px;
   padding: 8px 4px;
-  border: 0;
-  background: transparent;
   color: var(--desktop-accent);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.4;
 }
 .orbis-store-result-heading button:focus-visible,
 .orbis-store-clear-search:focus-visible {
@@ -271,14 +257,12 @@
 }
 .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-categories {
   display: none;
-}
-.orbis-store .orbis-store-tile-catalogue .orbis-store-logo {
-  --app-logo-size: 3rem;
-}
-.orbis-store .orbis-store-tile-catalogue .orbis-store-tile-categories {
   min-width: 0;
   font-size: 0.75rem;
   line-height: 1.3;
+}
+.orbis-store .orbis-store-tile-catalogue .orbis-store-logo {
+  --app-logo-size: 3rem;
 }
 .orbis-store .orbis-store-tile-catalogue .orbis-store-tile-copy {
   align-self: stretch;
@@ -313,12 +297,7 @@
   position: absolute;
   inset-inline-end: 16px;
   bottom: 16px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  max-width: calc(100% - 32px);
   padding: 8px 12px;
-  border-radius: 12px;
   font-size: 0.875rem;
   line-height: 1.4;
 }
@@ -383,8 +362,7 @@
     grid-template-columns: minmax(0, 1fr) 44px;
   }
   .orbis-store-toolbar > .orbis-store-search {
-    grid-column: 1;
-    grid-row: 1;
+    grid-area: 1 / 1;
   }
   .orbis-store-toolbar > .orbis-store-view-choice {
     grid-column: 1 / -1;
@@ -409,8 +387,7 @@
     white-space: nowrap;
   }
   .orbis-store-toolbar > .orbis-store-refresh {
-    grid-column: 2;
-    grid-row: 1;
+    grid-area: 1 / 2;
     width: 44px;
   }
   .orbis-store-refresh .refresh-app-stores {
@@ -439,21 +416,15 @@
   }
 }
 @container (max-width: 38rem) {
-  .orbis-store-toolbar {
-    gap: 10px;
+  .orbis-store-toolbar,
+  .orbis-store-result-heading {
     margin-bottom: 14px;
   }
   .orbis-store-view-choice > button {
     padding-inline: 10px;
   }
-  .orbis-store-result-heading {
-    margin-bottom: 14px;
-  }
   .orbis-store-result-heading h2 {
     font-size: 1.5rem;
-  }
-  .orbis-store-grid {
-    gap: 14px;
   }
 }
 .orbis-store[data-reduced-motion="true"] .orbis-store-tile.app-tile {

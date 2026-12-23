@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { createAppUrn } from '@/common/helpers/app-helpers';
-import { BackupRuntimeService } from '@/modules/system-backups/backup-runtime.service';
 import { resetInstallReceipt } from './services/install-recovery-review.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
@@ -35,33 +34,16 @@ it('keeps legacy absence clear only while the configured data root exists', asyn
   await expect(hasInstallRequestHold(root, urn)).resolves.toBe(true);
 });
 
-it('does not restart a held app when its data mount disappears', async () => {
-  const dataDir = path.join(root, 'data');
-  const directory = installRequestDirectory(dataDir, urn);
-  await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  await fs.writeFile(path.join(directory, 'pending'), '', { mode: 0o600 });
-  await fs.rename(dataDir, path.join(root, 'disconnected'));
-  const start = vi.fn();
-  const handle = {
-    start,
-    inspect: async () => ({ Config: { Labels: { 'com.docker.compose.project': 'fixture_catalogue' } }, State: { Running: false } }),
-  };
-  const runtime = new BackupRuntimeService({ get: () => ({ dataDir }) } as never, { getContainer: () => handle } as never);
-  await expect(runtime.resume([{ id: 'fixture-id', project: 'fixture_catalogue', running: true }])).rejects.toThrow('could not be restarted');
-  expect(start).not.toHaveBeenCalled();
-  expect(await fs.readdir(path.join(root, 'disconnected', path.relative(dataDir, directory)))).toEqual(['pending']);
-});
-
 it('refuses an empty replacement observed through a pathname after opening the held directory', async () => {
   const directory = installRequestDirectory(root, urn);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
   await fs.writeFile(path.join(directory, 'pending'), '', { mode: 0o600 });
-  const opendir = fs.opendir.bind(fs);
-  vi.spyOn(fs, 'opendir').mockImplementationOnce(async (name) => {
+  const readdir = fs.readdir.bind(fs) as (name: string) => Promise<string[]>;
+  vi.spyOn(fs, 'readdir').mockImplementationOnce((async (name: string) => {
     await fs.rename(directory, `${directory}-original`);
     await fs.mkdir(directory, { mode: 0o700 });
-    return opendir(name);
-  });
+    return readdir(name);
+  }) as unknown as typeof fs.readdir);
   await expect(hasInstallRequestHold(root, urn)).rejects.toThrow('changed');
   expect(await fs.readdir(`${directory}-original`)).toEqual(['pending']);
 });
@@ -69,28 +51,20 @@ it('refuses an empty replacement observed through a pathname after opening the h
 it('requires the recorded receipt directory snapshot to retain private permissions', async () => {
   const directory = installRequestDirectory(root, urn);
   await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-  const open = fs.open.bind(fs);
+  const readdir = fs.readdir.bind(fs) as (name: string) => Promise<string[]>;
   let changed = false;
-  vi.spyOn(fs, 'open').mockImplementation(async (name, ...args) => {
-    const handle = await open(name, ...args);
-    if (name === directory && !changed) {
-      const stat = handle.stat.bind(handle);
-      vi.spyOn(handle, 'stat').mockImplementationOnce((async () => {
-        const before = await stat();
-        await fs.chmod(directory, 0o755);
-        changed = true;
-        return before;
-      }) as typeof handle.stat);
-    }
-    return handle;
-  });
+  vi.spyOn(fs, 'readdir').mockImplementationOnce((async (name: string) => {
+    await fs.chmod(directory, 0o755);
+    changed = true;
+    return readdir(name);
+  }) as unknown as typeof fs.readdir);
   await expect(hasInstallRequestHold(root, urn)).rejects.toThrow('storage is unavailable');
   expect(changed).toBe(true);
 });
 
 async function owned() {
   const request = { requestId: randomUUID(), owner: randomUUID(), skipRun: false };
-  const app = { id: 7, createdAt: 123, appName: 'fixture', appStoreSlug: 'catalogue' };
+  const app = { id: 7, createdAt: 123, appName: 'fixture', appStoreSlug: 'catalogue', version: 1 };
   await reserveInstallRequest(root, urn, request, async () => app);
   const cleanup = await takeInstallRequestReceipt(root, { ...request, app });
   if (!cleanup) throw new Error('Missing claimed request');
@@ -140,7 +114,7 @@ it.each(['bytes', 'replacement', 'link', 'permissions', 'original-name', 'extra-
     if (fault === 'original-name') await fs.writeFile(path.join(value.directory, value.request.requestId), 'changed');
     if (fault === 'extra-entry') await fs.writeFile(path.join(value.spentDirectory, 'unexpected'), 'kept');
     if (fault === 'parent') {
-      await fs.rename(value.spentDirectory, value.spentDirectory + '-retained');
+      await fs.rename(value.spentDirectory, `${value.spentDirectory}-retained`);
       await fs.mkdir(value.spentDirectory, { mode: 0o700 });
       await fs.writeFile(value.spent, 'replacement');
     }

@@ -1,11 +1,11 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { installationInvalidation } from '@/desktop/app-event-cache';
 import { installAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
-import { ScrollArea } from '@/components/ui/ScrollArea';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo, AppInfoSimple } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
@@ -45,14 +45,13 @@ export const InstallDialog: React.FC<IProps> = (props) => {
 const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking }) => {
   const urn = preview ? preview.urn : info.urn;
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
   const formId = useId();
   const installMutation = useMutation({
     meta: { invalidates: installationInvalidation(urn) },
     ...installAppMutation(),
-    onError: (e: TranslatableError) => {
-      toast.error(t(e.message, e.intlParams));
-    },
+    onError: showError,
     onSuccess: () => {
       setOptimisticStatus('installing', urn);
       onClose();

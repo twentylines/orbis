@@ -10,17 +10,12 @@ import { defaultSettingsBackupSelection } from '@runtipi/common/schemas/settings
 import { ConfigurationService, runtimeUserSettingsSchema } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AuthGuard } from '../auth/auth.guard';
-import {
-  backupMaintenanceActive,
-  setBackupRecoveryRequired,
-  setResetRecoveryRequired,
-  setRestoreRecoveryRequired,
-  setSettingsRestoreRecoveryRequired,
-} from '@/common/backup-maintenance';
+import { backupMaintenanceActive, setResetRecoveryRequired, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
-import { ThemePacksService } from '../theme-packs/theme-packs.service';
-import { ThemeSettingsService } from '../theme-settings/theme-settings.service';
+import { writeRetiredThemesPart } from './retired-themes.fixture';
+import { exportSettingsBundle } from './settings-backup-format';
+import { writeSettingsJsonPart } from './settings-backup-json-parts';
 import { SettingsBackupSourceService } from './settings-backup-source.service';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { SettingsBackupApplyService } from './settings-backup-apply.service';
@@ -34,7 +29,6 @@ let restore: () => void;
 let config: ConfigurationService;
 let desktop: DesktopPreferencesService;
 let wallpapers: DesktopWallpaperService;
-let themes: ThemeSettingsService;
 let source: SettingsBackupSourceService;
 let imports: SettingsBackupImportsService;
 let apply: SettingsBackupApplyService;
@@ -46,7 +40,7 @@ const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.
 const auth = { operatorActionContext: async () => actor, verifySensitiveAction: async () => undefined };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const signal = new AbortController().signal;
-const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes, {} as never);
+const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop);
 const runtime = () => ({
   advancedSettings: false,
   allowAutoThemes: true,
@@ -72,6 +66,7 @@ const runtime = () => ({
   themeColor: 'blue',
   experimental: { insecureCookie: false },
 });
+
 beforeEach(async () => {
   if (!process.env.TMPDIR) throw new Error('Project-scoped TMPDIR required');
   root = await fs.realpath(await fs.mkdtemp(path.join(process.env.TMPDIR, 'settings-apply-')));
@@ -83,17 +78,14 @@ beforeEach(async () => {
   });
   desktop = new DesktopPreferencesService(config);
   wallpapers = new DesktopWallpaperService(config, desktop);
-  const packs = new ThemePacksService(config);
-  themes = new ThemeSettingsService(config, packs, desktop);
-  source = new SettingsBackupSourceService(config, auth as never, desktop, wallpapers, packs, themes, {} as never, {} as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpapers);
   imports = new SettingsBackupImportsService(config, auth as never, source);
   apply = build();
-  setBackupRecoveryRequired(false);
   setResetRecoveryRequired(false);
-  setRestoreRecoveryRequired(false);
   setSettingsRestoreRecoveryRequired(false);
   stabilizeExistingDarwinFixtures(root);
 });
+
 afterEach(async () => {
   vi.restoreAllMocks();
   await app?.close();
@@ -177,8 +169,7 @@ it('uploads, reviews and selectively restores through real guarded HTTP routes',
 async function backup() {
   await source.write({
     ownerId: 7,
-    request,
-    credentials,
+    recheck: async () => undefined,
     selection: defaultSettingsBackupSelection(),
     passphrase,
     directory: path.join(root, 'exports'),
@@ -216,11 +207,13 @@ it('keeps current settings when the operator is revoked during restore preparati
   const checked = await review();
   const before = await fs.readFile(path.join(root, 'state/settings.json'));
   const saved = await fs.readFile(path.join(root, 'exports/saved.orbis-settings'));
-  const original = SettingsBackupTransaction.prepare;
-  const prepared = vi.spyOn(SettingsBackupTransaction, 'prepare').mockImplementation(async (options) => {
-    const transaction = await original(options);
+  const original = SettingsBackupTransaction.prototype.prepare;
+  const prepared = vi.spyOn(SettingsBackupTransaction.prototype, 'prepare').mockImplementation(async function (
+    this: SettingsBackupTransaction,
+    ...input
+  ) {
+    await original.apply(this, input);
     vi.spyOn(auth, 'operatorActionContext').mockRejectedValue(new Error('Operator session revoked.'));
-    return transaction;
   });
   const promote = vi.spyOn(SettingsBackupTransaction.prototype, 'applyFiles');
   const startedCleanup = Promise.withResolvers<void>();
@@ -265,7 +258,7 @@ it('keeps current settings when the operator is revoked during restore preparati
   }
 });
 
-it('restores selected real settings, pins, wallpaper and theme overrides without modifying saved archives or Docker data', async () => {
+it('restores selected real settings, pins, wallpaper and colours without modifying saved archives or Docker data', async () => {
   const uploaded = await wallpapers.upload(7, png);
   await desktop.write(7, {
     ...DEFAULT_DESKTOP_PREFERENCES,
@@ -274,13 +267,11 @@ it('restores selected real settings, pins, wallpaper and theme overrides without
     appearance: { ...DEFAULT_DESKTOP_PREFERENCES.appearance, wallpaperImage: uploaded.hash, dockPins: ['jellyfin:fixture'] },
     wallpaperMode: 'custom',
   });
-  await themes.update(7, { expectedRevision: 0, theme: { id: 'orbis-builtin', version: '1.0.0' }, values: [{ key: 'accent', value: '#123456' }] });
   await backup();
   const preserved = await fs.readFile(path.join(root, 'exports/saved.orbis-settings'));
   await fs.mkdir(path.join(root, 'app-data'), { mode: 0o700 });
   await fs.writeFile(path.join(root, 'app-data/media'), 'unchanged media');
   await desktop.write(7, { ...DEFAULT_DESKTOP_PREFERENCES, serverName: 'Later dashboard', preset: 'ocean' });
-  await themes.update(7, { expectedRevision: 1, theme: { id: 'orbis-builtin', version: '1.0.0' }, values: [{ key: 'accent', value: '#654321' }] });
   await config.adoptRestoredUserSettingsRuntime({ ...runtime(), timeZone: 'Europe/London' });
   await fs.writeFile(path.join(root, 'state/settings.json'), JSON.stringify({ timeZone: 'Europe/London', guestDashboard: true }), { mode: 0o600 });
   stabilizeExistingDarwinFixtures(root);
@@ -294,12 +285,42 @@ it('restores selected real settings, pins, wallpaper and theme overrides without
     appearance: { dockPins: ['jellyfin:fixture'] },
   });
   expect((await wallpapers.read(7, uploaded.hash)).data.equals(png)).toBe(true);
-  expect((await themes.snapshot(7)).current.values.find((value) => value.key === 'accent')?.value).toBe('#123456');
-  expect((await themes.snapshot(7)).revision).toBe(3);
   expect(config.get('userSettings').timeZone).toBe('UTC');
   expect(await fs.readFile(path.join(root, 'exports/saved.orbis-settings'))).toEqual(preserved);
   expect(await fs.readFile(path.join(root, 'app-data/media'), 'utf8')).toBe('unchanged media');
   expect((await imports.list(7)).jobs.find((value) => value.id === checked.importId)?.status).toBe('consumed');
+});
+
+it('restores a backup from a release with theme packs and skips only the old packs', async () => {
+  const dashboard = { ...DEFAULT_DESKTOP_PREFERENCES.workspace, pinnedApps: ['jellyfin:fixture'] };
+  const work = path.join(root, 'work');
+  await fs.mkdir(work, { mode: 0o700 });
+  await exportSettingsBundle({
+    directory: path.join(work, 'package'),
+    destination: path.join(root, 'exports/saved.orbis-settings'),
+    id: '00000000-0000-4000-8000-000000000001',
+    createdAt: '2026-10-01T00:00:00.000Z',
+    orbisVersion: '0.9.14',
+    passphrase,
+    signal,
+    parts: [
+      await writeSettingsJsonPart({
+        kind: 'dashboard',
+        value: { version: 1, desktop: { workspace: dashboard } },
+        destination: path.join(work, 'dashboard.orbis'),
+        passphrase,
+        signal,
+      }),
+      await writeRetiredThemesPart(path.join(work, 'themes.orbis'), passphrase, { preset: 'ocean', mode: 'dark' }),
+    ],
+  });
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('succeeded');
+  expect(await desktop.read(7)).toMatchObject({ preset: 'ocean', mode: 'dark', workspace: { pinnedApps: ['jellyfin:fixture'] } });
+  expect((await fs.readdir(path.join(root, 'state'))).sort()).toEqual(['desktop', 'settings.json']);
 });
 
 it('narrows verified contents to dashboard only and preserves later server, theme and wallpaper choices', async () => {
@@ -347,8 +368,6 @@ it('reopens an interrupted reservation as recovery-required and permits an authe
   const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
   await apply.onModuleDestroy();
   apply = build();
-  await apply.prepareStartup();
-  expect(backupMaintenanceActive()).toBe(true);
   expect((await apply.status(7)).job?.needsRecovery).toBe(true);
   await expect(apply.rollback(accepted.job.id, 8, request, credentials)).rejects.toThrow();
   expect((await apply.rollback(accepted.job.id, 7, request, credentials)).status).toBe('rolled-back');

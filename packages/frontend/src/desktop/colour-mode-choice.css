@@ -4,6 +4,8 @@
   gap: 14px;
 }
 .orbis-colour-mode-choice {
+  --orbis-selection-radius: 13px;
+  --orbis-selection-fill: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-surface));
   min-width: 0;
   padding: 0;
   margin: 0;
@@ -13,23 +15,15 @@
   gap: 12px;
 }
 .orbis-colour-mode-choice > .btn {
-  display: flex;
   flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
   width: 100%;
   min-width: 0;
   padding: 12px;
-  white-space: normal;
-  text-align: center;
   line-height: 1.4;
   background: var(--desktop-code-background);
   color: var(--desktop-ink);
   border: 1px solid var(--desktop-line);
-  border-radius: 13px;
 }
-/* Size the three choices against their settings column, not the viewport. */
 .orbis-colour-mode-setting:not([data-compact]) {
   container-type: inline-size;
   gap: 20px;
@@ -51,9 +45,8 @@
 .orbis-colour-mode-choice > .btn svg {
   flex: none;
 }
-.orbis-colour-mode-choice > .btn[aria-pressed="true"] {
-  border-color: var(--desktop-accent);
-  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-surface));
+.orbis-colour-mode-choice .orbis-selection-background {
+  border: 1px solid var(--desktop-accent);
 }
 .orbis-colour-mode-setting[data-compact="true"] .orbis-colour-mode-choice > .btn {
   gap: 8px;

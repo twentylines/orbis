@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { initialNearbySearch, NearbySearch } from './nearby-search';
 import type { NearbyCandidate } from './nearby-api';

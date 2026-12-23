@@ -10,15 +10,14 @@ import { mock } from 'vitest-mock-extended';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostTransferController } from './host-transfer.controller';
-import { HostTransferService } from './host-transfer.service';
 import { TransferIngress } from './transfer-ingress';
 import { assertPrivateCertificateInspection, inspectPublicCertificate } from './transfer-certificate-inspection';
 import { assertPrivateTransferPeer } from './transfer-peer';
-import { transferTlsFixture } from './transfer-tls.fixture';
+import { clusterTlsFixture } from '../cluster/cluster-tls.fixture';
 vi.unmock('node:fs');
-let fixture: ReturnType<typeof transferTlsFixture>;
+let fixture: ReturnType<typeof clusterTlsFixture>;
 beforeAll(() => {
-  fixture = transferTlsFixture();
+  fixture = clusterTlsFixture();
 });
 afterAll(() => fixture?.remove());
 const hash = (pem: string) => createHash('sha256').update(new X509Certificate(pem).raw).digest('hex');
@@ -99,7 +98,6 @@ async function application(throttle = false) {
       AuthGuard,
       ...(throttle ? [{ provide: APP_GUARD, useClass: ThrottlerGuard }] : []),
       { provide: LoggerService, useValue: mock<LoggerService>() },
-      { provide: HostTransferService, useValue: mock<HostTransferService>() },
       { provide: TransferIngress, useValue: ingress },
     ],
   }).compile();

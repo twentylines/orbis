@@ -41,13 +41,6 @@ const versionSchema = type({
   releases: type({ version: 'string', body: 'string' }).array(),
 });
 
-const releaseNewsSchema = versionSchema.and({
-  status: type.enumerated('fresh', 'stale', 'unavailable'),
-  checkedAt: 'string | null',
-});
-
-export class ReleaseNewsDto extends createArkDto(releaseNewsSchema, { name: 'ReleaseNewsDto' }) {}
-
 const appContextSchema = type({
   version: versionSchema,
   userSettings: settingsSchema,
@@ -55,8 +48,6 @@ const appContextSchema = type({
   apps: AppInfoSimpleDto.schema.array(),
   updatesAvailable: 'number',
 });
-
-export class UserSettingsDto extends createArkDto(settingsSchema, { name: 'UserSettingsDto' }) {}
 
 export class UserSettingsBody extends createArkDto(settingsSchema.partial(), { name: 'PartialUserSettingsDto', input: true }) {}
 

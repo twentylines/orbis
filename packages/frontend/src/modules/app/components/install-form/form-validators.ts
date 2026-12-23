@@ -138,7 +138,7 @@ export const validateAppConfig = (values: Record<string, unknown>, fields: FormF
 export function installFieldDefault(field: FormField): FormField {
   if (field.default !== undefined || !field.placeholder || field.options) return field;
   const value = field.placeholder.trim();
-  const name = (field.label + ' ' + field.env_variable).replaceAll('_', ' ');
+  const name = `${field.label} ${field.env_variable}`.replaceAll('_', ' ');
   if (/\b(pin|password|code|secret|token|key|otp|login|user|username)\b/i.test(name)) return field;
   const resource = /\b(cpu|cores?|ram|memory|disk|storage|size)\b/i.test(name);
   if (field.type !== 'number' && !(field.type === 'text' && resource)) return field;

@@ -71,6 +71,7 @@ export class StatusManagerService {
   }
 
   emitEvent(params: SSEAppEvent) {
+    if (params.error) this.logger.error(`App ${params.appUrn} ${params.event.replace('_error', '')} failed: ${params.error}`);
     this.sseService.emit('app', params);
   }
 }

@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getCliSecret } from '@/common/helpers/permissions-helpers';
-import { availableRelease, manageApps, resetOperatorPassword, runAppJob } from '@/orbis-cli';
+import { manageApps, resetOperatorPassword, runAppJob } from '@/orbis-cli';
 import type { AppJob } from '@runtipi/common/schemas/app-job';
 
 let directory: string;
@@ -39,35 +39,6 @@ async function listen(handle: (request: IncomingMessage, response: ServerRespons
   });
   return (local.address() as AddressInfo).port;
 }
-
-it('checks the dashboard channel with CLI authentication and only offers newer releases', async () => {
-  const secret = await getCliSecret(directory);
-  const port = await listen((req, res) => {
-    expect(req.method).toBe('GET');
-    expect(req.url).toBe('/api/system/orbis-release');
-    jwt.verify(req.headers.authorization?.slice(7) ?? '', secret, { algorithms: ['HS256'], subject: 'cli' });
-    res.end(JSON.stringify({ tag: 'v0.9.14-beta.5', imageManifestUrl: '/manifest', body: 'x'.repeat(5000) }));
-  });
-  expect(await availableRelease(directory, 'v0.9.14-beta.4', port)).toEqual({ tag: 'v0.9.14-beta.5' });
-  for (const installed of ['v0.9.14-beta.5', 'v0.9.14-rc.1', 'v0.9.14']) expect(await availableRelease(directory, installed, port)).toBeNull();
-});
-
-it('keeps build warnings separate from installer-only upgrades', async () => {
-  await getCliSecret(directory);
-  const port = await listen((_req, res) => {
-    res.end(JSON.stringify({ tag: 'v1.0.0', imageManifestUrl: '/manifest', installedStatus: 'critical', installerRequired: true }));
-  });
-  expect(await availableRelease(directory, 'v0.9.14', port)).toEqual({ tag: 'v1.0.0', installedStatus: 'critical', installerRequired: true });
-  expect(await availableRelease(directory, 'v1.0.0', port)).toEqual({ tag: 'v1.0.0', installedStatus: 'critical' });
-});
-
-it('keeps a failed update check distinct from being up to date', async () => {
-  await getCliSecret(directory);
-  const port = await listen((_req, res) => {
-    res.writeHead(503).end();
-  });
-  await expect(availableRelease(directory, 'v0.9.14-beta.4', port)).rejects.toThrow('Could not check');
-});
 
 it('authorizes the existing reset endpoint and refreshes a stale request without changing the key', async () => {
   const secret = await getCliSecret(directory);
@@ -295,6 +266,15 @@ it('requires an exact namespaced app ID and a local CLI key before dispatch', as
   const options = { dataDir: directory, action: 'backup' as const, signal: new AbortController().signal, write: () => undefined };
   await expect(runAppJob({ ...options, app: '../anything:local' })).rejects.toThrow('Specify the app as');
   await expect(runAppJob({ ...options, app })).rejects.toThrow('CLI key is unavailable');
+});
+
+it('says that an account comes first while nobody has set Orbis up', async () => {
+  await getCliSecret(directory);
+  const port = await listen((_req, res) => {
+    res.statusCode = 401;
+    res.end();
+  });
+  await expect(manageApps(directory, 'apps', undefined, port)).rejects.toThrow('no account yet');
 });
 
 it('uses the dashboard bulk update path once and never prints installed app configuration', async () => {

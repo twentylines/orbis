@@ -9,8 +9,8 @@ import { readSettingsJsonPart } from './settings-backup-json-parts';
 
 type Imported = Awaited<ReturnType<typeof importSettingsBundle>>;
 export type SettingsBundlePart = Imported['parts'][number];
-export type SettingsBundleInspection = Readonly<{ items: number; pointId?: string; capturedAt?: number; orbisVersion?: string }>;
-type OtherKind = 'wallpapers' | 'themes' | 'time-machine';
+export type SettingsBundleInspection = Readonly<{ items: number }>;
+type OtherKind = 'wallpapers' | 'themes';
 const fail = () => new Error('Review this backup again before restoring. No settings were restored.');
 const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object') {
@@ -37,7 +37,9 @@ export async function openSettingsBackupReview(options: {
   let active: Promise<void> | undefined;
   let disposal: Promise<void> | undefined;
   const reviewId = randomUUID();
-  const read = async (part: SettingsBundlePart) => {
+  // Files from earlier versions can also hold Time Machine captures. Those cannot be opened any more.
+  const known = opened.parts.flatMap((part) => (part.kind === 'time-machine' ? [] : [{ ...part, kind: part.kind }]));
+  const read = async (part: (typeof known)[number]) => {
     options.signal.throwIfAborted();
     if (part.kind === 'settings' || part.kind === 'dashboard') {
       const payload = await readSettingsJsonPart({ ...part, kind: part.kind, passphrase: options.passphrase, signal: options.signal });
@@ -46,31 +48,16 @@ export async function openSettingsBackupReview(options: {
     const inspector = options.inspect?.[part.kind];
     if (!inspector) throw fail();
     const inspection = await inspector(part, options.signal);
-    if (
-      !inspection ||
-      Object.keys(inspection).some((key) => !['items', 'pointId', 'capturedAt', 'orbisVersion'].includes(key)) ||
-      !Number.isSafeInteger(inspection.items) ||
-      inspection.items < 0 ||
-      inspection.items > 250_000 ||
-      (inspection.capturedAt !== undefined && (!Number.isSafeInteger(inspection.capturedAt) || inspection.capturedAt < 1)) ||
-      (inspection.orbisVersion !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$/.test(inspection.orbisVersion)) ||
-      (part.kind === 'time-machine' &&
-        (inspection.pointId !== part.id || inspection.capturedAt === undefined || inspection.orbisVersion === undefined)) ||
-      (part.kind !== 'time-machine' && inspection.pointId !== undefined)
-    )
-      throw fail();
+    if (!Number.isSafeInteger(inspection.items) || inspection.items < 0 || inspection.items > 250_000) throw fail();
     return { inspection, payload: null };
   };
   try {
     if (options.expectedBundleId !== undefined && opened.manifest.id !== options.expectedBundleId) throw fail();
     const contents = [];
     const available: SettingsBackupSelection = { version: 1, settings: false, dashboard: false, wallpapers: false, themes: false, timeMachine: [] };
-    for (const part of opened.parts) {
+    for (const part of known) {
       const result = await read(part);
-      if (part.kind === 'time-machine') {
-        if (!part.id) throw fail();
-        available.timeMachine.push(part.id);
-      } else available[part.kind] = true;
+      available[part.kind] = true;
       contents.push({ kind: part.kind, id: part.id, bytes: part.bytes, ...result.inspection });
     }
     const expiresAt = Date.now() + 15 * 60_000;
@@ -111,11 +98,7 @@ export async function openSettingsBackupReview(options: {
         });
         try {
           const parts = [];
-          for (const part of opened.parts) {
-            const include =
-              part.kind === 'time-machine' ? !!part.id && selected.contents.timeMachine.includes(part.id) : selected.contents[part.kind];
-            if (include) parts.push({ part: { ...part }, ...(await read(part)) });
-          }
+          for (const part of known) if (selected.contents[part.kind]) parts.push({ part: { ...part }, ...(await read(part)) });
           if (disposed || closing || Date.now() >= expiresAt) throw fail();
           claimed = true;
           return await consume(freeze({ selection: structuredClone(selected.contents), parts }));

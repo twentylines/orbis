@@ -21,10 +21,8 @@
   border-color: var(--desktop-accent);
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent);
   color: var(--desktop-ink);
-  text-decoration: none;
 }
-/* Match the Apps link's preset hover tint beneath the translucent card. */
-html:not([data-orbis-theme-pack]) .orbis-store-product:has(> .orbis-store-tile-catalogue:is(:hover, :active)) {
+html:root .orbis-store-product:has(> .orbis-store-tile-catalogue:is(:hover, :active)) {
   border-radius: 16px;
   background-color: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
 }
@@ -172,8 +170,7 @@ html:not([data-orbis-theme-pack]) .orbis-store-product:has(> .orbis-store-tile-c
     grid-template-columns: minmax(0, 1fr);
   }
   .orbis-store-tile-art {
-    flex-direction: row;
-    flex-wrap: wrap;
+    flex-flow: row wrap;
     align-items: center;
   }
   .orbis-store-tile-categories {

@@ -55,8 +55,8 @@ describe('BackupManager real files and archives', () => {
     const config = { get: () => ({ dataDir: path.join(root, 'data') }) } as unknown as ConfigurationService;
     apps = {
       getAppPaths: () => ({ appDataDir, appInstalledDir }),
-      getInstalledAppInfo: vi.fn(async () => {
-        const version = await fs.promises.readFile(path.join(appInstalledDir, 'version'), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      getInstalledAppInfo: vi.fn(async (_appUrn, directory = appInstalledDir) => {
+        const version = await fs.promises.readFile(path.join(directory, 'version'), 'utf8').catch((error: NodeJS.ErrnoException) => {
           if (error.code === 'ENOENT') return null;
           throw error;
         });
@@ -68,11 +68,13 @@ describe('BackupManager real files and archives', () => {
       updateAppById: vi.fn(),
       getMigrationLedger: vi.fn().mockResolvedValue({ baselined: false, migrationIds: [] }),
       replaceMigrationLedger: vi.fn(),
+      getRuntipiRecoveries: vi.fn(),
     } as unknown as AppsRepository;
     manager = new BackupManager(archive, logger, config, filesystem, apps, repository);
     vi.spyOn(filesystem, 'createTempDirectory').mockImplementation((prefix) => fs.promises.mkdtemp(path.join(root, path.basename(prefix))));
     await write(path.join(appDataDir, 'data', 'record'), 'original data\n');
     await write(path.join(appInstalledDir, 'docker-compose.yml'), 'services: {}\n');
+    await write(path.join(appInstalledDir, 'version'), '1');
     await write(path.join(userConfigDir, 'app.env'), 'SETTING=original\n');
   });
 
@@ -156,7 +158,7 @@ describe('BackupManager real files and archives', () => {
 
     vi.mocked(repository.getMigrationLedger).mockResolvedValue({ baselined: true, migrationIds: ['001-schema', '002-fields'] });
     await manager.recoverRestore(appUrn);
-    expect(repository.replaceMigrationLedger).toHaveBeenNthCalledWith(2, 42, ledger, { status: 'stopped' });
+    expect(repository.replaceMigrationLedger).toHaveBeenNthCalledWith(2, 42, ledger, { status: 'stopped', version: 1 });
     expect(await manager.hasPendingRestore(appUrn)).toBe(false);
   });
 
@@ -174,7 +176,12 @@ describe('BackupManager real files and archives', () => {
     expect(await manager.hasPendingRestore(appUrn)).toBe(true);
     expect(await fs.promises.readFile(path.join(appInstalledDir, 'migrations', '001-schema.yml'), 'utf8')).toBe('services: {}\n');
     await manager.recoverRestore(appUrn);
-    expect(repository.replaceMigrationLedger).toHaveBeenNthCalledWith(2, 42, { baselined: false, migrationIds: [] }, { status: 'stopped' });
+    expect(repository.replaceMigrationLedger).toHaveBeenNthCalledWith(
+      2,
+      42,
+      { baselined: false, migrationIds: [] },
+      { status: 'stopped', version: 1 },
+    );
     expect(await manager.hasPendingRestore(appUrn)).toBe(false);
   });
 
@@ -555,6 +562,26 @@ describe('BackupManager real files and archives', () => {
     );
     expect(await manager.getPendingRestores()).toEqual([]);
     expect(await fs.promises.readFile(path.join(appDataDir, 'data', 'record'), 'utf8')).toBe('original data\n');
+  });
+
+  it('refuses a backup without a readable app configuration before anything is replaced', async () => {
+    await fs.promises.rm(path.join(appInstalledDir, 'version'));
+    const saved = await savedBackupWithNewerLiveFiles();
+    await write(path.join(appInstalledDir, 'version'), '8');
+    await expect(manager.restoreApp(appUrn, saved.id)).rejects.toThrow('no readable app configuration');
+    await expectNewerLiveFiles();
+    expect(await manager.hasPendingRestore(appUrn)).toBe(false);
+  });
+
+  it('records the version of the restored files even if they became unreadable before the database answered', async () => {
+    await write(path.join(appInstalledDir, 'version'), '7');
+    const saved = await savedBackupWithNewerLiveFiles();
+    vi.mocked(repository.getAppByUrn).mockResolvedValue({ id: 42 } as never);
+    vi.mocked(repository.replaceMigrationLedger).mockRejectedValueOnce(new Error('Database unavailable'));
+    await expect(manager.restoreApp(appUrn, saved.id)).rejects.toThrow('Database unavailable');
+    await fs.promises.rm(path.join(appInstalledDir, 'version'));
+    await manager.recoverRestore(appUrn);
+    expect(repository.replaceMigrationLedger).toHaveBeenLastCalledWith(42, { baselined: false, migrationIds: [] }, { status: 'stopped', version: 7 });
   });
 
   it.each(['missing.tar.gz', '../outside.tar.gz'])('does not leak extraction staging for unavailable backup %s', async (filename) => {

@@ -91,15 +91,3 @@ it('serves the legacy app catalogue and counts while optional release news is st
     pending.resolve();
   }
 });
-
-it('keeps release discovery separate and returns its refresh status', async () => {
-  const { controller, appService } = fixture();
-  const pending = Promise.withResolvers<void>();
-  appService.refreshReleaseNews.mockReturnValue(pending.promise);
-  const request = controller.runtipiReleaseNews();
-  expect(appService.getVersion).not.toHaveBeenCalled();
-  const news = { ...version, status: 'stale' as const, checkedAt: '2026-12-01T00:00:00Z' };
-  appService.getVersion.mockReturnValue(news);
-  pending.resolve();
-  expect(await request).toEqual(news);
-});

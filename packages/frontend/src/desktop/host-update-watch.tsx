@@ -15,7 +15,7 @@ import {
 } from '@/components/recovery-progress/operation-continuity';
 import { useOperationDeparture } from '@/components/recovery-progress/use-operation-departure';
 import { hostPackageInventoryOptions } from './host-package-inventory';
-import { formatOrbisVersion } from './orbis-version';
+import { orbisName } from './orbis-version';
 import { useOrbisUpdateOffer } from './use-orbis-update-offer';
 import { installedOrbisBuildOptions } from './orbis-release';
 import {
@@ -192,7 +192,7 @@ export function HostUpdateProvider({
       toast.success(
         <>
           <strong>Update complete</strong>
-          <span>Orbis {formatOrbisVersion(job.targetTag)} is ready.</span>
+          <span>{orbisName(job.targetTag)} is ready.</span>
         </>,
         { id: `orbis-update-${job.id}` },
       );

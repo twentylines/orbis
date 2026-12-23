@@ -53,13 +53,10 @@ test('window edges trigger snapping in the drag direction without requiring the 
 });
 
 test('4K windows use screen insets instead of the centered navigation width', async () => {
-  const { horizontalWindowArea, defaultWindowBounds } = await import('./window-geometry');
+  const { horizontalWindowArea } = await import('./window-geometry');
   const horizontal = horizontalWindowArea(3840, 24);
   expect(horizontal).toEqual({ x: 24, width: 3792 });
   const screen = { ...horizontal, y: 104, height: 1920 };
-  const floating = defaultWindowBounds(screen);
-  expect(floating.width).toBeGreaterThan(2700);
-  expect(floating.height).toBeGreaterThan(1700);
   const left = splitAppBounds('left', screen);
   const right = splitAppBounds('right', screen);
   expect(left.x).toBe(24);

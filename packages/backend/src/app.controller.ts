@@ -2,7 +2,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
 import { Body, Controller, ForbiddenException, Get, Header, Patch, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { AppContextDto, ReleaseNewsDto, UserSettingsBody, UserContextDto } from './app.dto';
+import { AppContextDto, UserSettingsBody, UserContextDto } from './app.dto';
 import { AppService } from './app.service';
 import { AppsService } from './modules/apps/apps.service';
 import { AuthGuard } from './modules/auth/auth.guard';
@@ -64,15 +64,6 @@ export class AppController {
     });
 
     return AppContextDto.parse({ ...context, apps, updatesAvailable: updatesAvailable.length }, { reportOnly: true });
-  }
-
-  @Get('/runtipi-release-news')
-  @UseGuards(AuthGuard)
-  @Header('Cache-Control', 'private, no-store')
-  @ApiResponse({ type: ReleaseNewsDto })
-  async runtipiReleaseNews() {
-    await this.appService.refreshReleaseNews();
-    return ReleaseNewsDto.parse(this.appService.getVersion());
   }
 
   @Patch('/user-settings')

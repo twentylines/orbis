@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReceiverRequestService } from './receiver-request.service';
-import { HostTransferService } from './host-transfer.service';
-import { TransferCapacity } from './transfer-capacity';
 import { transferLimits } from './transfer-transport';
 
 const sourceCredentials = { password: 'example source account password', totpCode: '123456' };
@@ -20,8 +18,6 @@ const target = Object.freeze({
 const bytes = Buffer.alloc(96, 7);
 let source: ReceiverRequestService;
 let destination: ReceiverRequestService;
-let sourceCapacity: TransferCapacity;
-let destinationCapacity: TransferCapacity;
 let backups: { startTransferExport: ReturnType<typeof vi.fn> };
 let auth: { verifySensitiveAction: ReturnType<typeof vi.fn> };
 let imports: {
@@ -39,7 +35,6 @@ let grant: {
   open: ReturnType<typeof vi.fn>;
   cancel: ReturnType<typeof vi.fn>;
 };
-const extras: HostTransferService[] = [];
 const peerInput = () => ({ version: 1, nonce: randomUUID(), destinationFingerprint: 'a'.repeat(64) });
 const peerBody = (value: ReturnType<ReceiverRequestService['peerRequest']>) => ({
   version: 1,
@@ -51,14 +46,10 @@ const peerBody = (value: ReturnType<ReceiverRequestService['peerRequest']>) => (
 async function settle() {
   for (let count = 0; count < 8; count++) await Promise.resolve();
 }
-function instance(capacity: TransferCapacity) {
-  return new ReceiverRequestService(
-    ...([backups, imports, auth, transport, capacity] as unknown as ConstructorParameters<typeof ReceiverRequestService>),
-  );
+function instance() {
+  return new ReceiverRequestService(...([backups, imports, auth, transport] as unknown as ConstructorParameters<typeof ReceiverRequestService>));
 }
 beforeEach(() => {
-  sourceCapacity = new TransferCapacity();
-  destinationCapacity = new TransferCapacity();
   auth = { verifySensitiveAction: vi.fn().mockResolvedValue({ id: 1 }) };
   grant = {
     requestId: '',
@@ -78,7 +69,7 @@ beforeEach(() => {
     create: vi.fn().mockImplementation(async () => ({ id: randomUUID() })),
     remove: vi.fn().mockResolvedValue({ removed: true }),
     cancel: vi.fn().mockResolvedValue({ status: 'cancelled' }),
-    receive: vi.fn().mockImplementation(async (_id, _owner, stream: Readable, count: string) => {
+    receive: vi.fn().mockImplementation(async (_id, stream: Readable, count: string) => {
       const received: Buffer[] = [];
       for await (const chunk of stream) received.push(Buffer.from(chunk));
       expect(Buffer.concat(received)).toEqual(bytes);
@@ -87,21 +78,18 @@ beforeEach(() => {
     }),
   };
   transport = { resolve: vi.fn().mockResolvedValue(target), json: vi.fn(), download: vi.fn() };
-  source = instance(sourceCapacity);
-  destination = instance(destinationCapacity);
+  source = instance();
+  destination = instance();
   transport.json.mockImplementation(async (_target, endpoint, body) => {
     if (endpoint === 'request') return source.peerRequest(body, destinationAddress);
     if (endpoint === 'request-status') return source.peerStatus(body, destinationAddress);
     if (endpoint === 'request-cancel') return source.peerCancel(body, destinationAddress);
     throw new Error('Unexpected endpoint');
   });
-  transport.download.mockImplementation(async (_target, body, _size, _signal, endpoint) => {
-    expect(endpoint).toBe('request-file');
-    return (await source.peerFile(body, destinationAddress)).stream;
-  });
+  transport.download.mockImplementation(async (_target, body) => (await source.peerFile(body, destinationAddress)).stream);
 });
 afterEach(async () => {
-  await Promise.allSettled([source.onModuleDestroy(), destination.onModuleDestroy(), ...extras.splice(0).map((value) => value.onModuleDestroy())]);
+  await Promise.allSettled([source.onModuleDestroy(), destination.onModuleDestroy()]);
   vi.useRealTimers();
 });
 
@@ -116,7 +104,7 @@ it('requests a new source backup, binds fresh approval to the source operator, a
   await settle();
   destination.start(requested.id, 2, requested.sourceFingerprint, true);
   await vi.waitFor(() => expect(destination.list(2).outgoing[0]?.status).toBe('complete'));
-  expect(imports.receive).toHaveBeenCalledWith(requested.importId, 2, expect.any(Readable), String(bytes.length));
+  expect(imports.receive).toHaveBeenCalledWith(requested.importId, expect.any(Readable), String(bytes.length));
   expect(source.list(1).incoming[0]?.status).toBe('complete');
   expect(source.list(3).incoming).toEqual([]);
   expect(destination.list(3).outgoing).toEqual([]);
@@ -224,7 +212,7 @@ it('expired, failed and restarted requests cannot open stale grants or be approv
   expect(source.peerStatus(peerBody(value), destinationAddress).status).toBe('expired');
   await expect(source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password')).rejects.toThrow();
   vi.restoreAllMocks();
-  const fresh = instance(new TransferCapacity());
+  const fresh = instance();
   expect(() => fresh.peerStatus(peerBody(value), destinationAddress)).toThrow();
   await fresh.onModuleDestroy();
 });
@@ -252,27 +240,29 @@ it('a file claim is one-use and a disconnected source stream closes its underlyi
   expect(input.destroyed).toBe(true);
   expect(source.list(1).incoming[0]?.status).toBe('failed');
 });
-it('shares source capacity with legacy offers and counts asynchronous reservations before a fifth admission', async () => {
-  for (let count = 0; count < 3; count++) source.peerRequest(peerInput(), `192.168.20.${30 + count}`);
-  let open!: (value: { stream: Readable; bytes: number }) => void;
-  const legacyBackups = {
-    download: vi.fn().mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          open = resolve;
-        }),
-    ),
-  };
-  const legacy = new HostTransferService(
-    ...([legacyBackups, imports, auth, transport, sourceCapacity] as unknown as ConstructorParameters<typeof HostTransferService>),
-  );
-  extras.push(legacy);
-  const pending = legacy.offer(1, randomUUID(), sourceCredentials, true);
+it('refuses a fifth unfinished source request and frees its place when one ends', () => {
+  const requests = Array.from({ length: 4 }, (_, count) => source.peerRequest(peerInput(), `192.168.20.${30 + count}`));
   expect(() => source.peerRequest(peerInput(), '192.168.20.99')).toThrow('existing source transfer');
-  open({ stream: Readable.from([bytes]), bytes: bytes.length });
-  await pending;
-  expect(legacy.list(1).offers).toHaveLength(1);
-  expect(source.list(1).incoming).toHaveLength(3);
+  const first = requests[0];
+  if (!first) throw new Error('Expected a request');
+  source.peerCancel(peerBody(first), '192.168.20.30');
+  expect(() => source.peerRequest(peerInput(), '192.168.20.99')).not.toThrow();
+  expect(source.list(1).incoming).toHaveLength(5);
+});
+it('counts destination requests that are still being created', async () => {
+  let open!: () => void;
+  transport.resolve.mockReturnValue(
+    new Promise((resolve) => {
+      open = () => resolve(target);
+    }),
+  );
+  const pending = Array.from({ length: 16 }, () => destination.create(2, target.origin, destinationCredentials, true));
+  await expect(destination.create(2, target.origin, destinationCredentials, true)).rejects.toThrow('existing transfers');
+  transport.json.mockRejectedValue(new Error('source offline'));
+  open();
+  await Promise.allSettled(pending);
+  expect(imports.remove).toHaveBeenCalledTimes(16);
+  await expect(destination.create(2, target.origin, destinationCredentials, true)).rejects.toThrow('source offline');
 });
 it('bounds each private peer to one pending request and refuses malformed or oversized peer bodies', () => {
   source.peerRequest(peerInput(), destinationAddress);
@@ -280,34 +270,21 @@ it('bounds each private peer to one pending request and refuses malformed or ove
   expect(() => source.peerRequest({ version: 1, nonce: 'a'.repeat(2048), destinationFingerprint: 'b'.repeat(64) }, '192.168.20.99')).toThrow();
   expect(() => source.peerRequest({ ...peerInput(), version: 2 }, '192.168.20.99')).toThrow();
 });
-it('shares the active receive lease with a legacy code transfer and releases it after cancellation', async () => {
-  const requested = await destination.create(2, target.origin, destinationCredentials, true);
-  const legacyTransport = {
-    resolve: vi.fn().mockResolvedValue(target),
-    json: vi.fn().mockImplementation(async (_target, endpoint) =>
-      endpoint === 'claim'
-        ? {
-            claimId: randomUUID(),
-            claimToken: 'b'.repeat(64),
-            sourceFingerprint: 'c'.repeat(64),
-            bytes: bytes.length,
-            expiresAt: Date.now() + transferLimits.pendingMs,
-          }
-        : { status: 'awaiting-approval', sourceFingerprint: 'c'.repeat(64), bytes: bytes.length },
-    ),
-    download: vi.fn(),
-  };
-  const legacy = new HostTransferService(
-    ...([backups, imports, auth, legacyTransport, destinationCapacity] as unknown as ConstructorParameters<typeof HostTransferService>),
-  );
-  extras.push(legacy);
-  const codeJob = await legacy.createImport(2, target.origin, 'd'.repeat(64), destinationCredentials);
-  destination.start(requested.id, 2, requested.sourceFingerprint, true);
-  expect(() => legacy.start(codeJob.id, 2, codeJob.sourceFingerprint)).toThrow('current transfer');
-  await destination.cancelOutgoing(requested.id, 2);
-  expect(() => legacy.start(codeJob.id, 2, codeJob.sourceFingerprint)).not.toThrow();
-  await settle();
-  expect(legacy.list(2).jobs[0]?.status).toBe('awaiting-source-approval');
+it('receives one backup at a time and frees the lease after cancellation', async () => {
+  let sources = 0;
+  transport.json.mockImplementation(async (_target, endpoint, body) => {
+    const address = `192.168.20.${40 + sources}`;
+    if (endpoint === 'request') return source.peerRequest(body, `192.168.20.${40 + ++sources}`);
+    return endpoint === 'request-cancel' ? source.peerCancel(body, '192.168.20.41') : source.peerStatus(body, address);
+  });
+  const first = await destination.create(2, target.origin, destinationCredentials, true);
+  const second = await destination.create(2, target.origin, destinationCredentials, true);
+  destination.start(first.id, 2, first.sourceFingerprint, true);
+  expect(() => destination.start(second.id, 2, second.sourceFingerprint, true)).toThrow('current transfer');
+  expect(destination.list(2).outgoing[1]?.canStart).toBe(true);
+  await destination.cancelOutgoing(first.id, 2);
+  expect(() => destination.start(second.id, 2, second.sourceFingerprint, true)).not.toThrow();
+  await destination.cancelOutgoing(second.id, 2);
 });
 it('cancellation during a pending archive open never returns a stream or rewrites the terminal cancellation', async () => {
   const value = source.peerRequest(peerInput(), destinationAddress);
@@ -328,66 +305,28 @@ it('cancellation during a pending archive open never returns a stream or rewrite
   expect(input.destroyed).toBe(true);
   expect(source.peerStatus(peerBody(value), destinationAddress).status).toBe('cancelled');
 });
-
-function retainedLegacy(capacity: TransferCapacity) {
-  const legacyTransport = {
-    resolve: vi.fn().mockResolvedValue(target),
-    json: vi.fn().mockImplementation(async () => ({
-      claimId: randomUUID(),
-      claimToken: 'b'.repeat(64),
-      sourceFingerprint: 'c'.repeat(64),
-      bytes: bytes.length,
-      expiresAt: Date.now() + transferLimits.pendingMs,
-    })),
-  };
-  const legacyBackups = { download: vi.fn().mockImplementation(async () => ({ stream: Readable.from([bytes]), bytes: bytes.length })) };
-  const legacy = new HostTransferService(
-    ...([legacyBackups, imports, auth, legacyTransport, capacity] as unknown as ConstructorParameters<typeof HostTransferService>),
-  );
-  extras.push(legacy);
-  return legacy;
-}
-it('new source requests reclaim aged dormant legacy source retention without a legacy API call', async () => {
-  const legacy = retainedLegacy(sourceCapacity);
-  for (let index = 0; index < 16; index++) {
-    const offer = await legacy.offer(1, randomUUID(), sourceCredentials, true);
-    legacy.cancelOffer(offer.id, 1);
-  }
-  expect(() => source.peerRequest(peerInput(), destinationAddress)).toThrow('existing source transfer');
+it.each([
+  {
+    side: 'source',
+    fill: async () => {
+      await source.peerCancel(peerBody(source.peerRequest(peerInput(), destinationAddress)), destinationAddress);
+    },
+    refusal: 'existing source transfer',
+  },
+  {
+    side: 'destination',
+    fill: async () => {
+      const job = await destination.create(2, target.origin, destinationCredentials, true);
+      await destination.cancelOutgoing(job.id, 2);
+      source.onModuleDestroy();
+      source = instance();
+    },
+    refusal: 'existing transfers',
+  },
+])('keeps 16 finished $side requests and reclaims them once they age out', async ({ fill, refusal }) => {
+  for (let index = 0; index < 16; index++) await fill();
+  await expect(fill()).rejects.toThrow(refusal);
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(Date.now() + 2 * transferLimits.transferMs);
-  expect(() => source.peerRequest(peerInput(), destinationAddress)).not.toThrow();
-});
-it('legacy offers reclaim aged dormant new source retention without a new API call', async () => {
-  const legacy = retainedLegacy(sourceCapacity);
-  for (let index = 0; index < 16; index++) {
-    const request = source.peerRequest(peerInput(), destinationAddress);
-    await source.peerCancel(peerBody(request), destinationAddress);
-  }
-  await expect(legacy.offer(1, randomUUID(), sourceCredentials, true)).rejects.toThrow('existing source transfer');
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.now() + 2 * transferLimits.transferMs);
-  await expect(legacy.offer(1, randomUUID(), sourceCredentials, true)).resolves.toHaveProperty('id');
-});
-it('new destination requests reclaim aged dormant legacy imports without a legacy API call', async () => {
-  const legacy = retainedLegacy(destinationCapacity);
-  for (let index = 0; index < 16; index++) {
-    const job = await legacy.createImport(2, target.origin, 'd'.repeat(64), destinationCredentials);
-    await legacy.cancelImport(job.id, 2);
-  }
-  await expect(destination.create(2, target.origin, destinationCredentials, true)).rejects.toThrow('existing transfers');
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.now() + 2 * transferLimits.transferMs);
-  await expect(destination.create(2, target.origin, destinationCredentials, true)).resolves.toHaveProperty('id');
-});
-it('legacy imports reclaim aged dormant new destination retention without a new API call', async () => {
-  const legacy = retainedLegacy(destinationCapacity);
-  for (let index = 0; index < 16; index++) {
-    const job = await destination.create(2, target.origin, destinationCredentials, true);
-    await destination.cancelOutgoing(job.id, 2);
-  }
-  await expect(legacy.createImport(2, target.origin, 'd'.repeat(64), destinationCredentials)).rejects.toThrow('existing transfers');
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.now() + 2 * transferLimits.transferMs);
-  await expect(legacy.createImport(2, target.origin, 'd'.repeat(64), destinationCredentials)).resolves.toHaveProperty('id');
+  await expect(fill()).resolves.toBeUndefined();
 });

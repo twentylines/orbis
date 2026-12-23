@@ -1,8 +1,8 @@
 /// <reference types="bun" />
+import { orbisName } from './orbis-version';
 import { describe, expect, test } from 'bun:test';
 import {
   advanceCoreUpdate,
-  claimCoreRefresh,
   coreWatchIsActive,
   coreUpdateTitle,
   coreUpdatePhaseMessage,
@@ -22,10 +22,11 @@ const status = (state: string, overrides: Partial<CoreUpdateStatus> = {}): CoreU
   job: { id, state, targetTag },
   ...overrides,
 });
+const reopens = (watch: ReturnType<typeof advanceCoreUpdate>) => watch?.phase === 'ready' || watch?.phase === 'returned';
 const accepted = () => advanceCoreUpdate(null, { type: 'accepted', id, targetTag });
 
 describe('safety checkpoint progress', () => {
-  test.each(['preparing', 'pulled', 'stopping', 'stopped', 'snapshotting', 'snapshot-ready', 'handoff-ready'])(
+  test.each(['preparing', 'stopping', 'snapshotting', 'installing'])(
     'keeps %s distinct from a restart while control services are paused',
     (phase) => {
       const watch = advanceCoreUpdate(accepted(), {
@@ -34,16 +35,9 @@ describe('safety checkpoint progress', () => {
       });
       expect(watch?.phase).toBe(phase === 'preparing' ? 'preparing' : 'updating');
       expect(watch?.message).toBe(coreUpdatePhaseMessage(phase));
-      expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+      expect(reopens(watch)).toBe(false);
     },
   );
-  test.each(['handoff-ready', 'installing'])('%s clears the previous detail without repeating the title', (phase) => {
-    const watch = advanceCoreUpdate(accepted(), {
-      type: 'status',
-      status: status('running', { job: { id, targetTag, state: 'running', phase } }),
-    });
-    expect(watch).toMatchObject({ phase: 'updating', message: '' });
-  });
   test('checkpoint text cannot override a failed or unrelated update', () => {
     const failed = advanceCoreUpdate(accepted(), {
       type: 'status',
@@ -63,15 +57,18 @@ describe('safety checkpoint progress', () => {
   });
 });
 
-test('an interrupted unbacked cutover stops observation without promising restore or refreshing', () => {
-  const watch = advanceCoreUpdate(accepted(), {
-    type: 'status',
-    status: status('running', { coreState: 'exited', job: { id, targetTag, state: 'running', phase: 'recovery-required', backupPolicy: 'none' } }),
-    buildTag: targetTag,
-  });
-  expect(watch).toMatchObject({ phase: 'failed', outcome: 'interrupted', message: coreUpdatePhaseMessage('recovery-required') });
+test('an interrupted update stops observation and keeps its reason', () => {
+  const stopped = (message?: string) =>
+    advanceCoreUpdate(accepted(), {
+      type: 'status',
+      status: status('interrupted', { coreState: 'exited', job: { id, targetTag, state: 'interrupted', phase: 'installing', message } }),
+      buildTag: targetTag,
+    });
+  const watch = stopped('The disk is full.');
+  expect(watch).toMatchObject({ phase: 'failed', outcome: 'interrupted', message: 'The disk is full.' });
+  expect(stopped()?.message).toBe('');
   expect(coreWatchIsActive(watch)).toBe(false);
-  expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+  expect(reopens(watch)).toBe(false);
 });
 
 describe('reviewed downgrade lifecycle', () => {
@@ -82,9 +79,9 @@ describe('reviewed downgrade lifecycle', () => {
     expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     expect(watch?.operation).toBe('downgrade');
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: 'v0.1.0-beta.99' });
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: targetTag });
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(true);
+    expect(reopens(watch)).toBe(true);
   });
   test('recognises a downgrade started from another client without arming completed history', () => {
     const watch = advanceCoreUpdate(null, { type: 'status', status: status('running', { currentTag: 'v0.1.0-beta.99' }) });
@@ -96,7 +93,7 @@ describe('observing a single accepted Orbis update', () => {
   test('historical completed jobs never arm a reload', () => {
     const watch = advanceCoreUpdate(null, { type: 'status', status: status('complete'), buildTag: targetTag });
     expect(watch).toBeNull();
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   });
   test('accepted update survives downtime and refreshes only after exact healthy target build', () => {
     let watch = accepted();
@@ -104,31 +101,29 @@ describe('observing a single accepted Orbis update', () => {
     expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: 'v0.1.0-beta.78' });
     expect(watch?.phase).toBe('checking');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: targetTag });
-    const claimed = claimCoreRefresh(watch, new Set());
-    expect(claimed.refresh).toBe(true);
-    expect(coreWatchIsActive(claimed.watch)).toBe(false);
-    expect(claimCoreRefresh(claimed.watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(true);
+    expect(coreWatchIsActive(watch && { ...watch, refreshIssued: true })).toBe(false);
   });
   test.each([{ coreState: 'exited' }, { coreHealth: 'starting' }, { imageMatches: false }, { enrolled: false }, { currentTag: 'v0.1.0-beta.78' }])(
     'never refreshes while target verification is incomplete: %p',
     (overrides) => {
       const watch = advanceCoreUpdate(accepted(), { type: 'status', status: status('complete', overrides), buildTag: targetTag });
-      expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+      expect(reopens(watch)).toBe(false);
     },
   );
   test('a running job observed after navigation can be followed, without issuing any update command', () => {
     let watch = advanceCoreUpdate(null, { type: 'status', status: status('running') });
     expect(coreWatchIsActive(watch)).toBe(true);
     watch = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: targetTag });
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(true);
+    expect(reopens(watch)).toBe(true);
   });
   test.each(['failed', 'interrupted'])('terminal %s stops observation without refreshing', (state) => {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: status(state), buildTag: targetTag });
     expect(watch?.phase).toBe('failed');
     expect(coreWatchIsActive(watch)).toBe(false);
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   });
   test('another job completion cannot satisfy the accepted job', () => {
     const watch = advanceCoreUpdate(accepted(), {
@@ -138,13 +133,7 @@ describe('observing a single accepted Orbis update', () => {
     });
     expect(watch?.id).toBe(id);
     expect(watch?.phase).toBe('preparing');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
-  });
-  test('session refresh guard suppresses repeat reloads after returning to the updated site', () => {
-    const ready = advanceCoreUpdate(accepted(), { type: 'status', status: status('complete'), buildTag: targetTag });
-    const claimed = claimCoreRefresh(ready, new Set([id]));
-    expect(claimed.refresh).toBe(false);
-    expect(coreWatchIsActive(claimed.watch)).toBe(false);
+    expect(reopens(watch)).toBe(false);
   });
   test('invalid ids and untrusted version text cannot arm a refresh', () => {
     expect(advanceCoreUpdate(null, { type: 'accepted', id: 'not-a-job', targetTag })).toBeNull();
@@ -154,7 +143,7 @@ describe('observing a single accepted Orbis update', () => {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: { available: false, job: null } });
     expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
     expect(watch?.id).toBe(id);
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   });
   test('normal disconnected browsing does not become an update', () => {
     expect(advanceCoreUpdate(null, { type: 'unavailable' })).toBeNull();
@@ -171,7 +160,7 @@ describe('observing a single accepted Orbis update', () => {
       const watch = advanceCoreUpdate(accepted(), event);
       if (!watch) throw new Error('The accepted update must remain visible while restarting.');
       expect(watch).toMatchObject({ phase: 'preparing', progressUnavailable: true });
-      expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+      expect(reopens(watch)).toBe(false);
     }
   });
 });
@@ -183,19 +172,19 @@ test('the actual image-pull stage appears as a download and preserves the target
   });
   expect(watch?.phase).toBe('downloading');
   expect(coreUpdateTitle(watch?.phase ?? 'failed')).toBe('Downloading Orbis');
-  expect(watch?.message).toContain(targetTag);
+  expect(watch?.message).toBe(`Downloading ${orbisName(targetTag)}…`);
+  expect(watch?.targetTag).toBe(targetTag);
   expect(coreWatchIsActive(watch)).toBe(true);
 });
 
 test('durable restart and healthcheck phases replace installation copy without claiming completion', () => {
   for (const [phase, expected] of [
-    ['restarting', 'offline'],
     ['starting', 'starting'],
     ['verifying', 'checking'],
   ] as const) {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: status('running', { job: { id, targetTag, state: 'running', phase } }) });
     expect(watch?.phase).toBe(expected);
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   }
   expect(coreUpdateTitle('starting')).toBe('Starting Orbis');
   expect(coreUpdateTitle('checking')).toBe('Finishing the update');
@@ -213,11 +202,11 @@ test('durable restart and healthcheck phases replace installation copy without c
 });
 
 test('refresh restores the recorded target and stage but requires fresh readiness verification', () => {
-  const marker = { jobId: id, operation: 'update', targetTag, corePhase: 'offline' as const };
-  expect(resumeCoreUpdate(marker)?.phase).toBe('offline');
+  const marker = { jobId: id, operation: 'update', targetTag, corePhase: 'starting' as const };
+  expect(resumeCoreUpdate(marker)?.phase).toBe('starting');
   const watch = resumeCoreUpdate({ ...marker, corePhase: 'ready' });
   expect(watch?.phase).toBe('checking');
-  expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+  expect(reopens(watch)).toBe(false);
   expect(resumeCoreUpdate({ ...marker, targetTag: 'https://untrusted.invalid' })).toBeNull();
   expect(resumeCoreUpdate({ ...marker, operation: 'restore' })).toBeNull();
   const changedTarget = advanceCoreUpdate(watch, {
@@ -226,7 +215,7 @@ test('refresh restores the recorded target and stage but requires fresh readines
     buildTag: targetTag,
   });
   expect(changedTarget?.phase).toBe('checking');
-  expect(claimCoreRefresh(changedTarget, new Set()).refresh).toBe(false);
+  expect(reopens(changedTarget)).toBe(false);
   const ready = advanceCoreUpdate(watch, { type: 'status', status: status('complete'), buildTag: targetTag });
   expect(ready?.phase).toBe('ready');
   const unrelated = advanceCoreUpdate(ready, {
@@ -237,7 +226,7 @@ test('refresh restores the recorded target and stage but requires fresh readines
     buildTag: targetTag,
   });
   expect(unrelated?.phase).toBe('checking');
-  expect(claimCoreRefresh(unrelated, new Set()).refresh).toBe(false);
+  expect(reopens(unrelated)).toBe(false);
 });
 
 const restoredTag = 'v0.1.0-beta.78';
@@ -258,7 +247,7 @@ test.each(['rolled-back', 'aborted'] as const)(
     expect(coreUpdateTitle('returned')).toBe('Orbis is ready');
     expect(observed.job?.state).toBe(outcome === 'aborted' ? 'failed' : 'rolled-back');
     expect(observed.job?.message).toBe('The requested update failed.');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(true);
+    expect(reopens(watch)).toBe(true);
     expect(advanceCoreUpdate(null, { type: 'status', status: observed, buildTag: restoredTag })).toBeNull();
   },
 );
@@ -279,12 +268,12 @@ test('rollback proof must be fresh, enrolled, healthy and bound to the exact job
   ]) {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: { ...returnedStatus(), ...overrides }, buildTag: restoredTag });
     expect(watch?.phase).not.toBe('returned');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   }
   for (const buildTag of [undefined, targetTag, 'private']) {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: returnedStatus(), buildTag });
     expect(watch?.phase).toBe('failed');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   }
 });
 
@@ -299,12 +288,12 @@ test('only positively aborted failures can return; interrupted or missing stages
   for (const [state, phase] of [
     ['failed', undefined],
     ['failed', null],
-    ['failed', 'staged'],
+    ['failed', 'installing'],
     ['interrupted', 'aborted'],
   ] as const) {
     const watch = advanceCoreUpdate(accepted(), { type: 'status', status: returnedStatus(state, phase), buildTag: restoredTag });
     expect(watch?.phase).toBe('failed');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   }
 });
 
@@ -316,7 +305,7 @@ test('a provisional failed observation can return only after new matching proof,
   const resumed = resumeCoreUpdate({ jobId: id, operation: 'update', targetTag, corePhase: 'returned' });
   expect(resumed?.phase).toBe('checking');
   expect(resumed?.returnedTag).toBeUndefined();
-  expect(claimCoreRefresh(resumed, new Set()).refresh).toBe(false);
+  expect(reopens(resumed)).toBe(false);
   for (const observed of [
     returnedStatus('interrupted'),
     returnedStatus('failed'),
@@ -324,6 +313,6 @@ test('a provisional failed observation can return only after new matching proof,
   ]) {
     const watch = advanceCoreUpdate(returned, { type: 'status', status: observed, buildTag: restoredTag });
     expect(watch?.phase).not.toBe('returned');
-    expect(claimCoreRefresh(watch, new Set()).refresh).toBe(false);
+    expect(reopens(watch)).toBe(false);
   }
 });

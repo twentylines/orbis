@@ -1,9 +1,8 @@
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { IconAdjustmentsCode } from '@tabler/icons-react';
-import clsx from 'clsx';
 import type React from 'react';
-import { Suspense, lazy, useRef, useState } from 'react';
+import { Suspense, lazy, useRef, useState, type ComponentProps } from 'react';
 import { Controller, useForm, type RegisterOptions } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -11,9 +10,7 @@ import { Tooltip } from 'react-tooltip';
 import validator from 'validator';
 import { type } from 'arktype';
 import './user-settings-form.css';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
-import { THEME_COLOR_ENUM } from '../color-selector/color-selector';
-import { THEME_BASE_ENUM, type ThemeBase } from '../theme-base-selector/theme-base-selector';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { TimeZoneSuspense } from '@/components/timezone-selector/timezone.suspense';
 import { useSettingsPreferenceActivity } from '../../pages/settings-save';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
@@ -26,19 +23,13 @@ const TimeZoneSelector = lazy(() =>
   })),
 );
 
-const LOG_LEVEL_ENUM = {
-  debug: 'debug',
-  info: 'info',
-  warn: 'warn',
-  error: 'error',
-} as const;
-type LogLevel = (typeof LOG_LEVEL_ENUM)[keyof typeof LOG_LEVEL_ENUM];
+const logLevels = ['debug', 'info', 'warn', 'error'] as const;
+type LogLevel = (typeof logLevels)[number];
 
 const settingsSchema = type({
   appsRepoUrl: 'string?',
   localDomain: 'string?',
   guestDashboard: 'boolean?',
-  allowAutoThemes: 'boolean?',
   timeZone: 'string?',
   advancedSettings: 'boolean?',
   internalIp: 'string.ip.v4?',
@@ -51,16 +42,13 @@ const settingsSchema = type({
   domain: 'string?',
   appDataPath: 'string?',
   forwardAuthUrl: 'string.url?',
-  logLevel: type.enumerated(...Object.values(LOG_LEVEL_ENUM)).optional(),
-  themeColor: type.enumerated(...Object.values(THEME_COLOR_ENUM)).optional(),
-  themeBase: type.enumerated(...Object.values(THEME_BASE_ENUM)).optional(),
+  logLevel: type.enumerated(...logLevels).optional(),
 });
 
 export type SettingsFormValues = {
   appsRepoUrl?: string;
   localDomain?: string;
   guestDashboard?: boolean;
-  allowAutoThemes?: boolean;
   timeZone?: string;
   advancedSettings?: boolean;
   internalIp?: string;
@@ -74,12 +62,9 @@ export type SettingsFormValues = {
   appDataPath?: string;
   forwardAuthUrl?: string;
   logLevel?: LogLevel;
-  themeColor?: string;
-  themeBase?: string;
 };
 
 interface IProps {
-  currentBaseTheme?: ThemeBase;
   onSubmit: (values: SettingsFormValues) => void | Promise<void>;
   initialValues?: Partial<SettingsFormValues>;
   signal?: AbortSignal;
@@ -163,6 +148,33 @@ export const UserSettingsForm = (props: IProps) => {
     },
   });
 
+  const hinted = (name: string, label: string, hint: string) => (
+    <>
+      {label}
+      <Tooltip className="tooltip" anchorSelect={`.${name}-hint`}>
+        {hint}
+      </Tooltip>
+      <span className={`ms-1 form-help ${name}-hint`}>?</span>
+    </>
+  );
+  const textSetting = <K extends Exclude<Field, 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig'>>(
+    field: K,
+    label: ReturnType<typeof hinted>,
+    placeholder: string,
+    { options, ...input }: Partial<ComponentProps<typeof Input>> & { options?: RegisterOptions<SettingsFormValues, K> } = {},
+  ) => (
+    <Input
+      {...preferenceInput(field, options)}
+      id={`setting-${field}`}
+      label={label}
+      error={errors[field]?.message}
+      placeholder={placeholder}
+      {...input}
+    />
+  );
+  const numeric = { type: 'number', options: { valueAsNumber: true } };
+  const required = { type: 'number', options: { valueAsNumber: true, required: true } };
+
   const downloadCertificate = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     window.open('/api/system/certificate');
@@ -176,15 +188,7 @@ export const UserSettingsForm = (props: IProps) => {
             <AutosavedSettingSwitch
               id="setting-guestDashboard"
               toggle={guestDashboard}
-              label={
-                <>
-                  {t('SETTINGS_GENERAL_GUEST_DASHBOARD')}
-                  <Tooltip className="tooltip" anchorSelect=".guest-dashboard-hint">
-                    {t('SETTINGS_GENERAL_GUEST_DASHBOARD_HINT')}
-                  </Tooltip>
-                  <span className={clsx('ms-1 form-help guest-dashboard-hint')}>?</span>
-                </>
-              }
+              label={hinted('guest-dashboard', t('SETTINGS_GENERAL_GUEST_DASHBOARD'), t('SETTINGS_GENERAL_GUEST_DASHBOARD_HINT'))}
             />
             {guestDashboardEnabled && guestDashboard.checked && (
               <Button asChild variant="outline">
@@ -198,34 +202,16 @@ export const UserSettingsForm = (props: IProps) => {
             <AutosavedSettingSwitch
               id="setting-advancedSettings"
               toggle={toggles['advanced-settings']}
-              label={
-                <>
-                  {t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE')}
-                  <Tooltip className="tooltip" anchorSelect=".advanced-settings-hint">
-                    {t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE')}
-                  </Tooltip>
-                  <span className={clsx('ms-1 form-help advanced-settings-hint')}>?</span>
-                </>
-              }
+              label={hinted('advanced-settings', t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE'), t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE'))}
             />
           </div>
         </div>
         <div className="mb-3">
-          <Input
-            {...preferenceInput('appsRepoUrl')}
-            id="setting-appsRepoUrl"
-            label={
-              <>
-                {t('SETTINGS_GENERAL_APPS_REPO')}
-                <Tooltip className="tooltip" anchorSelect=".apps-repo-hint">
-                  {t('SETTINGS_GENERAL_APPS_REPO_HINT')}
-                </Tooltip>
-                <span className={clsx('ms-1 form-help apps-repo-hint')}>?</span>
-              </>
-            }
-            error={errors.appsRepoUrl?.message}
-            placeholder="https://github.com/runtipi/runtipi-appstore"
-          />
+          {textSetting(
+            'appsRepoUrl',
+            hinted('apps-repo', t('SETTINGS_GENERAL_APPS_REPO'), t('SETTINGS_GENERAL_APPS_REPO_HINT')),
+            'https://github.com/runtipi/runtipi-appstore',
+          )}
         </div>
         <div>
           <Controller
@@ -249,22 +235,12 @@ export const UserSettingsForm = (props: IProps) => {
           />
         </div>
         <div className="mb-3">
-          <Input
-            {...preferenceInput('localDomain')}
-            id="setting-localDomain"
-            label={
-              <>
-                {t('SETTINGS_GENERAL_LOCAL_DOMAIN')}
-                <Tooltip className="tooltip" anchorSelect=".local-domain-hint">
-                  {t('SETTINGS_GENERAL_LOCAL_DOMAIN_HINT')}
-                </Tooltip>
-                <span className={clsx('ms-1 form-help local-domain-hint')}>?</span>
-              </>
-            }
-            error={errors.localDomain?.message}
-            placeholder="orbis.lan"
-            disabled={!advancedSettings || pending.has('localDomain')}
-          />
+          {textSetting(
+            'localDomain',
+            hinted('local-domain', t('SETTINGS_GENERAL_LOCAL_DOMAIN'), t('SETTINGS_GENERAL_LOCAL_DOMAIN_HINT')),
+            'orbis.lan',
+            { disabled: !advancedSettings || pending.has('localDomain') },
+          )}
           <Button id="setting-certificate" className="mt-2 mb-2" onClick={downloadCertificate}>
             {t('SETTINGS_GENERAL_DOWNLOAD_CERTIFICATE')}
           </Button>
@@ -281,187 +257,63 @@ export const UserSettingsForm = (props: IProps) => {
                 id="setting-persistTraefikConfig"
                 className="mb-3"
                 toggle={toggles['persist-proxy']}
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG')}
-                    <Tooltip className="tooltip" anchorSelect=".persist-traefik-config-hint">
-                      {t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help persist-traefik-config-hint')}>?</span>
-                  </>
-                }
+                label={hinted(
+                  'persist-traefik-config',
+                  t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG'),
+                  t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG_HINT'),
+                )}
               />
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('domain')}
-                id="setting-domain"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_DOMAIN')}
-                    <Tooltip className="tooltip" anchorSelect=".domain-hint">
-                      {t('SETTINGS_GENERAL_DOMAIN_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help domain-hint')}>?</span>
-                  </>
-                }
-                error={errors.domain?.message}
-                placeholder="example.com"
-              />
+              {textSetting('domain', hinted('domain', t('SETTINGS_GENERAL_DOMAIN'), t('SETTINGS_GENERAL_DOMAIN_HINT')), 'example.com')}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('internalIp')}
-                id="setting-internalIp"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_INTERNAL_IP')}
-                    <Tooltip className="tooltip" anchorSelect=".internal-ip-hint">
-                      {t('SETTINGS_GENERAL_INTERNAL_IP_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help internal-ip-hint')}>?</span>
-                  </>
-                }
-                error={errors.internalIp?.message}
-                placeholder="192.168.1.1"
-              />
+              {textSetting(
+                'internalIp',
+                hinted('internal-ip', t('SETTINGS_GENERAL_INTERNAL_IP'), t('SETTINGS_GENERAL_INTERNAL_IP_HINT')),
+                '192.168.1.1',
+              )}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('listenIp')}
-                id="setting-listenIp"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_LISTEN_IP')}
-                    <Tooltip className="tooltip" anchorSelect=".listen-ip-hint">
-                      {t('SETTINGS_GENERAL_LISTEN_IP_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help listen-ip-hint')}>?</span>
-                  </>
-                }
-                error={errors.listenIp?.message}
-                placeholder="0.0.0.0"
-              />
+              {textSetting('listenIp', hinted('listen-ip', t('SETTINGS_GENERAL_LISTEN_IP'), t('SETTINGS_GENERAL_LISTEN_IP_HINT')), '0.0.0.0')}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('port', {
-                  valueAsNumber: true,
-                })}
-                id="setting-port"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_PORT')}
-                    <Tooltip className="tooltip" anchorSelect=".port-hint">
-                      {t('SETTINGS_GENERAL_PORT_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help port-hint')}>?</span>
-                  </>
-                }
-                error={errors.port?.message}
-                placeholder="80"
-                type="number"
-                max={65535}
-              />
+              {textSetting('port', hinted('port', t('SETTINGS_GENERAL_PORT'), t('SETTINGS_GENERAL_PORT_HINT')), '80', { ...numeric, max: 65535 })}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('sslPort', {
-                  valueAsNumber: true,
-                })}
-                id="setting-sslPort"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_SSL_PORT')}
-                    <Tooltip className="tooltip" anchorSelect=".sslPort-hint">
-                      {t('SETTINGS_GENERAL_SSL_PORT_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help sslPort-hint')}>?</span>
-                  </>
-                }
-                error={errors.sslPort?.message}
-                placeholder="443"
-                type="number"
-                max={65535}
-              />
+              {textSetting('sslPort', hinted('sslPort', t('SETTINGS_GENERAL_SSL_PORT'), t('SETTINGS_GENERAL_SSL_PORT_HINT')), '443', {
+                ...numeric,
+                max: 65535,
+              })}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('eventsTimeout', {
-                  valueAsNumber: true,
-                  required: true,
-                })}
-                id="setting-eventsTimeout"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_EVENTS_TIMEOUT')}
-                    <Tooltip className="tooltip" anchorSelect=".events-timeout-hint">
-                      {t('SETTINGS_GENERAL_EVENTS_TIMEOUT_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help events-timeout-hint')}>?</span>
-                  </>
-                }
-                error={errors.eventsTimeout?.message}
-                placeholder="5"
-                type="number"
-              />
+              {textSetting(
+                'eventsTimeout',
+                hinted('events-timeout', t('SETTINGS_GENERAL_EVENTS_TIMEOUT'), t('SETTINGS_GENERAL_EVENTS_TIMEOUT_HINT')),
+                '5',
+                required,
+              )}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('maxBackups', {
-                  valueAsNumber: true,
-                  required: true,
-                })}
-                id="setting-maxBackups"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_MAX_BACKUPS')}
-                    <Tooltip className="tooltip" anchorSelect=".max-backups-hint">
-                      {t('SETTINGS_GENERAL_MAX_BACKUPS_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help max-backups-hint')}>?</span>
-                  </>
-                }
-                error={errors.maxBackups?.message}
-                placeholder="5"
-                type="number"
-                min={0}
-                max={100}
-              />
+              {textSetting('maxBackups', hinted('max-backups', t('SETTINGS_GENERAL_MAX_BACKUPS'), t('SETTINGS_GENERAL_MAX_BACKUPS_HINT')), '5', {
+                ...required,
+                min: 0,
+                max: 100,
+              })}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('appDataPath')}
-                id="setting-appDataPath"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_APP_DATA_PATH')}
-                    <Tooltip className="tooltip" anchorSelect=".app-data-path-hint">
-                      {t('SETTINGS_GENERAL_APP_DATA_PATH_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help app-data-path-hint')}>?</span>
-                  </>
-                }
-                error={errors.appDataPath?.message}
-                placeholder="/path/to/app/data"
-              />
+              {textSetting(
+                'appDataPath',
+                hinted('app-data-path', t('SETTINGS_GENERAL_APP_DATA_PATH'), t('SETTINGS_GENERAL_APP_DATA_PATH_HINT')),
+                '/path/to/app/data',
+              )}
             </div>
             <div className="mb-3">
-              <Input
-                {...preferenceInput('forwardAuthUrl')}
-                id="setting-forwardAuthUrl"
-                label={
-                  <>
-                    {t('SETTINGS_GENERAL_FORWARD_AUTH_URL')}
-                    <Tooltip className="tooltip" anchorSelect=".forward-auth-url-hint">
-                      {t('SETTINGS_GENERAL_FORWARD_AUTH_URL_HINT')}
-                    </Tooltip>
-                    <span className={clsx('ms-1 form-help forward-auth-url-hint')}>?</span>
-                  </>
-                }
-                error={errors.forwardAuthUrl?.message}
-                placeholder="https://auth.example.com"
-              />
+              {textSetting(
+                'forwardAuthUrl',
+                hinted('forward-auth-url', t('SETTINGS_GENERAL_FORWARD_AUTH_URL'), t('SETTINGS_GENERAL_FORWARD_AUTH_URL_HINT')),
+                'https://auth.example.com',
+              )}
             </div>
             <div className="mb-3">
               <Controller
@@ -483,7 +335,7 @@ export const UserSettingsForm = (props: IProps) => {
                       <SelectValue placeholder="Log level" />
                     </SelectTrigger>
                     <SelectContent>
-                      {Object.values(LOG_LEVEL_ENUM).map((level) => (
+                      {logLevels.map((level) => (
                         <SelectItem key={level} value={level}>
                           {level}
                         </SelectItem>

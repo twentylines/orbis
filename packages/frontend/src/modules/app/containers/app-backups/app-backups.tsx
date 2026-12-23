@@ -1,3 +1,4 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import {
   backupAppMutation,
@@ -11,15 +12,13 @@ import { TablePagination } from '@/components/ui/TablePagination/TablePagination
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { downloadAppBackup } from '@/modules/system-backups/backup-api';
 import type { AppBackup, AppInfo, AppStatus } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
+import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query';
 import React from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { BackupDetails } from '../../components/backup-details/backup-details';
-import { BackupAppDialog } from '../../components/dialogs/backup-app-dialog/backup-app-dialog';
-import { DeleteAppBackupDialog } from '../../components/dialogs/delete-backup-dialog/delete-backup-dialog';
-import { RestoreAppDialog } from '../../components/dialogs/restore-app-dialog/restore-app-dialog';
+import { ConfirmDialog } from '../../components/dialogs/confirm-dialog';
 import { UploadBackupDialog } from '../../components/dialogs/upload-backup-dialog/upload-backup-dialog';
 
 type Props = {
@@ -27,8 +26,19 @@ type Props = {
   status: AppStatus;
 };
 
+const SelectedBackup = ({ backup, tone, warning }: { backup: AppBackup | null; tone: string; warning: string }) => (
+  <>
+    <div className="backup-dialog-warning">
+      <IconAlertTriangle className={`icon ${tone}`} aria-hidden="true" />
+      <p>{warning}</p>
+    </div>
+    {backup ? <BackupDetails backup={backup} /> : null}
+  </>
+);
+
 export const AppBackups = ({ info, status }: Props) => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const [page, setPage] = React.useState(1);
   const [selectedBackup, setSelectedBackup] = React.useState<AppBackup | null>(null);
   const stopDownload = React.useRef<(() => void) | undefined>(undefined);
@@ -45,28 +55,25 @@ export const AppBackups = ({ info, status }: Props) => {
   });
 
   const backupMeta = { invalidates: appDetailsChanged(info.urn) };
-  const onError = (error: TranslatableError) => {
-    toast.error(t(error.message, error.intlParams));
-  };
   const backupApp = useMutation({
     ...backupAppMutation(),
     meta: backupMeta,
     onMutate: backupModalDisclosure.close,
-    onError,
+    onError: showError,
   });
 
   const restoreAppBackup = useMutation({
     ...restoreAppBackupMutation(),
     meta: backupMeta,
     onMutate: restoreModalDisclosure.close,
-    onError,
+    onError: showError,
   });
 
   const deleteAppBackup = useMutation({
     ...deleteAppBackupMutation(),
     meta: backupMeta,
     onMutate: deleteBackupModalDisclosure.close,
-    onError,
+    onError: showError,
   });
 
   const uploadBackup = useMutation({
@@ -81,18 +88,9 @@ export const AppBackups = ({ info, status }: Props) => {
     },
   });
 
-  const handleUploadConfirm = (file: File) => {
-    uploadBackup.mutate({ body: { file }, path: { urn: info.urn } });
-  };
-
-  const handleRestoreClick = (backup: AppBackup) => {
+  const openFor = (backup: AppBackup, disclosure: ReturnType<typeof useDisclosure>) => {
     setSelectedBackup(backup);
-    restoreModalDisclosure.open();
-  };
-
-  const handleDeleteClick = (backup: AppBackup) => {
-    setSelectedBackup(backup);
-    deleteBackupModalDisclosure.open();
+    disclosure.open();
   };
 
   const handleDownloadClick = (backup: AppBackup) => {
@@ -138,10 +136,16 @@ export const AppBackups = ({ info, status }: Props) => {
                 <Button size="sm" variant="ghost" onClick={() => handleDownloadClick(backup)} disabled={disableActions}>
                   {t('APP_BACKUP_DOWNLOAD')}
                 </Button>
-                <Button size="sm" variant="ghost" onClick={() => handleRestoreClick(backup)} disabled={disableActions}>
+                <Button size="sm" variant="ghost" onClick={() => openFor(backup, restoreModalDisclosure)} disabled={disableActions}>
                   {t('APP_RESTORE_SUBMIT')}
                 </Button>
-                <Button size="sm" intent="danger" variant="ghost" onClick={() => handleDeleteClick(backup)} disabled={disableActions}>
+                <Button
+                  size="sm"
+                  intent="danger"
+                  variant="ghost"
+                  onClick={() => openFor(backup, deleteBackupModalDisclosure)}
+                  disabled={disableActions}
+                >
                   {t('DELETE_BACKUP_MODAL_SUBMIT')}
                 </Button>
               </div>
@@ -162,26 +166,47 @@ export const AppBackups = ({ info, status }: Props) => {
           />
         </div>
       ) : null}
-      <BackupAppDialog
-        info={info}
+      <ConfirmDialog
+        size="sm"
+        title={t('APP_BACKUP_TITLE', { name: info.name })}
+        submitLabel={t('APP_BACKUP_SUBMIT')}
+        intent="success"
         isOpen={backupModalDisclosure.isOpen}
         onClose={backupModalDisclosure.close}
         onConfirm={() => backupApp.mutate({ path: { urn: info.urn } })}
-      />
-      <RestoreAppDialog
-        appName={info.name}
-        backup={selectedBackup}
+      >
+        <span className="text-muted">{t('APP_BACKUP_SUBTITLE')}</span>
+      </ConfirmDialog>
+      <ConfirmDialog
+        size="md"
+        className="backup-dialog"
+        title={t('APP_RESTORE_TITLE', { name: info.name })}
+        submitLabel={t('APP_RESTORE_SUBMIT')}
+        intent="warning"
         isOpen={restoreModalDisclosure.isOpen}
         onClose={restoreModalDisclosure.close}
         onConfirm={() => selectedBackup && restoreAppBackup.mutate({ path: { urn: info.urn }, body: { filename: selectedBackup.id } })}
-      />
-      <DeleteAppBackupDialog
-        backup={selectedBackup}
+      >
+        <SelectedBackup backup={selectedBackup} tone="text-warning" warning={t('APP_RESTORE_SUBTITLE')} />
+      </ConfirmDialog>
+      <ConfirmDialog
+        type="danger"
+        size="md"
+        className="backup-dialog"
+        title={t('DELETE_BACKUP_MODAL_TITLE')}
+        submitLabel={t('DELETE_BACKUP_MODAL_SUBMIT')}
+        intent="danger"
         isOpen={deleteBackupModalDisclosure.isOpen}
         onClose={deleteBackupModalDisclosure.close}
         onConfirm={() => selectedBackup && deleteAppBackup.mutate({ path: { urn: info.urn }, body: { filename: selectedBackup.id } })}
+      >
+        <SelectedBackup backup={selectedBackup} tone="text-danger" warning={t('DELETE_BACKUP_MODAL_SUBTITLE')} />
+      </ConfirmDialog>
+      <UploadBackupDialog
+        isOpen={uploadModalDisclosure.isOpen}
+        onClose={uploadModalDisclosure.close}
+        onConfirm={(file) => uploadBackup.mutate({ body: { file }, path: { urn: info.urn } })}
       />
-      <UploadBackupDialog isOpen={uploadModalDisclosure.isOpen} onClose={uploadModalDisclosure.close} onConfirm={handleUploadConfirm} />
     </div>
   );
 };

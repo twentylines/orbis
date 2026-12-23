@@ -1,3 +1,5 @@
+import { isRecord } from '@/common/values';
+import { startAfterResponse } from '@/common/start-after-response';
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
@@ -13,28 +15,20 @@ export class SettingsBackupsController {
   @Get()
   list(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     response.setHeader('Cache-Control', 'no-store');
-    return this.backups.list(backupOperator(request), request);
+    backupOperator(request);
+    return this.backups.list();
   }
 
   @Post()
   @HttpCode(202)
   @Throttle({ default: { limit: 3, ttl: 60_000 } })
   async create(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
-    if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BadRequestException('Choose what to include in your backup.');
+    if (!isRecord(body)) throw new BadRequestException('Choose what to include in your backup.');
     const { selection, ...proof } = body as Record<string, unknown>;
     const credentials = backupCredentials(proof, Object.hasOwn(proof, 'passphrase'));
     const accepted = await this.backups.create(backupOperator(request), request, credentials, selection, credentials.passphrase);
     response.setHeader('Cache-Control', 'no-store');
-    let started = false;
-    const start = () => {
-      if (!started) {
-        started = true;
-        accepted.start();
-      }
-    };
-    response.once('finish', start);
-    response.once('close', start);
-    if (request.aborted || response.destroyed) start();
+    startAfterResponse(request, response, accepted.start);
     return accepted.job;
   }
 
@@ -69,7 +63,7 @@ export class SettingsBackupsController {
   @HttpCode(200)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   async download(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Param('id') id: string, @Body() body: unknown) {
-    if (request.nativeDownloadAuthorized && body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0) {
+    if (request.nativeDownloadAuthorized && isRecord(body) && Object.keys(body).length === 0) {
       return this.downloadSession(request, response, id);
     }
     const result = await this.backups.download(id, backupOperator(request), request, backupCredentials(body));

@@ -1,3 +1,4 @@
+import { absent, isMissing } from '@/common/read-private-file';
 import type { ModuleRef } from '@nestjs/core';
 import fs from 'node:fs/promises';
 import { resetOperationActive, backupMaintenanceLeaseHeld } from '@/common/backup-maintenance';
@@ -10,6 +11,9 @@ import type { AppUrn } from '@runtipi/common/types';
 import { AppLifecycleCommand } from './command';
 
 export class UninstallAppCommand extends AppLifecycleCommand {
+  /** Its first install failed and is already gone from Docker, and it may have no Compose file yet. */
+  unfinished = false;
+
   constructor(
     moduleRef: ModuleRef,
     docker: Dockerode,
@@ -44,15 +48,17 @@ export class UninstallAppCommand extends AppLifecycleCommand {
           if (containers.length || networks.length || volumes.Volumes.length) throw new Error('App resources still exist.');
           // rmdir also refuses a directory populated after the check.
           for (const target of [appInstalledDir, appDataDir]) {
-            await fs.rmdir(target).catch((error: NodeJS.ErrnoException) => {
-              if (error.code !== 'ENOENT') throw error;
-            });
+            await fs.rmdir(target).catch(absent);
           }
           await finish();
           return { success: true, message: 'Removed incomplete app installation.' };
         }
       }
-      await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
+      try {
+        await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
+      } catch (error) {
+        if (!this.unfinished) throw error;
+      }
       const remaining = await this.docker.listContainers({
         all: true,
         filters,
@@ -75,7 +81,7 @@ async function emptyDirectory(target: string) {
   try {
     return (await fs.lstat(target)).isDirectory() && (await fs.readdir(target)).length === 0;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return true;
+    if (isMissing(error)) return true;
     throw error;
   }
 }

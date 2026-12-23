@@ -2,15 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { Client, Pool, type PoolConfig } from 'pg';
 
-export const ConsumerStatus = {
-  ACK: 0,
-  REQUEUE: 1,
-  DROP: 2,
-  DEFER: 3,
-} as const;
-
-export type ConsumerStatusValue = (typeof ConsumerStatus)[keyof typeof ConsumerStatus];
-
 export class QueueError extends Error {
   public readonly code: string;
 
@@ -31,29 +22,21 @@ export class QueueConnectionError extends QueueError {
 export type QueueDelivery = {
   body: unknown;
   headers?: Record<string, unknown>;
+  /** An earlier attempt had begun. */
   redelivered: boolean;
+  /** Records for good that this attempt begins. Only a consumer that `begins` has it, and nothing may change before. */
+  begin?: () => Promise<void>;
+  /** What an earlier attempt of the same job saved. */
+  checkpoint?: unknown;
+  saveCheckpoint?: (value: unknown) => Promise<void>;
   verifyClaim?: () => Promise<boolean>;
 };
 
+/** A deferred job goes back to the queue without spending an attempt. */
 export type ConsumerHandler = (
   req: QueueDelivery,
   reply: (response: unknown) => Promise<void>,
-) => Promise<ConsumerStatusValue | undefined> | Promise<void> | ConsumerStatusValue | void;
-
-export type QueueConsumer = {
-  start: () => void;
-  close: () => Promise<void>;
-};
-
-export type QueueRPCClient = {
-  send: (envelope: { routingKey: string; headers?: Record<string, unknown> }, body: unknown) => Promise<{ body: unknown }>;
-  close: () => Promise<void>;
-};
-
-export type QueuePublisher = {
-  send: (envelope: { exchange: string; routingKey: string; durable?: boolean }, body: unknown) => Promise<void>;
-  close: () => Promise<void>;
-};
+) => Promise<'defer' | undefined> | Promise<void> | 'defer' | void;
 
 export type PgQueueConnectionOptions = {
   host: string;
@@ -61,6 +44,8 @@ export type PgQueueConnectionOptions = {
   user: string;
   password: string;
   database: string;
+  /** Only one Orbis runs, so whatever is still claimed when it starts belongs to one that was killed. */
+  onlyOne?: boolean;
   leaseMs?: number;
   heartbeatMs?: number;
   pollFallbackMs?: number;
@@ -88,7 +73,6 @@ export type PgClientLike = {
     (event: 'end', listener: () => void): unknown;
     (event: 'notification', listener: (message: { channel: string; payload?: string }) => void): unknown;
   };
-  removeAllListeners?: (event?: string) => unknown;
 };
 
 type JobRow = {
@@ -99,6 +83,7 @@ type JobRow = {
   attempts: number;
   max_attempts: number;
   locked_by: string;
+  result: unknown;
 };
 
 type Waiter = {
@@ -145,41 +130,50 @@ WITH next_job AS (
 )
 UPDATE orbis_queue_jobs q
 SET status = 'processing',
-    attempts = q.attempts + 1,
+    attempts = q.attempts + $4,
     locked_by = $2,
     locked_at = NOW(),
     lease_expires_at = clock_timestamp() + ($3 * INTERVAL '1 millisecond'),
     updated_at = NOW()
 FROM next_job
 WHERE q.id = next_job.id
-RETURNING q.id, q.queue_name, q.payload, q.headers, q.attempts, q.max_attempts, q.locked_by
+RETURNING q.id, q.queue_name, q.payload, q.headers, q.attempts, q.max_attempts, q.locked_by, q.result
 `;
 
 const OWNED = "id = $1 AND status = 'processing' AND locked_by = $2 AND lease_expires_at > clock_timestamp()";
 type StoredReply = { id: string; status: 'completed' | 'failed'; result: unknown; error_message: string | null };
 
-const VALID_QUEUE_NAME = /^[a-zA-Z0-9._-]{1,128}$/;
+const requireQueueName = (name: string) => {
+  if (!/^[a-zA-Z0-9._-]{1,128}$/.test(name)) throw new QueueError('INVALID_QUEUE', `Invalid queue name: ${name}`);
+};
+const MAX_ATTEMPTS = 3;
+const asError = (error: unknown) => (error instanceof Error ? error : new QueueConnectionError(String(error)));
 
 export class PgQueueConnection extends EventEmitter {
   public ready = false;
   private replyTimer?: ReturnType<typeof setTimeout>;
-  private readonly leaseMs: number;
-  private readonly heartbeatMs: number;
-  private readonly pollFallbackMs: number;
+  private takeOver: boolean;
+  /** @internal */
+  public readonly leaseMs: number;
+  /** @internal */
+  public readonly heartbeatMs: number;
+  /** @internal */
+  public readonly pollFallbackMs: number;
   private readonly config: PoolConfig;
   private readonly poolFactory: (config: PoolConfig) => PgPoolLike;
   private readonly clientFactory: (config: PoolConfig) => PgClientLike;
   private pool: PgPoolLike | null = null;
   private listener: PgClientLike | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private cleanupTimer: ReturnType<typeof setInterval> | null = null;
+  private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private cleanupTimer?: ReturnType<typeof setInterval>;
   private closed = false;
   private readonly waiters = new Map<string, Waiter>();
-  private readonly activeConsumers = new Map<string, Set<PgConsumerController>>();
+  private readonly consumers = new Set<PgConsumerController>();
   private readonly wakeListeners = new Map<string, Set<() => void>>();
 
   constructor(options: PgQueueConnectionOptions) {
     super();
+    this.takeOver = options.onlyOne ?? false;
     this.leaseMs = options.leaseMs ?? 60_000;
     this.heartbeatMs = options.heartbeatMs ?? Math.max(1, Math.floor(this.leaseMs / 4));
     this.pollFallbackMs = options.pollFallbackMs ?? 5_000;
@@ -203,14 +197,11 @@ export class PgQueueConnection extends EventEmitter {
     try {
       if (!this.pool) {
         this.pool = this.poolFactory(this.config);
-        this.pool.on?.('error', (error: unknown) => {
-          if (this.closed) return;
-          this.ready = false;
-          this.scheduleReconnect();
-          this.emit('error', error instanceof Error ? error : new QueueConnectionError(String(error)));
-        });
+        this.pool.on?.('error', (error: unknown) => this.disconnected(error));
       }
       await this.pool.query(SCHEMA_SQL);
+      if (this.takeOver) await this.pool.query("UPDATE orbis_queue_jobs SET lease_expires_at = clock_timestamp() WHERE status = 'processing'");
+      this.takeOver = false;
       await this.startListener();
       if (this.closed || this.reconnectTimer) return;
       this.ready = true;
@@ -219,17 +210,21 @@ export class PgQueueConnection extends EventEmitter {
       this.wakeAllQueues();
       void this.resolveFromDatabase([...this.waiters.keys()]);
     } catch (error) {
-      if (this.closed) return;
-      this.ready = false;
-      this.emit('error', error instanceof Error ? error : new QueueConnectionError(String(error)));
-      this.scheduleReconnect();
+      this.disconnected(error);
     }
+  }
+
+  private disconnected(error?: unknown) {
+    if (this.closed) return;
+    this.ready = false;
+    this.scheduleReconnect();
+    if (error !== undefined) this.emit('error', asError(error));
   }
 
   private scheduleReconnect() {
     if (this.closed || this.reconnectTimer) return;
     this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null;
+      this.reconnectTimer = undefined;
       void this.connect();
     }, 1000);
     this.reconnectTimer.unref?.();
@@ -248,28 +243,15 @@ export class PgQueueConnection extends EventEmitter {
 
   private async startListener() {
     if (this.closed) return;
-    if (this.listener) {
-      try {
-        this.listener.removeAllListeners?.();
-        await this.listener.end();
-      } catch {
-        // Ignore teardown error from broken socket.
-      }
-      this.listener = null;
-    }
+    await this.stopListener();
     if (this.closed) return;
     const client = this.clientFactory({ ...this.config, application_name: 'orbis-queue-listener' });
     this.listener = client;
     client.on('error', (error: unknown) => {
-      if (this.closed || this.listener !== client) return;
-      this.ready = false;
-      this.emit('error', error instanceof Error ? error : new QueueConnectionError(String(error)));
-      this.scheduleReconnect();
+      if (this.listener === client) this.disconnected(error);
     });
     client.on('end', () => {
-      if (this.closed || this.listener !== client) return;
-      this.ready = false;
-      this.scheduleReconnect();
+      if (this.listener === client) this.disconnected();
     });
     client.on('notification', (msg: unknown) => {
       if (this.closed || this.listener !== client || !msg || typeof msg !== 'object') return;
@@ -285,16 +267,19 @@ export class PgQueueConnection extends EventEmitter {
     await client.query('LISTEN orbis_queue_reply');
   }
 
+  private async stopListener() {
+    const listener = this.listener;
+    this.listener = null;
+    // Ending a broken socket can fail.
+    await listener?.end().catch(() => undefined);
+  }
+
   private wakeQueue(queueName: string) {
-    const listeners = this.wakeListeners.get(queueName);
-    if (!listeners) return;
-    for (const wake of listeners) wake();
+    for (const wake of this.wakeListeners.get(queueName) ?? []) wake();
   }
 
   private wakeAllQueues() {
-    for (const listeners of this.wakeListeners.values()) {
-      for (const wake of listeners) wake();
-    }
+    for (const queueName of this.wakeListeners.keys()) this.wakeQueue(queueName);
   }
 
   private scheduleReplyCheck() {
@@ -336,7 +321,9 @@ export class PgQueueConnection extends EventEmitter {
 
   private deliverResult(row: StoredReply) {
     const body = row.status === 'completed' ? row.result : { success: false, message: row.error_message ?? 'Queue job failed.' };
-    if (!this.settleWaiter(row.id, body)) return false;
+    const waiter = this.takeWaiter(row.id);
+    if (!waiter) return false;
+    waiter.resolve({ body });
     // Cleanup is independent of delivery. A failed delete leaves a terminal row for the sweeper.
     void this.pool?.query("DELETE FROM orbis_queue_jobs WHERE id = $1 AND status IN ('completed', 'failed')", [row.id]).catch(() => undefined);
     return true;
@@ -347,166 +334,63 @@ export class PgQueueConnection extends EventEmitter {
     void this.pool?.query(`SELECT pg_notify('${channel}', $1)`, [value]).catch(() => undefined);
   }
 
-  private settleWaiter(jobId: string, body: unknown) {
+  private takeWaiter(jobId: string) {
     const waiter = this.waiters.get(jobId);
-    if (!waiter) return false;
     this.waiters.delete(jobId);
-    if (waiter.timer) clearTimeout(waiter.timer);
-    waiter.resolve({ body });
-    return true;
+    clearTimeout(waiter?.timer);
+    return waiter;
   }
 
-  private rejectAllWaiters(error: Error) {
-    for (const [jobId, waiter] of this.waiters) {
-      this.waiters.delete(jobId);
-      if (waiter.timer) clearTimeout(waiter.timer);
-      waiter.reject(error);
-    }
-  }
-
-  public async queueDeclare(options: { queue: string; durable?: boolean; autoDelete?: boolean }): Promise<{
-    queue: string;
-    messageCount: number;
-    consumerCount: number;
-  }> {
-    if (this.closed || !this.ready || !this.pool) {
-      throw new QueueConnectionError('PostgreSQL queue connection is not ready.');
-    }
-    if (!VALID_QUEUE_NAME.test(options.queue)) {
-      throw new QueueError('INVALID_QUEUE', `Invalid queue name: ${options.queue}`);
-    }
-    const res = await this.pool.query<{ message_count: number | string }>(
-      "SELECT COUNT(*)::int AS message_count FROM orbis_queue_jobs WHERE queue_name = $1 AND status IN ('pending', 'processing')",
-      [options.queue],
+  /** The requests of a queue that no worker finished yet. */
+  public async unfinishedRequests(queue: string): Promise<Set<string>> {
+    if (!this.ready && !this.closed) await new Promise<void>((resolve) => this.once('connection', resolve));
+    if (this.closed || !this.pool) throw new QueueConnectionError('PostgreSQL queue connection is not ready.');
+    const { rows } = await this.pool.query<{ request: string }>(
+      `SELECT payload->>'requestId' AS request FROM orbis_queue_jobs
+       WHERE queue_name = $1 AND status IN ('pending', 'processing') AND payload ? 'requestId'`,
+      [queue],
     );
-    const count = res.rows[0]?.message_count;
-    if (
-      (typeof count !== 'number' && (typeof count !== 'string' || !/^\d+$/.test(count))) ||
-      !Number.isSafeInteger(Number(count)) ||
-      Number(count) < 0
-    )
-      throw new QueueError('INVALID_COUNT', 'Queue depth could not be verified.');
-    const activeSet = this.activeConsumers.get(options.queue);
-    let consumerCount = 0;
-    if (activeSet) {
-      for (const consumer of activeSet) {
-        if (consumer.isRunning()) consumerCount++;
+    return new Set(rows.map(({ request }) => request));
+  }
+
+  /** Saves a job and waits for its result. A lost connection delays the answer; the job itself stays in the queue. */
+  public async request(queueName: string, body: unknown, options: { headers?: Record<string, unknown>; timeout?: number } = {}) {
+    if (this.closed || !this.ready || !this.pool) throw new QueueConnectionError('Queue connection is not available.');
+    requireQueueName(queueName);
+    const { headers, timeout = 5 * 60_000 } = options;
+    const jobId = randomUUID();
+    const waiter = Promise.withResolvers<{ body: unknown }>();
+    this.waiters.set(jobId, waiter);
+    // Keep admission held until the INSERT settles, even if the connection closes meanwhile.
+    const response = waiter.promise.catch((error: Error) => error);
+    try {
+      await this.pool.query(
+        `INSERT INTO orbis_queue_jobs (id, queue_name, payload, headers, status, max_attempts)
+         VALUES ($1, $2, $3::jsonb, $4::jsonb, 'pending', $5)`,
+        [jobId, queueName, JSON.stringify(body), headers ? JSON.stringify(headers) : null, MAX_ATTEMPTS],
+      );
+      this.wakeQueue(queueName);
+      this.notify('orbis_queue_wake', queueName);
+      this.scheduleReplyCheck();
+      const pending = this.waiters.get(jobId);
+      if (pending) {
+        pending.timer = setTimeout(() => void this.checkTimeout(jobId, timeout), timeout);
+        pending.timer.unref?.();
       }
+    } catch (error) {
+      this.takeWaiter(jobId)?.reject(new QueueConnectionError(error instanceof Error ? error.message : String(error)));
     }
-    return {
-      queue: options.queue,
-      messageCount: Number(count),
-      consumerCount,
-    };
+    const result = await response;
+    if (result instanceof Error) throw result;
+    return result;
   }
 
-  public createPublisher(_options?: unknown): QueuePublisher {
-    let closed = false;
-    return {
-      send: async (envelope, body) => {
-        if (closed || this.closed) throw new QueueConnectionError('Queue publisher is closed.');
-        // Local observers only. Do not broadcast app configuration via PostgreSQL NOTIFY.
-        for (const listener of this.rawListeners('queue-event')) await listener.call(this, envelope, body);
-      },
-      close: async () => {
-        closed = true;
-      },
-    };
-  }
-
-  public createRPCClient(options: { timeout?: number; confirm?: boolean; maxAttempts?: number; queues?: unknown[] }): QueueRPCClient {
-    const defaultTimeout = options.timeout ?? 5 * 60_000;
-    const maxAttempts = options.maxAttempts ?? 3;
-    if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 2147483646) {
-      throw new QueueError('INVALID_ATTEMPTS', 'Invalid queue attempt limit.');
-    }
-    let clientClosed = false;
-    const clientWaiters = new Set<string>();
-
-    return {
-      send: async (envelope, body) => {
-        if (clientClosed || this.closed || !this.ready || !this.pool) {
-          throw new QueueConnectionError('Queue connection is not available.');
-        }
-        const queueName = envelope.routingKey;
-        if (!VALID_QUEUE_NAME.test(queueName)) {
-          throw new QueueError('INVALID_QUEUE', `Invalid queue name: ${queueName}`);
-        }
-        const jobId = randomUUID();
-        const values = [jobId, queueName, JSON.stringify(body), envelope.headers ? JSON.stringify(envelope.headers) : null, maxAttempts];
-        const waiterPromise = new Promise<{ body: unknown }>((resolve, reject) => {
-          const waiter: Waiter = {
-            resolve: (value) => {
-              clientWaiters.delete(jobId);
-              resolve(value);
-            },
-            reject: (err) => {
-              clientWaiters.delete(jobId);
-              reject(err);
-            },
-          };
-          this.waiters.set(jobId, waiter);
-          clientWaiters.add(jobId);
-        });
-
-        // Keep admission held until the INSERT settles, even if the caller disconnects meanwhile.
-        const response = waiterPromise.catch((error: Error) => error);
-        try {
-          await this.pool.query(
-            `INSERT INTO orbis_queue_jobs (id, queue_name, payload, headers, status, max_attempts)
-             VALUES ($1, $2, $3::jsonb, $4::jsonb, 'pending', $5)`,
-            values,
-          );
-          this.wakeQueue(queueName);
-          this.notify('orbis_queue_wake', queueName);
-          this.scheduleReplyCheck();
-          const waiter = this.waiters.get(jobId);
-          if (waiter && defaultTimeout > 0 && Number.isFinite(defaultTimeout)) {
-            waiter.timer = setTimeout(() => void this.checkTimeout(jobId, defaultTimeout), defaultTimeout);
-            waiter.timer.unref?.();
-          }
-        } catch (error) {
-          const waiter = this.waiters.get(jobId);
-          this.waiters.delete(jobId);
-          waiter?.reject(error instanceof QueueError ? error : new QueueConnectionError(error instanceof Error ? error.message : String(error)));
-        }
-        const result = await response;
-        if (result instanceof Error) throw result;
-        return result;
-      },
-      close: async () => {
-        clientClosed = true;
-        for (const jobId of [...clientWaiters]) {
-          const waiter = this.waiters.get(jobId);
-          if (waiter) {
-            this.waiters.delete(jobId);
-            if (waiter.timer) clearTimeout(waiter.timer);
-            waiter.reject(new QueueConnectionError('Queue client closed.'));
-          }
-        }
-        clientWaiters.clear();
-      },
-    };
-  }
-
-  public createConsumer(options: { queue: string; concurrency?: number; queueOptions?: unknown }, handler: ConsumerHandler): QueueConsumer {
-    const queueName = options.queue;
-    if (!VALID_QUEUE_NAME.test(queueName)) {
-      throw new QueueError('INVALID_QUEUE', `Invalid queue name: ${queueName}`);
-    }
-    const concurrency = Math.max(1, options.concurrency ?? 1);
-    const controller = new PgConsumerController(this, queueName, concurrency, handler);
-    let set = this.activeConsumers.get(queueName);
-    if (!set) {
-      set = new Set();
-      this.activeConsumers.set(queueName, set);
-    }
-    set.add(controller);
-    controller.start();
-    return {
-      start: () => controller.start(),
-      close: () => controller.close(),
-    };
+  public createConsumer(options: { queue: string; concurrency?: number; held?: boolean; begins?: boolean }, handler: ConsumerHandler) {
+    requireQueueName(options.queue);
+    const consumer = new PgConsumerController(this, options.queue, Math.max(1, options.concurrency ?? 1), handler, options.begins);
+    this.consumers.add(consumer);
+    if (!options.held) consumer.start();
+    return consumer;
   }
 
   /** @internal */
@@ -523,13 +407,13 @@ export class PgQueueConnection extends EventEmitter {
     };
   }
 
-  /** @internal */
-  public async _claimNext(queueName: string): Promise<JobRow | null> {
+  /** @internal A claim counts as an attempt, unless the consumer says itself when it begins. */
+  public async _claimNext(queueName: string, begins = false): Promise<JobRow | null> {
     if (this.closed || !this.ready || !this.pool) return null;
-    const { rows } = await this.pool.query<JobRow>(CLAIM_SQL, [queueName, randomUUID(), this.leaseMs]);
+    const { rows } = await this.pool.query<JobRow>(CLAIM_SQL, [queueName, randomUUID(), this.leaseMs, begins ? 0 : 1]);
     const job = rows[0];
     if (!job) return null;
-    if (job.attempts > job.max_attempts) {
+    if (job.attempts + (begins ? 1 : 0) > job.max_attempts) {
       await this._failJob(job, 'Queue attempt limit reached. Check the operation before retrying.');
       this.wakeQueue(queueName);
       return null;
@@ -547,6 +431,25 @@ export class PgQueueConnection extends EventEmitter {
       [job.id, job.locked_by, this.leaseMs],
     );
     return rowCount === 1;
+  }
+
+  /** @internal */
+  public async _beginJob(job: JobRow) {
+    const begun = await this.pool?.query(`UPDATE orbis_queue_jobs SET attempts = attempts + 1, updated_at = NOW() WHERE ${OWNED}`, [
+      job.id,
+      job.locked_by,
+    ]);
+    if (begun?.rowCount !== 1) throw new QueueError('STALE_CLAIM', 'Queue job ownership expired.');
+  }
+
+  /** @internal */
+  public async _saveCheckpoint(job: JobRow, value: unknown) {
+    const saved = await this.pool?.query(`UPDATE orbis_queue_jobs SET result = $3::jsonb, updated_at = NOW() WHERE ${OWNED}`, [
+      job.id,
+      job.locked_by,
+      JSON.stringify(value),
+    ]);
+    if (saved?.rowCount !== 1) throw new QueueError('STALE_CLAIM', 'Queue job ownership expired.');
   }
 
   private async finalize(job: JobRow, status: 'completed' | 'failed', response: unknown, message: string | null) {
@@ -571,26 +474,19 @@ export class PgQueueConnection extends EventEmitter {
   }
 
   /** @internal */
-  public async _failJob(job: JobRow, errorMessage: string, retryable = false) {
-    if (retryable && job.attempts < job.max_attempts) return this.returnToQueue(job, errorMessage);
+  public _failJob(job: JobRow, errorMessage: string) {
     return this.finalize(job, 'failed', null, errorMessage);
   }
 
-  /** @internal */
-  public _requeueJob(job: JobRow) {
-    // Shutdown deferrals occur before the handler runs. Only those can restore the attempt.
-    return this.returnToQueue(job, null);
-  }
-
-  private async returnToQueue(job: JobRow, error: string | null) {
+  /** @internal A job that no handler saw keeps its attempts. */
+  public async _requeueJob(job: JobRow, begins = false) {
     if (!this.pool) return false;
     const { rowCount } = await this.pool.query(
       `UPDATE orbis_queue_jobs
-       SET status = 'pending',
-           attempts = CASE WHEN $3::text IS NULL THEN GREATEST(0, attempts - 1) ELSE attempts END,
-           error_message = $3, locked_by = NULL, locked_at = NULL, lease_expires_at = NULL, updated_at = NOW()
+       SET status = 'pending', attempts = GREATEST(0, attempts - $3), error_message = NULL,
+           locked_by = NULL, locked_at = NULL, lease_expires_at = NULL, updated_at = NOW()
        WHERE ${OWNED}`,
-      [job.id, job.locked_by, error],
+      [job.id, job.locked_by, begins ? 0 : 1],
     );
     return rowCount === 1;
   }
@@ -600,53 +496,18 @@ export class PgQueueConnection extends EventEmitter {
     if (!this.closed) this.emit('worker-error', error);
   }
 
-  /** @internal */
-  public get _heartbeatMs() {
-    return this.heartbeatMs;
-  }
-
-  /** @internal */
-  public get _pollFallbackMs() {
-    return this.pollFallbackMs;
-  }
-
   public async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.ready = false;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.replyTimer) clearTimeout(this.replyTimer);
-    if (this.cleanupTimer) {
-      clearInterval(this.cleanupTimer);
-      this.cleanupTimer = null;
-    }
-    const consumers: PgConsumerController[] = [];
-    for (const set of this.activeConsumers.values()) {
-      for (const c of set) consumers.push(c);
-    }
-    await Promise.allSettled(consumers.map((c) => c.close()));
-    this.activeConsumers.clear();
-    this.rejectAllWaiters(new QueueConnectionError('Queue connection closed.'));
-    if (this.listener) {
-      try {
-        this.listener.removeAllListeners?.();
-        await this.listener.end();
-      } catch {
-        // Ignore teardown errors.
-      }
-      this.listener = null;
-    }
-    if (this.pool) {
-      try {
-        await this.pool.end();
-      } catch {
-        // Ignore teardown errors.
-      }
-      this.pool = null;
-    }
+    clearTimeout(this.reconnectTimer);
+    clearTimeout(this.replyTimer);
+    clearInterval(this.cleanupTimer);
+    await Promise.allSettled([...this.consumers].map((consumer) => consumer.close()));
+    for (const jobId of [...this.waiters.keys()]) this.takeWaiter(jobId)?.reject(new QueueConnectionError('Queue connection closed.'));
+    await this.stopListener();
+    await this.pool?.end().catch(() => undefined);
+    this.pool = null;
   }
 }
 
@@ -655,41 +516,47 @@ class PgConsumerController {
   private pumping?: Promise<void>;
   private pumpAgain = false;
   private readonly inFlight = new Set<Promise<void>>();
-  private pollTimer: ReturnType<typeof setInterval> | null = null;
-  private unregisterWake: (() => void) | null = null;
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private busyAt = 0;
+  private polledAt = 0;
+  private unregisterWake?: () => void;
 
   constructor(
     private readonly broker: PgQueueConnection,
     private readonly queueName: string,
     private readonly concurrency: number,
     private readonly handler: ConsumerHandler,
+    private readonly begins = false,
   ) {}
-
-  public isRunning() {
-    return this.running;
-  }
 
   public start() {
     if (this.running) return;
     this.running = true;
-    this.unregisterWake = this.broker._registerWake(this.queueName, () => this.triggerPump());
-    this.pollTimer = setInterval(() => this.triggerPump(), this.broker._pollFallbackMs);
+    const wake = () => {
+      this.busyAt = Date.now();
+      this.triggerPump();
+    };
+    this.unregisterWake = this.broker._registerWake(this.queueName, wake);
+    this.pollTimer = setInterval(() => this.poll(), this.broker.pollFallbackMs);
     this.pollTimer.unref?.();
+    wake();
+  }
+
+  /** Every job announces itself. This only finds what was missed, so a quiet queue is looked at once per lease. */
+  private poll() {
+    const now = Date.now();
+    const { leaseMs } = this.broker;
+    if (now - this.busyAt > 2 * leaseMs && now - this.polledAt < leaseMs) return;
+    this.polledAt = now;
     this.triggerPump();
   }
 
   public async close(): Promise<void> {
     this.running = false;
     this.unregisterWake?.();
-    this.unregisterWake = null;
-    if (this.pollTimer) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+    clearInterval(this.pollTimer);
     await this.pumping;
-    if (this.inFlight.size > 0) {
-      await Promise.allSettled([...this.inFlight]);
-    }
+    await Promise.allSettled([...this.inFlight]);
   }
 
   private triggerPump() {
@@ -708,20 +575,22 @@ class PgConsumerController {
         while (this.running && this.broker.ready && this.inFlight.size < this.concurrency) {
           let job: JobRow | null = null;
           try {
-            job = await this.broker._claimNext(this.queueName);
+            job = await this.broker._claimNext(this.queueName, this.begins);
           } catch (error) {
+            this.busyAt = Date.now();
             this.broker._workerError(error);
             break;
           }
           if (!job) break;
           if (!this.running || !this.broker.ready) {
-            await this.broker._requeueJob(job).catch((error) => this.broker._workerError(error));
+            await this.broker._requeueJob(job, this.begins).catch((error) => this.broker._workerError(error));
             break;
           }
           const task = this.execute(job).catch((error) => this.broker._workerError(error));
           this.inFlight.add(task);
           void task.finally(() => {
             this.inFlight.delete(task);
+            this.busyAt = Date.now();
             if (this.running) this.triggerPump();
           });
         }
@@ -744,7 +613,7 @@ class PgConsumerController {
       } finally {
         renewing = false;
       }
-    }, this.broker._heartbeatMs);
+    }, this.broker.heartbeatMs);
     heartbeat.unref?.();
 
     const reply = (response: unknown) => {
@@ -759,15 +628,16 @@ class PgConsumerController {
         {
           body: job.payload,
           headers: job.headers ?? undefined,
-          redelivered: job.attempts > 1,
+          redelivered: job.attempts > (this.begins ? 0 : 1),
+          ...(this.begins ? { begin: () => this.broker._beginJob(job) } : {}),
+          checkpoint: job.result ?? undefined,
+          saveCheckpoint: (value) => this.broker._saveCheckpoint(job, value),
           verifyClaim: () => this.broker._renewLease(job),
         },
         reply,
       );
       if (completion) await completion;
-      else if (status === ConsumerStatus.DEFER) await this.broker._requeueJob(job);
-      else if (status === ConsumerStatus.REQUEUE) await this.broker._failJob(job, 'Queue retry limit reached.', true);
-      else if (status === ConsumerStatus.DROP) await this.broker._failJob(job, 'Queue delivery was rejected.');
+      else if (status === 'defer') await this.broker._requeueJob(job, this.begins);
       else await reply({ success: true, message: '' });
     } catch (error) {
       // An ambiguous commit must never be overwritten with a second outcome.

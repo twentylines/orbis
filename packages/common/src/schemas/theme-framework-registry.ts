@@ -1,3 +1,4 @@
+import { freeze } from './utils/freeze.js';
 export const themeFrameworkApiVersion = 1 as const;
 export const themeFrameworkRuntimeAvailable = true as const;
 export const frameworkSlotIds = [
@@ -31,13 +32,6 @@ export const frameworkComponentIds = [
 ] as const;
 export type FrameworkComponentId = (typeof frameworkComponentIds)[number];
 type ComponentRegistration = { variants: readonly string[]; host: boolean; essentialSlots: readonly FrameworkSlotId[] };
-function freeze<T>(value: T): T {
-  if (value && typeof value === 'object') {
-    for (const child of Object.values(value)) freeze(child);
-    Object.freeze(value);
-  }
-  return value;
-}
 export const frameworkComponents: Readonly<Record<FrameworkComponentId, ComponentRegistration>> = freeze({
   'shell.system-bar': { variants: ['standard', 'compact', 'framed'], host: true, essentialSlots: [] },
   'shell.navigation': { variants: ['standard', 'compact', 'framed'], host: true, essentialSlots: ['shell.header', 'shell.footer', 'shell.sidebar'] },
@@ -167,10 +161,6 @@ export const frameworkEscapeAnchors = freeze([
   { id: 'escape.session', action: 'session.open', label: 'Account', layer: 'host-escape' },
   { id: 'escape.recovery', action: 'theme.recover', label: 'Default', layer: 'host-escape' },
 ] as const);
-export const frameworkLayoutAnchors = freeze({
-  'viewport.safe': { escapeLayer: 'host-escape', themeLayer: 'theme', clipped: false },
-  'parent.content': { overflow: 'auto', revealFocus: true, wrap: 'words' },
-});
 export const frameworkCoreLayout: Readonly<
   Record<FrameworkComponentId, { minWidth: number; minHeight: number; slots: readonly FrameworkSlotId[]; movable: boolean }>
 > = freeze(
@@ -191,5 +181,3 @@ export const frameworkCoreLayout: Readonly<
     ]),
   ) as unknown as Record<FrameworkComponentId, { minWidth: number; minHeight: number; slots: readonly FrameworkSlotId[]; movable: boolean }>,
 );
-
-export const frameworkLayerOrder = freeze(['theme', 'host-overlay', 'host-escape'] as const);

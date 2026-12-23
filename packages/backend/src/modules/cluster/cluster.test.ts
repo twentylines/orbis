@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConfigurationService } from '@/core/config/configuration.service';
+import { joinCluster } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
-import { clusterOrigin, CLUSTER_PROTOCOL, privateAddress, signedHeaders } from './cluster-transport';
+import { clusterOrigin, privateAddress, signedHeaders } from './cluster-transport';
 
 describe('cluster pairing and authority', () => {
   let root: string;
@@ -18,64 +19,47 @@ describe('cluster pairing and authority', () => {
   afterEach(async () => {
     await fs.rm(root, { recursive: true, force: true });
   });
-  const acceptance = (code: string) => ({
-    protocol: CLUSTER_PROTOCOL,
-    code,
-    adminId: '9adb06f2-0745-4d08-83cc-409a599fef41',
-    adminName: 'Admin',
-    clusterName: 'Home',
-    secret: '1'.repeat(64),
-  });
+  const admin = { id: '9adb06f2-0745-4d08-83cc-409a599fef41', name: 'Admin', secret: '1'.repeat(64) };
 
   it('persists identity, keeps secrets private, and never returns them in the public view', async () => {
     const first = await state.describe();
     const again = await new ClusterStateService(config).describe();
     expect(again.localId).toBe(first.localId);
-    const invitation = await state.invite();
+    const invitation = await state.invite(1);
     const file = path.join(root, 'state', 'cluster.json');
     expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
     expect(await fs.readFile(file, 'utf8')).not.toContain(invitation.code);
-    await state.accept(acceptance(invitation.code));
+    await joinCluster(state, admin);
     expect(JSON.stringify(await state.describe())).not.toContain('1'.repeat(64));
   });
 
-  it('consumes a code once, atomically across simultaneous accept requests', async () => {
-    const invite = await state.invite();
-    const results = await Promise.allSettled([state.accept(acceptance(invite.code)), state.accept(acceptance(invite.code))]);
-    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
-    await expect(new ClusterStateService(config).accept(acceptance(invite.code))).rejects.toThrow('Pairing code');
+  it('keeps a member in its cluster until it leaves', async () => {
+    await joinCluster(state, admin);
     await expect(state.create('Another')).rejects.toThrow('Leave this cluster');
-    await expect(state.invite()).rejects.toThrow('already belongs');
+    await expect(state.invite(1)).rejects.toThrow('already belongs');
+    await expect(new ClusterStateService(config).invite(1)).rejects.toThrow('already belongs');
   });
 
-  it('rejects expired or replaced codes and malformed names without changing membership', async () => {
-    const old = await state.invite();
-    const current = await state.invite();
-    await expect(state.accept(acceptance(old.code))).rejects.toThrow('Pairing code');
-    await expect(state.accept({ ...acceptance(current.code), clusterName: '\n' })).rejects.toThrow('name');
-    await state.transaction((value) => {
-      if (value.invite) value.invite.expiresAt = Date.now() - 1;
-    });
-    await expect(state.accept(acceptance(current.code))).rejects.toThrow('Pairing code');
-    expect((await state.describe()).role).toBe('standalone');
+  it.each(['', '   ', 'x'.repeat(65), 'line\nbreak', 7])('refuses %j as a name and keeps the previous one', async (name) => {
+    await state.create('Home');
+    await expect(state.create(name)).rejects.toThrow('between 1 and 64');
+    expect((await state.describe()).name).toBe('Home');
   });
 
   it('requires the selected admin signature and binds it to the complete command body', async () => {
-    const invite = await state.invite();
-    const pair = acceptance(invite.code);
-    await state.accept(pair);
+    await joinCluster(state, admin);
     const body = { action: 'command', command: 'update-apps', payload: {} };
-    const headers = signedHeaders(pair.adminId, pair.secret, JSON.stringify(body));
+    const headers = signedHeaders(admin.id, admin.secret, JSON.stringify(body));
     await expect(state.authorize(headers, { ...body, command: 'apply-orbis' })).rejects.toThrow('signature');
     await expect(state.authorize({ ...headers, 'x-orbis-server': 'another' }, body)).rejects.toThrow('signature');
-    await expect(state.authorize(signedHeaders(pair.adminId, pair.secret, JSON.stringify(body), String(Date.now() - 61_000)), body)).rejects.toThrow(
+    await expect(state.authorize(signedHeaders(admin.id, admin.secret, JSON.stringify(body), String(Date.now() - 61_000)), body)).rejects.toThrow(
       'signature',
     );
     expect(await state.authorize(headers, body)).toBe(true);
     await expect(state.authorize(headers, body)).rejects.toThrow('already been used');
     await expect(new ClusterStateService(config).authorize(headers, body)).rejects.toThrow('already been used');
     await state.leave();
-    await expect(state.authorize(signedHeaders(pair.adminId, pair.secret, JSON.stringify(body)), body)).rejects.toThrow('signature');
+    await expect(state.authorize(signedHeaders(admin.id, admin.secret, JSON.stringify(body)), body)).rejects.toThrow('signature');
   });
 
   it('keeps admin authority separate from member authority and refuses an orphaning cluster delete', async () => {

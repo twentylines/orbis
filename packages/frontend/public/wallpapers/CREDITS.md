@@ -12,16 +12,6 @@ Preset wallpapers are natural 16:9 crops of the linked photographs, encoded as W
 | Ocean | `ocean-v4.webp`, `ocean-v4-preview.webp` | Monya Prinsloo | [Aerial ocean waves, Cape Town](https://unsplash.com/photos/aerial-view-of-ocean-waves-HZmRQsyvGHA), [Unsplash License](https://unsplash.com/license) |
 | Blush | `blush-v4.webp`, `blush-v4-preview.webp` | Christian Cueni | [Snow-capped mountains reflected in calm lake at dusk](https://unsplash.com/photos/snow-capped-mountains-reflected-in-calm-lake-at-dusk-bq-yfPj9ugM), [Unsplash License](https://unsplash.com/license) |
 
-### Retained immutable theme-pack images
-
-These three original files remain available under their original Unsplash License
-so the bundled v1 theme-pack manifests continue to resolve to the exact bytes they
-identify. They are not used as the six wallpaper preset defaults.
-
-- `theme-pack-alpine-v1.webp` — Willian Justen de Vasconcellos, [Tre Cime di Lavaredo](https://unsplash.com/photos/grey-mountain-during-daytime-0HGKG23yMew), Unsplash License.
-- `theme-pack-tideline-v1.webp` — Sean Oulashin, [Oahu shoreline](https://unsplash.com/photos/seashore-during-golden-hour-KMn4VEeEPR8), Unsplash License.
-- `theme-pack-woodland-v1.webp` — Ali Kazal, [Misty pines in Quebec](https://unsplash.com/photos/green-pine-trees-on-foggy-weather-7b39feeIMO0), Unsplash License.
-
 The Forest v3, Ocean v4 and Blush v4 photographs are cropped to a desktop aspect ratio and encoded as WebP without changing their colours. Earlier images remain available for existing saved references.
 
 ### Earlier preset photographs

@@ -49,9 +49,6 @@
 }
 .workspace-gpus .monitor-resource-facts {
   margin-block: 12px;
-}
-
-.workspace-gpus .monitor-resource-facts {
   display: grid;
   gap: 12px;
 }

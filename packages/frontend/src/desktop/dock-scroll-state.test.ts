@@ -1,16 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import {
-  advanceDockFold,
-  advanceDockScroll,
-  dockScrollProgress,
-  dockScrollNearEnd,
-  dockScrollRoute,
-  dockSideWidth,
-  foldDockBox,
-  foldDockClip,
-  initialDockScroll,
-  sampleDockScroll,
-} from './dock-scroll-state';
+import { advanceDockScroll, dockScrollProgress, dockScrollNearEnd, dockScrollRoute, initialDockScroll, sampleDockScroll } from './dock-scroll-state';
 
 describe('scrolling navigation', () => {
   it('anticipates the bottom before momentum settles without activating on short pages', () => {
@@ -145,44 +134,5 @@ describe('independent pane scrolling', () => {
   it('hover, focus and explicit reveal still reset travel and open immediately', () => {
     const detail = sampleDockScroll(undefined, 400, 800, true);
     expect(sampleDockScroll(detail, 430, 800, true, true).travel).toEqual(initialDockScroll(430));
-  });
-});
-
-describe('continuous dock surface geometry', () => {
-  const box = { left: 0, top: 0, width: 640, height: 78, radius: 20 };
-  const center = { left: 292, top: 22, width: 56, height: 56, radius: 28 };
-  it('retains the original pill and contracts to one true circle at the bottom centre', () => {
-    expect(foldDockBox(box, center, 0)).toEqual(box);
-    expect(foldDockBox(box, center, 1)).toEqual(center);
-  });
-  it('retains continuous intermediate navigation shapes', () => {
-    const half = foldDockBox(box, center, 0.5);
-    expect(half).toEqual({ left: 146, top: 11, width: 348, height: 67, radius: 24 });
-    expect(half.left + half.width / 2).toBe(320);
-  });
-  it('clips only local control ink to its corresponding continuous shape', () => {
-    const folded = foldDockBox(box, center, 0.5);
-    expect(foldDockClip(box, folded)).toBe('inset(11px 146px 0px 146px round 24px)');
-  });
-  it('keeps whole companion controls visible and bounds oversized scroll rails', () => {
-    expect(dockSideWidth(0, 48, 6, 8, 400)).toBe(0);
-    expect(dockSideWidth(4, 48, 6, 8, 300)).toBe(218);
-    expect(dockSideWidth(9, 204, 12, 0, 690)).toBe(636);
-    expect(dockSideWidth(4, 204, 12, 0, 100)).toBe(204);
-  });
-  it('uses a bounded smooth spring and retains velocity through interruption', () => {
-    let motion = { value: 0, velocity: 0 };
-    for (let frame = 0; frame < 6; frame++) motion = advanceDockFold(motion.value, motion.velocity, 1, 1 / 60);
-    expect(motion.value).toBeGreaterThan(0.5);
-    expect(motion.value).toBeLessThan(1);
-    const reversed = advanceDockFold(motion.value, motion.velocity, 0, 0);
-    expect(reversed).toEqual(motion);
-    for (let frame = 0; frame < 60; frame++) {
-      motion = advanceDockFold(motion.value, motion.velocity, 0, 1 / 60);
-      expect(motion.value).toBeGreaterThanOrEqual(0);
-      expect(motion.value).toBeLessThanOrEqual(1);
-    }
-    expect(motion).toEqual({ value: 0, velocity: 0 });
-    expect(advanceDockFold(0.4, 2, 1, 0.016, true)).toEqual({ value: 1, velocity: 0 });
   });
 });

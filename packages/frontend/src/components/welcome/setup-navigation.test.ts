@@ -13,7 +13,7 @@ import { Children, createElement, isValidElement, type ReactElement, type ReactN
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { SetupCustomisation, SetupTimeMachineStep } from './welcome';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { defaultDesktopPreferences, type DesktopPreferences } from '@/desktop/preferences';
 
 test('entry requires an explicit fresh or restore choice', () => {

@@ -12,7 +12,7 @@ import { fromPartial } from '@total-typescript/shoehorn';
 import { describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { StatusManagerService } from '../services/status-manager.service';
-import { StartAppHandler } from './start-app.handler';
+import { AppStateHandler } from './app-state.handler';
 import { UpdateAppHandler } from './update-app.handler';
 import { UpdateConfigHandler } from './update-config.handler';
 
@@ -53,7 +53,7 @@ const createFixture = async (maxBackups: number | null, status: 'running' | 'sto
   const statusManager = mock<StatusManagerService>();
   const config = mock<ConfigurationService>();
   const marketplaceService = mock<MarketplaceService>();
-  const startAppHandler = mock<StartAppHandler>();
+  const appState = mock<AppStateHandler>();
   const updateConfigHandler = mock<UpdateConfigHandler>();
   const logger = mock<LoggerService>();
   const jobs = mock<AppJobService>();
@@ -86,7 +86,7 @@ const createFixture = async (maxBackups: number | null, status: 'running' | 'sto
       { provide: StatusManagerService, useValue: statusManager },
       { provide: ConfigurationService, useValue: config },
       { provide: MarketplaceService, useValue: marketplaceService },
-      { provide: StartAppHandler, useValue: startAppHandler },
+      { provide: AppStateHandler, useValue: appState },
       { provide: UpdateConfigHandler, useValue: updateConfigHandler },
     ],
   }).compile();
@@ -100,7 +100,7 @@ const createFixture = async (maxBackups: number | null, status: 'running' | 'sto
     statusManager,
     config,
     marketplaceService,
-    startAppHandler,
+    appState,
     updateConfigHandler,
     confirmWorkerCommit,
   };
@@ -116,7 +116,7 @@ describe('UpdateAppHandler settings preservation', () => {
     await fixture.handler.execute(appUrn);
     await vi.waitFor(() => expect(fixture.statusManager.emitEvent).toHaveBeenCalledExactlyOnceWith({ appUrn, event: 'update_success' }));
     expect(fixture.appRepository.updateAppById).toHaveBeenCalledExactlyOnceWith(12, { status: 'updating' });
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(fixture.getStored()).toEqual({ ...fixture.original, version: 2, status: 'running', pendingRestart: false });
   });
 
@@ -136,12 +136,12 @@ describe('UpdateAppHandler settings preservation', () => {
     });
     const event = fixture.appEventsQueue.publish.mock.calls[0]?.[0] as AppEvent | undefined;
     expect(event?.form).toBe(fixture.rawConfig);
-    expect(fixture.updateConfigHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.updateConfigHandler.prepare).not.toHaveBeenCalled();
     expect(fixture.appRepository.updateAppById.mock.calls).toEqual([[12, { status: 'updating' }]]);
     expect(fixture.getStored()).toEqual({ ...fixture.original, version: 2 });
     expect(fixture.getStored().config).toEqual(fixture.rawConfig);
     expect(fixture.statusManager.emitEvent).toHaveBeenCalledExactlyOnceWith({ appUrn, event: 'update_success' });
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
   });
 
   it('emits success only after the worker commit and never queues a second start', async () => {
@@ -160,8 +160,8 @@ describe('UpdateAppHandler settings preservation', () => {
     finish();
     await vi.waitFor(() => expect(fixture.statusManager.emitEvent).toHaveBeenCalledExactlyOnceWith({ appUrn, event: 'update_success' }));
 
-    expect(fixture.updateConfigHandler.execute).not.toHaveBeenCalled();
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.updateConfigHandler.prepare).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(fixture.getStored()).toEqual({ ...fixture.original, version: 2, status: 'running', pendingRestart: false });
     expect(fixture.appRepository.updateAppById).toHaveBeenCalledExactlyOnceWith(12, { status: 'updating' });
     expect(fixture.appEventsQueue.publish.mock.calls[0]?.[0]).toMatchObject({ performBackup: true });
@@ -186,8 +186,8 @@ describe('UpdateAppHandler settings preservation', () => {
     await vi.waitFor(() => expect(fixture.statusManager.emitEvent).toHaveBeenCalled());
 
     expect(fixture.getStored()).toEqual({ ...fixture.original, status: 'updating' });
-    expect(fixture.updateConfigHandler.execute).not.toHaveBeenCalled();
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.updateConfigHandler.prepare).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(fixture.statusManager.emitEvent).toHaveBeenCalledExactlyOnceWith({
       appUrn,
       event: 'update_error',
@@ -202,7 +202,7 @@ describe('UpdateAppHandler settings preservation', () => {
     await fixture.handler.execute(appUrn);
     await vi.waitFor(() => expect(fixture.getStored().status).toBe('stopped'));
     expect(fixture.getStored().version).toBe(1);
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
   });
 
   it('keeps an unconfirmed queue reply in review rather than replaying activation', async () => {
@@ -217,7 +217,7 @@ describe('UpdateAppHandler settings preservation', () => {
       }),
     );
     expect(fixture.getStored().status).toBe('updating');
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
   });
 
   it('keeps the previous status, version and settings when a failed backup restored the original containers', async () => {
@@ -228,7 +228,7 @@ describe('UpdateAppHandler settings preservation', () => {
     await vi.waitFor(() => expect(fixture.getStored().status).toBe('running'));
 
     expect(fixture.getStored()).toEqual(fixture.original);
-    expect(fixture.startAppHandler.execute).not.toHaveBeenCalled();
+    expect(fixture.appState.start).not.toHaveBeenCalled();
     expect(fixture.statusManager.emitEvent).toHaveBeenCalledExactlyOnceWith({ appUrn, event: 'update_error', error: 'Backup storage failed' });
     expect(fixture.appRepository.updateAppById.mock.calls).toEqual([
       [12, { status: 'updating' }],

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import * as Tabs from '@radix-ui/react-tabs';
 import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/schemas/metric-history';
@@ -11,6 +11,7 @@ import { MetricChart } from '@/components/metric-chart/metric-chart';
 import { hostCpuPercent, telemetryOptions } from '@/desktop/telemetry';
 import { formatUptime } from '@/desktop/uptime';
 import './monitor.css';
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
 import { HostDevices, useHostReadings } from '../components/host-devices';
@@ -22,7 +23,8 @@ import { ClusterOverview } from '@/desktop/cluster-views';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { RouteHeaderStatus } from '@/desktop/route-header-status';
 import { SettingsDirtyIndicator } from '@/modules/settings/pages/settings-save';
-import { statusNetwork, usagePercent, cpuTemperature } from '../components/system-readings';
+import { bytes, rate, statusNetwork, usagePercent, cpuTemperature } from '../components/system-readings';
+import { useDockSections } from '@/desktop/dock-sections';
 import { highTemperature, highUsage, temperatureLimit } from '../components/system-health';
 import { sensorOptions, useObserveSystemHealth } from '../components/use-system-health';
 import { MonitorDisclosure, MonitorUsage } from '../components/monitor-usage';
@@ -39,21 +41,42 @@ import {
   useMonitorChartFocus,
 } from './monitor-navigation';
 
-const bytes = (value: number | null) => {
-  if (value === null || !Number.isFinite(value) || value < 0) return 'Unavailable';
-  if (value < 1024) return `${value.toFixed(0)} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let amount = value;
-  let index = -1;
-  do {
-    amount /= 1024;
-    index++;
-  } while (amount >= 1024 && index < units.length - 1);
-  return `${amount.toFixed(amount < 10 ? 1 : 0)} ${units[index]}`;
-};
 const percent = (value: number | null) => (value === null || !Number.isFinite(value) ? 'Unavailable' : `${value.toFixed(1)}%`);
 const width = (value: number | null) => `${Math.min(100, Math.max(0, value ?? 0))}%`;
-const rate = (value: number | null | undefined) => (value === null || value === undefined ? 'Unavailable' : `${bytes(value)}/s`);
+
+const skeleton = <span className="orbis-skeleton" aria-hidden="true" />;
+function SummaryStat({
+  Icon,
+  label,
+  value,
+  pending,
+  children,
+  ...link
+}: Omit<ComponentProps<typeof MonitorChartLink>, 'children'> & {
+  Icon: typeof IconCpu;
+  label: string;
+  value: number | null;
+  pending: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <div className="monitor-summary-stat" data-high={highUsage(value)}>
+      <dt>
+        <MonitorChartLink {...link}>
+          <Icon size={18} aria-hidden="true" />
+          <span className="orbis-control-label">{label}</span>
+        </MonitorChartLink>
+      </dt>
+      <dd className="monitor-summary-value" data-unavailable={value === null}>
+        {pending ? skeleton : percent(value)}
+      </dd>
+      {children}
+      <dd className="workspace-meter" aria-hidden="true">
+        <span style={{ width: width(value) }} />
+      </dd>
+    </div>
+  );
+}
 
 function TemperatureReading({ sensor, stale }: { sensor: HostTemperature | null | undefined; stale: boolean }) {
   const critical = sensor ? highTemperature(sensor) : false;
@@ -114,6 +137,13 @@ function ServerMonitor() {
     next.set('section', value);
     navigate({ pathname: location.pathname, search: next.toString(), hash: '' }, { replace: true, preventScrollReset: true });
   };
+  useDockSections({
+    path: '/monitor',
+    label: 'Monitor',
+    items: monitorSections.map(({ value, label }) => ({ id: value, label })),
+    current: section,
+    choose: changeSection,
+  });
   const selectedRange = searchParams.get('range');
   const range: MetricHistoryRange = selectedRange && Object.hasOwn(metricHistoryRanges, selectedRange) ? (selectedRange as MetricHistoryRange) : '1h';
   const history = useMetricHistory(range, section === 'performance' && monitorPerformanceResource(requestedMetric, location.hash) !== 'gpu');
@@ -146,16 +176,15 @@ function ServerMonitor() {
   const currentHost = host.data?.available && !host.data.stale && !host.isError ? host.data : null;
   const hostDisk = currentHost?.filesystems.find((disk) => disk.mount === '/');
   const disk = hostDisk ?? sample?.filesystems.find((disk) => disk.mount === '/') ?? sample?.filesystems[0];
-  const usedMemory =
-    sample?.memory.totalBytes !== null &&
-    sample?.memory.availableBytes !== null &&
-    sample?.memory.totalBytes !== undefined &&
-    sample?.memory.availableBytes !== undefined
-      ? sample.memory.totalBytes - sample.memory.availableBytes
-      : null;
-  const memoryPercent = usagePercent(usedMemory, sample?.memory.totalBytes ?? null);
+  const { totalBytes, availableBytes } = sample?.memory ?? {};
+  const usedMemory = totalBytes != null && availableBytes != null ? totalBytes - availableBytes : null;
+  const memoryPercent = usagePercent(usedMemory, totalBytes ?? null);
   const storagePercent = usagePercent(disk?.usedBytes ?? null, disk?.sizeBytes ?? null);
   const network = statusNetwork(currentHost ?? undefined, sample);
+  const amount = (value: number | null, used: number | null | undefined, total: number | null | undefined) =>
+    telemetry.isPending || value !== null ? (
+      <dd className="monitor-summary-detail">{telemetry.isPending ? skeleton : `${bytes(used ?? null)} / ${bytes(total ?? null)}`}</dd>
+    ) : null;
   const serverName = selectedServer && !selectedServer.local ? selectedServer.name : preferences.serverName;
 
   return (
@@ -190,70 +219,23 @@ function ServerMonitor() {
           <section className="desktop-host-overview" data-multiple-servers={(cluster?.servers.length ?? 0) > 1} aria-label="Current system readings">
             <div className="desktop-host-overview-copy" key={selectedId}>
               <dl className="monitor-summary-grid" aria-busy={telemetry.isPending}>
-                <div className="monitor-summary-stat" data-high={highUsage(cpuPercent)}>
-                  <dt>
-                    <MonitorChartLink resource="cpu">
-                      <IconCpu size={18} aria-hidden="true" />
-                      <span className="orbis-control-label">CPU</span>
-                    </MonitorChartLink>
-                  </dt>
-                  <dd className="monitor-summary-value" data-unavailable={cpuPercent === null}>
-                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(cpuPercent)}
-                  </dd>
-                  <dd className="monitor-summary-model">
-                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : sample?.cpu.model || 'CPU model not reported'}
-                  </dd>
+                <SummaryStat resource="cpu" Icon={IconCpu} label="CPU" value={cpuPercent} pending={telemetry.isPending}>
+                  <dd className="monitor-summary-model">{telemetry.isPending ? skeleton : sample?.cpu.model || 'CPU model not reported'}</dd>
                   <dd className="monitor-summary-detail">Total utilisation</dd>
-                  <dd className="workspace-meter" aria-hidden="true">
-                    <span style={{ width: width(cpuPercent) }} />
-                  </dd>
-                </div>
-                <div className="monitor-summary-stat" data-high={highUsage(memoryPercent)}>
-                  <dt>
-                    <MonitorChartLink resource="memory">
-                      <IconDeviceDesktopAnalytics size={18} aria-hidden="true" />
-                      <span className="orbis-control-label">Memory</span>
-                    </MonitorChartLink>
-                  </dt>
-                  <dd className="monitor-summary-value" data-unavailable={memoryPercent === null}>
-                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(memoryPercent)}
-                  </dd>
-                  {telemetry.isPending ? (
-                    <dd className="monitor-summary-detail">
-                      <span className="orbis-skeleton" aria-hidden="true" />
-                    </dd>
-                  ) : memoryPercent !== null ? (
-                    <dd className="monitor-summary-detail">
-                      {bytes(usedMemory)} / {bytes(sample?.memory.totalBytes ?? null)}
-                    </dd>
-                  ) : null}
-                  <dd className="workspace-meter" aria-hidden="true">
-                    <span style={{ width: width(memoryPercent) }} />
-                  </dd>
-                </div>
-                <div className="monitor-summary-stat" data-high={highUsage(storagePercent)}>
-                  <dt>
-                    <MonitorChartLink resource="storage" coreStorage={!hostDisk}>
-                      <IconDatabase size={18} aria-hidden="true" />
-                      <span className="orbis-control-label">{hostDisk ? 'Storage' : 'Core storage'}</span>
-                    </MonitorChartLink>
-                  </dt>
-                  <dd className="monitor-summary-value" data-unavailable={storagePercent === null}>
-                    {telemetry.isPending ? <span className="orbis-skeleton" aria-hidden="true" /> : percent(storagePercent)}
-                  </dd>
-                  {telemetry.isPending ? (
-                    <dd className="monitor-summary-detail">
-                      <span className="orbis-skeleton" aria-hidden="true" />
-                    </dd>
-                  ) : storagePercent !== null ? (
-                    <dd className="monitor-summary-detail">
-                      {bytes(disk?.usedBytes ?? null)} / {bytes(disk?.sizeBytes ?? null)}
-                    </dd>
-                  ) : null}
-                  <dd className="workspace-meter" aria-hidden="true">
-                    <span style={{ width: width(storagePercent) }} />
-                  </dd>
-                </div>
+                </SummaryStat>
+                <SummaryStat resource="memory" Icon={IconDeviceDesktopAnalytics} label="Memory" value={memoryPercent} pending={telemetry.isPending}>
+                  {amount(memoryPercent, usedMemory, totalBytes)}
+                </SummaryStat>
+                <SummaryStat
+                  resource="storage"
+                  coreStorage={!hostDisk}
+                  Icon={IconDatabase}
+                  label={hostDisk ? 'Storage' : 'Core storage'}
+                  value={storagePercent}
+                  pending={telemetry.isPending}
+                >
+                  {amount(storagePercent, disk?.usedBytes, disk?.sizeBytes)}
+                </SummaryStat>
                 <div className="monitor-summary-stat monitor-summary-network">
                   <dt>
                     <MonitorChartLink resource="network">
@@ -325,7 +307,7 @@ function ServerMonitor() {
             <p className="monitor-temperature-description">
               {sensors.isPending
                 ? 'Reading hardware sensors…'
-                : sensors.isError || (sensors.data?.available && sensors.data.stale)
+                : delayedTemperature
                   ? `Last reading${sensors.data?.available ? ` at ${new Date(sensors.data.sampledAt).toLocaleTimeString()}` : ''}. Refreshing hardware sensors…`
                   : sensors.data?.available === false
                     ? sensors.data.reason
@@ -499,11 +481,11 @@ function ServerMonitor() {
                                 <strong>{item.interface}</strong>
                                 <div className="desktop-telemetry-pair">
                                   <span>Download</span>
-                                  <strong>{item.rxBytesPerSecond === null ? 'Unavailable' : `${bytes(item.rxBytesPerSecond)}/s`}</strong>
+                                  <strong>{rate(item.rxBytesPerSecond)}</strong>
                                 </div>
                                 <div className="desktop-telemetry-pair">
                                   <span>Upload</span>
-                                  <strong>{item.txBytesPerSecond === null ? 'Unavailable' : `${bytes(item.txBytesPerSecond)}/s`}</strong>
+                                  <strong>{rate(item.txBytesPerSecond)}</strong>
                                 </div>
                                 <small>
                                   Received {bytes(item.receivedBytes)} · Sent {bytes(item.transmittedBytes)}
@@ -536,4 +518,3 @@ function ServerMonitor() {
     </div>
   );
 }
-import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';

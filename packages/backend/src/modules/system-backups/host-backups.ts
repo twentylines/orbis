@@ -1,0 +1,97 @@
+import { UUID_V4 } from '@/common/values';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { HostUpdatesService } from '../host-updates/host-updates.service';
+
+export type HostBackup = {
+  id: string;
+  origin: 'made' | 'brought';
+  owner: number;
+  state: 'waiting' | 'working' | 'ready' | 'failed' | 'cancelled';
+  step: string;
+  created: number;
+  changed: number;
+  expires: number | null;
+  done: number;
+  total: number | null;
+  reason: string | null;
+  label: string | null;
+  local: boolean;
+  notes: string[];
+  size: number;
+  openUntil?: number | null;
+  review: {
+    summary: {
+      created: number;
+      orbis: string;
+      runtipi: string;
+      architecture: string;
+      media: boolean;
+      apps: { urn: string; running: boolean }[];
+      volumes: { name: string }[];
+    };
+    files: number;
+    bytes: number;
+    seal: string;
+    refused: string | null;
+    /** Only there if its database was really restored once for the check. */
+    database?: 'restored';
+  } | null;
+};
+
+export type HostRestore = {
+  id: string;
+  backup: string;
+  state: 'changing' | 'undoing' | 'complete' | 'undone';
+  step: string;
+  percent: number | null;
+  reason: string | null;
+  started: number;
+  changed: number;
+  early: boolean;
+};
+
+export type HostBackupList = { hours: number; revision: number; backups: HostBackup[]; restore: HostRestore | null };
+
+/** Orbis on the server makes, checks and restores backups. This is how the dashboard asks for it. */
+@Injectable()
+export class HostBackups {
+  constructor(
+    private readonly host: HostUpdatesService,
+    private readonly config: ConfigurationService,
+  ) {}
+
+  list() {
+    return this.host.backups<HostBackupList>('');
+  }
+
+  async find(id: string, origin: HostBackup['origin']) {
+    const found = UUID_V4.test(id) ? (await this.list()).backups.find((backup) => backup.id === id && backup.origin === origin) : undefined;
+    if (!found) throw new NotFoundException('This backup is not on this server any more.');
+    return found;
+  }
+
+  ask<T = HostBackup>(action: '' | 'receive' | 'received' | 'check' | 'restore' | 'restore/cancel' | 'cancel' | 'remove', body: object) {
+    return this.host.backups<T>(action && `/${action}`, body);
+  }
+
+  get directory() {
+    return path.join(this.config.get('directories').dataDir, 'backups', 'orbis');
+  }
+
+  file(id: string) {
+    return path.join(this.directory, id, 'backup.orbis');
+  }
+
+  async open(id: string) {
+    const backup = await this.find(id, 'made');
+    if (backup.state !== 'ready') throw new ConflictException('This backup is not ready yet.');
+    const handle = await fs.open(this.file(id), 'r').catch(() => {
+      throw new NotFoundException('The file of this backup is gone.');
+    });
+    const { size } = await handle.stat();
+    return { stream: handle.createReadStream(), bytes: size };
+  }
+}

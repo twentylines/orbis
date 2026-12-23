@@ -5,7 +5,7 @@ import type { SmartToolsPlan } from '@runtipi/common/schemas/drive-health';
 import { usePreparedReview } from '@/components/ui/Dialog/use-prepared-review';
 import { hostRequest } from '@/desktop/core-update-api';
 import type { CoreUpdateStatus } from '@/desktop/core-update-state';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
 import { reviewSmartTools, smartToolsRequest, SmartToolsRequestError, type SmartToolsJob } from '@/desktop/smart-tools';
 
 export function SmartToolsInstaller({

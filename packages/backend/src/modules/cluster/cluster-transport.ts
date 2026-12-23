@@ -1,4 +1,5 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { sha256Hex } from '@/common/values';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
 import http from 'node:http';
@@ -16,7 +17,15 @@ import type { ClusterCertificate } from './cluster-certificate';
 
 export const CLUSTER_PROTOCOL = 'orbis.cluster.v1';
 export const PAIRING_AUTH_PROTOCOL = 'orbis.cluster.account-pairing.v1';
-export const digest = (value: string) => createHash('sha256').update(value).digest('hex');
+export const pairingMessages = {
+  ingress: 'Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.',
+  invalid: 'Pairing code or authorization expired. Generate a new code on the other server.',
+  denied: 'The other server could not authorize pairing. Check its password and authentication code.',
+  uncertain: 'Pairing was not confirmed. Check cluster status on both servers before reconnecting.',
+  limited: 'Too many pairing attempts. Wait five minutes and generate a new code.',
+  outdated: 'Update both servers and generate a new pairing code.',
+};
+export const digest = (value: string) => sha256Hex(value);
 export const accountPairingCodeHash = (code: string) => digest(`${PAIRING_AUTH_PROTOCOL}\n${code.toUpperCase().replace(/\s/g, '')}`);
 export function equalSecret(left: string, right: string) {
   const a = Buffer.from(left);
@@ -63,11 +72,37 @@ export function signedHeaders(id: string, secret: string, body: string, timestam
   };
 }
 
+function remoteMessage(chunks: Buffer[]): unknown {
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.message;
+  } catch {
+    return undefined;
+  }
+}
+
+function pairingRefusal(status: number | undefined, message: unknown) {
+  if (message === pairingMessages.ingress)
+    return new ForbiddenException('The other server needs private HTTPS and trusted proxy setup before pairing.');
+  if (message === pairingMessages.invalid) return new UnauthorizedException(pairingMessages.invalid);
+  if (status === 429) return new HttpException(pairingMessages.limited, 429);
+  if (status === 401 || status === 403) return new UnauthorizedException(pairingMessages.denied);
+  if (status === 404 || status === 409) return new ConflictException(pairingMessages.outdated);
+  return new ServiceUnavailableException(pairingMessages.uncertain);
+}
+
+function peerRefusal(status: number | undefined, chunks: Buffer[]) {
+  const reason = [400, 403, 404, 409, 422, 429].includes(status ?? 0) ? remoteMessage(chunks) : undefined;
+  return new ServiceUnavailableException(
+    typeof reason === 'string' && reason.trim() && reason.length <= 512 && !/\p{Cc}/u.test(reason)
+      ? `Paired server: ${reason.trim()}`
+      : `The paired server refused the request (${status ?? 'no response'}).`,
+  );
+}
+
 // Resolve once and pin that address for this connection; never follow redirects.
 export async function clusterRequest<T>(
   origin: string,
   endpoint:
-    | '/api/cluster/accept'
     | '/api/cluster/peer'
     | '/api/cluster/platform-access/peer'
     | '/api/cluster/settings-sync/peer'
@@ -124,55 +159,7 @@ export async function clusterRequest<T>(
         response.on('error', reject);
         response.on('end', () => {
           if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
-            if (accountPairing) {
-              const status = response.statusCode;
-              let expired = false;
-              let needsIngress = false;
-              try {
-                const payload: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                needsIngress =
-                  !!payload &&
-                  typeof payload === 'object' &&
-                  'message' in payload &&
-                  payload.message === 'Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.';
-                expired =
-                  !!payload &&
-                  typeof payload === 'object' &&
-                  'message' in payload &&
-                  payload.message === 'Pairing code or authorization expired. Generate a new code on the other server.';
-              } catch {
-                /* Only exact public setup and expiry messages are recognized. */
-              }
-              reject(
-                needsIngress
-                  ? new ForbiddenException('The other server needs private HTTPS and trusted proxy setup before pairing.')
-                  : expired
-                    ? new UnauthorizedException('Pairing code or authorization expired. Generate a new code on the other server.')
-                    : status === 429
-                      ? new HttpException('Too many pairing attempts. Wait five minutes and generate a new code.', 429)
-                      : status === 401 || status === 403
-                        ? new UnauthorizedException('The other server could not authorize pairing. Check its password and authentication code.')
-                        : status === 404 || status === 409
-                          ? new ConflictException('Update both servers and generate a new pairing code.')
-                          : new ServiceUnavailableException('Pairing was not confirmed. Check cluster status on both servers before reconnecting.'),
-              );
-              return;
-            }
-            let message = `The paired server refused the request (${response.statusCode ?? 'no response'}).`;
-            if ([400, 403, 404, 409, 422, 429].includes(response.statusCode ?? 0)) {
-              try {
-                const result: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-                if (result && typeof result === 'object' && 'message' in result) {
-                  const reason = result.message;
-                  if (typeof reason === 'string' && reason.trim() && reason.length <= 512 && !/\p{Cc}/u.test(reason)) {
-                    message = `Paired server: ${reason.trim()}`;
-                  }
-                }
-              } catch {
-                // Proxies can return HTML instead of the peer's structured error.
-              }
-            }
-            reject(new ServiceUnavailableException(message));
+            reject(accountPairing ? pairingRefusal(response.statusCode, remoteMessage(chunks)) : peerRefusal(response.statusCode, chunks));
             return;
           }
           try {

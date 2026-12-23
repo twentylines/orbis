@@ -1,34 +1,5 @@
 import type { AppUpdateRule, AutomaticUpdateSettings } from './automatic-updates-api';
-import {
-  validTime,
-  readTimeFields,
-  parseTimeText,
-  timeFields,
-  editTimeFields,
-  timeFieldError,
-  type TimeFields,
-  type TimeFormat,
-  type TimePeriod,
-  type TimePart,
-} from '@/components/ui/TimeField/time-field';
-export const parseWholeUpdateTime = parseTimeText;
-export const updateTimeFields = timeFields;
-export const readUpdateTime = readTimeFields;
-export const editUpdateTime = editTimeFields;
-export const updateTimeError = timeFieldError;
-export type UpdateTimeFormat = TimeFormat;
-export type UpdateTimePeriod = TimePeriod;
-export type UpdateTimeFields = TimeFields;
-export type UpdateTimeField = TimePart;
-
-export function applyAutomaticUpdateTime(
-  settings: AutomaticUpdateSettings,
-  fields: UpdateTimeFields,
-  format: UpdateTimeFormat,
-): AutomaticUpdateSettings | null {
-  const time = readUpdateTime(fields, format);
-  return time ? { ...settings, schedule: { ...settings.schedule, time } } : null;
-}
+import { validTime } from '@/components/ui/TimeField/time-field';
 
 export function appUpdateRuleForSave(rule: AppUpdateRule): AppUpdateRule | null {
   return rule.mode !== 'custom' || validTime(rule.time) ? rule : null;

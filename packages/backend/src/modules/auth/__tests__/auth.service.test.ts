@@ -8,7 +8,7 @@ import { type MockProxy, mock, mockReset } from 'vitest-mock-extended';
 import { AuthService } from '../auth.service';
 import { TotpAuthenticator } from '../utils/totp-authenticator';
 import { SessionManager } from '../session.manager';
-import { CredentialSynchronization } from '../../sentinel-recovery/credential-synchronization.service';
+import { CredentialChanges } from '../credential-changes';
 import { credentialChangeFixture } from './credential-change.fixture';
 
 describe('AuthService', () => {
@@ -39,7 +39,7 @@ describe('AuthService', () => {
     const moduleRef = await Test.createTestingModule({
       providers: [AuthService],
     })
-      .useMocker((token) => (token === UserRepository ? users : token === CredentialSynchronization ? changes.sync : mock()))
+      .useMocker((token) => (token === UserRepository ? users : token === CredentialChanges ? changes.sync : mock()))
       .compile();
 
     authService = moduleRef.get(AuthService);

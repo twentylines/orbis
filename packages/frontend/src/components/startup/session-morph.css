@@ -1,4 +1,5 @@
-.orbis-startup.orbis-startup-session {
+.orbis-startup.orbis-startup-session,
+:root[data-orbis-session-morph="contracting"] .orbis-startup.orbis-login-surface {
   background: transparent;
 }
 .orbis-startup.orbis-startup-session:not([data-revealing]) {
@@ -6,9 +7,6 @@
 }
 .orbis-startup.orbis-startup-session > .desktop-wallpaper-layer {
   visibility: visible;
-}
-.orbis-startup-session > .desktop-wallpaper-layer > img {
-  transition: none;
 }
 .orbis-startup-session > .desktop-wallpaper-layer .desktop-wallpaper-shade {
   background: var(--orbis-session-shade);
@@ -31,7 +29,8 @@
   width: min(90vw, 32rem);
   transform: translateX(-50%);
 }
-.orbis-startup-session:not([data-morph-ready]) .orbis-startup-copy {
+.orbis-startup-session:not([data-morph-ready]) .orbis-startup-copy,
+:root[data-orbis-session-morph="contracting"] .orbis-login-surface .orbis-startup-copy {
   opacity: 0;
 }
 .orbis-startup.orbis-startup-redesigned:is([data-session-state="signing-in"], [data-session-state="logging-out"]) {
@@ -75,6 +74,7 @@
     transition: none;
   }
 }
+.orbis-startup-session > .desktop-wallpaper-layer > img,
 :root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-session .orbis-startup-copy {
   transition: none;
 }
@@ -90,20 +90,8 @@
   --orbis-logo-light: color-mix(in srgb, var(--orbis-logo-colour) 48%, white);
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.65));
 }
-
-:root[data-orbis-session-morph="contracting"] .orbis-startup.orbis-login-surface {
-  background: transparent;
-}
 :root[data-orbis-session-morph="contracting"] .orbis-login-surface > .desktop-wallpaper-layer {
   visibility: hidden;
-}
-:root[data-orbis-session-morph="contracting"] .orbis-login-surface .orbis-startup-copy {
-  opacity: 0;
-}
-
-:root[data-orbis-session-morph="contracting"] .desktop-auth-toolbar {
-  opacity: 0;
-  transition: opacity 180ms ease;
 }
 
 @media (forced-colors: active) {

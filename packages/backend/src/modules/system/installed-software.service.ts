@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { Inject, Injectable } from '@nestjs/common';
 import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
@@ -73,7 +74,7 @@ export class InstalledSoftwareService {
       // Dockerode forwards these options, but its info type only declares zero arguments.
       const readInfo = this.docker.info.bind(this.docker) as (options: { abortSignal: AbortSignal }) => Promise<unknown>;
       const value = await readInfo({ abortSignal: AbortSignal.timeout(3000) });
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return unavailable;
+      if (!isRecord(value)) return unavailable;
       const info = value as Record<string, unknown>;
       return {
         osName: reportedText(info.OperatingSystem),

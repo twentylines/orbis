@@ -3,11 +3,11 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { BadRequestException } from '@nestjs/common';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type { DriveHealthService } from '../system/drive-health.service';
+import type { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { HostUpdatesService } from './host-updates.service';
-import * as rootStatus from '@/common/restoration-root-status';
 
 describe('host update Unix socket transport', () => {
   it('only returns a Tailscale login link while sign-in is pending', async () => {
@@ -90,7 +90,6 @@ describe('host update Unix socket transport', () => {
   const drives = mock<DriveHealthService>();
 
   beforeAll(async () => {
-    vi.spyOn(rootStatus, 'readRootCoreState').mockResolvedValue('idle');
     directory = await mkdtemp(path.join(os.tmpdir(), 'orbis-host-transport-'));
     const socketPath = path.join(directory, 'host.sock');
     server = http.createServer((request, response) => {
@@ -130,7 +129,7 @@ describe('host update Unix socket transport', () => {
                   ? { available: true, job: null }
                   : request.url === '/v1/packages/plan'
                     ? packageReview
-                    : request.url === '/v1/packages/apply' || request.url === '/v1/packages/refresh'
+                    : ['/v1/apply', '/v1/packages/apply', '/v1/packages/refresh'].includes(request.url ?? '')
                       ? { jobId: '00000000-0000-4000-8000-000000000000', state: 'queued' }
                       : request.url?.startsWith('/v1/packages/changelog?')
                         ? { name: 'base-files:arm64', available: true, body: 'Ubuntu changelog' }
@@ -190,18 +189,15 @@ describe('host update Unix socket transport', () => {
   it('prevents generic apply from bypassing downgrade revalidation, including after a core restart', async () => {
     const id = '00000000-0000-4000-8000-000000000000';
     const installed = process.env.ORBIS_VERSION;
-    process.env.ORBIS_VERSION = 'v0.1.0-beta.92';
+    process.env.ORBIS_VERSION = 'v1.0.0-beta.92';
     try {
-      await service.plan('v0.1.0-beta.90', true);
+      await service.plan('v1.0.0-beta.90', true);
     } finally {
       process.env.ORBIS_VERSION = installed;
     }
     const count = requests.length;
     await expect(service.apply(id)).rejects.toThrow('new update or downgrade review');
     await expect(new HostUpdatesService(channels as never, drives).apply(id)).rejects.toThrow('new update or downgrade review');
-    expect(requests).toHaveLength(count);
-    vi.mocked(rootStatus.readRootCoreState).mockResolvedValueOnce(null);
-    await expect(service.apply(id, true)).rejects.toThrow('verified operation status');
     expect(requests).toHaveLength(count);
     await service.apply(id, true);
     expect(requests.at(-1)).toEqual({ method: 'POST', path: '/v1/apply', body: { planId: id } });
@@ -211,14 +207,17 @@ describe('host update Unix socket transport', () => {
   it('keeps a single Apply request open while Host verifies its maintenance responder', async () => {
     const plan = await service.plan('v0.1.0-beta.8');
     const transport = vi.spyOn(http, 'request');
+    const deadline = vi.spyOn(AbortSignal, 'timeout');
     try {
       await service.apply(plan.planId);
       await expect(service.apply(plan.planId)).rejects.toThrow('new update or downgrade review');
       const applyCalls = transport.mock.calls.filter(([options]) => typeof options === 'object' && 'path' in options && options.path === '/v1/apply');
       expect(applyCalls).toHaveLength(1);
-      expect(applyCalls[0]?.[0]).toEqual(expect.objectContaining({ method: 'POST', timeout: 120_000 }));
+      expect(applyCalls[0]?.[0]).toEqual(expect.objectContaining({ method: 'POST', signal: expect.any(AbortSignal) }));
+      expect(deadline).toHaveBeenLastCalledWith(120_000);
     } finally {
       transport.mockRestore();
+      deadline.mockRestore();
     }
   });
 
@@ -408,5 +407,71 @@ describe('host update Unix socket transport', () => {
     } finally {
       restartSupported = true;
     }
+  });
+});
+
+describe('a host service that does not answer properly', () => {
+  const original = process.env.ORBIS_HOST_SOCKET;
+  let directory: string;
+  let server: http.Server;
+  let answer: http.RequestListener;
+  let service: HostUpdatesService;
+
+  beforeEach(async () => {
+    directory = await mkdtemp(path.join(os.tmpdir(), 'orbis-host-failure-'));
+    process.env.ORBIS_HOST_SOCKET = path.join(directory, 'host.sock');
+    server = http.createServer((request, response) => answer(request, response));
+    await new Promise<void>((resolve) => server.listen(process.env.ORBIS_HOST_SOCKET, resolve));
+    service = new HostUpdatesService(mock<OrbisReleaseChannelsService>(), mock<DriveHealthService>());
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    process.env.ORBIS_HOST_SOCKET = original;
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const retry = 'Check its current state before trying again.';
+
+  it('ends a request at its deadline although data still arrives', async () => {
+    const timeout = AbortSignal.timeout.bind(AbortSignal);
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(150));
+    const timers: NodeJS.Timeout[] = [];
+    answer = (_request, response) => void timers.push(setInterval(() => response.write(' '), 20));
+    expect(await service.status()).toEqual({ available: false, reason: 'The Orbis host service did not answer in time.' });
+    await expect(service.packageSetup()).rejects.toThrow(retry);
+    expect(deadline.mock.calls).toEqual([[10_000], [60_000]]);
+    for (const timer of timers) clearInterval(timer);
+  });
+
+  it.each([
+    [
+      'ended the connection before it had answered',
+      (response: http.ServerResponse) => void response.write('{"available":', () => response.destroy()),
+    ],
+    ['sent an answer that Orbis cannot read', (response: http.ServerResponse) => void response.end('<html>')],
+    ['sent more than Orbis accepts', (response: http.ServerResponse) => void response.end(' '.repeat(70 * 1024))],
+  ])('says that it %s, and that a change may have happened', async (problem, respond) => {
+    answer = (_request, response) => respond(response);
+    expect(await service.status()).toEqual({ available: false, reason: `The Orbis host service ${problem}.` });
+    await expect(service.packageSetup()).rejects.toThrow(`${problem}. The request may still have been carried out. ${retry}`);
+    await expect(service.restartPlan()).rejects.toThrow(new RegExp(`${problem}\\.$`));
+  });
+
+  it.each(['null', '[]', '{}', '{"jobId":5}'])('does not take %s for the start of a job', async (body) => {
+    answer = (_request, response) => void response.end(body);
+    const id = '00000000-0000-4000-8000-000000000000';
+    for (const change of [() => service.recover(id), () => service.packageSetup(), () => service.packageRefresh(), () => service.restartApply(id)])
+      await expect(change()).rejects.toThrow(`sent an answer that Orbis cannot read. The request may still have been carried out. ${retry}`);
+    if (!body.startsWith('{')) expect(await service.status()).toMatchObject({ available: false });
+  });
+
+  it('says that it is not running when nothing can have happened', async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    expect(await service.status()).toEqual({ available: false, reason: 'The Orbis host service is not running.' });
+    await expect(service.packageSetup()).rejects.toThrow(/not running\.$/);
+    server.listen(path.join(directory, 'other.sock'));
   });
 });

@@ -9,6 +9,8 @@
   --desktop-content-fill: var(--desktop-surface);
   --desktop-chrome: var(--orbis-chrome, var(--desktop-base-chrome));
   --desktop-dock-surface: var(--orbis-dock-surface, var(--desktop-chrome));
+  --desktop-dock-tone: rgb(from var(--desktop-surface) r g b);
+  --desktop-dock-tone-ink: var(--desktop-ink);
   --desktop-muted: var(--orbis-muted, var(--desktop-base-muted));
   --desktop-accent: var(--orbis-accent, var(--desktop-base-accent));
   --desktop-action: var(--orbis-action, var(--desktop-base-action));
@@ -26,7 +28,7 @@
   --desktop-glass-filter: var(--orbis-glass-filter, var(--desktop-base-glass-filter));
   --desktop-chrome-filter: var(--orbis-chrome-filter, var(--orbis-glass-filter, var(--desktop-default-chrome-filter, blur(16px) saturate(1.45))));
   --desktop-glass-chrome-blur: var(--orbis-glass-chrome-blur, var(--desktop-chrome-filter));
-  --desktop-dock-filter: var(--desktop-glass-chrome-blur) var(--orbis-dock-backdrop-brightness, );
+  --desktop-dock-filter: var(--orbis-dock-filter, var(--desktop-glass-chrome-blur) var(--orbis-dock-backdrop-brightness, ));
   --desktop-glass-chrome-filter: var(--desktop-glass-chrome-blur) var(--orbis-chrome-backdrop-brightness, );
   --desktop-menu-filter: var(--orbis-menu-filter, blur(24px) saturate(1.2));
   --desktop-search-menu-filter: var(--desktop-glass-filter);
@@ -105,7 +107,6 @@ html[data-orbis-framework] [data-bs-theme] {
   --orbis-font-ui: var(--orbis-framework-font);
 }
 
-/* Compact pages share a type and spacing scale; text enlargement still reflows. */
 @media (max-width: 1099px), (max-height: 639px) {
   .orbis-theme,
   body:has(.orbis-theme),
@@ -154,9 +155,6 @@ body:has(.orbis-theme) .btn-outline-primary {
   --tblr-btn-border-color: var(--desktop-line);
   --tblr-btn-hover-border-color: var(--desktop-accent);
 }
-body:has(.orbis-theme) .desktop-settings .dropdown-toggle {
-  color: var(--desktop-ink);
-}
 
 .orbis-theme[data-desktop-wallpaper="tidal"],
 body:has(.orbis-theme[data-desktop-wallpaper="tidal"]),
@@ -178,7 +176,6 @@ html[data-desktop-preset="frost"] {
   --desktop-base-chrome: rgba(7, 55, 47, 0.92);
   --desktop-base-chrome-rgb: 7, 55, 47;
   --desktop-base-panel-dark: rgba(7, 55, 47, 0.97);
-  --desktop-line: rgba(29, 65, 55, 0.16);
   --desktop-base-accent: #076b5c;
   --desktop-base-action: #087867;
   --desktop-base-action-rgb: 8, 120, 103;
@@ -261,9 +258,10 @@ html[data-desktop-preset="blush"] {
 }
 
 html[data-desktop-mode="dark"] {
+  --desktop-dock-tone: color-mix(in oklab, var(--desktop-accent) 92%, rgb(from var(--desktop-surface) r g b));
+  --desktop-dock-tone-ink: rgb(from var(--desktop-surface) r g b);
   --desktop-search-menu-filter: var(--desktop-glass-chrome-filter);
   --desktop-default-chrome-filter: blur(14px) saturate(1.2);
-  --desktop-menu-surface: var(--orbis-menu-surface, var(--desktop-surface));
   --desktop-menu-muted: var(--orbis-menu-muted, var(--desktop-chrome-ink));
   --desktop-status-background: linear-gradient(
     125deg,
@@ -304,7 +302,6 @@ html[data-desktop-preset="frost"][data-desktop-mode="dark"] {
   --desktop-base-accent: #adcbbd;
   --desktop-base-action: #3d6d5e;
   --desktop-base-action-rgb: 61, 109, 94;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-preset="graphite"][data-desktop-mode="dark"] {
@@ -319,7 +316,6 @@ html[data-desktop-preset="graphite"][data-desktop-mode="dark"] {
   --desktop-base-accent: #c7c9d0;
   --desktop-base-action: #505660;
   --desktop-base-action-rgb: 80, 86, 96;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-preset="forest"][data-desktop-mode="dark"] {
@@ -334,11 +330,9 @@ html[data-desktop-preset="forest"][data-desktop-mode="dark"] {
   --desktop-base-accent: #b1c9a8;
   --desktop-base-action: #456c40;
   --desktop-base-action-rgb: 69, 108, 64;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-preset="stone"][data-desktop-mode="dark"] {
-  --desktop-base-chrome-tint: 0;
   --desktop-base-preset-tint: #b0997e;
   --desktop-base-ink: #f5efe6;
   --desktop-base-muted: #d0c3b2;
@@ -350,7 +344,6 @@ html[data-desktop-preset="stone"][data-desktop-mode="dark"] {
   --desktop-base-accent: #d9c0a0;
   --desktop-base-action: #79583b;
   --desktop-base-action-rgb: 121, 88, 59;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-preset="ocean"][data-desktop-mode="dark"] {
@@ -365,7 +358,6 @@ html[data-desktop-preset="ocean"][data-desktop-mode="dark"] {
   --desktop-base-accent: #adc8e9;
   --desktop-base-action: #405f86;
   --desktop-base-action-rgb: 64, 95, 134;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-preset="blush"][data-desktop-mode="dark"] {
@@ -380,7 +372,6 @@ html[data-desktop-preset="blush"][data-desktop-mode="dark"] {
   --desktop-base-accent: #ddbad0;
   --desktop-base-action: #86516e;
   --desktop-base-action-rgb: 134, 81, 110;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 body:has(.orbis-theme) .modal-content,
@@ -396,9 +387,8 @@ body:has(.orbis-theme) .orbis-dropdown-menu {
   border-radius: 18px;
   box-shadow: 0 24px 64px rgba(5, 22, 17, 0.3);
   backdrop-filter: var(--orbis-glass-filter, blur(24px));
-  -webkit-backdrop-filter: var(--orbis-glass-filter, blur(24px));
 }
-body:has(.orbis-theme) :is(.orbis-dropdown-menu, .dropdown-menu, .orbis-popup-surface) {
+body:has(.orbis-theme) :is(.orbis-dropdown-menu, .orbis-popup-surface) {
   --tblr-bg-surface: var(--desktop-menu-surface);
   --tblr-secondary-color: var(--desktop-menu-muted);
   --desktop-context-muted: var(--desktop-menu-muted);
@@ -406,7 +396,6 @@ body:has(.orbis-theme) :is(.orbis-dropdown-menu, .dropdown-menu, .orbis-popup-su
   border-color: var(--desktop-line);
   border-radius: var(--orbis-control-radius, 12px);
   backdrop-filter: var(--desktop-menu-filter);
-  -webkit-backdrop-filter: var(--desktop-menu-filter);
 }
 body:has(.orbis-theme) .modal-header,
 body:has(.orbis-theme) .modal-footer {
@@ -429,37 +418,15 @@ body:has(.orbis-theme) .dropdown-item:is(:hover, :focus, [data-highlighted]) {
   color: var(--desktop-ink);
 }
 body:has(.orbis-theme) .modal-content .form-control,
-body:has(.orbis-theme) .modal-content .form-select {
+body:has(.orbis-theme) .modal-content .form-select,
+body:has(.orbis-theme) :is(.form-control, .form-select, .input-group-text) {
   color: var(--desktop-ink);
   background-color: var(--desktop-surface);
   border-color: var(--desktop-line);
 }
-body:has(.orbis-theme) :is(.modal-content, .orbis-dropdown-menu, .desktop-palette) :focus-visible {
+body:has(.orbis-theme) :is(.modal-content, .orbis-dropdown-menu) :focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
-}
-@media (prefers-reduced-motion: reduce) {
-  body:has(.orbis-theme) .zoom-in,
-  body:has(.orbis-theme) .desktop-palette,
-  body:has(.orbis-theme) .dimmed-background {
-    animation-duration: 0.01ms;
-  }
-}
-
-body:has(.orbis-theme) .modal-dialog {
-  width: calc(100% - 32px);
-  max-width: 720px;
-  margin: 16px auto;
-  min-height: calc(100% - 32px);
-}
-body:has(.orbis-theme) .modal-dialog.modal-sm {
-  max-width: 380px;
-}
-body:has(.orbis-theme) .modal-dialog.modal-md {
-  max-width: 560px;
-}
-body:has(.orbis-theme) .modal-dialog.modal-xl {
-  max-width: 1080px;
 }
 body:has(.orbis-theme) .form-check-input:checked,
 body:has(.orbis-theme) .switch-root[data-state="checked"] {
@@ -476,14 +443,10 @@ body:has(.orbis-theme) .form-check-input:focus {
 }
 
 body:has(.orbis-theme) :is(.form-control, .form-select, .input-group-text) {
-  color: var(--desktop-ink);
-  background-color: var(--desktop-surface);
-  border-color: var(--desktop-line);
   border-radius: var(--orbis-control-radius, 12px);
 }
 body:has(.orbis-theme) .form-control::placeholder {
   color: var(--desktop-muted);
-  opacity: 1;
 }
 body:has(.orbis-theme) :is(.form-control, .form-select):focus {
   border-color: var(--desktop-line);
@@ -516,8 +479,6 @@ body:has(.orbis-theme) .btn {
   min-height: var(--orbis-control-height, 40px);
   border-radius: var(--orbis-control-radius, 12px);
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 8px;
   box-shadow: none;
 }
@@ -601,7 +562,6 @@ body:has(.orbis-theme) .btn-ghost-danger {
   --tblr-btn-active-border-color: transparent;
   --tblr-btn-active-color: var(--desktop-negative);
   --tblr-btn-active-shadow: none;
-  /* Enabling an action changes only its fill and text. Do not interpolate a focus halo. */
   transition-property: background-color, color, opacity, transform;
   --tblr-btn-disabled-border-color: transparent;
 }
@@ -620,8 +580,7 @@ body:has(.orbis-theme) .alert:has(> .alert-icon) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  column-gap: 12px;
-  row-gap: 8px;
+  gap: 8px 12px;
 }
 body:has(.orbis-theme) .alert:has(> .alert-icon) > :not(.alert-icon) {
   grid-column: 2;
@@ -632,8 +591,7 @@ body:has(.orbis-theme) .alert .alert-icon {
   color: var(--orbis-alert-color);
   display: grid;
   place-items: center;
-  grid-column: 1;
-  grid-row: 1;
+  grid-area: 1 / 1;
   margin: 0;
 }
 body:has(.orbis-theme) .alert:has(> .alert-heading) > .alert-icon {
@@ -678,6 +636,18 @@ body:has(.orbis-theme) .alert-info {
   html:not([data-orbis-motion="reduced"]) body:has(.orbis-theme) .alert {
     animation: orbis-feedback-enter 180ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
   }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.orbis-skeleton, .rt-Skeleton) {
+    background-image: linear-gradient(
+      105deg,
+      transparent 36%,
+      color-mix(in srgb, var(--desktop-ink, currentColor) 10%, transparent) 50%,
+      transparent 64%
+    );
+    background-repeat: no-repeat;
+    background-size: 250% 100%;
+    background-position: 100% 50%;
+    animation: orbis-skeleton-scan 1.6s ease-in-out 200ms infinite;
+  }
 }
 @keyframes orbis-feedback-enter {
   from {
@@ -695,7 +665,6 @@ body:has(.orbis-theme) .btn {
   column-gap: 8px;
   text-align: center;
 }
-/* Keep the whole text-only action centred, including multi-line labels. */
 button:has(> .orbis-control-label:only-child) {
   display: inline-flex;
   align-items: center;
@@ -770,11 +739,10 @@ body:has(.orbis-theme) :is(.btn, button:focus):not(:focus-visible) {
   outline: none;
   box-shadow: none;
 }
-body:has(.orbis-theme) .btn:focus-visible {
+body:has(.orbis-theme) .btn:focus-visible,
+html:root body:has(.orbis-theme) a[href]:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
-  box-shadow: none;
-  text-decoration: none;
 }
 body:has(.orbis-theme) .btn-icon:focus-visible {
   background-color: color-mix(in srgb, var(--desktop-focus) 14%, var(--desktop-surface));
@@ -817,20 +785,6 @@ body:has(.orbis-theme) .form-help {
   pointer-events: none;
   background-color: color-mix(in srgb, var(--desktop-ink, currentColor) 8%, transparent);
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.orbis-skeleton, .rt-Skeleton) {
-    background-image: linear-gradient(
-      105deg,
-      transparent 36%,
-      color-mix(in srgb, var(--desktop-ink, currentColor) 10%, transparent) 50%,
-      transparent 64%
-    );
-    background-repeat: no-repeat;
-    background-size: 250% 100%;
-    background-position: 100% 50%;
-    animation: orbis-skeleton-scan 1.6s ease-in-out 200ms infinite;
-  }
-}
 @keyframes orbis-skeleton-scan {
   to {
     background-position: 0% 50%;
@@ -867,14 +821,10 @@ body:has(.orbis-theme) a:not([class]),
 body:has(.orbis-theme) .form-text a {
   color: var(--desktop-accent);
 }
-html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a[href] {
+html:root body:has(.orbis-theme) a[href] {
   text-decoration-line: none;
 }
-html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a, .desktop-about-links a):not(.btn) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
+html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn) {
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 8px;
@@ -882,18 +832,12 @@ html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a:where(:not([class]), 
     background-color 150ms ease,
     color 150ms ease;
 }
-html:not([data-orbis-theme-pack])
-  body:has(.orbis-theme)
-  a:where(:not([class]), [class*="-link"], .form-text a, .desktop-about-links a):not(.btn):is(:hover, :active) {
+html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn):is(:hover, :active) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
   color: var(--desktop-ink);
 }
-html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a[href]:focus-visible {
-  outline: 2px solid var(--desktop-focus);
-  outline-offset: 3px;
-}
 @media (prefers-reduced-motion: reduce) {
-  html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a[href] {
+  html:root body:has(.orbis-theme) a[href] {
     transition: none;
   }
 }
@@ -970,7 +914,6 @@ html:not([data-orbis-theme-pack]) body:has(.orbis-theme) a[href]:focus-visible {
   --tblr-primary-rgb: var(--desktop-action-rgb);
   --tblr-primary-fg: var(--desktop-action-ink);
   --tblr-primary-darken: var(--desktop-action-hover);
-  --tblr-primary-lt: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
   --tblr-success: var(--desktop-positive);
   --tblr-success-darken: color-mix(in srgb, var(--desktop-positive) 85%, black);
   --tblr-shadow-input: none;
@@ -1016,6 +959,7 @@ body:has(.orbis-theme) .orbis-remove-icon {
   display: inline-block;
   flex: none;
 }
+html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn),
 body:has(.orbis-theme) button:has(> .orbis-remove-icon) {
   display: inline-flex;
   align-items: center;
@@ -1048,14 +992,12 @@ html[data-desktop-preset="burgundy"][data-desktop-mode="dark"] {
   --desktop-base-muted: #e3bac4;
   --desktop-base-surface: rgba(40, 12, 19, 0.98);
   --desktop-base-chrome: rgba(79, 29, 46, 0.94);
-  --desktop-base-chrome-tint: 0;
   --desktop-base-chrome-rgb: 79, 29, 46;
   --desktop-base-panel-dark: rgba(55, 10, 22, 0.98);
   --desktop-line: rgba(251, 237, 243, 0.17);
   --desktop-base-accent: #ff9bab;
   --desktop-base-action: #90203b;
   --desktop-base-action-rgb: 144, 32, 59;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-wallpaper="theme-burgundy"],
@@ -1085,14 +1027,10 @@ html[data-desktop-preset="amber"][data-desktop-mode="dark"] {
   --desktop-base-muted: #dfce96;
   --desktop-base-surface: rgba(39, 30, 6, 0.98);
   --desktop-base-chrome: rgba(67, 50, 23, 0.94);
-  --desktop-base-chrome-tint: 0;
   --desktop-base-chrome-rgb: 67, 50, 23;
   --desktop-base-panel-dark: rgba(47, 37, 5, 0.98);
   --desktop-line: rgba(250, 243, 218, 0.17);
   --desktop-base-accent: #fbd767;
-  --desktop-base-action: #765800;
-  --desktop-base-action-rgb: 118, 88, 0;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-wallpaper="theme-amber"],
@@ -1128,7 +1066,6 @@ html[data-desktop-preset="rose"][data-desktop-mode="dark"] {
   --desktop-base-accent: #f1c4de;
   --desktop-base-action: #924669;
   --desktop-base-action-rgb: 146, 70, 105;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-wallpaper="theme-rose"],
@@ -1158,14 +1095,12 @@ html[data-desktop-preset="orange"][data-desktop-mode="dark"] {
   --desktop-base-muted: #edc6af;
   --desktop-base-surface: rgba(46, 19, 7, 0.98);
   --desktop-base-chrome: rgba(87, 39, 26, 0.94);
-  --desktop-base-chrome-tint: 0;
   --desktop-base-chrome-rgb: 87, 39, 26;
   --desktop-base-panel-dark: rgba(63, 21, 6, 0.98);
   --desktop-line: rgba(255, 240, 227, 0.17);
   --desktop-base-accent: #ffad76;
   --desktop-base-action: #a43b06;
   --desktop-base-action-rgb: 164, 59, 6;
-  --workspace-heading-ink: var(--desktop-ink);
 }
 
 html[data-desktop-wallpaper="theme-orange"],

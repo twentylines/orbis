@@ -4,6 +4,7 @@ import os from 'node:os';
 import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { readTarArchive, readTarMetadata } from '@/core/archive/tar-metadata';
+import { pax } from './tar.fixture';
 
 const header = (name: string, type = '0', data = Buffer.alloc(0), target = '') => {
   const block = Buffer.alloc(512);
@@ -16,12 +17,6 @@ const header = (name: string, type = '0', data = Buffer.alloc(0), target = '') =
   const sum = block.reduce((total, byte) => total + byte, 0);
   block.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8);
   return Buffer.concat([block, data, Buffer.alloc((512 - (data.length % 512)) % 512)]);
-};
-const pax = (name: string, value: string) => {
-  const record = ` ${name}=${value}\n`;
-  let length = Buffer.byteLength(record) + 1;
-  while (String(length).length + Buffer.byteLength(record) !== length) length = String(length).length + Buffer.byteLength(record);
-  return Buffer.from(`${length}${record}`);
 };
 
 describe('bounded structured tar metadata', () => {

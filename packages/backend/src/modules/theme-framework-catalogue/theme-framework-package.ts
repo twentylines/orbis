@@ -1,3 +1,4 @@
+import { sha256Hex } from '@/common/values';
 import { readTarArchive, type TarEntry } from '@/core/archive/tar-metadata';
 import type { ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 import type { FrameworkAsset, ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
@@ -101,7 +102,7 @@ function expectedDirectories(assets: FrameworkAsset[]) {
 }
 
 function verifyAssetEnvelope(asset: FrameworkAsset, data: Buffer) {
-  if (createHash('sha256').update(data).digest('hex') !== asset.sha256) throw invalid();
+  if (sha256Hex(data) !== asset.sha256) throw invalid();
   if ('width' in asset) {
     const image = imageDimensionsFromData(data);
     if (

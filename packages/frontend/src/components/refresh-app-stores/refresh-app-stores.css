@@ -1,9 +1,6 @@
 .refresh-app-stores {
   flex: 0 0 auto;
-  min-height: 44px;
-  gap: 9px;
   padding: 10px 15px;
-  white-space: normal;
 }
 .refresh-app-stores svg {
   flex: none;

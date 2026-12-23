@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { useQuery } from '@tanstack/react-query';
 import type { MetricHistory, MetricHistoryRange } from '@runtipi/common/schemas';
 import { useWindowVisible } from './window-visibility';
@@ -10,11 +10,7 @@ export const useMetricHistory = (range: MetricHistoryRange, enabled: boolean) =>
   return useQuery<MetricHistory>({
     enabled: visible && enabled,
     queryKey: ['metric-history', path],
-    queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('Metric history is unavailable');
-      return response.json();
-    },
+    queryFn: ({ signal }) => readJson(path, signal, 'Metric history is unavailable'),
     refetchInterval: range === '5m' ? 10000 : 30000,
     staleTime: 9000,
     refetchIntervalInBackground: false,

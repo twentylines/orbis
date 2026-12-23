@@ -6,16 +6,19 @@ import { commitFreshInstall, readFreshInstallCommit, readCurrentFreshInstallComm
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { DATABASE, type Database } from '@/core/database/database.module';
 import { app, appMigration } from '@/core/database/drizzle/schema';
-import type { App, AppStatus, NewApp } from '@/core/database/drizzle/types';
+import type { App, NewApp } from '@/core/database/drizzle/types';
 import { Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
-import { and, asc, eq, ne, notInArray } from 'drizzle-orm';
+import { and, asc, eq, ne, sql } from 'drizzle-orm';
+import { type } from 'arktype';
 import { commitFreshInstallBaseline, readFreshInstallBaseline } from './app-fresh-baseline';
 import type { AppUpdateStage } from '../docker/app-update-stage';
 import type { AppMigrationLedger } from './app-migration-ledger';
+import { type RuntipiRecovery, runtipiRecoverySchema } from '../backups/runtipi-recovery';
 import type { MigrationJournalState } from '../backups/app-migration-journal';
 import { settleMigrationRollback, readMigrationRollback } from './app-migration-rollback';
 import { commitAppMigration, readAppMigrationCommit } from './app-migration-commit';
+import { lockApp, serializable } from './app-row';
 import { appSettingsBinding } from './app-settings-binding';
 
 export type InstallAppReservation = Pick<App, 'id' | 'createdAt' | 'appName' | 'appStoreSlug'> &
@@ -145,8 +148,46 @@ export class AppsRepository {
       if (ledger.migrationIds.length) {
         await transaction.insert(appMigration).values(ledger.migrationIds.map((migrationId) => ({ appId, migrationId })));
       }
+      // The files belong to this ledger now, so an update that Runtipi left unfinished is over.
+      if (await this.hasRuntipiRecords(transaction)) {
+        await transaction.execute(sql`
+          WITH restore AS (DELETE FROM runtipi.app_restore_journal WHERE app_id = ${appId})
+          UPDATE runtipi.app_recovery SET recovery = NULL WHERE id = ${appId}`);
+      }
       return updated;
     });
+  }
+
+  /** Only a server that took over Runtipi 4.13 has these records. */
+  private async hasRuntipiRecords(db: Pick<Database, 'execute'> = this.db) {
+    const { rows } = await db.execute(sql`SELECT to_regclass('runtipi.app_recovery') IS NOT NULL AS parked`);
+    return rows[0]?.parked === true;
+  }
+
+  public async getRuntipiRecoveries(): Promise<RuntipiRecovery[]> {
+    if (!(await this.hasRuntipiRecords())) return [];
+    const { rows } = await this.db.execute(sql`
+      SELECT app.id, app.app_name || ':' || app.app_store_slug AS urn,
+        CASE WHEN journal.app_id IS NOT NULL THEN jsonb_build_object('phase', journal.phase, 'directories', journal.directories) END AS restore,
+        CASE WHEN jsonb_typeof(parked.recovery) = 'object' THEN parked.recovery END AS migration
+      FROM public.app
+      LEFT JOIN runtipi.app_restore_journal journal ON journal.app_id = app.id
+      LEFT JOIN runtipi.app_recovery parked ON parked.id = app.id
+      WHERE journal.app_id IS NOT NULL OR jsonb_typeof(parked.recovery) = 'object'
+      ORDER BY app.id`);
+    return rows.map((row) => {
+      const record = runtipiRecoverySchema(row);
+      return record instanceof type.errors ? { id: Number(row.id), urn: String(row.urn), restore: null, migration: null, unreadable: true } : record;
+    });
+  }
+
+  /** From now on only the copies that nobody uses are left of it. */
+  public async settleRuntipiRestore(appId: number) {
+    await this.db.execute(sql`UPDATE runtipi.app_restore_journal SET phase = 'recovered' WHERE app_id = ${appId}`);
+  }
+
+  public async forgetRuntipiRestore(appId: number) {
+    await this.db.execute(sql`DELETE FROM runtipi.app_restore_journal WHERE app_id = ${appId}`);
   }
 
   /**
@@ -182,21 +223,18 @@ export class AppsRepository {
 
   public async updateSettingsIfCurrent(expected: App, data: Partial<NewApp>) {
     const binding = appSettingsBinding(expected);
-    return this.db.transaction(
-      async (transaction) => {
-        const [current] = await transaction.select().from(app).where(eq(app.id, expected.id)).for('update');
-        if (!current || appSettingsBinding(current) !== binding)
-          throw new Error('The application changed before its settings could be saved. Refresh and try again.');
-        const [updated] = await transaction
-          .update(app)
-          .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
-          .where(eq(app.id, expected.id))
-          .returning();
-        if (!updated) throw new Error('Application settings could not be saved.');
-        return updated;
-      },
-      { isolationLevel: 'serializable' },
-    );
+    return serializable(this.db, async (db) => {
+      const current = await lockApp(db, expected.id);
+      if (!current || appSettingsBinding(current) !== binding)
+        throw new Error('The application changed before its settings could be saved. Refresh and try again.');
+      const [updated] = await db
+        .update(app)
+        .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
+        .where(eq(app.id, expected.id))
+        .returning();
+      if (!updated) throw new Error('Application settings could not be saved.');
+      return updated;
+    });
   }
 
   /**
@@ -226,15 +264,6 @@ export class AppsRepository {
   }
 
   /**
-   * Returns all apps installed with the given status sorted by id ascending
-   *
-   * @param {AppStatus} status - The status of the apps to return
-   */
-  public async getAppsByStatus(status: AppStatus) {
-    return this.db.query.app.findMany({ where: eq(app.status, status), orderBy: asc(app.appName) });
-  }
-
-  /**
    * Returns all apps installed sorted by id ascending
    */
   public async getApps() {
@@ -259,10 +288,7 @@ export class AppsRepository {
    * @param {string} id - The id of the app to exclude
    */
   public async getAppsByDomain(domain: string, id?: number) {
-    if (!id) {
-      return this.db.query.app.findMany({ where: and(eq(app.domain, domain), eq(app.exposed, true)) });
-    }
-    return this.db.query.app.findMany({ where: and(eq(app.domain, domain), eq(app.exposed, true), ne(app.id, id)) });
+    return this.db.query.app.findMany({ where: and(eq(app.domain, domain), eq(app.exposed, true), id ? ne(app.id, id) : undefined) });
   }
 
   /**
@@ -272,13 +298,8 @@ export class AppsRepository {
    * @param {number} id - The id of the app to exclude
    */
   public async getAppsByLocalSubdomain(localSubdomain: string, id?: number) {
-    if (!id) {
-      return this.db.query.app.findMany({
-        where: and(eq(app.localSubdomain, localSubdomain), eq(app.exposedLocal, true)),
-      });
-    }
     return this.db.query.app.findMany({
-      where: and(eq(app.localSubdomain, localSubdomain), eq(app.exposedLocal, true), ne(app.id, id)),
+      where: and(eq(app.localSubdomain, localSubdomain), eq(app.exposedLocal, true), id ? ne(app.id, id) : undefined),
     });
   }
 
@@ -289,24 +310,6 @@ export class AppsRepository {
    * @param {number} id - The id of the app to exclude
    */
   public async getAppsByPort(port: number, id?: number) {
-    if (!id) {
-      return this.db.query.app.findMany({ where: and(eq(app.port, port), eq(app.openPort, true)) });
-    }
-    return this.db.query.app.findMany({ where: and(eq(app.port, port), eq(app.openPort, true), ne(app.id, id)) });
-  }
-
-  /**
-   * Given an array of app status, update all apps that have a status not in the array with new values
-   *
-   * @param {AppStatus[]} statuses - The statuses to exclude from the update
-   * @param {Partial<NewApp>} data - The data to update the apps with
-   */
-  public async updateAppsByStatusNotIn(statuses: AppStatus[], data: Partial<NewApp>) {
-    return this.db
-      .update(app)
-      .set({ ...data, updatedAt: Math.floor(Date.now() / 1000) })
-      .where(notInArray(app.status, statuses))
-      .returning()
-      .execute();
+    return this.db.query.app.findMany({ where: and(eq(app.port, port), eq(app.openPort, true), id ? ne(app.id, id) : undefined) });
   }
 }

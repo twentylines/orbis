@@ -1,0 +1,93 @@
+.desktop .desktop-task-trigger[data-task-live] {
+  width: var(--task-width);
+}
+.desktop-task-symbol {
+  position: relative;
+  display: grid;
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+.desktop-task-symbol > * {
+  grid-area: 1 / 1;
+  display: block;
+}
+.desktop-task-text {
+  position: relative;
+  flex: none;
+  width: 0;
+  height: 100%;
+  overflow: hidden;
+  opacity: 0;
+}
+.desktop-task-label,
+.desktop-task-ruler {
+  font-size: 0.8125rem;
+  font-weight: 640;
+  white-space: nowrap;
+}
+.desktop-task-label {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  align-content: center;
+  overflow: hidden;
+  line-height: 1.5;
+  text-align: start;
+  text-overflow: ellipsis;
+}
+.desktop-task-ruler {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}
+.desktop-task-ring {
+  fill: none;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke: currentColor;
+}
+.desktop-task-ring-track {
+  opacity: 0.24;
+}
+.desktop-task-ring-arc {
+  stroke-dasharray: 1;
+  transition:
+    stroke-dashoffset 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 240ms ease;
+}
+.desktop-task-ring > g {
+  transform-origin: 10px 10px;
+}
+.desktop-task-ring > g[data-spinning] {
+  animation: desktop-task-spin 1.05s linear infinite;
+}
+@keyframes desktop-task-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.desktop-task-ring-mark {
+  stroke-dasharray: 1.02;
+  stroke-dashoffset: 1.02;
+  opacity: 0;
+}
+.desktop-task-ring:not([data-tone="running"]) .desktop-task-ring-mark {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition:
+    stroke-dashoffset 340ms 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 80ms 140ms;
+}
+.desktop-task-ring[data-tone="failed"] :is(.desktop-task-ring-arc, .desktop-task-ring-mark) {
+  stroke: var(--orbis-chrome-negative, #efa99a);
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-task-ring > g[data-spinning] {
+    animation: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .desktop-task-ring > g[data-spinning] {
+  animation: none;
+}

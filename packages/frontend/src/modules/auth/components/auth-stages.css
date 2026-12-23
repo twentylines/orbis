@@ -69,7 +69,8 @@
   justify-content: center;
   margin-top: 16px;
 }
-.desktop-auth-passkey {
+.desktop-auth-passkey,
+.desktop-auth-recovery {
   display: grid;
   gap: 24px;
 }
@@ -82,7 +83,10 @@
   background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
   color: var(--desktop-accent);
 }
-.desktop-auth-passkey .desktop-auth-heading {
+.desktop-auth-passkey .desktop-auth-heading,
+.desktop-auth-recovery .desktop-auth-heading,
+.desktop-auth-recovery .desktop-auth-back,
+.desktop-auth-recovery-command {
   margin: 0;
 }
 .desktop-auth-passkey p {
@@ -123,16 +127,6 @@
   to {
     opacity: 1;
   }
-}
-
-.desktop-auth-recovery {
-  display: grid;
-  gap: 24px;
-}
-.desktop-auth-recovery .desktop-auth-heading,
-.desktop-auth-recovery .desktop-auth-back,
-.desktop-auth-recovery-command {
-  margin: 0;
 }
 .desktop-auth-recovery-command {
   padding: 16px;

@@ -1,11 +1,10 @@
+import { sameJson, sha256Hex, isRecord } from '@/common/values';
 import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
-import { createHash } from 'node:crypto';
 import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppUpdateContext } from '../../docker/app-update-stage';
-import { migrationEngineRequest, migrationRecord } from '../../docker/app-migration-engine';
+import { migrationEngineRequest } from '../../docker/app-migration-engine';
 const recovery = () => new Error('The app update runtime could not be verified. Its saved files and any new writes were kept.');
-const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
   const project = appUrn.replace(':', '_');
@@ -20,23 +19,23 @@ export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
   if (
     !Array.isArray(listed) ||
     listed.length > 256 ||
-    listed.some((item) => !migrationRecord(item) || typeof item.Id !== 'string') ||
+    listed.some((item) => !isRecord(item) || typeof item.Id !== 'string') ||
     new Set(listed.map(({ Id }) => Id)).size !== listed.length
   )
     throw recovery();
-  const values: Dockerode.ContainerInspectInfo[] = [];
+  const values: Container[] = [];
   for (const { Id } of listed) {
     if (!/^[a-f0-9]{64}$/.test(Id)) throw recovery();
     const raw = await migrationEngineRequest(docker, `/containers/${Id}/json`, 'GET', {}, signal);
     if (
-      !migrationRecord(raw) ||
+      !isRecord(raw) ||
       Buffer.byteLength(JSON.stringify(raw)) > 2 * 1024 * 1024 ||
-      !migrationRecord(raw.Config) ||
-      !migrationRecord(raw.Config.Labels) ||
-      !migrationRecord(raw.State)
+      !isRecord(raw.Config) ||
+      !isRecord(raw.Config.Labels) ||
+      !isRecord(raw.State)
     )
       throw recovery();
-    const value = raw as unknown as Dockerode.ContainerInspectInfo;
+    const value = raw as unknown as Container;
     const labels = value.Config?.Labels;
     if (
       value.Id !== Id ||
@@ -54,24 +53,29 @@ export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
   }
   return values;
 }
-export function originalStopped(values: Dockerode.ContainerInspectInfo[], context: AppUpdateContext) {
-  if (!equal(values.map(({ Id }) => Id).sort(), context.originalContainers.map(({ id }) => id).sort())) throw recovery();
+type Container = Dockerode.ContainerInspectInfo;
+type Original = AppUpdateContext['originalContainers'][number];
+const active = (state: { running: boolean; paused: boolean; restarting: boolean }) => state.running || state.paused || state.restarting;
+const busy = ({ State }: Container) => State.Running || State.Paused || State.Restarting;
+const stopped = (value: Container) => !busy(value) && !value.State.Dead && value.State.Pid === 0;
+
+/** Pairs every current container with the saved one it still is. */
+function requireOriginals(values: Container[], context: AppUpdateContext, valid: (value: Container, expected: Original) => boolean) {
+  if (!sameJson(values.map(({ Id }) => Id).sort(), context.originalContainers.map(({ id }) => id).sort())) throw recovery();
   for (const value of values) {
     const expected = context.originalContainers.find(({ id }) => id === value.Id);
     if (
       !expected ||
       value.Image !== expected.imageId ||
       value.Config.Labels?.['com.docker.compose.service'] !== expected.service ||
-      value.State.Running ||
-      value.State.Paused ||
-      value.State.Restarting ||
       value.State.Dead ||
-      value.State.Pid !== 0
+      !valid(value, expected)
     )
       throw recovery();
   }
 }
-function targetHealthy(values: Dockerode.ContainerInspectInfo[], context: AppUpdateContext, stageId: string, images: Record<string, string>) {
+export const originalStopped = (values: Container[], context: AppUpdateContext) => requireOriginals(values, context, stopped);
+function targetHealthy(values: Container[], context: AppUpdateContext, stageId: string, images: Record<string, string>) {
   const covered = new Set<string>();
   for (const value of values) {
     const service = value.Config.Labels?.['com.docker.compose.service'];
@@ -91,7 +95,7 @@ function targetHealthy(values: Dockerode.ContainerInspectInfo[], context: AppUpd
       throw recovery();
     covered.add(service);
   }
-  if (!equal([...covered].sort(), Object.keys(images).sort())) throw recovery();
+  if (!sameJson([...covered].sort(), Object.keys(images).sort())) throw recovery();
 }
 
 export async function verifyAppUpdateRuntime(
@@ -109,75 +113,40 @@ export async function verifyAppUpdateRuntime(
 /** Only preparation before checkpoint capture may finish stopping the original saved deployment. */
 export async function stopOriginalUpdateRuntime(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
   const values = await currentContainers(docker, appUrn);
-  if (!equal(values.map(({ Id }) => Id).sort(), context.originalContainers.map(({ id }) => id).sort())) throw recovery();
-  for (const value of values) {
-    const expected = context.originalContainers.find(({ id }) => id === value.Id);
-    if (
-      !expected ||
-      value.Image !== expected.imageId ||
-      value.Config.Labels?.['com.docker.compose.service'] !== expected.service ||
-      value.State.Dead ||
-      ((value.State.Running || value.State.Paused || value.State.Restarting) && !(expected.running || expected.paused || expected.restarting))
-    )
-      throw recovery();
-  }
+  requireOriginals(values, context, (value, expected) => active(expected) || !busy(value));
   const signal = AbortSignal.timeout(60_000);
   for (const value of values) {
     if (value.State.Paused) await migrationEngineRequest(docker, `/containers/${value.Id}/unpause?`, 'POST', {}, signal);
-    if (value.State.Running || value.State.Paused || value.State.Restarting)
-      await migrationEngineRequest(docker, `/containers/${value.Id}/stop?`, 'POST', { t: 30 }, signal);
+    if (busy(value)) await migrationEngineRequest(docker, `/containers/${value.Id}/stop?`, 'POST', { t: 30 }, signal);
   }
   originalStopped(await currentContainers(docker, appUrn), context);
 }
 
-function originalIdentity(values: Dockerode.ContainerInspectInfo[], context: AppUpdateContext) {
-  if (!equal(values.map(({ Id }) => Id).sort(), context.originalContainers.map(({ id }) => id).sort())) throw recovery();
-  for (const value of values) {
-    const expected = context.originalContainers.find(({ id }) => id === value.Id);
-    if (
-      !expected ||
-      value.Image !== expected.imageId ||
-      value.Config.Labels?.['com.docker.compose.service'] !== expected.service ||
-      value.State.Dead ||
-      typeof value.State.StartedAt !== 'string' ||
-      !value.State.StartedAt ||
-      value.State.StartedAt.length > 128
-    )
-      throw recovery();
-  }
-}
-function desiredOriginal(value: Dockerode.ContainerInspectInfo, wanted: AppUpdateContext['originalContainers'][number]) {
-  return wanted.running || wanted.paused || wanted.restarting
+const originalIdentity = (values: Container[], context: AppUpdateContext) =>
+  requireOriginals(values, context, ({ State }) => typeof State.StartedAt === 'string' && State.StartedAt !== '' && State.StartedAt.length <= 128);
+const desiredOriginal = (value: Container, wanted: Original) =>
+  active(wanted)
     ? value.State.Running && value.State.Pid > 0 && !value.State.Restarting && value.State.Paused === wanted.paused && !value.State.Dead
-    : !value.State.Running && !value.State.Paused && !value.State.Restarting && !value.State.Dead && value.State.Pid === 0;
-}
-const originalProof = (value: Dockerode.ContainerInspectInfo) =>
-  createHash('sha256')
-    .update(
-      JSON.stringify({
-        id: value.Id,
-        image: value.Image,
-        service: value.Config.Labels?.['com.docker.compose.service'],
-        startedAt: value.State.StartedAt,
-        running: value.State.Running,
-        paused: value.State.Paused,
-        restarting: value.State.Restarting,
-        dead: value.State.Dead,
-        pid: value.State.Pid,
-      }),
-    )
-    .digest('hex');
+    : stopped(value);
+const originalProof = (value: Container) =>
+  sha256Hex(
+    JSON.stringify({
+      id: value.Id,
+      image: value.Image,
+      service: value.Config.Labels?.['com.docker.compose.service'],
+      startedAt: value.State.StartedAt,
+      running: value.State.Running,
+      paused: value.State.Paused,
+      restarting: value.State.Restarting,
+      dead: value.State.Dead,
+      pid: value.State.Pid,
+    }),
+  );
 
 export async function verifyOriginalRollbackRuntime(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
   const values = await currentContainers(docker, appUrn);
   originalIdentity(values, context);
-  if (
-    values.some((value) => {
-      const expected = context.originalContainers.find(({ id }) => id === value.Id);
-      return !expected || !desiredOriginal(value, expected);
-    })
-  )
-    throw recovery();
+  requireOriginals(values, context, desiredOriginal);
   return values;
 }
 
@@ -186,32 +155,30 @@ export async function restoreOriginalRollbackRuntime(docker: Dockerode, appUrn: 
   const initial = await stage.read();
   const context = initial.context;
   if (!context || initial.phase !== 'rolled-back' || initial.rollback?.phase !== 'retained') throw recovery();
+  const inspect = async (id: string) => {
+    const values = await currentContainers(docker, appUrn);
+    originalIdentity(values, context);
+    const current = values.find(({ Id }) => Id === id);
+    if (!current) throw recovery();
+    return current;
+  };
+  const request = async (current: Container, phase: 'start' | 'pause') => {
+    await stage.recordRollbackRuntime(current.Id, { phase: `${phase}-intent`, startedAt: current.State.StartedAt, proofSha256: null });
+    await migrationEngineRequest(docker, `/containers/${current.Id}/${phase}?`, 'POST', {}, AbortSignal.timeout(30_000)).catch(() => undefined);
+    return inspect(current.Id);
+  };
   originalIdentity(await currentContainers(docker, appUrn), context);
   for (const expected of context.originalContainers) {
-    let values = await currentContainers(docker, appUrn);
-    originalIdentity(values, context);
-    let current = values.find(({ Id }) => Id === expected.id);
-    if (!current) throw recovery();
-    let recorded = (await stage.read()).rollback?.runtime[expected.id];
-    if (!desiredOriginal(current, expected) && !(expected.running || expected.paused || expected.restarting)) throw recovery();
-    if (!current.State.Running && (expected.running || expected.paused || expected.restarting)) {
-      if (recorded || current.State.Paused || current.State.Restarting || current.State.Pid !== 0) throw recovery();
-      await stage.recordRollbackRuntime(expected.id, { phase: 'start-intent', startedAt: current.State.StartedAt, proofSha256: null });
-      await migrationEngineRequest(docker, `/containers/${expected.id}/start?`, 'POST', {}, AbortSignal.timeout(30_000)).catch(() => undefined);
-      values = await currentContainers(docker, appUrn);
-      originalIdentity(values, context);
-      current = values.find(({ Id }) => Id === expected.id);
-      if (!current) throw recovery();
-      recorded = (await stage.read()).rollback?.runtime[expected.id];
+    let current = await inspect(expected.id);
+    const recorded = async () => (await stage.read()).rollback?.runtime[expected.id];
+    if (!current.State.Running && active(expected)) {
+      if ((await recorded()) || !stopped(current)) throw recovery();
+      current = await request(current, 'start');
     }
     if (current.State.Running && expected.paused && !current.State.Paused) {
-      if (recorded && recorded.phase !== 'start-intent') throw recovery();
-      await stage.recordRollbackRuntime(expected.id, { phase: 'pause-intent', startedAt: current.State.StartedAt, proofSha256: null });
-      await migrationEngineRequest(docker, `/containers/${expected.id}/pause?`, 'POST', {}, AbortSignal.timeout(30_000)).catch(() => undefined);
-      values = await currentContainers(docker, appUrn);
-      originalIdentity(values, context);
-      current = values.find(({ Id }) => Id === expected.id);
-      if (!current) throw recovery();
+      const previous = await recorded();
+      if (previous && previous.phase !== 'start-intent') throw recovery();
+      current = await request(current, 'pause');
     }
     if (!desiredOriginal(current, expected)) throw recovery();
     await stage.recordRollbackRuntime(expected.id, { phase: 'verified', startedAt: current.State.StartedAt, proofSha256: originalProof(current) });

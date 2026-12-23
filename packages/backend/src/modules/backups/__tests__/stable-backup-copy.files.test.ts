@@ -136,12 +136,11 @@ it('copies contained relative links and preserves regular-file and directory met
   }
 });
 
-it.each(['escape', 'user-config', 'cycle', 'hardlink'])('rejects the unsupported %s tree without leaving a copy', async (kind) => {
+it('rejects a tree with a hard link without leaving a copy', async () => {
   await fs.promises.mkdir(source);
   await fs.promises.writeFile(path.join(source, 'file'), 'fixture');
-  if (kind === 'hardlink') await fs.promises.link(path.join(source, 'file'), path.join(source, 'second'));
-  else await fs.promises.symlink(kind === 'escape' ? '../outside' : kind === 'cycle' ? '.' : 'file', path.join(source, 'link'));
-  await expect(copyStableBackupTree(source, destination, { allowLinks: kind !== 'user-config' })).rejects.toThrow();
+  await fs.promises.link(path.join(source, 'file'), path.join(source, 'second'));
+  await expect(copyStableBackupTree(source, destination)).rejects.toThrow('single-link regular file');
   expect(fs.existsSync(destination)).toBe(false);
 });
 
@@ -253,7 +252,7 @@ it('preserves inert container links and their metadata without opening or modify
     const value = await fs.promises.lstat(file, { bigint: true });
     return { uid: value.uid, gid: value.gid, mode: value.mode, modified: value.mtimeNs };
   };
-  await copyStableBackupTree(source, destination, { allowLinks: 'verbatim' });
+  await copyStableBackupTree(source, destination);
   for (const [name, target] of Object.entries(targets)) {
     expect(await fs.promises.readlink(path.join(destination, name))).toBe(target);
     expect(await metadata(path.join(destination, name))).toEqual(await metadata(path.join(source, name)));
@@ -274,9 +273,9 @@ it('still refuses hardlinked files and root symlinks in verbatim mode', async ()
   const outside = path.join(root, 'outside');
   await fs.promises.writeFile(outside, 'external fixture');
   await fs.promises.link(outside, path.join(source, 'hard'));
-  await expect(copyStableBackupTree(source, destination, { allowLinks: 'verbatim' })).rejects.toThrow('single-link regular file');
+  await expect(copyStableBackupTree(source, destination)).rejects.toThrow('single-link regular file');
   expect(fs.existsSync(destination)).toBe(false);
   await fs.promises.rename(source, path.join(root, 'original'));
   await fs.promises.symlink(path.join(root, 'original'), source);
-  await expect(copyStableBackupTree(source, destination, { allowLinks: 'verbatim' })).rejects.toThrow('regular directory');
+  await expect(copyStableBackupTree(source, destination)).rejects.toThrow('regular directory');
 });

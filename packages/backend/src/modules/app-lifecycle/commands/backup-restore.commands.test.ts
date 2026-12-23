@@ -9,9 +9,8 @@ import type Dockerode from 'dockerode';
 import { describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { BackupAppCommand } from './backup-app-command';
-import { RestoreAppCommand } from './restore-app-command';
 
-describe.each(['backup', 'restore'] as const)('%s requires a stopped application', (action) => {
+describe('backup requires a stopped application', () => {
   const appUrn = 'demo:store' as AppUrn;
   const fixture = () => {
     const logger = mock<LoggerService>();
@@ -30,7 +29,7 @@ describe.each(['backup', 'restore'] as const)('%s requires a stopped application
     const moduleRef = { get: (token: unknown) => services.get(token) } as ModuleRef;
     const docker = mock<Dockerode>();
     docker.listContainers.mockResolvedValue([]);
-    const command = action === 'backup' ? new BackupAppCommand(moduleRef, docker) : new RestoreAppCommand(moduleRef, docker, 'saved.tar.gz');
+    const command = new BackupAppCommand(moduleRef, docker);
     return { command, dockerService, backupManager };
   };
 
@@ -40,10 +39,9 @@ describe.each(['backup', 'restore'] as const)('%s requires a stopped application
     expect(await command.execute(appUrn)).toEqual({
       success: false,
       message: 'The app could not be stopped',
-      ...(action === 'backup' ? { statePreserved: true } : { appStopped: false }),
+      statePreserved: true,
     });
     expect(backupManager.backupApp).not.toHaveBeenCalled();
-    expect(backupManager.restoreApp).not.toHaveBeenCalled();
     expect(backupManager.cleanupOldBackups).not.toHaveBeenCalled();
   });
 
@@ -57,28 +55,8 @@ describe.each(['backup', 'restore'] as const)('%s requires a stopped application
     backupManager.backupApp.mockImplementation(async () => {
       steps.push('backup');
     });
-    backupManager.restoreApp.mockImplementation(async () => {
-      steps.push('restore');
-    });
     expect((await command.execute(appUrn)).success).toBe(true);
     expect(dockerService.composeApp).toHaveBeenCalledExactlyOnceWith(appUrn, 'stop');
-    expect(steps).toEqual(['stopped', action]);
+    expect(steps).toEqual(['stopped', 'backup']);
   });
-
-  if (action === 'restore') {
-    it('reports the stopped stage when archive restoration fails after a successful stop', async () => {
-      const { command, dockerService, backupManager } = fixture();
-      dockerService.composeApp.mockResolvedValue({ success: true, stdout: '', stderr: '' });
-      backupManager.restoreApp.mockRejectedValue(new Error('Invalid backup archive'));
-      expect(await command.execute(appUrn)).toEqual({ success: false, message: 'Invalid backup archive', appStopped: true });
-    });
-
-    it('preserves the stopped-stage result through the queue response schema', async () => {
-      const { command } = fixture();
-      const result = await command.execute(appUrn);
-      expect(appEventResultSchema.assert(JSON.parse(JSON.stringify(result)))).toMatchObject({ success: true, appStopped: true });
-    });
-  }
 });
-
-import { appEventResultSchema } from '@/modules/queue/entities/app-events';

@@ -1,13 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  BackupApiError,
-  backupRequest,
-  downloadBackup,
-  uploadBackup,
-  importSavedBackup,
-  readBackupRetention,
-  saveBackupRetention,
-} from './backup-api';
+import { BackupApiError, backupRequest, downloadBackup, uploadBackup, importSavedBackup } from './backup-api';
 
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 async function withFetch(response: Response, run: (calls: { url: unknown; init?: RequestInit }[]) => Promise<void>) {
@@ -66,7 +58,7 @@ test('missing backend, expired session, unsafe request and retry limits have act
 });
 
 const genericConflict = 'The server could not safely continue. Refresh status and resolve active tasks, compatibility or recovery before retrying.';
-const safeConflict = 'This controller cannot prepare an isolated restore worker. No server data has been changed.';
+const safeConflict = 'Wait for the current backup to finish.';
 
 test('recognized restore conflict messages are surfaced exactly', async () => {
   await withFetch(Response.json({ message: safeConflict }, { status: 409 }), async () => {
@@ -78,13 +70,6 @@ test('recognized restore conflict messages are surfaced exactly', async () => {
       expect((error as BackupApiError).recognizedSafeMessage).toBe(safeConflict);
       expect((error as Error).message).toBe(safeConflict);
     }
-  });
-});
-
-test('unsupported managed controller preflight provides the specific safe reason', async () => {
-  const message = 'This installation cannot restore backups because managed Compose controller support could not be verified.';
-  await withFetch(Response.json({ message }, { status: 409 }), async () => {
-    await expect(backupRequest('/restores', 'POST', {})).rejects.toThrow(message);
   });
 });
 
@@ -240,6 +225,7 @@ test('already cancelled uploads never send the selected file', async () => {
   await withUpload(async () => {
     const controller = new AbortController();
     controller.abort();
+    UploadRequest.current = new UploadRequest();
     await expect(uploadBackup(id, file, controller.signal, () => undefined)).rejects.toThrow('Upload cancelled');
     expect(UploadRequest.current.sent).toBeUndefined();
   });
@@ -311,16 +297,6 @@ test('native attachment POST clears credential fields and exposes no success cla
     cleanup();
     expect(frameRemoved).toBe(true);
     fields.length = 0;
-    const creationCleanup = downloadBackup(id, { creationSession: true }, (message) => errors.push(message));
-    expect(sent).toMatchObject({
-      method: 'POST',
-      action: `/api/system-backups/${id}/download`,
-      fields: [['creationSession', 'true']],
-    });
-    expect(form.action).not.toContain('creationSession');
-    expect(fields.every((field) => field.value === '')).toBe(true);
-    creationCleanup();
-    fields.length = 0;
     const settingsCleanup = downloadBackup(id, { password: 'test-value' }, (message) => errors.push(message), 'settings');
     expect(sent).toMatchObject({
       method: 'POST',
@@ -343,13 +319,13 @@ test('known account-auth, archive-key, storage and status failures have distinct
   for (const [status, body, expected] of [
     [400, 'AUTH_ERROR_INVALID_PASSWORD', 'current account password is incorrect'],
     [400, 'AUTH_ERROR_TOTP_INVALID_CODE', 'authentication code is incorrect or expired'],
-    [400, 'The backup could not be opened. Check its passphrase and file.', 'archive could not be opened'],
-    [400, 'There is not enough free storage to receive this backup.', 'not enough free storage to upload'],
-    [409, 'Backup import storage needs review. No server data has been changed.', 'Backup import storage needs review'],
-    [409, 'Review this backup again before preparing its restore.', 'Review this backup again'],
+    [400, 'This backup could not be opened. Check its password.', 'backup could not be opened. Check its password'],
+    [400, 'There is not enough free storage to receive this backup.', 'not enough free storage to receive'],
+    [409, 'This upload is over. Choose the backup file again.', 'This upload is over'],
+    [409, 'Check this backup again before restoring it.', 'Check this backup again'],
   ] as const) {
     await withFetch(Response.json({ message: body, intlParams: { ignored: 'private-value' } }, { status }), async () => {
-      await expect(backupRequest('/export', 'POST', {})).rejects.toThrow(expected);
+      await expect(backupRequest('/imports', 'POST', {})).rejects.toThrow(expected);
     });
   }
 });
@@ -364,7 +340,7 @@ test('unknown, wrong-status, oversized and malformed400 bodies never echo server
   for (const response of bodies)
     await withFetch(response, async () => {
       try {
-        await backupRequest('/export', 'POST', {});
+        await backupRequest('/imports', 'POST', {});
         throw new Error('Expected failure');
       } catch (error) {
         expect(error).toBeInstanceOf(BackupApiError);
@@ -385,7 +361,7 @@ test('oversized400 streaming error is cancelled before parsing any auth guidance
     },
   });
   await withFetch(new Response(body, { status: 400 }), async () => {
-    await expect(backupRequest('/export', 'POST', {})).rejects.toThrow('Check your password');
+    await expect(backupRequest('/imports', 'POST', {})).rejects.toThrow('Check your password');
   });
   expect(cancelled).toBe(true);
 });
@@ -404,9 +380,9 @@ test('a complete upload returns its exact server acknowledgement for the next ke
     await expect(promise).rejects.toThrow('complete upload could not be verified');
   });
 });
-test('upload error classification uses the same bounded allowlist without echoing upstream details', async () => {
+test('upload error classification uses the same bounded rule without echoing upstream details', async () => {
   for (const [text, expected] of [
-    [JSON.stringify({ message: 'There is not enough free storage to receive this backup.' }), 'not enough free storage to upload'],
+    [JSON.stringify({ message: 'There is not enough free storage to receive this backup.' }), 'not enough free storage to receive'],
     [JSON.stringify({ message: 'private-value-must-not-echo' }), 'Check your password'],
   ] as const)
     await withUpload(async () => {
@@ -441,25 +417,6 @@ test('saved import uses fixed same-origin authenticated POST and never accepts a
     expect(calls).toHaveLength(0);
   });
 });
-test('retention reads and writes validated revision-bound settings', async () => {
-  await withFetch(Response.json({ version: 1, revision: 1, retentionHours: 168 }), async (calls) => {
-    expect((await readBackupRetention()).retentionHours).toBe(168);
-    expect(calls[0]?.url).toBe('/api/system-backups/settings');
-  });
-  await withFetch(Response.json({ version: 1, revision: 2, retentionHours: 720 }), async (calls) => {
-    await saveBackupRetention(720, 1);
-    expect(calls[0]?.init?.method).toBe('PUT');
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ retentionHours: 720, revision: 1 });
-  });
-});
-
-test('saved archive account mismatch gives a bounded explanation without suggesting recovery', async () => {
-  const message = 'This saved archive belongs to another account. Sign in with its owner or choose an encrypted backup file.';
-  await withFetch(Response.json({ message }, { status: 409 }), async () => {
-    await expect(backupRequest(`/restores/${id}/reuse`, 'POST', {})).rejects.toThrow(message);
-  });
-});
-
 test('retained archive reuse reaches the exact same-origin production resolver without weakening path checks', async () => {
   await withFetch(Response.json({ id, status: 'uploaded' }), async (calls) => {
     await backupRequest(`/restores/${id}/reuse`, 'POST', {});

@@ -1,6 +1,8 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { sameJson } from '@/common/values';
+import { eq } from 'drizzle-orm';
 import type { Database } from '@/core/database/database.module';
-import { app, appMigration, appMigrationCommit } from '@/core/database/drizzle/schema';
+import { appMigrationCommit } from '@/core/database/drizzle/schema';
+import { lockApp, readMigrationIds, sameApp, serializable, updateLockedApp } from './app-row';
 import { migrationFailure, migrationOperationSchema, type MigrationJournalState } from '../backups/app-migration-journal';
 
 /** Rollback may settle only the old status. It never changes version, migration history or forward commit receipts. */
@@ -23,32 +25,19 @@ export function migrationRollbackBinding(state: Readonly<MigrationJournalState>)
   return operation;
 }
 
-async function inspect(transaction: Database, state: Readonly<MigrationJournalState>, status: 'running' | 'stopped') {
+async function inspect(database: Database, state: Readonly<MigrationJournalState>, status: 'running' | 'stopped') {
   if (!['running', 'stopped'].includes(status)) throw migrationFailure();
-  const operation = migrationRollbackBinding(state);
-  const [current] = await transaction.select().from(app).where(eq(app.id, operation.appId)).for('update');
-  const [receipt] = await transaction.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, operation.requestId));
-  const [name, store] = operation.appUrn.split(':');
+  const { appId, appUrn, createdAt, requestId, fromVersion: version, previousLedger } = migrationRollbackBinding(state);
+  const current = await lockApp(database, appId);
+  const [receipt] = await database.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, requestId));
   if (
-    !current ||
     receipt ||
-    current.id !== operation.appId ||
-    current.createdAt !== operation.createdAt ||
-    current.appName !== name ||
-    current.appStoreSlug !== store ||
-    current.version !== operation.fromVersion ||
-    current.migrationsBaselined !== operation.previousLedger.baselined ||
-    !['updating', status].includes(current.status)
+    !sameApp(current, { appUrn, createdAt, version, baselined: previousLedger.baselined }) ||
+    !['updating', status].includes(current.status) ||
+    !sameJson(await readMigrationIds(database, appId), [...previousLedger.migrationIds].sort())
   )
     throw migrationFailure();
-  const rows = await transaction
-    .select({ migrationId: appMigration.migrationId })
-    .from(appMigration)
-    .where(eq(appMigration.appId, operation.appId))
-    .orderBy(asc(appMigration.migrationId));
-  if (JSON.stringify(rows.map(({ migrationId }) => migrationId).sort()) !== JSON.stringify([...operation.previousLedger.migrationIds].sort()))
-    throw migrationFailure();
-  return { operation, current };
+  return current;
 }
 
 export async function settleMigrationRollback(
@@ -61,28 +50,15 @@ export async function settleMigrationRollback(
   try {
     if (pendingRestart !== undefined && pendingRestart !== true) throw migrationFailure();
     migrationRollbackBinding(state);
-    return await database.transaction(
-      async (transaction) => {
-        const { operation, current } = await inspect(transaction as unknown as Database, state, status);
-        if (current.status !== status || (pendingRestart && !current.pendingRestart)) {
-          const rows = await transaction
-            .update(app)
-            .set({ status, updatedAt: Math.floor(Date.now() / 1000), ...(pendingRestart ? { pendingRestart: true } : {}) })
-            .where(
-              and(
-                eq(app.id, operation.appId),
-                eq(app.createdAt, operation.createdAt),
-                eq(app.version, operation.fromVersion),
-                eq(app.status, current.status),
-              ),
-            )
-            .returning({ id: app.id });
-          if (rows.length !== 1) throw migrationFailure();
-        }
-        return true;
-      },
-      { isolationLevel: 'serializable' },
-    );
+    return await serializable(database, async (db) => {
+      const current = await inspect(db, state, status);
+      if (
+        (current.status !== status || (pendingRestart && !current.pendingRestart)) &&
+        !(await updateLockedApp(db, current, { status, ...(pendingRestart ? { pendingRestart } : {}) }))
+      )
+        throw migrationFailure();
+      return true;
+    });
   } catch {
     throw migrationFailure();
   }
@@ -92,10 +68,7 @@ export async function readMigrationRollback(database: Database, raw: Readonly<Mi
   const state = structuredClone(raw);
   try {
     migrationRollbackBinding(state);
-    return await database.transaction(
-      async (transaction) => (await inspect(transaction as unknown as Database, state, status)).current.status === status,
-      { isolationLevel: 'serializable' },
-    );
+    return await serializable(database, async (db) => (await inspect(db, state, status)).status === status);
   } catch {
     throw migrationFailure();
   }

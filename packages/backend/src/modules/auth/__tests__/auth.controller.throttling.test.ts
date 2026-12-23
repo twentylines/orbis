@@ -13,140 +13,55 @@ import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { installVerifiedIngress } from '@/common/verified-ingress';
 
-it('throttles repeated login attempts before they reach the controller', async () => {
-  let app: NestExpressApplication | undefined;
-  const authService = mock<AuthService>();
-  const logger = mock<LoggerService>();
-  const config = mock<ConfigurationService>();
-  const cache = mock<CacheService>();
-
-  authService.login.mockResolvedValue({ totpSessionId: '550e8400-e29b-41d4-a716-446655440000' });
-
+async function withApp(authService: AuthService, run: (app: NestExpressApplication) => Promise<void>) {
   const moduleRef = await Test.createTestingModule({
     imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }])],
     controllers: [AuthController],
     providers: [
-      { provide: PasskeyService, useValue: mock<PasskeyService>() },
       AuthGuard,
-      {
-        provide: APP_GUARD,
-        useClass: ThrottlerGuard,
-      },
-      {
-        provide: AuthService,
-        useValue: authService,
-      },
-      {
-        provide: LoggerService,
-        useValue: logger,
-      },
-      {
-        provide: ConfigurationService,
-        useValue: config,
-      },
-      {
-        provide: CacheService,
-        useValue: cache,
-      },
+      { provide: PasskeyService, useValue: mock<PasskeyService>() },
+      { provide: APP_GUARD, useClass: ThrottlerGuard },
+      { provide: AuthService, useValue: authService },
+      { provide: LoggerService, useValue: mock<LoggerService>() },
+      { provide: ConfigurationService, useValue: mock<ConfigurationService>() },
+      { provide: CacheService, useValue: mock<CacheService>() },
     ],
   }).compile();
-
+  const app = moduleRef.createNestApplication<NestExpressApplication>();
   try {
-    app = moduleRef.createNestApplication<NestExpressApplication>();
-    installVerifiedIngress(
-      app,
-      ['127.0.0.1'],
-      async () => [],
-      async () => false,
-    );
+    installVerifiedIngress(app, ['127.0.0.1'], async () => []);
     app.useGlobalPipes(new ArkValidationPipe());
     await app.listen(0, '127.0.0.1');
+    await run(app);
+  } finally {
+    await app.close();
+  }
+}
 
-    for (let index = 0; index < 20; index += 1) {
-      const response = await request(app.getHttpServer())
+it('throttles repeated login attempts before they reach the controller', async () => {
+  const authService = mock<AuthService>();
+  authService.login.mockResolvedValue({ totpSessionId: '550e8400-e29b-41d4-a716-446655440000' });
+  await withApp(authService, async (app) => {
+    const login = (address: string, username = 'operator@example.com') =>
+      request(app.getHttpServer())
         .post('/auth/login')
         .set('Host', 'dashboard.example')
         .set('Origin', 'http://dashboard.example')
         .set('X-Orbis-Session-Transport', 'authorization-v1')
-        .set('X-Forwarded-For', '192.0.2.20')
-        .send({ username: 'operator@example.com', password: 'password' });
+        .set('X-Forwarded-For', address)
+        .send({ username, password: 'password' });
 
-      expect(response.status).toBe(201);
-    }
-
-    const throttledResponse = await request(app.getHttpServer())
-      .post('/auth/login')
-      .set('Host', 'dashboard.example')
-      .set('Origin', 'http://dashboard.example')
-      .set('X-Orbis-Session-Transport', 'authorization-v1')
-      .set('X-Forwarded-For', '192.0.2.20')
-      .send({ username: 'operator@example.com', password: 'password' });
-
-    expect(throttledResponse.status).toBe(429);
+    for (let index = 0; index < 20; index += 1) await login('192.0.2.20').expect(201);
+    await login('192.0.2.20').expect(429);
     expect(authService.login).toHaveBeenCalledTimes(20);
-    await request(app.getHttpServer())
-      .post('/auth/login')
-      .set('Host', 'dashboard.example')
-      .set('Origin', 'http://dashboard.example')
-      .set('X-Orbis-Session-Transport', 'authorization-v1')
-      .set('X-Forwarded-For', '192.0.2.21')
-      .send({ username: 'another@example.com', password: 'password' })
-      .expect(201);
-  } finally {
-    if (app) {
-      await app.close();
-    }
-  }
+    await login('192.0.2.21', 'another@example.com').expect(201);
+  });
 });
 
 it('does not throttle repeated traefik auth checks', async () => {
-  let app: NestExpressApplication | undefined;
-  const authService = mock<AuthService>();
-  const logger = mock<LoggerService>();
-  const config = mock<ConfigurationService>();
-  const cache = mock<CacheService>();
-
-  const moduleRef = await Test.createTestingModule({
-    imports: [ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }])],
-    controllers: [AuthController],
-    providers: [
-      { provide: PasskeyService, useValue: mock<PasskeyService>() },
-      AuthGuard,
-      {
-        provide: APP_GUARD,
-        useClass: ThrottlerGuard,
-      },
-      {
-        provide: AuthService,
-        useValue: authService,
-      },
-      {
-        provide: LoggerService,
-        useValue: logger,
-      },
-      {
-        provide: ConfigurationService,
-        useValue: config,
-      },
-      {
-        provide: CacheService,
-        useValue: cache,
-      },
-    ],
-  }).compile();
-
-  try {
-    app = moduleRef.createNestApplication<NestExpressApplication>();
-    installVerifiedIngress(
-      app,
-      ['127.0.0.1'],
-      async () => [],
-      async () => false,
-    );
-    app.useGlobalPipes(new ArkValidationPipe());
-    await app.listen(0, '127.0.0.1');
-
+  await withApp(mock<AuthService>(), async (app) => {
     for (let index = 0; index < 101; index += 1) {
       const response = await request(app.getHttpServer())
         .get('/auth/traefik')
@@ -157,10 +72,5 @@ it('does not throttle repeated traefik auth checks', async () => {
       expect(response.status).toBe(302);
       expect(response.headers.location).toBe('https://example.com/login?redirect_url=https%3A%2F%2Fapp.example.com%2F&app=app');
     }
-  } finally {
-    if (app) {
-      await app.close();
-    }
-  }
+  });
 });
-import { installVerifiedIngress } from '@/common/verified-ingress';

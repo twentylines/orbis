@@ -1,9 +1,10 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { disableTotpMutation, getTotpUriMutation, setupTotpMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
-import { OtpInput } from '@/components/ui/OtpInput';
-import { Switch } from '@/components/ui/Switch';
+import { OtpInput } from '@/components/ui/OtpInput/OtpInput';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { TranslatableError } from '@/types/error.types';
@@ -13,17 +14,61 @@ import React from 'react';
 import { toast } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
+type PasswordDialogProps = {
+  disclosure: ReturnType<typeof useDisclosure>;
+  pending: boolean;
+  intent: 'success' | 'danger';
+  action: string;
+  onPassword: (password: string) => void;
+  onSubmit: () => void;
+};
+
+const PasswordDialog = ({ disclosure, pending, intent, action, onPassword, onSubmit }: PasswordDialogProps) => {
+  const { t } = useTranslation();
+  const formId = React.useId();
+  return (
+    <Dialog open={disclosure.isOpen} onOpenChange={(open: boolean) => disclosure.toggle(open)}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{t('SETTINGS_SECURITY_PASSWORD_NEEDED')}</DialogTitle>
+        </DialogHeader>
+        <DialogDescription className="d-flex flex-column">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              onSubmit();
+            }}
+            id={formId}
+          >
+            <p className="text-muted">{t('SETTINGS_SECURITY_PASSWORD_NEEDED_HINT')}</p>
+            <Input
+              name="password"
+              type="password"
+              onChange={(event) => onPassword(event.target.value)}
+              label={t('AUTH_FORM_PASSWORD')}
+              autoComplete="current-password"
+            />
+          </form>
+        </DialogDescription>
+        <DialogFooter>
+          <Button loading={pending} type="submit" intent={intent} form={formId}>
+            {action}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+};
+
 export const OtpForm = (props: { totpEnabled: boolean }) => {
   const { totpEnabled } = props;
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const [password, setPassword] = React.useState('');
   const [key, setKey] = React.useState('');
   const [uri, setUri] = React.useState('');
   const [totpCode, setTotpCode] = React.useState('');
-  const passwordFormId = React.useId();
-  const totpFormId = React.useId();
 
-  // Dialog statuses
   const setupOtpDisclosure = useDisclosure();
   const disableOtpDisclosure = useDisclosure();
 
@@ -37,7 +82,7 @@ export const OtpForm = (props: { totpEnabled: boolean }) => {
     },
     onError: (e: TranslatableError) => {
       setPassword('');
-      toast.error(t(e.message, e.intlParams));
+      showError(e);
     },
     onSuccess: (data) => {
       if (!data) return;
@@ -50,7 +95,7 @@ export const OtpForm = (props: { totpEnabled: boolean }) => {
     ...setupTotpMutation(),
     onError: (e: TranslatableError) => {
       setTotpCode('');
-      toast.error(t(e.message, e.intlParams));
+      showError(e);
     },
     onSuccess: () => {
       setTotpCode('');
@@ -68,7 +113,7 @@ export const OtpForm = (props: { totpEnabled: boolean }) => {
     },
     onError: (e: TranslatableError) => {
       setPassword('');
-      toast.error(t(e.message, e.intlParams));
+      showError(e);
     },
     onSuccess: () => {
       toast.success(t('SETTINGS_SECURITY_2FA_DISABLE_SUCCESS'));
@@ -105,83 +150,37 @@ export const OtpForm = (props: { totpEnabled: boolean }) => {
     );
   };
 
-  const handleTotp = (enabled: boolean) => {
-    if (enabled) {
-      setupOtpDisclosure.open();
-    } else {
-      disableOtpDisclosure.open();
-    }
-  };
-
   return (
     <>
-      {!key && <Switch onCheckedChange={handleTotp} checked={totpEnabled} label={t('SETTINGS_SECURITY_ENABLE_2FA')} />}
+      {!key && (
+        <Switch
+          onCheckedChange={(enabled) => (enabled ? setupOtpDisclosure : disableOtpDisclosure).open()}
+          checked={totpEnabled}
+          label={t('SETTINGS_SECURITY_ENABLE_2FA')}
+        />
+      )}
       {getTotpUri.isPending && (
         <div className="progress w-50">
           <div className="progress-bar progress-bar-indeterminate bg-green" />
         </div>
       )}
       {renderSetupQr()}
-      <Dialog open={setupOtpDisclosure.isOpen} onOpenChange={(o: boolean) => setupOtpDisclosure.toggle(o)}>
-        <DialogContent size="sm">
-          <DialogHeader>
-            <DialogTitle>{t('SETTINGS_SECURITY_PASSWORD_NEEDED')}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription className="d-flex flex-column">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                getTotpUri.mutate({ body: { password } });
-              }}
-              id={passwordFormId}
-            >
-              <p className="text-muted">{t('SETTINGS_SECURITY_PASSWORD_NEEDED_HINT')}</p>
-              <Input
-                name="password"
-                type="password"
-                onChange={(e) => setPassword(e.target.value)}
-                label={t('AUTH_FORM_PASSWORD')}
-                autoComplete="current-password"
-              />
-            </form>
-          </DialogDescription>
-          <DialogFooter>
-            <Button loading={getTotpUri.isPending} type="submit" intent="success" form={passwordFormId}>
-              {t('SETTINGS_SECURITY_ENABLE_2FA')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={disableOtpDisclosure.isOpen} onOpenChange={(o: boolean) => disableOtpDisclosure.toggle(o)}>
-        <DialogContent size="sm">
-          <DialogHeader>
-            <DialogTitle>{t('SETTINGS_SECURITY_PASSWORD_NEEDED')}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription className="d-flex flex-column">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                disableTotp.mutate({ body: { password } });
-              }}
-              id={totpFormId}
-            >
-              <p className="text-muted">{t('SETTINGS_SECURITY_PASSWORD_NEEDED_HINT')}</p>
-              <Input
-                name="password"
-                type="password"
-                onChange={(e) => setPassword(e.target.value)}
-                label={t('AUTH_FORM_PASSWORD')}
-                autoComplete="current-password"
-              />
-            </form>
-          </DialogDescription>
-          <DialogFooter>
-            <Button loading={disableTotp.isPending} type="submit" intent="danger" form={totpFormId}>
-              {t('SETTINGS_SECURITY_DISABLE_2FA')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <PasswordDialog
+        disclosure={setupOtpDisclosure}
+        pending={getTotpUri.isPending}
+        intent="success"
+        action={t('SETTINGS_SECURITY_ENABLE_2FA')}
+        onPassword={setPassword}
+        onSubmit={() => getTotpUri.mutate({ body: { password } })}
+      />
+      <PasswordDialog
+        disclosure={disableOtpDisclosure}
+        pending={disableTotp.isPending}
+        intent="danger"
+        action={t('SETTINGS_SECURITY_DISABLE_2FA')}
+        onPassword={setPassword}
+        onSubmit={() => disableTotp.mutate({ body: { password } })}
+      />
     </>
   );
 };

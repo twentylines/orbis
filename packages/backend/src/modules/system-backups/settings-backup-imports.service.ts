@@ -1,9 +1,12 @@
+import { UUID_V4, SHA256 } from '@/common/values';
+import { writePrivateFile } from '@/common/write-private-file';
+import { readPrivateFile, requirePrivateDirectory, isMissing } from '@/common/read-private-file';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
-import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import type { Request } from 'express';
 import { type } from 'arktype';
 import { settingsBackupImportJobSchema } from '@runtipi/common/schemas/settings-backup-import';
@@ -17,8 +20,6 @@ import { fullBackupLimits } from './backup-limits';
 import { openSettingsBackupReview } from './settings-backup-review';
 import { SettingsBackupSourceService } from './settings-backup-source.service';
 
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const sha256 = /^[a-f0-9]{64}$/;
 const maximum = 2 * 1024 ** 4 + 1024 ** 3 + 4 * 1024 ** 2;
 const metadata = type({
   '+': 'reject',
@@ -32,13 +33,13 @@ const metadata = type({
   archiveSha256: 'string | null',
 }).narrow(
   (value) =>
-    uuid.test(value.id) &&
+    UUID_V4.test(value.id) &&
     Number.isSafeInteger(value.ownerId) &&
     Number.isSafeInteger(value.createdAt) &&
     Number.isSafeInteger(value.updatedAt) &&
     Number.isSafeInteger(value.uploadedBytes) &&
     value.uploadedBytes <= maximum &&
-    (value.archiveSha256 === null || sha256.test(value.archiveSha256)),
+    (value.archiveSha256 === null || SHA256.test(value.archiveSha256)),
 );
 type Metadata = typeof metadata.infer;
 type Credentials = { password: string; totpCode?: string };
@@ -53,6 +54,7 @@ const sameStat = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<
 
 @Injectable()
 export class SettingsBackupImportsService implements OnModuleDestroy {
+  private readonly logger = new Logger(SettingsBackupImportsService.name);
   private readonly jobs = new Map<string, Job>();
   private loading?: Promise<void>;
   private unavailable = false;
@@ -70,7 +72,7 @@ export class SettingsBackupImportsService implements OnModuleDestroy {
     return path.join(this.config.get('directories').dataDir, 'backups', 'settings-imports');
   }
   private directory(id: string) {
-    if (!uuid.test(id)) throw new NotFoundException('Settings backup import not found.');
+    if (!UUID_V4.test(id)) throw new NotFoundException('Settings backup import not found.');
     return path.join(this.root(), id);
   }
   private owned(id: string, ownerId: number) {
@@ -95,100 +97,58 @@ export class SettingsBackupImportsService implements OnModuleDestroy {
   }
   private async checkedDirectory(job: Job) {
     const directory = this.directory(job.id);
-    const stat = await fs.lstat(directory);
     const expected = this.locations.get(job);
-    if (
-      !expected ||
-      stat.dev !== expected.dev ||
-      stat.ino !== expected.ino ||
-      !stat.isDirectory() ||
-      stat.isSymbolicLink() ||
-      stat.mode & 0o077 ||
-      stat.uid !== process.getuid?.() ||
-      (await fs.realpath(directory)) !== directory
-    )
-      throw failed();
+    const stat = await requirePrivateDirectory(directory, failed);
+    if (!expected || stat.dev !== expected.dev || stat.ino !== expected.ino) throw failed();
     return directory;
   }
   private async save(job: Job) {
     job.updatedAt = Date.now();
     const { version, id, ownerId, createdAt, updatedAt, status, uploadedBytes, archiveSha256 } = job;
     const directory = await this.checkedDirectory(job);
-    const temp = path.join(directory, `.${randomUUID()}.tmp`);
-    const file = await fs.open(temp, 'wx', 0o600);
-    try {
-      await file.writeFile(JSON.stringify({ version, id, ownerId, createdAt, updatedAt, status, uploadedBytes, archiveSha256 }));
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    await this.checkedDirectory(job);
-    await fs.rename(temp, path.join(directory, 'job.json'));
-    const parent = await fs.open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
-    try {
-      await parent.sync();
-    } finally {
-      await parent.close();
-    }
+    const record = JSON.stringify({ version, id, ownerId, createdAt, updatedAt, status, uploadedBytes, archiveSha256 });
+    await writePrivateFile(path.join(directory, 'job.json'), record, { check: () => this.checkedDirectory(job) });
   }
   private async initialize() {
     this.loading ??= this.load();
     await this.loading;
     if (this.unavailable || this.closing) throw failed();
   }
+  private async loadOne(id: string) {
+    const directory = this.directory(id);
+    const dir = await requirePrivateDirectory(directory, failed);
+    const { bytes } = await readPrivateFile(path.join(directory, 'job.json'), { maximum: 16384, fail: failed });
+    const stored = metadata(JSON.parse(bytes.toString()));
+    if (stored instanceof type.errors || stored.id !== id || (stored.archiveSha256 !== null && !SHA256.test(stored.archiveSha256))) throw failed();
+    const job: Job = { ...stored, completedBytes: 0, totalBytes: null, message: 'Review the uploaded backup again.' };
+    this.locations.set(job, { dev: dir.dev, ino: dir.ino });
+    if (stored.uploadedBytes && stored.archiveSha256) {
+      try {
+        await this.verifyArchive(job, new AbortController().signal);
+        job.status = 'uploaded';
+      } catch {
+        job.status = 'failed';
+        job.message = 'This upload could not be verified. Remove it and upload the backup again.';
+      }
+    } else {
+      job.status = 'awaiting-upload';
+      job.message = 'Choose a settings backup to upload.';
+      try {
+        await fs.lstat(path.join(directory, 'upload.partial'));
+        job.status = 'failed';
+        job.message = 'This upload was interrupted. Remove it and choose the backup again.';
+      } catch (error) {
+        if (!isMissing(error)) throw error;
+      }
+    }
+    this.jobs.set(id, job);
+    await this.save(job);
+  }
   private async load() {
     try {
       await privateBackupDirectory(this.root());
-      const names = await fs.readdir(this.root());
-      if (names.length > 32) throw failed();
-      for (const id of names) {
-        if (!uuid.test(id)) throw failed();
-        const directory = this.directory(id);
-        const dir = await fs.lstat(directory);
-        if (
-          !dir.isDirectory() ||
-          dir.isSymbolicLink() ||
-          dir.mode & 0o077 ||
-          dir.uid !== process.getuid?.() ||
-          (await fs.realpath(directory)) !== directory
-        )
-          throw failed();
-        const file = await fs.open(path.join(directory, 'job.json'), constants.O_RDONLY | constants.O_NOFOLLOW);
-        let raw: string;
-        try {
-          const stat = await file.stat();
-          if (!stat.isFile() || stat.nlink !== 1 || stat.mode & 0o077 || stat.uid !== process.getuid?.() || stat.size > 16384) throw failed();
-          raw = await file.readFile('utf8');
-          if (!sameStat(stat, await file.stat())) throw failed();
-        } finally {
-          await file.close();
-        }
-        const stored = metadata(JSON.parse(raw));
-        if (stored instanceof type.errors || stored.id !== id || (stored.archiveSha256 !== null && !sha256.test(stored.archiveSha256)))
-          throw failed();
-        const job: Job = { ...stored, completedBytes: 0, totalBytes: null, message: 'Review the uploaded backup again.' };
-        this.locations.set(job, { dev: dir.dev, ino: dir.ino });
-        if (stored.uploadedBytes && stored.archiveSha256) {
-          try {
-            await this.verifyArchive(job, new AbortController().signal);
-            job.status = 'uploaded';
-          } catch {
-            job.status = 'failed';
-            job.message = 'This upload could not be verified. Remove it and upload the backup again.';
-          }
-        } else {
-          job.status = 'awaiting-upload';
-          job.message = 'Choose a settings backup to upload.';
-          try {
-            await fs.lstat(path.join(directory, 'upload.partial'));
-            job.status = 'failed';
-            job.message = 'This upload was interrupted. Remove it and choose the backup again.';
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-          }
-        }
-        this.jobs.set(id, job);
-        await this.save(job);
+      for (const id of await fs.readdir(this.root())) {
+        await this.loadOne(id).catch(() => this.logger.warn(`The settings backup upload ${id} could not be read.`));
       }
     } catch {
       this.unavailable = true;

@@ -1,4 +1,4 @@
-import { readAppPackageAsset } from '../app-stores/app-package-links';
+import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
-import { appInfoSchema, convertLegacyToYaml, dynamicComposeSchemaYaml } from '@runtipi/common/schemas';
+import { convertLegacyToYaml, dynamicComposeSchemaYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 
@@ -17,8 +17,8 @@ import { type } from 'arktype';
 export class AppFilesManager {
   constructor(
     private readonly configuration: ConfigurationService,
-    private readonly filesystem: FilesystemService,
-    private readonly logger: LoggerService,
+    readonly filesystem: FilesystemService,
+    readonly logger: LoggerService,
   ) {}
 
   private getInstalledAppsFolder() {
@@ -62,34 +62,11 @@ export class AppFilesManager {
    */
   public async getInstalledAppInfo(appUrn: AppUrn, stagedDirectory?: string, { includeDescription = true } = {}) {
     try {
-      const appInstalledDir = stagedDirectory ?? this.getAppPaths(appUrn).appInstalledDir;
-      const configPath = path.join(appInstalledDir, 'config.json');
-
-      if (await this.filesystem.isFile(configPath)) {
-        const configFile = await this.filesystem.readTextFile(configPath);
-
-        const config = JSON.parse(configFile ?? '{}');
-        const parsedConfig = appInfoSchema({ ...config, urn: appUrn });
-
-        if (parsedConfig instanceof type.errors) {
-          this.logger.error(`App ${appUrn} config error:`);
-          this.logger.error(parsedConfig.summary);
-          return null;
-        }
-
-        if (parsedConfig.available) {
-          if (!includeDescription) return { ...parsedConfig, description: '' };
-          const description =
-            (await readAppPackageAsset(appInstalledDir, 'metadata/description.md').catch(() => undefined))?.bytes.toString('utf8') ?? '';
-
-          return { ...parsedConfig, description };
-        }
-      }
-    } catch (_) {
+      const directory = stagedDirectory ?? this.getAppPaths(appUrn).appInstalledDir;
+      return (await readPackageInfo(this, appUrn, directory, includeDescription)) ?? null;
+    } catch {
       return null;
     }
-
-    return null;
   }
 
   /**
@@ -135,15 +112,7 @@ export class AppFilesManager {
     // 1. Try new source name: docker-compose.yml
     const appYamlPath = path.join(appInstalledDir, APP_REL_COMPOSE_FILENAME);
 
-    let content = null;
-
-    try {
-      if (await this.filesystem.isFile(appYamlPath)) {
-        content = await this.filesystem.readYamlFile(appYamlPath);
-      }
-    } catch (error) {
-      this.logger.error(`Error getting ${APP_REL_COMPOSE_FILENAME} for installed app ${appUrn}:`, error);
-    }
+    const content = await readOptional(this.filesystem, appYamlPath, () => this.filesystem.readYamlFile(appYamlPath));
 
     // Check if it has metadata (valid source file)
     if (content && typeof content === 'object' && 'x-runtipi' in content) {
@@ -222,14 +191,10 @@ export class AppFilesManager {
 
     const envPath = path.join(appDataDir, 'app.env');
 
-    let env = '';
-    if (await this.filesystem.isFile(envPath)) {
-      const content = await this.filesystem.readTextFile(envPath);
-      if (content === null) throw new Error(`Failed to read app environment for ${appUrn}`);
-      env = content;
-    }
-
-    return { path: envPath, content: env };
+    if (!(await this.filesystem.isFile(envPath))) return { path: envPath, content: '' };
+    const content = await this.filesystem.readTextFile(envPath);
+    if (content === null) throw new Error(`Failed to read app environment for ${appUrn}`);
+    return { path: envPath, content };
   }
 
   public async writeAppEnv(appUrn: AppUrn, env: string) {
@@ -240,42 +205,27 @@ export class AppFilesManager {
     return this.filesystem.writePrivateTextFile(envPath, env);
   }
 
+  private async getUserConfig(appUrn: AppUrn, name: string) {
+    const { directories } = this.configuration.getConfig();
+    const { appStoreId, appName } = extractAppUrn(appUrn);
+    const file = path.join(directories.dataDir, 'user-config', appStoreId, appName, name);
+    return { path: file, content: await readOptional(this.filesystem, file, () => this.filesystem.readTextFile(file)) };
+  }
+
   /**
    * Get the user env file content
    * @param appUrn - The app id
    */
-  public async getUserEnv(appUrn: AppUrn) {
-    const { directories } = this.configuration.getConfig();
-
-    const { appStoreId, appName } = extractAppUrn(appUrn);
-
-    const userEnvFile = path.join(directories.dataDir, 'user-config', appStoreId, appName, 'app.env');
-    let content = null;
-
-    if (await this.filesystem.isFile(userEnvFile)) {
-      content = await this.filesystem.readTextFile(userEnvFile);
-    }
-
-    return { path: userEnvFile, content };
+  public getUserEnv(appUrn: AppUrn) {
+    return this.getUserConfig(appUrn, 'app.env');
   }
 
   /**
    * Get the user compose file content
    * @param appUrn - The app id
    */
-  public async getUserComposeFile(appUrn: AppUrn) {
-    const { directories } = this.configuration.getConfig();
-
-    const { appStoreId, appName } = extractAppUrn(appUrn);
-
-    const userComposeFile = path.join(directories.dataDir, 'user-config', appStoreId, appName, 'docker-compose.yml');
-    let content = null;
-
-    if (await this.filesystem.isFile(userComposeFile)) {
-      content = await this.filesystem.readTextFile(userComposeFile);
-    }
-
-    return { path: userComposeFile, content };
+  public getUserComposeFile(appUrn: AppUrn) {
+    return this.getUserConfig(appUrn, 'docker-compose.yml');
   }
 
   /**
@@ -287,15 +237,6 @@ export class AppFilesManager {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const configPath = path.join(appInstalledDir, 'config.json');
 
-    let content = null;
-    try {
-      if (await this.filesystem.isFile(configPath)) {
-        content = await this.filesystem.readJsonFile(configPath);
-      }
-    } catch (error) {
-      this.logger.error(`Error getting config.json for installed app ${appUrn}:`, error);
-    }
-
-    return { path: configPath, content };
+    return { path: configPath, content: await readOptional(this.filesystem, configPath, () => this.filesystem.readJsonFile(configPath)) };
   }
 }

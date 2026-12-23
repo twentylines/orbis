@@ -1,15 +1,14 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { installationInvalidation } from '@/desktop/app-event-cache';
 import { uninstallAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
-import type { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
 import { useState, type RefObject } from 'react';
-import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
 interface IProps {
@@ -22,6 +21,7 @@ interface IProps {
 
 export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IProps) => {
   const { t } = useTranslation();
+  const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
 
   const [shouldRemoveBackups, setShouldRemoveBackups] = useState(false);
@@ -33,9 +33,7 @@ export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IPr
   const uninstallMutation = useMutation({
     meta: { invalidates: installationInvalidation(info.urn) },
     ...uninstallAppMutation(),
-    onError: (error: TranslatableError) => {
-      toast.error(t(error.message, error.intlParams));
-    },
+    onError: showError,
     onMutate: () => {
       setOptimisticStatus('uninstalling', info.urn);
       closeDialog();

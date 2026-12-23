@@ -1,0 +1,218 @@
+use std::io;
+use std::os::fd::{FromRawFd, RawFd};
+use std::time::Duration;
+
+use crate::http::refuse;
+
+/// Runs a system tool with a hard time limit. Returns its output only on success.
+pub fn run(program: &str, arguments: &[&str], timeout: Duration) -> io::Result<String> {
+    let text = crate::command::output(program, arguments, 1 << 20, timeout)?.good(program)?;
+    Ok(String::from_utf8_lossy(&text).into_owned())
+}
+
+pub trait Units: Send + Sync {
+    fn active(&self, pattern: &str) -> io::Result<Vec<String>>;
+    /// Whether any of them certainly works right now.
+    fn busy(&self, pattern: &str) -> bool {
+        self.active(pattern).is_ok_and(|units| !units.is_empty())
+    }
+    fn stop(&self, units: &[String]) -> io::Result<()>;
+    fn kill(&self, units: &[String]) -> io::Result<()>;
+    /// Stops them, one way or the other.
+    fn end(&self, units: &[String]) -> io::Result<()> {
+        if units.is_empty() {
+            return Ok(());
+        }
+        self.stop(units).or_else(|_| self.kill(units))
+    }
+    fn start(&self, units: &[String]) -> io::Result<()>;
+    /// Runs a program on its own, so it outlives this one.
+    fn detach(&self, unit: &str, program: &[String]) -> io::Result<()>;
+    /// The same, with a second program that systemd runs at the end, even if the first one was killed.
+    fn detach_then(&self, unit: &str, program: &[String], _then: &[String]) -> io::Result<()> {
+        self.detach(unit, program)
+    }
+    /// The same for a program that says when it is ready. This only succeeds once it did.
+    fn stand(&self, unit: &str, program: &[String]) -> io::Result<()> {
+        self.detach(unit, program)
+    }
+    /// Any other systemctl verb, or `sysusers` and `tmpfiles` for Orbis's own users and directories.
+    fn manage(&self, verb: &str, units: &[String]) -> io::Result<()>;
+    /// Also when their files are new.
+    fn enable(&self, units: &[String]) -> io::Result<()> {
+        self.manage("daemon-reload", &[])?;
+        self.manage("enable", units)
+    }
+    /// Returns only if the server could not be restarted or powered off.
+    fn power(&self, action: HostPower) -> io::Error;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostPower {
+    Restart,
+    ShutDown,
+}
+
+pub struct Systemd;
+
+impl Systemd {
+    fn control(verb: &[&str], units: &[String], seconds: u64) -> io::Result<()> {
+        if units.is_empty() {
+            return Ok(());
+        }
+        let mut arguments = verb.to_vec();
+        arguments.extend(units.iter().map(String::as_str));
+        run("systemctl", &arguments, Duration::from_secs(seconds)).map(drop)
+    }
+
+    fn transient(unit: &str, options: &[&str], program: &[String]) -> io::Result<()> {
+        let mut arguments = vec!["--unit", unit, "--collect", "--quiet", "--property=OOMScoreAdjust=-900"];
+        arguments.extend(options);
+        arguments.push("--");
+        arguments.extend(program.iter().map(String::as_str));
+        run("systemd-run", &arguments, Duration::from_secs(30)).map(drop)
+    }
+}
+
+impl Units for Systemd {
+    fn active(&self, pattern: &str) -> io::Result<Vec<String>> {
+        let states = "--state=active,activating,deactivating,reloading";
+        let text = run(
+            "systemctl",
+            &["list-units", states, "--plain", "--no-legend", "--no-pager", pattern],
+            Duration::from_secs(10),
+        )?;
+        Ok(text
+            .lines()
+            .filter_map(|line| line.split_whitespace().next())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn stop(&self, units: &[String]) -> io::Result<()> {
+        Self::control(&["stop"], units, 60)
+    }
+
+    fn kill(&self, units: &[String]) -> io::Result<()> {
+        Self::control(&["kill", "--signal=SIGKILL"], units, 10)
+    }
+
+    fn start(&self, units: &[String]) -> io::Result<()> {
+        Self::control(&["start"], units, 90)
+    }
+
+    fn manage(&self, verb: &str, units: &[String]) -> io::Result<()> {
+        let limit = Duration::from_secs(60);
+        match verb {
+            "daemon-reload" => return run("systemctl", &[verb], limit).map(drop),
+            "sysusers" => return run("systemd-sysusers", &["orbis.conf"], limit).map(drop),
+            "tmpfiles" => return run("systemd-tmpfiles", &["--create", "orbis.conf"], limit).map(drop),
+            _ => {}
+        }
+        Self::control(&[verb], units, 90)
+    }
+
+    fn detach(&self, unit: &str, program: &[String]) -> io::Result<()> {
+        self.detach_then(unit, program, &[])
+    }
+
+    fn detach_then(&self, unit: &str, program: &[String], then: &[String]) -> io::Result<()> {
+        let words: Vec<String> = then.iter().map(|word| format!("\"{word}\"")).collect();
+        let then = format!("--property=ExecStopPost={}", words.join(" "));
+        let options: &[&str] = if words.is_empty() { &[] } else { &[&then] };
+        Self::transient(unit, options, program)
+    }
+
+    /// `Type=exec` would only prove that the program started, and systemd before version 240 does not know it.
+    fn stand(&self, unit: &str, program: &[String]) -> io::Result<()> {
+        // Whoever takes an update back must not be gone for good because something ended it, like a server without memory.
+        let options = ["Type=notify", "Restart=on-abnormal", "RestartSec=1"].map(|one| format!("--property={one}"));
+        Self::transient(unit, &options.each_ref().map(String::as_str), program)
+    }
+
+    /// Ask systemd to stop cleanly, then force it.
+    fn power(&self, action: HostPower) -> io::Error {
+        let verb = if action == HostPower::ShutDown {
+            "poweroff"
+        } else {
+            "reboot"
+        };
+        for (arguments, seconds) in [
+            (&[verb, "-i", "--no-block"][..], 30),
+            (&["--force", verb][..], 60),
+            (&["--force", "--force", verb][..], 30),
+        ] {
+            if run("systemctl", arguments, Duration::from_secs(seconds)).is_ok() {
+                // systemd limits a clean stop itself. Force it only if the server is still up long after.
+                std::thread::sleep(Duration::from_secs(180));
+            }
+            unsafe { libc::sync() };
+        }
+        refuse("The server refused to power off.")
+    }
+}
+
+/// Takes the sockets systemd passed to this process, by name.
+pub fn listeners() -> Vec<(String, RawFd)> {
+    let value = |name| std::env::var(name).ok();
+    if value("LISTEN_PID").and_then(|pid| pid.parse().ok()) != Some(std::process::id()) {
+        return Vec::new();
+    }
+    let count: RawFd = value("LISTEN_FDS").and_then(|count| count.parse().ok()).unwrap_or(0);
+    let names = value("LISTEN_FDNAMES").unwrap_or_default();
+    let mut names = names.split(':');
+    (3..3 + count.clamp(0, 16))
+        .map(|descriptor| {
+            unsafe { libc::fcntl(descriptor, libc::F_SETFD, libc::FD_CLOEXEC) };
+            (names.next().unwrap_or_default().to_owned(), descriptor)
+        })
+        .collect()
+}
+
+/// # Safety
+/// `descriptor` must come from [`listeners`] and be taken once.
+pub unsafe fn unix_listener(descriptor: RawFd) -> std::os::unix::net::UnixListener {
+    unsafe { FromRawFd::from_raw_fd(descriptor) }
+}
+
+/// # Safety
+/// `descriptor` must come from [`listeners`] and be taken once.
+pub unsafe fn tcp_listener(descriptor: RawFd) -> std::net::TcpListener {
+    unsafe { FromRawFd::from_raw_fd(descriptor) }
+}
+
+pub fn notify(state: &str) {
+    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
+        return;
+    };
+    let Ok(socket) = std::os::unix::net::UnixDatagram::unbound() else {
+        return;
+    };
+    let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
+    let _ = match bytes.strip_prefix(b"@") {
+        Some(name) => {
+            use std::os::linux::net::SocketAddrExt;
+            std::os::unix::net::SocketAddr::from_abstract_name(name)
+                .and_then(|address| socket.send_to_addr(state.as_bytes(), &address))
+        }
+        None => socket.send_to(state.as_bytes(), &path),
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn tools_cannot_hang_or_fail_silently() {
+        assert_eq!(run("echo", &["ready"], Duration::from_secs(2)).unwrap(), "ready\n");
+        assert!(run("false", &[], Duration::from_secs(2)).is_err());
+        let started = Instant::now();
+        assert_eq!(
+            run("sleep", &["5"], Duration::from_millis(50)).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+}

@@ -92,22 +92,6 @@ export function useSettingsPreferenceActivity(pending: boolean, saved: boolean, 
   useEffect(() => register?.(id, { pending, saved, unsaved, signal }), [id, register, pending, saved, unsaved, signal]);
 }
 
-export function SettingsSavingIndicator({ pending }: { pending: boolean }) {
-  return (
-    <output className="settings-save-activity" aria-live="polite" aria-atomic="true">
-      <span data-saving={pending} aria-hidden="true">
-        Saving changes…
-      </span>
-      <span className="visually-hidden">{pending ? 'Saving changes…' : ''}</span>
-    </output>
-  );
-}
-
-export function SettingsSaveActivity() {
-  const context = useContext(SettingsSaveContext);
-  return context ? <SettingsSavingIndicator pending={context.pending} /> : null;
-}
-
 export function SettingsDirtyIndicator({
   dirty,
   pending = false,

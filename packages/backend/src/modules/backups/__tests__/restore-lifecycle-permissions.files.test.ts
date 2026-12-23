@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { AppValidationService } from '../../app-lifecycle/services/app-validation.service';
 import { appSettingsBinding } from '../../apps/app-settings-binding';
 import fs from 'node:fs/promises';
@@ -9,15 +10,16 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { GenerateAppEnvCommand } from '@/modules/app-lifecycle/commands/generate-env-command';
 import { InstallAppCommand } from '@/modules/app-lifecycle/commands/install-app-command';
 import { ResetAppCommand } from '@/modules/app-lifecycle/commands/reset-app-command';
-import { RestartAppCommand } from '@/modules/app-lifecycle/commands/restart-app-command';
-import { StartAppCommand } from '@/modules/app-lifecycle/commands/start-app-command';
-import { StopAppCommand } from '@/modules/app-lifecycle/commands/stop-app-command';
+import { RestartAppCommand } from '@/modules/app-lifecycle/commands/power-app-commands';
+import { StartAppCommand } from '@/modules/app-lifecycle/commands/power-app-commands';
+import { StopAppCommand } from '@/modules/app-lifecycle/commands/power-app-commands';
 import { UpdateAppCommand } from '@/modules/app-lifecycle/commands/update-app-command';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
+import { StatusManagerService } from '@/modules/app-lifecycle/services/status-manager.service';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { BackupManager } from '@/modules/backups/backup.manager';
-import { beginAppImagePinUpdate } from '@/modules/docker/app-image-pins';
+import { AppUpdateStage } from '@/modules/docker/app-update-stage';
 import { DockerService } from '@/modules/docker/docker.service';
 import { EnvUtils } from '@/modules/env/env.utils';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
@@ -109,11 +111,16 @@ describe('Restored app permissions across lifecycle commands on real files', () 
     subnet.planUpdateSubnet.mockResolvedValue('10.21.0.0/24');
     dockerService = mock<DockerService>();
     dockerService.composeApp.mockResolvedValue({ success: true, stdout: '', stderr: '' });
-    dockerService.beginStagedAppUpdate.mockImplementation(async () => ({
-      transaction: await beginAppImagePinUpdate(path.join(root, 'update-transactions'), urn, app, path.join(data, 'app.env'), true),
-      retained: false,
-    }));
-    const plan = mock<Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>>>();
+    dockerService.beginStagedAppUpdate.mockImplementation((_urn, requestId) =>
+      AppUpdateStage.create({
+        directory: path.join(root, 'update-transactions'),
+        appUrn: urn,
+        metadata: app,
+        env: path.join(data, 'app.env'),
+        requestId,
+      }),
+    );
+    const plan = mock<Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>>>({ inputsSha256: '7'.repeat(64) });
     plan.pull.mockResolvedValue({ activationSha256: '6'.repeat(64), imageIds: { demo: `sha256:${'4'.repeat(64)}` } });
     plan.isCurrent.mockResolvedValue(true);
     plan.release.mockResolvedValue(undefined);
@@ -121,7 +128,10 @@ describe('Restored app permissions across lifecycle commands on real files', () 
     const repository = mock<AppsRepository>();
     const installed = createMockApp({ status: 'updating', subnet: '10.21.0.0/24' });
     repository.getAppByUrn.mockResolvedValue(installed);
+    repository.commitOrdinaryAppUpdate.mockResolvedValue(true);
     repository.updateAppById.mockImplementation(async (_id, patch) => ({ ...installed, ...patch }));
+    const statuses = mock<StatusManagerService>();
+    statuses.emitSuccess.mockResolvedValue();
     const services = new Map<unknown, unknown>([
       [AppValidationService, { validateUpdateConfigSettings: async () => {} }],
       [AppFilesManager, files],
@@ -133,11 +143,13 @@ describe('Restored app permissions across lifecycle commands on real files', () 
       [DockerService, dockerService],
       [AppsRepository, repository],
       [BackupManager, mock<BackupManager>()],
+      [StatusManagerService, statuses],
       [EnvUtils, { envStringToMap: () => new Map() }],
     ]);
     moduleRef = { get: (token: unknown) => services.get(token) } as ModuleRef;
     docker = mock<Dockerode>();
     vi.mocked(docker.listContainers).mockResolvedValue([]);
+    Object.assign(docker, { modem: { dial: (_options: unknown, complete: (error: null, value: unknown) => void) => complete(null, []) } });
     vi.mocked(docker.pruneContainers).mockResolvedValue({ ContainersDeleted: [], SpaceReclaimed: 0 });
   });
 
@@ -162,11 +174,18 @@ describe('Restored app permissions across lifecycle commands on real files', () 
       }),
     );
 
-  for (const Command of [StartAppCommand, StopAppCommand, RestartAppCommand, GenerateAppEnvCommand, UpdateAppCommand]) {
-    it(`${Command.name} preserves restored private modes, owners, contents and timestamps`, async () => {
+  const commands = {
+    StartAppCommand: () => new StartAppCommand(moduleRef, docker),
+    StopAppCommand: () => new StopAppCommand(moduleRef, docker),
+    RestartAppCommand: () => new RestartAppCommand(moduleRef, docker),
+    GenerateAppEnvCommand: (binding?: string) => new GenerateAppEnvCommand(moduleRef, docker, binding),
+    UpdateAppCommand: () => new UpdateAppCommand(moduleRef, docker, false, randomUUID()),
+  };
+  for (const [name, create] of Object.entries(commands)) {
+    it(`${name} preserves restored private modes, owners, contents and timestamps`, async () => {
       const before = await protectedFiles();
       let binding: string | undefined;
-      if (Command === GenerateAppEnvCommand) {
+      if (name === 'GenerateAppEnvCommand') {
         const repository = moduleRef.get(AppsRepository);
         const current = await repository.getAppByUrn(urn);
         if (!current) throw new Error('Missing application fixture');
@@ -175,15 +194,9 @@ describe('Restored app permissions across lifecycle commands on real files', () 
         vi.mocked(repository.updateSettingsIfCurrent).mockImplementation(async (_app, patch) => ({ ...stopped, ...patch }));
         binding = appSettingsBinding(stopped);
       }
-      const command =
-        Command === UpdateAppCommand
-          ? new UpdateAppCommand(moduleRef, docker, false)
-          : Command === GenerateAppEnvCommand
-            ? new GenerateAppEnvCommand(moduleRef, docker, binding)
-            : new Command(moduleRef, docker);
-      const result = await command.execute(urn, {});
+      const result = await create(binding).execute(urn, {});
       expect(result.success, result.message).toBe(true);
-      if (Command === UpdateAppCommand) await expect(fs.readFile(path.join(data, 'app.env'), 'utf8')).resolves.toBe('GENERATED=yes\n');
+      if (name === 'UpdateAppCommand') await expect(fs.readFile(path.join(data, 'app.env'), 'utf8')).resolves.toBe('GENERATED=yes\n');
       expect(await protectedFiles()).toEqual(before);
     });
   }
@@ -204,7 +217,9 @@ describe('Restored app permissions across lifecycle commands on real files', () 
   });
 
   it('prepares freshly reset templates for the next start', async () => {
-    expect((await new ResetAppCommand(moduleRef, docker).execute(urn, {})).success).toBe(true);
+    expect(
+      (await new ResetAppCommand(moduleRef, docker, { command: 'reset', appUrn: urn, requestId: 'reset', form: {} }).execute(urn, {})).success,
+    ).toBe(true);
     expect((await fs.stat(path.join(data, 'template'))).mode & 0o777).toBe(0o777);
     await expect(fs.stat(path.join(data, 'secret'))).rejects.toMatchObject({ code: 'ENOENT' });
   });

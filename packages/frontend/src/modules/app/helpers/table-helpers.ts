@@ -17,24 +17,6 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 
-export const colorSchemeForCategory: Record<string, string> = {
-  network: 'blue',
-  media: 'azure',
-  automation: 'indigo',
-  development: 'red',
-  utilities: 'muted',
-  photography: 'purple',
-  security: 'orange',
-  social: 'yellow',
-  featured: 'lime',
-  data: 'green',
-  books: 'teal',
-  music: 'cyan',
-  finance: 'dark',
-  gaming: 'pink',
-  ai: 'muted',
-};
-
 type AppCategoryEntry = {
   id: AppCategory;
   icon: typeof IconBook;

@@ -1,4 +1,5 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { checked, sha256 as hash, uuidV4 as uuid } from '@/lib/checked';
+import { requestJson } from '@/lib/dashboard-json';
 import { type } from 'arktype';
 
 export const syncCategoryNames = {
@@ -14,8 +15,6 @@ const categories = category
   .array()
   .atMostLength(4)
   .narrow((items) => new Set(items).size === items.length);
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
 const revisions = type({ '+': 'reject', 'customisation?': hash, 'orbis-updates?': hash, 'app-updates?': hash, 'schedules?': hash });
 const result = type({
   '+': 'reject',
@@ -67,50 +66,34 @@ export type ClusterSyncHost = typeof host.infer;
 export type SyncRevisions = typeof revisions.infer;
 export const clusterSyncKey = (userId: number | undefined) => ['cluster-settings-sync', userId] as const;
 
+const guidance: Record<number, string> = {
+  401: 'Sign in again to manage settings sync.',
+  403: 'Use an operator session on the correct primary or receiving server.',
+  404: 'Settings sync is unavailable on this paired server. Update both servers before trying again.',
+  409: 'Settings or receiving choices changed. Refresh, review this host and save or sync again.',
+  429: 'Too many requests. Wait a minute before retrying.',
+};
 export class ClusterSyncError extends Error {
   constructor(public readonly status: number) {
-    super(
-      status === 401
-        ? 'Sign in again to manage settings sync.'
-        : status === 403
-          ? 'Use an operator session on the correct primary or receiving server.'
-          : status === 409
-            ? 'Settings or receiving choices changed. Refresh, review this host and save or sync again.'
-            : status === 404
-              ? 'Settings sync is unavailable on this paired server. Update both servers before trying again.'
-              : status === 429
-                ? 'Too many requests. Wait a minute before retrying.'
-                : 'Settings sync did not finish. Refresh status and check the paired server connection.',
-    );
+    super(guidance[status] ?? 'Settings sync did not finish. Refresh status and check the paired server connection.');
   }
 }
-function parse<T>(schema: (raw: unknown) => T | type.errors, raw: unknown): T {
-  const value = schema(raw);
-  if (value instanceof type.errors) throw new Error('The settings sync response could not be verified. Refresh both servers.');
-  return value;
-}
+const parse = <T>(schema: (value: unknown) => T | type.errors, value: unknown) =>
+  checked(schema, value, 'The settings sync response could not be verified. Refresh both servers.');
 export function syncEndpoint(path: string) {
   if (path === '' || path === '/receiving') return `/api/cluster/settings-sync${path}`;
   const matched = /^\/plans\/([^/]+)(\/(?:run|automatic))?$/.exec(path);
-  if (!matched?.[1] || uuid(matched[1]) instanceof type.errors) throw new Error('Choose one paired server for settings sync.');
+  if (!matched?.[1] || !uuid.allows(matched[1])) throw new Error('Choose one paired server for settings sync.');
   return `/api/cluster/settings-sync${path}`;
 }
-async function request(path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown, signal?: AbortSignal) {
-  const response = await dashboardFetch(syncEndpoint(path), {
+const request = async (path: string, method: 'GET' | 'PUT' | 'POST', body?: unknown, signal?: AbortSignal) =>
+  requestJson(syncEndpoint(path), {
     method,
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
+    body,
     signal,
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    refused: ({ status }) => new ClusterSyncError(status),
+    unreadable: 'Settings sync returned an unreadable response. Refresh status before retrying.',
   });
-  if (!response.ok) throw new ClusterSyncError(response.status);
-  try {
-    return (await response.json()) as unknown;
-  } catch {
-    throw new Error('Settings sync returned an unreadable response. Refresh status before retrying.');
-  }
-}
 export async function readClusterSync(signal?: AbortSignal) {
   return parse(clusterSyncSchema, await request('', 'GET', undefined, signal));
 }

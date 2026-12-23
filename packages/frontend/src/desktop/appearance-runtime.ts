@@ -72,6 +72,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     'chrome',
     'chrome-rgb',
     'dock-surface',
+    'dock-filter',
     'dock-backdrop-brightness',
     'bar-brightness',
     'muted',
@@ -186,7 +187,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   if (opacity !== null) surface[3] = opacity / 100;
   if (chromeOpacity !== null) chrome[3] = chromeOpacity / 100;
   const defaultChromeOpacity = framework ? (dark ? 0.28 : 0.8) : 0.47;
-  const defaultDockOpacity = framework ? Math.min(base('chrome')[3], defaultChromeOpacity) : 0.6;
+  const defaultDockOpacity = framework ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
   const dockAlpha = solid ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
@@ -266,10 +267,11 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   // The dock samples the page beneath it. Use its own contrast guard so
   // changing top bar opacity never changes the dock's backdrop.
   const dockPaint: Rgba = [tintedChrome[0], tintedChrome[1], tintedChrome[2], dockAlpha];
-  // Anchor contrast at the default. Recomputing it from each slider value
+  // Anchor contrast at one opacity. Recomputing it from each slider value
   // would darken the backdrop as the user makes the dock more transparent.
-  const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], defaultDockOpacity]);
-  if (dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
+  const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], framework ? defaultDockOpacity : 0.6]);
+  if (dockAlpha === 1) set('dock-filter', 'none');
+  if (dockAlpha < 1 && dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
   if (brightness < 1) {
     set('chrome-backdrop-brightness', `brightness(${brightness})`);
     set('tray-chrome-filter', 'var(--desktop-glass-chrome-filter)');

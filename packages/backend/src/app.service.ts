@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import { LocalTlsService } from './core/local-tls/local-tls.service';
@@ -16,24 +17,13 @@ import { DOCKERODE } from './modules/docker/docker.module';
 import Dockerode from 'dockerode';
 import { GithubService } from './utils/github/github.service';
 import YAML from 'yaml';
-import { installationMode } from './common/installation-mode';
-import { retainedBootstrapStartup, retainedSettledStartup } from './modules/system-backups/backup-restore-startup';
-import { QueueFactory } from './modules/queue/queue.factory';
-import { backupMaintenanceActive, coreCaptureRecoveryRequired } from './common/backup-maintenance';
-import { restoreTerminalStartup, restoreStartupRole } from './modules/system-backups/backup-restore-startup';
+import { forgetAppChanges } from './common/app-changes';
+import { backupMaintenanceActive } from './common/backup-maintenance';
 import { ResetService } from './modules/system-reset/reset.service';
-import { controllerOverlayStartup } from './common/controller-overlay-startup';
 
 @Injectable()
 export class AppService {
   private catalogueRefreshPending = false;
-  private retainedPreparation?: Promise<void>;
-  private retainedTimersInstalled = false;
-  private coreCapturePreparation?: Promise<void>;
-  private coreCapturePrepared = false;
-  private coreCaptureTimersAttempted = false;
-  private coreCaptureTimersError?: unknown;
-  private coreCaptureTimersFailed = false;
   constructor(
     private readonly cache: CacheService,
     private readonly configuration: ConfigurationService,
@@ -47,42 +37,18 @@ export class AppService {
     private readonly appLifecycleService: AppLifecycleService,
     private readonly appStatusSyncService: AppStatusSyncService,
     private readonly githubService: GithubService,
-    private readonly queueFactory: QueueFactory,
     private readonly reset: ResetService,
     private readonly localTls: LocalTlsService,
     @Inject(DOCKERODE) private docker: Dockerode,
   ) {}
 
-  public async bootstrap(prepareRecovery: () => Promise<void> = async () => undefined) {
-    if (coreCaptureRecoveryRequired()) {
-      this.logger.warn('Core capture recovery requires review. App startup remains held.');
-      return;
-    }
-    const installation = installationMode();
-    const preserveControllerNetwork = controllerOverlayStartup();
-    if (!retainedBootstrapStartup() && !retainedSettledStartup()) await this.databaseService.migrate();
-    await prepareRecovery();
-    if (installation.phase === 'normal' && restoreStartupRole() === 'ordinary') await this.reset.resumePending();
-    if (installation.phase === 'hold') {
-      this.logger.info('Installation mode: database prepared; app services remain held.');
-      return;
-    }
-    if (backupMaintenanceActive()) {
-      this.logger.warn('Full backup recovery needs review. App startup changes remain held.');
-      return;
-    }
-    if (retainedSettledStartup()) {
-      await this.prepareRetainedNormalContinuation();
-      this.activateRetainedNormalContinuation();
-      return;
-    }
-    if (installation.phase === 'resume') {
-      await this.appLifecycleService.requireNoPendingRestores();
-      await this.queueFactory.prepareInstallationResume();
-    } else await this.appLifecycleService.recoverInterruptedRestores();
+  public async bootstrap() {
+    await forgetAppChanges().catch((error) => this.logger.error('Markers of earlier app changes could not be removed.', error));
+    await this.databaseService.migrate();
+    await this.reset.resumePending();
+    const waiting = await this.appLifecycleService.resumeUnfinished();
     try {
-      if (installation.phase === 'normal' && !preserveControllerNetwork)
-        await this.docker.pruneNetworks({ filters: { label: ['orbis.managed=true'] } });
+      await this.docker.pruneNetworks({ filters: { label: ['orbis.managed=true'] } });
 
       const { version, userSettings, __prod__, architecture } = this.configuration.getConfig();
       this.logger.info('Log level', userSettings.logLevel);
@@ -92,19 +58,14 @@ export class AppService {
 
       this.logger.info(`Running version: ${process.env.TIPI_VERSION}`);
 
-      const buster = this.cache.get('buster');
-      if (buster !== version) {
+      if (this.cache.get('buster') !== version) {
         this.logger.info('Clearing cache...');
         this.cache.clear();
         this.cache.set('buster', version, ONE_DAY_IN_SECONDS * 365);
       }
 
       await this.appStoreService.migrateLegacyRepo();
-
-      const deferCatalogueRefresh =
-        installation.phase === 'normal' && !preserveControllerNetwork && restoreStartupRole() === 'ordinary' && !restoreTerminalStartup();
-      if (!deferCatalogueRefresh) void this.repoQueue.publish({ command: 'clone_all' });
-      await this.marketplaceService.initialize({ refreshRepositories: !deferCatalogueRefresh });
+      await this.marketplaceService.initialize({ refreshRepositories: false });
 
       // Every 15 minutes, check for updates to the apps repo
       if (__prod__) {
@@ -112,102 +73,28 @@ export class AppService {
       }
       this.systemEventsQueue.publishRepeatable({ command: 'sync_app_statuses' }, '*/5 * * * *');
 
-      if ((installation.phase === 'resume' && restoreStartupRole() === 'candidate') || preserveControllerNetwork) {
-        await this.initializeAssets(true);
-      } else {
-        await this.copyAssets();
-        await this.generateTlsCertificates({ localDomain: userSettings.localDomain });
-      }
-
-      if (
-        !preserveControllerNetwork &&
-        !restoreTerminalStartup() &&
-        installation.phase !== 'resume' &&
-        __prod__ &&
-        (buster !== version || version === 'nightly')
-      ) {
-        this.appLifecycleService.restartRunningApps();
-      }
+      await this.copyAssets();
+      await this.generateTlsCertificates({ localDomain: userSettings.localDomain });
 
       // Reconcile persisted app states before the dashboard serves its first status list.
-      const statuses = await this.appStatusSyncService.syncAllAppStatuses();
-      if ((installation.phase === 'resume' || preserveControllerNetwork) && !statuses.success)
-        throw new Error('App status reconciliation failed during installation resume.');
-      if (restoreStartupRole() !== 'candidate') await this.queueFactory.completeInstallationResume();
-      this.catalogueRefreshPending = deferCatalogueRefresh;
+      await this.appStatusSyncService.syncAllAppStatuses(waiting);
+      this.catalogueRefreshPending = true;
     } catch (e) {
       this.logger.error(e);
-      if (installation.phase === 'resume' || preserveControllerNetwork) throw e;
     }
   }
 
   public refreshCatalogueAfterListen(): void {
+    void this.appLifecycleService.finishAppsAfterStart();
     if (!this.catalogueRefreshPending) return;
     this.catalogueRefreshPending = false;
-    if (backupMaintenanceActive() || coreCaptureRecoveryRequired()) return;
+    if (backupMaintenanceActive()) return;
     void this.repoQueue.publish({ command: 'update_all' }).then(
       (result) => {
         if (!result.success) this.logger.warn('The app catalogue refresh failed. Using the retained catalogue.');
       },
       () => this.logger.warn('The app catalogue refresh could not start. Using the retained catalogue.'),
     );
-  }
-
-  private requireCoreCaptureHold() {
-    if (installationMode().phase !== 'normal' || coreCaptureRecoveryRequired() !== false || backupMaintenanceActive() !== true)
-      throw new Error('Core capture presentation requires normal mode and the maintenance hold.');
-  }
-
-  public prepareCoreCapturePresentation(): Promise<void> {
-    this.coreCapturePreparation ??= Promise.resolve().then(async () => {
-      this.requireCoreCaptureHold();
-      await this.marketplaceService.initialize({ refreshRepositories: false });
-      this.requireCoreCaptureHold();
-      const statuses = await this.appStatusSyncService.syncAllAppStatuses();
-      this.requireCoreCaptureHold();
-      if (!statuses.success) throw new Error('App status reconciliation failed during core capture startup.');
-      this.coreCapturePrepared = true;
-    });
-    return this.coreCapturePreparation;
-  }
-
-  public activateCoreCaptureTimers(): void {
-    this.requireCoreCaptureHold();
-    if (!this.coreCapturePrepared) throw new Error('Core capture presentation is not prepared.');
-    if (this.coreCaptureTimersAttempted) {
-      if (this.coreCaptureTimersFailed) throw this.coreCaptureTimersError;
-      return;
-    }
-    this.coreCaptureTimersAttempted = true;
-    try {
-      if (this.configuration.getConfig().__prod__) this.repoQueue.publishRepeatable({ command: 'update_all' }, '*/15 * * * *');
-      this.requireCoreCaptureHold();
-      this.systemEventsQueue.publishRepeatable({ command: 'sync_app_statuses' }, '*/5 * * * *');
-      this.requireCoreCaptureHold();
-    } catch (error) {
-      this.coreCaptureTimersFailed = true;
-      this.coreCaptureTimersError = error;
-      throw error;
-    }
-  }
-
-  public async prepareRetainedNormalContinuation() {
-    if (!retainedBootstrapStartup() && !retainedSettledStartup()) throw new Error('Retained continuation is unavailable.');
-    if (retainedBootstrapStartup() && !backupMaintenanceActive()) throw new Error('Retained continuation is not held.');
-    this.retainedPreparation ??= this.marketplaceService.initialize({ refreshRepositories: false }).catch((error: unknown) => {
-      this.retainedPreparation = undefined;
-      throw error;
-    });
-    await this.retainedPreparation;
-  }
-
-  public activateRetainedNormalContinuation() {
-    if (!this.retainedPreparation || (!retainedBootstrapStartup() && !retainedSettledStartup()))
-      throw new Error('Retained continuation is not prepared.');
-    if (this.retainedTimersInstalled) return;
-    if (this.configuration.getConfig().__prod__) this.repoQueue.publishRepeatable({ command: 'update_all' }, '*/15 * * * *');
-    this.systemEventsQueue.publishRepeatable({ command: 'sync_app_statuses' }, '*/5 * * * *');
-    this.retainedTimersInstalled = true;
   }
 
   public getVersion() {
@@ -219,34 +106,28 @@ export class AppService {
   }
 
   public async copyAssets() {
-    await this.initializeAssets(false);
-  }
-
-  private async initializeAssets(preserveNetworkAccess: boolean) {
     const { directories, userSettings } = this.configuration.getConfig();
     const { appDir, dataDir, appDataDir } = directories;
 
     const assetsFolder = path.join(appDir, 'assets');
 
-    if (!preserveNetworkAccess) {
-      this.logger.info('Creating traefik folders');
+    this.logger.info('Creating traefik folders');
 
-      await this.filesystem.createDirectories([
-        path.join(dataDir, 'traefik', 'dynamic'),
-        path.join(dataDir, 'traefik', 'shared'),
-        path.join(dataDir, 'traefik', 'tls'),
-      ]);
+    await this.filesystem.createDirectories([
+      path.join(dataDir, 'traefik', 'dynamic'),
+      path.join(dataDir, 'traefik', 'shared'),
+      path.join(dataDir, 'traefik', 'tls'),
+    ]);
 
-      if (userSettings.persistTraefikConfig) {
-        this.logger.warn('Skipping the copy of traefik files because persistTraefikConfig is set to true');
-      } else {
-        this.logger.info('Copying traefik files');
-        await this.writeTraefikConfig(path.join(assetsFolder, 'traefik', 'traefik.yml'), path.join(dataDir, 'traefik', 'traefik.yml'));
-        await this.filesystem.copyFile(
-          path.join(assetsFolder, 'traefik', 'dynamic', 'dynamic.yml'),
-          path.join(dataDir, 'traefik', 'dynamic', 'dynamic.yml'),
-        );
-      }
+    if (userSettings.persistTraefikConfig) {
+      this.logger.warn('Skipping the copy of traefik files because persistTraefikConfig is set to true');
+    } else {
+      this.logger.info('Copying traefik files');
+      await this.writeTraefikConfig(path.join(assetsFolder, 'traefik', 'traefik.yml'), path.join(dataDir, 'traefik', 'traefik.yml'));
+      await this.filesystem.copyFile(
+        path.join(assetsFolder, 'traefik', 'dynamic', 'dynamic.yml'),
+        path.join(dataDir, 'traefik', 'dynamic', 'dynamic.yml'),
+      );
     }
 
     // Create base folders
@@ -262,23 +143,10 @@ export class AppService {
     // Create media folders
     this.logger.info('Creating media folders');
     await this.filesystem.createDirectories([
-      path.join(dataDir, 'media', 'torrents', 'watch'),
-      path.join(dataDir, 'media', 'torrents', 'complete'),
-      path.join(dataDir, 'media', 'torrents', 'incomplete'),
-      path.join(dataDir, 'media', 'usenet', 'watch'),
-      path.join(dataDir, 'media', 'usenet', 'complete'),
-      path.join(dataDir, 'media', 'usenet', 'incomplete'),
-      path.join(dataDir, 'media', 'downloads', 'watch'),
-      path.join(dataDir, 'media', 'downloads', 'complete'),
-      path.join(dataDir, 'media', 'downloads', 'incomplete'),
-      path.join(dataDir, 'media', 'data', 'books'),
-      path.join(dataDir, 'media', 'data', 'comics'),
-      path.join(dataDir, 'media', 'data', 'movies'),
-      path.join(dataDir, 'media', 'data', 'music'),
-      path.join(dataDir, 'media', 'data', 'tv'),
-      path.join(dataDir, 'media', 'data', 'podcasts'),
-      path.join(dataDir, 'media', 'data', 'images'),
-      path.join(dataDir, 'media', 'data', 'roms'),
+      ...['torrents', 'usenet', 'downloads'].flatMap((source) =>
+        ['watch', 'complete', 'incomplete'].map((stage) => path.join(dataDir, 'media', source, stage)),
+      ),
+      ...['books', 'comics', 'movies', 'music', 'tv', 'podcasts', 'images', 'roms'].map((kind) => path.join(dataDir, 'media', 'data', kind)),
     ]);
   }
 
@@ -301,7 +169,7 @@ export class AppService {
 
       const currentForwardedHeaders = entryPoint.forwardedHeaders;
       if (!trustedProxyIps.length) {
-        if (currentForwardedHeaders && typeof currentForwardedHeaders === 'object' && !Array.isArray(currentForwardedHeaders)) {
+        if (isRecord(currentForwardedHeaders)) {
           delete (currentForwardedHeaders as { trustedIPs?: string[] }).trustedIPs;
           if (Object.keys(currentForwardedHeaders).length === 0) {
             delete entryPoint.forwardedHeaders;
@@ -310,7 +178,7 @@ export class AppService {
         continue;
       }
 
-      if (!currentForwardedHeaders || typeof currentForwardedHeaders !== 'object' || Array.isArray(currentForwardedHeaders)) {
+      if (!isRecord(currentForwardedHeaders)) {
         entryPoint.forwardedHeaders = {};
       }
 

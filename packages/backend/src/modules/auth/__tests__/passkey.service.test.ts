@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Request } from 'express';
-import { timeMachineRestorePasskeyOptionsSchema } from '@runtipi/common/schemas/time-machine-restore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -18,10 +17,7 @@ import { SessionManager } from '../session.manager';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
 import { TotpAuthenticator } from '../utils/totp-authenticator';
 import { passkeyAuthenticator } from './passkey.fixture';
-import { credentialChangeFixture } from './credential-change.fixture';
-import { MainPasskeySynchronization } from '../../sentinel-recovery/main-passkey-synchronization.service';
-import { HostCredentialRecoveryBroker } from '../../sentinel-recovery/host-broker';
-import { PlatformAccessService } from '../../platform-access/platform-access.service';
+import { CredentialChanges } from '../credential-changes';
 
 describe('audited WebAuthn passkey ceremonies', () => {
   let directory: string;
@@ -100,14 +96,6 @@ describe('audited WebAuthn passkey ceremonies', () => {
     users.getUserById.mockReset().mockImplementation(async (id) => (id === user.id ? { ...user } : undefined));
     users.getUserByUsername.mockReset();
     users.withCredentialTransaction.mockImplementation(async (work) => work(users));
-    vi.stubEnv('ORBIS_HOST_SOCKET', '/synthetic-passkey-host.sock');
-    vi.spyOn(HostCredentialRecoveryBroker.prototype, 'admission').mockResolvedValue({ mode: 'unmanaged', binding: 'a'.repeat(64) });
-    vi.spyOn(HostCredentialRecoveryBroker.prototype, 'counterChallenge').mockImplementation(async (options) => ({
-      mode: 'unmanaged',
-      admissionBinding: options.admissionBinding,
-      purpose: options.purpose,
-      ceremonyBinding: options.ceremonyBinding,
-    }));
     users.updateUser.mockReset().mockImplementation(async (_id, patch) => {
       Object.assign(user, patch);
       return { ...user };
@@ -134,17 +122,9 @@ describe('audited WebAuthn passkey ceremonies', () => {
       mock<FilesystemService>(),
       password,
       store,
-      credentialChangeFixture(users, store).sync,
+      new CredentialChanges(users, store),
     );
-    service = new PasskeyService(
-      config,
-      store,
-      auth,
-      users,
-      sessions,
-      credentialChangeFixture(users, store).sync,
-      new MainPasskeySynchronization(users, store, config, encryption),
-    );
+    service = new PasskeyService(config, store, auth, users, sessions, new CredentialChanges(users, store));
   });
   afterEach(async () => {
     vi.restoreAllMocks();
@@ -266,17 +246,9 @@ describe('audited WebAuthn passkey ceremonies', () => {
       mock<FilesystemService>(),
       password,
       store,
-      credentialChangeFixture(users, store).sync,
+      new CredentialChanges(users, store),
     );
-    service = new PasskeyService(
-      config,
-      store,
-      auth,
-      users,
-      sessions,
-      credentialChangeFixture(users, store).sync,
-      new MainPasskeySynchronization(users, store, config, encryption),
-    );
+    service = new PasskeyService(config, store, auth, users, sessions, new CredentialChanges(users, store));
     expect((await service.readPolicy(request())).requireTotpAfterPasskey).toBe(true);
     user.totpSecret = 'new-encrypted-secret';
     expect((await service.readPolicy(request())).requireTotpAfterPasskey).toBe(false);
@@ -292,9 +264,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     user.totpSecret = 'retained-encrypted';
     expect((await service.readPolicy(request())).requireTotpAfterPasskey).toBe(false);
     await service.updatePolicy(request(), body);
-    await store.removeAll(41);
-    expect((await store.snapshot()).users[41]?.totpAfterPasskey).toBeUndefined();
-    expect((await service.readPolicy(request())).requireTotpAfterPasskey).toBe(false);
+    expect((await service.readPolicy(request())).requireTotpAfterPasskey).toBe(true);
   });
 
   it.each(['password', 'session'])('rechecks the %s after fresh proof before saving an optional second verification', async (changed) => {
@@ -457,15 +427,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await fs.rename(`${directoryAuth}-moved`, directoryAuth);
     for (let index = 0; index < 256; index++) await service.loginOptions(request(), {});
     await expect(service.loginOptions(request(), {})).rejects.toThrow('Too many passkey requests');
-    const concurrent = new PasskeyService(
-      config,
-      store,
-      auth,
-      users,
-      sessions,
-      credentialChangeFixture(users, store).sync,
-      new MainPasskeySynchronization(users, store, config, encryption),
-    );
+    const concurrent = new PasskeyService(config, store, auth, users, sessions, new CredentialChanges(users, store));
     const issued = await Promise.allSettled(Array.from({ length: 270 }, () => concurrent.loginOptions(request(), {})));
     expect(issued.filter((result) => result.status === 'fulfilled')).toHaveLength(256);
     expect(issued.filter((result) => result.status === 'rejected')).toHaveLength(14);
@@ -485,15 +447,7 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await enroll();
     await fs.chmod(path.join(directory, 'state/auth/passkeys.json'), 0o644);
     store = new PasskeyStore(config);
-    service = new PasskeyService(
-      config,
-      store,
-      auth,
-      users,
-      sessions,
-      credentialChangeFixture(users, store).sync,
-      new MainPasskeySynchronization(users, store, config, encryption),
-    );
+    service = new PasskeyService(config, store, auth, users, sessions, new CredentialChanges(users, store));
     await expect(service.loginOptions(request(), {})).rejects.toThrow();
     expect((await service.list(request())).available).toBe(false);
     config.get.mockImplementation(
@@ -503,37 +457,6 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await expect(service.loginOptions(request(), {})).rejects.toThrow();
   });
 
-  it('admits only the exact verified HTTPS Dashboard origin for a tailnet passkey', async () => {
-    const origin = 'https://orbis.example-tailnet.ts.net:8443';
-    const access = mock<PlatformAccessService>();
-    access.isVerifiedDashboardOrigin.mockImplementation(async (value) => value === origin);
-    const privateService = new PasskeyService(
-      config,
-      store,
-      auth,
-      users,
-      sessions,
-      undefined,
-      new MainPasskeySynchronization(users, store, config, encryption),
-      access,
-    );
-    const req = request(origin);
-    req.headers['x-forwarded-proto'] = 'https';
-    const { options } = await privateService.loginOptions(req, {});
-    expect(options.rpId).toBe('orbis.example-tailnet.ts.net');
-    const withoutOrigin = { ...req, headers: { ...req.headers, origin: undefined } } as Request;
-    expect((await privateService.availability(withoutOrigin)).available).toBe(true);
-
-    req.headers['x-forwarded-proto'] = 'http';
-    await expect(privateService.loginOptions(req, {})).rejects.toThrow();
-    req.headers['x-forwarded-proto'] = 'https';
-    req.headers['x-forwarded-host'] = new URL(origin).host;
-    req.headers.host = 'other.example-tailnet.ts.net:8443';
-    await expect(privateService.loginOptions(req, {})).rejects.toThrow();
-    const wrongPort = request('https://orbis.example-tailnet.ts.net');
-    wrongPort.headers['x-forwarded-proto'] = 'https';
-    await expect(privateService.loginOptions(wrongPort, {})).rejects.toThrow();
-  });
   describe('account-bound sensitive action assertions', () => {
     const binding = 'a'.repeat(64);
     const operatorRequest = (session = 'browser-session') => {
@@ -546,9 +469,6 @@ describe('audited WebAuthn passkey ceremonies', () => {
       const { authenticator, handle } = await enroll();
       const req = operatorRequest();
       const begin = await service.sensitiveOptions(req, binding);
-      expect(
-        timeMachineRestorePasskeyOptionsSchema.allows({ version: 1, method: 'passkey', reviewId: '22222222-2222-4222-8222-222222222222', ...begin }),
-      ).toBe(true);
       const create = vi.spyOn(sessions, 'createSession');
       const response = authenticator.authenticate(begin.options.challenge, handle);
       const proof = await service.verifySensitive(req, binding, { challengeId: begin.challengeId, response });
@@ -671,36 +591,6 @@ describe('audited WebAuthn passkey ceremonies', () => {
       const response = authenticator.authenticate(begin.options.challenge, handle);
       delete response.response.userHandle;
       await expect(service.verifySensitive(req, binding, { challengeId: begin.challengeId, response })).resolves.toMatchObject({ userId: 41 });
-    });
-  });
-
-  describe('managed passkey readiness without creating a challenge', () => {
-    it('reports managed origin mismatch and broker outage on availability and recovers when broker returns', async () => {
-      vi.stubEnv('ORBIS_SENTINEL_RECOVERY_ORIGIN', 'https://orbis.example.test');
-      const admission = vi.spyOn(HostCredentialRecoveryBroker.prototype, 'admission').mockResolvedValue({
-        mode: 'managed',
-        binding: 'b'.repeat(64),
-      });
-      const challenge = vi.spyOn(HostCredentialRecoveryBroker.prototype, 'counterChallenge');
-      challenge.mockClear();
-
-      await expect(service.availability(request('https://orbis.example.test'))).resolves.toEqual({ available: true });
-      await expect(service.availability(request('https://orbis.local'))).resolves.toMatchObject({
-        available: false,
-        reason: expect.stringContaining('managed recovery address'),
-      });
-      await expect(service.registrationOptions(request('https://orbis.local'), { password: testPassword, name: 'Wrong origin key' })).rejects.toThrow(
-        /managed recovery address/,
-      );
-      expect(challenge).not.toHaveBeenCalled();
-
-      admission.mockRejectedValueOnce(new Error('broker offline'));
-      await expect(service.availability(request('https://orbis.example.test'))).resolves.toMatchObject({
-        available: false,
-        reason: expect.stringContaining('recovery is offline'),
-      });
-      await expect(service.availability(request('https://orbis.example.test'))).resolves.toEqual({ available: true });
-      expect(challenge).not.toHaveBeenCalled();
     });
   });
 });

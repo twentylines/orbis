@@ -1,13 +1,16 @@
+import { sameJson, SHA256, UUID_V4 } from '@/common/values';
 import { type } from 'arktype';
-import { and, asc, eq } from 'drizzle-orm';
 import type { Database } from '@/core/database/database.module';
-import { app, appMigration, appMigrationCommit } from '@/core/database/drizzle/schema';
+import type { app } from '@/core/database/drizzle/schema';
 import { arkAppUrn } from '@runtipi/common/types';
 import { migrationHash } from '../backups/app-migration-journal';
 import { AppUpdateStage } from '../docker/app-update-stage';
+import type { AppStatus } from '@/core/database/drizzle/types';
+import { lockApp, readMigrationIds, sameApp, serializable, updateLockedApp } from './app-row';
+import { readCommitReceipt, writeCommitReceipt } from './commit-receipt';
 
-const hash = type('string').narrow((value) => /^[a-f0-9]{64}$/.test(value));
-const uuid = type('string').narrow((value) => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value));
+const hash = type(SHA256);
+const uuid = type(UUID_V4);
 export const freshInstallResultSchema = type({
   schema: "'orbis.fresh-install-result.v1'",
   appUrn: arkAppUrn,
@@ -34,7 +37,7 @@ export function verifyFreshInstallResult(raw: unknown): FreshInstallResult {
   const { operationSha256, ...body } = record;
   if (
     new Set(record.migrationIds).size !== record.migrationIds.length ||
-    JSON.stringify(record.migrationIds) !== JSON.stringify([...record.migrationIds].sort()) ||
+    !sameJson(record.migrationIds, [...record.migrationIds].sort()) ||
     record.ledgerSha256 !== migrationHash({ baselined: true, migrationIds: record.migrationIds }) ||
     operationSha256 !== migrationHash(body)
   )
@@ -81,99 +84,43 @@ export async function freshInstallResultBinding(stage: AppUpdateStage): Promise<
 
 /** Read-only acknowledgement is valid after the private stage is retired too. It never authorizes starting an app. */
 export async function readFreshInstallCommit(database: Database, raw: FreshInstallResult) {
-  const result = verifyFreshInstallResult(raw);
-  const [receipt] = await database.select().from(appMigrationCommit).where(eq(appMigrationCommit.requestId, result.requestId));
-  if (!receipt) return false;
+  return readCommitReceipt(database, verifyFreshInstallResult(raw), freshInstallFailure);
+}
+
+async function requireApp(database: Database, result: FreshInstallResult, statuses: AppStatus[], current?: typeof app.$inferSelect) {
+  const { appUrn, appCreatedAt: createdAt, version } = result;
   if (
-    receipt.appId !== result.appId ||
-    receipt.stageId !== result.stageId ||
-    receipt.operationSha256 !== result.operationSha256 ||
-    receipt.ledgerSha256 !== result.ledgerSha256 ||
-    receipt.version !== result.version ||
-    !Number.isSafeInteger(receipt.committedAt) ||
-    receipt.committedAt < 0 ||
-    receipt.committedAt > 2147483647
+    !sameApp(current, { appUrn, createdAt, version, baselined: true }) ||
+    !statuses.includes(current.status) ||
+    !sameJson(await readMigrationIds(database, result.appId), result.migrationIds)
   )
     throw freshInstallFailure();
-  return true;
+  return current;
 }
 
 /** Releasing an unfinished stage also requires the current row and complete ledger, not just a historical receipt. */
 export async function readCurrentFreshInstallCommit(database: Database, raw: FreshInstallResult) {
   const result = verifyFreshInstallResult(raw);
-  return database.transaction(
-    async (transaction) => {
-      if (!(await readFreshInstallCommit(transaction as unknown as Database, result))) return false;
-      const [current] = await transaction.select().from(app).where(eq(app.id, result.appId)).for('update');
-      const [name, store] = result.appUrn.split(':');
-      if (
-        !current ||
-        current.createdAt !== result.appCreatedAt ||
-        current.appName !== name ||
-        current.appStoreSlug !== store ||
-        current.version !== result.version ||
-        !current.migrationsBaselined ||
-        !['running', 'stopped'].includes(current.status)
-      )
-        throw freshInstallFailure();
-      const rows = await transaction
-        .select({ migrationId: appMigration.migrationId })
-        .from(appMigration)
-        .where(eq(appMigration.appId, result.appId))
-        .orderBy(asc(appMigration.migrationId));
-      if (JSON.stringify(rows.map(({ migrationId }) => migrationId)) !== JSON.stringify(result.migrationIds)) throw freshInstallFailure();
-      return true;
-    },
-    { isolationLevel: 'serializable' },
-  );
+  return serializable(database, async (db) => {
+    if (!(await readFreshInstallCommit(db, result))) return false;
+    await requireApp(db, result, ['running', 'stopped'], await lockApp(db, result.appId));
+    return true;
+  });
 }
 
 /** Final status and its exact request receipt become durable together, after verified first-start health. */
 export async function commitFreshInstall(database: Database, stage: AppUpdateStage, raw: FreshInstallResult) {
   const result = verifyFreshInstallResult(raw);
   const currentBinding = await freshInstallResultBinding(stage);
-  if ((await stage.read()).phase !== 'committing' || JSON.stringify(currentBinding) !== JSON.stringify(result)) throw freshInstallFailure();
-  return database.transaction(
-    async (transaction) => {
-      const db = transaction as unknown as Database;
-      if (await readFreshInstallCommit(db, result)) return true;
-      const [current] = await transaction.select().from(app).where(eq(app.id, result.appId)).for('update');
-      if (await readFreshInstallCommit(db, result)) return true;
-      const [name, store] = result.appUrn.split(':');
-      if (
-        !current ||
-        current.createdAt !== result.appCreatedAt ||
-        current.appName !== name ||
-        current.appStoreSlug !== store ||
-        current.version !== result.version ||
-        !['installing', 'stopped'].includes(current.status) ||
-        !current.migrationsBaselined
-      )
-        throw freshInstallFailure();
-      const rows = await transaction
-        .select({ migrationId: appMigration.migrationId })
-        .from(appMigration)
-        .where(eq(appMigration.appId, result.appId))
-        .orderBy(asc(appMigration.migrationId));
-      if (JSON.stringify(rows.map(({ migrationId }) => migrationId)) !== JSON.stringify(result.migrationIds)) throw freshInstallFailure();
-      const now = Math.floor(Date.now() / 1000);
-      const updated = await transaction
-        .update(app)
-        .set({ status: result.status, updatedAt: now })
-        .where(and(eq(app.id, result.appId), eq(app.createdAt, result.appCreatedAt), eq(app.version, result.version), eq(app.status, current.status)))
-        .returning({ id: app.id });
-      if (updated.length !== 1) throw freshInstallFailure();
-      await transaction.insert(appMigrationCommit).values({
-        requestId: result.requestId,
-        appId: result.appId,
-        stageId: result.stageId,
-        operationSha256: result.operationSha256,
-        ledgerSha256: result.ledgerSha256,
-        version: result.version,
-        committedAt: now,
-      });
-      return true;
-    },
-    { isolationLevel: 'serializable' },
-  );
+  if ((await stage.read()).phase !== 'committing' || !sameJson(currentBinding, result)) throw freshInstallFailure();
+  return serializable(database, async (db) => {
+    if (await readFreshInstallCommit(db, result)) return true;
+    const locked = await lockApp(db, result.appId);
+    if (await readFreshInstallCommit(db, result)) return true;
+    const current = await requireApp(db, result, ['installing', 'stopped'], locked);
+    const now = Math.floor(Date.now() / 1000);
+    if (!(await updateLockedApp(db, current, { status: result.status, updatedAt: now }))) throw freshInstallFailure();
+    await writeCommitReceipt(db, result, now);
+    return true;
+  });
 }

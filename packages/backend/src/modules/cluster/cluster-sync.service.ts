@@ -1,4 +1,3 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { type } from 'arktype';
 import { enterBackupMutation } from '@/common/backup-maintenance';
-import { installationMode } from '@/common/installation-mode';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
@@ -62,6 +60,14 @@ const peerStatusSchema = type({
 });
 const appliedSchema = type({ '+': 'reject', version: '1', hostId: syncId, results: syncResultSchema.array().atMostLength(4) });
 type Revisions = Partial<Record<SyncCategory, string>>;
+type SyncResult = typeof syncResultSchema.infer;
+const outcome = (category: SyncCategory, status: SyncResult['status'], revision?: string): SyncResult => ({
+  category,
+  status,
+  ...(revision ? { revision } : {}),
+  skippedApps: 0,
+});
+const peerTrust = (cluster: ClusterState, peer: ClusterPeer) => syncHash({ sourceId: cluster.id, targetId: peer.id, secret: peer.secret });
 
 @Injectable()
 export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
@@ -69,6 +75,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
   private pending?: Promise<void>;
   private readonly active = new Set<string>();
   private stopped = false;
+  private reported = false;
   constructor(
     private readonly membership: ClusterStateService,
     private readonly store: ClusterSyncStore,
@@ -78,8 +85,12 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
   ) {}
-  onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
+  async onModuleInit() {
+    // Reading the state withdraws the choices of accounts that a restore has replaced. Until that worked it cannot be read.
+    await this.membership
+      .read()
+      .then(({ id }) => this.store.read(id))
+      .catch((error) => this.report(error));
     this.timer = setInterval(() => {
       void this.tick();
     }, 60_000);
@@ -90,13 +101,16 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     clearInterval(this.timer);
     await this.pending;
   }
+  private report(error: unknown) {
+    if (!this.reported) this.logger.warn('Cluster settings sync needs operator review. No unconfirmed action will be replayed.', error);
+    this.reported = true;
+  }
   private async operator(userId: number) {
     if ((await this.users.getUserDtoById(userId))?.operator !== true)
       throw new ForbiddenException('Choose an active local operator account for settings sync.');
   }
   private assertAvailable() {
-    if (this.stopped || this.config.get('demoMode') || installationMode().phase !== 'normal')
-      throw new ConflictException('Settings sync is unavailable while this server is changing.');
+    if (this.stopped || this.config.get('demoMode')) throw new ConflictException('Settings sync is unavailable while this server is changing.');
   }
   private async values(userId: number): Promise<SyncValues & { customisationUnsupported: boolean }> {
     await this.operator(userId);
@@ -127,7 +141,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
   }
   private publicPlan(plan: SyncPlan, userId: number, cluster: ClusterState, peer: ClusterPeer, revisions?: Revisions, values?: SyncValues) {
     const { sourceUserId, source: _source, expected: _expected, trustRevision, ...publicValue } = plan;
-    const trustCurrent = trustRevision === syncHash({ sourceId: cluster.id, targetId: peer.id, secret: peer.secret });
+    const trustCurrent = trustRevision === peerTrust(cluster, peer);
     const status =
       !trustCurrent || (revisions && plan.categories.some((category) => plan.expected[category] !== revisions[category]))
         ? 'conflict'
@@ -159,6 +173,13 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     if (result.hostId !== peer.id) throw new ConflictException('The paired server identity changed.');
     return result;
   }
+  private async assertReviewed(cluster: ClusterState, peer: ClusterPeer, { categories, expected }: Pick<SyncPlan, 'categories' | 'expected'>) {
+    const remote = await this.remoteStatus(cluster, peer);
+    if (
+      categories.some((category) => !remote.accepted.includes(category) || !expected[category] || expected[category] !== remote.revisions[category])
+    )
+      throw new ConflictException('Receiving choices or target settings changed. Refresh and review this host.');
+  }
   async status(userId: number) {
     await this.operator(userId);
     const cluster = await this.membership.read();
@@ -174,28 +195,16 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     const hosts = await Promise.all(
       cluster.peers.map(async (peer) => {
         const plan = stored.plans.find((item) => item.hostId === peer.id);
-        try {
-          const remote = await this.remoteStatus(cluster, peer);
-          return {
-            id: peer.id,
-            name: peer.name,
-            available: true,
-            accepted: remote.accepted,
-            revisions: remote.revisions,
-            receipts: remote.receipts,
-            plan: plan ? this.publicPlan(plan, userId, cluster, peer, remote.revisions, values) : null,
-          };
-        } catch {
-          return {
-            id: peer.id,
-            name: peer.name,
-            available: false,
-            accepted: [],
-            revisions: {},
-            receipts: {},
-            plan: plan ? this.publicPlan(plan, userId, cluster, peer) : null,
-          };
-        }
+        const remote = await this.remoteStatus(cluster, peer).catch(() => null);
+        return {
+          id: peer.id,
+          name: peer.name,
+          available: remote !== null,
+          accepted: remote?.accepted ?? [],
+          revisions: remote?.revisions ?? {},
+          receipts: remote?.receipts ?? {},
+          plan: plan ? this.publicPlan(plan, userId, cluster, peer, remote?.revisions, remote ? values : undefined) : null,
+        };
       }),
     );
     return {
@@ -235,19 +244,14 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     if (cluster.role !== 'admin') throw new ForbiddenException('Only the primary admin can sync settings to paired hosts.');
     const peer = cluster.peers.find((item) => item.id === hostId);
     if (!peer) throw new NotFoundException('Paired server not found.');
-    if (body.automatic && body.categories.length) {
-      const remote = await this.remoteStatus(cluster, peer);
-      for (const category of body.categories)
-        if (!remote.accepted.includes(category) || !body.expected[category] || body.expected[category] !== remote.revisions[category])
-          throw new ConflictException('Receiving choices or target settings changed. Refresh and review this host.');
-    }
+    if (body.automatic && body.categories.length) await this.assertReviewed(cluster, peer, body);
     await this.store.transaction(cluster.id, (stored) => {
       const previous = stored.plans.find((item) => item.hostId === hostId);
       if ((previous?.revision ?? 0) !== body.revision) throw new ConflictException('Sync choices changed. Refresh before saving.');
       const plan: SyncPlan = {
         hostId,
         sourceUserId: userId,
-        trustRevision: syncHash({ sourceId: cluster.id, targetId: peer.id, secret: peer.secret }),
+        trustRevision: peerTrust(cluster, peer),
         revision: body.revision + 1,
         categories: body.categories,
         automatic: body.automatic && body.categories.length > 0,
@@ -275,7 +279,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       const cluster = await this.membership.read();
       const peer = cluster.role === 'admin' ? cluster.peers.find((item) => item.id === hostId) : undefined;
       if (!peer) throw new ForbiddenException('Only the primary admin can update this paired host.');
-      const trust = syncHash({ sourceId: cluster.id, targetId: peer.id, secret: peer.secret });
+      const trust = peerTrust(cluster, peer);
       const validatePlan = (plan?: SyncPlan) => {
         if (!plan || plan.revision !== body.revision || plan.sourceUserId !== userId || plan.trustRevision !== trust || !plan.categories.length)
           throw new ConflictException('Save and review sync choices using your account before continuing.');
@@ -283,12 +287,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       };
       const stored = await this.store.read(cluster.id);
       const plan = validatePlan(stored.plans.find((item) => item.hostId === hostId));
-      if (body.automatic && !plan.automatic) {
-        const remote = await this.remoteStatus(cluster, peer);
-        for (const category of plan.categories)
-          if (!remote.accepted.includes(category) || !plan.expected[category] || plan.expected[category] !== remote.revisions[category])
-            throw new ConflictException('Receiving choices or target settings changed. Refresh and review this host.');
-      }
+      if (body.automatic && !plan.automatic) await this.assertReviewed(cluster, peer, plan);
       return await this.membership.transaction(async (current) => {
         const paired =
           current.id === cluster.id && current.role === 'admin' && current.peers.some((item) => item.id === hostId && item.secret === peer.secret);
@@ -322,8 +321,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
   private async syncHost(cluster: ClusterState, plan: SyncPlan, rebase?: Revisions) {
     if (this.active.has(plan.hostId)) throw new ConflictException('This host is already syncing settings.');
     this.active.add(plan.hostId);
-    let outcome: SyncPlan['status'] = 'unavailable';
-    let results: (typeof syncResultSchema.infer)[] = [];
+    let status: SyncPlan['status'] = 'unavailable';
+    let results: SyncResult[] = [];
     const nextExpected = { ...plan.expected };
     const nextSource = { ...plan.source };
     try {
@@ -334,28 +333,27 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       if (plan.sourceUserId === null) throw new ConflictException('Save and review sync choices using your account before continuing.');
       const peer = cluster.peers.find((item) => item.id === plan.hostId);
       if (cluster.role !== 'admin' || !peer) throw new ForbiddenException('This host is no longer paired to this admin.');
-      if (plan.trustRevision !== syncHash({ sourceId: cluster.id, targetId: peer.id, secret: peer.secret }))
-        throw new ConflictException('Pairing changed. Save sync choices again.');
+      if (plan.trustRevision !== peerTrust(cluster, peer)) throw new ConflictException('Pairing changed. Save sync choices again.');
       const [remote, values] = await Promise.all([this.remoteStatus(cluster, peer), this.values(plan.sourceUserId)]);
       const changes: SyncChange[] = [];
       for (const category of plan.categories) {
         if (category === 'customisation' && values.customisationUnsupported) {
-          results.push({ category, status: 'unsupported', skippedApps: 0 });
+          results.push(outcome(category, 'unsupported'));
           continue;
         }
         const expected = (rebase ?? plan.expected)[category];
         const sourceRevision = syncHash(values[category]);
         if (!remote.accepted.includes(category)) {
-          results.push({ category, status: 'refused', skippedApps: 0 });
+          results.push(outcome(category, 'refused'));
           continue;
         }
         if (!expected || expected !== remote.revisions[category]) {
-          results.push({ category, status: 'conflict', skippedApps: 0 });
+          results.push(outcome(category, 'conflict'));
           continue;
         }
         nextExpected[category] = expected;
         if (plan.source[category] === sourceRevision && rebase === undefined) {
-          results.push({ category, status: 'unchanged', revision: expected, skippedApps: 0 });
+          results.push(outcome(category, 'unchanged', expected));
           continue;
         }
         changes.push({ category, expectedRevision: expected, sourceRevision, value: values[category] } as SyncChange);
@@ -378,25 +376,25 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
             nextSource[result.category] = syncHash(values[result.category]);
           }
       }
-      outcome = results.every((item) => ['applied', 'unchanged'].includes(item.status))
+      status = results.every((item) => ['applied', 'unchanged'].includes(item.status))
         ? 'synced'
         : results.some((item) => ['applied', 'unchanged'].includes(item.status))
           ? 'partial'
           : 'conflict';
     } catch {
-      outcome = 'unavailable';
+      status = 'unavailable';
     }
     try {
       await this.store.transaction(cluster.id, (stored) => {
         const current = stored.plans.find((item) => item.hostId === plan.hostId);
         if (!current || current.revision !== plan.revision) return;
-        current.status = outcome;
+        current.status = status;
         current.results = results;
         current.lastAttemptAt = Date.now();
         current.expected = nextExpected;
         current.source = nextSource;
       });
-      return { hostId: plan.hostId, status: outcome, results };
+      return { hostId: plan.hostId, status, results };
     } finally {
       this.active.delete(plan.hostId);
     }
@@ -430,21 +428,18 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
               Object.entries(stored.receipts).map(([category, item]) => [category, { sourceRevision: item?.sourceRevision, at: item?.at }]),
             ),
           };
-        const results: (typeof syncResultSchema.infer)[] = [];
+        const results: SyncResult[] = [];
         const accepted = body.changes.filter((change) => {
-          if (change.category === 'customisation' && values.customisationUnsupported) {
-            results.push({ category: change.category, status: 'unsupported', skippedApps: 0 });
-            return false;
-          }
-          if (!stored.receiving.categories.includes(change.category)) {
-            results.push({ category: change.category, status: 'refused', skippedApps: 0 });
-            return false;
-          }
-          if (change.expectedRevision !== revisions[change.category] || change.sourceRevision !== syncHash(change.value)) {
-            results.push({ category: change.category, status: 'conflict', skippedApps: 0 });
-            return false;
-          }
-          return true;
+          const refused =
+            change.category === 'customisation' && values.customisationUnsupported
+              ? 'unsupported'
+              : stored.receiving.categories.includes(change.category)
+                ? change.expectedRevision !== revisions[change.category] || change.sourceRevision !== syncHash(change.value)
+                  ? 'conflict'
+                  : null
+                : 'refused';
+          if (refused) results.push(outcome(change.category, refused));
+          return !refused;
         });
         const customisation = accepted.find((change) => change.category === 'customisation');
         if (customisation?.category === 'customisation') {
@@ -459,19 +454,10 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
               };
             });
             values.customisation = projectCustomisation(changed);
-            results.push({
-              category: 'customisation',
-              status: 'applied',
-              revision: this.token(cluster, stored, 'customisation', values.customisation),
-              skippedApps: 0,
-            });
+            results.push(outcome('customisation', 'applied', this.token(cluster, stored, 'customisation', values.customisation)));
           } catch (error) {
-            results.push({
-              category: 'customisation',
-              status:
-                error instanceof UnsupportedDesktopPreferencesError ? 'unsupported' : error instanceof ConflictException ? 'conflict' : 'failed',
-              skippedApps: 0,
-            });
+            const unsupported = error instanceof UnsupportedDesktopPreferencesError;
+            results.push(outcome('customisation', unsupported ? 'unsupported' : error instanceof ConflictException ? 'conflict' : 'failed'));
           }
         }
         const updateChanges = accepted.filter((change) => change.category !== 'customisation');
@@ -489,8 +475,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
                 skippedApps: changed.skippedApps,
               });
           } catch (error) {
-            for (const change of updateChanges)
-              results.push({ category: change.category, status: error instanceof ConflictException ? 'conflict' : 'failed', skippedApps: 0 });
+            for (const change of updateChanges) results.push(outcome(change.category, error instanceof ConflictException ? 'conflict' : 'failed'));
           }
         }
         for (const result of results)
@@ -509,8 +494,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     this.pending = (async () => {
       this.assertAvailable();
       const cluster = await this.membership.read();
-      if (cluster.role !== 'admin') return;
       const stored = await this.store.read(cluster.id);
+      if (cluster.role !== 'admin') return;
       for (const plan of stored.plans)
         if (
           plan.automatic &&
@@ -521,7 +506,10 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
         )
           await this.syncHost(cluster, plan);
     })()
-      .catch(() => this.logger.warn('Cluster settings sync needs operator review. No unconfirmed action will be replayed.'))
+      .then(() => {
+        this.reported = false;
+      })
+      .catch((error) => this.report(error))
       .finally(() => {
         release();
         this.pending = undefined;

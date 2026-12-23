@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { sendJson } from '@/lib/dashboard-json';
 import { validateThemeFrameworkCatalogue, type ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 
 export type FrameworkCatalogueResponse = {
@@ -9,12 +9,7 @@ export type FrameworkCatalogueResponse = {
 };
 
 export async function readFrameworkCatalogue(signal: AbortSignal): Promise<FrameworkCatalogueResponse> {
-  const response = await dashboardFetch('/api/theme-framework/catalogue', {
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
+  const response = await sendJson('/api/theme-framework/catalogue', { signal, timeout: 10_000 });
   if (!response.ok)
     throw new Error(response.status === 403 ? 'Theme discovery requires an operator account.' : 'Theme catalogue could not be loaded.');
   const value: unknown = await response.json();

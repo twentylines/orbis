@@ -1,3 +1,4 @@
+import { absent } from '@/common/read-private-file';
 import { randomUUID } from 'node:crypto';
 import { lstat, open, rename, unlink } from 'node:fs/promises';
 import { request } from 'node:http';
@@ -6,7 +7,6 @@ import process from 'node:process';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { appJobResponseSchema } from '@runtipi/common/schemas/app-job';
-import { isPublishedOrbisReleaseTag, orbisVersionOrder } from '@runtipi/common/schemas/orbis-release-channel';
 import { type } from 'arktype';
 import jwt from 'jsonwebtoken';
 import { DATA_DIR } from './common/constants';
@@ -42,10 +42,7 @@ async function recordPasswordChangeRequest(dataDir: string) {
     const directory = await lstat(state);
     if (!directory.isDirectory() || !owned(directory) || (directory.mode & 0o022) !== 0)
       throw new ResetError('The Orbis state directory is not private.');
-    const current = await lstat(marker).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return null;
-    });
+    const current = await lstat(marker).catch(absent);
     if (current && (!current.isFile() || current.nlink !== 1 || !owned(current)))
       throw new ResetError('The existing password reset request needs review.');
 
@@ -58,9 +55,7 @@ async function recordPasswordChangeRequest(dataDir: string) {
       }
       await rename(pending, marker);
     } finally {
-      await unlink(pending).catch((error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ENOENT') throw error;
-      });
+      await unlink(pending).catch(absent);
     }
   } catch (error) {
     if (error instanceof ResetError) throw error;
@@ -323,6 +318,7 @@ export async function manageApps(dataDir: string, action: string, app?: string, 
   }).catch(() => {
     throw new AppJobError('Orbis did not confirm the request. Check Tasks before retrying.');
   });
+  if (response.status === 401) throw new AppJobError('Orbis has no account yet. Open it in a browser and create one first.');
   if (response.status !== (list || all ? 200 : 201)) throw new AppJobError(`Orbis declined the request (HTTP ${response.status}). Check Tasks.`);
   if (all) return 'Update request accepted. Eligible apps are backed up first. Check Tasks for individual results.';
   if (!list) return `Requested ${action} for ${app}. Check Tasks for progress.`;
@@ -338,32 +334,7 @@ export async function manageApps(dataDir: string, action: string, app?: string, 
   );
 }
 
-export async function availableRelease(dataDir: string, installed = process.env.ORBIS_VERSION, port = 3000) {
-  const secret = readCliSecret(dataDir);
-  if (!secret) throw new AppJobError('Start Orbis before checking for updates.');
-  const { status, payload } = await appRequest({
-    port,
-    secret,
-    method: 'GET',
-    route: '/api/system/orbis-release',
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (status !== 200 || !isPublishedOrbisReleaseTag(installed)) throw new AppJobError('Could not check for Orbis updates.');
-  if (payload === null) return null;
-  const release = payload as { tag?: unknown; imageManifestUrl?: unknown; installerRequired?: unknown; installedStatus?: unknown } | undefined;
-  if (!isPublishedOrbisReleaseTag(release?.tag)) throw new AppJobError('The Orbis release could not be verified.');
-  const buildStatus = release.installedStatus;
-  const notice = buildStatus === 'critical' || buildStatus === 'deprecated' ? { installedStatus: buildStatus } : {};
-  if (orbisVersionOrder(release.tag, installed) !== 1) return notice.installedStatus ? { tag: installed, ...notice } : null;
-  if (!release.imageManifestUrl) throw new AppJobError('The new release is still being published. Try again later.');
-  return { tag: release.tag, ...notice, ...(release.installerRequired === true ? { installerRequired: true } : {}) };
-}
-
 async function main(args: string[]) {
-  if (args.length === 1 && args[0] === 'release') {
-    process.stdout.write(`${JSON.stringify(await availableRelease(DATA_DIR))}\n`);
-    return;
-  }
   if (args.length === 1 && args[0] === 'reset-password') {
     await resetOperatorPassword(DATA_DIR, await promptForPassword());
     process.stdout.write('The Orbis operator password was reset. Sign in with the new password and set up your sign-in methods again in Security.\n');

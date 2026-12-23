@@ -12,9 +12,10 @@ import { MarketplaceService } from '../marketplace/marketplace.service';
 import { SubnetManagerService } from '../network/subnet-manager.service';
 import { AppLifecycleCommandFactory } from '../app-lifecycle/app-lifecycle-command.factory';
 import { UpdateAppCommand } from '../app-lifecycle/commands/update-app-command';
-import { StartAppCommand } from '../app-lifecycle/commands/start-app-command';
+import { StartAppCommand } from '../app-lifecycle/commands/power-app-commands';
 import type { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
+import { fromPartial } from '@total-typescript/shoehorn';
 import { convertLegacyToYaml } from '@runtipi/common/schemas';
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -87,8 +88,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
+const pinDirectory = () => path.join(root, 'state/time-machine/image-pins');
 const retain = () =>
-  service.writeAppImagePins(urn, {
+  writeAppImagePins(pinDirectory(), source, {
     version: 1,
     pointId: '12345678-1234-4123-8123-123456789abc',
     sourceSha256: source.sourceSha256,
@@ -102,7 +104,7 @@ describe('uninstall active-image cleanup', () => {
     await fs.mkdir(appInstalledDir, { recursive: true });
     await fs.mkdir(appDataDir, { recursive: true });
     files.getAppPaths.mockReturnValue({ appInstalledDir, appDataDir } as never);
-    const directory = path.join(root, 'state/time-machine/image-pins');
+    const directory = pinDirectory();
     const read = () => readAppImagePins(directory, { appUrn: urn, project: 'app_test' });
     return { appInstalledDir, appDataDir, directory, read };
   }
@@ -239,24 +241,29 @@ describe('DockerService retained image composition', () => {
     expect(spawn.mock.calls[2]?.[1]).not.toContain('--pull=always');
     expect(await fs.readFile(saved.path, 'utf8')).toBe(original);
   });
-  it('fails before Docker on mutable pull/build commands or changed source/user overrides', async () => {
+  it('fails before Docker on mutable pull/build commands', async () => {
     await retain();
     await expect(service.composeApp(urn, 'pull')).rejects.toThrow();
     await expect(service.composeApp(urn, 'up --build')).rejects.toThrow();
     await expect(service.composeApp(urn, 'run web')).rejects.toThrow();
-    files.getUserComposeFile.mockResolvedValue({ path: '/user.yml', content: 'services:\n  web:\n    image: changed:tag' });
-    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('configuration differs');
     expect(spawn).not.toHaveBeenCalled();
   });
+  it('uses what the user wrote after an edit', async () => {
+    const saved = await retain();
+    files.getUserComposeFile.mockResolvedValue({ path: '/user.yml', content: 'services:\n  web:\n    image: changed:tag' });
+    await service.composeApp(urn, 'up --detach');
+    expect(spawn.mock.calls[0]?.[1]).not.toContain(saved.path);
+    await service.composeApp(urn, 'pull');
+    await expect(fs.stat(saved.path)).rejects.toMatchObject({ code: 'ENOENT' });
+  });
   it('rejects missing service pins including services introduced by user compose', async () => {
-    await expect(
-      service.writeAppImagePins(urn, {
-        version: 1,
-        pointId: '12345678-1234-4123-8123-123456789abc',
-        sourceSha256: source.sourceSha256,
-        services: { web: image },
-      }),
-    ).rejects.toThrow('do not cover');
+    await writeAppImagePins(pinDirectory(), source, {
+      version: 1,
+      pointId: '12345678-1234-4123-8123-123456789abc',
+      sourceSha256: source.sourceSha256,
+      services: { web: image },
+    });
+    await expect(service.readAppImagePins(urn)).rejects.toThrow('do not cover');
   });
   it('rejects Compose includes that could introduce unpinned services', async () => {
     files.getUserComposeFile.mockResolvedValue({
@@ -264,7 +271,8 @@ describe('DockerService retained image composition', () => {
       content: 'include: [extra.yml]\nservices:\n  worker:\n    image: worker:latest',
     });
     source = await service.getAppImagePinSource(urn);
-    await expect(retain()).rejects.toThrow('services could not be verified');
+    await retain();
+    await expect(service.readAppImagePins(urn)).rejects.toThrow('services could not be verified');
     expect(spawn).not.toHaveBeenCalled();
   });
   it('rejects an explicit update bypass without a durable same-app transaction', async () => {
@@ -325,7 +333,7 @@ describe('retained update with actual metadata, pin validation and normal start'
     backups.backupApp.mockRejectedValue(new Error('Synthetic backup failure'));
     const app = createMockApp({ id: 1, status: 'updating', version: 1, subnet: '10.128.10.0/24' });
     repository.getAppByUrn.mockResolvedValue(app);
-    repository.updateAppById.mockImplementation(async (_id, patch) => ({ ...app, ...patch }));
+    repository.commitOrdinaryAppUpdate.mockResolvedValue(true);
     const config = mock<ConfigurationService>();
     const subnet = mock<SubnetManagerService>();
     subnet.allocateSubnet.mockResolvedValue('10.128.10.0/24');
@@ -342,7 +350,8 @@ describe('retained update with actual metadata, pin validation and normal start'
       await fs.writeFile(env, `IMAGE=${current.services.web.image}`, { mode: 0o600 });
     });
     const docker = mock<Dockerode>();
-    const container = mock<Dockerode.Container>({ id: 'owned-app' });
+    const container = mock<Dockerode.Container>({ id: '1'.repeat(64) });
+    let stageLabel = {};
     let running = true;
     let runningImage = image;
     let mutableImage = targetImage;
@@ -373,23 +382,29 @@ describe('retained update with actual metadata, pin validation and normal start'
       running = false;
       if (failure === 'override-after-stop') await fs.writeFile(userEnv, 'SETTING=late-edit');
     });
-    docker.listContainers.mockResolvedValue([{ Id: 'owned-app' }] as Dockerode.ContainerInfo[]);
+    docker.listContainers.mockImplementation(async () => [fromPartial({ Id: container.id })]);
+    Object.assign(docker, {
+      modem: {
+        dial: async (options: { path: string }, complete: (error: null, value: unknown) => void) =>
+          complete(null, options.path === '/containers/json?' ? await docker.listContainers() : await container.inspect()),
+      },
+    });
     docker.getContainer.mockReturnValue(container);
-    container.inspect.mockImplementation(
-      async () =>
-        ({
-          Id: 'owned-app',
-          Image: runningImage,
-          Config: {
-            Labels: {
-              'com.docker.compose.project': 'app_test',
-              'com.docker.compose.service': 'web',
-              'runtipi.managed': 'true',
-              'runtipi.appurn': urn,
-            },
+    container.inspect.mockImplementation(async () =>
+      fromPartial({
+        Id: container.id,
+        Image: runningImage,
+        Config: {
+          Labels: {
+            'com.docker.compose.project': 'app_test',
+            'com.docker.compose.service': 'web',
+            'runtipi.managed': 'true',
+            'runtipi.appurn': urn,
+            ...stageLabel,
           },
-          State: { Running: running, Paused: false, Restarting: false },
-        }) as unknown as Dockerode.ContainerInspectInfo,
+        },
+        State: { Running: running, Paused: false, Restarting: false, Dead: false, Pid: running ? 42 : 0 },
+      }),
     );
     docker.pruneContainers.mockResolvedValue({ ContainersDeleted: [], SpaceReclaimed: 0 });
     const services = new Map<unknown, unknown>([
@@ -406,7 +421,7 @@ describe('retained update with actual metadata, pin validation and normal start'
     ]);
     const moduleRef = { get: (token: unknown) => services.get(token) } as ModuleRef;
     const identity = await service.getAppImagePinSource(urn);
-    const pin = await service.writeAppImagePins(urn, {
+    const pin = await writeAppImagePins(pinDirectory(), identity, {
       version: 1,
       pointId: '12345678-1234-4123-8123-123456789abc',
       sourceSha256: identity.sourceSha256,
@@ -467,7 +482,10 @@ describe('retained update with actual metadata, pin validation and normal start'
         if (failure === 'activation' && newStart) await fs.writeFile(path.join(data, 'accepted-write'), 'accepted-new-data');
         if ((failure === 'override-after-stop' || failure === 'retag-after-pull') && newStart) {
           running = true;
-          runningImage = prepareFrozenUpdateInvocation.mock.lastCall?.[0]?.effective.services.web.image;
+          const activated = prepareFrozenUpdateInvocation.mock.lastCall?.[0]?.effective.services.web;
+          runningImage = activated.image;
+          stageLabel = activated.labels;
+          Object.assign(container, { id: '2'.repeat(64) });
         }
         if ((failure === 'pull' && argv.includes('pull')) || (failure === 'activation' && newStart)) {
           child.stderr.emit('data', Buffer.from('candidate failed'));
@@ -476,12 +494,12 @@ describe('retained update with actual metadata, pin validation and normal start'
       });
       return child;
     });
-    const updated = await new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull').execute(urn, {});
+    const updated = await new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull', randomUUID()).execute(urn, {});
     if (failure === 'override-after-stop' || failure === 'retag-after-pull') {
       expect(updated).toMatchObject({ success: true, updateStatus: 'running' });
       expect(await fs.readFile(userEnv, 'utf8')).toBe(failure === 'override-after-stop' ? 'SETTING=late-edit' : 'SETTING=kept');
-      expect(repository.updateAppById).toHaveBeenLastCalledWith(
-        1,
+      expect(repository.commitOrdinaryAppUpdate).toHaveBeenLastCalledWith(
+        expect.anything(),
         expect.objectContaining({
           version: 2,
           status: 'running',
@@ -568,7 +586,6 @@ describe('retained update with actual metadata, pin validation and normal start'
       const install = new AppLifecycleCommandFactory(moduleRef, docker).createCommand({ command: 'install', appUrn: urn, form: {} } as never);
       await expect(install.execute(urn, {})).rejects.toThrow('explicit recovery');
       expect(marketplace.copyAppFromRepoToInstalled).not.toHaveBeenCalled();
-      await expect(service.requireNoPendingAppImageUpdates()).rejects.toThrow('explicit recovery');
       await expect(service.readAppImagePins(urn)).rejects.toThrow('explicit recovery');
     }
   });
@@ -588,9 +605,7 @@ describe('exact activation reconstruction after a restart', () => {
     await fs.writeFile(path.join(installed, 'source.json'), 'old', { mode: 0o640 });
     await fs.writeFile(path.join(data, 'app.env'), 'OLD=kept', { mode: 0o600 });
     files.getAppPaths.mockReturnValue({ appInstalledDir: installed, appDataDir: data });
-    const created = await service.beginStagedAppUpdate(appUrn, randomUUID());
-    if (!(created.transaction instanceof AppUpdateStage)) throw new Error('Expected request-bound stage');
-    stage = created.transaction;
+    stage = await service.beginStagedAppUpdate(appUrn, randomUUID());
     await fs.mkdir(stage.targetDirectory, { mode: 0o750 });
     await fs.writeFile(path.join(stage.targetDirectory, 'source.json'), 'new', { mode: 0o640 });
     await stage.stageTarget('services: {}', 'TARGET=prepared');
@@ -649,7 +664,7 @@ describe('exact activation reconstruction after a restart', () => {
     await plan.release();
     const requestId = (await stage.read()).requestId;
     await stage.close();
-    stage = (await service.reopenStagedAppUpdate(appUrn, requestId, stage.id)).transaction;
+    stage = await service.reopenStagedAppUpdate(appUrn, requestId, stage.id);
     const dial = vi.fn((_options, callback) => callback(null, { Id: targetImage, Os: 'linux', Architecture: 'arm64' }));
     const local = { modem: { dial } } as unknown as Pick<Dockerode, 'modem'>;
     spawn.mockClear();
@@ -816,7 +831,7 @@ describe('fresh install frozen invocation', () => {
     await fs.mkdir(data, { mode: 0o700 });
     files.getAppPaths.mockReturnValue({ appInstalledDir: installed, appDataDir: data });
     const requestId = randomUUID();
-    const selected = await service.beginStagedAppUpdate(urn, requestId, {
+    let stage = await service.beginStagedAppUpdate(urn, requestId, {
       appId: 1,
       appCreatedAt: 123,
       version: 1,
@@ -824,8 +839,6 @@ describe('fresh install frozen invocation', () => {
       storageSha256: 'e'.repeat(64),
       initialVolumes: [],
     });
-    if (!(selected.transaction instanceof AppUpdateStage)) throw new Error('Missing stage');
-    let stage = selected.transaction;
     let plan: Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>> | undefined;
     try {
       await fs.mkdir(stage.targetDirectory, { mode: 0o750 });
@@ -851,7 +864,7 @@ describe('fresh install frozen invocation', () => {
       if (downloaded) await plan.pull(); // Its reply or image-binding write may be lost before context exists.
       await plan.release();
       await stage.close();
-      stage = (await service.reopenStagedAppUpdate(urn, requestId)).transaction;
+      stage = await service.reopenStagedAppUpdate(urn, requestId);
       readEffectiveAppCompose.mockReset().mockRejectedValue(new Error('A changed tag must never be resolved again'));
       docker.getImage.mockClear();
       plan = await service.prepareStagedAppUpdate(urn, stage.id, docker, { freshInstall: true, stage });
@@ -880,9 +893,7 @@ describe('fresh install frozen invocation', () => {
     await fs.mkdir(installed, { mode: 0o750 });
     await fs.mkdir(data, { mode: 0o700 });
     files.getAppPaths.mockReturnValue({ appInstalledDir: installed, appDataDir: data });
-    const selected = await service.beginStagedAppUpdate(urn, randomUUID());
-    if (!(selected.transaction instanceof AppUpdateStage)) throw new Error('Missing fresh stage');
-    let stage = selected.transaction;
+    let stage = await service.beginStagedAppUpdate(urn, randomUUID());
     let plan:
       | Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>>
       | Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>>
@@ -927,7 +938,7 @@ describe('fresh install frozen invocation', () => {
         const { requestId } = await stage.read();
         await plan.release();
         await stage.close();
-        stage = (await service.reopenStagedAppUpdate(urn, requestId)).transaction;
+        stage = await service.reopenStagedAppUpdate(urn, requestId);
         docker.getImage.mockClear();
         const current = await readEffectiveAppCompose.getMockImplementation()?.([], undefined, {});
         readEffectiveAppCompose.mockResolvedValue({

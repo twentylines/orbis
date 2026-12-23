@@ -1,6 +1,6 @@
+import { sha256Hex } from '@/common/values';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
 const fail = () => new Error('The app package contains an unsafe or changed file link.');
 export type PackageLinkEntry = { name: string; directory: boolean; symlink?: string };
 export function portablePackageLink(value: string) {
@@ -156,7 +156,7 @@ async function readAppPackageFile(root: string, selected: string, maximum: numbe
     for (const item of links)
       if (fileIdentity(await fs.promises.lstat(item.name)) !== item.identity || (await fs.promises.readlink(item.name)) !== item.target) throw fail();
     const bytes = Buffer.from(buffer.subarray(0, length));
-    return { bytes, contentType, etag: `"${createHash('sha256').update(bytes).digest('hex')}"` };
+    return { bytes, contentType, etag: `"${sha256Hex(bytes)}"` };
   } finally {
     await close();
   }

@@ -10,79 +10,19 @@ permissions:
   contents: read
 
 jobs:
-  cli-key-permissions:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      verified: ${{ steps.prior.outputs.verified }}
-    steps:
-      # Pushes and PRs always run every suite. A release can reuse the slow
-      # suites only after a successful main push for this exact workflow tree.
-      - name: Look up recent main verification
-        id: prior
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          endpoint="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$GITHUB_SHA&per_page=1"
-          if run=$(gh api "$endpoint" | jq -er '
-            .workflow_runs[0] | select(
-              .path == ".github/workflows/ci.yml" and .event == "push" and
-              .head_repository.full_name == env.GITHUB_REPOSITORY and
-              .head_branch == "main" and .head_sha == env.GITHUB_SHA and
-              .status == "completed" and .conclusion == "success" and
-              (.created_at | fromdateiso8601) >= now - 86400
-            ) | .id | numbers'); then
-            echo "verified=true" >> "$GITHUB_OUTPUT"
-            echo "Reusing all suites from [main CI]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run) for \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Running all checks for $GITHUB_SHA."
-          fi
-
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-
-      - name: Install Node.js
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version-file: .node-version
-
-      - name: Verify Node.js security baseline
-        run: node packages/backend/scripts/verify-node-security.cjs
-
-      - name: Verify CLI key isolation across Linux users
-        run: |
-          fixture_parent="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-permissions-XXXXXX")"
-          chmod 0711 "$fixture_parent"
-          trap 'sudo --non-interactive rm -rf -- "$fixture_parent"' EXIT
-          node_binary="$(command -v node)"
-          sudo --non-interactive env TMPDIR="$fixture_parent" ORBIS_CLI_KEY_TEST_ROOT="$fixture_parent" \
-            "$node_binary" --experimental-strip-types --test \
-            packages/backend/src/common/helpers/__tests__/permissions-linux.test.mjs
-
   tests:
-    needs: cli-key-permissions
-    if: needs.cli-key-permissions.outputs.verified != 'true'
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-    # Keep the test packages aligned with the installed OTA rehearsals.
     runs-on: ubuntu-24.04
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Install dependencies
-        uses: "./.github/actions/install-dependencies"
+      - uses: ./.github/actions/install-dependencies
 
       - name: Lint changed files
         if: matrix.shard == 1
@@ -94,10 +34,6 @@ jobs:
           else
             bunx biome ci . --changed --since=origin/main --error-on-warnings --no-errors-on-unmatched
           fi
-
-      - name: Verify controller bootstrap probe bundle
-        if: matrix.shard == 1
-        run: bun packages/backend/scripts/build-controller-bootstrap-profile.ts --check
 
       - name: Check production dependency advisories
         if: matrix.shard == 1
@@ -124,14 +60,6 @@ jobs:
           done
           sudo apt-get "${apt_options[@]}" install --no-install-recommends -y ffmpeg woff2
 
-      - name: Verify maintenance proxy streaming
-        if: matrix.shard == 1
-        run: node --test scripts/test-orbis-maintenance-proxy.mjs
-
-      - name: Check release labels
-        if: matrix.shard == 1
-        run: bun test packages/frontend/src/desktop/orbis-version.test.ts
-
       - name: Check Docker network cleanup ownership
         if: matrix.shard == 1
         run: node --test packages/backend/scripts/verify-network-prune.test.cjs
@@ -140,9 +68,15 @@ jobs:
         if: matrix.shard == 1
         run: bun test scripts/browser-dependencies.test.ts
 
-      - name: Check published UI audit guards and diagnostics
+      - name: Verify CLI key isolation across Linux users
         if: matrix.shard == 1
-        run: node scripts/live-compact-ui-qa.cjs --self-check
+        run: |
+          fixture_parent="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-permissions-XXXXXX")"
+          chmod 0711 "$fixture_parent"
+          trap 'sudo --non-interactive rm -rf -- "$fixture_parent"' EXIT
+          sudo --non-interactive env TMPDIR="$fixture_parent" ORBIS_CLI_KEY_TEST_ROOT="$fixture_parent" \
+            "$(command -v node)" --experimental-strip-types --test \
+            packages/backend/src/common/helpers/__tests__/permissions-linux.test.mjs
 
       - name: Run tests
         run: |
@@ -151,62 +85,50 @@ jobs:
           trap 'rm -rf -- "$TMPDIR"' EXIT
           cd packages/backend
           node_modules/.bin/vitest run --shard=${{ matrix.shard }}/4
+          bun run test:backup-files --shard=${{ matrix.shard }}/4
           if [[ ${{ matrix.shard }} == 1 ]]; then bun run test:runtime; fi
 
   frontend-tests:
-    needs: cli-key-permissions
-    if: needs.cli-key-permissions.outputs.verified != 'true'
     runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - uses: "./.github/actions/install-dependencies"
-      - run: bun run test '--filter=!backend'
-
-  host-and-files:
-    needs: cli-key-permissions
-    if: needs.cli-key-permissions.outputs.verified != 'true'
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [host-1, host-2, host-3, host-4, host-5, host-6, 1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-depth: 0
+      - uses: ./.github/actions/install-dependencies
+      - run: bun run test '--filter=!backend'
 
-      - uses: "./.github/actions/install-dependencies"
-
-      - name: Check migration and release planning
-        if: startsWith(matrix.suite, 'host-')
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            native/target
+          key: host-${{ matrix.runner }}-${{ hashFiles('native/Cargo.lock', 'native/rust-toolchain.toml') }}
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked
+      - run: cargo test --locked
+      - name: Install, update, break and recover over real containers
         run: |
-          TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"
-          export TMPDIR
-          trap 'rm -rf -- "$TMPDIR"' EXIT
-          if [[ '${{ matrix.suite }}' == host-1 ]]; then
-            python3 -B -m unittest discover -s .github/scripts
-          fi
-          python3 -B .github/scripts/host-test-shard.py ${{ matrix.suite }}
-
-      - name: Test isolated file operations
-        if: "!startsWith(matrix.suite, 'host-')"
-        working-directory: packages/backend
-        run: |
-          TMPDIR="$(mktemp -d "${GITHUB_WORKSPACE:?}/.orbis-tests.XXXXXX")"
-          export TMPDIR
-          trap 'rm -rf -- "$TMPDIR"' EXIT
-          bun run test:backup-files --shard=${{ matrix.suite }}/6
+          docker pull --quiet docker.io/library/busybox:1.37
+          sudo --preserve-env=PATH,HOME,RUSTUP_HOME,CARGO_HOME env ORBIS_LAB_DOCKER=/run/docker.sock \
+            cargo test --locked --test lab --test update -- --nocapture
 
   build:
-    needs: cli-key-permissions
-    if: needs.cli-key-permissions.outputs.verified != 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
@@ -217,11 +139,24 @@ jobs:
           COPY bun.lock bunfig.toml package.json turbo.json /workspace/
           DOCKERFILE
 
-      - name: Install dependencies
-        uses: "./.github/actions/install-dependencies"
+      - uses: ./.github/actions/install-dependencies
 
       - name: Build client
         run: bun run bundle
 
       - name: Run tsc
         run: bun run tsc
+
+  installer:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-dependencies
+      - run: bash scripts/release/programs.sh programs
+      - name: Check the scripts
+        run: shellcheck --severity warning install.sh scripts/release/*.sh

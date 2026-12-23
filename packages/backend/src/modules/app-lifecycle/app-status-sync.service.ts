@@ -11,6 +11,7 @@ import type { AppStatus } from '@/core/database/drizzle/types';
 import { SystemEventsQueue } from '../queue/entities/system-events';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppJobService } from './services/app-job.service';
+import { readInstallHold } from './install-request-receipt';
 
 const TRANSITIONAL_STATES: AppStatus[] = [
   'installing',
@@ -50,7 +51,14 @@ export class AppStatusSyncService {
     });
   }
 
-  async syncAllAppStatuses() {
+  /** Its worker has not begun, however long the queue is. */
+  private async isInstallQueued(appUrn: AppUrn) {
+    const hold = await readInstallHold(this.configuration.get('directories').dataDir, appUrn).catch(() => null);
+    return hold?.phase === 'pending';
+  }
+
+  /** `waiting` names the apps that a command waits for, when Orbis just started. No other app is in the middle of anything then. */
+  async syncAllAppStatuses(waiting?: ReadonlySet<AppUrn>) {
     try {
       this.logger.debug('Starting app status sync');
 
@@ -116,12 +124,14 @@ export class AppStatusSyncService {
           if (isTransitional) {
             const timeSinceUpdate = Math.floor(Date.now() / 1000) - app.updatedAt;
 
-            if (timeSinceUpdate < this.configuration.get('userSettings').eventsTimeout * 60) {
+            const queued = app.status === 'installing' && (await this.isInstallQueued(appUrn));
+            if (queued || ((!waiting || waiting.has(appUrn)) && timeSinceUpdate < this.configuration.get('userSettings').eventsTimeout * 60)) {
               this.logger.debug(`Skipping ${appUrn} - in recent transitional state '${app.status}'`);
               skippedCount++;
               continue;
             }
-            this.logger.warn(`App ${appUrn} stuck in '${app.status}' for ${Math.round(timeSinceUpdate / 60)} minutes, forcing status sync`);
+            if (!waiting)
+              this.logger.warn(`App ${appUrn} stuck in '${app.status}' for ${Math.round(timeSinceUpdate / 60)} minutes, forcing status sync`);
           }
 
           if (dockerStatus && dockerStatus.running > 0 && newStatus === 'stopped') {

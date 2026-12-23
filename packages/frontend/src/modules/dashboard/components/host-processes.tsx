@@ -1,28 +1,26 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { useReadingRetry } from './use-reading-retry';
+import { readJson } from '@/lib/dashboard-json';
+import { formatBytes } from '@/lib/format-bytes';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
 import type { HostProcesses } from '@runtipi/common/schemas';
 import { memo, useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { resourceBytes, ResourceSort, type ResourceMetric } from '@/components/container-resources/container-resources';
+import { ResourceSort, type ResourceMetric } from '@/components/container-resources/container-resources';
 import './host-processes.css';
 
-async function loadProcesses(signal: AbortSignal, path: string): Promise<HostProcesses> {
-  const response = await dashboardFetch(path, { credentials: 'include', signal });
-  if (!response.ok) throw new Error('Unable to read host processes');
-  return response.json();
-}
+const limit = 6;
 
-export const HostProcessesView = memo(function HostProcessesView({ limit }: { limit?: number } = {}) {
+export const HostProcessesView = memo(function HostProcessesView() {
   const visible = useWindowVisible();
   const path = useServerPath()('/api/system/host-processes');
   const [sort, setSort] = useState<ResourceMetric>('cpuPercent');
   const [search, setSearch] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const query = useQuery({
+  const query = useQuery<HostProcesses>({
     queryKey: ['host-processes', path],
-    queryFn: ({ signal }) => loadProcesses(signal, path),
+    queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host processes'),
     enabled: visible,
     refetchInterval: (query) => {
       const value = query.state.data;
@@ -47,17 +45,10 @@ export const HostProcessesView = memo(function HostProcessesView({ limit }: { li
   const term = search.trim();
   const match = createSearchMatcher(search);
   const rows = ranked.filter((row) => match(row.name, String(row.pid)) > 0);
-  const visibleRows = limit && !expanded ? rows.slice(0, limit) : rows;
+  const visibleRows = expanded ? rows : rows.slice(0, limit);
   const maximum = Math.max(1, ...rows.map((row) => row[sort] ?? 0));
   const heading = useRef<HTMLHeadingElement>(null);
-  const retry = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(() => {
-    if (query.isFetching || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (document.activeElement !== document.body && document.activeElement !== retry.current) return;
-    (ready && !query.isError ? heading.current : retry.current)?.focus({ preventScroll: true });
-  }, [query.isFetching, query.isError, ready]);
+  const retry = useReadingRetry(query, Boolean(ready), heading);
 
   return (
     <section className="host-processes" id="processes" aria-labelledby="host-processes-title">
@@ -87,18 +78,7 @@ export const HostProcessesView = memo(function HostProcessesView({ limit }: { li
           <p>
             {query.isError ? 'Process readings could not be refreshed. Previous values may be stale.' : data?.available === false ? data.reason : ''}
           </p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            ref={retry}
-            disabled={query.isFetching}
-            onClick={() => {
-              restoreFocus.current = document.activeElement === retry.current;
-              void query.refetch();
-            }}
-          >
-            {query.isFetching ? 'Checking…' : 'Retry'}
-          </button>
+          {retry}
         </div>
       ) : null}
       {displayed ? (
@@ -131,7 +111,7 @@ export const HostProcessesView = memo(function HostProcessesView({ limit }: { li
               {term ? ` · ${ranked.length.toLocaleString()} ranked` : ''} · {displayed.readable.toLocaleString()} readable
               {sort === 'cpuPercent' ? ` · ${displayed.compared.toLocaleString()} CPU comparisons` : ''}
             </p>
-            {limit && rows.length > limit ? (
+            {rows.length > limit ? (
               <button
                 className="monitor-detail-action host-processes-expand"
                 type="button"
@@ -159,7 +139,7 @@ export const HostProcessesView = memo(function HostProcessesView({ limit }: { li
                   </div>
                   <div>
                     <dt>Memory</dt>
-                    <dd>{resourceBytes(row.memoryBytes)}</dd>
+                    <dd>{formatBytes(row.memoryBytes)}</dd>
                   </div>
                 </dl>
                 <div className="host-process-bar" aria-hidden="true">

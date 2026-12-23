@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { Body, Controller, Get, Header, Put, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthGuard } from './auth.guard';
@@ -20,7 +21,7 @@ export class AccountSecurityController {
   @Put()
   update(@Req() request: Request, @Body() body: unknown) {
     const ownerId = backupOperator(request);
-    const value = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : {};
+    const value = isRecord(body) ? (body as Record<string, unknown>) : {};
     const { password, totpCode, ...policy } = value;
     return this.security.update(ownerId, policy, () => {
       const credentials = backupCredentials({ password, ...(totpCode !== undefined ? { totpCode } : {}) });

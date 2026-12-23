@@ -1,6 +1,6 @@
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { cancelAppJob, stopApp, restartApp } from '@/api-client';
-import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';

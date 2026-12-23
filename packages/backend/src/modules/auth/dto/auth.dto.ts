@@ -63,10 +63,6 @@ const resetPasswordResponseSchema = type({
   email: 'string',
 });
 
-const checkResetPasswordRequestSchema = type({
-  isRequestPending: 'boolean',
-});
-
 // Login
 export class LoginBody extends createArkDto(credentialsSchema, { name: 'LoginBody', input: true }) {}
 export class VerifyTotpBody extends createArkDto(verifyTotpSchema, { name: 'VerifyTotpBody', input: true }) {}
@@ -91,5 +87,4 @@ export class DisableTotpBody extends createArkDto(disableTotpSchema, { name: 'Di
 // Reset password
 export class ResetPasswordBody extends createArkDto(resetPasswordSchema, { name: 'ResetPasswordBody', input: true }) {}
 export class ResetPasswordDto extends createArkDto(resetPasswordResponseSchema, { name: 'ResetPasswordDto' }) {}
-export class CheckResetPasswordRequestDto extends createArkDto(checkResetPasswordRequestSchema, { name: 'CheckResetPasswordRequestDto' }) {}
 export class ForwardAuthBody extends createArkDto(forwardAuthSchema, { name: 'ForwardAuthBody', input: true }) {}

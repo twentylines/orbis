@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import * as maintenance from '@/common/backup-maintenance';
-import * as installation from '@/common/installation-mode';
 import type { LoggerService } from '@/core/logger/logger.service';
 import type { AppUrn } from '@runtipi/common/types';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -22,9 +20,6 @@ beforeEach(async () => {
   records = path.join(data, 'state', 'backup-staging-cleanup');
   await fs.promises.mkdir(data);
   cleanup = new BackupStagingCleanup(() => data, logger);
-  vi.spyOn(maintenance, 'coreCaptureRecoveryRequired').mockReturnValue(false);
-  vi.spyOn(maintenance, 'corePreparationRecoveryHeld').mockReturnValue(false);
-  vi.spyOn(installation, 'installationMode').mockReturnValue({ phase: 'normal', transactionId: null });
 });
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -93,19 +88,6 @@ it('preserves unregistered staging, completed backups, and migration/restore rec
   await cleanup.recover();
   expect(fs.existsSync(target)).toBe(true);
   for (const file of [recovery, migration, backup]) expect(await fs.promises.readFile(file, 'utf8')).toBe('retained evidence');
-});
-
-it.each(['hold', 'resume', 'capture', 'preparation'] as const)('does no cleanup during %s', async (mode) => {
-  const target = await stage();
-  await retain(target);
-  if (mode === 'capture') vi.mocked(maintenance.coreCaptureRecoveryRequired).mockReturnValue(true);
-  else if (mode === 'preparation') vi.mocked(maintenance.corePreparationRecoveryHeld).mockReturnValue(true);
-  else vi.mocked(installation.installationMode).mockReturnValue({ phase: mode, transactionId: randomUUID() });
-  const remove = vi.spyOn(fs.promises, 'rm');
-  await cleanup.recover();
-  expect(remove).not.toHaveBeenCalled();
-  expect(fs.existsSync(target)).toBe(true);
-  expect(await fs.promises.readdir(records)).toHaveLength(1);
 });
 
 it.each(['directory', 'symlink'] as const)('preserves a replacement %s at the recorded target', async (kind) => {
@@ -285,17 +267,6 @@ it.skipIf(process.platform !== 'linux')(
   },
 );
 
-it.each(['hold', 'resume', 'capture', 'preparation'] as const)('preserves a recorded upload sibling during %s', async (mode) => {
-  const target = await stage('upload');
-  await retain(target, 'upload');
-  if (mode === 'capture') vi.mocked(maintenance.coreCaptureRecoveryRequired).mockReturnValue(true);
-  else if (mode === 'preparation') vi.mocked(maintenance.corePreparationRecoveryHeld).mockReturnValue(true);
-  else vi.mocked(installation.installationMode).mockReturnValue({ phase: mode, transactionId: randomUUID() });
-  await cleanup.recover();
-  expect(fs.existsSync(target)).toBe(true);
-  expect(await fs.promises.readdir(records)).toHaveLength(1);
-});
-
 it.each(['directory', 'symlink'] as const)('preserves a replacement %s at an upload sibling target', async (kind) => {
   const target = await stage('upload');
   await retain(target, 'upload');
@@ -323,4 +294,13 @@ it.each(['other-app', 'temporary', 'wrong-name', 'permissive'] as const)('does n
   await cleanup.dispose(urn, 'upload', target);
   expect(await fs.promises.readFile(path.join(target, 'fixture'), 'utf8')).toBe('private staged fixture');
   expect(fs.existsSync(records)).toBe(false);
+});
+
+it('removes the copies a killed backup or restore left, and nothing else', async () => {
+  const abandoned = await Promise.all([stage('snapshot'), stage('restore'), stage('partial'), stage('upload')]);
+  const kept = [path.join(data, 'backups/store/demo', 'demo-store-1.tar.gz'), path.join(root, 'demo:store-notes'), path.join(root, 'other-abc123')];
+  for (const file of kept) await fs.promises.writeFile(file, 'mine');
+  await cleanup.removeAbandoned(root);
+  expect(abandoned.filter((file) => fs.existsSync(file))).toEqual([]);
+  expect(kept.filter((file) => !fs.existsSync(file))).toEqual([]);
 });

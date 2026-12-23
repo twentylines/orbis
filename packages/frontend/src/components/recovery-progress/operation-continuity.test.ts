@@ -4,7 +4,6 @@ import {
   advanceOperationContinuity,
   armAcceptedRestore,
   armStartedOperation,
-  claimOperationBoot,
   claimOperationReload,
   clearOperationContinuity,
   clearMatchingRestoreContinuity,
@@ -21,17 +20,11 @@ import { resumeCoreUpdate } from '@/desktop/core-update-state';
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const now = 100000;
-const job = (status: RestoreJob['status']): RestoreJob & { operation: 'restore' } => ({
-  operation: 'restore',
+const job = (status: RestoreJob['status']) => ({
+  operation: 'restore' as const,
   id,
   status,
-  stage: 'restoring',
-  phase: 'restoring',
-  message: '',
   needsRecovery: false,
-  progressUnavailable: false,
-  canCancel: false,
-  canRecover: false,
 });
 function memory() {
   const values = new Map<string, string>();
@@ -45,9 +38,8 @@ function memory() {
     },
   };
 }
-test('preview, ready, historical terminal, reconnect and recovery never manufacture a departure', () => {
-  for (const status of ['ready', 'succeeded', 'rolled-back', 'recovery-required'] as const)
-    expect(advanceOperationContinuity(null, job(status), false, now)).toBeNull();
+test('historical terminal, reconnect and recovery never manufacture a departure', () => {
+  for (const status of ['succeeded', 'rolled-back'] as const) expect(advanceOperationContinuity(null, job(status), false, now)).toBeNull();
   const running = advanceOperationContinuity(null, job('running'), false, now);
   expect(running?.phase).toBe('running');
   expect(advanceOperationContinuity(running, job('succeeded'), true, now)).toBe(running);
@@ -66,9 +58,6 @@ test('accepted start or observed running can cross one confirmed terminal and on
   expect(claimOperationReload(other, storage, now + 2)).toBe(false);
   expect(claimOperationReload(id, storage, now + 2)).toBe(true);
   expect(claimOperationReload(id, storage, now + 2)).toBe(false);
-  expect(claimOperationBoot(storage, now + 3)?.phase).toBe('booting');
-  expect(claimOperationBoot(storage, now + 4)).toBeNull();
-  expect(storage.getItem(operationContinuityStorageName)).toBeNull();
 });
 test('marker validation rejects stale, future, extra data and malformed IDs without storing user data', () => {
   const base = { operation: 'restore' as const, version: 1 as const, jobId: id, savedAt: now, phase: 'reload' as const };
@@ -154,18 +143,31 @@ test('an accepted target and its real latest phase survive refresh without armin
   const storage = memory();
   const targetTag = 'v0.2.0-beta.3';
   expect(armStartedOperation(id, 'update', storage, now, targetTag)).toBe(true);
-  const watch = { id, targetTag, phase: 'offline' as const, refreshIssued: false, message: 'Starting Orbis' };
+  const watch = { id, targetTag, phase: 'starting' as const, refreshIssued: false, message: 'Starting Orbis' };
   expect(rememberCoreOperation(watch, storage, now + 1)).toBe(true);
   const marker = readOperationContinuity(storage, now + 2);
   expect(marker?.targetTag).toBe(targetTag);
-  expect(marker?.corePhase).toBe('offline');
-  expect(resumeCoreUpdate(marker)?.phase).toBe('offline');
+  expect(marker?.corePhase).toBe('starting');
+  expect(resumeCoreUpdate(marker)?.phase).toBe('starting');
   expect(rememberCoreOperation({ ...watch, targetTag: 'v0.2.0-beta.4' }, storage, now + 2)).toBe(false);
   expect(rememberCoreOperation({ ...watch, id: other }, storage, now + 2)).toBe(false);
   expect(rememberCoreOperation({ ...watch, operation: 'downgrade' }, storage, now + 2)).toBe(false);
   expect(armStartedOperation(id, 'update', storage, now, 'https://untrusted.invalid')).toBe(false);
-  for (const extra of [{ targetTag: 'private' }, { corePhase: 'private' }, { targetTag, corePhase: 'complete' }])
+  for (const extra of [{ targetTag: 'private' }, { targetTag: undefined, corePhase: 'starting' }])
     expect(decodeOperationContinuity(JSON.stringify({ ...marker, ...extra }), now + 2)).toBeNull();
+});
+
+test('a step only the previous version knew does not lose the update it belongs to', () => {
+  const marker = {
+    version: 1,
+    jobId: id,
+    operation: 'update',
+    savedAt: now,
+    phase: 'reload',
+    targetTag: 'v0.2.0-beta.3',
+    corePhase: 'updating-host',
+  };
+  expect(decodeOperationContinuity(JSON.stringify(marker), now)).toEqual({ ...marker, corePhase: undefined } as never);
 });
 
 test('automatic completion remains available when browser storage is blocked', async () => {
@@ -241,7 +243,7 @@ test('verified returned terminals retain requested identity through departure an
     if (!departing) throw new Error('Expected verified returned departure');
     writeOperationContinuity(departing, storage, now);
     expect(claimOperationReload(id, storage, now)).toBe(true);
-    const boot = claimOperationBoot(storage, now);
+    const boot = operationBootMarker(readOperationContinuity(storage, now), operation);
     expect(boot?.corePhase).toBe('returned');
     expect(resumeCoreUpdate(boot)?.phase).toBe('checking');
   }

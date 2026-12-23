@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
-import { fireEvent, render, screen } from '@/tests/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useMultiServiceStore } from '@/stores/multiServiceStore';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { createMultiServiceStore } from '@/stores/multiServiceStore';
 import { ComposeEditor } from './compose-editor';
 
 vi.mock('react-i18next', () => ({
@@ -52,13 +52,8 @@ vi.mock('@/components/ui/tabs/tabs', async () => {
 });
 
 describe('ComposeEditor', () => {
-  beforeEach(() => {
-    useMultiServiceStore.getState().resetToDefaults();
-    useMultiServiceStore.getState().setComposeExtras({});
-  });
-
   it('preserves unsaved YAML extras when switching to JSON and back', () => {
-    render(<ComposeEditor onChange={vi.fn()} />);
+    render(<ComposeEditor store={createMultiServiceStore()} onChange={vi.fn()} />);
 
     const yamlEditor = screen.getByRole('textbox', { name: 'compose-editor' }) as HTMLTextAreaElement;
     fireEvent.change(yamlEditor, {

@@ -1,11 +1,13 @@
+import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { clusterOrigin, CLUSTER_PROTOCOL, digest, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
+import { clusterOrigin, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
 import { clusterCertificateTrustSchema } from './cluster-certificate';
+import { writePrivateFile } from '@/common/write-private-file';
 
 const peerSchema = type({
   id: 'string',
@@ -52,7 +54,7 @@ export class ClusterStateService {
       if (value instanceof type.errors) throw new Error('Invalid cluster state. Restore the private cluster configuration.');
       return value;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      if (!isMissing(error)) throw error;
       const settings = this.config.get('userSettings');
       return {
         version: 1,
@@ -74,25 +76,7 @@ export class ClusterStateService {
       if (this.cached && JSON.stringify(state) === before) return result;
       const file = this.file();
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      const temporary = `${file}.${randomUUID()}.tmp`;
-      try {
-        const handle = await fs.open(temporary, 'wx', 0o600);
-        try {
-          await handle.writeFile(`${JSON.stringify(state)}\n`);
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
-        await fs.rename(temporary, file);
-        const directory = await fs.open(path.dirname(file), 'r');
-        try {
-          await directory.sync();
-        } finally {
-          await directory.close();
-        }
-      } finally {
-        await fs.rm(temporary, { force: true });
-      }
+      await writePrivateFile(file, `${JSON.stringify(state)}\n`);
       this.cached = structuredClone(state);
       return result;
     });
@@ -137,47 +121,14 @@ export class ClusterStateService {
     });
   }
 
-  invite(ownerId?: number) {
+  invite(ownerId: number) {
     return this.transaction((state) => {
       if (state.role !== 'standalone') throw new ConflictException('This server already belongs to a cluster. Leave it before pairing.');
-      if (ownerId !== undefined && (!Number.isSafeInteger(ownerId) || ownerId <= 0))
-        throw new BadRequestException('An operator account is required for pairing.');
+      if (!Number.isSafeInteger(ownerId) || ownerId <= 0) throw new BadRequestException('An operator account is required for pairing.');
       const code = randomBytes(12).toString('hex').toUpperCase();
       const expiresAt = Date.now() + 5 * 60_000;
-      state.invite = {
-        hash: ownerId === undefined ? digest(code) : accountPairingCodeHash(code),
-        expiresAt,
-        ...(ownerId === undefined ? {} : { ownerId, authVersion: 2 as const }),
-      };
+      state.invite = { hash: accountPairingCodeHash(code), expiresAt, ownerId, authVersion: 2 };
       return { code, expiresAt: new Date(expiresAt).toISOString() };
-    });
-  }
-
-  accept(body: Record<string, unknown>) {
-    return this.transaction((state) => {
-      if (state.invite?.authVersion === 2 || state.invite?.ownerId !== undefined)
-        throw new UnauthorizedException('Authorize pairing with the other server account.');
-      if (
-        body.protocol !== CLUSTER_PROTOCOL ||
-        state.role !== 'standalone' ||
-        !state.invite ||
-        state.invite.expiresAt < Date.now() ||
-        typeof body.code !== 'string' ||
-        !equalSecret(digest(body.code.toUpperCase().replace(/\s/g, '')), state.invite.hash) ||
-        typeof body.adminId !== 'string' ||
-        !/^[a-f0-9-]{36}$/.test(body.adminId) ||
-        body.adminId === state.id ||
-        typeof body.secret !== 'string' ||
-        !/^[a-f0-9]{64}$/.test(body.secret)
-      )
-        throw new UnauthorizedException('Pairing code is invalid, expired or already used.');
-      state.name = clusterName(body.clusterName);
-      state.serverName = clusterName(body.name, state.serverName);
-      state.admin = { id: body.adminId, name: clusterName(body.adminName), secret: body.secret };
-      state.role = 'member';
-      state.nonces = [];
-      delete state.invite;
-      return { protocol: CLUSTER_PROTOCOL, id: state.id, name: state.serverName };
     });
   }
 

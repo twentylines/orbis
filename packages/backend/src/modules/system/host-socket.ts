@@ -1,46 +1,39 @@
 import http from 'node:http';
 import path from 'node:path';
 
+type Endpoint =
+  | '/v1/telemetry'
+  | '/v1/processes'
+  | '/v1/sensors'
+  | '/v1/drives'
+  | '/v1/tailscale/status'
+  | '/sentinel/api/v1/status'
+  | '/sentinel/api/v1/system-readings';
+
+const patience: Partial<Record<Endpoint, number>> = { '/sentinel/api/v1/system-readings': 550, '/v1/tailscale/status': 6000 };
+
+export const sentinelSocket = () => {
+  const host = process.env.ORBIS_HOST_SOCKET;
+  return process.env.ORBIS_SENTINEL_SOCKET ?? (host && path.join(path.dirname(host), 'sentinel.sock'));
+};
+
 export async function readHostSocket<T>(
   socketPath: string | undefined,
-  endpoint:
-    | '/v1/telemetry'
-    | '/v1/processes'
-    | '/v1/sensors'
-    | '/v1/drives'
-    | '/v1/sentinel/system-readings'
-    | '/v1/tailscale/status'
-    | '/v1/tailscale/routes'
-    | '/v1/tailscale/auth-routes',
+  endpoint: Endpoint,
   parse: (value: unknown) => T,
   unavailable: (reason?: 'missing' | 'older') => T,
 ): Promise<T> {
   if (!socketPath || !path.isAbsolute(socketPath) || socketPath.includes('\0')) return unavailable('missing');
-  const sentinel = endpoint === '/v1/sentinel/system-readings';
-  const tailscale = endpoint.startsWith('/v1/tailscale/');
-  const maximum = sentinel ? 16 * 1024 : endpoint === '/v1/drives' ? 2 * 1024 * 1024 : 256 * 1024;
+  const maximum = endpoint === '/v1/drives' ? 2 * 1024 * 1024 : 256 * 1024;
   return new Promise<T>((resolve, reject) => {
     const request = http.request(
-      { socketPath, path: endpoint, method: 'GET', signal: AbortSignal.timeout(sentinel ? 550 : tailscale ? 6000 : 2000) },
+      { socketPath, path: endpoint, method: 'GET', signal: AbortSignal.timeout(patience[endpoint] ?? 2000) },
       (response) => {
         response.on('error', reject);
         response.on('aborted', () => reject(new Error('Host sample is incomplete')));
         if (response.statusCode !== 200) {
           response.resume();
           resolve(unavailable(response.statusCode === 404 ? 'older' : undefined));
-          return;
-        }
-        const length = response.headers['content-length'];
-        if (
-          sentinel &&
-          (response.headers['content-type'] !== 'application/json' ||
-            response.headers['content-encoding'] !== undefined ||
-            response.headers['transfer-encoding'] !== undefined ||
-            !length ||
-            !/^[0-9]{1,5}$/.test(length) ||
-            Number(length) > maximum)
-        ) {
-          response.destroy(new Error('Invalid Sentinel sample framing'));
           return;
         }
         let size = 0;
@@ -52,9 +45,7 @@ export async function readHostSocket<T>(
         });
         response.on('end', () => {
           try {
-            const body = Buffer.concat(chunks);
-            const json = sentinel ? new TextDecoder('utf-8', { fatal: true }).decode(body) : body.toString('utf8');
-            resolve(parse(JSON.parse(json)));
+            resolve(parse(JSON.parse(Buffer.concat(chunks).toString('utf8'))));
           } catch {
             reject(new Error('Invalid host sample'));
           }

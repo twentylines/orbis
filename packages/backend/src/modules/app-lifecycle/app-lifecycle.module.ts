@@ -13,16 +13,11 @@ import { AppLifecycleService } from './app-lifecycle.service';
 import { AppStatusSyncService } from './app-status-sync.service';
 import { StatusManagerService } from './services/status-manager.service';
 import { AppValidationService } from './services/app-validation.service';
-import { StartAppHandler } from './handlers/start-app.handler';
-import { StopAppHandler } from './handlers/stop-app.handler';
-import { RestartAppHandler } from './handlers/restart-app.handler';
+import { AppStateHandler } from './handlers/app-state.handler';
 import { InstallAppHandler } from './handlers/install-app.handler';
-import { UninstallAppHandler } from './handlers/uninstall-app.handler';
-import { ResetAppHandler } from './handlers/reset-app.handler';
 import { UpdateConfigHandler } from './handlers/update-config.handler';
 import { UpdateAppHandler } from './handlers/update-app.handler';
 import { BackupAppHandler } from './handlers/backup-app.handler';
-import { RestoreAppHandler } from './handlers/restore-app.handler';
 import { TasksModule } from '../tasks/tasks.module';
 import { InstallRecoveryReviewService } from './services/install-recovery-review.service';
 import { AppJobService } from './services/app-job.service';
@@ -36,17 +31,12 @@ import { AppJobService } from './services/app-job.service';
     AppStatusSyncService,
     StatusManagerService,
     AppValidationService,
-    StartAppHandler,
-    StopAppHandler,
-    RestartAppHandler,
+    AppStateHandler,
     InstallAppHandler,
     InstallRecoveryReviewService,
-    UninstallAppHandler,
-    ResetAppHandler,
     UpdateConfigHandler,
     UpdateAppHandler,
     BackupAppHandler,
-    RestoreAppHandler,
   ],
   controllers: [AppLifecycleController],
   exports: [AppLifecycleService, AppStatusSyncService],

@@ -1,5 +1,7 @@
+import { jsonInit } from '@/lib/dashboard-json';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions, type MutationFunctionContext } from '@tanstack/react-query';
+import { type } from 'arktype';
 
 export type AutomaticUpdateSettings = {
   orbis: { enabled: boolean; mode: 'idle' | 'scheduled' };
@@ -7,8 +9,18 @@ export type AutomaticUpdateSettings = {
   schedule: { time: string; timezone: string };
 };
 export type UpdateAttempt = { state: string; message?: string; at: number; targetVersion?: number };
-export type AutomaticUpdateServerTime = { now: number; timezone: string };
-export type IndependentUpdateSchedule = { time: string; timezone: string };
+const timezone = type('0 < string <= 100').narrow((timeZone) => {
+  try {
+    return Boolean(new Intl.DateTimeFormat('en', { timeZone }));
+  } catch {
+    return false;
+  }
+});
+const serverTime = type({ '+': 'reject', now: '0 <= number.integer <= 8640000000000000', timezone });
+const independentSchedule = type({ '+': 'reject', time: /^([01][0-9]|2[0-3]):[0-5][0-9]$/, timezone });
+const capabilities = type('(string <= 80)[] <= 16');
+export type AutomaticUpdateServerTime = typeof serverTime.infer;
+export type IndependentUpdateSchedule = typeof independentSchedule.infer;
 export type IndependentScheduleOptions = { orbisSchedule?: { time: string }; expectedRevision?: number };
 export type AutomaticUpdateStatus = {
   settings: AutomaticUpdateSettings;
@@ -40,41 +52,9 @@ export type SystemUpdateSchedule = Omit<AppUpdateSchedule, 'rule'> & {
 export function hasIndependentUpdateSchedules(value: { capabilities?: string[] } | null | undefined) {
   return value?.capabilities?.includes('independent-schedules.v1') === true;
 }
-function validIndependentSchedule(value: unknown): value is IndependentUpdateSchedule {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const schedule = value as Record<string, unknown>;
-  return (
-    Object.keys(schedule).sort().join(',') === 'time,timezone' &&
-    typeof schedule.time === 'string' &&
-    /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(schedule.time) &&
-    validServerTime({ now: 0, timezone: schedule.timezone })
-  );
-}
-
-function validServerTime(value: unknown): value is AutomaticUpdateServerTime {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const clock = value as Record<string, unknown>;
-  if (
-    Object.keys(clock).length !== 2 ||
-    !Number.isSafeInteger(clock.now) ||
-    typeof clock.now !== 'number' ||
-    clock.now < 0 ||
-    clock.now > 8_640_000_000_000_000 ||
-    typeof clock.timezone !== 'string' ||
-    !clock.timezone ||
-    clock.timezone.length > 100
-  )
-    return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: clock.timezone }).format(clock.now);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function formatAutomaticUpdateServerTime(value: AutomaticUpdateServerTime, elapsed = 0) {
-  if (!validServerTime(value) || !Number.isFinite(elapsed) || elapsed < 0 || value.now + elapsed > 8_640_000_000_000_000) return null;
+  if (!serverTime.allows(value) || !Number.isFinite(elapsed) || elapsed < 0 || value.now + elapsed > 8_640_000_000_000_000) return null;
   return new Intl.DateTimeFormat(undefined, { timeZone: value.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(
     value.now + elapsed,
   );
@@ -82,13 +62,7 @@ export function formatAutomaticUpdateServerTime(value: AutomaticUpdateServerTime
 
 async function automaticRequest<T>(suffix = '', body?: object, signal?: AbortSignal): Promise<T> {
   signal?.throwIfAborted();
-  const response = await dashboardFetch(`/api/host-updates/automatic${suffix}`, {
-    method: body === undefined ? 'GET' : 'PUT',
-    credentials: 'same-origin',
-    headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(20_000)]),
-  });
+  const response = await dashboardFetch(`/api/host-updates/automatic${suffix}`, jsonInit({ method: body && 'PUT', body, signal, timeout: 20_000 }));
   signal?.throwIfAborted();
   const value = await response.json().catch(() => null);
   signal?.throwIfAborted();
@@ -101,21 +75,16 @@ async function automaticRequest<T>(suffix = '', body?: object, signal?: AbortSig
           : 'The update schedule could not be saved. Try again.',
     );
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Update preferences could not be read. Try again.');
-  if (value.serverTime !== undefined && !validServerTime(value.serverTime)) throw new Error('The server time could not be read safely. Try again.');
-  if (
-    value.capabilities !== undefined &&
-    (!Array.isArray(value.capabilities) ||
-      value.capabilities.length > 16 ||
-      value.capabilities.some((capability: unknown) => typeof capability !== 'string' || capability.length > 80))
-  )
+  if (value.serverTime !== undefined && !serverTime.allows(value.serverTime)) throw new Error('The server time could not be read safely. Try again.');
+  if (value.capabilities !== undefined && !capabilities.allows(value.capabilities))
     throw new Error('Update schedule capabilities could not be read safely.');
   if (hasIndependentUpdateSchedules(value)) {
     if (
       !Number.isSafeInteger(value.revision) ||
       value.revision < 0 ||
       (suffix === '/system'
-        ? value.settings?.schedule !== null && !validIndependentSchedule(value.settings?.schedule)
-        : suffix === '' && !validIndependentSchedule(value.orbisSchedule))
+        ? value.settings?.schedule !== null && !independentSchedule.allows(value.settings?.schedule)
+        : suffix === '' && !independentSchedule.allows(value.orbisSchedule))
     )
       throw new Error('The independent update schedule could not be read safely.');
   }

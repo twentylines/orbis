@@ -88,6 +88,31 @@ describe('persistent lifecycle history', () => {
     expect((await reloaded.read()).tasks[0]?.status).toBe('failed');
   });
 
+  it('keeps what never began after a restart, unless the queue lost it', async () => {
+    const [waiting, unanswered, lost, begun] = [event(), event(), event(), event()];
+    for (const task of [waiting, unanswered, lost, begun]) await service.enqueue(task);
+    await service.unconfirmed(unanswered);
+    await service.start(begun);
+    const reloaded = new TasksService(config, logger);
+    const status = async (task: { requestId: string }) => (await reloaded.read()).tasks.find(({ id }) => id === task.requestId)?.status;
+    expect([await status(waiting), await status(unanswered), await status(lost), await status(begun)]).toEqual([
+      'queued',
+      'unconfirmed',
+      'queued',
+      'interrupted',
+    ]);
+    const added = event();
+    await reloaded.enqueue(added);
+    const settled = await reloaded.settleInherited(new Set([waiting.requestId, unanswered.requestId]));
+    expect(settled.map(({ id }) => id)).toEqual([lost.requestId]);
+    expect([await status(waiting), await status(unanswered), await status(lost), await status(added)]).toEqual([
+      'queued',
+      'unconfirmed',
+      'interrupted',
+      'queued',
+    ]);
+  });
+
   it('persists real progress before notifying clients and retains it as interrupted after restart', async () => {
     const pending = { ...event(), command: 'update' as const };
     await service.start(pending);

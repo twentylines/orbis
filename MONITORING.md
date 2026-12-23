@@ -16,6 +16,6 @@ Orbis shows readings that Linux drivers expose to the host. Virtual machines oft
 
 ## Disk and network history
 
-Select a device and a time range to see averages and peaks for up to seven days. Gaps mean no samples were recorded. If current readings appear without history, check that [Orbis Host](HOST-SERVICE.md#upgrade-an-installed-helper) is up to date.
+Select a device and a time range to see averages and peaks for up to seven days. Gaps mean no samples were recorded. If current readings appear without history, run `orbis doctor` on the server.
 
 [Data sources, API and retention limits](docs/reference/monitoring.md)

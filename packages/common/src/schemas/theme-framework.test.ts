@@ -3,15 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { type } from 'arktype';
 import { desktopAppearanceSchema, normaliseDesktopAppearance } from './desktop-appearance.js';
-import { resolveInterfaceThemeSettings } from './interface-theme-resolution.js';
-import { adaptLegacyThemeFramework } from './theme-framework-adapter.js';
-import {
-  dismissThemeFrameworkUiNotice,
-  evaluateThemeFrameworkCompatibility,
-  reconcileThemeFrameworkUiSupport,
-  resolveThemeFrameworkSound,
-  themeFrameworkUiNoticeVisible,
-} from './theme-framework-compatibility.js';
+import { evaluateThemeFrameworkCompatibility } from './theme-framework-compatibility.js';
 import {
   themeFrameworkDocumentSchema,
   themeFrameworkJsonSchema,
@@ -35,9 +27,6 @@ import {
   resolveThemeFrameworkLayout,
   type FrameworkProjectionHost,
 } from './theme-framework-resolution.js';
-import { themePackManifestSchema } from './theme-pack.js';
-import { interfaceThemeSettingsEntryAllows, type InterfaceThemeSettingsState } from './interface-theme.js';
-import { builtinInterfaceTheme, legacyThemeDescriptor, legacyThemeIdentities, legacyThemeVersions } from './interface-theme-registry.js';
 
 // Contract data only: no distributable package, bundled theme or runtime renderer.
 function document(): ThemeFrameworkDocument {
@@ -166,7 +155,6 @@ describe('framework structural contract', () => {
     const value = document();
     expect(themeFrameworkDocumentSchema.allows(value)).toBe(true);
     expect(validateThemeFrameworkDocument(value).valid).toBe(true);
-    expect(themePackManifestSchema.allows(value)).toBe(false);
     expect(themeFrameworkDocumentSchema.allows({ formatVersion: 1, ...value, schema: undefined })).toBe(false);
     expect(JSON.parse(readFileSync(new URL('../../json-schemas/theme-framework-v1.json', import.meta.url), 'utf8'))).toEqual(
       themeFrameworkJsonSchema(),
@@ -220,13 +208,10 @@ describe('framework structural contract', () => {
       value.name = '<script>';
     }, 'structure');
   });
-  test('reserves Default without renaming the persisted built-in identity', () => {
+  test('reserves the Default identity', () => {
     reject((value) => {
       value.id = 'default';
     }, 'reserved-identity');
-    expect(adaptLegacyThemeFramework({ id: 'orbis-builtin', version: '1.0.0' }, {}, { formatVersion: 1, entries: [] }).identity.id).toBe(
-      'orbis-builtin',
-    );
   });
   test('registry IDs are unique, frozen and gesture bound with the live renderer available', () => {
     expect(new Set(frameworkComponentIds).size).toBe(frameworkComponentIds.length);
@@ -407,7 +392,7 @@ describe('framework settings and assets', () => {
   });
 });
 
-describe('hard compatibility and installed-version soft support', () => {
+describe('hard compatibility', () => {
   test('exact hard releases are independent of runtime availability and soft revisions', () => {
     const value = document();
     expect(evaluateThemeFrameworkCompatibility(value, { api: 1, release: 'v0.5.0-beta.3' })).toEqual({
@@ -420,99 +405,30 @@ describe('hard compatibility and installed-version soft support', () => {
       value.requires.releases.push('v1.0.0');
     }, 'duplicate');
   });
-  test('ordinary host releases preserve unresolved status and dismissal is surface-only', () => {
-    const value = document();
-    const pending = reconcileThemeFrameworkUiSupport(value, null, 2);
-    expect(themeFrameworkUiNoticeVisible(pending)).toBe(true);
-    const dismissed = dismissThemeFrameworkUiNotice(pending);
-    expect(dismissed.pending).toEqual([2]);
-    expect(themeFrameworkUiNoticeVisible(dismissed)).toBe(false);
-    expect(reconcileThemeFrameworkUiSupport(value, dismissed, null)).toEqual(dismissed);
-    const changed = reconcileThemeFrameworkUiSupport(value, dismissed, 3);
-    expect(changed.pending).toEqual([2, 3]);
-    expect(themeFrameworkUiNoticeVisible(changed)).toBe(true);
-  });
-  test('installed version updates resurface unsupported notices and only declared support clears pending', () => {
-    const value = document();
-    const dismissed = dismissThemeFrameworkUiNotice(reconcileThemeFrameworkUiSupport(value, null, 2));
-    value.version = '1.1.0';
-    const unsupported = reconcileThemeFrameworkUiSupport(value, dismissed, null);
-    expect(themeFrameworkUiNoticeVisible(unsupported)).toBe(true);
-    value.supportsUiRevisions = [2];
-    expect(reconcileThemeFrameworkUiSupport(value, unsupported, null).pending).toEqual([]);
-  });
-  test('never merges another theme namespace or malformed support state', () => {
-    const value = document();
-    const state = reconcileThemeFrameworkUiSupport(value, null, 2);
-    expect(() => reconcileThemeFrameworkUiSupport({ ...value, id: 'other-theme' }, state, null)).toThrow('separate');
-    expect(() => dismissThemeFrameworkUiNotice({ ...state, dismissed: [3] })).toThrow();
-    expect(() => reconcileThemeFrameworkUiSupport(value, state, 0)).toThrow();
-  });
 });
 
-describe('silent and gesture-aware sounds', () => {
+describe('sounds', () => {
   test('all registered events start silent', () => {
     const value = document();
     expect(value.sounds.map((sound) => sound.event)).toEqual([...frameworkSoundEventIds]);
-    for (const event of frameworkSoundEventIds)
-      expect(resolveThemeFrameworkSound(value, event, { gestureUnlocked: true, muted: false, volume: 1 })).toBeNull();
+    expect(value.sounds.every((sound) => sound.asset === null && sound.gain === 0)).toBe(true);
   });
-  test('audio never plays before gesture unlock or while muted, volume cannot exceed host cap', () => {
-    const value = document();
-    value.assets.push({ id: 'tone', kind: 'audio', mime: 'audio/ogg', path: 'assets/tone.ogg', sha256: 'b'.repeat(64), bytes: 40, durationMs: 300 });
-    value.sounds[0] = { event: 'session.login', asset: 'tone', gain: 0.5 };
-    const host = { gestureUnlocked: true, muted: false, volume: 0.4 };
-    expect(resolveThemeFrameworkSound(value, 'session.login', host)?.gain).toBe(0.2);
-    for (const restricted of [
-      { ...host, gestureUnlocked: false },
-      { ...host, muted: true },
-      { ...host, volume: 2 },
-    ])
-      expect(resolveThemeFrameworkSound(value, 'session.login', restricted)).toBeNull();
+  test('rejects an audible gain without an asset', () => {
     reject((value) => {
       value.sounds[0]!.gain = 1;
     }, 'sound-reference');
   });
 });
 
-describe('lossless host legacy adapter', () => {
-  test('desktop and registered theme materials agree on whole opacity percentages and retain zero and null', () => {
-    const descriptors = [builtinInterfaceTheme, legacyThemeDescriptor('alpine', '1.0.0')!];
+describe('appearance materials', () => {
+  test('desktop materials accept whole opacity percentages and retain zero and null', () => {
     for (const opacity of [null, 0, 37, 100]) {
       const material = { surfaceOpacity: opacity, chromeOpacity: opacity, dockOpacity: opacity };
       expect(desktopAppearanceSchema.allows(material)).toBe(true);
       expect(normaliseDesktopAppearance(JSON.parse(JSON.stringify(material)))).toMatchObject(material);
-      for (const descriptor of descriptors) {
-        expect(
-          interfaceThemeSettingsEntryAllows(descriptor, {
-            id: descriptor.id,
-            settingsVersion: descriptor.settingsVersion,
-            values: [
-              { key: 'panel-opacity', value: opacity },
-              { key: 'chrome-opacity', value: opacity },
-              { key: 'dock-opacity', value: opacity },
-            ],
-          }),
-        ).toBe(true);
-      }
     }
     for (const opacity of [-1, 101, 0.5, '37']) {
-      for (const [appearanceKey, themeKey] of [
-        ['surfaceOpacity', 'panel-opacity'],
-        ['chromeOpacity', 'chrome-opacity'],
-        ['dockOpacity', 'dock-opacity'],
-      ] as const) {
-        expect(desktopAppearanceSchema.allows({ [appearanceKey]: opacity })).toBe(false);
-        for (const descriptor of descriptors) {
-          expect(
-            interfaceThemeSettingsEntryAllows(descriptor, {
-              id: descriptor.id,
-              settingsVersion: descriptor.settingsVersion,
-              values: [{ key: themeKey, value: opacity }],
-            }),
-          ).toBe(false);
-        }
-      }
+      for (const key of ['surfaceOpacity', 'chromeOpacity', 'dockOpacity']) expect(desktopAppearanceSchema.allows({ [key]: opacity })).toBe(false);
     }
   });
 
@@ -542,82 +458,6 @@ describe('lossless host legacy adapter', () => {
     expect(normaliseDesktopAppearance(valid)).toMatchObject(valid);
     for (const wallpaperUnsplash of ['../capture', 'https://example.invalid/picture', 'a'.repeat(49), '', 42])
       expect(desktopAppearanceSchema.allows({ wallpaperUnsplash })).toBe(false);
-  });
-
-  test('resolves legacy namespace materials and explicit Default with independent theme and accent colours', () => {
-    const resolve = (values: InterfaceThemeSettingsState['entries'][number]['values']) =>
-      Object.fromEntries(
-        resolveInterfaceThemeSettings(null, {
-          formatVersion: 1,
-          entries: [{ id: builtinInterfaceTheme.id, settingsVersion: builtinInterfaceTheme.settingsVersion, values }],
-        }).values.map(({ key, value }) => [key, value]),
-      );
-    const saved = [
-      { key: 'panel-opacity', value: 0 },
-      { key: 'chrome-opacity', value: 37 },
-      { key: 'theme-colour', value: '#e34b31' },
-      { key: 'accent', value: '#834dd2' },
-      { key: 'palette', value: 'orange' },
-    ];
-    expect(resolve(saved)).toMatchObject({
-      'material-mode': 'custom',
-      'panel-opacity': 0,
-      'chrome-opacity': 37,
-      'theme-colour': '#e34b31',
-      accent: '#834dd2',
-      palette: 'orange',
-    });
-    expect(resolve([...saved, { key: 'material-mode', value: 'default' }])).toMatchObject({ 'material-mode': 'default', 'panel-opacity': 0 });
-    expect(resolve([])).toMatchObject({ 'material-mode': 'default', 'theme-colour': null, accent: null, 'panel-opacity': null });
-  });
-
-  test('Default retains exact built-in identity, settings, appearance and all saved namespaces', () => {
-    const preferences = {
-      palette: 'forest',
-      accent: null,
-      panelOpacity: 0,
-      lowEffects: false,
-      theme: { id: 'alpine', version: '1.0.0' },
-      inactive: { preserved: true },
-    };
-    const namespaces: InterfaceThemeSettingsState = {
-      formatVersion: 1,
-      entries: [
-        {
-          id: 'orbis-builtin',
-          settingsVersion: 1,
-          values: [
-            { key: 'low-effects', value: false },
-            { key: 'panel-tint', value: 0 },
-            { key: 'accent', value: null },
-          ],
-        },
-        { id: 'alpine', settingsVersion: 1, values: [{ key: 'panel-blur', value: 0 }] },
-      ],
-    };
-    const snapshot = structuredClone({ preferences, namespaces });
-    const adapted = adaptLegacyThemeFramework({ id: 'orbis-builtin', version: '1.0.0' }, preferences, namespaces);
-    expect(adapted.name).toBe('Default');
-    expect(adapted.identity).toEqual({ id: 'orbis-builtin', version: '1.0.0' });
-    expect({ preferences: adapted.preferences, namespaces: adapted.namespaces }).toEqual(snapshot);
-    expect(adapted.uiSupport).toBe('host-maintained');
-    expect(adapted.sounds.every((sound) => sound.asset === null && sound.gain === 0)).toBe(true);
-    adapted.preferences.inactive.preserved = false;
-    adapted.namespaces.entries[0]!.values[0]!.value = true;
-    expect({ preferences, namespaces }).toEqual(snapshot);
-    expect(builtinInterfaceTheme.name).toBe('Orbis');
-  });
-  test('legacy adapter preserves every registered legacy identity/version and rejects inventions', () => {
-    const namespaces: InterfaceThemeSettingsState = { formatVersion: 1, entries: [] };
-    for (const identity of legacyThemeIdentities)
-      for (const version of legacyThemeVersions) {
-        const adapted = adaptLegacyThemeFramework({ id: identity.id, version }, { transparency: 'glass' }, namespaces);
-        expect(adapted.identity).toEqual({ id: identity.id, version });
-        expect(adapted.name).toBe(identity.name);
-        expect(adapted.uiSupport).toBe('legacy-undeclared');
-      }
-    expect(() => adaptLegacyThemeFramework({ id: 'default', version: '1.0.0' }, {}, namespaces)).toThrow();
-    expect(() => adaptLegacyThemeFramework({ id: 'orbis-builtin', version: '2.0.0' }, {}, namespaces)).toThrow();
   });
 });
 

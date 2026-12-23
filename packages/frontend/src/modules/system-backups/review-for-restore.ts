@@ -7,7 +7,7 @@ export async function reviewForRestore(
   signal: AbortSignal,
   request: typeof backupRequest = backupRequest,
 ): Promise<ImportJob> {
-  await request(`/imports/${id}/review`, 'POST', { passphrase }, signal);
+  await request(`/imports/${id}/review`, 'POST', passphrase ? { passphrase } : {}, signal);
   const deadline = Date.now() + 15 * 60_000;
   while (Date.now() < deadline) {
     signal.throwIfAborted();
@@ -16,10 +16,10 @@ export async function reviewForRestore(
     const job = result.jobs.find((item) => item.id === id);
     if (!job) throw new Error('The uploaded backup is no longer available.');
     if (job.status === 'reviewed') {
-      if (!canRestore(job, Date.now()) || !job.review) throw new Error('This backup cannot be restored on this server.');
+      if (!canRestore(job, Date.now()) || !job.review) throw new Error(job.message || 'This backup cannot be restored on this server.');
       return job;
     }
-    if (job.status !== 'reviewing') throw new Error('The backup could not be verified. Check its password and file.');
+    if (job.status !== 'reviewing') throw new Error(job.message || 'The backup could not be verified. Check its password and file.');
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         signal.removeEventListener('abort', abort);
@@ -36,15 +36,13 @@ export async function reviewForRestore(
   throw new Error('Backup verification is taking too long. Refresh its status before trying again.');
 }
 
-export async function restoreAfterReview(
-  id: string,
-  passphrase: string,
+export function submitRestore(
+  reviewed: ImportJob,
   credentials: BackupCredentials,
   signal: AbortSignal,
   request: typeof backupRequest = backupRequest,
   onSubmit?: () => void,
 ) {
-  const reviewed = await reviewForRestore(id, passphrase, signal, request);
   if (!reviewed.review || !canRestore(reviewed, Date.now())) throw new Error('Verify this backup again before restoring.');
   signal.throwIfAborted();
   onSubmit?.();
@@ -59,4 +57,15 @@ export async function restoreAfterReview(
     },
     signal,
   );
+}
+
+export async function restoreAfterReview(
+  id: string,
+  passphrase: string,
+  credentials: BackupCredentials,
+  signal: AbortSignal,
+  request: typeof backupRequest = backupRequest,
+  onSubmit?: () => void,
+) {
+  return submitRestore(await reviewForRestore(id, passphrase, signal, request), credentials, signal, request, onSubmit);
 }

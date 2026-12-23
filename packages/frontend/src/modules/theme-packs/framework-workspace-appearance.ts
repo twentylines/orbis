@@ -1,5 +1,5 @@
+import { sendJson } from '@/lib/dashboard-json';
 import { clearFrameworkAssets } from './framework-assets';
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useUserContext } from '@/context/user-context';
 import type { ThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-contract';
 import {
@@ -38,17 +38,12 @@ function appearanceReadFailure(error: unknown, session: AbortSignal, request: Ab
   throw error;
 }
 
-export async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
+async function requestAppearance(signal: AbortSignal, change?: AppearanceChange): Promise<WorkspaceAppearance> {
   if (change && !frameworkSelectionUpdateSchema.allows(change)) throw new Error('Choose a supported workspace appearance.');
   const request = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
-  const response = await dashboardFetch('/api/theme-framework/appearance', {
-    method: change ? 'PUT' : 'GET',
-    credentials: 'same-origin',
-    cache: 'no-store',
-    redirect: 'error',
-    signal: request,
-    ...(change ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(change) } : {}),
-  }).catch((error: unknown) => appearanceReadFailure(error, signal, request));
+  const response = await sendJson('/api/theme-framework/appearance', { method: change ? 'PUT' : 'GET', body: change, signal: request }).catch(
+    (error: unknown) => appearanceReadFailure(error, signal, request),
+  );
   signal.throwIfAborted();
   if (response.status === 401) throw new Error('Sign in again to load the workspace appearance.');
   if (response.status === 403) throw new Error('Your account cannot access this workspace appearance.');

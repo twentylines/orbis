@@ -7,10 +7,6 @@
   border-radius: 18px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-surface));
 }
-.theme-packs-store .theme-pack-card > img {
-  aspect-ratio: 16 / 8;
-  max-height: 220px;
-}
 .theme-packs-store .theme-pack-body {
   gap: 14px;
   padding: 20px;
@@ -41,20 +37,12 @@
 .orbis-dialog-content.theme-framework-settings-dialog .modal-title {
   overflow-wrap: anywhere;
 }
-.theme-packs-store > div:first-child h2 {
-  margin: 0 0 8px;
-  font-size: var(--orbis-compact-section, 1.375rem);
-  line-height: 1.4;
-}
-.theme-packs-store > div:first-child p,
-.theme-packs-scope,
 .theme-packs-empty {
   margin: 0;
   color: var(--desktop-muted);
   font-size: 0.875rem;
   line-height: 1.6;
 }
-.theme-packs-scope,
 .theme-packs-empty {
   margin-top: 20px;
 }

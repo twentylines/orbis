@@ -104,7 +104,7 @@ it('pending-save guards are exact-owned, reject replay, and release only their b
   const proof = await beginAutomaticScheduleSave(pending, policy());
   expect((await readAutomaticSchedulePending(pending))?.sha256).toBe(proof.sha256);
   await expect(beginAutomaticScheduleSave(pending, policy())).rejects.toThrow('earlier schedule');
-  await expect(finishAutomaticScheduleSave(pending, { ...proof, ino: proof.ino + 1 })).rejects.toThrow('changed');
+  await expect(finishAutomaticScheduleSave(pending, { ...proof, ino: proof.ino + 1n })).rejects.toThrow('changed');
   expect(await finishAutomaticScheduleSave(pending, proof)).toBe(true);
   expect(await readAutomaticSchedulePending(pending)).toBeNull();
 });

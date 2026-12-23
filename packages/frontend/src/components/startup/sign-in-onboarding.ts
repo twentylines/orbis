@@ -16,6 +16,6 @@ export async function firstSetupAfterSignIn(
   }
 }
 
-export function showSetupSpace(firstSetup: boolean, transition: string | null, operation: string | null, themeHandoff: boolean) {
-  return !themeHandoff && transition !== 'logging-out' && (operation === 'restore' || (firstSetup && !operation));
+export function showSetupSpace(firstSetup: boolean, transition: string | null, operation: string | null) {
+  return transition !== 'logging-out' && (operation === 'restore' || (firstSetup && !operation));
 }

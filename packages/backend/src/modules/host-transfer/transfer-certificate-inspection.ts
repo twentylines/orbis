@@ -1,4 +1,5 @@
-import { createHash, X509Certificate } from 'node:crypto';
+import { sha256Hex, isRecord } from '@/common/values';
+import { X509Certificate } from 'node:crypto';
 import { isIP } from 'node:net';
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import type { Request } from 'express';
@@ -9,7 +10,7 @@ export function inspectPublicCertificate(body: unknown) {
   const refuse = () => {
     throw new BadRequestException('Choose one current self-signed public certificate or CA root up to 64 KB. Private keys and bundles are refused.');
   };
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some((key) => key !== 'certificatePem')) return refuse();
+  if (!isRecord(body) || Object.keys(body).some((key) => key !== 'certificatePem')) return refuse();
   const pem = (body as { certificatePem?: unknown }).certificatePem;
   if (
     typeof pem !== 'string' ||
@@ -18,7 +19,7 @@ export function inspectPublicCertificate(body: unknown) {
   )
     return refuse();
   try {
-    const sha256 = createHash('sha256').update(new X509Certificate(pem).raw).digest('hex');
+    const sha256 = sha256Hex(new X509Certificate(pem).raw);
     // Reuse anchor validation without creating a peer or granting certificate trust.
     const certificate = sourceCertificate({ sourceCertificatePem: pem, sourceCertificateSha256: sha256, confirmSourceCertificate: true });
     if (!certificate) return refuse();

@@ -1,13 +1,12 @@
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { lazy, Suspense, useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { frameworkCatalogueNotice, type FrameworkCatalogueResponse } from './framework-catalogue';
-import type { FrameworkPackageAction, frameworkStoreEntries } from './framework-packages';
-import { compareThemeVersions } from './theme-catalogue';
+import { compareThemeVersions, type FrameworkPackageAction, type frameworkStoreEntries } from './framework-packages';
 import type { useFrameworkPackages } from './use-framework-packages';
 
 type Confirmation = { action: FrameworkPackageAction; name: string; point?: ConfirmationPoint; headingId: string; open: boolean };

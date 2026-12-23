@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -35,7 +35,7 @@ export class HostUpdatesController {
     )
       throw new BadRequestException('Confirm one update channel and its displayed revision.');
     if (body.channel === 'nightly' && body.acknowledgeNightly !== true)
-      throw new BadRequestException('Confirm the Nightly warning before enabling it.');
+      throw new BadRequestException('Confirm the Preview warning before enabling it.');
     return this.hostUpdates.changeReleaseChannel(body.channel as 'stable' | 'nightly', body.revision, body.acknowledgeNightly === true);
   }
 
@@ -78,7 +78,8 @@ export class HostUpdatesController {
   @HttpCode(200)
   async versionApply(@Req() request: Request, @Body() body: Record<string, unknown>) {
     if (!body || typeof body.planId !== 'string' || Object.keys(body).length !== 2) throw new BadRequestException('Confirm one reviewed version.');
-    requireRecovery(await this.auth.operatorActionContext(request), body.recoveryToken);
+    await this.auth.operatorActionContext(request);
+    await requireRecovery(body.recoveryToken);
     return this.downgrades.apply(body.planId, false, false, true);
   }
 
@@ -86,9 +87,7 @@ export class HostUpdatesController {
   @HttpCode(200)
   downgradePlan(@Body() body: Record<string, unknown>) {
     if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
+      !isRecord(body) ||
       typeof body.tag !== 'string' ||
       Object.keys(body).some((key) => key !== 'tag' && key !== 'force') ||
       ('force' in body && typeof body.force !== 'boolean')
@@ -102,9 +101,7 @@ export class HostUpdatesController {
   @HttpCode(202)
   downgradeApply(@Body() body: Record<string, unknown>) {
     if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
+      !isRecord(body) ||
       typeof body.planId !== 'string' ||
       Object.keys(body).some((key) => key !== 'planId' && key !== 'force') ||
       ('force' in body && typeof body.force !== 'boolean')
@@ -146,7 +143,7 @@ export class HostUpdatesController {
       job.targetTag !== process.env.ORBIS_VERSION
     )
       return { show: false };
-    const key = createHash('sha256').update(job.id).digest('hex');
+    const key = sha256Hex(job.id);
     const file = path.join(this.config.get('directories').dataDir, 'state', `update-notice-${key}`);
     try {
       await fs.writeFile(file, '', { flag: 'wx', mode: 0o600 });
@@ -165,7 +162,7 @@ export class HostUpdatesController {
   @Post('drives/tools/plan')
   @HttpCode(200)
   smartToolsPlan(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) {
+    if (!isRecord(body) || Object.keys(body).length) {
       throw new BadRequestException('Review smartmontools installation without additional options.');
     }
     return this.hostUpdates.smartToolsPlan();
@@ -174,7 +171,7 @@ export class HostUpdatesController {
   @Post('drives/tools/apply')
   @HttpCode(202)
   smartToolsApply(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'planId')) {
+    if (!isRecord(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'planId')) {
       throw new BadRequestException('Confirm one reviewed smartmontools installation.');
     }
     return this.hostUpdates.smartToolsApply(body.planId);
@@ -190,8 +187,7 @@ export class HostUpdatesController {
   @Header('Cache-Control', 'private, no-store')
   @HttpCode(202)
   tailscaleSetup(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
-      throw new BadRequestException('Private access setup takes no options.');
+    if (!isRecord(body) || Object.keys(body).length) throw new BadRequestException('Private access setup takes no options.');
     return this.hostUpdates.tailscaleSetup(true);
   }
 
@@ -212,7 +208,7 @@ export class HostUpdatesController {
   @Post('restart/plan')
   @HttpCode(200)
   restartPlan(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0) {
+    if (!isRecord(body) || Object.keys(body).length !== 0) {
       throw new BadRequestException('Review a server restart without additional options.');
     }
     return this.hostUpdates.restartPlan();
@@ -240,7 +236,7 @@ export class HostUpdatesController {
   @Post('packages/setup')
   @HttpCode(202)
   packageSetup(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0) {
+    if (!isRecord(body) || Object.keys(body).length !== 0) {
       throw new BadRequestException('Install update tools without additional options.');
     }
     return this.hostUpdates.packageSetup();
@@ -249,7 +245,7 @@ export class HostUpdatesController {
   @Post('packages/refresh')
   @HttpCode(202)
   packageRefresh(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 0) {
+    if (!isRecord(body) || Object.keys(body).length !== 0) {
       throw new BadRequestException('Check for system updates without additional options.');
     }
     return this.hostUpdates.packageRefresh();

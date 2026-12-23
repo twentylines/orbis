@@ -24,8 +24,7 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
 }
 .metric-chart-plot svg {
-  grid-column: 2;
-  grid-row: 1;
+  grid-area: 1 / 2;
   display: block;
   width: 100%;
   height: 140px;
@@ -47,14 +46,16 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
-.metric-chart-scale {
-  grid-column: 1;
-  grid-row: 1;
+.metric-chart-scale,
+.metric-chart-times {
   display: flex;
-  flex-direction: column;
   justify-content: space-between;
   color: var(--desktop-status-muted);
   font-size: 0.6875rem;
+}
+.metric-chart-scale {
+  grid-area: 1 / 1;
+  flex-direction: column;
   line-height: 1.3;
   min-width: 4.5ch;
 }
@@ -63,13 +64,9 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
 }
 .metric-chart-times {
   grid-column: 2;
-  display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
   gap: 8px 12px;
   padding: 9px 0 0;
-  color: var(--desktop-status-muted);
-  font-size: 0.6875rem;
 }
 .metric-chart-times span {
   max-width: 100%;
@@ -120,8 +117,6 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
   }
   .metric-chart-scale {
     display: block;
-    grid-column: 1;
-    grid-row: 1;
   }
   .metric-chart-scale span {
     display: none;
@@ -135,12 +130,10 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
   }
   .metric-chart-plot svg,
   .metric-chart-empty {
-    grid-column: 1;
-    grid-row: 2;
+    grid-area: 2 / 1;
   }
   .metric-chart-times {
-    grid-column: 1;
-    grid-row: 3;
+    grid-area: 3 / 1;
   }
 }
 @media (max-width: 480px) {

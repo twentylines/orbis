@@ -1,3 +1,4 @@
+import { SHA256 } from '@/lib/identifiers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 export const wallpaperFileLimit = 32 * 1024 * 1024;
 export const wallpaperCacheEvent = 'orbis-wallpaper-cache-changed';
@@ -10,7 +11,7 @@ export function isCachedWallpaper(value: unknown): value is CachedWallpaper {
   if (!value || typeof value !== 'object' || !('hash' in value) || !('blob' in value)) return false;
   return (
     typeof value.hash === 'string' &&
-    /^[a-f0-9]{64}$/.test(value.hash) &&
+    SHA256.test(value.hash) &&
     value.blob instanceof Blob &&
     value.blob.size > 0 &&
     value.blob.size <= wallpaperFileLimit &&
@@ -56,7 +57,7 @@ async function access(mode: IDBTransactionMode, operation: (store: IDBObjectStor
 }
 
 export async function readBrowserWallpaper(hash: string) {
-  if (!/^[a-f0-9]{64}$/.test(hash)) return null;
+  if (!SHA256.test(hash)) return null;
   const value = await access('readonly', (store) => store.get('last'));
   return isCachedWallpaper(value) && value.hash === hash ? value.blob : null;
 }

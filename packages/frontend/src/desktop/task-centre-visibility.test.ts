@@ -56,7 +56,6 @@ test('explicit dismissal can hide a terminal review notification while a changed
   expect(activityIsHidden(failed, state)).toBe(true);
   expect(activityIsHidden({ ...failed, finishedAt: 101 }, state)).toBe(false);
   expect(activityIsHidden({ ...failed, outcome: 'unconfirmed' }, state)).toBe(false);
-  expect(activityIsHidden({ ...failed, dismissed: true }, empty)).toBe(true);
 });
 
 test('Clear all hides known recent records, leaving review, future discoveries and unrelated activity visible', () => {

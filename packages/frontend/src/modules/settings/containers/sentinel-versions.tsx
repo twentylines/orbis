@@ -6,7 +6,7 @@ import { armStartedOperation, operationContinuityStorage } from '@/components/re
 import { hostRequest, applyCoreUpdate } from '@/desktop/core-update-api';
 import { duringCoreUpdateRequest, forgetSubmittedCoreUpdate } from '@/desktop/core-update-request';
 import { validCoreUpdate, type CoreUpdateOperation } from '@/desktop/core-update-state';
-import { formatOrbisVersion } from '@/desktop/orbis-version';
+import { formatOrbisVersion, orbisRelease } from '@/desktop/orbis-version';
 import { useReviewExpired } from '@/desktop/use-review-expired';
 
 type Choice = { tag: string; operation: CoreUpdateOperation };
@@ -109,12 +109,12 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
       ) : data ? (
         <>
           <p>
-            {formatOrbisVersion(data.installed)} installed · {data.channel === 'stable' ? 'Stable' : 'Nightly'}
+            {formatOrbisVersion(data.installed)} installed · {data.channel === 'stable' ? 'Stable' : 'Preview'}
           </p>
           {ready ? (
             <>
               <strong>
-                {action} to {formatOrbisVersion(tag)}?
+                {action} to {orbisRelease(tag)}?
               </strong>
               <p>
                 Orbis will restart. {review.appsMustBeStopped ? 'Running apps will be stopped. ' : ''}
@@ -148,9 +148,6 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
               ) : (
                 <p>No other eligible versions are available.</p>
               )}
-              <p>
-                Requires Orbis {data.minimum} or later.{data.channel === 'nightly' ? ' Beta releases are limited to your current version.' : ''}
-              </p>
               {data.complete ? null : <output>Only part of the release history is available.</output>}
               {plan.isError ? (
                 <p role="alert">

@@ -5,7 +5,7 @@ export type RestoreAttempt = Readonly<{ previousId: string | null; acceptedId: s
 const terminal = (job: RestoreJob) => job.status === 'succeeded' || job.status === 'rolled-back';
 
 export function restoreCanResume(job: RestoreJob | null | undefined, authority: OperationSnapshot | null | undefined): boolean {
-  return Boolean(job && terminal(job) && !job.needsRecovery && authority && operationAllowsDeparture(authority));
+  return Boolean(job && terminal(job) && authority && operationAllowsDeparture(authority));
 }
 
 export function beginRestoreAttempt(previous: Pick<RestoreJob, 'id'> | null | undefined): RestoreAttempt {

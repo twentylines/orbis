@@ -31,7 +31,6 @@
 
 .docker-tailscale-inventory {
   display: grid;
-  gap: 0.75rem;
 }
 
 .docker-tailscale-inventory h3 {

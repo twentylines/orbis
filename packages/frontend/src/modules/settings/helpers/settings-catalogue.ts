@@ -87,7 +87,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     anchor: 'appearance-preset',
     aliases: 'color palette frost forest graphite stone ocean blush',
   },
-  { id: 'theme-packs', label: 'Theme packs', section: 'customise', anchor: 'setting-theme-packs', aliases: 'themes catalogue fonts typography' },
+  { id: 'theme-packs', label: 'Theme', section: 'customise', anchor: 'setting-theme-packs', aliases: 'themes packs catalogue fonts typography' },
   { id: 'text-size', label: 'Text size', section: 'customise', anchor: 'appearance-text', aliases: 'font scale larger small accessibility zoom' },
   {
     id: 'wallpaper',
@@ -160,6 +160,13 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     anchor: 'appearance-glass',
     aliases: 'panels blur glass',
     controlLabel: 'Panel blur',
+  },
+  {
+    id: 'menu-style',
+    label: 'Menu style',
+    section: 'customise',
+    anchor: 'appearance-menu-bar',
+    aliases: 'dock navigation compact corner button thumb one hand',
   },
   {
     id: 'menu-bar',
@@ -342,7 +349,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     label: 'Release channel',
     section: 'updates',
     anchor: 'setting-release-channel',
-    aliases: 'stable nightly version release channel',
+    aliases: 'stable preview nightly beta version release channel',
     operator: true,
   },
   {

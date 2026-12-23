@@ -96,7 +96,19 @@ export async function resolveGitRef(repoDir: string, ref: string): Promise<strin
   throw new Error(`Could not resolve Git reference: ${ref}`);
 }
 
-async function runGit(args: string[], options: { idleTimeoutMs?: number; operationTimeoutMs?: number } = {}) {
+const stopping = new AbortController();
+
+/** Downloads can run again at the next start, so they never hold up a shutdown. */
+export function stopGit() {
+  stopping.abort();
+}
+
+async function removeStaleLocks(repoDir: string, branch: string) {
+  const files = ['shallow.lock', 'index.lock', 'HEAD.lock', 'config.lock', 'packed-refs.lock', `refs/remotes/origin/${branch}.lock`];
+  for (const file of files) await fs.promises.rm(path.join(repoDir, '.git', file), { force: true });
+}
+
+async function runGit(args: string[], options: { idleTimeoutMs?: number; operationTimeoutMs?: number; stoppable?: boolean } = {}) {
   const idleSeconds = Math.max(1, Math.ceil((options.idleTimeoutMs ?? 30_000) / 1000));
   const operationTimeoutMs = options.operationTimeoutMs ?? 600_000;
   const hardenedArgs = [
@@ -130,9 +142,8 @@ async function runGit(args: string[], options: { idleTimeoutMs?: number; operati
   const { execFile } = await import('node:child_process');
   await promisify(execFile)('git', hardenedArgs, {
     env: GIT_ENV,
-    signal: AbortSignal.timeout(operationTimeoutMs),
+    signal: AbortSignal.any([AbortSignal.timeout(operationTimeoutMs), ...(options.stoppable ? [stopping.signal] : [])]),
     maxBuffer: 4 * 1024 * 1024,
-    killSignal: 'SIGKILL',
   });
 }
 
@@ -146,16 +157,18 @@ export const nativeGit = {
     const args = ['clone', '--depth=1', '--single-branch', '--no-tags'];
     if (options.ref) args.push('--branch', assertSafeRef(options.ref));
     args.push('--', url, options.dir);
-    await runGit(args, options);
+    await runGit(args, { ...options, stoppable: true });
   },
 
   async fetch(options: { dir: string; url: string; ref: string; idleTimeoutMs?: number; operationTimeoutMs?: number }) {
     const url = assertHttpGitUrl(options.url);
     const branch = assertSafeRef(options.ref);
-    await runGit(
-      ['-C', options.dir, 'fetch', '--depth=1', '--no-tags', '--force', '--', url, `refs/heads/${branch}:refs/remotes/origin/${branch}`],
-      options,
-    );
+    // One repository has one writer, so a lock can only be left from a power cut.
+    await removeStaleLocks(options.dir, branch);
+    await runGit(['-C', options.dir, 'fetch', '--depth=1', '--no-tags', '--force', '--', url, `refs/heads/${branch}:refs/remotes/origin/${branch}`], {
+      ...options,
+      stoppable: true,
+    });
   },
 
   async resetBranch(options: { dir: string; branch: string; sha: string }) {

@@ -1,12 +1,11 @@
+import { sha256Hex } from '@/common/values';
 import { constants } from 'node:fs';
 import fs, { type FileHandle } from 'node:fs/promises';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { encodePinnedCompose } from './app-volume-compose';
 import { appComposeEnvironment } from './app-compose-environment';
-import type { AppVolumePins } from './app-volume-pins';
 
 const fail = () => new Error('Restored volume configuration could not be prepared safely.');
 const execute = promisify(execFile);
@@ -28,9 +27,13 @@ export async function readEffectiveAppCompose(
       signal,
     });
     return JSON.parse(stdout);
-  } catch {
+  } catch (error) {
     if (signal?.aborted) signal.throwIfAborted();
-    throw fail();
+    const { stderr, code, killed } = error as { stderr?: string; code?: unknown; killed?: boolean };
+    const reason =
+      stderr?.trim().split('\n').at(-1) ||
+      (typeof code === 'string' ? code : killed ? 'It did not finish within 30 seconds.' : 'Its answer could not be read.');
+    throw new Error(`Docker Compose could not prepare the app: ${reason.slice(0, 500)}`);
   }
 }
 async function openComposeInvocation(options: { bytes: Buffer; project: string; directory: string; projectDirectory: string }) {
@@ -82,19 +85,9 @@ async function openComposeInvocation(options: { bytes: Buffer; project: string; 
   }
 }
 
-export function prepareAppVolumeInvocation(options: { effective: unknown; pins: AppVolumePins; directory: string; projectDirectory: string }) {
-  return openComposeInvocation({ ...options, bytes: encodePinnedCompose(options.effective, options.pins), project: options.pins.project });
-}
-
-export async function prepareFrozenUpdateInvocation(options: {
-  effective: unknown;
-  pins?: AppVolumePins;
-  project: string;
-  directory: string;
-  projectDirectory: string;
-}) {
-  const bytes = options.pins ? encodePinnedCompose(options.effective, options.pins) : Buffer.from(JSON.stringify(options.effective));
+export async function prepareFrozenUpdateInvocation(options: { effective: unknown; project: string; directory: string; projectDirectory: string }) {
+  const bytes = Buffer.from(JSON.stringify(options.effective));
   if (bytes.length > 16 * 1024 * 1024) throw fail();
   const invocation = await openComposeInvocation({ ...options, bytes });
-  return { ...invocation, sha256: createHash('sha256').update(bytes).digest('hex') };
+  return { ...invocation, sha256: sha256Hex(bytes) };
 }

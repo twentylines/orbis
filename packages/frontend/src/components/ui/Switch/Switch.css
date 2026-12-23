@@ -40,11 +40,6 @@
   min-width: 0;
 }
 
-.orbis-switch > .switch-root[data-state="checked"] {
-  background-color: var(--desktop-action, var(--tblr-primary));
-  border-color: transparent;
-}
-
 .switch-thumb {
   display: block;
   width: 18px;

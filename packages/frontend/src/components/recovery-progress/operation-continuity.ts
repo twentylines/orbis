@@ -1,4 +1,3 @@
-import type { RestoreJob } from '@/modules/system-backups/contracts';
 import { validCoreUpdate, type CoreUpdateWatch } from '@/desktop/core-update-state';
 import { operationIsSafeTerminal } from './operation-status';
 
@@ -44,25 +43,10 @@ export function decodeOperationContinuity(raw: string | null, now = Date.now()):
         !/^v\d+\.\d+\.\d+(?:[-.][0-9A-Za-z.-]+)?$/.test(value.targetTag))
     )
       return null;
-    if (
-      value.corePhase !== undefined &&
-      (!value.targetTag ||
-        ![
-          'preparing',
-          'downloading',
-          'updating-sentinel',
-          'updating-host',
-          'updating',
-          'offline',
-          'starting',
-          'checking',
-          'recovering',
-          'failed',
-          'ready',
-          'returned',
-        ].includes(value.corePhase))
-    )
-      return null;
+    // The previous version may have left a step that no longer exists.
+    if (!['preparing', 'downloading', 'updating', 'starting', 'checking', 'recovering', 'failed', 'ready', 'returned'].includes(value.corePhase))
+      delete value.corePhase;
+    if (value.corePhase && !value.targetTag) return null;
     if (!['restore', 'update', 'downgrade'].includes(value.operation)) return null;
     if (
       value.version !== 1 ||
@@ -164,22 +148,10 @@ export function rememberCoreOperation(watch: CoreUpdateWatch, storage: Continuit
 }
 export const armAcceptedRestore = (jobId: string, storage: ContinuityStorage, now = Date.now()) =>
   armStartedOperation(jobId, 'restore', storage, now);
-export const advanceRestoreContinuity = (previous: OperationContinuity | null, job: RestoreJob, reconnecting: boolean, now: number) =>
-  advanceOperationContinuity(previous, { ...job, operation: 'restore' }, reconnecting, now);
 export function claimOperationReload(jobId: string, storage: ContinuityStorage, now = Date.now()) {
   const marker = readOperationContinuity(storage, now);
   return Boolean(
     marker?.jobId === jobId && marker.phase === 'departing' && writeOperationContinuity({ ...marker, savedAt: now, phase: 'reload' }, storage, now),
   );
 }
-export function claimOperationBoot(storage: ContinuityStorage, now = Date.now()) {
-  const marker = readOperationContinuity(storage, now);
-  if (marker?.phase !== 'reload') {
-    if (marker?.phase === 'booting') clearOperationContinuity(storage);
-    return null;
-  }
-  const boot = { ...marker, savedAt: now, phase: 'booting' as const };
-  return writeOperationContinuity(boot, storage, now) ? boot : null;
-}
-
 export const operationPrepaintBootstrap = `(()=>{const decode=${decodeOperationContinuity.toString()};let fallback=false;try{fallback=typeof location!=='undefined'&&location.hash===${JSON.stringify(operationBootFragment)};if(fallback)history.replaceState(history.state,'',location.pathname+location.search);}catch{}try{const storageName=${JSON.stringify(operationContinuityStorageName)};const marker=decode(sessionStorage.getItem(storageName));if(marker&&(marker.phase==='reload'||(fallback&&['running','departing'].includes(marker.phase)))){try{sessionStorage.setItem(storageName,JSON.stringify({...marker,phase:'booting',savedAt:Date.now()}));}catch{}document.documentElement.setAttribute('data-orbis-operation-boot',marker.operation);}else if(!marker||marker.phase==='booting'){sessionStorage.removeItem(storageName);}}catch{}})();`;

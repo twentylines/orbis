@@ -60,160 +60,32 @@ describe('AuthGuard', () => {
     ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('normalizes request host case before comparing unsafe request origins', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
+  const sessionRequest = (protocol: string | undefined, headers: Record<string, string>) =>
+    new AuthGuard(mock<LoggerService>()).canActivate(
+      createContext({ method: 'POST', protocol, url: '/apps', body: {}, headers, user: { id: 1 }, authMethod: 'session' }),
+    );
 
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'https',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'Example.COM',
-            origin: 'https://example.com',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).resolves.toBe(true);
+  it.each([
+    ['another host case', { host: 'Example.COM', origin: 'https://example.com' }],
+    [
+      'the forwarded proto and host',
+      { host: 'internal:3000', origin: 'https://example.com', 'x-forwarded-host': 'example.com', 'x-forwarded-proto': 'https' },
+    ],
+    ['a default port', { host: 'example.com:443', origin: 'https://example.com' }],
+  ])('accepts an unsafe session request whose origin matches through %s', async (_name, headers) => {
+    await expect(sessionRequest('https', headers)).resolves.toBe(true);
   });
 
-  it('uses forwarded proto and host when comparing unsafe request origins', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'https',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'internal:3000',
-            origin: 'https://example.com',
-            'x-forwarded-host': 'example.com',
-            'x-forwarded-proto': 'https',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).resolves.toBe(true);
-  });
-
-  it('normalizes default ports before comparing unsafe request origins', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'https',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'example.com:443',
-            origin: 'https://example.com',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).resolves.toBe(true);
-  });
-
-  it('rejects unsafe session requests without a matching origin', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'http',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'example.com',
-            origin: 'https://evil.com',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
-
-  it('rejects unsafe session requests from same host but different port', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'http',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'example.com',
-            origin: 'http://example.com:8443',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-  });
-
-  it('rejects unsafe session requests from same host but different scheme', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'example.com',
-            origin: 'http://example.com',
-            'x-forwarded-proto': 'https',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).rejects.toBeInstanceOf(ForbiddenException);
+  it.each([
+    ['origin', 'http', { host: 'example.com', origin: 'https://evil.com' }],
+    ['port', 'http', { host: 'example.com', origin: 'http://example.com:8443' }],
+    ['scheme', undefined, { host: 'example.com', origin: 'http://example.com', 'x-forwarded-proto': 'https' }],
+  ])('rejects an unsafe session request with a different %s', async (_name, protocol, headers) => {
+    await expect(sessionRequest(protocol, headers)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('includes a Cloudflare Tunnel hint when Cloudflare headers are present on invalid origins', async () => {
-    const logger = mock<LoggerService>();
-    const guard = new AuthGuard(logger);
-
-    await expect(
-      guard.canActivate(
-        createContext({
-          method: 'POST',
-          protocol: 'http',
-          url: '/apps',
-          body: {},
-          headers: {
-            host: 'example.com',
-            origin: 'https://example.com',
-            'cf-ray': '8f1234567890abcd-ZRH',
-          },
-          user: { id: 1 },
-          authMethod: 'session',
-        }),
-      ),
-    ).rejects.toThrow('Cloudflare headers were detected');
+    const headers = { host: 'example.com', origin: 'https://example.com', 'cf-ray': '8f1234567890abcd-ZRH' };
+    await expect(sessionRequest('http', headers)).rejects.toThrow('Cloudflare headers were detected');
   });
 });

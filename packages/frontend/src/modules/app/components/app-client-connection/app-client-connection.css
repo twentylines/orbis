@@ -51,14 +51,7 @@
   color: inherit;
   background: var(--desktop-code-background);
   overflow-wrap: anywhere;
-  -webkit-user-select: text;
   user-select: text;
-}
-
-.app-client-endpoint .btn {
-  min-height: 44px;
-  max-width: 100%;
-  white-space: normal;
 }
 
 .desktop-installed-grid > .app-client-card.app-link {
@@ -69,12 +62,6 @@
 .app-client-card > .app-link {
   flex: 1;
   min-width: 0;
-}
-
-.app-client-card > .btn {
-  min-height: 44px;
-  max-width: 100%;
-  white-space: normal;
 }
 body:has(.orbis-theme) .modal-content.app-client-connection {
   background:

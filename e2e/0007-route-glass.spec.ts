@@ -98,10 +98,11 @@ test('system bar stays steady on navigation and blurs content scrolling beneath 
     <div class="desktop orbis-theme">
       <header class="desktop-system-bar"><span class="desktop-system-material" aria-hidden="true"></span>Orbis</header>
       <main class="desktop-main"><section></section></main>
-      <nav class="desktop-dock"><div class="desktop-dock-glass"></div></nav>
+      <nav class="desktop-dock" data-ready><div class="desktop-dock-glass" style="inset: 0"></div></nav>
     </div></body></html>`);
   for (const file of [
     'components/layouts/dashboard/layout.css',
+    'desktop/dock.css',
     'desktop/wallpaper.css',
     'desktop/route-surface.css',
     'desktop/command-search.css',
@@ -334,9 +335,9 @@ test('bar and dock independently tint the wallpaper and the live page', async ({
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.setContent(`<!doctype html><body><div class="desktop">
     <header class="desktop-system-bar"><span class="desktop-system-material"></span></header>
-    <nav class="desktop-dock"><div class="desktop-dock-glass"></div></nav>
+    <nav class="desktop-dock" data-ready><div class="desktop-dock-glass" style="inset: 0"></div></nav>
   </div></body>`);
-  for (const file of ['desktop/theme.css', 'components/layouts/dashboard/layout.css', 'desktop/wallpaper.css']) {
+  for (const file of ['desktop/theme.css', 'components/layouts/dashboard/layout.css', 'desktop/dock.css', 'desktop/wallpaper.css']) {
     await page.addStyleTag({ path: `packages/frontend/src/${file}` });
   }
   await page.addStyleTag({
@@ -380,7 +381,8 @@ test('bar and dock independently tint the wallpaper and the live page', async ({
             const top = selector === '.desktop-system-material';
             const opacity = top ? bar : dock;
             const brightness = Number(getComputedStyle(layer).backdropFilter.match(/brightness\(([\d.]+)\)/)?.[1] ?? 1);
-            const wallpaper = 180 * (top && bar > 0 ? 0.46 : brightness);
+            const contrast = Number(getComputedStyle(layer).backdropFilter.match(/contrast\(([\d.]+)\)/)?.[1] ?? 1);
+            const wallpaper = top && bar > 0 ? 180 * 0.46 : ((180 - 127.5) * contrast + 127.5) * brightness;
             const rect = layer.getBoundingClientRect();
             ctx.drawImage(image, Math.floor(rect.x + rect.width / 2) - 4, Math.floor(rect.y + rect.height / 2) - 4, 8, 8, 0, 0, 8, 8);
             const pixels = ctx.getImageData(0, 0, 8, 8).data;
@@ -389,10 +391,7 @@ test('bar and dock independently tint the wallpaper and the live page', async ({
               for (let i = channel; i < pixels.length; i += 4) sum += pixels[i];
               return sum / 64;
             });
-            const tint =
-              getComputedStyle(layer, top ? '::after' : null)
-                .backgroundColor.match(/[\d.]+/g)
-                ?.map(Number) ?? [];
+            const tint = (top ? getComputedStyle(layer, '::after') : getComputedStyle(layer)).backgroundColor.match(/[\d.]+/g)?.map(Number) ?? [];
             return Math.max(...[0, 1, 2].map((i) => Math.abs(pixel[i] - Math.round(wallpaper + ((tint[i] - wallpaper) * opacity) / 100))));
           });
         },

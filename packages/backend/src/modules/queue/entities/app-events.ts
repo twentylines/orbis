@@ -26,6 +26,7 @@ const commonAppCommandSchema = type({
   form: queueAppFormSchema,
   requestId: 'string.uuid',
   jobVersion: type.unit(1).optional(),
+  wasRunning: 'boolean?',
 });
 
 const appSettingsCommandSchema = type({
@@ -51,6 +52,7 @@ const restoreAppCommandSchema = type({
   filename: 'string',
   form: queueAppFormSchema,
   requestId: 'string.uuid',
+  wasRunning: 'boolean?',
 });
 
 const updateAppCommandSchema = type({
@@ -79,11 +81,9 @@ export const appEventResultSchema = type({
   alreadyCompleted: 'boolean?',
   cancelled: 'boolean?',
   updateStatus: type("'running' | 'stopped'").optional(),
-  appStopped: 'boolean?',
+  settled: 'boolean?',
 });
 
 export type AppEventFormInput = typeof queueAppFormSchema.inferIn;
-export type AppEventForm = typeof queueAppFormSchema.infer;
-
 @Injectable()
 export class AppEventsQueue extends Queue<typeof appEventSchema, typeof appEventResultSchema> {}

@@ -4,7 +4,7 @@ import type { NewUser } from '@/core/database/drizzle/types';
 import { Inject, Injectable } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm/sql';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { credentialWriters, CredentialWriterError } from '../sentinel-recovery/writer-gate';
+import { credentialWriters, CredentialWriterError } from '../auth/credential-writers';
 
 const FIRST_OPERATOR_LOCK_ID = 7_301_001;
 type UserTransaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -14,6 +14,7 @@ type TransactionScope = { lease: TransactionLease; active: boolean };
 @Injectable()
 export class UserRepository {
   private readonly transactions = new AsyncLocalStorage<TransactionScope>();
+  onCredentialsCommitted?: () => Promise<void>;
   constructor(@Inject(DATABASE) private readonly database: Database) {}
 
   private get db() {
@@ -54,7 +55,7 @@ export class UserRepository {
         );
         return child;
       }
-      return this.database.transaction(async (tx) => {
+      const result = await this.database.transaction(async (tx) => {
         // Keep the same order as first-operator creation and account reset.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(${FIRST_OPERATOR_LOCK_ID})`);
         await tx.execute(sql`LOCK TABLE ${user} IN SHARE ROW EXCLUSIVE MODE`);
@@ -74,6 +75,8 @@ export class UserRepository {
         if (lease.failure) throw lease.failure.error;
         return value;
       });
+      await this.onCredentialsCommitted?.();
+      return result;
     });
   }
 
@@ -136,18 +139,6 @@ export class UserRepository {
    */
   public async getFirstOperator() {
     return this.db.query.user.findFirst({ where: eq(user.operator, true) });
-  }
-
-  /**
-   * Given user data, creates a new user
-   *
-   * @param {NewUser} data - The data to create the user with
-   */
-  public async createUser(data: NewUser) {
-    return this.withCredentialTransaction(async () => {
-      const newUsers = await this.db.insert(user).values(data).returning();
-      return newUsers[0];
-    });
   }
 
   public async createFirstOperator(data: Omit<NewUser, 'operator'>) {

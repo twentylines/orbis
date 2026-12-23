@@ -1,6 +1,8 @@
 import { type } from 'arktype';
 import type { DynamicCompose, Service } from '../../dynamic-compose.js';
 
+const ulimit = type.or('number', type({ soft: 'number', hard: 'number' })).optional();
+
 export const serviceSchemaV1 = type({
   image: 'string',
   name: 'string',
@@ -8,12 +10,7 @@ export const serviceSchemaV1 = type({
   isMain: 'boolean?',
   networkMode: 'string?',
   extraHosts: 'string[]?',
-  ulimits: type({
-    nproc: type.or('number', type({ soft: 'number', hard: 'number' })).optional(),
-    nofile: type.or('number', type({ soft: 'number', hard: 'number' })).optional(),
-    core: type.or('number', type({ soft: 'number', hard: 'number' })).optional(),
-    memlock: type.or('number', type({ soft: 'number', hard: 'number' })).optional(),
-  }).optional(),
+  ulimits: type({ nproc: ulimit, nofile: ulimit, core: ulimit, memlock: ulimit }).optional(),
   addToMainNetwork: 'boolean?',
   addPorts: type({
     containerPort: type.or('string', 'number'),
@@ -111,51 +108,17 @@ export const dynamicComposeSchemaV1 = type({
 type ServiceV1 = typeof serviceSchemaV1.infer;
 type DynamicComposeV1 = typeof dynamicComposeSchemaV1.infer;
 
-const serviceV1ToLatest = (service: Partial<ServiceV1>): Service => {
-  const { environment, addPorts, ...rest } = service;
+const serviceV1ToLatest = ({ environment, addPorts, ...rest }: Partial<ServiceV1>): Service =>
+  ({
+    ...rest,
+    ...(environment && { environment: Object.entries(environment).map(([key, value]) => ({ key, value })) }),
+    ...(addPorts && {
+      addPorts: addPorts.map((port) => ({ ...port, containerPort: Number(port.containerPort), hostPort: Number(port.hostPort) })),
+    }),
+  }) as Service;
 
-  const newService: Partial<Service> = { ...rest };
-
-  if (environment) {
-    newService.environment = Object.entries(environment || {}).map(([key, value]) => ({ key, value }));
-  }
-
-  if (addPorts) {
-    newService.addPorts = addPorts.map((port) => ({
-      ...port,
-      containerPort: Number(port.containerPort),
-      hostPort: Number(port.hostPort),
-    }));
-  }
-
-  return { ...newService } as Service;
-};
-
-const overrideV1ToLatest = (overrides: DynamicComposeV1['overrides']): DynamicCompose['overrides'] => {
-  if (!overrides) return undefined;
-
-  const newOverrides: NonNullable<DynamicCompose['overrides']> = [];
-
-  for (const legacyOverride of overrides) {
-    const { architecture, services } = legacyOverride;
-    const newServices = services.map(serviceV1ToLatest);
-    newOverrides.push({ architecture, services: newServices });
-  }
-
-  return newOverrides;
-};
-
-export const composeV1ToLatest = (result: DynamicComposeV1): DynamicCompose => {
-  const convertedServices: Service[] = [];
-  let convertedOverrides: DynamicCompose['overrides'];
-
-  for (const service of result.services) {
-    convertedServices.push(serviceV1ToLatest(service));
-  }
-
-  if (result.overrides) {
-    convertedOverrides = overrideV1ToLatest(result.overrides);
-  }
-
-  return { schemaVersion: 2, services: convertedServices, overrides: convertedOverrides };
-};
+export const composeV1ToLatest = ({ services, overrides }: DynamicComposeV1): DynamicCompose => ({
+  schemaVersion: 2,
+  services: services.map(serviceV1ToLatest),
+  overrides: overrides?.map(({ architecture, services }) => ({ architecture, services: services.map(serviceV1ToLatest) })),
+});

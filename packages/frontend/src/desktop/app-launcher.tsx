@@ -23,18 +23,16 @@ import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { useDesktopWindows } from './window-viewport';
-import { DockCompanion } from './dock-companion';
-import { dockNavigationFocusTarget } from './dock-scroll-reveal';
+import { dockNavigationFocusTarget } from './dock';
+import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
 import { appOpeningMode, appRestorePlan } from './app-opening';
 import { readOpenedApps, rememberOpenedApp, type OpenedApps } from './app-library';
 import { appWindowReducer, appWindowRatio, appWorkspace, minimizedAppGroups, parkedAppLayout, type AppLaunchRequest } from './app-window-state';
 import { AppWindow } from './app-window';
 import { useAppWindowArea } from './app-window-area';
-import { useAppTrayLayout } from './app-tray-layout';
 import { AppSplitPicker } from './app-split-picker';
 import { AppSplitDivider } from './app-split-divider';
-import { dockFlightTargetLeft } from './dock-motion-geometry';
 import { desktopNavigation } from './navigation';
 import { AppEmbeddingProvider } from './app-embedding';
 import { appLaunchEvent } from './app-launch-event';
@@ -121,7 +119,6 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
   const origins = useRef(new Map<string, { bounds: DOMRect; opacity?: number }>());
   const openers = useRef(new Map<string, HTMLElement>());
   const minimized = useMemo(() => minimizedAppGroups(state), [state]);
-  useAppTrayLayout(desktop, minimized.length, tray);
   const trayButton = useCallback(
     (urn: string) =>
       [...(tray?.querySelectorAll<HTMLButtonElement>('[data-minimized-app]') ?? [])].find(
@@ -240,57 +237,12 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
   };
   const flightTarget = (urn: string) => {
     const button = trayButton(urn);
-    const dock = tray?.closest<HTMLElement>('.desktop-dock');
-    const primary = dock?.querySelector<HTMLElement>('.desktop-dock-main');
-    const wrapper = tray?.closest<HTMLElement>('.desktop-dock-companion');
-    const inner = wrapper?.firstElementChild;
-    if (!button || !dock || !primary || !wrapper || !inner) return button?.getBoundingClientRect();
-    const box = button.getBoundingClientRect();
-    if (dock.hasAttribute('data-scroll-folding')) return box;
-    const gap = Number.parseFloat(getComputedStyle(dock).columnGap) || 12;
-    const leftSpace = [...dock.querySelectorAll<HTMLElement>(':scope > .desktop-dock-companion[data-side="left"]')].reduce(
-      (sum, element) =>
-        sum +
-        Math.max(0, (Number.parseFloat(element.style.width) || element.offsetWidth) + (Number.parseFloat(element.style.marginRight) || 0) + gap),
-      0,
-    );
-    const style = getComputedStyle(primary);
-    const links = primary.querySelectorAll('.desktop-dock-item').length;
-    const inset = (['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'] as const).reduce(
-      (sum, property) => sum + (Number.parseFloat(style[property]) || 0),
-      0,
-    );
-    const mainWidth =
-      dock.dataset.minimizedCompact === 'true'
-        ? links * (Number.parseFloat(getComputedStyle(dock).getPropertyValue('--orbis-dock-icon-width')) || 52) +
-          (links - 1) * (Number.parseFloat(style.columnGap) || 0) +
-          inset
-        : primary.getBoundingClientRect().width;
-    const dockBox = dock.getBoundingClientRect();
-    return new DOMRect(
-      dockFlightTargetLeft({
-        center: dockBox.x + dockBox.width / 2,
-        mainWidth,
-        leftSpace,
-        trayWidth: Number.parseFloat(wrapper.style.width) || inner.getBoundingClientRect().width,
-        gap,
-        offset: Math.max(
-          0,
-          Math.min(
-            box.x - inner.getBoundingClientRect().x,
-            (Number.parseFloat(wrapper.style.width) || inner.getBoundingClientRect().width) - box.width,
-          ),
-        ),
-      }),
-      box.y,
-      box.width,
-      box.height,
-    );
+    return button && (dockTraySlot(button) ?? button.getBoundingClientRect());
   };
   const minimizedApps = useMemo(
-    () => (
-      <DockCompanion visible={desktop && minimized.length > 0} side="right" retainOnExit expandedWidth="var(--orbis-app-tray-width, max-content)">
-        <fieldset ref={setTray} className="orbis-app-tray" data-compact={minimized.length > 3 || undefined} aria-label="Minimized apps">
+    () =>
+      desktop && minimized.length > 0 ? (
+        <fieldset ref={setTray} className="orbis-app-tray" aria-label="Minimized apps">
           <ul className="app-tray-list">
             {minimized.map((members, index) => {
               const { request, status } = members[0];
@@ -312,18 +264,17 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                     data-flying={(!grouped && status === 'minimizing') || undefined}
                     aria-label={restoreLabel}
                     onClick={() => openApp(request)}
-                    onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })}
                   >
                     {grouped ? (
                       <span className="app-tray-pair" aria-hidden="true">
                         {members.map(({ request: member, status: memberStatus }) => (
                           <span key={member.urn} data-tray-member={member.urn} data-flying={memberStatus === 'minimizing' || undefined}>
-                            <AppLogo urn={member.urn} url={member.logoUrl} size={17} />
+                            <AppLogo urn={member.urn} url={member.logoUrl} size={15} />
                           </span>
                         ))}
                       </span>
                     ) : (
-                      <AppLogo urn={request.urn} url={request.logoUrl} size={28} />
+                      <AppLogo urn={request.urn} url={request.logoUrl} size={40} />
                     )}
                   </Button>
                   <Button
@@ -342,15 +293,14 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                       target?.focus({ preventScroll: true });
                     }}
                   >
-                    <IconX size={16} aria-hidden="true" />
+                    <IconX size={12} stroke={2.6} aria-hidden="true" />
                   </Button>
                 </li>
               );
             })}
           </ul>
         </fieldset>
-      </DockCompanion>
-    ),
+      ) : null,
     [desktop, minimized, trayButton, openApp, planRestore],
   );
   return (

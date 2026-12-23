@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { DATA_DIR } from '@/common/constants';
 import { Injectable } from '@nestjs/common';
@@ -24,15 +23,6 @@ export class EnvUtils {
       throw new Error('Seed file not found');
     }
     return fs.readFileSync(seedFilePath, 'utf-8');
-  };
-
-  public getArchitecture = () => {
-    const arch = os.arch();
-
-    if (arch === 'arm64') return 'arm64';
-    if (arch === 'x64') return 'amd64';
-
-    throw new Error(`Unsupported architecture: ${arch}`);
   };
 
   /**

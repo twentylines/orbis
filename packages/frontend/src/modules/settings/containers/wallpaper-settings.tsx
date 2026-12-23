@@ -1,8 +1,9 @@
+import { isSha256 } from '@/lib/identifiers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useUserContext } from '@/context/user-context';
 import { visibleThemePresets, presetLabels, presetWallpaperPreviews } from '@/desktop/wallpaper-presets';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { IconPhoto, IconTrash, IconUpload } from '@tabler/icons-react';
 import { rememberBrowserWallpaper, forgetBrowserWallpaper } from '@/desktop/wallpaper-cache';
@@ -63,7 +64,7 @@ export function WallpaperSettings() {
           setInfoError(initialImage.current ? 'The server copy of your wallpaper is unavailable. Upload it again to keep it on your account.' : '');
           return;
         }
-        if (!info || typeof info !== 'object' || !('hash' in info) || typeof info.hash !== 'string' || !/^[a-f0-9]{64}$/.test(info.hash))
+        if (!info || typeof info !== 'object' || !('hash' in info) || !isSha256(info.hash))
           throw new Error('The server returned invalid wallpaper information.');
         setUploaded(initialImage.current ?? info.hash);
         setInfoError('');
@@ -224,7 +225,7 @@ export function WallpaperSettings() {
               role="img"
               aria-label="Current wallpaper preview"
               className="appearance-matched-wallpaper"
-              style={{ backgroundImage: `var(--orbis-pack-wallpaper, url("${presetWallpaperPreviews[preferences.preset]}"))` }}
+              style={{ backgroundImage: `url("${presetWallpaperPreviews[preferences.preset]}")` }}
             />
           ) : null}
         </div>

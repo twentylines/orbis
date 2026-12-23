@@ -1,6 +1,5 @@
-import { readSentinelJson } from '@/modules/updates/sentinel-status';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { openSuspensionScreen } from '@/lib/suspension';
 import { beforeEach, expect, test, vi } from 'vitest';
@@ -10,35 +9,11 @@ import { SentinelShutdown } from './sentinel-shutdown';
 import { SentinelConsole } from './sentinel-console';
 
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: vi.fn() }));
-vi.mock('@/lib/suspension', () => ({ openSuspensionScreen: vi.fn(), watchSuspension: vi.fn() }));
+vi.mock('@/lib/suspension', () => ({ openSuspensionScreen: vi.fn() }));
 const token = 'a'.repeat(64);
 beforeEach(() => {
   vi.clearAllMocks();
-  let saved = false;
   vi.mocked(dashboardFetch).mockImplementation(async (url, init) => {
-    if (String(url).endsWith('/docker-apps'))
-      return Response.json({
-        apps: [
-          { id: 'a', powerKey: 'photos-key', name: 'test-photos', source: 'docker', running: 0, containers: [{ state: 'created' }] },
-          { id: 'b', powerKey: 'dns-key', name: 'dns', source: 'docker', running: 1, containers: [{ state: 'running' }] },
-          {
-            id: 'c',
-            name: 'orbis-retained-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee-responder',
-            source: 'docker',
-            running: 0,
-            containers: [{ state: 'exited' }],
-          },
-        ],
-      });
-    if (String(url).endsWith('/settings')) {
-      const choice = JSON.parse(String(init?.body)).docker;
-      if (choice) saved = choice.stop;
-      return Response.json({
-        apps: [{ urn: 'librespeed:local', running: true }],
-        keepRunning: [],
-        stopDocker: saved ? [{ powerKey: 'photos-key', name: 'test-photos' }] : [],
-      });
-    }
     if (String(url).endsWith('/lock')) return new Response(null, { status: 204 });
     return Response.json(init?.method === 'POST' ? { recoveryToken: token, lifetime: 600000 } : { requiresTotp: false });
   });
@@ -56,7 +31,6 @@ vi.mock('@/desktop/core-update-api', () => ({ hostRequest: vi.fn() }));
 vi.mock('@/modules/updates/sentinel-status', () => ({
   sentinelStatusOptions: () => ({ queryKey: ['sentinel'], queryFn: async () => ({ available: true }) }),
   sentinelStatusLabel: () => 'Running',
-  readSentinelJson: vi.fn(async () => ({ version: 1, available: true, jobs: [] })),
 }));
 
 test.each([
@@ -88,6 +62,50 @@ test.each([
   expect(view.queryByRole('alert')).toBeNull();
   view.unmount();
   client.clear();
+});
+
+test('a passkey unlocks Sentinel and asks for a code only when the account wants one', async () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+  const get = vi.fn(async () => ({
+    id: 'one',
+    response: { clientDataJSON: bytes('client'), authenticatorData: bytes('device'), signature: bytes('signature') },
+  }));
+  vi.stubGlobal('isSecureContext', true);
+  vi.stubGlobal('PublicKeyCredential', class {});
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } });
+  const sent: { passkeyFor?: string; passkey?: object; totpCode?: string }[] = [];
+  vi.mocked(dashboardFetch).mockImplementation(async (_url, init) => {
+    if (init?.method !== 'POST') return Response.json({ requiresTotp: true });
+    const body = JSON.parse(String(init.body));
+    sent.push(body);
+    if (body.passkeyFor) return Response.json({ challenge: 'AAAA' });
+    return body.totpCode
+      ? Response.json({ recoveryToken: token, lifetime: 600000 })
+      : Response.json({ message: 'AUTH_ERROR_TOTP_INVALID_CODE' }, { status: 400 });
+  });
+  const client = new QueryClient();
+  const onUnlock = vi.fn();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelUnlock onUnlock={onUnlock} />
+    </QueryClientProvider>,
+  );
+  try {
+    fireEvent.click(await view.findByRole('button', { name: 'Use a passkey' }));
+    await view.findByText('Enter the code from your authenticator app.');
+    const passkey = { id: 'one', clientDataJSON: 'Y2xpZW50', authenticatorData: 'ZGV2aWNl', signature: 'c2lnbmF0dXJl' };
+    expect(sent.at(-1)).toEqual({ passkey });
+    fireEvent.change(view.getByLabelText('Verification code'), { target: { value: '123456' } });
+    fireEvent.click(view.getByRole('button', { name: 'Unlock' }));
+    await waitFor(() => expect(onUnlock).toHaveBeenCalledOnce());
+    expect(sent.at(-1)).toEqual({ passkey, totpCode: '123456' });
+    expect(get).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    client.clear();
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, 'credentials');
+  }
 });
 
 test('suspend goes directly from the confirmation to the power screen only after acceptance', async () => {
@@ -126,7 +144,7 @@ test.each([null, { state: 'interrupted', id: '332e7f58-d7a9-459a-aecb-4b5cce086d
       </QueryClientProvider>,
     );
     await unlock(view);
-    const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
+    const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/recovery/api/control');
     fireEvent.click(view.getByRole('button', { name: /Shut down Orbis/ }));
     await view.findByText('orbis', { selector: 'code' });
     expect(controlCalls()).toHaveLength(0);
@@ -144,6 +162,48 @@ test.each([null, { state: 'interrupted', id: '332e7f58-d7a9-459a-aecb-4b5cce086d
   },
 );
 
+test.each([
+  ['Restart host', 'Restart anyway', 'restart'],
+  ['Shut down host', 'Shut down anyway', 'shutdown'],
+])('%s works while the dashboard is broken and can override system updates', async (name, anyway, action) => {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'unavailable',
+    job: { id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', state: 'interrupted', targetTag: 'v0.9.15-beta.1' },
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  const bodies = () =>
+    vi
+      .mocked(dashboardFetch)
+      .mock.calls.filter(([url]) => url === '/recovery/api/control')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(view.getByRole('button', { name: new RegExp(name) }));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    const dialog = within(view.getByRole('dialog'));
+    vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({}, { status: 423 }));
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name })));
+    expect(dialog.getByText(/installing system updates/)).toBeTruthy();
+    vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'restarting', jobId: 'test' }));
+    await act(async () => fireEvent.click(dialog.getByRole('button', { name: anyway })));
+    expect(bodies()).toEqual([
+      { action, recoveryToken: token },
+      { action, recoveryToken: token, force: true },
+    ]);
+  } finally {
+    vi.useRealTimers();
+    view.unmount();
+    client.clear();
+  }
+});
+
 test.each(['Restart host', 'Shut down host'])('%s waits five seconds and still needs an explicit confirmation', async (name) => {
   const client = new QueryClient();
   vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
@@ -153,7 +213,7 @@ test.each(['Restart host', 'Shut down host'])('%s waits five seconds and still n
     </QueryClientProvider>,
   );
   await unlock(view);
-  const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
+  const controlCalls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/recovery/api/control');
   const open = view.getByRole('button', { name: new RegExp(name) });
   vi.useFakeTimers();
   try {
@@ -187,9 +247,10 @@ test.each(['Restart host', 'Shut down host'])('%s waits five seconds and still n
 test('an interrupted job can be reviewed in Sentinel and submitted only after confirmation', async () => {
   const client = new QueryClient();
   const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
-  const recover = vi.fn();
-  vi.mocked(hostRequest).mockImplementation(async (path, body) => {
-    if (path === 'recover') return recover(body);
+  const recoveries = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/recovery/api/control');
+  // The dashboard is down in the middle of an update, so only the recovery service can do this.
+  vi.mocked(hostRequest).mockImplementation(async (path) => {
+    if (path !== 'status') throw Error('the dashboard is down');
     return { available: true, coreHealth: 'healthy', job: { state: 'interrupted', id, targetTag: 'v0.9.14-beta.3' } };
   });
   const view = render(
@@ -199,25 +260,27 @@ test('an interrupted job can be reviewed in Sentinel and submitted only after co
   );
   await unlock(view);
   fireEvent.click(await view.findByText('Review recovery'));
-  expect(recover).not.toHaveBeenCalled();
   fireEvent.click(view.getByText('Cancel'));
-  expect(recover).not.toHaveBeenCalled();
+  expect(recoveries()).toHaveLength(0);
   fireEvent.click(view.getByText('Review recovery'));
   fireEvent.click(view.getByText('Confirm recovery'));
-  await waitFor(() => expect(recover).toHaveBeenCalledExactlyOnceWith({ jobId: id }));
+  await waitFor(() => expect(recoveries()).toHaveLength(1));
+  expect(JSON.parse(String(recoveries()[0]?.[1]?.body))).toEqual({ action: 'recover', jobId: id, recoveryToken: token });
   view.unmount();
   client.clear();
 });
 
-test('an earlier Sentinel installation needing review is distinct from the running Orbis version', async () => {
+test.each([
+  ['another job', { jobId: '7a4d7f0e-4a37-4e35-8f7b-54d1c1d6f0a1', state: 'recovering' }, false],
+  ['an unknown state', { jobId: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', state: 'accepted' }, false],
+  ['this job being taken back', { jobId: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', state: 'recovering' }, true],
+  ['a start with nothing to take back', { jobId: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', state: 'starting' }, true],
+])('a recovery answer naming %s is checked against the reviewed job', async (_, answer, accepted) => {
   const client = new QueryClient();
-  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', currentTag: 'v0.9.14-beta.3', job: null });
-  vi.mocked(readSentinelJson).mockResolvedValueOnce({
-    version: 1,
+  vi.mocked(hostRequest).mockResolvedValue({
     available: true,
-    jobs: [
-      { id: 'b'.repeat(32), phase: 'recovery-required', version: '0.1.0-dev.56', startedAt: 1700000000000, updatedAt: 1700000010000, download: null },
-    ],
+    coreHealth: 'unavailable',
+    job: { state: 'interrupted', id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', targetTag: 'v0.9.14-beta.3' },
   });
   const view = render(
     <QueryClientProvider client={client}>
@@ -225,26 +288,76 @@ test('an earlier Sentinel installation needing review is distinct from the runni
     </QueryClientProvider>,
   );
   await unlock(view);
-  expect(await view.findByText('Sentinel update')).toBeTruthy();
-  expect(view.getByText('Not completed')).toBeTruthy();
-  expect(view.getByText('Check for updates').getAttribute('href')).toBe('/updates');
-  expect(view.queryByText('No interrupted updates.')).toBeNull();
-  expect(view.queryByText('Review recovery')).toBeNull();
+  fireEvent.click(await view.findByText('Review recovery'));
+  vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json(answer, { status: 202 }));
+  const checks = vi.mocked(hostRequest).mock.calls.length;
+  fireEvent.click(view.getByText('Confirm recovery'));
+  await waitFor(() => expect(vi.mocked(hostRequest).mock.calls.length).toBeGreaterThan(checks));
+  await view.findByText('Review recovery');
+  if (accepted) expect(view.queryByText(/Checking whether recovery started/)).toBeNull();
+  else expect(await view.findByText(/Checking whether recovery started/)).toBeTruthy();
   view.unmount();
   client.clear();
 });
-test('recovery checks the operator session before displaying private data or controls', async () => {
+
+test.each([
+  [
+    'another interrupted update',
+    { state: 'interrupted', id: '7a4d7f0e-4a37-4e35-8f7b-54d1c1d6f0a1', targetTag: 'v0.9.14-beta.4' },
+    'Review recovery',
+  ],
+  ['nothing', null, undefined],
+])('a refused recovery shows %s in place of the reviewed job and says why', async (_, job, offers) => {
   const client = new QueryClient();
-  vi.mocked(hostRequest).mockRejectedValueOnce(Object.assign(new Error('private diagnostic'), { status: 403 }));
+  const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  const status = (job: object) => ({ available: true, coreHealth: 'unavailable', job });
+  vi.mocked(hostRequest).mockResolvedValue(status({ state: 'interrupted', id, targetTag: 'v0.9.14-beta.3' }));
   const view = render(
     <QueryClientProvider client={client}>
       <SentinelConsole />
     </QueryClientProvider>,
   );
-  expect(await view.findByText('Only the server owner can manage recovery.')).toBeTruthy();
-  expect(view.queryByText('private diagnostic')).toBeNull();
-  expect(view.queryByText('Review recovery')).toBeNull();
-  expect(view.queryByText('Offline update recovery')).toBeNull();
+  await unlock(view);
+  fireEvent.click(await view.findByText('Review recovery'));
+  vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ message: 'Another change is there now.', job, power: 'on' }, { status: 409 }));
+  vi.mocked(hostRequest).mockReturnValue(new Promise(() => undefined));
+  fireEvent.click(view.getByText('Confirm recovery'));
+  expect(await view.findByText('Another change is there now.')).toBeTruthy();
+  expect(view.queryByText(/beta 3/)).toBeNull();
+  expect(view.queryByText('Review recovery')?.textContent).toBe(offers);
+  expect(view.queryByText('Not completed')).toBeNull();
+  expect(view.queryByText('Confirm recovery')).toBeNull();
+  view.unmount();
+  client.clear();
+});
+
+test.each([
+  [undefined, /Restart Orbis first/],
+  [401, /Sign in to Orbis first/],
+])('recovery works without the dashboard after status %s', async (status, reason) => {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockRejectedValue(Object.assign(new Error('private diagnostic'), { status }));
+  vi.mocked(dashboardFetch).mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/status')) return Response.json({ available: true, coreState: 'exited', coreHealth: 'unknown', job: null });
+    if (String(url).endsWith('/control')) return Response.json({ state: 'accepted', jobId: 'test' }, { status: 202 });
+    return Response.json(init?.method === 'POST' ? { recoveryToken: token, lifetime: 600000 } : { requiresTotp: false });
+  });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  expect(view.queryByText(/private diagnostic/)).toBeNull();
+  fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
+  await view.findByText(reason);
+  fireEvent.click(view.getByRole('button', { name: /Cancel|Close/ }));
+  fireEvent.click(view.getByRole('button', { name: /Restart Orbis/ }));
+  fireEvent.click(view.getByRole('button', { name: 'Restart Orbis' }));
+  await waitFor(() => {
+    const call = vi.mocked(dashboardFetch).mock.calls.find(([url]) => url === '/recovery/api/control');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: 'restart-orbis', recoveryToken: token });
+  });
   view.unmount();
   client.clear();
 });
@@ -268,7 +381,7 @@ test('the console separates power and dashboard actions, and cancel restores the
     fireEvent.click(opener);
     expect(view.queryByLabelText('Operator password')).toBeNull();
     if (name === 'Shut down Orbis') {
-      expect(opener.textContent).toContain('Stop Orbis and managed apps');
+      expect(opener.textContent).toContain('keep your apps running');
       expect((await view.findByText('orbis', { selector: 'code' })).parentElement?.textContent).toContain('run orbis in the server terminal');
       expect(view.queryByRole('textbox')).toBeNull();
     }
@@ -313,7 +426,7 @@ test('Return to Orbis shows the workspace loader while revoking the grant and st
     expect(view.getByText('Loading your workspace')).toBeTruthy();
     expect(document.querySelector('.desktop-wallpaper-layer')).toBeNull();
     expect(dashboardFetch).toHaveBeenCalledWith(
-      '/api/system-reset/lock',
+      '/recovery/api/lock',
       expect.objectContaining({ body: JSON.stringify({ recoveryToken: token }), keepalive: true }),
     );
     fireEvent(window, new Event('pageshow'));
@@ -374,7 +487,7 @@ test('leaving recovery discards the unlock and any pending confirmations', async
   expect(await view.findByLabelText('Orbis password')).toBeTruthy();
   expect(view.queryByRole('navigation')).toBeNull();
   expect(dashboardFetch).toHaveBeenCalledWith(
-    '/api/system-reset/lock',
+    '/recovery/api/lock',
     expect.objectContaining({ body: JSON.stringify({ recoveryToken: token }), keepalive: true }),
   );
   view.unmount();
@@ -398,53 +511,18 @@ test('returning to a tab with a different session locks the console', async () =
   client.clear();
 });
 
-test('arrow navigation crosses managed switches, skips disabled Save and follows Docker columns without activating anything', async () => {
-  const client = new QueryClient();
-  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <SentinelConsole />
-    </QueryClientProvider>,
-  );
-  await unlock(view);
-  const settings = view.getByRole('button', { name: /^Settings/ });
-  fireEvent.click(settings);
-  const managed = await view.findByRole('switch', { name: /LibreSpeed/ });
-  const photos = await view.findByRole('switch', { name: 'Stop test-photos with Orbis' });
-  const dns = view.getByRole('switch', { name: 'Stop dns with Orbis' });
-  const start = view.getByRole('button', { name: 'Start test-photos' });
-  const stop = view.getByRole('button', { name: 'Stop dns' });
-  const calls = vi.mocked(dashboardFetch).mock.calls.length;
-  const move = (key: string, target: HTMLElement) => {
-    expect(fireEvent.keyDown(document.activeElement as HTMLElement, { key })).toBe(false);
-    expect(document.activeElement).toBe(target);
-  };
-  managed.focus();
-  move('ArrowDown', photos);
-  move('ArrowDown', dns);
-  move('ArrowRight', stop);
-  move('ArrowUp', start);
-  move('ArrowLeft', photos);
-  move('ArrowUp', managed);
-  move('ArrowUp', settings);
-  expect(dashboardFetch).toHaveBeenCalledTimes(calls);
-  expect(view.queryAllByRole('switch', { checked: true })).toHaveLength(0);
-  view.unmount();
-  client.clear();
-});
-
 test('Switch version uses the Orbis menu and waits for review before requesting a change', async () => {
   const client = new QueryClient();
   vi.mocked(hostRequest).mockImplementation(async (path) =>
     path === 'versions'
       ? {
-          installed: 'v0.9.14-beta.5',
+          installed: 'v0.9.16-beta.5',
           channel: 'nightly',
           versions: [
-            { tag: 'v0.9.14-beta.4', operation: 'downgrade' },
-            { tag: 'v0.9.14', operation: 'update' },
+            { tag: 'v0.9.16-beta.4', operation: 'downgrade' },
+            { tag: 'v0.9.16', operation: 'update' },
           ],
-          minimum: '0.9.14',
+          minimum: '0.9.15-beta.2',
           complete: true,
         }
       : { available: true, coreHealth: 'healthy', job: null },
@@ -460,8 +538,8 @@ test('Switch version uses the Orbis menu and waits for review before requesting 
     const trigger = await view.findByRole('button', { name: 'Choose a version' });
     expect(trigger.textContent).toBe('Select a release');
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    const downgrade = await view.findByRole('menuitemradio', { name: '0.9.14 beta 4 · Downgrade' });
-    expect(view.getByRole('menuitemradio', { name: '0.9.14 · Update' })).toBeTruthy();
+    const downgrade = await view.findByRole('menuitemradio', { name: '0.9.16 beta 4 · Downgrade' });
+    expect(view.getByRole('menuitemradio', { name: '0.9.16 · Update' })).toBeTruthy();
     fireEvent.click(downgrade);
     expect(trigger.textContent).toContain('Downgrade');
     expect(view.getByText(/A downgrade removes/)).toBeTruthy();
@@ -506,20 +584,6 @@ test('the controls prioritise power choices and leave completed updates in the v
   fireEvent.keyDown(versions, { key: 'ArrowUp' });
   expect(controls.getAttribute('aria-current')).toBe('page');
   expect(document.activeElement).toBe(controls);
-  fireEvent.keyDown(controls, { key: 'ArrowUp' });
-  expect(await view.findByText('Other Docker apps')).toBeTruthy();
-  expect(view.getByText('test-photos').parentElement?.textContent).toContain('Stopped');
-  expect(view.getByText('dns').parentElement?.textContent).toContain('Running');
-  const toggle = view.getByRole('switch', { name: 'Stop test-photos with Orbis' }) as HTMLInputElement;
-  expect(toggle.checked).toBe(false);
-  expect(view.getByRole('button', { name: 'Start test-photos' })).toBeTruthy();
-  expect(view.getByRole('button', { name: 'Stop dns' })).toBeTruthy();
-  fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(true));
-  expect((view.getByRole('switch', { name: 'Stop dns with Orbis' }) as HTMLInputElement).checked).toBe(false);
-  fireEvent.click(toggle);
-  await waitFor(() => expect(toggle.checked).toBe(false));
-  expect(view.queryByText(/orbis-retained-/)).toBeNull();
   view.unmount();
   client.clear();
 });
@@ -571,7 +635,7 @@ test('a stuck update can be stopped only after review, without submitting a rest
   await unlock(view);
   fireEvent.click(await view.findByText('Stop update'));
   fireEvent.click(view.getByText('Cancel'));
-  const calls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/api/system-reset/control');
+  const calls = () => vi.mocked(dashboardFetch).mock.calls.filter(([url]) => url === '/recovery/api/control');
   expect(calls()).toHaveLength(0);
   fireEvent.click(view.getByText('Stop update'));
   vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'accepted', jobId: id }));
@@ -586,7 +650,7 @@ test('a stuck update can be stopped only after review, without submitting a rest
   });
   await act(async () => client.invalidateQueries({ queryKey: ['orbis-host-update-status'] }));
   expect(await view.findByText('Confirm recovery')).toBeTruthy();
-  expect(vi.mocked(hostRequest).mock.calls.some(([route]) => route === 'recover')).toBe(false);
+  expect(calls()).toHaveLength(1);
   view.unmount();
   client.clear();
 });
@@ -641,4 +705,55 @@ test('failed updates surface recovery actions directly instead of leaving Sentin
   expect(view.queryByText('Review Orbis updates')).toBeNull();
   view.unmount();
   client.clear();
+});
+
+const job = (state: string, extra = {}) => ({ id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', targetTag: 'v0.9.15-beta.2', state, ...extra });
+async function unlockedWith(status: object) {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreState: 'running', coreHealth: 'healthy', ...status });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  return { view, close: () => [view.unmount(), client.clear()] };
+}
+
+test.each([
+  ['rolled-back', 'healthy', 'Undone', /was undone and your previous version is running/],
+  ['rolled-back', 'unhealthy', 'Undone', /was undone and your previous version was put back/],
+  ['failed', 'healthy', 'Failed', /failed and your previous version is running/],
+  ['failed', 'unhealthy', 'Failed', /beta 2 failed/i],
+  ['interrupted', 'unhealthy', 'Interrupted', /stopped before it finished/],
+])('an update that ended as %s with a %s dashboard says why', async (state, coreHealth, phase, outcome) => {
+  const { view, close } = await unlockedWith({ coreHealth, job: job(state, { message: 'The new dashboard did not start.' }) });
+  const update = within(view.getByRole('region', { name: 'Orbis update' }));
+  expect(update.getByText(phase)).toBeTruthy();
+  expect(update.getByText('The new dashboard did not start.')).toBeTruthy();
+  expect(update.getByText(outcome)).toBeTruthy();
+  close();
+});
+
+test('refusals keep the reason Sentinel gave', async () => {
+  const { view, close } = await unlockedWith({ job: job('running', { phase: 'installing' }) });
+  const refuse = (message: string) => vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ message }, { status: 409 }));
+  fireEvent.click(view.getByRole('button', { name: 'Stop update' }));
+  refuse('This update has already finished.');
+  fireEvent.click(view.getByRole('button', { name: 'Confirm stop' }));
+  await view.findByText('This update has already finished.');
+  close();
+  const idle = await unlockedWith({ job: null });
+  fireEvent.click(idle.view.getByRole('button', { name: /Suspend Orbis/ }));
+  refuse('Wait for the backup to finish.');
+  fireEvent.click(idle.view.getByRole('button', { name: 'Suspend Orbis' }));
+  await idle.view.findByText('Wait for the backup to finish.');
+  idle.close();
+});
+
+test('the console stays on its own page while Orbis sleeps', async () => {
+  const { view, close } = await unlockedWith({ coreState: 'exited', coreHealth: 'unhealthy', suspended: true, job: null });
+  expect(view.getByText('Suspended')).toBeTruthy();
+  expect(view.getByRole('button', { name: /Restart Orbis/ })).toBeTruthy();
+  close();
 });

@@ -10,10 +10,10 @@ import { Input } from '@/components/ui/Input/Input';
 import { Button } from '@/components/ui/Button';
 import { IconX } from '@tabler/icons-react';
 import type { TranslatableError } from '@/types/error.types';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { type } from 'arktype';
-import { useMultiServiceStore } from '@/stores/multiServiceStore';
-import { confirmDiscard } from '@/desktop/confirmation';
+import { useDockBack } from '@/desktop/dock-back';
+import { useLeaveQuestion } from '@/desktop/custom-app-motion';
 import './custom-app-create-page.css';
 
 const RESERVED_APP_NAMES = ['create'];
@@ -23,15 +23,8 @@ export default () => {
   const navigate = useNavigate();
   const [appName, setAppName] = useState('');
   const [appNameError, setAppNameError] = useState<string>();
-  const setComposeExtras = useMultiServiceStore((state) => state.setComposeExtras);
   const form = useRef<MultiServiceFormHandle>(null);
-  const closeIntent = useRef(0);
-  useEffect(
-    () => () => {
-      closeIntent.current += 1;
-    },
-    [],
-  );
+  const created = useRef(false);
 
   const appNameSchema = type('string').narrow((name, ctx) => {
     if (name.length < 1) return ctx.reject({ message: t('CUSTOM_APP_NAME_REQUIRED') });
@@ -45,6 +38,7 @@ export default () => {
   const createCustomApp = useMutation({
     ...createCustomAppMutation(),
     onSuccess: () => {
+      created.current = true;
       toast.success(t('CUSTOM_APP_CREATE_SUCCESS', { name: appName }));
       navigate(`/apps/${appName}`);
     },
@@ -53,12 +47,7 @@ export default () => {
     },
   });
 
-  useEffect(() => {
-    setComposeExtras({});
-  }, [setComposeExtras]);
-
   const onSubmit = (data: typeof dynamicComposeSchemaYaml.infer) => {
-    closeIntent.current += 1;
     const validation = appNameSchema(appName);
     if (validation instanceof type.errors) {
       setAppNameError(validation.summary);
@@ -68,14 +57,14 @@ export default () => {
     createCustomApp.mutate({ body: { config: data, name: appName } });
   };
 
-  const close = async () => {
-    if (createCustomApp.isPending) return;
-    const intent = ++closeIntent.current;
-    const snapshot = useMultiServiceStore.getState();
-    if ((appName.length > 0 || form.current?.hasUnsavedChanges()) && !(await confirmDiscard('Leave without adding this app?'))) return;
-    if (closeIntent.current !== intent || useMultiServiceStore.getState() !== snapshot) return;
-    navigate('/apps');
-  };
+  useLeaveQuestion(() => {
+    if (created.current) return null;
+    if (createCustomApp.isPending) return false;
+    return appName.length > 0 || form.current?.hasUnsavedChanges() ? 'Leave without adding this app?' : null;
+  });
+  const close = () => navigate('/apps');
+
+  const docked = useDockBack('Back to apps', close);
 
   return (
     <div className="custom-app-create-page">
@@ -92,18 +81,20 @@ export default () => {
         </nav>
         <div className="custom-app-create-heading">
           <h2 className="page-title">Create an application</h2>
-          <Button
-            type="button"
-            className="custom-app-create-close"
-            aria-label="Back to apps"
-            disabled={createCustomApp.isPending}
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              void close();
-            }}
-          >
-            <IconX size={20} aria-hidden="true" />
-          </Button>
+          {docked ? null : (
+            <Button
+              type="button"
+              className="custom-app-create-close"
+              aria-label="Back to apps"
+              disabled={createCustomApp.isPending}
+              onClick={(event) => {
+                event.currentTarget.focus({ preventScroll: true });
+                close();
+              }}
+            >
+              <IconX size={20} aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </header>
       <section className="custom-app-name-panel" aria-label={t('CUSTOM_APP_NAME_LABEL')}>
@@ -130,7 +121,7 @@ export default () => {
         ref={form}
         submitLabel="Add"
         submitting={createCustomApp.isPending}
-        onSubmit={(d) => onSubmit({ ...convertLegacyToYaml(d), ...useMultiServiceStore.getState().composeExtras })}
+        onSubmit={(d, composeExtras) => onSubmit({ ...convertLegacyToYaml(d), ...composeExtras })}
         onSubmitYaml={onSubmit}
       />
     </div>

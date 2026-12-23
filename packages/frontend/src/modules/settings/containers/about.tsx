@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { useQuery } from '@tanstack/react-query';
 import type { HostSensors, HostTelemetry } from '@runtipi/common/schemas';
 import { IconBrandGithub, IconChevronRight, IconLicense } from '@tabler/icons-react';
@@ -9,62 +9,17 @@ import { InstalledVersions } from '@/components/installed-versions/installed-ver
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
-import { hasHttpsConnection, secureAccessPath } from '@/desktop/secure-access';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { SystemResetPanel } from '@/modules/system-reset/system-reset';
-import { SentinelControllerHandoff } from '@/modules/updates/pages/sentinel-controller-handoff';
-import { SentinelKeyHandoff } from '@/modules/updates/pages/sentinel-key-handoff';
-import {
-  localRecoveryPortal,
-  recoveryAccessNeedsSignIn,
-  secondaryRecoveryUnsupported,
-  sentinelRecoveryAccessOptions,
-  sentinelSecondaryRecoveryStatusOptions,
-  sentinelStatusOptions,
-} from '@/modules/updates/sentinel-status';
+import { sentinelStatusOptions } from '@/modules/updates/sentinel-status';
 import './about.css';
 
 const entryOptions = { staleTime: 5 * 60_000, refetchOnWindowFocus: false, retry: false } as const;
 type HostSoftware = { osName: string | null; osVersion: string | null; dockerVersion: string | null };
 
-function SecondaryRecoveryAccess({ active }: { active: boolean }) {
-  const recovery = useQuery(sentinelSecondaryRecoveryStatusOptions(active));
-  if (secondaryRecoveryUnsupported(recovery.error) || recovery.isPending) return null;
-  const status = recovery.isError ? undefined : recovery.data;
-  if (status?.state !== 'available-on-tailnet') return null;
-  return (
-    <div className="settings-about-summary">
-      <div>
-        <h4>Tailscale recovery</h4>
-        <output>Available to approved administrators on your tailnet.</output>
-      </div>
-      <div className="settings-recovery-actions">
-        <Button asChild variant="outline">
-          <a href={status.url} target="_blank" rel="noopener noreferrer">
-            Open Tailscale recovery
-          </a>
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function RecoveryAccess({ active, secureConnection, localConnection }: { active: boolean; secureConnection: boolean; localConnection: boolean }) {
+function RecoveryAccess() {
   const heading = useId();
-  const recovery = useQuery(sentinelRecoveryAccessOptions(active));
-  const access = recovery.isError ? undefined : recovery.data;
-  const configured = access?.state === 'configured' ? access : undefined;
-  const stage = configured?.enrollment;
-  const localPortal = configured?.portalUrl === localRecoveryPortal;
-  const portalReady = configured?.unitState === 'active' && stage === 'activated';
-  const canOpenPortal = portalReady && (!localPortal || localConnection);
-  const requiresHttps = !secureConnection && (canOpenPortal || stage === 'key-prepared');
-  function recoveryLabel() {
-    if (recoveryAccessNeedsSignIn(recovery.error)) return 'Sign in again to check recovery access.';
-    return canOpenPortal ? 'Recovery is available even when Orbis is offline.' : 'Open Sentinel to repair or restore Orbis.';
-  }
-
   return (
     <section id="setting-sentinel-recovery" className="settings-group settings-recovery-access" aria-labelledby={heading}>
       <div className="settings-about-summary">
@@ -72,43 +27,17 @@ function RecoveryAccess({ active, secureConnection, localConnection }: { active:
           <SentinelLogo />
           <div>
             <h3 id={heading}>Recovery</h3>
-            <output>{recoveryLabel()}</output>
+            <output>Open Sentinel to repair or restore Orbis.</output>
           </div>
         </div>
         <div className="settings-recovery-actions">
-          {!recoveryAccessNeedsSignIn(recovery.error) && configured && canOpenPortal ? (
-            <>
-              <Button asChild variant="outline">
-                <a href={configured.portalUrl} target="_blank" rel="noopener noreferrer">
-                  Offline portal
-                </a>
-              </Button>
-              {secureConnection ? <SentinelControllerHandoff key={configured.portalUrl} active={active} portalUrl={configured.portalUrl} /> : null}
-            </>
-          ) : null}
-          {recoveryAccessNeedsSignIn(recovery.error) ? null : (
-            <Button asChild intent="primary" size="icon" className="settings-about-action">
-              <a href="/recovery/" aria-label="Open Sentinel">
-                <IconChevronRight size={20} aria-hidden="true" />
-              </a>
-            </Button>
-          )}
+          <Button asChild intent="primary" size="icon" className="settings-about-action">
+            <a href="/recovery/" aria-label="Open Sentinel">
+              <IconChevronRight size={20} aria-hidden="true" />
+            </a>
+          </Button>
         </div>
       </div>
-      {requiresHttps ? (
-        <div className="settings-recovery-guidance">
-          <p>{canOpenPortal ? 'Sign in to Orbis over HTTPS to pause Orbis for recovery.' : 'Sign in over HTTPS to finish portal setup.'}</p>
-          <a href={secureAccessPath}>Set up HTTPS</a>
-        </div>
-      ) : null}
-      {secureConnection && stage === 'key-prepared' ? (
-        <details>
-          <summary>Continue a separate portal setup</summary>
-          <p>Save your emergency key offline, then confirm the saved file.</p>
-          <SentinelKeyHandoff active={active} onConfirmed={() => void recovery.refetch()} />
-        </details>
-      ) : null}
-      <SecondaryRecoveryAccess active={active} />
     </section>
   );
 }
@@ -120,24 +49,14 @@ function operatingSystemLabel(software?: HostSoftware) {
   return osName.includes(osVersion) ? osName : `${osName} ${osVersion}`;
 }
 
-async function readHardware<T>(path: string, signal: AbortSignal): Promise<T> {
-  const response = await dashboardFetch(`/api/system/${path}`, { credentials: 'same-origin', signal });
-  if (!response.ok) throw new Error('Hardware details are unavailable');
-  return response.json();
-}
+const readHardware = <T,>(path: string, signal: AbortSignal) => readJson<T>(`/api/system/${path}`, signal, 'Hardware details are unavailable');
 function capacity(bytes: number | null | undefined) {
   if (!bytes || !Number.isFinite(bytes) || bytes < 0) return 'Not reported';
   const unit = bytes >= 1024 ** 4 ? 'TB' : 'GB';
   return `${(bytes / 1024 ** (unit === 'TB' ? 4 : 3)).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${unit}`;
 }
 
-export function About({
-  secureConnection = typeof window !== 'undefined' && hasHttpsConnection(window.location.protocol, window.isSecureContext),
-  localConnection = typeof window !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname),
-}: {
-  secureConnection?: boolean;
-  localConnection?: boolean;
-} = {}) {
+export function About() {
   const visible = useWindowVisible();
   const { version, user } = useAppContext();
   const [showLicences, setShowLicences] = useState(false);
@@ -203,7 +122,7 @@ export function About({
         <section className="settings-group" aria-labelledby="about-software-title">
           <h3 id="about-software-title">Installed software</h3>
           <InstalledVersions
-            buildNumber={build.data?.internalBuild ? `Internal ${build.data.internalBuild}` : build.data?.buildNumber}
+            internalBuild={build.data?.internalBuild}
             orbis={build.isPending ? loading : build.data?.version}
             runtipi={build.data?.runtipiCompatibility || version.current}
             host={hostSoftware}
@@ -260,7 +179,7 @@ export function About({
       {user?.operator === true ? (
         <>
           <SystemResetPanel />
-          <RecoveryAccess active={visible} secureConnection={secureConnection} localConnection={localConnection} />
+          <RecoveryAccess />
         </>
       ) : null}
     </div>

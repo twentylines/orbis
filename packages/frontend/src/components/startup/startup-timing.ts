@@ -1,4 +1,3 @@
-export const startupCycle = 1400;
 export const setupLandingDuration = 1200;
 export const workspaceLandingDuration = 1280;
 export const setupPreparationMinimum = 1600;
@@ -81,9 +80,4 @@ export function startupPhaseDelay(phase: 'circle' | 'finishing' | 'revealing', l
   // Once setup is ready, fade out the reset message and hold black for one second.
   if (resetHandoff && phase === 'finishing') return 1220;
   return phase === 'circle' ? setupCircleDuration : phase === 'finishing' ? 200 : landing ? setupLandingDuration : 420;
-}
-
-export function startupCycleRemaining(elapsed: number) {
-  const time = Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
-  return Math.max(0, Math.ceil(Math.max(1, time) / startupCycle) * startupCycle - time);
 }

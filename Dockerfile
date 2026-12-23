@@ -33,13 +33,6 @@ ENV TARGETARCH=${TARGETARCH}
 RUN apk upgrade --no-cache && apk add --no-cache curl python3 make g++ git && \
     node /usr/local/lib/orbis/verify-node-security.cjs
 
-# ---- SUSPENDED POWER PAGE ----
-FROM ${ALPINE_IMAGE} AS wake_builder
-RUN apk add --no-cache gcc musl-dev libevent-dev libevent-static
-COPY packages/backend/scripts/orbis-wake.c /src/orbis-wake.c
-RUN cc -std=c11 -Os -Wall -Wextra -Werror -fstack-protector-strong -static -s \
-    -Wl,-z,noexecstack -o /orbis-wake /src/orbis-wake.c -levent
-
 # Use Alpine's patched recipe only while the ARM64 package mirror lags.
 FROM ${ALPINE_IMAGE} AS busybox_builder
 COPY packages/backend/scripts/build-busybox.sh /build-busybox.sh
@@ -102,22 +95,16 @@ ENV NODE_ENV="production"
 
 ARG ORBIS_VERSION=development
 ARG ORBIS_COMMIT
-ARG ORBIS_BUILD_NUMBER
-ENV ORBIS_BUILD_NUMBER=${ORBIS_BUILD_NUMBER}
+ARG ORBIS_NAME
+ENV ORBIS_NAME=${ORBIS_NAME}
 ARG TIPI_VERSION=4.10.1
 ENV ORBIS_VERSION=${ORBIS_VERSION}
 ENV ORBIS_COMMIT=${ORBIS_COMMIT}
 LABEL io.orbis.runtipi-compatibility=${TIPI_VERSION}
-LABEL io.orbis.installation-protocol="orbis.installation-state.v1"
 LABEL io.orbis.network-prune-scope="orbis.managed"
-LABEL io.orbis.core-restore-runtime="orbis.core-restore-release.v1"
-LABEL io.orbis.credential-writer-protocol="orbis.credentials.v1"
 LABEL io.orbis.queue.backend="postgres.v1"
 
 WORKDIR /app
-
-COPY --from=wake_builder /orbis-wake /usr/local/bin/orbis-wake
-RUN --network=none --mount=type=bind,source=packages/backend/scripts/verify-orbis-wake.mjs,target=/verify-wake.mjs node /verify-wake.mjs
 
 FROM runtime_base AS application
 COPY --from=builder /app/runtime-node-modules ./node_modules
@@ -126,12 +113,7 @@ COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cj
 RUN node ./verify-node-security.cjs --verify-alpine && node ./verify-runtime-dependencies.cjs
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/packages/backend/dist ./
-RUN test -s /app/sentinel-recovery-source.mjs && test -s /app/sentinel-recovery-auth.mjs
 RUN test -s /app/orbis-cli.mjs && chmod 0755 /app/orbis-cli.mjs
-COPY --from=builder /app/packages/backend/src/restore-install-hold-capability.json ./restore-install-hold-capability.json
-COPY --from=builder /app/packages/backend/src/retained-terminal-capability.json ./retained-terminal-capability.json
-COPY --from=builder /app/packages/backend/src/retained-app-engine-capability.json ./retained-app-engine-capability.json
-COPY --from=builder /app/packages/backend/src/controller-overlay-capability.json ./controller-overlay-capability.json
 
 # Assets
 COPY --from=builder /app/packages/backend/assets ./assets
@@ -141,16 +123,7 @@ COPY --from=builder /app/packages/frontend/dist/client ./assets/frontend
 
 EXPOSE 3000
 
-RUN mv main.js main.mjs && mv restore-worker.js restore-worker.mjs && mv retained-worker-capability.js retained-worker-capability.mjs && \
-    mv core-capture-publication.js core-capture-publication.mjs && mv core-capture-seal.js core-capture-seal.mjs && \
-    mv core-capture-catalog.js core-capture-catalog.mjs && mv components-capture-catalog.js components-capture-catalog.mjs && \
-    mv core-capture-image-inventory.js core-capture-image-inventory.mjs && \
-    mv core-portable-worker.js core-portable-worker.mjs && mv core-inspection-worker.js core-inspection-worker.mjs && \
-    mv core-source-configuration-worker.js core-source-configuration-worker.mjs && \
-    mv core-clean-target-worker.js core-clean-target-worker.mjs && \
-    mv core-clean-target-bootstrap-worker.js core-clean-target-bootstrap-worker.mjs && \
-    mv core-restoration-worker.js core-restoration-worker.mjs && \
-    mv core-live-reconciliation-worker.js core-live-reconciliation-worker.mjs
+RUN mv main.js main.mjs
 
 # Ship the checked application as one layer. Older hosts can reject Docker's
 # progress samples during parallel pulls of many tiny layers.
@@ -158,4 +131,4 @@ FROM runtime_base AS runner
 RUN --network=none --mount=type=bind,from=application,source=/app,target=/payload \
     cp -a /payload/. /app/ && ln -s /app/orbis-cli.mjs /usr/local/bin/orbis-cli
 
-CMD ["node", "--max-semi-space-size=4", "./main.mjs"]
+CMD ["node", "--disable-warning=ExperimentalWarning", "--max-semi-space-size=4", "./main.mjs"]

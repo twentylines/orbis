@@ -1,6 +1,6 @@
 import { deleteAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import type { AppStore } from '@/types/app.types';

@@ -93,12 +93,10 @@ function renderLocalUpdates({
   appUpdating = false,
   critical = false,
   installedStatus,
-  installerRequired,
   releaseEligible = true,
   installedTag = 'v0.1.0',
   targetTag = 'v0.2.0',
-  installedBuild = '261212b',
-  offerBuild,
+  imageState = 'matches',
 }: {
   operator?: boolean;
   legacyHelper?: boolean;
@@ -123,12 +121,10 @@ function renderLocalUpdates({
   appUpdating?: boolean;
   critical?: boolean;
   installedStatus?: 'critical' | 'deprecated';
-  installerRequired?: true;
   releaseEligible?: boolean;
   installedTag?: string;
   targetTag?: string;
-  installedBuild?: string;
-  offerBuild?: { previousBuild: string; buildNumber: string };
+  imageState?: string;
 } = {}) {
   const client = queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator }, version: { current: '4.10.1' } });
@@ -152,7 +148,6 @@ function renderLocalUpdates({
   client.setQueryData(installedOrbisBuildOptions().queryKey, {
     version: installedTag,
     commit: '0123456789ab',
-    buildNumber: installedBuild,
     imageDigest: null,
     runtipiCompatibility: '4.10.1',
   });
@@ -160,9 +155,7 @@ function renderLocalUpdates({
   client.setQueryData(orbisReleasesOptions(releaseChannel).queryKey, [
     {
       tag: targetTag,
-      ...offerBuild,
       installedStatus,
-      installerRequired,
       imageManifestUrl: 'https://example.test/manifest.json',
       publishedAt: null,
       body: releaseBody,
@@ -170,7 +163,7 @@ function renderLocalUpdates({
       url: 'https://example.test/release',
     },
   ]);
-  client.setQueryData(orbisUpdateEligibilityOptions(targetTag, 7, installedTag, '4.10.1', false).queryKey, {
+  client.setQueryData(orbisUpdateEligibilityOptions(targetTag, 7, installedTag, '4.10.1').queryKey, {
     tag: targetTag,
     currentRuntipiVersion: '4.10.1',
     targetRuntipiVersion: releaseEligible ? '4.10.1' : '4.12.0',
@@ -181,7 +174,8 @@ function renderLocalUpdates({
   client.setQueryData(['orbis-host-update-status'], {
     available: true,
     enrolled: true,
-    imageMatches: true,
+    imageMatches: imageState === 'matches',
+    imageState,
     coreState: 'running',
     coreHealth: 'healthy',
     currentTag: installedTag,
@@ -189,7 +183,7 @@ function renderLocalUpdates({
       ? {
           id: 'core',
           state: 'interrupted',
-          phase: 'recovery-required',
+          phase: 'installing',
           backupPolicy: 'none',
           message: 'This update has no automatic data backup. Preserve its state for local recovery review.',
         }
@@ -345,7 +339,10 @@ test('default System view brings the Orbis, OS and service statuses together whi
   );
   expect(markup).toContain('Package details and exclusions');
   expect(markup).not.toContain('Installed build details');
-  expect(markup).toMatch(/Installed <strong>[^<]+<\/strong><\/p><p class="desktop-build-number">Build 261212b<\/p>/);
+  const preview = renderLocalUpdates({ installedTag: 'v0.9.15-beta.26122401', targetTag: 'v0.9.15-beta.26122402', releaseChannel: 'nightly' });
+  expect(preview).toContain('Installed <strong>Orbis Preview</strong></p><p class="desktop-build-number">Build 261224</p>');
+  expect(preview).toContain('Update available <strong>Orbis Preview</strong>');
+  expect(preview).toContain('<span>Build 261224b</span>');
   expect(markup).toContain('Last checked <time dateTime="2026-11-19T05:00:00Z">');
   expect(markup).toContain('>Release notes</p>');
   expect(markup).toContain('/settings?tab=updates');
@@ -355,15 +352,17 @@ test('default System view brings the Orbis, OS and service statuses together whi
 
 test('the Orbis action follows the release status without labelling the release by the selected channel', () => {
   const markup = renderLocalUpdates({ releaseChannel: 'nightly' });
-  expect(markup).toMatch(/Update available <strong>0\.2\.0<\/strong><\/p><\/div><div class="update-download"[^>]*><button[^>]*aria-label="Update"/);
+  expect(markup).toMatch(
+    /Update available <strong>Orbis 0\.2\.0<\/strong><\/p><\/div><div class="update-download"[^>]*><button[^>]*aria-label="Update"/,
+  );
 });
 
-test('an unsupported Nightly is listed without an install action or availability claim', () => {
+test('an unsupported preview is listed without an install action or availability claim', () => {
   const markup = renderLocalUpdates({ releaseChannel: 'nightly', releaseEligible: false });
-  expect(markup).toContain('Latest release <strong>0.2.0</strong>');
+  expect(markup).toContain('Latest release <strong>Orbis 0.2.0</strong>');
   expect(markup).toContain('This release requires a supported Orbis Host updater.');
   expect(markup).not.toContain('aria-label="Update"');
-  expect(markup).not.toContain('Update available <strong>0.2.0</strong>');
+  expect(markup).not.toContain('Update available <strong>Orbis 0.2.0</strong>');
 });
 
 test('legacy helper capabilities and operator permissions still control system actions and inventory details', () => {
@@ -543,9 +542,26 @@ test('Orbis status covers unresolved preflight, transfers to the host job, and c
     expect(failed).not.toContain('Could not verify backup storage.');
     expect(failed).toContain('Orbis is checking whether the update started.');
     expect(failed).not.toContain('Suspending Orbis');
+    const refused = Object.assign(new Error('There is not enough free space.'), { status: 400 });
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationKey: ['orbis-compatibility', 'update', 7, 'v0.1.0', 'apply'], mutationFn: () => Promise.reject(refused) })
+      .execute('v0.2.0')
+      .catch(() => undefined);
+    const rejected = renderLocalUpdates({ queryClient });
+    expect(rejected).toContain('There is not enough free space.');
+    expect(rejected).not.toContain('Orbis is checking whether the update started.');
   } finally {
     queryClient.clear();
   }
+});
+
+test('a dashboard that is not the installed one names the command that repairs it', () => {
+  expect(renderLocalUpdates({ imageState: 'differs' })).toContain('run <code>orbis install</code> to repair it');
+  const unknown = renderLocalUpdates({ imageState: 'unknown' });
+  expect(unknown).toContain('could not check the installed version');
+  expect(unknown).not.toContain('orbis install');
+  expect(renderLocalUpdates()).not.toContain('orbis install');
 });
 
 test('the release overview keeps its changelog beside Orbis, with local recovery in About', () => {
@@ -656,12 +672,10 @@ test('the bar and update card agree on compatible, blocked and current releases'
   }
 });
 
-test('a same-tag release alone cannot enable an update', () => {
+test('the installed release alone cannot enable an update', () => {
   const view = renderLocalUpdates({
     installedTag: 'v0.9.14-rc.1',
     targetTag: 'v0.9.14-rc.1',
-    installedBuild: '261218h',
-    offerBuild: { previousBuild: '261218g', buildNumber: '261218i' },
     critical: true,
   });
   expect(view).not.toContain('desktop-update-notice-critical');
@@ -674,12 +688,4 @@ test('installed warnings stay visible even when there is no newer release', () =
     expect(view).toContain(installedStatus === 'critical' ? 'Critical vulnerability' : 'Deprecated build');
     expect(view).not.toContain('Update to Orbis');
   }
-});
-
-test('installer-only releases keep the critical notice without offering an OTA', () => {
-  const view = renderLocalUpdates({ installerRequired: true, critical: true });
-  expect(view).toContain('Installer required');
-  expect(view).toContain('security fixes');
-  expect(view).toContain('CLI installer');
-  expect(view).not.toContain('Update to Orbis');
 });

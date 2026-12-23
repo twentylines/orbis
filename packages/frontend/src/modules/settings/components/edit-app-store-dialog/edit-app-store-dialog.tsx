@@ -1,7 +1,7 @@
 import { getAllAppStoresQueryKey, updateAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { updateAppStore, type GetAllAppStoresResponse } from '@/api-client';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';

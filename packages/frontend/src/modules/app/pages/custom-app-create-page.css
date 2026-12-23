@@ -51,16 +51,18 @@
   letter-spacing: -0.035em;
 }
 
-.custom-app-create-close.btn {
-  display: inline-grid;
-  place-items: center;
+.custom-app-create-close.btn,
+.custom-app-create-page .service-icon-button {
   width: 44px;
   height: 44px;
-  padding: 0;
   border: 1px solid var(--desktop-line);
-  border-radius: 12px;
-  background: var(--desktop-surface);
   color: var(--desktop-ink);
+}
+
+.custom-app-create-close.btn {
+  place-items: center;
+  padding: 0;
+  background: var(--desktop-surface);
 }
 
 .custom-app-create-close.btn:hover {
@@ -100,7 +102,6 @@ body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
 
 .custom-app-create-page .form-control::placeholder {
   color: var(--desktop-muted);
-  opacity: 1;
 }
 
 .custom-app-create-page .service-form-layout,
@@ -158,12 +159,8 @@ body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
 }
 
 .custom-app-create-page .service-icon-button {
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--desktop-line);
   border-radius: 12px;
   background: color-mix(in srgb, var(--desktop-surface) 90%, var(--desktop-ink));
-  color: var(--desktop-ink);
 }
 
 .custom-app-create-page .service-icon-button:hover {
@@ -224,8 +221,7 @@ body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
 }
 
 .custom-app-create-page .service-config-fields {
-  padding-top: 18px;
-  padding-bottom: 24px;
+  padding-block: 18px 24px;
 }
 
 .custom-app-create-page .service-config-fields :is(.form-label, h3) {
@@ -247,7 +243,6 @@ body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
 
 .custom-app-create-page .service-form-footer > .btn {
   min-width: min(100%, 10rem);
-  min-height: 44px;
   padding: 10px 14px;
   border-radius: 12px;
   line-height: 1.35;
@@ -272,10 +267,6 @@ body:has(.orbis-theme) .custom-app-create-page .btn {
 }
 
 @container (max-width: 34em) {
-  .custom-app-create-page .service-form-content {
-    padding-inline: 20px;
-  }
-
   .custom-app-create-page .service-config-tabs > .nav-item-c {
     flex: 1 1 calc(50% - 8px);
   }
@@ -284,10 +275,6 @@ body:has(.orbis-theme) .custom-app-create-page .btn {
     justify-content: flex-start;
     padding-inline: 9px;
     text-align: start;
-  }
-
-  .custom-app-create-page .service-form-footer {
-    padding-inline: 20px;
   }
 }
 

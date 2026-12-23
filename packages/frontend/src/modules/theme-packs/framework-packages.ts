@@ -1,7 +1,6 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { sendJson } from '@/lib/dashboard-json';
 import type { ThemeFrameworkCatalogue } from '@runtipi/common/schemas/theme-framework-catalogue';
 import { frameworkIdSchema } from '@runtipi/common/schemas/theme-framework-contract';
-import { compareThemeVersions } from './theme-catalogue';
 
 type CatalogueTheme = ThemeFrameworkCatalogue['themes'][number];
 export type InstalledFrameworkTheme = { id: string; name: string; version: string; previousVersion: string | null };
@@ -50,13 +49,7 @@ function decodeInstalledThemes(value: unknown): InstalledFrameworkThemes {
 }
 
 async function packagesRequest(path: string, method: 'GET' | 'POST' | 'DELETE', signal: AbortSignal, timeout: number) {
-  const response = await dashboardFetch(`/api/theme-framework/${path}`, {
-    method,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    redirect: 'error',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
-  }).catch(() => {
+  const response = await sendJson(`/api/theme-framework/${path}`, { method, signal, timeout }).catch(() => {
     throw new Error(
       method === 'GET'
         ? 'Installed themes could not be loaded. Check the connection and retry.'
@@ -94,17 +87,25 @@ export function manageFrameworkPackage({ kind, id, version }: FrameworkPackageAc
   }
 }
 
+export function compareThemeVersions(left: string, right: string) {
+  const a = left.split('.').map(Number);
+  const b = right.split('.').map(Number);
+  for (let index = 0; index < 3; index++) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0);
+    if (difference) return difference;
+  }
+  return 0;
+}
+
 export function frameworkStoreEntries(
   catalogue: ThemeFrameworkCatalogue | null | undefined,
   installed: InstalledFrameworkThemes | undefined,
-  legacyIds: ReadonlySet<string>,
   search: string,
 ): StoreEntry[] {
   const entries = new Map<string, StoreEntry>();
   for (const theme of installed?.installed ?? []) entries.set(theme.id, { id: theme.id, installed: theme });
   for (const theme of catalogue?.themes ?? []) {
     const previous = entries.get(theme.id);
-    if (legacyIds.has(theme.id) && !previous?.installed) continue;
     if (!previous?.catalogue || compareThemeVersions(theme.version, previous.catalogue.version) > 0)
       entries.set(theme.id, { ...previous, id: theme.id, catalogue: theme });
   }

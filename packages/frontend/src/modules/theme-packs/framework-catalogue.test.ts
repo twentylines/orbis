@@ -114,11 +114,19 @@ test('store cards keep installed packages during catalogue outages and use the l
   } as ThemeFrameworkCatalogue['themes'][number];
   const catalogue: ThemeFrameworkCatalogue = {
     schema: 'orbis.theme-framework-catalogue.v1',
-    themes: [{ ...catalogueItem, version: '1.3.0' }, catalogueItem, { ...catalogueItem, id: 'legacy-pack' }],
+    themes: [{ ...catalogueItem, version: '1.3.0' }, catalogueItem],
   };
-  expect(frameworkStoreEntries(catalogue, packages, new Set(['legacy-pack']), '')).toEqual([
-    { id: installedTheme.id, installed: installedTheme, catalogue: catalogueItem },
-  ]);
-  expect(frameworkStoreEntries(null, packages, new Set(), 'fixture')).toEqual([{ id: installedTheme.id, installed: installedTheme }]);
-  expect(frameworkStoreEntries(null, packages, new Set(), 'missing')).toEqual([]);
+  expect(frameworkStoreEntries(catalogue, packages, '')).toEqual([{ id: installedTheme.id, installed: installedTheme, catalogue: catalogueItem }]);
+  expect(frameworkStoreEntries(null, packages, 'fixture')).toEqual([{ id: installedTheme.id, installed: installedTheme }]);
+  expect(frameworkStoreEntries(null, packages, 'missing')).toEqual([]);
+});
+
+test('an account that used an old theme pack sees Default in Settings and the store without a request', async () => {
+  const child = Bun.spawn([process.execPath, new URL('./theme-packs-catalogue.fixture.tsx', import.meta.url).pathname], {
+    cwd: new URL('../../..', import.meta.url).pathname,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  });
+  const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  expect({ code, stderr, stdout }).toEqual({ code: 0, stderr: '', stdout: 'theme catalogue passed' });
 });

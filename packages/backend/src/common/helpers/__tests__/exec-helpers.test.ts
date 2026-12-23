@@ -44,40 +44,12 @@ describe('execFileAsync', () => {
   });
 
   describe('Security - Command injection prevention', () => {
-    it('should prevent command injection via array arguments', async () => {
-      const result = await execFileAsync('echo', ['$(whoami)']);
-      expect(result.stdout).toContain('$(whoami)');
-    });
-
-    it('should prevent command injection with backticks via array', async () => {
-      const result = await execFileAsync('echo', ['`whoami`']);
-      expect(result.stdout).toContain('`whoami`');
-    });
-
-    it('should prevent command injection with semicolon via array', async () => {
-      const result = await execFileAsync('echo', ['test;ls']);
-      expect(result.stdout).toContain('test;ls');
-    });
-
-    it('should prevent command injection with pipe via array', async () => {
-      const result = await execFileAsync('echo', ['test|whoami']);
-      expect(result.stdout).toContain('test|whoami');
-    });
-
-    it('should prevent command injection with ampersand via array', async () => {
-      const result = await execFileAsync('echo', ['test&whoami']);
-      expect(result.stdout).toContain('test&whoami');
-    });
-
-    it('should prevent command injection with newlines via array', async () => {
-      const result = await execFileAsync('echo', ['test\nwhoami']);
-      expect(result.stdout).toContain('test\nwhoami');
-    });
-
-    it('should prevent command injection with backslashes via array', async () => {
-      const result = await execFileAsync('echo', ['test\\nwhoami']);
-      expect(result.stdout).toContain('test\\nwhoami');
-    });
+    it.each(['$(whoami)', '`whoami`', 'test;ls', 'test|whoami', 'test&whoami', 'test\nwhoami', 'test\\nwhoami'])(
+      'passes %j as plain text',
+      async (argument) => {
+        expect((await execFileAsync('echo', [argument])).stdout).toContain(argument);
+      },
+    );
   });
 
   describe('Security - Path traversal prevention', () => {

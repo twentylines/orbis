@@ -17,6 +17,9 @@ const allocationKey = 'app-subnets';
 
 @Injectable()
 export class SubnetManagerService {
+  /** Apps that are installed at the same time must not plan the same subnet. */
+  private readonly planned = new Map<AppUrn, string>();
+
   constructor(
     private readonly appsRepository: AppsRepository,
     private readonly logger: LoggerService,
@@ -46,7 +49,7 @@ export class SubnetManagerService {
 
     if (existingApp.subnet) return existingApp.subnet;
 
-    const allocatedSubnets = await this.getAllocatedSubnets();
+    const allocatedSubnets = await this.getAllocatedSubnets(appUrn);
     const nextSubnet = this.findNextAvailableSubnet(allocatedSubnets);
 
     if (!nextSubnet) {
@@ -68,11 +71,17 @@ export class SubnetManagerService {
   }
 
   public async planUpdateSubnet(appUrn: AppUrn, existing: string | null) {
-    const app = await this.appsRepository.getAppByUrn(appUrn);
-    if (!app || app.subnet !== existing) throw new Error('The app subnet changed while preparing the update.');
-    const candidate = existing ?? this.findNextAvailableSubnet(await this.getAllocatedSubnets());
-    if (!candidate) throw new TranslatableError('NETWORK_ERROR_NO_AVAILABLE_SUBNETS');
-    return candidate;
+    const release = await allocations.acquire(allocationKey);
+    try {
+      const app = await this.appsRepository.getAppByUrn(appUrn);
+      if (!app || app.subnet !== existing) throw new Error('The app subnet changed while preparing the update.');
+      const candidate = existing ?? this.findNextAvailableSubnet(await this.getAllocatedSubnets(appUrn));
+      if (!candidate) throw new TranslatableError('NETWORK_ERROR_NO_AVAILABLE_SUBNETS');
+      if (!existing) this.planned.set(appUrn, candidate);
+      return candidate;
+    } finally {
+      release();
+    }
   }
 
   public async reserveUpdateSubnet(appUrn: AppUrn, existing: string | null, candidate: string) {
@@ -83,10 +92,10 @@ export class SubnetManagerService {
         throw new Error('The app subnet changed while preparing the update.');
       if (existing !== null) return;
 
-      const allocated = await this.getAllocatedSubnets();
-      if (allocated.includes(candidate) || candidate !== this.findNextAvailableSubnet(allocated))
-        throw new Error('The planned app subnet is no longer available. Try the update again.');
+      const allocated = await this.getAllocatedSubnets(appUrn);
+      if (allocated.includes(candidate)) throw new Error('The planned app subnet is no longer available. Try the update again.');
       if (!(await this.appsRepository.updateAppById(app.id, { subnet: candidate }))) throw new Error('The planned app subnet was not reserved.');
+      this.planned.delete(appUrn);
     } finally {
       release();
     }
@@ -94,9 +103,9 @@ export class SubnetManagerService {
 
   /**
    * Get all currently allocated subnets
-   * @returns Array of subnets in use
+   * @returns Array of subnets in use, or planned by another app
    */
-  private async getAllocatedSubnets(): Promise<string[]> {
+  private async getAllocatedSubnets(appUrn: AppUrn): Promise<string[]> {
     const appSubnets = (await this.appsRepository.getApps().then((apps) => apps.map((app) => app.subnet))).filter((subnet) => subnet !== null);
 
     const networks = await this.docker.listNetworks();
@@ -104,7 +113,8 @@ export class SubnetManagerService {
       .flatMap((network) => network.IPAM?.Config?.map((c) => c))
       .map((c) => c?.Subnet)
       .filter((c) => c !== undefined)
-      .concat(appSubnets);
+      .concat(appSubnets)
+      .concat([...this.planned].flatMap(([other, subnet]) => (other === appUrn ? [] : [subnet])));
   }
 
   /**

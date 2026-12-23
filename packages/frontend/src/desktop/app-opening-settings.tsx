@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import type { AppOpeningMode } from '@runtipi/common/schemas';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useDesktopPreferences } from './preferences';
 import { AppLaunchModeChoice } from './app-launch-mode-choice';
 

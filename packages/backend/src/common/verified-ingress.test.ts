@@ -10,12 +10,11 @@ import { installVerifiedIngress } from './verified-ingress';
 async function withIngress(
   configured: string[],
   checkManaged: (address: string) => Promise<string[]>,
-  checkGateway: () => Promise<boolean>,
   run: (app: NestExpressApplication) => Promise<void>,
 ) {
   const module = await Test.createTestingModule({}).compile();
   const app = module.createNestApplication<NestExpressApplication>();
-  installVerifiedIngress(app, configured, checkManaged, checkGateway);
+  installVerifiedIngress(app, configured, checkManaged);
   app.use((req: Request, res: Response) =>
     res.json({
       client: req.ip,
@@ -40,15 +39,14 @@ const headers = {
   'X-Forwarded-Uri': '/health',
 };
 const noManagedProxy = async () => [];
-const noGateway = async () => false;
 
 it('ignores forwarding metadata on a direct connection and verifies an explicit managed proxy', async () => {
   const expected = { client: '127.0.0.1', secure: false, host: 'direct.example', forwardedUri: null };
-  await withIngress([], noManagedProxy, noGateway, async (app) => {
+  await withIngress([], noManagedProxy, async (app) => {
     await request(app.getHttpServer()).get('/').set(headers).expect(200, expected);
     await request(app.getHttpServer()).get('/').set({ Host: 'direct.example' }).expect(200, expected);
   });
-  await withIngress(['127.0.0.0/8', '192.0.2.4'], noManagedProxy, noGateway, async (app) => {
+  await withIngress(['127.0.0.0/8', '192.0.2.4'], noManagedProxy, async (app) => {
     await request(app.getHttpServer()).get('/').set(headers).expect(200, {
       client: '203.0.113.14',
       secure: true,
@@ -71,8 +69,8 @@ it('ignores forwarding metadata on a direct connection and verifies an explicit 
 });
 
 it('keeps a managed proof on its own TCP connection and refuses duplicate forwarded fields', async () => {
-  const gateway = vi.fn(async () => true);
-  await withIngress([], noManagedProxy, gateway, async (app) => {
+  const proxy = vi.fn(async (address: string) => [address]);
+  await withIngress([], proxy, async (app) => {
     const port = (app.getHttpServer().address() as AddressInfo).port;
     const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
     const get = (proto: string | string[] = 'https') =>
@@ -92,14 +90,14 @@ it('keeps a managed proof on its own TCP connection and refuses duplicate forwar
     try {
       expect((await get()).secure).toBe(true);
       expect((await get()).secure).toBe(true);
-      expect(gateway).toHaveBeenCalledOnce();
+      expect(proxy).toHaveBeenCalledOnce();
       expect(await get(['https', 'http'])).toEqual({ client: '127.0.0.1', secure: false, host: 'direct.example', forwardedUri: null });
       expect((await get()).secure).toBe(true);
-      expect(gateway).toHaveBeenCalledOnce();
+      expect(proxy).toHaveBeenCalledOnce();
     } finally {
       agent.destroy();
     }
     await request(app.getHttpServer()).get('/').set(headers).expect(200);
-    expect(gateway).toHaveBeenCalledTimes(2);
+    expect(proxy).toHaveBeenCalledTimes(2);
   });
 });

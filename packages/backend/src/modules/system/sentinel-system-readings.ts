@@ -1,4 +1,4 @@
-import { readHostSocket } from './host-socket';
+import { readHostSocket, sentinelSocket } from './host-socket';
 
 const maximumAge = 3000;
 const maximumLogicalProcessors = 256;
@@ -8,7 +8,7 @@ type SentinelSystemReadings = {
   cpu: {
     scope: 'host-proc';
     model: string;
-    reportedClockGHz: number;
+    reportedClockGHz?: number;
     totalPercent: number;
     perCorePercent: number[];
     uptimeSeconds: number;
@@ -68,8 +68,7 @@ export function parseSentinelSystemReadings(value: unknown, now = Date.now()): S
     model.length > 200 ||
     model !== model.trim() ||
     Array.from(model).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) ||
-    !bounded(reportedClockGHz, 100) ||
-    reportedClockGHz === 0 ||
+    (reportedClockGHz !== null && (!bounded(reportedClockGHz, 100) || reportedClockGHz === 0)) ||
     !bounded(totalPercent, 100) ||
     !bounded(uptimeSeconds, Number.MAX_SAFE_INTEGER) ||
     !Array.isArray(perCorePercent) ||
@@ -87,14 +86,21 @@ export function parseSentinelSystemReadings(value: unknown, now = Date.now()): S
     return null;
   return {
     sampledAt,
-    cpu: { scope: 'host-proc', model, reportedClockGHz, totalPercent, perCorePercent: [...perCorePercent], uptimeSeconds },
+    cpu: {
+      scope: 'host-proc',
+      model,
+      ...(reportedClockGHz === null ? {} : { reportedClockGHz }),
+      totalPercent,
+      perCorePercent: [...perCorePercent],
+      uptimeSeconds,
+    },
     memory: { scope: 'host-proc', totalBytes, availableBytes, swapTotalBytes, swapFreeBytes },
   };
 }
 
-export async function readSentinelSystemReadings(socketPath = process.env.ORBIS_HOST_SOCKET): Promise<SentinelSystemReadings | null> {
+export async function readSentinelSystemReadings(socketPath = sentinelSocket()): Promise<SentinelSystemReadings | null> {
   try {
-    return await readHostSocket(socketPath, '/v1/sentinel/system-readings', parseSentinelSystemReadings, () => null);
+    return await readHostSocket(socketPath, '/sentinel/api/v1/system-readings', parseSentinelSystemReadings, () => null);
   } catch {
     return null;
   }

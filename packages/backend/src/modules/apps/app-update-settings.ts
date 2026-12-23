@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex, canonicalJson } from '@/common/values';
 import { type } from 'arktype';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { appFormSchema } from '../app-lifecycle/dto/app-lifecycle.dto';
@@ -23,13 +23,9 @@ export const appUpdateSettingsSchema = type({
 export type AppUpdateSettings = typeof appUpdateSettingsSchema.infer;
 
 export function appUpdateInputHash(value: unknown) {
-  const bytes = JSON.stringify(value, (_key, child) =>
-    child !== null && typeof child === 'object' && !Array.isArray(child)
-      ? Object.fromEntries(Object.entries(child).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
-      : child,
-  );
+  const bytes = canonicalJson(value);
   if (typeof bytes !== 'string' || Buffer.byteLength(bytes) > 2 * 1024 * 1024) throw new Error('App update settings could not be verified.');
-  return createHash('sha256').update(bytes).digest('hex');
+  return sha256Hex(bytes);
 }
 
 export function appUpdateSettings(info: AppInfo, original: unknown, validated: typeof appFormSchema.infer): AppUpdateSettings {

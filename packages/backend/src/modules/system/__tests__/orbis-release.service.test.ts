@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  latestTagFromAtom,
-  OrbisReleaseService,
-  parseOrbisReleaseNotes,
-  withCumulativeCriticalPriority,
-  type OrbisRelease,
-} from '../orbis-release.service';
+import { OrbisReleaseService, parseOrbisReleaseNotes, withCumulativeCriticalPriority, type OrbisRelease } from '../orbis-release.service';
 
 const TAG = 'v0.1.0-beta.9';
 const FEED = `<feed><entry><id>tag:github.com,2008:Repository/1419897175/${TAG}</id><updated>2026-10-15T03:00:00Z</updated></entry></feed>`;
@@ -39,20 +33,28 @@ describe('Orbis release feed', () => {
     expect(request).toHaveBeenCalledTimes(3);
   });
 
-  it('ignores malformed feed tags', () => {
-    expect(latestTagFromAtom(FEED.replace(TAG, 'v0.1.0;unsafe'))).toBeNull();
+  const latestFrom = async (feed: string, channel?: 'nightly') => {
+    vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith('/releases.atom')) return new Response(feed);
+      return url.endsWith('.json') ? releaseManifestResponse(url) : new Response('# Notes');
+    });
+    return (await new OrbisReleaseService().latest(channel))?.tag;
+  };
+  it('ignores malformed feed tags', async () => {
+    expect(await latestFrom(FEED.replace(TAG, 'v0.1.0;unsafe'), 'nightly')).toBeUndefined();
   });
 
-  it('ranks a Golden Candidate above every beta and below the final release regardless of publication order', () => {
+  it('ranks a Golden Candidate above every beta and below the final release regardless of publication order', async () => {
     const feed = (...tags: string[]) =>
       `<feed>${tags.map((tag) => `<entry><id>tag:github.com,2008:Repository/1419897175/${tag}</id></entry>`).join('')}</feed>`;
     const beta = 'v9.9.14-beta.999';
     const gc = 'v9.9.14-rc.1';
     const final = 'v9.9.14';
-    expect(latestTagFromAtom(feed(beta, gc), 'nightly')?.tag).toBe(gc);
-    expect(latestTagFromAtom(feed(beta, gc), 'stable')).toBeNull();
-    expect(latestTagFromAtom(feed(beta, gc, final), 'nightly')?.tag).toBe(final);
-    expect(latestTagFromAtom(feed(beta, gc, final), 'stable')?.tag).toBe(final);
+    expect(await latestFrom(feed(beta, gc), 'nightly')).toBe(gc);
+    expect(await latestFrom(feed(beta, gc))).toBeUndefined();
+    expect(await latestFrom(feed(beta, gc, final), 'nightly')).toBe(final);
+    expect(await latestFrom(feed(beta, gc, final))).toBe(final);
   });
 
   it.each([
@@ -60,19 +62,18 @@ describe('Orbis release feed', () => {
     ['v0.9.14-beta.5', 'v0.9.15', 'stable'],
   ] as const)('preserves discovery from %s to %s alongside offline bundles on %s', async (installed, tag, channel) => {
     vi.stubEnv('ORBIS_VERSION', installed);
-    const manifest = 'qualified-release-manifest.json';
+    const manifest = 'release-manifest.json';
     const release = {
       ...releaseMetadata(tag),
-      assets: [`orbis-${tag}-amd64.orbis`, manifest, `orbis-${tag}-arm64.orbis`].map((name) => ({ name, state: 'uploaded' })),
+      assets: ['orbis-x86_64', manifest, 'orbis.orbis'].map((name) => ({ name, state: 'uploaded' })),
     };
     const fetchRelease = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.endsWith('/releases/latest')) return Response.json(release);
       if (url.endsWith('/releases.atom')) return new Response(FEED.replace(TAG, tag));
       if (url.endsWith(`/${tag}.md`)) return new Response(release.body);
-      if (url.endsWith('/release-manifest.json')) return new Response(null, { status: 404 });
       if (url.includes('/releases?per_page=')) return Response.json([release]);
-      if (url.endsWith('/' + manifest)) {
+      if (url.endsWith(`/${manifest}`)) {
         return Response.json({
           schema: 'orbis.release.v1',
           image: 'ghcr.io/twentylines/orbis',
@@ -90,31 +91,6 @@ describe('Orbis release feed', () => {
     expect(await service.latest(channel)).toMatchObject(expected);
     expect((await service.listPublished('nightly')).releases).toMatchObject([expected]);
     expect(fetchRelease.mock.calls.some(([url]) => String(url).endsWith('.orbis'))).toBe(false);
-  });
-
-  it('discovers a coordinated release through its qualified manifest while keeping legacy assets optional', async () => {
-    const request = vi.spyOn(global, 'fetch').mockImplementation(async (input) => {
-      const url = String(input);
-      if (url.endsWith('/releases.atom')) return new Response(FEED);
-      if (url.endsWith(`/${TAG}.md`)) return new Response('# Coordinated release');
-      if (url.endsWith('/release-manifest.json')) return new Response(null, { status: 404 });
-      if (url.endsWith('/qualified-release-manifest.json')) {
-        return Response.json({
-          schema: 'orbis.release.v1',
-          image: 'ghcr.io/twentylines/orbis',
-          tag: TAG,
-          commit: 'b'.repeat(40),
-          digest: `sha256:${'c'.repeat(64)}`,
-          runtipiCompatibility: '4.12.0',
-          installationProtocol: 'orbis.installation-state.v1',
-        });
-      }
-      throw new Error(`unexpected release request: ${url}`);
-    });
-    const service = new OrbisReleaseService();
-    expect((await service.latest('nightly'))?.imageManifestUrl).toMatch(/\/qualified-release-manifest\.json$/);
-    await service.latest('nightly');
-    expect(request).toHaveBeenCalledTimes(4);
   });
 
   it('keeps published beta releases in Stable and skips inactive build tags before fetching their assets', async () => {
@@ -143,7 +119,6 @@ describe('Orbis release feed', () => {
       if (url.endsWith('/releases.atom')) return new Response(FEED);
       if (url.endsWith(`/${TAG}.md`)) return new Response('# Release notes');
       if (url.endsWith('/release-manifest.json')) return manifestReady ? releaseManifestResponse(url) : new Response(null, { status: 404 });
-      if (url.endsWith('/qualified-release-manifest.json')) return new Response(null, { status: 404 });
       throw new Error(`unexpected release request: ${url}`);
     });
     const service = new OrbisReleaseService();
@@ -151,14 +126,14 @@ describe('Orbis release feed', () => {
     manifestReady = true;
     vi.advanceTimersByTime(29_999);
     expect((await service.latest('nightly'))?.imageManifestUrl).toBeNull();
-    expect(request).toHaveBeenCalledTimes(4);
+    expect(request).toHaveBeenCalledTimes(3);
     vi.advanceTimersByTime(1);
     const refreshed = await Promise.all(Array.from({ length: 8 }, () => service.latest('nightly')));
     expect(refreshed.every((value) => value?.imageManifestUrl?.endsWith('/release-manifest.json'))).toBe(true);
-    expect(request).toHaveBeenCalledTimes(7);
+    expect(request).toHaveBeenCalledTimes(6);
     vi.advanceTimersByTime(60_000);
     expect((await service.latest('nightly'))?.imageManifestUrl).not.toBeNull();
-    expect(request).toHaveBeenCalledTimes(9);
+    expect(request).toHaveBeenCalledTimes(8);
   });
 
   it('finds a new release after one minute without downloading unchanged notes again', async () => {
@@ -219,22 +194,21 @@ describe('Orbis release feed', () => {
       if (url.endsWith('/release-manifest.json')) {
         return url.includes(`/${next}/`) && !ready ? new Response(null, { status: 404 }) : releaseManifestResponse(url);
       }
-      if (url.endsWith('/qualified-release-manifest.json')) return new Response(null, { status: 404 });
       throw new Error(`unexpected release request: ${url}`);
     });
     const service = new OrbisReleaseService();
     expect((await service.latest('nightly'))?.tag).toBe(TAG);
     expect((await service.latest('nightly'))?.imageManifestUrl).toContain(`/${TAG}/`);
-    expect(request).toHaveBeenCalledTimes(6);
+    expect(request).toHaveBeenCalledTimes(5);
 
     vi.advanceTimersByTime(60_000);
     expect((await service.latest('nightly'))?.tag).toBe(TAG);
-    expect(request).toHaveBeenCalledTimes(11);
+    expect(request).toHaveBeenCalledTimes(9);
     ready = true;
     vi.advanceTimersByTime(60_000);
     const updated = await Promise.all(Array.from({ length: 8 }, () => service.latest('nightly')));
     expect(updated.every((release) => release?.tag === next && release.imageManifestUrl?.includes(`/${next}/`))).toBe(true);
-    expect(request).toHaveBeenCalledTimes(14);
+    expect(request).toHaveBeenCalledTimes(12);
   });
 
   it('skips an unpublished tag whose notes are missing', async () => {
@@ -276,7 +250,10 @@ const metadata = (number: number, extra: Record<string, unknown> = {}) => ({
   draft: false,
   published_at: '2026-10-24T00:00:00Z',
   body: `# Orbis v0.1.0-beta.${number}\n\n- Change ${number}`,
-  assets: [{ name: 'release-manifest.json', state: 'uploaded' }],
+  assets: [
+    { name: 'release-manifest.json', state: 'uploaded' },
+    { name: 'orbis.orbis', state: 'uploaded' },
+  ],
   ...extra,
 });
 const atom = (numbers: number[]) =>
@@ -296,7 +273,10 @@ const releaseMetadata = (tag: string, critical = false) => ({
   draft: false,
   published_at: '2026-10-24T00:00:00Z',
   body: `${critical ? '<!-- orbis-update-priority: critical -->\n' : ''}# Orbis ${tag}`,
-  assets: [{ name: 'release-manifest.json', state: 'uploaded' }],
+  assets: [
+    { name: 'release-manifest.json', state: 'uploaded' },
+    { name: 'orbis.orbis', state: 'uploaded' },
+  ],
 });
 
 const releaseManifestResponse = (url: string, criticalThrough: string | null = null) => {
@@ -337,33 +317,6 @@ describe('cumulative critical release priority', () => {
     expect(await service.installedStatus()).toBe('critical');
     now.mockReturnValue(183000);
     expect(await service.installedStatus()).toBeUndefined();
-  });
-
-  it.each([
-    ['v0.9.12', true],
-    ['v0.9.13', false],
-    ['v0.9.14-rc.3', false],
-  ])('checks the published OTA floor from %s', async (from, blocked) => {
-    vi.stubEnv('ORBIS_VERSION', from);
-    const tag = 'v0.9.14';
-    vi.spyOn(global, 'fetch')
-      .mockResolvedValueOnce(Response.json({ ...releaseMetadata(tag), assets: [{ name: 'qualified-release-manifest.json', state: 'uploaded' }] }))
-      .mockResolvedValueOnce(
-        Response.json({
-          schema: 'orbis.release.v1',
-          image: 'ghcr.io/twentylines/orbis',
-          tag,
-          commit: 'a'.repeat(40),
-          digest: 'sha256:' + 'b'.repeat(64),
-          runtipiCompatibility: '4.12.0',
-          installationProtocol: 'orbis.installation-state.v1',
-          updatePriority: 'critical',
-          minimumOtaVersion: 'v0.9.13',
-        }),
-      );
-    const release = await new OrbisReleaseService().latest();
-    expect(release?.tag).toBe(tag);
-    expect(Boolean(release?.installerRequired)).toBe(blocked);
   });
 
   it('carries an unapplied intermediate critical release onto the latest and catalogue target', async () => {
@@ -625,7 +578,10 @@ describe('Orbis included release history', () => {
           metadata(9),
           metadata(10, {
             html_url: 'https://attacker.test',
-            assets: [{ name: 'release-manifest.json', state: 'uploaded', browser_download_url: 'https://attacker.test' }],
+            assets: [
+              { name: 'release-manifest.json', state: 'uploaded', browser_download_url: 'https://attacker.test' },
+              { name: 'orbis.orbis', state: 'uploaded' },
+            ],
           }),
           metadata(11, { draft: true }),
           metadata(12, { tag_name: 'unsafe/path' }),
@@ -776,6 +732,12 @@ describe('Orbis included release history', () => {
   });
 
   it('reads explicit feature significance without guessing from version numbers or note wording', () => {
+    expect(
+      parseOrbisReleaseNotes(
+        '<!-- orbis-release-name: Orbis Preview -->\n<!-- orbis-release-kind: feature -->\n<!-- orbis-update-priority: critical -->\n- New',
+      ),
+    ).toEqual({ name: 'Orbis Preview', kind: 'feature', priority: 'critical', body: '- New' });
+    expect(parseOrbisReleaseNotes('<!-- orbis-release-name: <b>x</b> -->\n- New').name).toBeUndefined();
     expect(parseOrbisReleaseNotes('<!-- orbis-release-kind: feature -->\n# Orbis v1.1.0\n\n- Feature')).toEqual({
       kind: 'feature',
       body: '# Orbis v1.1.0\n\n- Feature',

@@ -1,3 +1,4 @@
+import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { useParams, useSearchParams } from 'react-router';
 import { AppWorkspace } from '../containers/app-workspace/app-workspace';
 import { CustomAppLogo } from '@/components/custom-app-logo/custom-app-logo';
@@ -5,12 +6,12 @@ import { useMutation, useSuspenseQuery } from '@tanstack/react-query';
 import { getAppOptions, uploadAppImageMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useTranslation } from 'react-i18next';
 import toast from 'react-hot-toast';
-import type { TranslatableError } from '@/types/error.types';
 import { useState } from 'react';
 
 export const CustomAppDetailsPage = () => {
   const params = useParams<{ appId: string }>();
   const { t } = useTranslation();
+  const showError = useErrorToast();
 
   const getApp = useSuspenseQuery({
     ...getAppOptions({ path: { urn: `${params.appId}:_user` } }),
@@ -30,9 +31,7 @@ export const CustomAppDetailsPage = () => {
       fetch(imageUrl.toString(), { method: 'HEAD' });
       toast.success(t('CUSTOM_APP_UPLOAD_SUCCESS'));
     },
-    onError: (error: TranslatableError) => {
-      toast.error(t(error.message, error.intlParams));
-    },
+    onError: showError,
   });
 
   const handleImageUpload = (file: File) => {

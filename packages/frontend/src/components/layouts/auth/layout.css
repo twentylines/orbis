@@ -1,6 +1,11 @@
 .desktop-auth:not(.desktop-auth-setup) {
   --desktop-wallpaper-tint: transparent;
   --desktop-wallpaper-shade: none;
+  display: flex;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 100dvh;
+  padding: 24px;
 }
 
 .desktop-auth.desktop-auth-setup {
@@ -47,15 +52,6 @@
     padding: 20px 12px;
   }
 }
-
-.desktop-auth:not(.desktop-auth-setup) {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: safe center;
-  min-height: 100dvh;
-  padding: 24px;
-}
 .desktop-auth:not(.desktop-auth-setup) .desktop-auth-container {
   flex: none;
   margin: 0;
@@ -66,7 +62,6 @@
 .desktop-auth.desktop-auth-setup[data-auth-glass="true"] .card {
   background: color-mix(in srgb, var(--desktop-surface) var(--setup-glass-tint, 38%), transparent);
   backdrop-filter: blur(14px) saturate(1.18);
-  -webkit-backdrop-filter: blur(14px) saturate(1.18);
 }
 .desktop-auth.desktop-auth-setup[data-auth-glass="true"] .card::before {
   background: transparent;
@@ -81,5 +76,4 @@
 .desktop-auth:not(.desktop-auth-setup)[data-auth-glass="true"] .card {
   background: rgb(from var(--desktop-surface) r g b / var(--orbis-auth-opacity, 0.9));
   backdrop-filter: var(--desktop-glass-filter, blur(24px));
-  -webkit-backdrop-filter: var(--desktop-glass-filter, blur(24px));
 }

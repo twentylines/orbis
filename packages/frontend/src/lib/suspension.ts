@@ -1,5 +1,6 @@
 // Only a response from this dashboard can switch a tab to the power screen.
-// A normal outage, a remote cluster node and a broadcast alone cannot do so.
+// A normal outage, a remote cluster node and a broadcast alone cannot do so,
+// and whoever opened Sentinel keeps it.
 let navigating = false;
 let lastResponse = 0;
 
@@ -16,7 +17,7 @@ export function observeSuspension(response: Response) {
     if (response.ok) lastResponse = Date.now();
     return;
   }
-  openSuspensionScreen();
+  if (!window.location.pathname.startsWith('/recovery')) openSuspensionScreen();
 }
 
 export function watchSuspension() {
@@ -58,10 +59,10 @@ export function watchSuspension() {
       void probe();
     }
   };
-  // Dashboard traffic normally supplies the signal. Locked Sentinel, background
-  // tabs and idle login screens also need to notice a different device's action.
+  // Dashboard traffic normally supplies the signal. Idle pages and
+  // login screens also need to notice a different device's action. A hidden tab looks once it is shown.
   const timer = window.setInterval(() => {
-    if (Date.now() - lastResponse >= 4000) void probe();
+    if (!document.hidden && Date.now() - lastResponse >= 4000) void probe();
   }, 4000);
   window.addEventListener('pageshow', restored);
   window.addEventListener('online', probe);

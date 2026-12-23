@@ -1,0 +1,4 @@
+# One public Ed25519 key in hex on each line. Orbis installs only packages signed by one of these.
+# Keep a second key offline, so the first can be replaced without stranding installed servers.
+ca9c8912db47f3ee6c9d282ce1c77c9bf2219c468f957906fd36d4d53c4cab86
+5551627c813179de1c251e71ad0925ee43abc27dd230bb63187620ebbfc950e1

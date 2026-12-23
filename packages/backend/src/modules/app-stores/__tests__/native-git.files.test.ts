@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { currentGitBranch, nativeGit, resolveGitHead, resolveGitRef } from '../native-git';
 
 const temps: string[] = [];
@@ -78,5 +78,27 @@ describe('native Git store transport and ref resolution', () => {
       }),
     ).rejects.toThrow();
     expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it('gives up a download at once when Orbis stops', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-native-git-stop-'));
+    temps.push(dir);
+    let asked = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const server = http.createServer(() => asked());
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Expected TCP address');
+    vi.resetModules();
+    const own = await import('../native-git');
+    const clone = expect(own.nativeGit.clone({ dir: path.join(dir, 'clone'), url: `http://127.0.0.1:${address.port}/repo.git` })).rejects.toThrow();
+    await waiting;
+    const started = Date.now();
+    own.stopGit();
+    await clone;
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

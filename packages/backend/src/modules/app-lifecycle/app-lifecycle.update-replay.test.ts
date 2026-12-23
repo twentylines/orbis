@@ -73,7 +73,7 @@ describe('update delivery replay', () => {
     await expect(service.invokeCommand(data, vi.fn().mockRejectedValue(new Error('Reply channel closed')))).rejects.toThrow('Reply channel closed');
     const before = await bytes();
     const reply = vi.fn().mockResolvedValue(undefined);
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(reply).toHaveBeenCalledExactlyOnceWith({ success: true, message: 'This update request has already completed.', alreadyCompleted: true });
     expect(await bytes()).toBe(before);
@@ -155,7 +155,7 @@ describe('update delivery replay', () => {
     const replacement = new TasksService(config, mock<LoggerService>());
     // This is the same replacement that dependency injection supplies after restart.
     Object.assign(service, { tasks: replacement });
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).toHaveBeenCalledTimes(1);
     expect(await bytes()).toBe(before);
   });
@@ -167,7 +167,7 @@ describe('update delivery replay', () => {
     if (status === 'unconfirmed') await tasks.unconfirmed(data);
     if (status === 'interrupted') await tasks.interrupt(data);
     const reply = vi.fn().mockResolvedValue(undefined);
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect(backups.hasPendingRestore).toHaveBeenCalledExactlyOnceWith(appUrn);
     expect(factory.resumeUpdate).toHaveBeenCalledExactlyOnceWith(data);
@@ -180,7 +180,7 @@ describe('update delivery replay', () => {
     await tasks.enqueue(data);
     await tasks.finish(data, false);
     const failed = structuredClone((await tasks.read()).tasks[0]);
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect((await tasks.read()).tasks[0]).toEqual(failed);
     await service.invokeCommand(event(), vi.fn().mockResolvedValue(undefined));
@@ -191,7 +191,7 @@ describe('update delivery replay', () => {
   it('does not treat missing history as permission to execute a broker redelivery', async () => {
     const data = event();
     expect((await tasks.read()).tasks).toEqual([]);
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect((await tasks.read()).tasks[0]).toMatchObject({ id: data.requestId, status: 'interrupted' });
   });
@@ -200,7 +200,7 @@ describe('update delivery replay', () => {
     const data = event();
     await tasks.enqueue({ ...data, ...(field === 'appUrn' ? { appUrn: createAppUrn('other', 'store') } : { command: 'backup' as const }) });
     const before = await bytes();
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect(await bytes()).toBe(before);
   });
@@ -211,12 +211,12 @@ describe('update delivery replay', () => {
     await tasks.interrupt(data);
     factory.resumeUpdate.mockResolvedValue({ success: true, message: 'Saved update verified', updateStatus: 'running' });
     const reply = vi.fn().mockResolvedValue(undefined);
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(factory.resumeUpdate).toHaveBeenCalledExactlyOnceWith(data);
     expect(execute).not.toHaveBeenCalled();
     expect(reply).toHaveBeenCalledWith({ success: true, message: 'Saved update verified', updateStatus: 'running' });
     expect((await tasks.read()).tasks[0]?.status).toBe('succeeded');
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(factory.resumeUpdate).toHaveBeenCalledOnce();
   });
   it('records a positively restored interrupted update as failed and never replays it', async () => {
@@ -227,10 +227,10 @@ describe('update delivery replay', () => {
     const restored = { success: false, statePreserved: true, message: 'Previous app restored', updateStatus: 'running' as const };
     factory.resumeUpdate.mockResolvedValue(restored);
     const reply = vi.fn().mockResolvedValue(undefined);
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(reply).toHaveBeenCalledWith(restored);
     expect((await tasks.read()).tasks[0]?.status).toBe('failed');
-    await service.invokeCommand(data, reply, true);
+    await service.invokeCommand(data, reply, { redelivered: true });
     expect(factory.resumeUpdate).toHaveBeenCalledExactlyOnceWith(data);
     expect(execute).not.toHaveBeenCalled();
   });
@@ -239,7 +239,7 @@ describe('update delivery replay', () => {
     await tasks.enqueue(data);
     await tasks.start(data);
     backups.hasPendingRestore.mockResolvedValue(true);
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(factory.resumeUpdate).not.toHaveBeenCalled();
     expect(execute).not.toHaveBeenCalled();
     expect((await tasks.read()).tasks[0]?.status).toBe('interrupted');
@@ -250,8 +250,8 @@ describe('update delivery replay', () => {
     await tasks.start(data);
     factory.resumeUpdate.mockResolvedValue({ success: true, message: 'Resumed', updateStatus: 'running' });
     await Promise.all([
-      service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true),
-      service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true),
+      service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true }),
+      service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true }),
     ]);
     expect(factory.resumeUpdate).toHaveBeenCalledOnce();
     expect(execute).not.toHaveBeenCalled();
@@ -272,7 +272,7 @@ describe('update delivery replay', () => {
     await tasks.enqueue(data);
     await tasks.finish(data, false);
     factory.reconcileUpdate.mockResolvedValue({ success: true, alreadyCompleted: true, message: 'Verified committed receipt' });
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect(factory.resumeUpdate).not.toHaveBeenCalled();
     expect(factory.reconcileUpdate).toHaveBeenCalledExactlyOnceWith(data);
@@ -283,7 +283,7 @@ describe('update delivery replay', () => {
     await tasks.enqueue(data);
     await tasks.finish(data, false);
     backups.hasPendingRestore.mockResolvedValue(true);
-    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), true);
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined), { redelivered: true });
     expect(execute).not.toHaveBeenCalled();
     expect(factory.reconcileUpdate).not.toHaveBeenCalled();
     expect((await tasks.read()).tasks[0]?.status).toBe('failed');

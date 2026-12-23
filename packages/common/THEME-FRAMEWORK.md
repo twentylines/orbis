@@ -11,11 +11,10 @@ Import the following modules from `@runtipi/common/schemas/`:
 | `theme-framework-contract` | `themeFrameworkDocumentSchema`, inferred `ThemeFrameworkDocument`, structural member schemas and `themeFrameworkJsonSchema()` |
 | `theme-framework-registry` | API version, registered components/slots/actions/sound events, viewport constraints, silent bindings and renderer availability |
 | `theme-framework-validation` | `validateThemeFrameworkDocument()` and `frameworkSettingAllows()` |
-| `theme-framework-compatibility` | Hard host compatibility, installed-version UI support reconciliation/dismissal and gesture-aware sound resolution |
+| `theme-framework-compatibility` | Hard host compatibility |
 | `theme-framework-resolution` | Pure mode/condition/token/icon resolution and protected core layout projection |
-| `theme-framework-adapter` | Host-only lossless legacy presentation adapter |
 
-The manifest discriminator is exactly `schema: "orbis.theme-framework.v1"`. It is distinct from legacy `formatVersion: 1` cosmetic manifests and from `orbis.theme-legacy-adapter.v1` host presentations. One format must never be relabelled to claim another format's capabilities. IDs are lower-case dotted or hyphenated names, maximum 64 characters. Reserved prototype names are forbidden. Package ID `default` and IDs beginning with `orbis-` are reserved to the host; a package cannot impersonate Default.
+The manifest discriminator is exactly `schema: "orbis.theme-framework.v1"`. It is distinct from legacy `formatVersion: 1` cosmetic manifests. One format must never be relabelled to claim another format's capabilities. IDs are lower-case dotted or hyphenated names, maximum 64 characters. Reserved prototype names are forbidden. Package ID `default` and IDs beginning with `orbis-` are reserved to the host; a package cannot impersonate Default.
 
 The generated structural schema is [`packages/common/json-schemas/theme-framework-v1.json`](./json-schemas/theme-framework-v1.json). Regenerate with `bun packages/common/script/gen-theme-framework-schema.ts`; use `--check` to verify it without writing. It is produced from the same ArkType validation schema, using JSON Schema draft 2020-12. It deliberately does not pretend to describe every semantic constraint.
 
@@ -99,22 +98,14 @@ Namespace ownership is the exact theme ID plus its settings version. Open Custom
 
 The account appearance API resolves an explicit framework selection, Default or the legacy appearance path. It checks the exact installed version, host compatibility and stored settings before returning a framework document. Missing or incompatible resources and a gated renderer resolve to Default. Package updates, rollbacks and removal update the framework selection in the same registry transaction. The renderer gate controls activation.
 
-## Hard host requirements and soft UI support
+## Host requirements
 
 `requires.api` is 1. `requires.releases` lists exact supported host releases, including explicit beta/RC releases when applicable. Leading `v` is equivalent. Prerelease and stable releases have distinct identities, and each canonical release must appear at most once. `evaluateThemeFrameworkCompatibility()` reports both API/release compatibility and renderer availability. Installation separately checks operator credentials and package integrity.
 
-`supportsUiRevisions` declares numbered host UI revisions supported by the installed document. It is independent of exact release requirements. A host supplies a revision only when an explicit UI change requires theme optimisation; ordinary releases supply `null`. Reconciliation retains unresolved revisions through later ordinary updates. State is bound to the exact theme ID and installed package version, never the latest catalogue metadata. Other themes require separate state; crossing namespaces fails.
-
-Dismissal copies pending revisions into a dismissed set but never clears underlying pending status. A newly marked unsupported UI revision or a changed installed version can show the notice again. Updating the installed theme clears only revisions it declares supported. Future UI must show a small dismissible notice inside Customisation only, without global banners, repeated popups or task badges. This module does not render or persist the notice.
+`supportsUiRevisions` declares numbered host UI revisions supported by the installed document. It is independent of exact release requirements.
 
 ## Sounds
 
-Versioned semantic events cover login, logout, control activation, navigation, notification levels, window actions and dialog open and close. Omitted bindings and built-in adapter bindings are silent. A binding selects a declared local audio asset or explicitly silences the event with gain 0.
+Versioned semantic events cover login, logout, control activation, navigation, notification levels, window actions and dialog open and close. Omitted bindings are silent. A binding selects a declared local audio asset or explicitly silences the event with gain 0.
 
 Live theme sound starts disabled. An operator can enable it for their account in the current browser and adjust its volume under Customisation. The host unlocks audio on an eligible trusted interaction, limits requests and playback, and multiplies the theme gain by the selected volume. The host stops sound on mute, when the page is hidden, when the theme changes, and when the session ends. Login is silent whenever the browser lacks an audio unlock. The preview has its own temporary sound setting.
-
-## Legacy preservation
-
-`adaptLegacyThemeFramework()` accepts only identities already in the host's reviewed legacy registry. It returns a distinct presentation, never a framework manifest. Stable identity `orbis-builtin@1.0.0` displays as **Default** while the original stored ID, existing descriptor and runtime remain unchanged. Built-in UI support is host-maintained. Legacy cosmetic themes retain their exact IDs/versions and are marked as undeclared for the new UI contract rather than claiming support.
-
-Preferences and the entire existing namespace state are cloned unchanged, including inactive namespaces, explicit null/false/zero and settings versions. No new defaults are merged, no namespace is renamed, and no old theme is installed or activated. The adapter does not change current colour, wallpaper, layout or sound behaviour.

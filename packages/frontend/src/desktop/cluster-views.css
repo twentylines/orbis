@@ -1,5 +1,6 @@
 .cluster-overview,
-.cluster-apps {
+.cluster-apps,
+.cluster-store {
   display: grid;
   gap: 24px;
   min-width: 0;
@@ -15,7 +16,9 @@
   border-radius: 20px;
   background: var(--desktop-status-background);
 }
-.cluster-overview-copy {
+.cluster-overview-copy,
+.cluster-apps-heading > div,
+.cluster-app-name {
   min-width: 0;
 }
 .cluster-overview-copy h2 {
@@ -39,7 +42,8 @@
   border-top: 1px solid var(--desktop-line);
 }
 .cluster-overview-counts > div,
-.cluster-summary-readings > div {
+.cluster-summary-readings > div,
+.cluster-app-identity > div {
   display: grid;
   align-content: start;
   gap: 8px;
@@ -65,7 +69,11 @@
   color: var(--desktop-accent);
   font-weight: 650;
 }
-.cluster-view-text-link svg {
+.cluster-view-text-link svg,
+.cluster-summary-select > svg,
+.cluster-apps-heading > .btn,
+.cluster-app-identity > :first-child,
+.cluster-app-server svg {
   flex: none;
 }
 .cluster-summary-grid,
@@ -76,15 +84,26 @@
   gap: 20px;
   min-width: 0;
 }
-.cluster-summary-card {
-  display: grid;
-  align-content: start;
-  gap: 20px;
+.cluster-summary-card,
+.cluster-app-card {
   min-width: 0;
   padding: 24px;
   border: 1px solid var(--desktop-line);
   border-radius: 18px;
+}
+.cluster-summary-card {
+  display: grid;
+  align-content: start;
+  gap: 20px;
   background: var(--desktop-status-background);
+}
+.cluster-summary-select,
+.cluster-server-unavailable button {
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
 }
 .cluster-summary-select {
   display: flex;
@@ -94,27 +113,18 @@
   min-width: 0;
   min-height: 44px;
   padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
   text-align: left;
-  font: inherit;
   cursor: pointer;
   transition:
     color 140ms ease,
     background-color 140ms ease;
 }
-.cluster-summary-select:hover {
+.cluster-summary-select:hover,
+.cluster-app-identity h3 a:hover {
   color: var(--desktop-accent);
 }
 .cluster-summary-select:focus-visible {
-  outline: 3px solid var(--desktop-focus);
-  outline-offset: 4px;
   border-radius: 8px;
-}
-.cluster-summary-select > svg {
-  flex: none;
 }
 .cluster-summary-select > span {
   display: grid;
@@ -122,18 +132,22 @@
   min-width: 0;
   flex: 1;
 }
-.cluster-summary-select strong {
+.cluster-summary-select strong,
+.cluster-app-identity h3 {
   font-size: 1rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.cluster-summary-select > span > span {
+.cluster-summary-select > span > span,
+.cluster-store-address {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.5;
+}
+.cluster-summary-select > span > span {
   color: var(--desktop-status-muted);
   font-size: 0.75rem;
-  line-height: 1.5;
 }
 .cluster-summary-readings {
   display: grid;
@@ -155,22 +169,15 @@
 .cluster-server-unavailable button {
   min-height: 36px;
   padding: 4px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
   text-decoration: underline;
 }
-.cluster-apps-heading {
+.cluster-apps-heading,
+.cluster-inventory-error {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 16px;
-}
-.cluster-apps-heading > div {
-  min-width: 0;
 }
 .cluster-apps-heading h2 {
   margin: 0;
@@ -183,9 +190,6 @@
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
-.cluster-apps-heading > .btn {
-  flex: none;
-}
 .cluster-app-grid {
   list-style: none;
   padding: 0;
@@ -196,10 +200,6 @@
   flex-direction: column;
   align-items: stretch;
   gap: 16px;
-  min-width: 0;
-  padding: 24px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 18px;
   background: var(--desktop-surface);
   box-shadow: 0 10px 28px color-mix(in srgb, var(--desktop-panel-dark) 8%, transparent);
 }
@@ -209,19 +209,9 @@
   gap: 14px;
   min-width: 0;
 }
-.cluster-app-identity > :first-child {
-  flex: none;
-}
 .cluster-app-identity > div {
-  display: grid;
   grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 8px;
-  min-width: 0;
   flex: 1;
-}
-.cluster-app-name {
-  min-width: 0;
 }
 .cluster-app-identity h3 {
   display: flex;
@@ -230,46 +220,33 @@
   min-width: 0;
   max-width: 100%;
   margin: 0;
-  font-size: 1rem;
   font-weight: 680;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
 }
 .cluster-app-identity h3 a {
   color: inherit;
   text-decoration: none;
 }
-.cluster-app-identity h3 a:hover {
-  color: var(--desktop-accent);
-}
-.cluster-app-server {
+.cluster-app-server,
+.cluster-app-health {
   display: flex;
   align-items: center;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.cluster-app-server {
   gap: 7px;
   min-width: 0;
   color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.5;
   overflow-wrap: anywhere;
-}
-.cluster-app-server svg {
-  flex: none;
 }
 .cluster-app-health {
   min-height: 1.5em;
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
-  font-size: 0.8125rem;
-  line-height: 1.5;
 }
 .cluster-app-notice,
 .cluster-docker-count {
-  margin: 0;
-  color: var(--desktop-muted);
   font-size: 0.8125rem;
-  line-height: 1.6;
 }
 .cluster-app-card[data-stale] .cluster-app-notice {
   color: var(--desktop-negative);
@@ -310,7 +287,6 @@
 .cluster-app-actions > .btn {
   min-width: 0;
   flex: 1 1 6em;
-  white-space: normal;
 }
 .cluster-docker-icon {
   display: grid;
@@ -322,11 +298,6 @@
   color: var(--desktop-accent);
 }
 .cluster-inventory-error {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 16px;
   padding: 18px 20px;
   border: 1px solid color-mix(in srgb, var(--desktop-negative) 40%, var(--desktop-line));
   border-radius: 14px;
@@ -346,10 +317,7 @@
 }
 .cluster-view-loading,
 .cluster-view-empty {
-  margin: 0;
   padding-block: 8px;
-  color: var(--desktop-muted);
-  line-height: 1.6;
 }
 .cluster-apps.is-compact .cluster-app-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16em), 1fr));
@@ -376,9 +344,7 @@
   }
   .cluster-summary-card,
   .cluster-app-card,
-  .cluster-apps.is-compact .cluster-app-card {
-    padding: 20px;
-  }
+  .cluster-apps.is-compact .cluster-app-card,
   .cluster-overview-hero {
     padding: 20px;
   }
@@ -390,23 +356,20 @@
   }
 }
 .cluster-overview-copy h2 .orbis-whole-word {
-  box-sizing: border-box;
   padding-inline-end: 0.08em;
 }
 .cluster-app-server > span {
   min-width: 0;
   max-width: 100%;
 }
-.cluster-store {
-  display: grid;
-  gap: 24px;
-  min-width: 0;
-  color: var(--desktop-ink);
-}
 .cluster-store-card {
   display: flex;
   flex-direction: column;
 }
+.cluster-app-notice,
+.cluster-docker-count,
+.cluster-view-loading,
+.cluster-view-empty,
 .cluster-store-card > p {
   margin: 0;
   color: var(--desktop-muted);
@@ -414,16 +377,11 @@
 }
 .cluster-store-card > .btn {
   margin-top: auto;
-  white-space: normal;
 }
 .cluster-store-address {
   display: block;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
-  line-height: 1.5;
 }

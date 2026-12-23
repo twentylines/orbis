@@ -350,8 +350,8 @@ test('Store install opens with required fields, keeps actions fixed and submits 
   };
   const fields = Array.from({ length: 10 }, (_, i) => ({
     type: i === 1 ? 'password' : 'text',
-    env_variable: 'FIELD_' + i,
-    label: 'Field ' + i,
+    env_variable: `FIELD_${i}`,
+    label: `Field ${i}`,
     required: i < 2,
   }));
   const version = {
@@ -359,7 +359,7 @@ test('Store install opens with required fields, keeps actions fixed and submits 
     type: 'text',
     env_variable: 'VERSION',
     required: true,
-    options: Array.from({ length: 15 }, (_, i) => ({ label: 'Version ' + i, value: String(i) })),
+    options: Array.from({ length: 15 }, (_, i) => ({ label: `Version ${i}`, value: String(i) })),
   };
   const disk = { type: 'text', label: 'Disk Size', env_variable: 'DISK_SIZE', required: true, placeholder: '16' };
   const other = { ...app, name: 'Calendar', id: 'calendar', urn: 'calendar:local' };
@@ -374,7 +374,7 @@ test('Store install opens with required fields, keeps actions fixed and submits 
       return route.fulfill({ json: { tasks: [], sampledAt: new Date().toISOString(), storage: 'persistent', retentionDays: 30, limit: 300 } });
     if (path === '/api/marketplace/apps/search') return route.fulfill({ json: { data: [app, other], total: 2 } });
     if (path === '/api/marketplace/enabled') return route.fulfill({ json: { appStores: [] } });
-    if (path === '/api/apps/' + app.urn) {
+    if (path === `/api/apps/${app.urn}`) {
       await gate;
       return route.fulfill({
         json: {
@@ -383,7 +383,7 @@ test('Store install opens with required fields, keeps actions fixed and submits 
         },
       });
     }
-    if (path === '/api/app-lifecycle/' + app.urn + '/install') {
+    if (path === `/api/app-lifecycle/${app.urn}/install`) {
       installs.push(route.request().postDataJSON());
       return route.fulfill({ json: { success: true } });
     }
@@ -471,11 +471,11 @@ test('Template sync checks again on each request and only applies changes after 
       return route.fulfill({ json: { tasks: [], sampledAt: new Date().toISOString(), storage: 'persistent', retentionDays: 30, limit: 300 } });
     if (path === '/api/marketplace/apps/search') return route.fulfill({ json: { data: [app], total: 1 } });
     if (path === '/api/marketplace/enabled') return route.fulfill({ json: { appStores: [] } });
-    if (path === '/api/apps/' + app.urn)
+    if (path === `/api/apps/${app.urn}`)
       return route.fulfill({ json: { info: { ...app, description: 'Local notes' }, metadata: {}, app: { ...app, status: 'stopped', config: {} } } });
-    if (path === '/api/apps/' + app.urn + '/template/diff')
+    if (path === `/api/apps/${app.urn}/template/diff`)
       return route.fulfill({ json: { hasChanges: comparison, current: 'a', template: 'b', localVersion: 1, templateVersion: 2 } });
-    if (path === '/api/apps/' + app.urn + '/template/sync') {
+    if (path === `/api/apps/${app.urn}/template/sync`) {
       syncs++;
       return route.fulfill({ json: { success: true } });
     }
@@ -675,11 +675,11 @@ test('Updates centres visible icon strokes against tab and action labels', async
   expect(Math.max(...offsets)).toBeLessThan(0.4);
 });
 
-test('Add custom app fades through blur without sliding or stacking pages', async ({ page }) => {
+test('Add custom app fades through blur without sliding or stacking pages', async ({ page, isMobile }) => {
   await page.goto('/apps');
   await expect(page.locator('[data-initial-startup]')).toHaveCount(0);
   const open = page.locator('.app-library-empty-actions button').first();
-  const close = page.locator('.custom-app-create-close');
+  const close = page.locator(isMobile ? '.desktop-dock-back' : '.custom-app-create-close');
   await page.evaluate(() => {
     const animate = Element.prototype.animate;
     Element.prototype.animate = function (frames, options) {
@@ -761,7 +761,8 @@ test('the dashboard keeps the shutdown screen after Sentinel loses the controlle
   await expect(page.getByText('Reconnecting to Orbis')).toHaveCount(0);
 });
 
-test('the Orbis shortcut keeps one glass layer through the Home entrance', async ({ page }) => {
+test('the Orbis shortcut keeps one glass layer through the Home entrance', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop top bar');
   test.skip(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), 'Motion disabled');
   await page.goto('/apps');
   await expect(page.locator('[data-initial-startup]')).toHaveCount(0);
@@ -831,7 +832,7 @@ test('Stop download cancels only the displayed install request', async ({ page }
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     if (path === '/api/marketplace/apps/search') return route.fulfill({ json: { data: [app], total: 1 } });
     if (path === '/api/marketplace/enabled') return route.fulfill({ json: { appStores: [] } });
-    if (path === '/api/apps/' + app.urn)
+    if (path === `/api/apps/${app.urn}`)
       return route.fulfill({ json: { info: { ...app, description: 'Bitcoin' }, metadata: {}, app: { ...app, status: 'installing', config: {} } } });
     if (path.startsWith('/api/app-lifecycle/')) {
       if (route.request().method() !== 'GET') {
@@ -851,7 +852,7 @@ test('Stop download cancels only the displayed install request', async ({ page }
   const dialog = page.getByRole('dialog', { name: 'Stop download?' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Stop download' }).click();
-  await expect.poll(() => writes).toEqual(['/api/app-lifecycle/' + app.urn + '/jobs/' + requestId + '/cancel']);
+  await expect.poll(() => writes).toEqual([`/api/app-lifecycle/${app.urn}/jobs/${requestId}/cancel`]);
 });
 
 test('Task centre keeps its glass steady from insertion through the entrance', async ({ page }) => {
@@ -957,7 +958,8 @@ test('Monitor navigation uses the quiet selection while chart ranges retain the 
   expect(await range.evaluate(fill)).not.toBe('');
 });
 
-test('a missed background check keeps Settings mounted and categories stable', async ({ page }) => {
+test('a missed background check keeps Settings mounted and categories stable', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop sidebar');
   await page.goto('/dashboard');
   await page.locator('.desktop-dock-item[href="/settings"]').click();
   const list = page.locator('.settings-category-list');
@@ -969,14 +971,112 @@ test('a missed background check keeps Settings mounted and categories stable', a
     await expect(list).toHaveCSS('row-gap', '4px');
     expect(await list.evaluate((node) => node.scrollHeight)).toBe(height);
   }
+  const name = page.locator('.settings-category-panel:not([hidden]) input[type="text"]:visible').first();
+  await name.fill('Unsaved name');
   let calls = 0;
   await page.route('**/api/system/operation-status*', (route) =>
-    ++calls === 1 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { state: 'idle' } }),
+    ++calls <= 2 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { state: 'idle' } }),
+  );
+  let checks = 0;
+  await page.route('**/api/user-context*', (route) => (++checks === 1 ? undefined : route.fallback()));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Orbis will continue where you left off.')).toBeVisible({ timeout: 12000 });
+  await expect.poll(() => calls, { timeout: 12000 }).toBeGreaterThan(2);
+  await expect.poll(() => checks, { timeout: 12000 }).toBeGreaterThan(1);
+  await expect(page.getByText('Orbis will continue where you left off.')).toHaveCount(0);
+  await expect(list).toBeVisible();
+  await expect(name).toHaveValue('Unsaved name');
+  expect(await initial?.evaluate((node) => node.isConnected)).toBe(true);
+});
+
+test('a short outage keeps an unfinished custom app', async ({ page }) => {
+  await page.goto('/apps');
+  await page.locator('.app-library-empty-actions button').first().click();
+  const name = page.locator('.custom-app-create-page input').first();
+  await name.fill('Unfinished');
+  let calls = 0;
+  await page.route('**/api/system/operation-status*', (route) =>
+    ++calls <= 2 ? route.fulfill({ status: 503 }) : route.fulfill({ json: { state: 'idle' } }),
   );
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect.poll(() => calls, { timeout: 8000 }).toBeGreaterThan(1);
-  await expect(list).toBeVisible();
-  expect(await initial?.evaluate((node) => node.isConnected)).toBe(true);
+  await expect.poll(() => calls, { timeout: 12000 }).toBeGreaterThan(2);
+  await expect(page.getByText('Orbis will continue where you left off.')).toHaveCount(0);
+  await expect(name).toHaveValue('Unfinished');
+});
+
+test('sections of the menu bar scroll only when a screen is too short for them', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'Phone menu bar');
+  for (const [viewport, scrolls] of [
+    [{ width: 390, height: 844 }, false],
+    [{ width: 320, height: 240 }, true],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/settings?tab=about');
+    const current = page.locator('.desktop-dock-item[href="/settings"]');
+    await expect(current).toHaveAttribute('aria-expanded', 'false');
+    await current.focus();
+    await page.keyboard.press('Enter');
+    const list = page.locator('.desktop-dock-sections');
+    await expect(list).toHaveCSS('opacity', '1');
+    expect(await list.evaluate((node) => node.hasAttribute('data-scrolls'))).toBe(scrolls);
+    const items = list.getByRole('button');
+    await expect(items.filter({ hasText: 'About' })).toBeInViewport({ ratio: 1 });
+    await expect(items.filter({ hasText: 'About' })).toBeFocused();
+    if (scrolls) expect(await list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+    await items.first().focus();
+    await expect(items.first()).toBeInViewport({ ratio: 1 });
+    await expect
+      .poll(() =>
+        items.first().evaluate((node) => {
+          const { left, top, width, height } = node.getBoundingClientRect();
+          return document.elementFromPoint(left + width / 2, top + height / 2) === node;
+        }),
+      )
+      .toBe(true);
+  }
+});
+
+test('settings headings and categories stay aligned on wide and narrow windows', async ({ page }) => {
+  const offCentre = (selector: string, icon: string, label: string) =>
+    page.locator(`${selector}:visible`).evaluateAll(
+      (rows, [icon, label]) =>
+        rows.map((row) => {
+          const middle = (part: string) => {
+            const box = row.querySelector(part)?.getBoundingClientRect();
+            if (!box) throw new Error(`Missing ${part}`);
+            return box.y + box.height / 2;
+          };
+          return Math.abs(middle(icon) - middle(label));
+        }),
+      [icon, label],
+    );
+  const edges = (selector: string) =>
+    page
+      .locator(`${selector}:visible`)
+      .evaluateAll((rows) => rows.map((row) => [row.getBoundingClientRect().left, row.getBoundingClientRect().right].map(Math.round).join()));
+  const measure = async (heading: [string, string, string], row: [string, string, string]) => {
+    await expect(page.locator(`${heading[0]}:visible`)).toHaveCount(1);
+    await page.evaluate(() => document.fonts.ready);
+    for (const part of [heading, row]) {
+      await expect.poll(async () => Math.max(...(await offCentre(...part)))).toBeLessThanOrEqual(1);
+    }
+    const sides = await edges(row[0]);
+    expect(sides.length).toBeGreaterThan(8);
+    expect(new Set(sides).size).toBe(1);
+    const cut = await page
+      .locator(`${row[0]}:visible strong`)
+      .evaluateAll((labels) => labels.filter((label) => label.scrollWidth > label.clientWidth + 1 && label.clientWidth > 0).length);
+    expect(cut).toBe(0);
+  };
+  const heading: [string, string, string] = ['.desktop-page-heading', '.desktop-window-icon', '.desktop-page-label h1'];
+  await page.setViewportSize({ width: 1440, height: 940 });
+  await page.goto('/settings?tab=general');
+  await measure(heading, ['.settings-category-list > button', 'svg', 'strong']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/settings');
+  await measure(heading, ['.settings-index-card', '.settings-index-icon', 'span:last-child']);
+  await page.locator('[data-settings-section="security"]').click();
+  await expect.poll(async () => Math.max(...(await offCentre('.settings-mobile-heading', '.desktop-window-icon', 'h2')))).toBeLessThanOrEqual(1);
 });
 
 test('settings labels share the centre of their controls', async ({ page }) => {
@@ -1054,7 +1154,8 @@ test('settings labels share the centre of their controls', async ({ page }) => {
   }
 });
 
-test('CPU and Memory stay centred when sorting by pointer and keyboard', async ({ page }) => {
+test('CPU and Memory stay centred when sorting by pointer and keyboard', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'Desktop sidebar');
   await page.goto('/dashboard');
   await page.locator('.desktop-dock-item[href="/monitor"]').click();
   await page.getByRole('tab', { name: 'Usage', exact: true }).click();

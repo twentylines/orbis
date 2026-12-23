@@ -1,18 +1,13 @@
+import { isRecord } from '@/common/values';
 import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
-import { eq, gt, lt, lte, major, rcompare, valid } from 'semver';
+import { eq, gt, lte, rcompare, valid } from 'semver';
 import {
   isPublishedOrbisReleaseTag,
   isStableOrbisReleaseTag,
   releaseAllowedOnChannel,
   type OrbisReleaseChannel,
 } from '@runtipi/common/schemas/orbis-release-channel';
-import {
-  CORE_RELEASE_MANIFEST,
-  QUALIFIED_CORE_RELEASE_MANIFEST,
-  QUALIFIED_CORE_BASE,
-  coreReleaseManifestUrl,
-  readCoreReleaseManifest,
-} from './core-release-manifest';
+import { CORE_RELEASE_MANIFEST, RELEASE_PACKAGE, coreReleaseManifestUrl } from './core-release-manifest';
 
 const REPO = 'twentylines/orbis';
 const CACHE_MS = 60 * 1000;
@@ -23,6 +18,7 @@ const HISTORY_LIMIT = 100;
 
 export type OrbisRelease = {
   tag: string;
+  name?: string;
   publishedAt: string | null;
   body: string;
   url: string;
@@ -30,8 +26,6 @@ export type OrbisRelease = {
   kind?: 'feature' | 'maintenance';
   priority?: 'critical';
   criticalThrough?: string;
-  minimumOtaVersion?: string;
-  installerRequired?: true;
   installedStatus?: 'deprecated' | 'critical';
 };
 
@@ -71,6 +65,7 @@ export function withCumulativeCriticalPriority(
 
 export function parseOrbisReleaseNotes(notes: string): {
   body: string;
+  name?: string;
   kind: 'feature' | 'maintenance';
   priority?: 'critical';
   criticalThrough?: string;
@@ -79,8 +74,15 @@ export function parseOrbisReleaseNotes(notes: string): {
   let kind: 'feature' | 'maintenance' = 'maintenance';
   let critical = false;
   let criticalThrough: string | undefined;
+  let name: string | undefined;
   const seen = new Set<string>();
-  for (let index = 0; index < 3; index++) {
+  for (let index = 0; index < 4; index++) {
+    const named = body.match(/^[\t ]*<!--[\t ]*orbis-release-name:[\t ]*([^<>\r\n]{1,60}?)[\t ]*-->[\t ]*\r?\n*/);
+    if (named && !name) {
+      name = named[1];
+      body = body.slice(named[0].length);
+      continue;
+    }
     const metadata = body.match(
       /^[\t ]*<!--[\t ]*(orbis-release-kind|orbis-update-priority|orbis-critical-through):[\t ]*(feature|maintenance|critical|normal|v[^\s<>]{1,80})[\t ]*-->[\t ]*\r?\n*/,
     );
@@ -97,13 +99,10 @@ export function parseOrbisReleaseNotes(notes: string): {
   return {
     body: body.replace(/\n\nImage: ghcr\.io\/twentylines\/orbis@sha256:[a-f0-9]{64}\s*$/, ''),
     kind,
+    ...(name ? { name } : {}),
     ...(critical ? { priority: 'critical' as const } : {}),
     ...(criticalThrough ? { criticalThrough } : {}),
   };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
 }
 
 function releaseFromMetadata(value: unknown): OrbisRelease | null {
@@ -117,30 +116,20 @@ function releaseFromMetadata(value: unknown): OrbisRelease | null {
     return null;
   }
   const tag = value.tag_name;
-  const manifests = Array.isArray(value.assets)
-    ? value.assets.filter(
-        (asset: unknown) => isRecord(asset) && (asset.name === CORE_RELEASE_MANIFEST || asset.name === QUALIFIED_CORE_RELEASE_MANIFEST),
-      )
-    : [];
-  const manifest = manifests.length === 1 && manifests[0]?.state === 'uploaded' ? manifests[0].name : null;
+  const assets: unknown[] = Array.isArray(value.assets) ? value.assets : [];
+  const installable = [CORE_RELEASE_MANIFEST, RELEASE_PACKAGE].every((name) =>
+    assets.some((asset) => isRecord(asset) && asset.name === name && asset.state === 'uploaded'),
+  );
   return {
     tag,
     publishedAt: typeof value.published_at === 'string' && Number.isFinite(Date.parse(value.published_at)) ? value.published_at : null,
     ...parseOrbisReleaseNotes(typeof value.body === 'string' && value.body.length <= 64 * 1024 ? value.body : ''),
     url: `https://github.com/${REPO}/releases/tag/${tag}`,
-    imageManifestUrl:
-      manifest === CORE_RELEASE_MANIFEST || (manifest === QUALIFIED_CORE_RELEASE_MANIFEST && value.draft === false)
-        ? coreReleaseManifestUrl(tag, manifest)
-        : null,
+    imageManifestUrl: installable ? coreReleaseManifestUrl(tag) : null,
   };
 }
 
-function releaseFromManifest(
-  value: string,
-  tag: string,
-  channel: OrbisReleaseChannel,
-  qualified: boolean,
-): Pick<OrbisRelease, 'priority' | 'criticalThrough' | 'minimumOtaVersion'> | null {
+function releaseFromManifest(value: string, tag: string, channel: OrbisReleaseChannel): Pick<OrbisRelease, 'priority' | 'criticalThrough'> | null {
   const releaseChannel = isStableOrbisReleaseTag(tag) ? 'stable' : 'nightly';
   let manifest: unknown;
   try {
@@ -155,19 +144,12 @@ function releaseFromManifest(
     manifest.tag !== tag ||
     typeof manifest.commit !== 'string' ||
     !/^[0-9a-f]{40}$/.test(manifest.commit) ||
-    (qualified &&
-      (manifest.runtipiCompatibility !== QUALIFIED_CORE_BASE ||
-        manifest.installationProtocol !== 'orbis.installation-state.v1' ||
-        typeof manifest.digest !== 'string' ||
-        !/^sha256:[0-9a-f]{64}$/.test(manifest.digest))) ||
     !releaseAllowedOnChannel(tag, channel) ||
     (manifest.releaseChannel !== undefined && manifest.releaseChannel !== releaseChannel) ||
     (manifest.updatePriority !== undefined && manifest.updatePriority !== 'normal' && manifest.updatePriority !== 'critical')
   ) {
     return null;
   }
-  const minimumOtaVersion = manifest.minimumOtaVersion;
-  if (minimumOtaVersion !== undefined && (!isPublishedOrbisReleaseTag(minimumOtaVersion) || !lt(minimumOtaVersion, tag))) return null;
   const criticalThrough = manifest.criticalThrough;
   const validMarker =
     typeof criticalThrough === 'string' &&
@@ -177,7 +159,6 @@ function releaseFromManifest(
     lte(criticalThrough, tag);
   if (criticalThrough !== undefined && criticalThrough !== null && !validMarker) return null;
   return {
-    ...(minimumOtaVersion ? { minimumOtaVersion } : {}),
     ...(manifest.updatePriority === 'critical' ? { priority: 'critical' as const } : {}),
     ...(validMarker ? { criticalThrough: criticalThrough as string } : {}),
   };
@@ -194,14 +175,6 @@ function tagsFromAtom(feed: string): Array<{ tag: string; publishedAt: string | 
     if (tags.length === 10) break;
   }
   return tags;
-}
-
-export function latestTagFromAtom(feed: string, channel: OrbisReleaseChannel = 'stable'): { tag: string; publishedAt: string | null } | null {
-  return (
-    tagsFromAtom(feed)
-      .filter((entry) => releaseAllowedOnChannel(entry.tag, channel))
-      .sort((a, b) => rcompare(a.tag, b.tag))[0] ?? null
-  );
 }
 
 class ReleaseResourceError extends Error {
@@ -268,12 +241,7 @@ export class OrbisReleaseService {
       try {
         const metadata = JSON.parse(await this.request(`https://api.github.com/repos/${REPO}/releases/latest`, 'GET', 1024 * 1024, 3_000));
         const release = releaseFromMetadata(metadata);
-        if (release && releaseAllowedOnChannel(release.tag, channel) && release.imageManifestUrl) {
-          if (release.imageManifestUrl !== coreReleaseManifestUrl(release.tag, QUALIFIED_CORE_RELEASE_MANIFEST)) return release;
-          const manifest = await this.optional(release.imageManifestUrl, 16 * 1024, 3_000);
-          const facts = manifest === null ? null : releaseFromManifest(manifest, release.tag, channel, true);
-          if (facts) return { ...release, ...facts };
-        }
+        if (release && releaseAllowedOnChannel(release.tag, channel) && release.imageManifestUrl) return release;
       } catch (error) {
         if (error instanceof ReleaseResourceError && error.status === 404) return null;
       }
@@ -290,10 +258,10 @@ export class OrbisReleaseService {
         const notesUrl = `https://raw.githubusercontent.com/${REPO}/${tag}/releases/${tag}.md`;
         const [body, manifest] = await Promise.all([
           previous ? Promise.resolve(previous.body) : this.optional(notesUrl, 64 * 1024),
-          readCoreReleaseManifest(tag, (url) => this.optional(url, 16 * 1024)),
+          this.optional(coreReleaseManifestUrl(tag), 16 * 1024),
         ]);
-        const facts = manifest && releaseFromManifest(manifest.body, tag, channel, manifest.qualified);
-        const installableManifest = facts && manifest ? manifest.url : null;
+        const facts = manifest && releaseFromManifest(manifest, tag, channel);
+        const installableManifest = facts ? coreReleaseManifestUrl(tag) : null;
         if (previous) {
           if (installableManifest) return { ...previous, ...facts, imageManifestUrl: installableManifest };
           this.cached.delete(channel);
@@ -354,17 +322,16 @@ export class OrbisReleaseService {
           if (!entry || !valid(entry.tag)) continue;
           const [body, manifest] = await Promise.all([
             this.optional(`https://raw.githubusercontent.com/${REPO}/${entry.tag}/releases/${entry.tag}.md`, 64 * 1024, 3_000),
-            readCoreReleaseManifest(entry.tag, (url) => this.optional(url, 16 * 1024, 3_000)),
+            this.optional(coreReleaseManifestUrl(entry.tag), 16 * 1024, 3_000),
           ]);
-          const manifestMetadata =
-            manifest && releaseFromManifest(manifest.body, entry.tag, isStableOrbisReleaseTag(entry.tag) ? 'stable' : 'nightly', manifest.qualified);
+          const manifestMetadata = manifest && releaseFromManifest(manifest, entry.tag, isStableOrbisReleaseTag(entry.tag) ? 'stable' : 'nightly');
           if (!manifest || !manifestMetadata) continue;
           releases.push({
             ...entry,
             ...parseOrbisReleaseNotes(body ?? ''),
             ...(manifestMetadata?.criticalThrough ? { criticalThrough: manifestMetadata.criticalThrough } : {}),
             ...(manifestMetadata?.priority ? { priority: manifestMetadata.priority } : {}),
-            imageManifestUrl: manifest.url,
+            imageManifestUrl: coreReleaseManifestUrl(entry.tag),
             url: `https://github.com/${REPO}/releases/tag/${entry.tag}`,
           });
         }
@@ -461,16 +428,6 @@ export class OrbisReleaseService {
       release = (await this.pending.get(channel)) as OrbisRelease | null;
     }
     const installed = process.env.ORBIS_VERSION;
-    if (
-      release &&
-      installed &&
-      valid(installed) &&
-      valid(release.tag) &&
-      gt(release.tag, installed) &&
-      (major(release.tag) !== major(installed) || (release.minimumOtaVersion && lt(installed, release.minimumOtaVersion)))
-    ) {
-      release = { ...release, installerRequired: true };
-    }
     if (
       !release ||
       release.priority === 'critical' ||

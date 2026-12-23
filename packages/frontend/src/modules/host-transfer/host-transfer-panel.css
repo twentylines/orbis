@@ -1,85 +1,21 @@
-.host-transfer-panel {
+.host-transfer-entry {
   display: grid;
+  gap: 16px;
   min-width: 0;
-  gap: 20px;
-  margin-top: 32px;
+  margin-top: 28px;
   padding-top: 28px;
   border-top: 1px solid var(--desktop-line);
 }
-.host-transfer-panel[data-embedded="true"] {
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.host-transfer-panel :is(h2, h3, p) {
+.host-transfer-entry :is(h2, p) {
   margin: 0;
 }
-.host-transfer-panel h2 {
+.host-transfer-entry h2 {
   font-size: 1.1875rem;
   line-height: 1.4;
 }
-.host-transfer-panel h3 {
-  font-size: 1.0625rem;
-  line-height: 1.4;
-}
-.host-transfer-panel :is(p, small, output) {
+.host-transfer-entry p {
   color: var(--desktop-muted);
   line-height: 1.55;
-}
-.host-transfer-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-}
-.host-transfer-stage,
-.host-transfer-form,
-.host-transfer-job {
-  display: grid;
-  min-width: 0;
-  gap: 18px;
-}
-.host-transfer-stage {
-  animation: host-transfer-enter 240ms ease-out;
-}
-.host-transfer-stage[data-direction="-1"] {
-  --transfer-direction: -1;
-}
-.host-transfer-job {
-  padding: 20px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--desktop-surface) 72%, transparent);
-}
-.host-transfer-fields {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-}
-.host-transfer-fields > div {
-  min-width: 0;
-}
-.host-transfer-panel .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 44px;
-  max-width: 100%;
-  padding: 10px 16px;
-  white-space: normal;
-  text-align: center;
-  line-height: 1.45;
-}
-.host-transfer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 12px;
-}
-.host-transfer-actions > .btn {
-  flex: 1 1 180px;
 }
 .host-transfer-fingerprint {
   display: grid;
@@ -116,120 +52,6 @@
 .host-transfer-confirm.form-check > .form-check-input {
   margin-top: 0.2em;
 }
-.host-transfer-panel :is(input, select) {
-  max-width: 100%;
-  min-width: 0;
-}
-.host-transfer-panel :is(button, input, select):focus-visible {
-  scroll-margin-block: 20px;
-}
-.host-transfer-panel .alert {
-  margin: 0;
-}
-.host-transfer-nearby {
-  min-width: 0;
-  width: 100%;
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
-.host-transfer-nearby .nearby-servers {
-  margin: 0;
-}
-@keyframes host-transfer-enter {
-  from {
-    opacity: 0;
-    transform: translateX(calc(var(--transfer-direction, 1) * 12px));
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
-@media (max-width: 520px) {
-  .host-transfer-job {
-    padding: 16px;
-  }
-  .host-transfer-actions > .btn {
-    flex-basis: 100%;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .host-transfer-stage {
-    animation: none;
-  }
-}
-body[data-motion="reduced"] .host-transfer-stage,
-.orbis-setup[data-reduced="true"] .host-transfer-stage {
-  animation: none;
-}
-
-.host-transfer-source-summary {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-  padding-block: 4px;
-}
-.host-transfer-source-summary > span {
-  color: var(--desktop-muted);
-}
-.host-transfer-nearby > fieldset {
-  min-width: 0;
-  margin: 16px 0 0;
-  padding: 0;
-  border: 0;
-  animation: host-transfer-enter 240ms ease-out;
-}
-.host-transfer-panel[data-embedded="true"] .host-transfer-job {
-  border: 0;
-  padding: 0;
-  background: none;
-}
-:root[data-orbis-effects="low"] .host-transfer-stage,
-:root[data-orbis-effects="low"] .host-transfer-nearby > fieldset,
-body[data-motion="reduced"] .host-transfer-nearby > fieldset,
-.orbis-setup[data-reduced="true"] .host-transfer-nearby > fieldset {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .host-transfer-nearby > fieldset {
-    animation: none;
-  }
-}
-
-.host-transfer-panel .alert-danger {
-  animation: host-transfer-enter 180ms ease-out;
-}
-:root[data-orbis-effects="low"] .host-transfer-panel .alert-danger,
-body[data-motion="reduced"] .host-transfer-panel .alert-danger,
-.orbis-setup[data-reduced="true"] .host-transfer-panel .alert-danger {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .host-transfer-panel .alert-danger {
-    animation: none;
-  }
-}
-
-.host-transfer-entry {
-  display: grid;
-  min-width: 0;
-  gap: 16px;
-  margin-top: 28px;
-  padding-top: 28px;
-  border-top: 1px solid var(--desktop-line);
-}
-.host-transfer-entry :is(h2, p) {
-  margin: 0;
-}
-.host-transfer-entry h2 {
-  font-size: 1.1875rem;
-  line-height: 1.4;
-}
-.host-transfer-entry p {
-  color: var(--desktop-muted);
-  line-height: 1.55;
-}
 .host-transfer-entry-actions {
   display: flex;
   flex-wrap: wrap;
@@ -244,20 +66,9 @@ body[data-motion="reduced"] .host-transfer-panel .alert-danger,
   min-width: 0;
   padding-top: 0;
 }
-.host-transfer-window .host-transfer-heading {
-  gap: 12px;
-}
-.host-transfer-window .host-transfer-panel {
-  padding: 0;
-  margin: 0;
-  border: 0;
-}
+
 @media (max-width: 520px) {
   .host-transfer-entry-actions > button {
     flex: 1 1 100%;
   }
-}
-
-.host-transfer-panel[data-reduced="true"] :is(.host-transfer-stage, .host-transfer-nearby > fieldset, .alert-danger) {
-  animation: none;
 }

@@ -80,14 +80,6 @@ export class AppStoreRepository {
     return store;
   }
 
-  public async enableAppStore(slug: string) {
-    return this.databaseService.db.update(appStore).set({ enabled: true }).where(eq(appStore.slug, slug));
-  }
-
-  public async disableAppStore(slug: string) {
-    return this.databaseService.db.update(appStore).set({ enabled: false }).where(eq(appStore.slug, slug));
-  }
-
   public async getAppCountForStore(slug: string) {
     const res = await this.databaseService.db.select({ count: count() }).from(app).where(eq(app.appStoreSlug, slug));
     return res[0];

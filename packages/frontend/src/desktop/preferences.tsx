@@ -1,9 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
-import { useThemePack } from '@/modules/theme-packs/use-theme-pack';
-import { applyThemePackRuntime, themePackAppearance } from '@/modules/theme-packs/theme-pack-runtime';
 import { applyFrameworkShellPalette, type FrameworkShellAppearance } from '@/modules/theme-packs/framework-shell-palette';
-import '@/modules/theme-packs/theme-pack-runtime.css';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
@@ -50,7 +47,6 @@ import {
 import { validHiddenRecommendationCategories, type StoreRecommendationCategory } from '@/modules/app/components/store-discover/store-recommendations';
 import { clientStatusHintEvent } from '@/components/recovery-progress/operation-status';
 import { beginResetStartup } from '@/components/startup/reset-startup';
-import { themePacksChanged } from '@/modules/theme-packs/theme-packs-api';
 
 export const widgetIds = ['applications', 'activity', 'storage', 'attention'] as const;
 export type WidgetId = (typeof widgetIds)[number];
@@ -101,32 +97,8 @@ const STORAGE_KEY = preferenceStorageKey;
 
 type StoredWorkspacePreferences = Omit<WorkspacePreferences, 'pinnedApps' | 'showAllApps'> &
   Partial<Pick<WorkspacePreferences, 'pinnedApps' | 'showAllApps'>>;
-type StoredDesktopPreferences = Omit<
-  DesktopPreferences,
-  | 'mode'
-  | 'wallpaper'
-  | 'workspace'
-  | 'windows'
-  | 'appearance'
-  | 'appLaunch'
-  | 'wallpaperMode'
-  | 'wallpaperPreset'
-  | 'showStoreRecommendations'
-  | 'hiddenStoreRecommendationCategories'
-> &
-  Partial<
-    Pick<
-      DesktopPreferences,
-      | 'mode'
-      | 'wallpaper'
-      | 'windows'
-      | 'appLaunch'
-      | 'wallpaperMode'
-      | 'wallpaperPreset'
-      | 'showStoreRecommendations'
-      | 'hiddenStoreRecommendationCategories'
-    >
-  > & {
+type StoredDesktopPreferences = Pick<DesktopPreferences, 'serverName' | 'preset' | 'density'> &
+  Partial<Omit<DesktopPreferences, 'workspace' | 'appearance'>> & {
     workspace?: StoredWorkspacePreferences;
     appearance?: typeof desktopAppearanceSchema.infer;
   };
@@ -218,14 +190,11 @@ function readPreferenceCache() {
   }
 }
 
-export function readCachedDesktopPreferences(): DesktopPreferences {
-  return readPreferenceCache().preferences;
-}
+export const readCachedDesktopPreferences = () => readPreferenceCache().preferences;
 
 export type PreferenceContext = {
   preferences: DesktopPreferences;
   resolvedMode: ResolvedColourMode;
-  activeThemePack: { id: string; version: string; name: string } | null;
   frameworkAppearanceMode: FrameworkShellAppearance['mode'];
   setFrameworkAppearance: (appearance: FrameworkShellAppearance | null) => void;
   cacheAvailable: boolean;
@@ -271,6 +240,21 @@ function onboardingStatus(value: unknown) {
   };
 }
 
+async function readServerPreferences(signal: AbortSignal) {
+  const [preferences, setup] = await Promise.all(
+    ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
+      const response = await dashboardFetch(url, { credentials: 'include', cache: 'no-store', signal });
+      if (!response.ok) throw new Error('Preference load failed');
+      return { headers: response.headers, value: (await response.json()) as unknown };
+    }),
+  );
+  if (!preferences || !setup || !isPreferences(preferences.value)) throw new Error('Invalid server preferences');
+  const status = onboardingStatus(setup.value);
+  const generation = preferences.headers.get('X-Orbis-Reset-Generation');
+  if (generation !== null && generation !== (status.generation ?? 'none')) throw new Error('Preference generation changed');
+  return { value: preferences.value, status, capabilities: preferences.headers.get('X-Orbis-Preference-Capabilities') };
+}
+
 function mergeAppearance(previous: DesktopAppearance, patch: Partial<DesktopAppearance>): DesktopAppearance {
   const next = { ...previous, ...patch };
   for (const key of ['lightMaterial', 'darkMaterial'] as const) {
@@ -288,7 +272,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const [requiresFreshRestore] = useState(
     () => startupOperation === 'restore' || (typeof document !== 'undefined' && document.documentElement.dataset.orbisOperationBoot === 'restore'),
   );
-  const legacyTheme = useThemePack(isLoggedIn);
   const [cache] = useState(readPreferenceCache);
   const [preferences, setPreferences] = useState(cache.preferences);
   const currentPreferences = useRef(preferences);
@@ -316,7 +299,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const frameworkAppearanceMode =
     frameworkAppearance?.mode ?? (capabilities.frameworkSelected || capabilities.frameworkDefault ? 'default' : 'inherit');
   const frameworkPalette = frameworkAppearance?.mode === 'framework' ? frameworkAppearance.palette : null;
-  const themePack = frameworkAppearanceMode === 'inherit' ? legacyTheme : null;
   const setFrameworkAppearance = useCallback(
     (appearance: FrameworkShellAppearance | null) => {
       if (sessionAbortSignal.aborted) return;
@@ -334,15 +316,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const capabilityRef = useRef(capabilities);
   const acceptCapabilities = useCallback((header: string | null) => {
     capabilityRef.current = workspaceCapabilities(header);
-    setCapabilities((current) =>
-      current.toolbarOrder === capabilityRef.current.toolbarOrder &&
-      current.workspaceLayout === capabilityRef.current.workspaceLayout &&
-      current.frameworkThemes === capabilityRef.current.frameworkThemes &&
-      current.frameworkSelected === capabilityRef.current.frameworkSelected &&
-      current.frameworkDefault === capabilityRef.current.frameworkDefault
-        ? current
-        : capabilityRef.current,
-    );
+    setCapabilities((current) => (JSON.stringify(current) === JSON.stringify(capabilityRef.current) ? current : capabilityRef.current));
   }, []);
   const restoreReadiness = restoredPreferencesState(requiresFreshRestore, isLoggedIn, serverReady, loadError);
   useStartupReady(!booting && restoreReadiness !== 'waiting' && !(isLoggedIn && ['/login', '/register', '/reset-password'].includes(pathname)));
@@ -390,7 +364,22 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     () => isCurrentSession() && isLoggedIn && loadedSession.current === sessionEpoch && resetGeneration.current !== undefined,
     [isCurrentSession, isLoggedIn, sessionEpoch],
   );
-  const requestSignal = useCallback(() => AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]), [sessionAbortSignal]);
+  const putPreferences = useCallback(
+    (value: DesktopPreferences, generation: string | null | undefined, keepalive = false) =>
+      dashboardFetch('/api/desktop-preferences', {
+        method: 'PUT',
+        credentials: 'include',
+        keepalive,
+        signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
+        headers: { 'Content-Type': 'application/json', 'X-Orbis-Reset-Generation': generation ?? 'none' },
+        body: JSON.stringify(savePayload(value, capabilityRef.current)),
+      }),
+    [sessionAbortSignal],
+  );
+  const requireUnchanged = (session: boolean, generation: string | null | undefined, subject: string) => {
+    if (!session) throw new Error('Your session changed. Reload your settings before saving.');
+    if (generation !== resetGeneration.current) throw new Error(`Orbis was reset. Reload ${subject} before saving.`);
+  };
   const revealWallpaper = useCallback(
     (colours: WallpaperPresentationColours | null) => {
       if (currentSession.current !== sessionEpoch || resetGeneration.current !== onboardingGeneration) return;
@@ -442,14 +431,10 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       root.dataset.desktopLocalWallpaper = String(displayed.wallpaperMode === 'custom' && Boolean(displayed.appearance.wallpaperImage));
       root.dataset.orbisAppearanceReady = 'true';
       applyFrameworkShellPalette(root, null);
-      applyThemePackRuntime(themePack, effectiveMode, displayed.wallpaperMode === 'theme', !automaticColours?.preset);
       if (frameworkPalette) applyFrameworkShellPalette(root, frameworkPalette);
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
-      applyAppearanceRuntime(
-        frameworkPalette ? { ...personal, themeColour: null, accent: null } : themePackAppearance(themePack, personal),
-        effectiveMode,
-      );
+      applyAppearanceRuntime(frameworkPalette ? { ...personal, themeColour: null, accent: null } : personal, effectiveMode);
     };
     transitionAppearance(
       apply,
@@ -462,7 +447,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         displayed.appearance,
         displayedWallpaper,
         displayed.wallpaperMode,
-        themePack,
         frameworkPalette,
         automaticColours,
       ]),
@@ -488,7 +472,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     displayed.mode,
     displayed.wallpaperMode,
     resolvedMode,
-    themePack,
     frameworkPalette,
     automaticColours,
   ]);
@@ -522,35 +505,16 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     const timer = window.setTimeout(() => controller.abort(), 10000);
     const loadRevision = revision.current;
     const canReplace = loadAttempt === 0 || acknowledgedRevision.current === loadRevision;
-    let preferenceGeneration: string | null = null;
-    let preferenceCapabilities: string | null = null;
     setSyncState('loading');
     setLoadError(false);
-    Promise.all(
-      ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
-        const response = await dashboardFetch(url, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: AbortSignal.any([controller.signal, sessionAbortSignal]),
-        });
-        if (!response.ok) throw new Error('Preference load failed');
-        if (url === '/api/desktop-preferences') {
-          preferenceGeneration = response.headers.get('X-Orbis-Reset-Generation');
-          preferenceCapabilities = response.headers.get('X-Orbis-Preference-Capabilities');
-        }
-        return response.json() as Promise<unknown>;
-      }),
-    )
-      .then(([value, setup]) => {
-        if (!isPreferences(value)) throw new Error('Invalid server preferences');
-        const status = onboardingStatus(setup);
-        if (preferenceGeneration !== null && preferenceGeneration !== (status.generation ?? 'none')) throw new Error('Preference generation changed');
+    readServerPreferences(AbortSignal.any([controller.signal, sessionAbortSignal]))
+      .then(({ value, status, capabilities }) => {
         if (disposed || controller.signal.aborted || !isCurrentSession()) return;
         if (revision.current === loadRevision && canReplace) {
           acknowledgedRevision.current = loadRevision;
           replacePreferences(normalisePreferences(value));
         }
-        acceptCapabilities(preferenceCapabilities);
+        acceptCapabilities(capabilities);
         loadedSession.current = sessionEpoch;
         resetGeneration.current = status.generation;
         setServerReady(true);
@@ -594,28 +558,12 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       reading = true;
       waiting = false;
       const currentRevision = revision.current;
-      let preferenceGeneration: string | null = null;
-      let preferenceCapabilities: string | null = null;
       try {
-        const [value, setup] = await Promise.all(
-          ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
-            const response = await dashboardFetch(url, {
-              credentials: 'include',
-              cache: 'no-store',
-              signal: AbortSignal.any([controller.signal, sessionAbortSignal, AbortSignal.timeout(10_000)]),
-            });
-            if (!response.ok) throw new Error('Preference refresh failed');
-            if (url === '/api/desktop-preferences') {
-              preferenceGeneration = response.headers.get('X-Orbis-Reset-Generation');
-              preferenceCapabilities = response.headers.get('X-Orbis-Preference-Capabilities');
-            }
-            return response.json() as Promise<unknown>;
-          }),
+        const { value, status, capabilities } = await readServerPreferences(
+          AbortSignal.any([controller.signal, sessionAbortSignal, AbortSignal.timeout(10_000)]),
         );
-        const status = onboardingStatus(setup);
-        if (preferenceGeneration !== null && preferenceGeneration !== (status.generation ?? 'none')) throw new Error('Preference generation changed');
-        if (!disposed && canSave() && isPreferences(value)) {
-          acceptCapabilities(preferenceCapabilities);
+        if (!disposed && canSave()) {
+          acceptCapabilities(capabilities);
           const reset = resetGeneration.current !== status.generation;
           if (reset) {
             beginResetStartup('accepted');
@@ -627,7 +575,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
             setPreview(null);
             setWallpaperRevision((previous) => previous + 1);
             setSyncState('saved');
-            window.dispatchEvent(new Event(themePacksChanged));
             window.dispatchEvent(new Event(clientStatusHintEvent));
           }
           setRequiresOnboarding(!status.complete);
@@ -716,14 +663,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const save = async () => {
         if (superseded || !canSave() || saveRevision !== revision.current || generation !== resetGeneration.current) return;
         try {
-          const response = await dashboardFetch('/api/desktop-preferences', {
-            method: 'PUT',
-            credentials: 'include',
-            keepalive: true,
-            signal: requestSignal(),
-            headers: { 'Content-Type': 'application/json', 'X-Orbis-Reset-Generation': generation ?? 'none' },
-            body: JSON.stringify(savePayload(currentPreferences.current, capabilityRef.current)),
-          });
+          const response = await putPreferences(currentPreferences.current, generation, true);
           if (!isCurrentSession()) return;
           if (generation !== resetGeneration.current) return;
           if (!response.ok) throw new Error('Preference save failed');
@@ -740,14 +680,18 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       superseded = true;
       window.clearTimeout(timer);
     };
-  }, [preferences, serverReady, saveQueue, canSave, isCurrentSession, requestSignal]);
+  }, [preferences, serverReady, saveQueue, canSave, isCurrentSession, putPreferences]);
+
+  const recordEdits = (keys: string[]) => {
+    revision.current += 1;
+    for (const key of keys) fieldEdits.current.set(key as keyof DesktopPreferences, revision.current);
+    setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
+  };
 
   const update = (value: Partial<DesktopPreferences>) => {
     if (!canEdit() || completingSetup.current) return;
     if (!isPreferences({ ...currentPreferences.current, ...value })) return;
-    revision.current += 1;
-    for (const key of Object.keys(value)) fieldEdits.current.set(key as keyof DesktopPreferences, revision.current);
-    setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
+    recordEdits(Object.keys(value));
     replacePreferences((previous) => {
       const next = { ...previous, ...value };
       if (value.appearance) next.appearance = { ...value.appearance, wallpaperUnsplash: previous.appearance.wallpaperUnsplash };
@@ -761,33 +705,21 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     const generation = resetGeneration.current;
     setSyncState('saving');
     const write = async () => {
-      if (!canSave()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload your settings before saving.');
+      requireUnchanged(canSave(), generation, 'your settings');
       if (revision.current !== expectedRevision) throw new Error('Settings changed while saving. Try again.');
       const baseline = currentPreferences.current;
       const submittedFieldEdits = new Map(fieldEdits.current);
       const value = makePatch(baseline);
       const next = { ...baseline, ...value };
       if (!isPreferences(next)) throw new Error('Invalid settings. Try again.');
-      const response = await dashboardFetch('/api/desktop-preferences', {
-        method: 'PUT',
-        credentials: 'include',
-        signal: requestSignal(),
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Orbis-Reset-Generation': generation ?? 'none',
-        },
-        body: JSON.stringify(savePayload(next, capabilityRef.current)),
-      });
+      const response = await putPreferences(next, generation);
       if (!response.ok) throw new Error('The settings could not be saved. Try again.');
       if (typeof value.showLogicalProcessors === 'boolean') {
         const saved: unknown = await response.json();
         if (!isPreferences(saved)) throw new Error('The saved preferences could not be verified.');
-        if (typeof value.showLogicalProcessors === 'boolean' && saved.showLogicalProcessors !== value.showLogicalProcessors)
-          throw new Error('The server did not save the logical processor setting.');
+        if (saved.showLogicalProcessors !== value.showLogicalProcessors) throw new Error('The server did not save the logical processor setting.');
       }
-      if (!isCurrentSession()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload your settings before saving.');
+      requireUnchanged(isCurrentSession(), generation, 'your settings');
       const unchanged = revision.current === expectedRevision;
       revision.current++;
       if (unchanged) acknowledgedRevision.current = revision.current;
@@ -809,9 +741,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       setSyncState(unchanged ? 'saved' : 'saving');
       remoteRefresh.current?.();
     };
-    const pending = saveQueue.enqueue(write);
     try {
-      await pending;
+      await saveQueue.enqueue(write);
     } catch (error) {
       if (isCurrentSession() && generation === resetGeneration.current) setSyncState('error');
       throw error;
@@ -828,17 +759,13 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       void commitPatch(() => ({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } })).catch(() => undefined);
       return;
     }
-    revision.current += 1;
-    for (const key of Object.keys(defaultDesktopPreferences)) fieldEdits.current.set(key as keyof DesktopPreferences, revision.current);
-    setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
+    recordEdits(Object.keys(defaultDesktopPreferences));
     replacePreferences({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } });
   };
 
   const updateAppearance = (value: Partial<DesktopAppearance>) => {
     if (!canEdit() || completingSetup.current || !desktopAppearanceSchema.allows(value)) return;
-    revision.current += 1;
-    fieldEdits.current.set('appearance', revision.current);
-    setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
+    recordEdits(['appearance']);
     const { wallpaperUnsplash: _selection, ...appearance } = value;
     replacePreferences((previous) => ({ ...previous, appearance: mergeAppearance(previous.appearance, appearance) }));
   };
@@ -846,9 +773,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const updateWindow = (id: DesktopWindowId, value: DesktopWindowState) => {
     if (!canEdit() || completingSetup.current) return;
     if (!desktopWindowsSchema.allows({ [id]: value })) return;
-    revision.current += 1;
-    fieldEdits.current.set('windows', revision.current);
-    setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
+    recordEdits(['windows']);
     replacePreferences((previous) => ({ ...previous, windows: { ...previous.windows, [id]: value } }));
   };
 
@@ -860,39 +785,28 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     const saveRevision = ++revision.current;
     setSyncState('saving');
     const save = async () => {
-      if (!canSave()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
-      const saved = await dashboardFetch('/api/desktop-preferences', {
-        method: 'PUT',
-        credentials: 'include',
-        signal: requestSignal(),
-        headers: { 'Content-Type': 'application/json', 'X-Orbis-Reset-Generation': generation ?? 'none' },
-        body: JSON.stringify(savePayload(next, capabilityRef.current)),
-      });
-      if (!isCurrentSession()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
+      requireUnchanged(canSave(), generation, 'setup');
+      const saved = await putPreferences(next, generation);
+      requireUnchanged(isCurrentSession(), generation, 'setup');
       if (!saved.ok) throw new Error('Server settings could not be saved. Try again.');
       const captureCompletedSetup = capture ? await capture() : false;
-      if (!isCurrentSession()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
+      requireUnchanged(isCurrentSession(), generation, 'setup');
       const completed = await dashboardFetch('/api/desktop-preferences/onboarding', {
         method: captureCompletedSetup ? 'GET' : 'POST',
         credentials: 'include',
-        signal: requestSignal(),
+        signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
         headers: { 'X-Orbis-Reset-Generation': generation ?? 'none' },
       });
       if (!completed.ok || (await completed.json()).complete !== true) throw new Error('Setup could not be completed. Try again.');
-      if (!isCurrentSession()) throw new Error('Your session changed. Reload your settings before saving.');
-      if (generation !== resetGeneration.current) throw new Error('Orbis was reset. Reload setup before saving.');
+      requireUnchanged(isCurrentSession(), generation, 'setup');
       acknowledgedRevision.current = saveRevision;
       replacePreferences(next);
       setPreview(null);
       setRequiresOnboarding(false);
       setSyncState('saved');
     };
-    const pending = saveQueue.enqueue(save);
     try {
-      await pending;
+      await saveQueue.enqueue(save);
     } catch (error) {
       if (isCurrentSession() && generation === resetGeneration.current) setSyncState('error');
       throw error;
@@ -907,7 +821,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       value={{
         preferences,
         resolvedMode,
-        activeThemePack: themePack ? { id: themePack.id, version: themePack.version, name: themePack.name } : null,
         frameworkAppearanceMode,
         setFrameworkAppearance,
         cacheAvailable,

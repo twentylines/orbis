@@ -62,23 +62,13 @@
   gap: 12px 20px;
   font-size: 0.75rem;
 }
-.app-workspace-docker {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  color: var(--desktop-muted);
-}
 .app-workspace-controls {
   min-width: 0;
   width: 100%;
   max-width: 360px;
 }
 .app-workspace-controls-paired {
-  display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
 }
 .app-workspace-facts {
   display: grid;
@@ -159,13 +149,11 @@
   white-space: normal;
   margin: 12px 20px 24px;
 }
+.app-workspace-controls-paired,
 .app-backup-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-}
-.app-backup-actions .btn {
-  min-height: 40px;
 }
 .app-backup-list {
   list-style: none;
@@ -186,9 +174,6 @@
   align-items: center;
   gap: 10px;
 }
-.app-backup-row-actions .btn {
-  min-height: 40px;
-}
 @container (max-width: 860px) {
   .app-backup-row {
     grid-template-columns: minmax(0, 1fr);
@@ -196,16 +181,6 @@
   .app-backup-row-actions .btn {
     flex: 1 1 auto;
   }
-}
-@container (max-width: 540px) {
-  .app-backups > .card-header > div {
-    width: 100%;
-  }
-  .app-backup-actions .btn {
-    flex: 1 1 112px;
-  }
-}
-@container (max-width: 860px) {
   .app-workspace-hero {
     grid-template-columns: 80px minmax(0, 1fr);
     gap: 20px;
@@ -221,6 +196,14 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@container (max-width: 540px) {
+  .app-backups > .card-header > div {
+    width: 100%;
+  }
+  .app-backup-actions .btn {
+    flex: 1 1 112px;
+  }
+}
 @container (max-width: 420px) {
   .app-workspace-back {
     margin-bottom: 18px;
@@ -232,7 +215,8 @@
   .app-workspace-logo {
     --app-logo-size: 60px;
   }
-  .app-workspace-identity {
+  .app-workspace-identity,
+  .app-workspace-state {
     grid-column: 1 / -1;
   }
   .app-workspace-identity h2 {
@@ -241,9 +225,6 @@
   }
   .app-workspace-identity > p {
     font-size: 0.8125rem;
-  }
-  .app-workspace-state {
-    grid-column: 1 / -1;
   }
   .app-workspace-facts {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));

@@ -3,8 +3,6 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DATA_DIR } from '@/common/constants';
-import { ConfigurationService } from '@/core/config/configuration.service';
-import { EnvUtils } from '@/modules/env/env.utils';
 import { generateSystemEnvFile } from '../env-helpers';
 
 const logger = vi.hoisted(() => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }));
@@ -64,7 +62,7 @@ async function fixture(values: Record<string, string> = {}, settings: Record<str
 async function written() {
   return dotenv.parse(await fs.promises.readFile(envFile, 'utf8'));
 }
-async function snapshotConfigurationFiles() {
+async function _snapshotConfigurationFiles() {
   const paths = [envFile, settingsFile, seedFile];
   return Promise.all(
     paths.map(async (file) => {
@@ -78,7 +76,7 @@ async function snapshotConfigurationFiles() {
     }),
   );
 }
-function watchFilesystemMutations() {
+function _watchFilesystemMutations() {
   return [
     vi.spyOn(fs.promises, 'mkdir'),
     vi.spyOn(fs.promises, 'writeFile'),
@@ -315,87 +313,4 @@ it('leaves passwords and settings precedence unchanged and never logs connection
   const logged = JSON.stringify(Object.values(logger).flatMap((method) => method.mock.calls));
   expect([...Object.values(custom), password].some((value) => logged.includes(value))).toBe(false);
   expect(logger.info).toHaveBeenCalledWith('Generating system env file');
-});
-
-it('computes read-only defaults without creating or modifying configuration files', async () => {
-  const originalEnv = 'ROOT_FOLDER_HOST=/disposable/orbis\nPOSTGRES_PASSWORD=disposable-private-password\nCUSTOM_VALUE=kept';
-  await fixture({ ROOT_FOLDER_HOST: '/disposable/orbis', POSTGRES_PASSWORD: 'disposable-private-password' });
-  await fs.promises.writeFile(envFile, originalEnv);
-  await fs.promises.writeFile(seedFile, 'restored-seed');
-  const before = await snapshotConfigurationFiles();
-  const mutations = watchFilesystemMutations();
-
-  const result = await generateSystemEnvFile({ readOnly: true });
-
-  expect(connectionEquals(result, defaults)).toBe(true);
-  expect(keys.every((key) => process.env[key] === defaults[key])).toBe(true);
-  expect(await snapshotConfigurationFiles()).toEqual(before);
-  expect(mutations.every((mutation) => mutation.mock.calls.length === 0)).toBe(true);
-});
-
-it('uses prepared read-only settings when the configuration service starts', async () => {
-  await fixture(
-    {
-      DOMAIN: 'file.invalid',
-      JWT_SECRET: 'disposable-fixture-jwt',
-      TIPI_VERSION: '4.12.0',
-      RABBITMQ_HOST: 'fixture-queue',
-      RABBITMQ_USERNAME: 'fixture',
-      RABBITMQ_PASSWORD: 'disposable-fixture-queue-password',
-    },
-    { domain: 'settings.invalid' },
-  );
-  await fs.promises.writeFile(seedFile, 'restored-seed');
-  const before = await snapshotConfigurationFiles();
-  vi.mocked(dotenv.config).mockImplementationOnce(() => {
-    process.env.DOMAIN = 'file.invalid';
-    return { parsed: { DOMAIN: 'file.invalid' } };
-  });
-
-  await generateSystemEnvFile({ readOnly: true });
-  expect(new ConfigurationService(new EnvUtils()).get('userSettings').domain).toBe('settings.invalid');
-  expect(dotenv.config).not.toHaveBeenCalled();
-  expect(await snapshotConfigurationFiles()).toEqual(before);
-});
-
-it('makes the normalized restored database connection available in process env without rewriting quoted values', async () => {
-  const fileValues = {
-    POSTGRES_HOST: '"restored-db.internal"',
-    POSTGRES_DBNAME: '"restored # database"',
-    POSTGRES_USERNAME: '\'operator "role" # account\'',
-    POSTGRES_PORT: '"6544"',
-  };
-  const normalized = {
-    POSTGRES_HOST: 'restored-db.internal',
-    POSTGRES_DBNAME: 'restored # database',
-    POSTGRES_USERNAME: 'operator "role" # account',
-    POSTGRES_PORT: '6544',
-  };
-  await fixture(fileValues);
-  await fs.promises.writeFile(seedFile, 'restored-seed');
-  const before = await snapshotConfigurationFiles();
-  const mutations = watchFilesystemMutations();
-
-  await generateSystemEnvFile({ readOnly: true });
-
-  expect(keys.every((key) => process.env[key] === normalized[key])).toBe(true);
-  expect(await snapshotConfigurationFiles()).toEqual(before);
-  expect(mutations.every((mutation) => mutation.mock.calls.length === 0)).toBe(true);
-});
-
-it.each([
-  ['environment file', envFile],
-  ['settings file', settingsFile],
-  ['seed file', seedFile],
-])('refuses read-only generation when the %s is missing without recreating it', async (_description, missingFile) => {
-  await fixture();
-  await fs.promises.writeFile(seedFile, 'restored-seed');
-  await fs.promises.rm(missingFile, { force: true });
-  const before = await snapshotConfigurationFiles();
-  const mutations = watchFilesystemMutations();
-
-  await expect(generateSystemEnvFile({ readOnly: true })).rejects.toMatchObject({ code: 'ENOENT' });
-
-  expect(await snapshotConfigurationFiles()).toEqual(before);
-  expect(mutations.every((mutation) => mutation.mock.calls.length === 0)).toBe(true);
 });

@@ -9,55 +9,7 @@ const normal = (value: string) => {
   if (result === '..' || result.startsWith('../')) throw new Error('Backup contains unsupported file types');
   return result;
 };
-const file = { path: 'app-data/logs/dated.log', type: '-' };
-describe('backup archive link containment', () => {
-  it('accepts relative file links and bounded chains within one application tree', () => {
-    expect(() =>
-      validateArchiveLinks(
-        [
-          file,
-          { path: 'app-data/logs/latest.log', type: 'l', linkTarget: 'dated.log' },
-          { path: 'app-data/latest', type: 'l', linkTarget: 'logs/latest.log' },
-        ],
-        normal,
-      ),
-    ).not.toThrow();
-  });
-  it.each(
-    [
-      [{ path: 'app-data/logs/latest', type: 'l', linkTarget: '/app-data/logs/dated.log' }],
-      [{ path: 'app-data/logs/latest', type: 'l', linkTarget: '../../../outside' }],
-      [
-        { path: 'app-data/latest', type: 'l', linkTarget: '../app/config.json' },
-        { path: 'app/config.json', type: '-' },
-      ],
-      [
-        { path: 'app-data/a', type: 'l', linkTarget: 'b' },
-        { path: 'app-data/b', type: 'l', linkTarget: 'a' },
-      ],
-      [{ path: 'app-data/latest', type: 'l', linkTarget: 'missing' }],
-      [
-        { path: 'user-config/latest', type: 'l', linkTarget: 'file' },
-        { path: 'user-config/file', type: '-' },
-      ],
-      [{ path: 'app-data/pipe', type: 'p' }],
-      [{ path: 'app-data/hard', type: 'h', linkTarget: 'app-data/logs/dated.log' }],
-      [
-        { path: 'app-data/logs/link', type: 'l', linkTarget: '.' },
-        { path: 'app-data/logs/link/replaced', type: '-' },
-        { path: 'app-data/logs', type: 'd' },
-      ],
-      [{ path: '../outside', type: '-' }],
-      [{ path: 'app-data/redirect/../overwrite', type: '-' }],
-      [{ path: 'app-data/./redirect/../../overwrite', type: '-' }],
-      [{ path: 'app-data/logs/dated.log', type: 'l', linkTarget: 'other' }],
-    ].map((entries) => ({ entries: entries as ArchiveEntry[] })),
-  )('rejects unsafe links, special files, duplicates and writes through links: $entries', ({ entries }) => {
-    expect(() => validateArchiveLinks([file, ...entries], normal)).toThrow('Backup contains unsupported file types');
-  });
-});
-
-describe('explicit verbatim archive link policy', () => {
+describe('backup archive links', () => {
   it.each(['app-data', 'app', 'user-config'])('preserves container targets as link text in %s', (group) => {
     expect(() =>
       validateArchiveLinks(
@@ -70,7 +22,6 @@ describe('explicit verbatim archive link policy', () => {
           { path: `${group}/cycle-b`, type: 'l', linkTarget: 'cycle-a' },
         ],
         normal,
-        'verbatim',
       ),
     ).not.toThrow();
   });
@@ -80,8 +31,7 @@ describe('explicit verbatim archive link policy', () => {
       { path: `${group}/redirect`, type: 'l', linkTarget: '/outside' },
       { path: `${group}/redirect/overwrite`, type: '-' },
     ];
-    for (const ordered of [entries, [...entries].reverse()])
-      expect(() => validateArchiveLinks(ordered, normal, 'verbatim')).toThrow('unsupported file types');
+    for (const ordered of [entries, [...entries].reverse()]) expect(() => validateArchiveLinks(ordered, normal)).toThrow('unsupported file types');
   });
 
   it.each(
@@ -97,6 +47,8 @@ describe('explicit verbatim archive link policy', () => {
       [{ path: 'app-data/link', type: 'l', linkTarget: 'bad\nname' }],
       [{ path: 'app-data/link', type: 'l', linkTarget: 'x'.repeat(4097) }],
       [{ path: 'app-data/pipe', type: 'p' }],
+      [{ path: 'app-data/redirect/../overwrite', type: '-' }],
+      [{ path: 'app-data/./redirect/../../overwrite', type: '-' }],
       [{ path: 'app-data/hard', type: 'h', linkTarget: '/outside' }],
       [
         { path: 'app-data/link', type: 'l', linkTarget: '/outside' },
@@ -104,6 +56,6 @@ describe('explicit verbatim archive link policy', () => {
       ],
     ].map((entries) => ({ entries: entries as ArchiveEntry[] })),
   )('still rejects invalid members, roots, link text and special files: $entries', ({ entries }) => {
-    expect(() => validateArchiveLinks(entries, normal, 'verbatim')).toThrow('unsupported file types');
+    expect(() => validateArchiveLinks(entries, normal)).toThrow('unsupported file types');
   });
 });

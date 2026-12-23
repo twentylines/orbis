@@ -39,14 +39,17 @@
   min-width: 0;
   border-bottom: 1px solid var(--desktop-line);
 }
-.service-form-sidebar-header {
+.service-form-sidebar-header,
+.service-form-footer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
-  min-width: 0;
   padding: 16px 20px;
+}
+.service-form-sidebar-header {
+  justify-content: space-between;
+  min-width: 0;
 }
 .service-form-sidebar-header > .fw-bold {
   flex: 1 1 auto;
@@ -80,11 +83,15 @@
   }
 }
 
-.service-config-tabs {
+.service-config-tabs,
+.service-config-tabs .nav-item-c .nav-link {
   flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
   margin: 0;
+}
+
+.service-config-tabs {
   padding: 12px 0;
   border-bottom: 1px solid var(--desktop-line);
 }
@@ -125,14 +132,10 @@
 }
 .service-config-tabs .nav-item-c .nav-link {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-width: 0;
   max-width: 100%;
   min-height: 44px;
-  margin: 0;
   padding: 10px 8px;
   border: 0;
   border-radius: 10px;
@@ -164,11 +167,6 @@
   word-break: normal;
 }
 
-.service-group {
-  padding-top: 1rem;
-  padding-bottom: 1rem;
-}
-
 .list-group .list-group-item.active {
   color: var(--desktop-ink);
   background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
@@ -177,43 +175,11 @@
 
 .nav-item-c .nav-link {
   cursor: pointer;
-  padding: 0.5rem 1rem;
-  padding-top: 16px;
-  margin-top: -8px;
 }
 
-.nav-link-title-c {
-  margin-bottom: 0.3rem;
-}
-
-[data-bs-theme="dark"] .nav-link-title-c {
-  color: var(--tblr-gray-300);
-}
-
-.nav-link-icon-c {
-  margin-bottom: 0.3rem;
-}
-
-[data-bs-theme="dark"] .nav-link-icon-c {
-  color: var(--tblr-gray-300);
-}
-
-.nav-item-c .nav-link.active {
-  padding-bottom: 10px;
-  color: var(--desktop-accent);
-  font-weight: 400;
-}
-
+.nav-item-c .nav-link.active,
 .nav-item-c .nav-link:hover {
   padding-bottom: 10px;
-}
-
-.main-container {
-  padding: 0px;
-}
-
-.bg-card {
-  background-color: var(--tblr-bg-surface);
 }
 
 .service-selector {
@@ -249,18 +215,12 @@
 }
 
 .service-form-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
   justify-content: flex-end;
-  padding: 16px 20px;
   border-top: 1px solid var(--desktop-line);
 }
 .service-form-footer > .btn {
   flex: 0 1 auto;
   min-width: min(100%, 8em);
-  white-space: normal;
 }
 body:has(.orbis-theme) .service-form-footer > .btn {
   min-height: 44px;

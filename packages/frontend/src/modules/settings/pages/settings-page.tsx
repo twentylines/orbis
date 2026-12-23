@@ -27,11 +27,15 @@ import {
 import { openSettingReview, revealSetting } from '../helpers/reveal-setting';
 
 const loadUserSettings = () => import('../containers/user-settings').then((module) => ({ default: module.UserSettingsContainer }));
+const loadSecurity = () => import('../containers/security').then((module) => ({ default: module.SecurityContainer }));
+const loadLogs = () => import('../containers/logs').then((module) => ({ default: module.LogsContainer }));
+const loadAbout = () => import('../containers/about').then((module) => ({ default: module.About }));
+const loadIntegrations = () => import('../containers/host-integrations').then((module) => ({ default: module.HostIntegrations }));
 const UserSettingsContainer = lazy(loadUserSettings);
-const SecurityContainer = lazy(() => import('../containers/security').then((module) => ({ default: module.SecurityContainer })));
-const LogsContainer = lazy(() => import('../containers/logs').then((module) => ({ default: module.LogsContainer })));
-const About = lazy(() => import('../containers/about').then((module) => ({ default: module.About })));
-const HostIntegrations = lazy(() => import('../containers/host-integrations').then((module) => ({ default: module.HostIntegrations })));
+const SecurityContainer = lazy(loadSecurity);
+const LogsContainer = lazy(loadLogs);
+const About = lazy(loadAbout);
+const HostIntegrations = lazy(loadIntegrations);
 
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
@@ -58,6 +62,7 @@ export default function SettingsPage() {
     (entry) => entry.id === viewParams.get('setting') || (!viewParams.has('setting') && `#${entry.anchor}` === viewHash),
   );
   const allowedTarget = target && settingAvailable(target, access) ? target : undefined;
+  const browsing = !allowedTarget && !viewParams.has('tab') && viewParams.get('secure_setup') !== '1';
   const requested =
     viewParams.get('secure_setup') === '1'
       ? access.http
@@ -65,6 +70,14 @@ export default function SettingsPage() {
         : 'security'
       : (allowedTarget?.section ?? resolveSettingsSection(viewParams.get('tab')));
   const current = requested === 'time-machine' ? 'backups' : requested === 'https' && !access.http ? 'security' : requested;
+  useEffect(() => {
+    if (!browsing) return;
+    // A page that is still loading would slide in empty.
+    const timer = window.setTimeout(() => {
+      for (const load of [loadUserSettings, loadSecurity, loadLogs, loadAbout, loadIntegrations]) void load().catch(() => undefined);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [browsing]);
   useEffect(() => {
     if (searchParams.get('secure_setup') !== '1') return;
     const params = new URLSearchParams(searchParams);
@@ -79,7 +92,15 @@ export default function SettingsPage() {
   const revealGeneration = useRef(location.key);
   revealGeneration.current = location.key;
   const updateLocation = (section: SettingsSection, entry?: SettingEntry) => {
-    void navigate(settingsLocation(location.pathname, location.search, section, entry), { preventScrollReset: true, flushSync: true });
+    void navigate(settingsLocation(location.pathname, location.search, section, entry), {
+      preventScrollReset: true,
+      flushSync: true,
+      state: browsing ? { fromSettingsIndex: true } : undefined,
+    });
+  };
+  const browse = () => {
+    if (location.state?.fromSettingsIndex) void navigate(-1);
+    else void navigate(location.pathname, { replace: true, preventScrollReset: true });
   };
 
   useEffect(() => {
@@ -130,6 +151,9 @@ export default function SettingsPage() {
           <SettingsWorkspace
             current={current}
             access={access}
+            browsing={browsing}
+            targeted={allowedTarget !== undefined}
+            onBrowse={browse}
             onSection={(section) => updateLocation(section)}
             onSetting={(entry) => updateLocation(entry.section, entry)}
             panels={{

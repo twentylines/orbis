@@ -4,32 +4,30 @@ import { acceptRestoreAttempt, beginRestoreAttempt, restoreForAttempt } from './
 const job = (id: string, status: RestoreJob['status']): RestoreJob => ({
   id,
   status,
-  stage: status === 'succeeded' ? 'complete' : 'checking',
-  phase: status === 'succeeded' ? 'completed' : 'prepared',
+  stage: status === 'succeeded' ? 'complete' : 'prepare',
   message: 'Test restore status',
-  needsRecovery: false,
-  progressUnavailable: false,
-  canCancel: status === 'ready',
-  canRecover: false,
+  canCancel: status === 'running',
+  updatedAt: 1,
+  percent: null,
 });
 test('explicit new intent suppresses the previous completed restore until the server accepts a new operation', () => {
   const previous = Object.freeze(job('old-restore', 'succeeded'));
   const attempt = Object.freeze(beginRestoreAttempt(previous));
   expect(restoreForAttempt(attempt, previous)).toBeNull();
-  expect(restoreForAttempt(attempt, job('new-restore', 'ready'))).toBeNull();
+  expect(restoreForAttempt(attempt, job('new-restore', 'running'))).toBeNull();
   expect(() => acceptRestoreAttempt(attempt, previous)).toThrow('earlier restore');
   expect(() => acceptRestoreAttempt(attempt, job('new-restore', 'succeeded'))).toThrow('does not confirm');
-  const accepted = acceptRestoreAttempt(attempt, job('new-restore', 'ready'));
+  const accepted = acceptRestoreAttempt(attempt, job('new-restore', 'running'));
   expect(accepted.acceptedId).toBe('new-restore');
   expect(restoreForAttempt(accepted, previous)).toBeNull();
   expect(restoreForAttempt(accepted, job('new-restore', 'running'))?.status).toBe('running');
   expect(restoreForAttempt(accepted, job('new-restore', 'succeeded'))?.status).toBe('succeeded');
 });
 test('same accepted attempt can reconcile idempotently while another ID cannot replace it', () => {
-  const accepted = acceptRestoreAttempt(beginRestoreAttempt(null), job('accepted-restore', 'ready'));
+  const accepted = acceptRestoreAttempt(beginRestoreAttempt(null), job('accepted-restore', 'running'));
   expect(acceptRestoreAttempt(accepted, job('accepted-restore', 'running'))).toEqual(accepted);
   expect(acceptRestoreAttempt(accepted, job('accepted-restore', 'succeeded'))).toEqual(accepted);
-  expect(() => acceptRestoreAttempt(accepted, job('unrelated-restore', 'ready'))).toThrow('different');
+  expect(() => acceptRestoreAttempt(accepted, job('unrelated-restore', 'running'))).toThrow('different');
   expect(restoreForAttempt(accepted, null)).toBeNull();
 });
 test('reload without an explicit new intent observes the real completed operation and performs no automatic restart', () => {

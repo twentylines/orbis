@@ -24,7 +24,6 @@ import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdow
 import { watchSuspension } from './lib/suspension';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
 import { operationPrepaintBootstrap } from './components/recovery-progress/operation-continuity';
-import { themeApplyHandoffBootstrap, themeApplyPrepaintCss } from './modules/theme-packs/theme-apply-handoff';
 
 export const links: Route.LinksFunction = () => [
   { rel: 'preload', href: '/fonts/source-sans-3-variable.woff2', as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' },
@@ -146,10 +145,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <style data-orbis-boot-background>{'html{background:#05080e}'}</style>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code validates and consumes only a bounded same-tab operation marker. */}
         <script data-orbis-operation-boot dangerouslySetInnerHTML={{ __html: operationPrepaintBootstrap }} />
-        <style data-orbis-theme-reload>{themeApplyPrepaintCss}</style>
         {/* Function serialization varies by build target; retain the prepaint scripts that already ran. */}
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code validates only a bounded public theme identity and timestamp. */}
-        <script data-orbis-theme-reload suppressHydrationWarning dangerouslySetInnerHTML={{ __html: themeApplyHandoffBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Only static code and a fixed allowlist enter this script. */}
         <script data-orbis-appearance suppressHydrationWarning dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code reads only a timestamp from this tab's session storage. */}
@@ -159,17 +155,6 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
-        <div
-          id="orbis-theme-reload-fallback"
-          role="alert"
-          style={{ position: 'fixed', inset: 0, background: '#000', color: '#fff', zIndex: 2147483646 }}
-        >
-          <p>The theme reload did not finish.</p>
-          <div>
-            <a href="/">Retry</a>
-            <a href="/dashboard">Cancel</a>
-          </div>
-        </div>
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>

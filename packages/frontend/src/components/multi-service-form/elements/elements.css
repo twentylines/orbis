@@ -27,7 +27,6 @@
 .service-config-toolbar > .btn {
   flex: 0 1 auto;
   min-width: min(100%, 10em);
-  max-width: 100%;
   overflow-wrap: normal;
   word-break: normal;
 }

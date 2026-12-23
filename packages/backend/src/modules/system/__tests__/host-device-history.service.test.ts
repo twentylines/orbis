@@ -70,14 +70,6 @@ async function fileHash(file: string) {
   return digest.digest('hex');
 }
 
-function deferred<T>() {
-  let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
 describe('autonomous private host device history service', () => {
   const host = mock<HostTelemetryService>();
   const config = mock<ConfigurationService>();
@@ -161,7 +153,7 @@ describe('autonomous private host device history service', () => {
   });
 
   it('coalesces concurrent collection and ignores repeated and backward cached samples', async () => {
-    const gate = deferred<HostTelemetry>();
+    const gate = Promise.withResolvers<HostTelemetry>();
     releases.push(() => gate.resolve(reading(origin + 2000)));
     host.read.mockReturnValue(gate.promise);
     const first = service.collect();
@@ -476,7 +468,7 @@ describe('autonomous private host device history service', () => {
 
   it('keeps one blocked writer and coalesces pending bucket updates under an hour of collection', async () => {
     await collect(2);
-    const gate = deferred<void>();
+    const gate = Promise.withResolvers<void>();
     releases.push(() => gate.resolve());
     const realMkdir = fs.mkdir;
     const mkdir = vi.spyOn(fs, 'mkdir').mockImplementation(async (...args: Parameters<typeof fs.mkdir>) => {

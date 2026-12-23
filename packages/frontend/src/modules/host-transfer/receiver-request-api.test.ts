@@ -8,6 +8,7 @@ import {
   RestoreRequestScope,
   outgoingRestoreSchema,
   restoreRequestEndpoint,
+  sourceOrigin,
   type IncomingRestoreRequest,
 } from './receiver-request-api';
 import { type } from 'arktype';
@@ -125,4 +126,16 @@ test('deferred account/session/host/unmount work cannot update a replacement aut
     expect(scope.current(scope.begin())).toBe(true);
     expect(boundary).toBeTruthy();
   }
+});
+test('source addresses reject insecure schemes and URL credential or path data', () => {
+  for (const value of [
+    'http://192.168.1.1',
+    'https://user:password@192.168.1.1',
+    'https://192.168.1.1/path',
+    'https://192.168.1.1/?code=value',
+    'https://192.168.1.1/#value',
+    'file:///tmp/file',
+  ])
+    expect(() => sourceOrigin(value)).toThrow();
+  expect(sourceOrigin(' https://source.example.test:8443/ ')).toBe('https://source.example.test:8443');
 });

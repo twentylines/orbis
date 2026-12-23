@@ -100,14 +100,18 @@ export function ReleaseChannelSettings() {
     };
   }, []);
 
-  const closeDialog = (open: boolean) => {
-    if (open || busy) return;
-    setDialog(null);
+  const clearReview = () => {
     setPlan(null);
     setPlanError('');
     setCanForce(false);
     setError('');
     setAccepted(false);
+  };
+
+  const closeDialog = (open: boolean) => {
+    if (open || busy) return;
+    setDialog(null);
+    clearReview();
   };
 
   const beginStableReview = async (force = false) => {
@@ -134,50 +138,25 @@ export function ReleaseChannelSettings() {
   const chooseChannel = async (channel: 'stable' | 'nightly') => {
     if (!operator || !status.data || busy) return;
     if (channel === current && !(channel === 'stable' && status.data.requiresStableInstall)) return;
-    setError('');
-    setPlanError('');
-    setCanForce(false);
-    if (channel === 'nightly') {
-      setPlan(null);
-      setAccepted(false);
-      setDialog('nightly');
-      return;
-    }
-    if (status.data.current === 'stable' && !status.data.requiresStableInstall) return;
-    if (status.data.requiresStableInstall) {
-      setPlan(null);
-      setPlanError('');
-      setCanForce(false);
-      setAccepted(false);
+    clearReview();
+    if (channel === 'nightly') setDialog('nightly');
+    else if (status.data.requiresStableInstall) {
       setDialog('stable');
       await beginStableReview();
-      return;
-    }
-    setBusy(true);
-    try {
-      const updated = await enrollOrbisReleaseChannel('stable', status.data.revision);
-      if (!mounted.current) return;
-      queryClient.setQueryData(orbisReleaseChannelsOptions().queryKey, updated);
-      await refreshReleaseChannelRelatedQueries(queryClient);
-    } catch (cause) {
-      if (mounted.current) setError(errorText(cause, 'Stable channel could not be selected.'));
-      void queryClient.invalidateQueries({ queryKey: orbisReleaseChannelsOptions().queryKey });
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
+    } else await enroll('stable');
   };
 
-  const enrollNightly = async () => {
+  const enroll = async (channel: 'stable' | 'nightly') => {
     if (!status.data || !operator || busy) return;
     setBusy(true);
     setError('');
     try {
-      const updated = await enrollOrbisReleaseChannel('nightly', status.data.revision, true);
+      const updated = await enrollOrbisReleaseChannel(channel, status.data.revision, channel === 'nightly');
       queryClient.setQueryData(orbisReleaseChannelsOptions().queryKey, updated);
       await refreshReleaseChannelRelatedQueries(queryClient);
       if (mounted.current) setDialog(null);
     } catch (cause) {
-      if (mounted.current) setError(errorText(cause, 'Nightly channel could not be selected.'));
+      if (mounted.current) setError(errorText(cause, `${channel === 'stable' ? 'Stable' : 'Preview'} channel could not be selected.`));
       void queryClient.invalidateQueries({ queryKey: orbisReleaseChannelsOptions().queryKey });
     } finally {
       if (mounted.current) setBusy(false);
@@ -224,8 +203,8 @@ export function ReleaseChannelSettings() {
     }
   };
 
-  const stableAvailable = status.data?.channels.find((channel: { id: string; available: boolean }) => channel.id === 'stable')?.available === true;
-  const nightlyAvailable = status.data?.channels.find((channel: { id: string; available: boolean }) => channel.id === 'nightly')?.available === true;
+  const available = (id: string) => status.data?.channels.find((channel) => channel.id === id)?.available === true;
+  const stableAction = plan && (plan.operation === 'downgrade' ? 'Downgrade' : compare(plan.targetTag, plan.currentTag) > 0 ? 'Upgrade' : 'Continue');
 
   return (
     <section className="release-channel-settings" aria-labelledby={`${id}-title`}>
@@ -235,42 +214,27 @@ export function ReleaseChannelSettings() {
         </div>
         {status.data && !status.isError ? (
           <fieldset className="release-channel-switch" aria-labelledby={`${id}-title`} aria-busy={busy} data-channel={current}>
-            <button
-              type="button"
-              aria-pressed={current === 'stable'}
-              onClick={() => void chooseChannel('stable')}
-              disabled={!operator || !stableAvailable || busy}
-            >
-              {current === 'stable' ? (
-                <motion.span
-                  className="release-channel-selection"
-                  layout="position"
-                  layoutId={`${id}-selection`}
-                  transition={selectionMotion}
-                  initial={false}
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span className="orbis-control-label">Stable</span>
-            </button>
-            <button
-              type="button"
-              aria-pressed={current === 'nightly'}
-              onClick={() => void chooseChannel('nightly')}
-              disabled={!operator || !nightlyAvailable || busy}
-            >
-              {current === 'nightly' ? (
-                <motion.span
-                  className="release-channel-selection"
-                  layout="position"
-                  layoutId={`${id}-selection`}
-                  transition={selectionMotion}
-                  initial={false}
-                  aria-hidden="true"
-                />
-              ) : null}
-              <span className="orbis-control-label">Nightly</span>
-            </button>
+            {(['stable', 'nightly'] as const).map((channel) => (
+              <button
+                key={channel}
+                type="button"
+                aria-pressed={current === channel}
+                onClick={() => void chooseChannel(channel)}
+                disabled={!operator || !available(channel) || busy}
+              >
+                {current === channel ? (
+                  <motion.span
+                    className="release-channel-selection"
+                    layout="position"
+                    layoutId={`${id}-selection`}
+                    transition={selectionMotion}
+                    initial={false}
+                    aria-hidden="true"
+                  />
+                ) : null}
+                <span className="orbis-control-label">{channel === 'stable' ? 'Stable' : 'Preview'}</span>
+              </button>
+            ))}
           </fieldset>
         ) : null}
       </div>
@@ -296,18 +260,18 @@ export function ReleaseChannelSettings() {
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
         <DialogContent size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
           <DialogHeader>
-            <DialogTitle>Choose Nightly?</DialogTitle>
+            <DialogTitle>Choose Preview?</DialogTitle>
           </DialogHeader>
           <DialogDescription id={`${id}-nightly-description`}>
-            Nightly can contain bugs and unfinished features. Returning to Stable requires a compatible Stable installation.
+            Preview can contain bugs and unfinished features. Returning to Stable requires a compatible Stable installation.
           </DialogDescription>
           {error ? <DialogFeedback>{error}</DialogFeedback> : null}
           <DialogFooter className="release-channel-dialog-actions">
             <Button variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
               Keep Stable
             </Button>
-            <Button intent="primary" onClick={() => void enrollNightly()} loading={busy}>
-              Choose Nightly
+            <Button intent="primary" onClick={() => void enroll('nightly')} loading={busy}>
+              Choose Preview
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -335,36 +299,21 @@ export function ReleaseChannelSettings() {
                 </DialogFeedback>
               ) : null}
               <dl>
-                <div>
-                  <dt>Current version</dt>
-                  <dd>{formatOrbisVersion(plan.currentTag)}</dd>
-                </div>
-                <div>
-                  <dt>Target version</dt>
-                  <dd>{formatOrbisVersion(plan.targetTag)}</dd>
-                </div>
-                <div>
-                  <dt>Action</dt>
-                  <dd>{plan.operation === 'downgrade' ? 'Downgrade' : compare(plan.targetTag, plan.currentTag) > 0 ? 'Upgrade' : 'Continue'}</dd>
-                </div>
-                <div>
-                  <dt>Compatibility</dt>
-                  <dd>{plan.compatibility}</dd>
-                </div>
-                <div>
-                  <dt>{plan.backupPolicy === 'none' ? 'Data backup' : 'Snapshot size'}</dt>
-                  <dd>
-                    {plan.backupPolicy === 'none'
-                      ? 'No automatic backup'
-                      : Number.isFinite(plan.snapshotBytes)
-                        ? `${(plan.snapshotBytes / 1024 / 1024).toFixed(1)} MB`
-                        : 'Unavailable'}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Applications</dt>
-                  <dd>{plan.appsMustBeStopped ? 'Must be stopped during installation' : 'Can remain running'}</dd>
-                </div>
+                {[
+                  ['Current version', formatOrbisVersion(plan.currentTag)],
+                  ['Target version', formatOrbisVersion(plan.targetTag)],
+                  ['Action', stableAction],
+                  ['Compatibility', plan.compatibility],
+                  plan.backupPolicy === 'none'
+                    ? ['Data backup', 'No automatic backup']
+                    : ['Snapshot size', `${(plan.snapshotBytes / 1024 / 1024).toFixed(1)} MB`],
+                  ['Applications', plan.appsMustBeStopped ? 'Must be stopped during installation' : 'Can remain running'],
+                ].map(([term, detail]) => (
+                  <div key={term}>
+                    <dt>{term}</dt>
+                    <dd>{detail}</dd>
+                  </div>
+                ))}
               </dl>
               {plan.warnings.length ? (
                 <div className="release-channel-warnings" role="note">
@@ -405,15 +354,7 @@ export function ReleaseChannelSettings() {
             ) : null}
             {plan ? (
               <Button intent={plan.forced ? 'danger' : 'primary'} onClick={() => void applyStable()} disabled={!accepted || busy} loading={busy}>
-                {busy
-                  ? 'Installing…'
-                  : plan.forced
-                    ? 'Force install'
-                    : plan.operation === 'downgrade'
-                      ? 'Downgrade'
-                      : compare(plan.targetTag, plan.currentTag) > 0
-                        ? 'Upgrade'
-                        : 'Continue'}
+                {busy ? 'Installing…' : plan.forced ? 'Force install' : stableAction}
               </Button>
             ) : null}
           </DialogFooter>

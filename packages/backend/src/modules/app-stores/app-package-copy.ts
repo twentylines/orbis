@@ -1,3 +1,4 @@
+import { exists } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { appUpdateStorage, type MetadataEntry } from '../docker/app-image-pins';
@@ -16,16 +17,7 @@ export async function copyAppPackage(source: string, destination: string) {
     await fs.rm(parent, { recursive: true });
   };
   try {
-    if (
-      await fs.lstat(destination).then(
-        () => true,
-        (error: NodeJS.ErrnoException) => {
-          if (error.code === 'ENOENT') return false;
-          throw error;
-        },
-      )
-    )
-      throw fail();
+    if (await exists(destination)) throw fail();
     const captured = await appUpdateStorage.metadataState(source, env, parent, { omitGenerated: true });
     const again = await appUpdateStorage.metadataState(source, env, undefined, { omitGenerated: true });
     if (JSON.stringify(captured) !== JSON.stringify(again)) throw fail();

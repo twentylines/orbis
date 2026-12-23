@@ -11,7 +11,10 @@ for await (const file of specs.scan()) {
 
 if (!bun.length || !vitest.length) throw new Error('The frontend test suite is incomplete.');
 
-for (const command of [[process.execPath, 'test', ...bun.sort()], ['vitest', 'run', ...vitest.sort()]]) {
+for (const command of [
+  [process.execPath, 'test', ...bun.sort()],
+  ['vitest', 'run', ...vitest.sort()],
+]) {
   const result = Bun.spawn(command, { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' });
   const status = await result.exited;
   if (status !== 0) process.exit(status);

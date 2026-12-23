@@ -1,3 +1,5 @@
+import { isMissing } from '@/common/read-private-file';
+import { isRecord, IMAGE_ID, sha256Hex, canonicalJson, UUID_V4 } from '@/common/values';
 import { readOrdinaryUpdateResult } from '../app-lifecycle/update-result';
 import { activeAppServices } from './app-compose-profiles';
 import { readComposeServiceHashes } from './app-compose-hashes';
@@ -8,7 +10,6 @@ import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
-import { createHash } from 'node:crypto';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -17,56 +18,88 @@ import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
 import { parse } from 'yaml';
 import {
-  type AppImagePinInput,
-  type AppImagePinUpdate,
   type PulledUpdateImages,
   STAGED_UPDATE_DEFAULT_PLATFORM,
-  beginAppImagePinUpdate,
   readStagedAppUpdate,
   requireAppImagePinUpdate,
-  requireNoAppImagePinUpdates,
   requireStagedAppUpdateActivation,
   appImagePinSourceSha256,
   readAppImagePins,
-  writeAppImagePins,
   removeAppImagePins,
   discardAppImagePinUpdate,
   withStagedUpdateOverrides,
   appUpdateStorage,
 } from './app-image-pins';
 import { backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
-import { readAppVolumeAuthority } from './app-volume-authority';
 import { AppUpdateStage, type AppUpdateStageInput } from './app-update-stage';
-import { migrationEngineRequest, migrationRecord } from './app-migration-engine';
-import { prepareAppVolumeInvocation, prepareFrozenUpdateInvocation, readEffectiveAppCompose } from './app-volume-invocation';
+import { migrationEngineRequest } from './app-migration-engine';
+import { prepareFrozenUpdateInvocation, readEffectiveAppCompose } from './app-volume-invocation';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
 
-export type RestoreComposeStart = <T>(effect: () => T) => Promise<T>;
-type AppComposeOptions = { imagePins?: 'explicit-update'; imagePinUpdate?: string; signal?: AbortSignal; restoreStart?: RestoreComposeStart };
+type AppComposeOptions = { imagePins?: 'explicit-update'; imagePinUpdate?: string; signal?: AbortSignal };
 
-const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digestReference = /^[^@\s]+@sha256:[a-f0-9]{64}$/;
-const localImageId = /^sha256:[a-f0-9]{64}$/;
 const updateImageError = () => new Error('Every staged app service requires a pullable image with a verifiable immutable identity.');
 
 function updateAuthorityHash(value: unknown) {
-  const bytes = JSON.stringify(value, (_key, entry) =>
-    entry !== null && typeof entry === 'object' && !Array.isArray(entry)
-      ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
-      : entry,
-  );
+  const bytes = canonicalJson(value);
   if (Buffer.byteLength(bytes) > 4 * 1024 * 1024) throw updateImageError();
-  return createHash('sha256').update(bytes).digest('hex');
+  return sha256Hex(bytes);
+}
+
+const readEnvironment = async (file?: string) => (file ? dotenv.parse(await appUpdateStorage.readOwned(file, 1024 * 1024)) : {});
+
+/** The app's active services under its explicit app and user profiles. */
+async function readActiveServices(effective: Record<string, unknown>, appEnv: string, userEnv?: string) {
+  const app = await readEnvironment(appEnv);
+  const user = await readEnvironment(userEnv);
+  const profiles = (user.COMPOSE_PROFILES ?? app.COMPOSE_PROFILES ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  return activeAppServices(effective, profiles);
+}
+
+function matchesPlatform(image: { Os: unknown; Architecture: unknown; Variant?: unknown }, platform: string) {
+  if (!platform) return true;
+  const [os, architecture, variant] = platform.split('/');
+  const defaultVariant = architecture === 'arm64' ? 'v8' : architecture === 'amd64' ? 'v1' : '';
+  return image.Os === os && image.Architecture === architecture && (!variant || (image.Variant || defaultVariant) === variant);
+}
+
+const frozenArgs = (args: string[], ...commands: string[]) => ['--env-file', '/dev/null', '--profile', '*', ...args, ...commands];
+
+function activationArgs(args: string[], imageIds: Record<string, string>, freshServices?: { active: unknown }) {
+  const active = freshServices?.active ?? [];
+  if (
+    !Array.isArray(active) ||
+    (freshServices && !active.length) ||
+    active.some((name) => typeof name !== 'string' || !Object.hasOwn(imageIds, name))
+  )
+    throw updateImageError();
+  return frozenArgs(
+    args,
+    'up',
+    '--detach',
+    '--wait',
+    '--wait-timeout',
+    '120',
+    ...(freshServices ? ['--no-recreate'] : ['--force-recreate', '--remove-orphans']),
+    '--no-build',
+    '--pull',
+    'never',
+    ...active,
+  );
 }
 
 // Migrated overrides can restore an old public router after Orbis has generated local-only labels.
 function repairMigratedTls(effective: unknown, appUrn: AppUrn) {
-  if (!appUrn.endsWith(':migrated') || !record(effective) || !record(effective.services)) return false;
+  if (!appUrn.endsWith(':migrated') || !isRecord(effective) || !isRecord(effective.services)) return false;
   const prefix = `traefik.http.routers.${appUrn.split(':')[0]}.`;
   let changed = false;
   for (const service of Object.values(effective.services)) {
-    if (!record(service) || !record(service.labels)) continue;
+    if (!isRecord(service) || !isRecord(service.labels)) continue;
     const labels = service.labels;
     const rule = labels[`${prefix}rule`];
     if (labels['runtipi.appurn'] !== appUrn || labels['runtipi.managed'] !== 'true' || labels[`${prefix}tls.certresolver`] !== 'myresolver') continue;
@@ -80,7 +113,8 @@ function repairMigratedTls(effective: unknown, appUrn: AppUrn) {
 }
 
 function capturePullConfiguration(effective: unknown, project: string, appUrn: AppUrn, transactionId: string, savedImages?: Record<string, string>) {
-  if (!record(effective) || effective.name !== project || !record(effective.services) || effective.include !== undefined) throw updateImageError();
+  if (!isRecord(effective) || effective.name !== project || !isRecord(effective.services) || effective.include !== undefined)
+    throw updateImageError();
   const { [STAGED_UPDATE_DEFAULT_PLATFORM]: defaultPlatform = '', services, ...configuration } = effective;
   const entries = Object.entries(services);
   if (entries.length === 0 || entries.length > 256) throw updateImageError();
@@ -88,18 +122,18 @@ function capturePullConfiguration(effective: unknown, project: string, appUrn: A
   const requests = new Map<string, string>();
   const servicesToPull = entries.map(([name, service]) => {
     if (
-      !record(service) ||
+      !isRecord(service) ||
       typeof service.image !== 'string' ||
-      (savedImages ? !localImageId.test(savedImages[name] ?? '') : !digestReference.test(service.image)) ||
+      (savedImages ? !IMAGE_ID.test(savedImages[name] ?? '') : !digestReference.test(service.image)) ||
       service.build !== undefined ||
       service.provider !== undefined ||
       service.env_file !== undefined ||
       service.label_file !== undefined ||
       service.extends !== undefined ||
-      (Array.isArray(service.volumes) && service.volumes.some((volume) => record(volume) && volume.type === 'image'))
+      (Array.isArray(service.volumes) && service.volumes.some((volume) => isRecord(volume) && volume.type === 'image'))
     )
       throw updateImageError();
-    if (!record(service.labels) || service.labels['runtipi.managed'] !== 'true' || service.labels['runtipi.appurn'] !== appUrn)
+    if (!isRecord(service.labels) || service.labels['runtipi.managed'] !== 'true' || service.labels['runtipi.appurn'] !== appUrn)
       throw new Error('The staged Compose services do not have the required app ownership labels.');
     const platform = service.platform || defaultPlatform;
     if (typeof platform !== 'string' || (platform && !/^[a-z0-9_-]+\/[a-z0-9_-]+(?:\/[a-z0-9_.-]+)?$/.test(platform))) throw updateImageError();
@@ -134,17 +168,32 @@ async function inspectPulledImages(docker: Pick<Dockerode, 'getImage'>, requests
           .catch(() => {
             throw updateImageError();
           });
-        const defaultVariant = architecture === 'arm64' ? 'v8' : architecture === 'amd64' ? 'v1' : undefined;
-        if (
-          !image ||
-          !localImageId.test(image.Id) ||
-          (platform && (image.Os !== os || image.Architecture !== architecture || (variant && (image.Variant || defaultVariant) !== variant)))
-        )
-          throw updateImageError();
+        if (!image || !IMAGE_ID.test(image.Id) || !matchesPlatform(image, platform)) throw updateImageError();
         return [reference, image.Id] as const;
       }),
     ),
   );
+}
+
+async function readTargetCompose(
+  project: string,
+  view: { target: string; targetEnv: string; targetCompose: string; compose?: string; env?: string; platform: string },
+  options: { fresh?: true; resolveImageDigests?: true; signal?: AbortSignal },
+) {
+  const args = ['--project-name', project, '--project-directory', view.target, '--env-file', view.targetEnv, '--file', view.targetCompose];
+  if (view.env) args.push('--env-file', view.env);
+  if (view.compose) args.push('--file', view.compose);
+  args.push('--file', view.platform);
+  const effective = await readEffectiveAppCompose(args, options.signal, {
+    keepRelativePaths: true,
+    ...(options.resolveImageDigests ? { resolveImageDigests: true as const } : {}),
+    ...(options.fresh ? { localSocket: true as const } : {}),
+  });
+  if (options.fresh) {
+    if (!isRecord(effective)) throw updateImageError();
+    effective['x-orbis-fresh-active-services'] = await readActiveServices(effective, view.targetEnv, view.env);
+  }
+  return effective;
 }
 
 @Injectable()
@@ -159,6 +208,14 @@ export class DockerService {
 
   private imagePinDirectory() {
     return path.join(this.config.get('directories').dataDir, 'state', 'time-machine', 'image-pins');
+  }
+
+  private freezeInvocation(input: Omit<Parameters<typeof prepareFrozenUpdateInvocation>[0], 'directory'>) {
+    return prepareFrozenUpdateInvocation({ ...input, directory: this.invocationDirectory() });
+  }
+
+  private invocationDirectory() {
+    return path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations');
   }
 
   public async getAppImagePinSource(appUrn: AppUrn, transactionId?: string) {
@@ -200,14 +257,15 @@ export class DockerService {
     const stored = await readAppImagePins(this.imagePinDirectory(), { appUrn, project: appUrn.replace(':', '_') });
     if (!stored) return null;
     const source = await this.getAppImagePinSource(appUrn, transactionId);
-    if (stored.pins.sourceSha256 !== source.sourceSha256) throw new Error('App configuration differs from its retained image pins.');
+    if (stored.pins.sourceSha256 !== source.sourceSha256) {
+      if (transactionId) throw new Error('App configuration differs from its retained image pins.');
+      // The user edited the Compose file or its override. What was kept for the old one must not stop the app from being used.
+      this.logger.info(`The configuration of ${appUrn} was edited, so it uses the images named there.`);
+      await removeAppImagePins(this.imagePinDirectory(), appUrn);
+      return null;
+    }
     await this.requirePinnedServices(appUrn, stored.pins.services);
     return stored;
-  }
-
-  public async writeAppImagePins(appUrn: AppUrn, input: AppImagePinInput) {
-    await this.requirePinnedServices(appUrn, input.services);
-    return writeAppImagePins(this.imagePinDirectory(), await this.getAppImagePinSource(appUrn), input);
   }
 
   public readAppImageUpdateGuard(appUrn: AppUrn) {
@@ -216,10 +274,6 @@ export class DockerService {
 
   public requireAppImagePinUpdate(appUrn: AppUrn, transactionId?: string) {
     return requireAppImagePinUpdate(this.imagePinDirectory(), appUrn, transactionId);
-  }
-
-  public requireNoPendingAppImageUpdates() {
-    return requireNoAppImagePinUpdates(this.imagePinDirectory());
   }
 
   public discardResetAppUpdate(appUrn: AppUrn) {
@@ -240,7 +294,7 @@ export class DockerService {
         try {
           await fs.lstat(target);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          if (isMissing(error)) continue;
           throw error;
         }
         throw new Error('App files remain after uninstall. Retained images were preserved.');
@@ -252,52 +306,26 @@ export class DockerService {
     };
   }
 
-  public async beginRetainedAppImageUpdate(appUrn: AppUrn): Promise<AppImagePinUpdate> {
-    if (!(await this.readAppImagePins(appUrn))) throw new Error('This app has no retained image pins.');
-    const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
-    return beginAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'));
+  public async beginStagedAppUpdate(appUrn: AppUrn, requestId: string, freshPreparation?: AppUpdateStageInput['freshPreparation']) {
+    await this.readAppImagePins(appUrn);
+    return AppUpdateStage.create({ ...this.stagedAppUpdate(appUrn, requestId), ...(freshPreparation ? { freshPreparation } : {}) });
   }
 
-  public async beginStagedAppUpdate(appUrn: AppUrn, requestId?: string, freshPreparation?: AppUpdateStageInput['freshPreparation']) {
-    if (freshPreparation && !requestId) throw updateImageError();
-    const retained = Boolean(await this.readAppImagePins(appUrn));
-    const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
-    const transaction = requestId
-      ? await AppUpdateStage.create({
-          directory: this.imagePinDirectory(),
-          appUrn,
-          metadata: appInstalledDir,
-          env: path.join(appDataDir, 'app.env'),
-          requestId,
-          ...(freshPreparation ? { freshPreparation } : {}),
-        })
-      : await beginAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'), true);
-    return { transaction, retained };
+  public reopenStagedAppUpdate(appUrn: AppUrn, requestId: string, stageId?: string) {
+    return AppUpdateStage.open({ ...this.stagedAppUpdate(appUrn, requestId), stageId });
   }
 
-  public async reopenStagedAppUpdate(appUrn: AppUrn, requestId: string, stageId?: string) {
+  private stagedAppUpdate(appUrn: AppUrn, requestId: string) {
     const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
-    const transaction = await AppUpdateStage.open({
-      directory: this.imagePinDirectory(),
-      appUrn,
-      metadata: appInstalledDir,
-      env: path.join(appDataDir, 'app.env'),
-      requestId,
-      stageId,
-    });
-    return { transaction, retained: (await transaction.read()).retainedPinsSha256 !== null };
+    return { directory: this.imagePinDirectory(), appUrn, metadata: appInstalledDir, env: path.join(appDataDir, 'app.env'), requestId };
   }
 
   private async readUpdateOverrides(appUrn: AppUrn) {
     const app = await this.appsService.getInstalledApp(appUrn);
     if (!app) throw new Error('The app configuration could not be read for update.');
     const enabled = app.userConfigEnabled ?? true;
-    const [compose, env, volumes] = await Promise.all([
-      this.appFilesManager.getUserComposeFile(appUrn),
-      this.appFilesManager.getUserEnv(appUrn),
-      readAppVolumeAuthority(this.config.get('directories').dataDir, { appUrn, project: appUrn.replace(':', '_') }),
-    ]);
-    return { id: app.id, enabled, compose: enabled ? compose.content : null, env: enabled ? env.content : null, volumes };
+    const [compose, env] = await Promise.all([this.appFilesManager.getUserComposeFile(appUrn), this.appFilesManager.getUserEnv(appUrn)]);
+    return { id: app.id, enabled, compose: enabled ? compose.content : null, env: enabled ? env.content : null, volumes: null };
   }
 
   public async prepareExistingBaselineConfiguration(appUrn: AppUrn, stage: AppUpdateStage, markers: Record<string, string>) {
@@ -322,29 +350,21 @@ export class DockerService {
       if (view.compose) args.push('--file', view.compose);
       if (source.imagePins) args.push('--file', source.imagePins);
       const effective = await readEffectiveAppCompose(args, undefined, { localSocket: true });
-      if (!record(effective) || !record(effective.services) || effective.name !== project) throw updateImageError();
+      if (!isRecord(effective) || !isRecord(effective.services) || effective.name !== project) throw updateImageError();
       for (const [name, marker] of Object.entries(markers)) {
         const selected = effective.services[name];
-        if (!record(selected) || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(marker)) throw updateImageError();
-        if (selected.labels !== undefined && !record(selected.labels)) throw updateImageError();
-        selected.labels = { ...(record(selected.labels) ? selected.labels : {}), 'io.orbis.app-update.stage': marker };
+        if (!isRecord(selected) || !UUID_V4.test(marker)) throw updateImageError();
+        if (selected.labels !== undefined && !isRecord(selected.labels)) throw updateImageError();
+        selected.labels = { ...(isRecord(selected.labels) ? selected.labels : {}), 'io.orbis.app-update.stage': marker };
       }
-      const app = dotenv.parse(await appUpdateStorage.readOwned(source.env, 1024 * 1024));
-      const user = view.env ? dotenv.parse(await appUpdateStorage.readOwned(view.env, 1024 * 1024)) : {};
-      const profiles = (user.COMPOSE_PROFILES ?? app.COMPOSE_PROFILES ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
-      const activeServices = activeAppServices(effective, profiles);
-      const frozen = await prepareFrozenUpdateInvocation({
+      const activeServices = await readActiveServices(effective, source.env, view.env);
+      const frozen = await this.freezeInvocation({
         effective,
-        pins: original.volumes?.pins,
         project,
         projectDirectory: source.projectDirectory,
-        directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
       });
       try {
-        const serviceHashes = await readComposeServiceHashes(['--env-file', '/dev/null', '--profile', '*', ...frozen.args], frozen.fd);
+        const serviceHashes = await readComposeServiceHashes(frozenArgs(frozen.args), frozen.fd);
         if (updateAuthorityHash(await this.readUpdateOverrides(appUrn)) !== authoritySha256) throw updateImageError();
         return { authoritySha256, configurationSha256: frozen.sha256, activeServices, serviceHashes };
       } finally {
@@ -376,56 +396,21 @@ export class DockerService {
     const original = await this.readUpdateOverrides(appUrn);
     const inputsSha256 = updateAuthorityHash(original);
     const isCurrent = async () => JSON.stringify(await this.readUpdateOverrides(appUrn)) === JSON.stringify(original);
-    let freshProfiles: string[] = [];
     const saved = options?.stage ? (await options.stage.read()).freshPreparation?.pullPlan : undefined;
     if (options?.stage && (options.stage.id !== transactionId || (await options.stage.read()).appUrn !== appUrn)) throw updateImageError();
     if (saved && (!options?.freshInstall || saved.authoritySha256 !== inputsSha256)) throw updateImageError();
     const effective = saved
       ? structuredClone(saved.configuration)
       : await withStagedUpdateOverrides(pinDirectory, appUrn, transactionId, original, async (override) => {
-          if (options?.freshInstall) {
-            const app = dotenv.parse(await appUpdateStorage.readOwned(staged.env, 1024 * 1024));
-            const user = override.env ? dotenv.parse(await appUpdateStorage.readOwned(override.env, 1024 * 1024)) : {};
-            freshProfiles = (user.COMPOSE_PROFILES ?? app.COMPOSE_PROFILES ?? '')
-              .split(',')
-              .map((value) => value.trim())
-              .filter(Boolean);
-          }
-          const args = ['--project-name', project, '--project-directory', staged.target, '--env-file', staged.env, '--file', staged.compose];
-          if (override.env) args.push('--env-file', override.env);
-          if (override.compose) args.push('--file', override.compose);
-          args.push('--file', override.platform);
-          return readEffectiveAppCompose(args, options?.signal, {
-            keepRelativePaths: true,
-            resolveImageDigests: true,
-            ...(options?.freshInstall ? { localSocket: true as const } : {}),
-          });
+          const paths = { ...override, target: staged.target, targetEnv: staged.env, targetCompose: staged.compose };
+          return readTargetCompose(project, paths, { fresh: options?.freshInstall, resolveImageDigests: true, signal: options?.signal });
         });
-    if (options?.freshInstall && !saved) {
-      if (!record(effective)) throw updateImageError();
-      effective['x-orbis-fresh-active-services'] = activeAppServices(effective, freshProfiles);
-    }
     if (!saved) repairMigratedTls(effective, appUrn);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
-    const directory = path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations');
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
-      prepareFrozenUpdateInvocation({
-        effective: { ...configuration, services },
-        pins: original.volumes?.pins,
-        project,
-        projectDirectory,
-        directory,
-      });
+      this.freezeInvocation({ effective: { ...configuration, services }, project, projectDirectory });
     const pull = await invocation(Object.fromEntries(servicesToPull), staged.target);
     const installed = this.appFilesManager.getAppPaths(appUrn).appInstalledDir;
-    const args = (plan: Awaited<ReturnType<typeof invocation>>, ...commands: string[]) => [
-      '--env-file',
-      '/dev/null',
-      '--profile',
-      '*',
-      ...plan.args,
-      ...commands,
-    ];
     let pullingStarted = false;
     let prepared: { plan: Awaited<ReturnType<typeof invocation>>; binding: PulledUpdateImages; effective: Record<string, unknown> } | undefined;
     let freshCreateIssued = false;
@@ -445,7 +430,7 @@ export class DockerService {
         pullingStarted = true;
         try {
           await readStagedAppUpdate(pinDirectory, appUrn, transactionId);
-          await this.runCompose(args(pull, 'pull', '--policy', 'always'), {
+          await this.runCompose(frozenArgs(pull.args, 'pull', '--policy', 'always'), {
             fd: pull.fd,
             privateOperation: 'pull',
             localSocket: options?.freshInstall,
@@ -471,8 +456,7 @@ export class DockerService {
       },
       freshConfiguration: async () => {
         if (!prepared || !options?.freshInstall || original.volumes || !(await isCurrent())) throw updateImageError();
-        if (createHash('sha256').update(JSON.stringify(prepared.effective)).digest('hex') !== prepared.binding.activationSha256)
-          throw updateImageError();
+        if (sha256Hex(JSON.stringify(prepared.effective)) !== prepared.binding.activationSha256) throw updateImageError();
         return structuredClone(prepared.effective);
       },
       createFresh: async (stage: AppUpdateStage) => {
@@ -497,7 +481,7 @@ export class DockerService {
         await stage.readTarget();
         await stage.freshCreationAttempted();
         freshCreateIssued = true;
-        await this.runCompose(args(prepared.plan, 'create', '--no-build', '--pull', 'never'), {
+        await this.runCompose(frozenArgs(prepared.plan.args, 'create', '--no-build', '--pull', 'never'), {
           fd: prepared.plan.fd,
           privateOperation: 'activate',
           localSocket: options?.freshInstall,
@@ -507,28 +491,12 @@ export class DockerService {
         if (!prepared) throw updateImageError();
         await requireStagedAppUpdateActivation(pinDirectory, appUrn, transactionId, prepared.binding);
         const { plan, binding } = prepared;
-        const activeServices = freshCreateIssued ? prepared.effective['x-orbis-fresh-active-services'] : undefined;
-        if (
-          freshCreateIssued &&
-          (!Array.isArray(activeServices) ||
-            !activeServices.length ||
-            activeServices.some((name) => typeof name !== 'string' || !Object.hasOwn(binding.imageIds, name)))
-        )
-          throw updateImageError();
-        const activationArgs = args(
-          plan,
-          'up',
-          '--detach',
-          '--wait',
-          '--wait-timeout',
-          '120',
-          ...(freshCreateIssued ? ['--no-recreate'] : ['--force-recreate', '--remove-orphans']),
-          '--no-build',
-          '--pull',
-          'never',
-          ...(Array.isArray(activeServices) ? activeServices : []),
+        const activation = activationArgs(
+          plan.args,
+          binding.imageIds,
+          freshCreateIssued ? { active: prepared.effective['x-orbis-fresh-active-services'] } : undefined,
         );
-        await this.runCompose(activationArgs, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall });
+        await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall });
       },
     };
   }
@@ -540,8 +508,8 @@ export class DockerService {
     if (state.appUrn !== appUrn || !state.context || state.context.authoritySha256 !== updateAuthorityHash(original)) throw updateImageError();
     const selected = await stage.withOverrides(original, async (view) => {
       const environment = {
-        ...dotenv.parse(await appUpdateStorage.readOwned(view.targetEnv, 1024 * 1024)),
-        ...(view.env ? dotenv.parse(await appUpdateStorage.readOwned(view.env, 1024 * 1024)) : {}),
+        ...(await readEnvironment(view.targetEnv)),
+        ...(await readEnvironment(view.env)),
       };
       const sources = await this.appFilesManager.getAppMigrations(appUrn, view.target, pendingIds);
       return { environment, sources };
@@ -561,58 +529,29 @@ export class DockerService {
     )
       throw updateImageError();
     const original = await this.readUpdateOverrides(appUrn);
-    if ((options?.freshInstall && original.volumes) || updateAuthorityHash(original) !== state.context.authoritySha256) throw updateImageError();
+    if (updateAuthorityHash(original) !== state.context.authoritySha256) throw updateImageError();
     const project = appUrn.replace(':', '_');
-    const effective = await stage.withOverrides(original, async (view) => {
-      const args = ['--project-name', project, '--project-directory', view.target, '--env-file', view.targetEnv, '--file', view.targetCompose];
-      if (view.env) args.push('--env-file', view.env);
-      if (view.compose) args.push('--file', view.compose);
-      args.push('--file', view.platform);
-      // Saved per-service IDs replace refs below. A retry never resolves a newer registry tag.
-      const configuration = await readEffectiveAppCompose(args, undefined, {
-        keepRelativePaths: true,
-        ...(options?.freshInstall ? { localSocket: true as const } : {}),
-      });
-      if (options?.freshInstall) {
-        if (!record(configuration)) throw updateImageError();
-        const app = dotenv.parse(await appUpdateStorage.readOwned(view.targetEnv, 1024 * 1024));
-        const user = view.env ? dotenv.parse(await appUpdateStorage.readOwned(view.env, 1024 * 1024)) : {};
-        const profiles = (user.COMPOSE_PROFILES ?? app.COMPOSE_PROFILES ?? '')
-          .split(',')
-          .map((value) => value.trim())
-          .filter(Boolean);
-        configuration['x-orbis-fresh-active-services'] = activeAppServices(configuration, profiles);
-      }
-      return configuration;
-    });
+    // Saved per-service IDs replace refs below. A retry never resolves a newer registry tag.
+    const effective = await stage.withOverrides(original, (view) => readTargetCompose(project, view, { fresh: options?.freshInstall }));
     const { configuration, servicesToPull } = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
     const signal = AbortSignal.timeout(30_000);
     for (const [, service] of servicesToPull) {
       const inspected = await migrationEngineRequest(docker, `/images/${service.image}/json`, 'GET', {}, signal);
-      const platform = typeof service.platform === 'string' ? service.platform : '';
-      const [os, architecture, variant] = platform.split('/');
       if (
-        !migrationRecord(inspected) ||
+        !isRecord(inspected) ||
         Buffer.byteLength(JSON.stringify(inspected)) > 2 * 1024 * 1024 ||
         inspected.Id !== service.image ||
         typeof inspected.Os !== 'string' ||
         typeof inspected.Architecture !== 'string' ||
-        (platform &&
-          (inspected.Os !== os ||
-            inspected.Architecture !== architecture ||
-            (variant && (inspected.Variant || (architecture === 'arm64' ? 'v8' : architecture === 'amd64' ? 'v1' : '')) !== variant)))
+        !matchesPlatform(
+          { Os: inspected.Os, Architecture: inspected.Architecture, Variant: inspected.Variant },
+          typeof service.platform === 'string' ? service.platform : '',
+        )
       )
         throw updateImageError();
     }
     const installed = this.appFilesManager.getAppPaths(appUrn).appInstalledDir;
-    const freeze = (effective: Record<string, unknown>) =>
-      prepareFrozenUpdateInvocation({
-        effective,
-        pins: original.volumes?.pins,
-        project,
-        projectDirectory: installed,
-        directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
-      });
+    const freeze = (effective: Record<string, unknown>) => this.freezeInvocation({ effective, project, projectDirectory: installed });
     let frozen: Record<string, unknown> = { ...configuration, services: Object.fromEntries(servicesToPull) };
     let invocation = await freeze(frozen);
     // A plan captured before the TLS repair must resume with its original labels.
@@ -630,7 +569,6 @@ export class DockerService {
     const isCurrent = async () => updateAuthorityHash(await this.readUpdateOverrides(appUrn)) === state.context?.authoritySha256;
     let activationIssued = false;
     let createIssued = false;
-    const args = (...commands: string[]) => ['--env-file', '/dev/null', '--profile', '*', ...invocation.args, ...commands];
     return {
       inputsSha256: state.context.authoritySha256,
       binding: structuredClone(state.pulledImages),
@@ -652,7 +590,7 @@ export class DockerService {
           throw updateImageError();
         await stage.freshCreationAttempted();
         createIssued = true;
-        await this.runCompose(args('create', '--no-build', '--pull', 'never'), {
+        await this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
           fd: invocation.fd,
           privateOperation: 'activate',
           localSocket: true,
@@ -663,29 +601,12 @@ export class DockerService {
         activationIssued = true;
         if (!(await isCurrent())) throw updateImageError();
         await requireStagedAppUpdateActivation(this.imagePinDirectory(), appUrn, state.id, state.pulledImages as PulledUpdateImages);
-        const active = options?.freshInstall ? frozen['x-orbis-fresh-active-services'] : undefined;
-        if (
-          options?.freshInstall &&
-          (!Array.isArray(active) ||
-            !active.length ||
-            active.some((name) => typeof name !== 'string' || !Object.hasOwn(state.pulledImages?.imageIds ?? {}, name)))
-        )
-          throw updateImageError();
-        await this.runCompose(
-          args(
-            'up',
-            '--detach',
-            '--wait',
-            '--wait-timeout',
-            '120',
-            ...(options?.freshInstall ? ['--no-recreate'] : ['--force-recreate', '--remove-orphans']),
-            '--no-build',
-            '--pull',
-            'never',
-            ...(Array.isArray(active) ? active : []),
-          ),
-          { fd: invocation.fd, privateOperation: 'activate', ...(options?.freshInstall ? { localSocket: true as const } : {}) },
+        const activation = activationArgs(
+          invocation.args,
+          state.pulledImages?.imageIds ?? {},
+          options?.freshInstall ? { active: frozen['x-orbis-fresh-active-services'] } : undefined,
         );
+        await this.runCompose(activation, { fd: invocation.fd, privateOperation: 'activate', localSocket: options?.freshInstall });
       },
     };
   }
@@ -694,12 +615,6 @@ export class DockerService {
   public async readCompletedOrdinaryAppUpdate(appUrn: AppUrn, requestId: string) {
     if (await this.readAppImageUpdateGuard(appUrn)) return;
     return readOrdinaryUpdateResult(this.imagePinDirectory(), appUrn, requestId);
-  }
-
-  public async retireAppImagePinsAfterUpdate(appUrn: AppUrn, transactionId: string) {
-    const guard = await requireAppImagePinUpdate(this.imagePinDirectory(), appUrn, transactionId);
-    if (guard?.phase !== 'committing') throw new Error('Retained app update has not committed.');
-    await removeAppImagePins(this.imagePinDirectory(), appUrn);
   }
 
   public getBaseComposeArgsApp = async (appUrn: AppUrn, options?: AppComposeOptions) => {
@@ -732,34 +647,15 @@ export class DockerService {
     if (options?.imagePins === 'explicit-update' && !guard) throw new Error('Explicit image replacement needs a retained app update transaction.');
     const retained = options?.imagePins === 'explicit-update' ? null : await this.readAppImagePins(appUrn, options?.imagePinUpdate);
     if (retained) args.push('--file', retained.path);
-    const volumes = await readAppVolumeAuthority(this.config.get('directories').dataDir, {
-      appUrn,
-      project: appUrn.replace(':', '_'),
-    });
-    return { args, isCustomConfig, retainedImages: Boolean(retained), volumePins: volumes?.pins, projectDirectory: path.dirname(composeFile.path) };
+    return { args, isCustomConfig, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
 
-  private async prepareVolumeInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, signal?: AbortSignal, migrated?: AppUrn) {
-    if (!base.volumePins && !migrated) return undefined;
+  private async prepareMigratedInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, migrated: AppUrn, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const effective = await readEffectiveAppCompose(base.args, signal);
     signal?.throwIfAborted();
-    const repaired = migrated && repairMigratedTls(effective, migrated);
-    if (!base.volumePins) {
-      if (!repaired) return undefined;
-      return prepareFrozenUpdateInvocation({
-        effective,
-        project: migrated.replace(':', '_'),
-        projectDirectory: base.projectDirectory,
-        directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
-      });
-    }
-    return prepareAppVolumeInvocation({
-      effective,
-      pins: base.volumePins,
-      projectDirectory: base.projectDirectory,
-      directory: path.join(this.config.get('directories').dataDir, 'state', 'app-volume-invocations'),
-    });
+    if (!repairMigratedTls(effective, migrated)) return undefined;
+    return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
   }
 
   public getBaseComposeArgsRuntipi = async () => {
@@ -796,14 +692,13 @@ export class DockerService {
       }
     }
     const migrated = appUrn.endsWith(':migrated') && (operation[0] === 'up' || operation[0] === 'create');
-    const frozen = await this.prepareVolumeInvocation(base, options?.signal, migrated ? appUrn : undefined);
+    const frozen = migrated ? await this.prepareMigratedInvocation(base, appUrn, options?.signal) : undefined;
     try {
       return await this.runCompose([...(frozen?.args ?? args), ...operation], {
         fd: frozen?.fd,
         signal: options?.signal,
         isCustomConfig,
         appEnvironment: true,
-        restoreStart: options?.restoreStart,
       });
     } finally {
       await frozen?.release();
@@ -817,25 +712,17 @@ export class DockerService {
       signal?: AbortSignal;
       isCustomConfig?: boolean;
       privateOperation?: 'pull' | 'activate';
-      restoreStart?: RestoreComposeStart;
-      restoreSocket?: true;
       appEnvironment?: true;
       localSocket?: true;
     },
   ): Promise<{ success: boolean; stdout: string; stderr: string }> {
-    if (options.restoreStart) {
-      const { restoreStart, ...launchOptions } = options;
-      return restoreStart(() => this.runCompose(rawArgs, { ...launchOptions, restoreSocket: true }));
-    }
     const args = rawArgs.filter(Boolean);
     this.logger.info(
       options.privateOperation ? `Running frozen app update ${options.privateOperation}` : `Running docker compose with args ${args.join(' ')}`,
     );
     options.signal?.throwIfAborted();
-    const scoped = options.appEnvironment || options.fd !== undefined || options.privateOperation || options.restoreSocket;
-    const env = scoped
-      ? appComposeEnvironment(Boolean(options.restoreSocket || options.localSocket || (options.fd !== undefined && !options.privateOperation)))
-      : undefined;
+    const scoped = options.appEnvironment || options.fd !== undefined || options.privateOperation;
+    const env = scoped ? appComposeEnvironment(Boolean(options.localSocket || (options.fd !== undefined && !options.privateOperation))) : undefined;
     const spawnOptions: SpawnOptions = options.fd === undefined ? {} : { stdio: ['pipe', 'pipe', 'pipe', options.fd] };
     const cmd = env
       ? spawn('docker-compose', args, { ...spawnOptions, env })
@@ -888,25 +775,18 @@ export class DockerService {
   }
 
   public getLogsStream = async (maxLines: number, appUrn?: AppUrn) => {
-    let frozen: Awaited<ReturnType<DockerService['prepareVolumeInvocation']>>;
     try {
       const base = appUrn ? await this.getBaseComposeArgsApp(appUrn) : undefined;
-      frozen = base ? await this.prepareVolumeInvocation(base) : undefined;
-      const args = frozen?.args ?? (base ?? (await this.getBaseComposeArgsRuntipi())).args;
+      const args = (base ?? (await this.getBaseComposeArgsRuntipi())).args;
 
       args.push('logs', '--follow', '-n', maxLines.toString());
 
       const logs = spawn('docker-compose', args, {
-        ...(appUrn ? { env: appComposeEnvironment(Boolean(frozen)) } : {}),
-        stdio: frozen ? ['pipe', 'pipe', 'pipe', frozen.fd] : 'pipe',
+        ...(appUrn ? { env: appComposeEnvironment(false) } : {}),
+        stdio: 'pipe',
       });
-      logs.once('close', () => {
-        void frozen?.release();
-      });
-
       logs.on('error', () => {
         logs.kill('SIGINT');
-        void frozen?.release();
       });
       if (!logs.stdout) throw new Error('App log stream is unavailable.');
 
@@ -915,7 +795,6 @@ export class DockerService {
         kill: () => logs.kill('SIGINT'),
       };
     } catch (error) {
-      await frozen?.release();
       this.logger.error('Error getting log stream', error);
       throw new InternalServerErrorException('Error getting log stream');
     }

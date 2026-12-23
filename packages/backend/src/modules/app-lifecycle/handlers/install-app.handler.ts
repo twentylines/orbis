@@ -1,10 +1,9 @@
 import { hasPendingDockerAdoption } from '../../docker-apps/docker-adoption-journal';
 import { readFreshInstallResult } from '../install-result';
 import { requestInputHash } from '../commands/update-app-command';
-import { randomUUID } from 'node:crypto';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { TranslatableError } from '@/common/error/translatable-error';
-import { extractAppUrn } from '@/common/helpers/app-helpers';
+import { createAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import type { App } from '@/core/database/drizzle/types';
@@ -19,13 +18,20 @@ import { AppsRepository, type InstallAppReservation } from '../../apps/apps.repo
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
-import { hasInstallRequestHold, reserveInstallRequest, takeInstallRequestReceipt } from '../install-request-receipt';
+import {
+  hasInstallRequestHold,
+  installRequestDirectory,
+  readUnclaimedInstallRequests,
+  reserveInstallRequest,
+  takeInstallRequestReceipt,
+} from '../install-request-receipt';
 import { AppValidationService } from '../services/app-validation.service';
 import { resetInstallReceipt } from '../services/install-recovery-review.service';
 import { AppJobService } from '../services/app-job.service';
 import { StatusManagerService } from '../services/status-manager.service';
-import { StartAppHandler } from './start-app.handler';
-import { type HandlerResult, type ILifecycleHandler, generateRequestId } from './base-handler';
+import { AppStateHandler } from './app-state.handler';
+import type { HandlerResult } from './app-state.handler';
+import { randomUUID } from 'node:crypto';
 
 export type InstallAppParams = {
   form: unknown;
@@ -33,9 +39,14 @@ export type InstallAppParams = {
   requireNew?: boolean;
 };
 
+const sameReservation = (row: InstallAppReservation, app: InstallAppReservation) =>
+  row.id === app.id && row.createdAt === app.createdAt && row.version === app.version;
+
 @Injectable()
-export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
+export class InstallAppHandler {
   private readonly owner = randomUUID();
+  /** Requests of an earlier process that still wait in the queue, with the owner that their untouched receipts name. */
+  private readonly inherited = new Map<string, string>();
 
   constructor(
     private readonly appRepository: AppsRepository,
@@ -43,7 +54,7 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
     private readonly statusManager: StatusManagerService,
     private readonly validationService: AppValidationService,
     private readonly marketplaceService: MarketplaceService,
-    private readonly startAppHandler: StartAppHandler,
+    private readonly appState: AppStateHandler,
     private readonly appStoreRepository: AppStoreRepository,
     @Inject(APP_ASYNC_MUTEX) private readonly mutex: AsyncMutex,
     private readonly config: ConfigurationService,
@@ -64,7 +75,7 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
     const release = enterBackupMutation();
     if (!release) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     let releaseApp: (() => void) | undefined;
-    const requestId = generateRequestId();
+    const requestId = randomUUID();
     try {
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before installing or starting this app.');
@@ -75,12 +86,9 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
       const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
-      if (!createdApp) return await this.startAppHandler.execute(appUrn);
+      if (!createdApp) return await this.appState.start(appUrn);
 
-      const dataDir = this.config.get('directories').dataDir;
-      const receipt = { ...request, app: createdApp };
-
-      void this.appEventsQueue
+      const finished = this.appEventsQueue
         .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun } })
         .catch(() => ({ success: false, message: 'The app install outcome could not be confirmed.' }))
         .then(async (result) => {
@@ -89,10 +97,11 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
           if (success) return;
           const leave = enterBackupMutation();
           if (!leave) return;
+          let releaseReservation: (() => void) | undefined;
           try {
-            const cleanup = await takeInstallRequestReceipt(dataDir, receipt);
-            if (cleanup && (await this.appRepository.deleteInstallReservation(createdApp))) {
-              await this.removeSpentReceipt(cleanup);
+            releaseReservation = await this.mutex.acquire(appUrn);
+            const receipt = (await this.unclaimed()).find((unclaimed) => unclaimed.requestId === requestId);
+            if (receipt && (await this.retire(receipt.remove, createdApp))) {
               this.statusManager.emitEvent({
                 appUrn,
                 event: 'install_error',
@@ -101,15 +110,51 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
               });
             }
           } finally {
+            releaseReservation?.();
             leave();
           }
         })
         .catch(() => this.statusManager.emitEvent({ appUrn, event: 'install_error', error: 'The app install outcome could not be confirmed.' }));
 
-      return { requestId };
+      return { requestId, finished };
     } finally {
       releaseApp?.();
       release();
+    }
+  }
+
+  private unclaimed() {
+    return readUnclaimedInstallRequests(this.config.get('directories').dataDir);
+  }
+
+  /** The row goes first, so that an interruption leaves nothing but a receipt that is taken back at the next start. The caller holds the app. */
+  private async retire(remove: () => Promise<void>, app?: InstallAppReservation) {
+    const row = app && (await this.appRepository.getAppByUrn(createAppUrn(app.appName, app.appStoreSlug)));
+    if (app && row && !sameReservation(row, app)) return false;
+    if (app && row?.status === 'installing' && !(await this.appRepository.deleteInstallReservation(app))) return false;
+    await remove();
+    return true;
+  }
+
+  /** What a killed Orbis had only reserved goes on with its request if that still waits, and is given back otherwise. Runs before any command. */
+  async settleUnclaimed(queued: ReadonlySet<string>) {
+    const receipts = await this.unclaimed();
+    const reserved = receipts.length ? (await this.appRepository.getApps()).filter(({ status }) => status === 'installing') : [];
+    for (const { requestId, directory, reserved: request, remove } of receipts) {
+      // Only its row can say which app an unfinished receipt was written for. A draft of a custom app stays one.
+      const row = reserved.find(
+        (app) => installRequestDirectory(this.config.get('directories').dataDir, createAppUrn(app.appName, app.appStoreSlug)) === directory,
+      );
+      const app = request?.app ?? (row && { ...row, ...(row.appStoreSlug === '_user' ? { preserveExisting: true as const } : {}) });
+      const release = app && (await this.mutex.acquire(createAppUrn(app.appName, app.appStoreSlug)));
+      try {
+        if (request && queued.has(requestId) && row && sameReservation(row, request.app)) this.inherited.set(requestId, request.owner);
+        else await this.retire(remove, app);
+      } catch (error) {
+        this.logger.warn('An app install that never began could not be given back. Its records were kept.', error);
+      } finally {
+        release?.();
+      }
     }
   }
 
@@ -132,7 +177,7 @@ export class InstallAppHandler implements ILifecycleHandler<InstallAppParams> {
   async claim(appUrn: AppUrn, requestId: string, skipRun: boolean) {
     const app = await this.appRepository.getAppByUrn(appUrn);
     if (app?.status !== 'installing') return undefined;
-    const receipt = { app, requestId, owner: this.owner, skipRun };
+    const receipt = { app, requestId, owner: this.inherited.get(requestId) ?? this.owner, skipRun };
     const dataDir = this.config.get('directories').dataDir;
     const cleanup =
       (await takeInstallRequestReceipt(dataDir, receipt)) ??

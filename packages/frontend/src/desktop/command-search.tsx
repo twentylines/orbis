@@ -1,3 +1,4 @@
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useAppContext } from '@/context/app-context';
 import { isComposingInput } from '@/lib/keyboard-input';
@@ -10,7 +11,7 @@ import {
   settingAvailable,
 } from '@/modules/settings/helpers/settings-catalogue';
 import { useSettingToggles } from '@/modules/settings/hooks/use-setting-toggles';
-import { Switch } from '@/components/ui/Switch';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { getInstalledAppsOptions, searchAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
@@ -102,7 +103,31 @@ const appPath = (urn: string, catalogue = false) => {
   const [appId = '', storeId = ''] = urn.split(':');
   return `/${catalogue ? 'app-store' : 'apps'}/${encodeURIComponent(storeId)}/${encodeURIComponent(appId)}`;
 };
-const reducedMotion = () => prefersReducedMotion();
+const easing = 'cubic-bezier(.32, 0, .18, 1)';
+const poseKeys = ['left', 'top', 'width', 'height', 'borderRadius', 'backgroundColor', 'borderColor', 'paddingInline', 'columnGap'] as const;
+
+function currentPose(element: HTMLElement): Keyframe {
+  const style = getComputedStyle(element);
+  return Object.fromEntries(poseKeys.map((key) => [key, style[key]]));
+}
+const currentOpacity = (element: HTMLElement | null) => (element ? getComputedStyle(element).opacity : null);
+
+function triggerPose(opener: HTMLElement, bounds: { left: number; top: number }): Keyframe {
+  const origin = opener.getBoundingClientRect();
+  const icon = opener.querySelector('svg')?.getBoundingClientRect();
+  const style = getComputedStyle(opener);
+  return {
+    left: `${origin.left - bounds.left}px`,
+    top: `${origin.top - bounds.top}px`,
+    width: `${origin.width}px`,
+    height: `${origin.height}px`,
+    borderRadius: style.borderRadius,
+    backgroundColor: style.backgroundColor,
+    borderColor: style.borderColor,
+    paddingInline: icon ? `${icon.left - origin.left - Number.parseFloat(style.borderLeftWidth)}px` : style.paddingInline,
+    columnGap: style.columnGap,
+  };
+}
 
 export function CommandSearch() {
   const { user, userSettings } = useAppContext();
@@ -196,6 +221,10 @@ export function CommandSearch() {
       available: Math.max(120, (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - bounds.bottom - 30),
     };
   }, []);
+  const startTogether = useCallback(() => {
+    const started = document.timeline.currentTime;
+    if (started !== null) for (const motion of motions.current) motion.startTime = started;
+  }, []);
   const cancelMotions = useCallback(() => {
     for (const motion of motions.current) motion.cancel();
     motions.current = [];
@@ -224,33 +253,25 @@ export function CommandSearch() {
     if (next) setBar(next);
     if (closingRef.current && header.current && expandedPose.current) {
       const element = header.current;
-      const style = getComputedStyle(element);
-      const pose = Object.fromEntries(
-        ['left', 'top', 'width', 'height', 'borderRadius', 'backgroundColor', 'borderColor', 'paddingInline', 'columnGap'].map((key) => [
-          key,
-          style[key as keyof CSSStyleDeclaration],
-        ]),
-      ) as Keyframe;
-      const results = dropdown.current && getComputedStyle(dropdown.current);
-      const resultPose = results ? { opacity: results.opacity } : null;
-      const veilOpacity = backdrop.current ? getComputedStyle(backdrop.current).opacity : '0';
+      const pose = currentPose(element);
+      const resultOpacity = currentOpacity(dropdown.current);
+      const veilOpacity = currentOpacity(backdrop.current);
       closingRef.current = false;
       pendingPath.current = null;
       cancelMotions();
       setClosing(false);
-      if (!reducedMotion()) {
-        const timing = { duration: 460, easing: 'cubic-bezier(.32, 0, .18, 1)' };
+      if (!prefersReducedMotion()) {
+        const timing = { duration: 460, easing };
         const enter = element.animate([pose, expandedPose.current], timing);
         enter.id = 'orbis-search-bar-open';
         motions.current = [enter];
-        if (dropdown.current && resultPose) motions.current.push(dropdown.current.animate([resultPose, { opacity: 1 }], timing));
+        if (dropdown.current) motions.current.push(dropdown.current.animate([{ opacity: resultOpacity }, { opacity: 1 }], timing));
         if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: veilOpacity }, { opacity: 1 }], timing));
-        const started = document.timeline.currentTime;
-        if (started !== null) for (const motion of motions.current) motion.startTime = started;
+        startTogether();
       }
       input.current?.focus({ preventScroll: true });
     }
-  }, [readBar, cancelMotions, queryClient, localCurrencyCode, settingsAccess]);
+  }, [readBar, startTogether, cancelMotions, queryClient, localCurrencyCode, settingsAccess]);
   const finishClose = useCallback(() => {
     if (!closingRef.current) return;
     closingRef.current = false;
@@ -280,53 +301,22 @@ export function CommandSearch() {
       const opener = trigger.current;
       const origin = opener?.getBoundingClientRect();
       const bounds = panel.current?.getBoundingClientRect();
-      if (!element || !opener || !origin || !bounds || reducedMotion()) {
+      if (!element || !opener || !origin || !bounds || prefersReducedMotion()) {
         finishClose();
         return;
       }
-      const current = getComputedStyle(element);
-      const pose = {
-        left: current.left,
-        top: current.top,
-        width: current.width,
-        height: current.height,
-        borderRadius: current.borderRadius,
-        backgroundColor: current.backgroundColor,
-        borderColor: current.borderColor,
-        paddingInline: current.paddingInline,
-        columnGap: current.columnGap,
-      };
-      const originStyle = getComputedStyle(opener);
-      const resultPose = dropdown.current ? getComputedStyle(dropdown.current) : null;
-      const resultFrom = resultPose ? { opacity: resultPose.opacity } : null;
-      const backdropFrom = backdrop.current ? getComputedStyle(backdrop.current).opacity : '1';
+      const pose = currentPose(element);
+      const resultOpacity = currentOpacity(dropdown.current);
+      const veilOpacity = currentOpacity(backdrop.current);
       cancelMotions();
-      const options = { duration: 360, easing: 'cubic-bezier(.32, 0, .18, 1)', fill: 'forwards' as const };
-      const exit = element.animate(
-        [
-          pose,
-          {
-            left: `${origin.left - bounds.left}px`,
-            top: `${origin.top - bounds.top}px`,
-            width: `${origin.width}px`,
-            height: `${origin.height}px`,
-            borderRadius: originStyle.borderRadius,
-            backgroundColor: originStyle.backgroundColor,
-            borderColor: originStyle.borderColor,
-            paddingInline: originStyle.paddingInline,
-            columnGap: originStyle.columnGap,
-          },
-        ],
-        options,
-      );
+      const options = { duration: 360, easing, fill: 'forwards' as const };
+      const exit = element.animate([pose, triggerPose(opener, bounds)], options);
       exit.id = 'orbis-search-bar-close';
       motions.current = [exit];
-      if (dropdown.current && resultFrom) {
-        motions.current.push(dropdown.current.animate([resultFrom, { opacity: 0 }], { ...options, duration: 180 }));
-      }
-      if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: backdropFrom }, { opacity: 0 }], options));
-      const started = document.timeline.currentTime;
-      if (started !== null) for (const motion of motions.current) motion.startTime = started;
+      if (dropdown.current)
+        motions.current.push(dropdown.current.animate([{ opacity: resultOpacity }, { opacity: 0 }], { ...options, duration: 180 }));
+      if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: veilOpacity }, { opacity: 0 }], options));
+      startTogether();
       void exit.finished.then(
         () => {
           if (motions.current.includes(exit)) finishClose();
@@ -334,7 +324,7 @@ export function CommandSearch() {
         () => undefined,
       );
     },
-    [cancelMotions, finishClose],
+    [startTogether, cancelMotions, finishClose],
   );
 
   useLayoutEffect(() => {
@@ -345,11 +335,8 @@ export function CommandSearch() {
     const bounds = readBar();
     if (!element || !opener || !origin || !bounds) return;
     setBar(bounds);
-    if (!reducedMotion()) {
-      const originStyle = getComputedStyle(opener);
+    if (!prefersReducedMotion()) {
       const targetStyle = getComputedStyle(element);
-      const targetPadding = targetStyle.paddingInline;
-      const targetGap = targetStyle.columnGap;
       expandedPose.current = {
         left: '0px',
         top: '0px',
@@ -358,57 +345,39 @@ export function CommandSearch() {
         borderRadius: '18px',
         backgroundColor: 'transparent',
         borderColor: 'transparent',
-        paddingInline: targetPadding,
-        columnGap: targetGap,
+        paddingInline: targetStyle.paddingInline,
+        columnGap: targetStyle.columnGap,
       };
-      const enter = element.animate(
-        [
-          {
-            left: `${origin.left - bounds.left}px`,
-            top: `${origin.top - bounds.top}px`,
-            width: `${origin.width}px`,
-            height: `${origin.height}px`,
-            borderRadius: originStyle.borderRadius,
-            backgroundColor: originStyle.backgroundColor,
-            borderColor: originStyle.borderColor,
-            paddingInline: originStyle.paddingInline,
-            columnGap: originStyle.columnGap,
-          },
-          {
-            left: '0px',
-            top: '0px',
-            width: `${bounds.width}px`,
-            height: `${bounds.height}px`,
-            borderRadius: '18px',
-            backgroundColor: 'transparent',
-            borderColor: 'transparent',
-            paddingInline: targetPadding,
-            columnGap: targetGap,
-          },
-        ],
-        { duration: 460, easing: 'cubic-bezier(.32, 0, .18, 1)' },
-      );
+      const enter = element.animate([triggerPose(opener, bounds), expandedPose.current], { duration: 460, easing });
       enter.id = 'orbis-search-bar-open';
       motions.current = [enter];
+      // An icon-only button has no room for the field, so both arrive as it widens.
+      if (!opener.querySelector('span')?.offsetWidth) {
+        for (const part of element.querySelectorAll('.desktop-search-query, .desktop-search-close'))
+          motions.current.push(part.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], { duration: 460, easing: 'ease-out' }));
+      }
       if (dropdown.current) {
         // Keep the glass and one-pixel card borders on their final pixel grid.
         const results = dropdown.current.animate([{ opacity: 0 }, { opacity: 1 }], {
           duration: 360,
           delay: 100,
-          easing: 'cubic-bezier(.32, 0, .18, 1)',
+          easing,
           fill: 'backwards',
         });
         results.id = 'orbis-search-results-open';
         motions.current.push(results);
       }
       if (backdrop.current) motions.current.push(backdrop.current.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260 }));
-      const started = document.timeline.currentTime;
-      if (started !== null) for (const motion of motions.current) motion.startTime = started;
+      startTogether();
     }
+    let width = window.innerWidth;
     const resize = () => {
-      cancelMotions();
       const next = readBar();
       if (next) setBar(next);
+      // A phone keyboard only changes the height, midway through either morph.
+      if (width === window.innerWidth) return;
+      width = window.innerWidth;
+      cancelMotions();
       if (closingRef.current) finishClose();
     };
     window.addEventListener('resize', resize);
@@ -418,7 +387,7 @@ export function CommandSearch() {
       window.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('resize', resize);
     };
-  }, [open, panelElement, readBar, cancelMotions, finishClose]);
+  }, [open, panelElement, readBar, startTogether, cancelMotions, finishClose]);
 
   useEffect(() => {
     const requested = (event: Event) => {
@@ -748,7 +717,6 @@ export function CommandSearch() {
                           <div className="desktop-search-grid">
                             {items.map((result) => {
                               const toggle = result.settingId ? toggles[result.settingId] : undefined;
-                              const feedback = toggle?.error ?? null;
                               return (
                                 <div className="desktop-search-result" data-app-commands={result.commands ? true : undefined} key={result.id}>
                                   <button
@@ -811,10 +779,10 @@ export function CommandSearch() {
                                     </div>
                                   ) : null}
                                   {result.settingId ? <SearchSettingChoices settingId={result.settingId} onKeyDown={handleResultKeyDown} /> : null}
-                                  {feedback ? (
+                                  {toggle?.error ? (
                                     <output className="desktop-search-result-feedback">
-                                      <span>{feedback}</span>
-                                      {toggle?.error && toggle.retry ? (
+                                      <span>{toggle.error}</span>
+                                      {toggle.retry ? (
                                         <button type="button" onClick={toggle.retry}>
                                           Retry
                                         </button>
@@ -881,4 +849,3 @@ export function CommandSearch() {
     </>
   );
 }
-import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';

@@ -1,3 +1,4 @@
+import { formatBytes } from '@/lib/format-bytes';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { createSearchMatcher } from '@runtipi/common/search';
@@ -14,7 +15,7 @@ import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecyc
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { IconBrandDocker, IconFileText, IconRefresh } from '@tabler/icons-react';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { ContainerResourceFocus } from './container-resource-focus';
 import { containerHealthFilter, withContainerHealthFilter, type ContainerHealthFilter } from './container-health-filter';
 import { useResourceRanking } from '@/desktop/resource-ranking';
@@ -24,13 +25,6 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { revealPageFocus } from '@/desktop/window-viewport';
 import './container-resources.css';
 import '../docker-health/docker-health.css';
-
-export const resourceBytes = (value: number | null) => {
-  if (value === null || !Number.isFinite(value)) return 'Unavailable';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const index = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(1, value)) / 10));
-  return `${(value / 1024 ** index).toFixed(index > 0 ? 1 : 0)} ${units[index]}`;
-};
 
 function ResourceDetailsMotion({ children }: { children: ReactNode }) {
   const present = useIsPresent();
@@ -282,7 +276,7 @@ export const ContainerResources = memo(function ContainerResources({ compact = f
                       : 'Unavailable'
                     : '—'
                   : `${item.cpuPercent.toFixed(1)}%`;
-              const memory = item.memoryBytes === null ? '—' : resourceBytes(item.memoryBytes);
+              const memory = item.memoryBytes === null ? '—' : formatBytes(item.memoryBytes);
               const urn = item.appUrn;
               const canOpen = !appUrn && urn && names.has(urn);
               const needsAttention = ['unhealthy', 'starting'].includes(health.state);
@@ -353,18 +347,18 @@ export const ContainerResources = memo(function ContainerResources({ compact = f
                                 </div>
                                 <div>
                                   <dt>Memory limit</dt>
-                                  <dd>{resourceBytes(item.memoryLimitBytes)}</dd>
+                                  <dd>{formatBytes(item.memoryLimitBytes)}</dd>
                                 </div>
                                 <div>
                                   <dt>Network received / sent</dt>
                                   <dd>
-                                    {resourceBytes(item.receivedBytes)} / {resourceBytes(item.transmittedBytes)}
+                                    {formatBytes(item.receivedBytes)} / {formatBytes(item.transmittedBytes)}
                                   </dd>
                                 </div>
                                 <div>
                                   <dt>Disk read / written</dt>
                                   <dd>
-                                    {resourceBytes(item.blockReadBytes)} / {resourceBytes(item.blockWriteBytes)}
+                                    {formatBytes(item.blockReadBytes)} / {formatBytes(item.blockWriteBytes)}
                                   </dd>
                                 </div>
                               </dl>

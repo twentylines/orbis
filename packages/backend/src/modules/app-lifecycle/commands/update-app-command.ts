@@ -9,8 +9,7 @@ import { AppValidationService } from '../services/app-validation.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
-import type { StagedAppImageUpdate } from '@/modules/docker/app-image-pins';
-import { AppUpdateStage } from '@/modules/docker/app-update-stage';
+import type { AppUpdateStage } from '@/modules/docker/app-update-stage';
 import { ExistingAppBaseline, verifyExistingAppBaseline } from '@/modules/docker/app-existing-storage';
 import { DockerComposeBuilder } from '@/modules/docker/builders/compose.builder';
 import { DockerService } from '@/modules/docker/docker.service';
@@ -59,8 +58,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
   constructor(
     moduleRef: ModuleRef,
     docker: Dockerode,
-    private readonly performBackup: boolean = true,
-    private readonly requestId?: string,
+    private readonly performBackup: boolean,
+    private readonly requestId: string,
   ) {
     super(moduleRef, docker);
   }
@@ -75,7 +74,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     const subnetManager = this.moduleRef.get(SubnetManagerService, { strict: false });
 
     let previous: Awaited<ReturnType<typeof captureRuntime>> | undefined;
-    let transaction: StagedAppImageUpdate | undefined;
+    let stage: AppUpdateStage | undefined;
     let plan: Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>> | undefined;
     let migrations: AppUpdateMigrations | undefined;
     let runtimeTouched = false;
@@ -86,10 +85,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (!installed || installed.status !== 'updating') return { success: false, message: 'This app update request is no longer current.' };
       await this.reportProgress('preparing');
       previous = await captureRuntime(this.docker, appUrn);
-      const { transaction: update, retained } = this.requestId
-        ? await dockerService.beginStagedAppUpdate(appUrn, this.requestId)
-        : await dockerService.beginStagedAppUpdate(appUrn);
-      transaction = update;
+      const update = await dockerService.beginStagedAppUpdate(appUrn, this.requestId);
+      stage = update;
 
       await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
       const [targetInfo, targetSource] = await Promise.all([
@@ -107,7 +104,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const builder = await DockerComposeBuilder.forApp(this.docker, targetForm, config.get('internalIp'));
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
       await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);
-      if (update instanceof AppUpdateStage) await update.recordUpdateSettings(settings);
+      await update.recordUpdateSettings(settings);
       const targetMigrationIds = await appFilesManager.getAppMigrationIds(appUrn, update.targetDirectory);
       let adoptExistingBaseline = false;
       let previousLedger = { baselined: false, migrationIds: [] as string[] };
@@ -115,9 +112,6 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         const ledger = await repository.getMigrationLedger(installed.id);
         if (!ledger.baselined) throw new Error('Application migration history changed during update.');
         previousLedger = ledger;
-        const known = new Set(ledger.migrationIds);
-        if (targetMigrationIds.some((id) => !known.has(id)) && !(update instanceof AppUpdateStage))
-          throw new Error('This update requires app migrations that Orbis cannot run yet.');
       } else {
         const previousMigrationIds = await appFilesManager.getAppMigrationIds(appUrn);
         adoptExistingBaseline = previousMigrationIds.length > 0 || targetMigrationIds.length > 0;
@@ -126,8 +120,6 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           if (!ledger || ledger.baselined || ledger.migrationIds.length)
             throw new Error('This update requires verified application migration history.');
         }
-        if (adoptExistingBaseline && !(update instanceof AppUpdateStage))
-          throw new Error('This update requires verified application migration history.');
       }
       plan = this.job
         ? await dockerService.prepareStagedAppUpdate(appUrn, update.id, this.docker, { signal: this.job.signal })
@@ -141,59 +133,53 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       previous = await captureRuntime(this.docker, appUrn);
       if (!(await plan.isCurrent())) throw new Error('App overrides or storage changed before the update could stop the current deployment.');
       const updateStatus = previous.status;
-      if (update instanceof AppUpdateStage) {
-        if (adoptExistingBaseline) {
-          const proof = await ExistingAppBaseline.open({
-            stage: update,
-            service: dockerService,
-            docker: this.docker,
-            appUrn,
-            localDirectory: appFilesManager.getAppPaths(appUrn).appDataDir,
-            socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
-            appId: installed.id,
-            appCreatedAt: installed.createdAt,
-            version: installed.version,
-            requestInputSha256: requestInputHash(form),
-            originalContainers: previous.entries.map(({ container, state, service, image }) => {
-              if (!service) throw inspectionError();
-              return { id: container.id, imageId: image, service, running: state.Running, paused: state.Paused, restarting: state.Restarting };
-            }),
-          });
-          try {
-            await this.job?.seal();
-            await update.recordExistingBaseline(proof);
-            try {
-              await repository.commitExistingAppBaseline(update, proof);
-            } catch (error) {
-              const adopted = (await update.read()).existingBaseline;
-              if (!adopted || !(await repository.readExistingAppBaseline(adopted.binding))) throw error;
-            }
-            await verifyExistingAppBaseline(proof, update);
-            previousLedger = await update.confirmExistingBaseline(repository);
-          } finally {
-            await proof.close();
-          }
-          if (!(await plan.isCurrent())) throw recovery();
-        }
-        await update.recordContext({
+      const originalContainers = previous.entries.map(({ container, state, service, image }) => {
+        if (!service) throw inspectionError();
+        return { id: container.id, imageId: image, service, running: state.Running, paused: state.Paused, restarting: state.Restarting };
+      });
+      if (adoptExistingBaseline) {
+        const proof = await ExistingAppBaseline.open({
+          stage: update,
+          service: dockerService,
+          docker: this.docker,
+          appUrn,
+          localDirectory: appFilesManager.getAppPaths(appUrn).appDataDir,
           appId: installed.id,
           appCreatedAt: installed.createdAt,
-          fromVersion: installed.version,
-          toVersion: targetInfo.tipi_version,
+          version: installed.version,
           requestInputSha256: requestInputHash(form),
-          settings,
-          authoritySha256: plan.inputsSha256,
-          previousLedger,
-          targetMigrationIds,
-          updateStatus,
-          originalContainers: previous.entries.map(({ container, state, service, image }) => {
-            if (!service) throw inspectionError();
-            return { id: container.id, imageId: image, service, running: state.Running, paused: state.Paused, restarting: state.Restarting };
-          }),
+          originalContainers,
         });
+        try {
+          await this.job?.seal();
+          await update.recordExistingBaseline(proof);
+          try {
+            await repository.commitExistingAppBaseline(update, proof);
+          } catch (error) {
+            const adopted = (await update.read()).existingBaseline;
+            if (!adopted || !(await repository.readExistingAppBaseline(adopted.binding))) throw error;
+          }
+          await verifyExistingAppBaseline(proof, update);
+          previousLedger = await update.confirmExistingBaseline(repository);
+        } finally {
+          await proof.close();
+        }
+        if (!(await plan.isCurrent())) throw recovery();
       }
+      await update.recordContext({
+        appId: installed.id,
+        appCreatedAt: installed.createdAt,
+        fromVersion: installed.version,
+        toVersion: targetInfo.tipi_version,
+        requestInputSha256: requestInputHash(form),
+        settings,
+        authoritySha256: plan.inputsSha256,
+        previousLedger,
+        targetMigrationIds,
+        updateStatus,
+        originalContainers,
+      });
       if (targetMigrationIds.some((id) => !previousLedger.migrationIds.includes(id))) {
-        if (!(update instanceof AppUpdateStage) || !this.requestId) throw recovery();
         migrations = await AppUpdateMigrations.prepare({
           stage: update,
           appUrn,
@@ -201,7 +187,6 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           service: dockerService,
           localDirectory: appFilesManager.getAppPaths(appUrn).appDataDir,
           journalRoot: path.join(config.get('directories').dataDir, 'state', 'orbis-app-migrations'),
-          socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
           architecture,
           archive: this.moduleRef.get(ArchiveService, { strict: false }),
         });
@@ -244,7 +229,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         try {
           await plan.activate();
         } catch (error) {
-          if (migrations || !(update instanceof AppUpdateStage) || this.job?.signal.aborted) throw error;
+          if (migrations || this.job?.signal.aborted) throw error;
           // Compose can lose its reply after starting the target. The recorded
           // stage must pass the runtime proof below before the update can commit.
         }
@@ -261,42 +246,27 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         const current = await captureRuntime(this.docker, appUrn);
         if (current.status !== 'stopped' || current.ids.join('|') !== previous.ids.join('|')) throw recovery();
       }
-      if (update instanceof AppUpdateStage) {
-        const context = (await update.read()).context;
-        if (!context) throw recovery();
-        await verifyAppUpdateRuntime(this.docker, appUrn, context, update.id, pulled.imageIds);
-      }
+      const { context } = await update.read();
+      if (!context) throw recovery();
+      await verifyAppUpdateRuntime(this.docker, appUrn, context, update.id, pulled.imageIds);
       const inputsChanged = updateStatus === 'running' && !(await plan.isCurrent().catch(() => false));
       recoveryRequired = true;
       await this.reportProgress('committing');
-      await migrations?.beginCommit();
-      if (!migrations && update instanceof AppUpdateStage) {
-        await update.commitOrdinary(repository, updateStatus === 'running' ? inputsChanged : null);
-      } else
-        await update.commit(async () => {
-          if (migrations) {
-            await migrations.commit(repository, updateStatus, updateStatus === 'running' ? inputsChanged : undefined);
-            return;
-          }
-          if (retained) await dockerService.retireAppImagePinsAfterUpdate(appUrn, update.id);
-          const updated = await repository.updateAppById(installed.id, {
-            ...settings.values,
-            version: targetInfo.tipi_version,
-            status: updateStatus,
-            ...(updateStatus === 'running' ? { pendingRestart: inputsChanged } : {}),
-          });
-          if (!updated) throw recovery();
-        });
+      if (migrations) {
+        const active = migrations;
+        await active.beginCommit();
+        await update.commit(() => active.commit(repository, updateStatus, updateStatus === 'running' ? inputsChanged : undefined));
+      } else await update.commitOrdinary(repository, updateStatus === 'running' ? inputsChanged : null);
 
       return { success: true, message: `App ${appUrn} updated successfully`, updateStatus };
     } catch (error) {
       if (recoveryRequired) return this.handleAppError(recovery());
       try {
         await this.reportProgress('recovering');
-        if (migrations && transaction instanceof AppUpdateStage) {
-          await rollbackMigratingAppUpdate({ stage: transaction, migrations, repository, docker: this.docker, appUrn });
+        if (migrations && stage) {
+          await rollbackMigratingAppUpdate({ stage, migrations, repository, docker: this.docker, appUrn });
         } else {
-          await transaction?.restoreMetadata();
+          await stage?.restoreMetadata();
           if (runtimeTouched && previous) await resumeAppContainers(previous.entries);
         }
       } catch (rollbackError) {
@@ -307,7 +277,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     } finally {
       await migrations?.close().catch(() => undefined);
       await plan?.release().catch(() => undefined);
-      if (transaction instanceof AppUpdateStage) await transaction.close().catch(() => undefined);
+      await stage?.close().catch(() => undefined);
     }
   }
 }

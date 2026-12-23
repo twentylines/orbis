@@ -6,9 +6,7 @@ import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-r
 import { transitionSessionAppearance } from './session-appearance';
 import { waitForWorkspaceReady } from './workspace-ready';
 import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
-import { useThemeApplyStartup } from '@/modules/theme-packs/use-theme-apply-startup';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
-import { ThemeApplyCover } from '@/modules/theme-packs/theme-apply-cover';
 import { showSetupSpace } from './sign-in-onboarding';
 import { completeResetStartup, readResetStartupPhase } from './reset-startup';
 import { rememberLogout } from '@/desktop/session-motion';
@@ -53,7 +51,6 @@ export function StartupBoundary({
 }: PropsWithChildren<{ verifiedArrival?: boolean; pendingScene?: 'workspace' | 'setup' }>) {
   const [ready, setReady] = useState(false);
   const [appearanceReady, setAppearanceReady] = useState(true);
-  const themeHandoff = useThemeApplyStartup();
   const operationBoot = useOperationStartup();
   const [phase, setPhase] = useState<'loading' | 'circle' | 'finishing' | 'revealing' | 'complete'>('loading');
   const surface = useRef<HTMLDivElement>(null);
@@ -158,27 +155,16 @@ export function StartupBoundary({
   }, []);
 
   useEffect(() => {
-    if (!ready || !appearanceReady || sessionPending || themeHandoff.pending || phase !== 'loading') return;
+    if (!ready || !appearanceReady || sessionPending || phase !== 'loading') return;
     const authTarget = authDestination?.isConnected ? authDestination : document.querySelector<HTMLElement>('.desktop-auth:not(.desktop-auth-setup)');
     const desktopTarget = document.querySelector<HTMLElement>('.desktop');
     const guestTarget = desktopTarget?.classList.contains('desktop-guest');
     const homeTarget = Boolean(guestTarget || desktopTarget?.querySelector('.desktop-view-home'));
     const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
     const ordinaryHome =
-      homeTarget &&
-      !firstSetup &&
-      !themeHandoff.active &&
-      !operationBoot.operation &&
-      sessionTransition !== 'logging-out' &&
-      sessionTransition !== 'preparing-orbis';
+      homeTarget && !firstSetup && !operationBoot.operation && sessionTransition !== 'logging-out' && sessionTransition !== 'preparing-orbis';
     const ordinaryLogin =
-      authTarget &&
-      !desktopTarget &&
-      window.location.pathname === '/login' &&
-      !sessionTransition &&
-      !firstSetup &&
-      !themeHandoff.active &&
-      !operationBoot.operation;
+      authTarget && !desktopTarget && window.location.pathname === '/login' && !sessionTransition && !firstSetup && !operationBoot.operation;
     const tileEntrance = ordinaryHome && !reduced;
     if (
       morph &&
@@ -271,20 +257,7 @@ export function StartupBoundary({
       stopFormation?.();
       window.clearTimeout(timer);
     };
-  }, [
-    ready,
-    appearanceReady,
-    sessionPending,
-    phase,
-    themeHandoff.pending,
-    themeHandoff.active,
-    operationBoot.operation,
-    returning,
-    morph,
-    sessionTransition,
-    authDestination,
-    firstSetup,
-  ]);
+  }, [ready, appearanceReady, sessionPending, phase, operationBoot.operation, returning, morph, sessionTransition, authDestination, firstSetup]);
 
   useEffect(() => {
     if (phase !== 'circle' && phase !== 'finishing' && phase !== 'revealing') return;
@@ -326,11 +299,10 @@ export function StartupBoundary({
       setAuthExpansion(false);
       setSessionTransition(null);
       setWorkspaceEntrance(false);
-      themeHandoff.complete();
       operationBoot.complete();
       for (const resolve of finished.current.splice(0)) resolve();
     }
-  }, [phase, themeHandoff.complete, operationBoot.complete]);
+  }, [phase, operationBoot.complete]);
   useLayoutEffect(
     () => () => {
       delete document.documentElement.dataset.orbisStartupLanding;
@@ -343,14 +315,6 @@ export function StartupBoundary({
       <StartupCompleteContext.Provider value={phase === 'complete'}>
         <ReadyContext.Provider value={setReady}>
           <AppearanceReadyContext.Provider value={setAppearanceReady}>{children}</AppearanceReadyContext.Provider>
-          {themeHandoff.pending ? (
-            <ThemeApplyCover
-              label="Loading your theme…"
-              error={themeHandoff.error ? 'Your theme could not be confirmed. Retry or cancel to return to the workspace.' : undefined}
-              onRetry={themeHandoff.retry}
-              onCancel={themeHandoff.cancel}
-            />
-          ) : null}
           {phase === 'complete' ? null : (
             <StartupSurface
               ref={surface}
@@ -361,7 +325,7 @@ export function StartupBoundary({
                 pendingScene === 'setup' ||
                 creatingAccount ||
                 sessionTransition === 'preparing-orbis' ||
-                showSetupSpace(firstSetup, sessionTransition, operationBoot.operation, themeHandoff.active)
+                showSetupSpace(firstSetup, sessionTransition, operationBoot.operation)
               }
               textOnly={creatingAccount}
               prepareWallpaper={sessionTransition === 'preparing-orbis'}
@@ -377,11 +341,7 @@ export function StartupBoundary({
               label={creatingAccount || sessionTransition === 'preparing-orbis' ? setupStage : undefined}
               attention={workspaceSlow}
               status={
-                workspaceSlow
-                  ? { title: 'Your workspace could not finish loading', message: 'Check the connection and try again.' }
-                  : themeHandoff.active && !themeHandoff.pending
-                    ? { title: 'Loading theme…', message: 'Preparing your workspace.' }
-                    : undefined
+                workspaceSlow ? { title: 'Your workspace could not finish loading', message: 'Check the connection and try again.' } : undefined
               }
               completing={phase !== 'loading'}
               revealing={phase === 'revealing'}

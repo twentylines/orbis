@@ -1,6 +1,5 @@
-import { animateAuthExit } from '@/desktop/session-motion';
-import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { useEffect, useRef, useState } from 'react';
+import { currentSessionMorphExit } from './session-morph';
 import { useStartupSession } from './startup-boundary';
 
 export function useSignInBoot() {
@@ -8,7 +7,7 @@ export function useSignInBoot() {
   const [visible, setVisible] = useState(false);
   const shown = useRef(false);
   const active = useRef(true);
-  const exit = useRef<ReturnType<typeof animateAuthExit> | null>(null);
+  const exit = useRef<ReturnType<typeof currentSessionMorphExit> | null>(null);
   const session = useStartupSession();
   useEffect(() => {
     active.current = true;
@@ -23,7 +22,7 @@ export function useSignInBoot() {
     shown.current = true;
     setVisible(true);
     session.begin('signing-in', firstSetup);
-    exit.current = animateAuthExit(prefersReducedMotion());
+    exit.current = currentSessionMorphExit();
   };
   const finish = async (restoreForm = false) => {
     if (restoreForm) {

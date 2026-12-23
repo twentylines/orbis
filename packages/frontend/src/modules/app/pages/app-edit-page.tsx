@@ -10,15 +10,11 @@ import * as yaml from 'yaml';
 import { getEditableAppConfig } from '@/api-client';
 import { updateEditableAppConfigMutation } from '@/api-client/@tanstack/react-query.gen';
 import { MultiServiceForm } from '@/components/multi-service-form/multi-service-form';
-import { composeExtras as sourceExtras, structuredComposeFromYaml } from '@/components/multi-service-form/compose-form-source';
+import { composeExtras, structuredComposeFromYaml } from '@/components/multi-service-form/compose-form-source';
 import { Input } from '@/components/ui/Input/Input';
 import type { TranslatableError } from '@/types/error.types';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useMultiServiceStore } from '@/stores/multiServiceStore';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react';
 import type { Route } from './+types/app-edit-page';
-import { shouldRevalidateToolRoute } from '@/desktop/window-navigation';
-
-export const shouldRevalidate = shouldRevalidateToolRoute;
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   const { appId, storeId } = params;
@@ -39,46 +35,42 @@ export async function clientLoader({ params }: Route.ClientLoaderArgs) {
   return { config, urn };
 }
 
+function readDraft(config: string) {
+  try {
+    const source = dynamicComposeSchemaYaml(JSON.parse(config));
+    if (source instanceof type.errors) return null;
+    const projected = structuredComposeFromYaml(source);
+    return projected
+      ? { initial: { services: projected.services, composeExtras: composeExtras(source) } }
+      : { initialYaml: yaml.stringify(source, { nullStr: '' }) };
+  } catch {
+    return null;
+  }
+}
+
 export default function AppEditPage({ loaderData }: Route.ComponentProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [initialized, setInitialized] = useState<{ config: string; urn: string; initialYaml?: string }>();
   const heading = useRef<HTMLHeadingElement>(null);
   const params = useParams<{ appId: string; storeId: string }>();
-  const setComposeExtras = useMultiServiceStore((state) => state.setComposeExtras);
-  const setServices = useMultiServiceStore((state) => state.setServices);
   const id = useId();
 
   const appName = params.appId ?? '';
   const storeId = params.storeId || '_user';
   const urn = `${appName}:${storeId}`;
-  const ready = initialized?.config === loaderData.config && initialized.urn === loaderData.urn;
+  const { config } = loaderData;
+  // Reading the same configuration again keeps what was typed since.
+  const draft = useMemo(() => readDraft(config), [config]);
 
   useLayoutEffect(() => {
-    if (ready && !heading.current?.closest('[hidden],[inert]')) heading.current?.focus({ preventScroll: true });
-  }, [ready]);
+    if (draft && !heading.current?.closest('[hidden],[inert]')) heading.current?.focus({ preventScroll: true });
+  }, [draft]);
 
   useEffect(() => {
-    if (loaderData?.config) {
-      try {
-        const source = dynamicComposeSchemaYaml(JSON.parse(loaderData.config));
-        if (source instanceof type.errors) throw source;
-        const projected = structuredComposeFromYaml(source);
-        if (projected) {
-          setComposeExtras(sourceExtras(source));
-          setServices(projected.services.map((service, index) => ({ _id: `${id}-${index}`, ...service })));
-        }
-        setInitialized({
-          config: loaderData.config,
-          urn: loaderData.urn,
-          initialYaml: projected ? undefined : yaml.stringify(source, { nullStr: '' }),
-        });
-      } catch (_e) {
-        toast.error(t('APP_CONFIG_PARSE_ERROR'));
-        navigate('/apps');
-      }
-    }
-  }, [loaderData, setComposeExtras, setServices, id, navigate, t]);
+    if (draft) return;
+    toast.error(t('APP_CONFIG_PARSE_ERROR'));
+    navigate('/apps');
+  }, [draft, navigate, t]);
 
   const updateApp = useMutation({
     ...updateEditableAppConfigMutation(),
@@ -93,7 +85,7 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
 
   const save = (config: string) => updateApp.mutate({ path: { urn }, body: { config } });
 
-  if (!ready) {
+  if (!draft) {
     return <div>{t('LOADING')}</div>;
   }
 
@@ -119,9 +111,10 @@ export default function AppEditPage({ loaderData }: Route.ComponentProps) {
         </p>
       </section>
       <MultiServiceForm
-        initialYaml={initialized.initialYaml}
+        key={`${loaderData.urn} ${config}`}
+        {...draft}
         submitting={updateApp.isPending}
-        onSubmit={(data) => save(yaml.stringify({ ...convertLegacyToYaml(data), ...useMultiServiceStore.getState().composeExtras }, { nullStr: '' }))}
+        onSubmit={(data, extras) => save(yaml.stringify({ ...convertLegacyToYaml(data), ...extras }, { nullStr: '' }))}
         onSubmitYaml={(_data, source) => save(source)}
       />
     </>

@@ -1,5 +1,5 @@
 import { expect, mock } from 'bun:test';
-import { act, useEffect, type PropsWithChildren } from 'react';
+import { act, createContext, useEffect, type PropsWithChildren, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 
 const values = new Map<string, string>();
@@ -40,12 +40,27 @@ const win = {
   },
   setTimeout,
   clearTimeout,
+  location: {
+    replace: (address: string) => {
+      left = { address, mounts };
+    },
+  },
 };
+let left: { address: string; mounts: number } | undefined;
 doc.defaultView = win;
 Object.assign(globalThis, { window: win, document: doc, sessionStorage: storage, IS_REACT_ACT_ENVIRONMENT: true });
 
 let childRenders = 0;
-const scenes: Array<{ open: boolean; title: string; status?: string; detail?: string; variant: string; progress?: number }> = [];
+let mounts = 0;
+const scenes: Array<{
+  open: boolean;
+  title: string;
+  status?: string;
+  detail?: string;
+  variant: string;
+  progress?: number;
+  actions?: ReactElement<{ onClick: () => void }>;
+}> = [];
 mock.module('react-router', () => ({
   useLocation: () => ({ pathname: '/dashboard' }),
   useNavigate: () => () => undefined,
@@ -55,7 +70,7 @@ mock.module('react-router', () => ({
     },
   }),
 }));
-mock.module('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
+mock.module('@/desktop/window-visibility', () => ({ useWindowVisible: () => true, WindowVisibilityContext: createContext(true) }));
 mock.module('@/components/recovery-progress/use-operation-departure', () => ({ useOperationDeparture: () => ({ departing: false }) }));
 let loaderMounts = 0;
 mock.module('@/components/startup/startup-boundary', () => ({
@@ -75,9 +90,25 @@ mock.module('@/components/recovery-progress/recovery-scene', () => ({
     return null;
   },
 }));
-mock.module('@/components/ui/Dialog', () => ({ Dialog: () => null, DialogContent: () => null, DialogHeader: () => null, DialogTitle: () => null }));
+mock.module('@/components/ui/Dialog/Dialog', () => ({
+  Dialog: () => null,
+  DialogContent: () => null,
+  DialogHeader: () => null,
+  DialogTitle: () => null,
+}));
 mock.module('@/components/ui/Input', () => ({ Input: () => null }));
 mock.module('@/components/ui/Button', () => ({ Button: () => null }));
+const account = { id: 1, username: 'first', operator: true, hasSeenWelcome: true, locale: 'en', totpEnabled: false };
+let session: object | null = { isLoggedIn: true };
+let signedIn = account;
+let stalled = false;
+mock.module('@/api-client', () => ({
+  userContext: async ({ signal }: { signal?: AbortSignal } = {}) => {
+    if (stalled) await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
+    return { data: session ?? undefined };
+  },
+  appContext: async () => ({ data: { user: signedIn } }),
+}));
 mock.module('@/modules/system-reset/system-reset', () => ({ SystemResetWizard: () => null }));
 mock.module('@/modules/system-backups/backup-api', () => ({
   backupRequest: () => {
@@ -85,6 +116,7 @@ mock.module('@/modules/system-backups/backup-api', () => ({
   },
 }));
 const { OperationBoundary } = await import('./operation-boundary');
+const { openWorkspace } = await import('@/lib/workspace-account');
 const { operationContinuityStorageName } = await import('./operation-continuity');
 const { duringCoreUpdateRequest, forgetSubmittedCoreUpdate, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, readSubmittedCoreUpdate } =
   await import('@/desktop/core-update-request');
@@ -101,27 +133,26 @@ const cachedDownload = {
   layersTotal: 0,
   updatedAt: 1700000000,
 };
+// What guard.rs answers to a page that has not been unlocked.
+const feed = (job: object | null) => Response.json({ available: true, coreState: 'exited', coreHealth: 'unknown', suspended: false, job });
 let cached = false;
 let progressId = id;
 let progressState = 'running';
 Object.assign(globalThis, {
   fetch: (path: string) =>
-    liveProgress && path === '/api/system/core-update-progress'
+    liveProgress && path === '/recovery/api/status'
       ? Promise.resolve(
-          new Response(
-            JSON.stringify({
-              version: 1,
-              job: {
-                id: progressId,
-                targetTag: 'v0.9.2',
-                state: progressState,
-                phase: cached ? 'downloading' : 'starting',
-                download: cached ? cachedDownload : undefined,
-              },
-            }),
-          ),
+          feed({
+            id: progressId,
+            targetTag: 'v0.9.2',
+            state: progressState,
+            phase: cached ? 'downloading' : 'starting',
+            download: cached ? cachedDownload : null,
+          }),
         )
-      : new Promise(() => undefined),
+      : liveProgress && ['complete', 'failed'].includes(progressState)
+        ? Promise.resolve(new Response(null, { status: 503 }))
+        : new Promise(() => undefined),
 });
 const container = () => ({
   nodeType: 1,
@@ -146,6 +177,185 @@ function Child() {
   childRenders++;
   return null;
 }
+// A tab that is already using a healthy, idle dashboard.
+const quiet = globalThis.fetch;
+const { loadOperationStatus } = await import('./operation-status');
+let shared: object | number = { state: 'idle' };
+let hostJob: object | null = null;
+let feedJob: object | null = null;
+let hostStatus = 200;
+Object.assign(globalThis, {
+  fetch: async (path: string) => {
+    if (path.startsWith('/api/system/operation-status'))
+      return typeof shared === 'number' ? new Response(null, { status: shared }) : Response.json(shared);
+    if (path === '/api/system/build') return Response.json({ version: 'v0.9.1' });
+    if (path === '/api/health') return Response.json({ status: 'ok', details: { queue: { status: 'up' } } });
+    if (path === '/api/host-updates/status') return Response.json({ available: true, job: hostJob }, { status: hostStatus });
+    if (path === '/recovery/api/status') return feed(feedJob);
+    return new Response(null, { status: 503 });
+  },
+});
+function Draft() {
+  useEffect(() => {
+    const close = openWorkspace(account);
+    mounts++;
+    return () => {
+      close();
+      mounts--;
+    };
+  }, []);
+  return null;
+}
+async function dashboard() {
+  values.clear();
+  await loadOperationStatus(true);
+  const tab = createRoot(container() as unknown as HTMLElement);
+  await act(async () =>
+    tab.render(
+      <OperationBoundary>
+        <Draft />
+      </OperationBoundary>,
+    ),
+  );
+  expect(mounts).toBe(1);
+  scenes.length = 0;
+  return tab;
+}
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 40)));
+const poll = async () => {
+  await act(async () => refocus?.());
+  await settle();
+};
+{
+  const tab = await dashboard();
+  shared = 503;
+  await poll();
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({ open: true, title: 'Reconnecting to Orbis', detail: 'Orbis will continue where you left off.' });
+  expect(mounts).toBe(1);
+  // An answer alone is not enough while the session cannot be confirmed.
+  shared = { state: 'idle' };
+  session = null;
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(true);
+  session = { isLoggedIn: true };
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(false);
+  expect(mounts).toBe(1);
+  // An update that began elsewhere is a reason to leave.
+  shared = 503;
+  feedJob = { id, targetTag: 'v0.9.2', state: 'running', phase: 'stopping' };
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({ open: true, title: 'Orbis 0.9.2', status: 'Installing Orbis' });
+  expect(mounts).toBe(0);
+  await act(async () => tab.unmount());
+  shared = { state: 'idle' };
+  feedJob = null;
+}
+// A session check that never answers is given up and tried again without anyone touching the tab.
+{
+  const { timeout } = AbortSignal;
+  AbortSignal.timeout = (delay) => timeout.call(AbortSignal, Math.min(delay, 100));
+  const tab = await dashboard();
+  shared = 503;
+  await poll();
+  stalled = true;
+  shared = { state: 'idle' };
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(true);
+  stalled = false;
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 1700)));
+  expect(scenes.at(-1)?.open).toBe(false);
+  expect(mounts).toBe(1);
+  // A proxy without a dashboard behind it answers 404. That proves nothing about the session.
+  shared = 503;
+  await poll();
+  shared = 404;
+  session = null;
+  await poll();
+  shared = 503;
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(true);
+  expect(mounts).toBe(1);
+  session = { isLoggedIn: true };
+  shared = { state: 'idle' };
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(false);
+  await act(async () => tab.unmount());
+  AbortSignal.timeout = timeout;
+}
+// What was open belongs to its account, also in a browser that stores nothing.
+for (const kind of ['another account', 'signed out', 'fewer rights'] as const) {
+  const tab = await dashboard();
+  shared = 503;
+  await poll();
+  expect(mounts).toBe(1);
+  if (kind === 'signed out') session = { isLoggedIn: false };
+  else signedIn = kind === 'another account' ? { ...account, id: 2, username: 'second' } : { ...account, operator: false };
+  shared = { state: 'idle' };
+  await poll();
+  expect(left).toEqual({ address: '/', mounts: 0 });
+  expect(scenes.at(-1)?.open).toBe(true);
+  await act(async () => tab.unmount());
+  left = undefined;
+  signedIn = account;
+  session = { isLoggedIn: true };
+}
+// A request that never arrived must not hold the tab forever, and is never sent again.
+{
+  const tab = await dashboard();
+  const lose = (error: Error) =>
+    act(async () => {
+      await duringCoreUpdateRequest(
+        async (submit) => {
+          submit(id);
+          throw error;
+        },
+        { targetTag: 'v0.9.2' },
+      ).catch(() => undefined);
+    });
+  await lose(new Error('The connection closed'));
+  await settle();
+  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking update status.' });
+  const realNow = Date.now;
+  Date.now = () => realNow() + 136_000;
+  hostStatus = 401;
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking update status.' });
+  hostStatus = 200;
+  hostJob = { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', targetTag: 'v0.9.1', state: 'complete', phase: 'complete' };
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({
+    open: true,
+    status: 'Update couldn’t start',
+    detail: 'Orbis never received it. Check Updates and try again.',
+  });
+  // It did arrive after all.
+  hostJob = { id, targetTag: 'v0.9.2', state: 'running', phase: 'starting' };
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({ open: true, status: 'Starting Orbis' });
+  Date.now = realNow;
+  await act(async () => tab.unmount());
+  hostJob = null;
+  forgetSubmittedCoreUpdate(id);
+  const again = await dashboard();
+  await lose(new Error('The connection closed'));
+  Date.now = () => realNow() + 136_000;
+  await poll();
+  await act(async () => scenes.at(-1)?.actions?.props.onClick());
+  expect(scenes.at(-1)?.open).toBe(false);
+  expect(readSubmittedCoreUpdate()).toBeNull();
+  Date.now = realNow;
+  await lose(Object.assign(new Error('There is not enough free space.'), { status: 400 }));
+  expect(scenes.at(-1)).toMatchObject({ open: true, status: 'Update couldn’t start', detail: 'There is not enough free space.' });
+  await act(async () => scenes.at(-1)?.actions?.props.onClick());
+  expect(scenes.at(-1)?.open).toBe(false);
+  await act(async () => again.unmount());
+}
+globalThis.fetch = quiet;
+loaderMounts = 0;
+values.clear();
+scenes.length = 0;
 // Once the new dashboard has verified its boot, a later Host outage
 // must not resurrect the previous install or keep polling its progress.
 {
@@ -196,7 +406,6 @@ function Child() {
   expect(scenes.at(-1)?.open).toBe(false);
   expect(storage.getItem(operationContinuityStorageName)).toBeNull();
   await act(async () => boot.unmount());
-  const { loadOperationStatus } = await import('./operation-status');
   // A fresh tab has no stored operation to disambiguate a restore from an interrupted update.
   values.clear();
   scenes.length = 0;
@@ -204,11 +413,10 @@ function Child() {
   Object.assign(globalThis, {
     fetch: async (path: string) => {
       if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'recovery', stage: 'recovering', operation: 'update' });
-      if (path === '/api/system/core-update-progress')
-        return Response.json({ version: 1, job: { id, targetTag, state: 'interrupted', phase: 'restarting', issue: 'file-missing' } });
+      if (path === '/recovery/api/status') return feed({ id, targetTag, state: 'interrupted', phase: 'starting' });
       if (path === '/api/system/build') return Response.json({ version: 'v0.9.1' });
       if (path === '/api/host-updates/status')
-        return Response.json({ available: true, job: { id, targetTag, state: 'interrupted', phase: 'recovery-required' } });
+        return Response.json({ available: true, job: { id, targetTag, state: 'interrupted', phase: 'starting', message: 'The disk is full.' } });
       return new Response(null, { status: 503 });
     },
   });
@@ -224,7 +432,7 @@ function Child() {
   expect(scenes.filter((scene) => scene.open).at(-1)).toMatchObject({
     variant: 'update',
     status: 'Update interrupted',
-    detail: 'The host couldn’t find a required file.',
+    detail: 'The disk is full.',
   });
   expect(childRenders).toBe(0);
   await act(async () => fresh.unmount());
@@ -261,7 +469,7 @@ for (const kind of ['active', 'terminal-hint', 'reported', 'cached', 'failed', '
   const open = scenes.filter((value) => value.open).at(-1);
   if (stopped) {
     expect(open?.status).toBe(kind === 'failed' ? 'Update failed' : 'Update interrupted');
-    expect(open?.detail).toContain('specific cause');
+    expect(open?.detail).toBe('Open Sentinel to see what happened.');
     expect(childRenders).toBe(0);
   } else if (kind === 'cached') {
     expect(open?.status).toBe('Preparing update');
@@ -359,7 +567,7 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
     );
   });
   const matched = kind === 'matched-progress' || kind === 'matched-terminal';
-  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Finishing the update' : 'Preparing update';
+  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Reconnecting' : 'Preparing update';
   expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status, variant: 'update' });
   if (!matched) expect(lastOpen()?.detail).toBe('Checking update status.');
   expect(Boolean(readSubmittedCoreUpdate())).toBe(!matched);
@@ -388,7 +596,7 @@ for (const source of ['progress', 'host'] as const) {
       if (path.startsWith('/api/system/operation-status')) return Response.json({ state: 'idle' });
       if (path === '/api/system/build') return Response.json({ version: 'v0.9.1' });
       if (path === '/api/host-updates/status') return Response.json({ available: true, job: source === 'host' ? job() : null });
-      if (path === '/api/system/core-update-progress') return Response.json({ version: 1, job: source === 'progress' ? job() : null });
+      if (path === '/recovery/api/status') return feed(source === 'progress' ? job() : null);
       return new Response(null, { status: 503 });
     },
   });

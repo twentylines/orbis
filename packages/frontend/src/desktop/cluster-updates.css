@@ -66,8 +66,7 @@
   padding: 0;
   margin: 0;
 }
-.cluster-update-outcomes li,
-.cluster-update-review li {
+.cluster-update-outcomes li {
   display: grid;
   gap: 8px;
   padding: 18px;
@@ -79,13 +78,6 @@
 }
 .cluster-update-outcomes [data-failed="true"] {
   border-color: var(--desktop-negative);
-}
-.cluster-update-review {
-  display: grid;
-  gap: 12px;
-  padding: 0;
-  margin-block: 24px;
-  list-style: none;
 }
 
 @media (max-width: 560px) {

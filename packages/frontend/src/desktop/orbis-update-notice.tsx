@@ -1,7 +1,7 @@
 import { IconAlertTriangle, IconDownload, IconRefresh } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { useCluster } from './cluster';
-import { formatOrbisVersion } from './orbis-version';
+import { orbisName } from './orbis-version';
 import { useCoreUpdateBusy, useHostUpdateWatch } from './host-update-watch';
 
 export function OrbisUpdateNotice() {
@@ -10,20 +10,17 @@ export function OrbisUpdateNotice() {
   if (!offer) return null;
   const { busy, release, latest } = offer;
   const status = latest?.installedStatus;
-  const installer = latest?.installerRequired;
-  if (!busy && !release && !status && !installer) return null;
-  const critical = status === 'critical' || release?.priority === 'critical' || (installer && latest?.priority === 'critical');
+  if (!busy && !release && !status) return null;
+  const critical = status === 'critical' || release?.priority === 'critical';
   const label = busy
     ? 'Updating Orbis'
     : status === 'critical'
       ? 'Security warning'
-      : installer
-        ? 'Installer required'
-        : critical
-          ? 'Critical update'
-          : status
-            ? 'Deprecated build'
-            : `Update to Orbis ${formatOrbisVersion(release?.tag ?? '')}`;
+      : critical
+        ? 'Critical update'
+        : status
+          ? 'Deprecated build'
+          : `Update to ${orbisName(release?.tag ?? '')}`;
   return (
     <Link
       to="/updates"
@@ -35,7 +32,7 @@ export function OrbisUpdateNotice() {
     >
       {busy ? (
         <IconRefresh className="orbis-update-spinning" size={18} aria-hidden="true" />
-      ) : critical || installer || status ? (
+      ) : critical || status ? (
         <IconAlertTriangle size={18} aria-hidden="true" />
       ) : (
         <IconDownload size={18} aria-hidden="true" />

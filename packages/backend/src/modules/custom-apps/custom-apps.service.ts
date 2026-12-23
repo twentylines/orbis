@@ -1,3 +1,4 @@
+import { withAppChange } from '@/common/app-changes';
 import { withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
@@ -26,11 +27,11 @@ export class CustomAppService {
     private readonly appsRepository: AppsRepository,
   ) {}
 
-  private withSourceCustody<T>(appUrn: AppUrn | undefined, work: () => Promise<T>): Promise<T> {
-    if (appUrn && extractAppUrn(appUrn).appStoreId !== APPS_FOLDER)
+  private withSourceCustody<T>(appUrn: AppUrn, work: () => Promise<T>): Promise<T> {
+    if (extractAppUrn(appUrn).appStoreId !== APPS_FOLDER)
       throw new TranslatableError('CUSTOM_APP_ERROR_NOT_FOUND', { urn: appUrn }, HttpStatus.NOT_FOUND);
     const { dataDir } = this.configService.get('directories');
-    return withAppRepositoryCustody(path.resolve(dataDir, 'repos', APPS_FOLDER), work);
+    return withAppChange(appUrn, () => withAppRepositoryCustody(path.resolve(dataDir, 'repos', APPS_FOLDER), work));
   }
 
   private getCustomAppPaths(appUrn: AppUrn) {
@@ -53,13 +54,17 @@ export class CustomAppService {
   }
 
   async createCustomApp(dto: CreateCustomAppDto): Promise<{ appUrn: AppUrn; appName: string; storeId: string }> {
-    return this.withSourceCustody(undefined, () => this.createCustomAppLocked(dto));
+    return this.withSourceCustody(createAppUrn(dto.name, APPS_FOLDER), () => this.createCustomAppLocked(dto));
   }
 
-  private async createCustomAppLocked(dto: CreateCustomAppDto): Promise<{ appUrn: AppUrn; appName: string; storeId: string }> {
+  private refuseInDemo() {
     if (this.configService.get('demoMode')) {
       throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     }
+  }
+
+  private async createCustomAppLocked(dto: CreateCustomAppDto): Promise<{ appUrn: AppUrn; appName: string; storeId: string }> {
+    this.refuseInDemo();
 
     const { name, config } = dto;
 
@@ -104,9 +109,7 @@ export class CustomAppService {
   }
 
   private async updateCustomAppLocked(appUrn: AppUrn, config: UpdateCustomAppDto['config']) {
-    if (this.configService.get('demoMode')) {
-      throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
-    }
+    this.refuseInDemo();
 
     const existingApp = await this.appsRepository.getAppByUrn(appUrn);
     if (!existingApp) {
@@ -197,9 +200,7 @@ export class CustomAppService {
   }
 
   private async uploadAppImageLocked(appUrn: AppUrn, imageBuffer: Buffer): Promise<void> {
-    if (this.configService.get('demoMode')) {
-      throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
-    }
+    this.refuseInDemo();
 
     const existingApp = await this.appsRepository.getAppByUrn(appUrn);
     if (!existingApp) {
@@ -234,9 +235,7 @@ export class CustomAppService {
   }
 
   private async updateAppMetadataLocked(appUrn: AppUrn, description: string): Promise<void> {
-    if (this.configService.get('demoMode')) {
-      throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
-    }
+    this.refuseInDemo();
 
     const { descriptionPath, configPath } = this.getCustomAppPaths(appUrn);
 

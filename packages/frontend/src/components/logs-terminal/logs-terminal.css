@@ -10,13 +10,17 @@
   min-width: 0;
 }
 
-.log-terminal-controls > .log-terminal-toggle.form-switch {
+.log-terminal-controls > .log-terminal-toggle.form-switch,
+.log-terminal-limit {
   display: flex;
   align-items: center;
-  gap: 0.5em;
   min-width: 0;
-  max-width: 100%;
   margin: 0;
+}
+
+.log-terminal-controls > .log-terminal-toggle.form-switch {
+  gap: 0.5em;
+  max-width: 100%;
   padding: 0;
 }
 
@@ -34,13 +38,9 @@
 }
 
 .log-terminal-limit {
-  display: flex;
   flex: 1 1 13em;
   flex-wrap: wrap;
-  align-items: center;
   gap: 8px 12px;
-  min-width: 0;
-  margin: 0;
 }
 
 .log-terminal-limit .form-control {
@@ -53,7 +53,6 @@
   flex: none;
   --orbis-control-height: 44px;
   margin-inline-start: auto;
-  gap: 8px;
 }
 
 .log-terminal {

@@ -1,8 +1,10 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { useReadingRetry } from './use-reading-retry';
+import { readJson } from '@/lib/dashboard-json';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useDockBack } from '@/desktop/dock-back';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { Tooltip } from 'react-tooltip';
 import { createPortal } from 'react-dom';
@@ -125,6 +127,8 @@ export function DeviceHistoryWorkspace({
   const heading = useRef<HTMLHeadingElement>(null);
   const origin = useRef<{ opener: HTMLButtonElement; positions: [Element, number][] } | null>(null);
 
+  const docked = useDockBack(open ? 'Back to devices' : null, () => setPage('return'));
+
   const show = useCallback<OpenDeviceHistory>((selection, opener) => {
     const positions: [Element, number][] = [];
     for (let parent = list.current?.parentElement; parent; parent = parent.parentElement) {
@@ -139,8 +143,8 @@ export function DeviceHistoryWorkspace({
 
   useLayoutEffect(() => {
     if (open) {
-      back.current?.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
-      (origin.current ? back.current : heading.current)?.focus({ preventScroll: true });
+      (back.current ?? heading.current)?.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
+      ((origin.current && back.current) || heading.current)?.focus({ preventScroll: true });
     } else if (page === 'return') {
       const saved = origin.current;
       const fallback =
@@ -160,10 +164,12 @@ export function DeviceHistoryWorkspace({
       </div>
       {open ? (
         <div data-device-page="forward">
-          <button type="button" className="btn btn-secondary monitor-device-back" ref={back} onClick={() => setPage('return')}>
-            <IconArrowLeft size={18} aria-hidden="true" />
-            <span className="orbis-control-label">Back to devices</span>
-          </button>
+          {docked ? null : (
+            <button type="button" className="btn btn-secondary monitor-device-back" ref={back} onClick={() => setPage('return')}>
+              <IconArrowLeft size={18} aria-hidden="true" />
+              <span className="orbis-control-label">Back to devices</span>
+            </button>
+          )}
           <HostDeviceHistoryView device={device} range={range} onDevice={setDevice} onRange={setRange} heading={heading} host={host} />
         </div>
       ) : null}
@@ -193,14 +199,7 @@ function HostDeviceHistoryView({
   const path = `${basePath}?range=${range}${device ? `&device=${encodeURIComponent(device)}` : ''}`;
   const query = useQuery<HostDeviceHistory>({
     queryKey: historyQueryKey(basePath, range, device),
-    queryFn: async ({ signal }) => {
-      const response = await dashboardFetch(path, {
-        credentials: 'include',
-        signal,
-      });
-      if (!response.ok) throw new Error('Host history is unavailable');
-      return response.json();
-    },
+    queryFn: ({ signal }) => readJson(path, signal, 'Host history is unavailable'),
     enabled: visible,
     placeholderData: (previousData, previousQuery) => (previousQuery?.queryKey[1] === basePath ? previousData : undefined),
     staleTime: 9000,
@@ -238,14 +237,7 @@ function HostDeviceHistoryView({
     });
     return { inbound: plot('inbound'), outbound: plot('outbound'), busy: plot('busy') };
   }, [data]);
-  const retry = useRef<HTMLButtonElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(() => {
-    if (query.isFetching || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (document.activeElement !== document.body && document.activeElement !== retry.current) return;
-    (data && !query.isError ? heading.current : retry.current)?.focus({ preventScroll: true });
-  }, [query.isFetching, query.isError, data, heading]);
+  const retry = useReadingRetry(query, Boolean(data), heading);
 
   const fields =
     selected?.kind === 'disk'
@@ -320,18 +312,7 @@ function HostDeviceHistoryView({
       {query.isError ? (
         <div className="host-history-notice" role="alert">
           <p>Device history could not be refreshed. Previous samples may be stale.</p>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            ref={retry}
-            disabled={query.isFetching}
-            onClick={() => {
-              restoreFocus.current = document.activeElement === retry.current;
-              void query.refetch();
-            }}
-          >
-            {query.isFetching ? 'Checking…' : 'Retry'}
-          </button>
+          {retry}
         </div>
       ) : null}
       {loading && !selected ? <output>Loading device history…</output> : null}

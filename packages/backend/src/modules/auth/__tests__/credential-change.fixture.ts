@@ -1,69 +1,52 @@
-import { ServiceUnavailableException } from '@nestjs/common';
 import type { UserRepository } from '@/modules/user/user.repository';
-import { TranslatableError } from '@/common/error/translatable-error';
-import type { CredentialChange, CredentialSynchronization } from '../../sentinel-recovery/credential-synchronization.service';
-import { credentialWriters } from '../../sentinel-recovery/writer-gate';
+import { CredentialChanges } from '../credential-changes';
 import type { PasskeyState, PasskeyStore } from '../passkey.store';
-import { OwnershipWriteLease } from '../../sentinel-recovery/ownership-authority';
 
-/** Auth policy unit-test port only. Production ordering/custody tests must use
- * the real coordinator, SQL adapter, prepared file and actual host port.
- */
-export function credentialChangeFixture(
-  users: Pick<UserRepository, 'getUserById' | 'getFirstOperator' | 'updateUser'>,
-  passkeys?: Pick<PasskeyStore, 'withPreparedChange' | 'withReadFence' | 'snapshot'>,
-) {
-  const control: { failure?: Error; state: PasskeyState; plans: PasskeyState[] } = { state: { version: 1, users: {} }, plans: [] };
-  async function change<T, R>(request: CredentialChange<T> & { afterSuccess?(value: T): R | Promise<R> }): Promise<T | R> {
-    return credentialWriters.run(async () => {
-      if (control.failure) throw control.failure;
-      const selected = (await users.getUserById(request.accountId)) ?? (await users.getFirstOperator());
-      if (!selected || selected.id !== request.accountId) throw new TranslatableError('AUTH_ERROR_USER_NOT_FOUND');
-      if (!selected.operator) throw new ServiceUnavailableException('Unsupported account authority.');
-      const account = Object.freeze(structuredClone(selected));
-      const plan = async (draft: PasskeyState) => {
-        await request.authorize(account, structuredClone(draft));
-        const next = await request.plan(account, draft);
-        control.plans.push(structuredClone(draft));
-        return next;
-      };
-      let value: T;
-      if (passkeys) {
-        value = await passkeys.withPreparedChange(plan, async (file) => {
-          await users.updateUser(account.id, file.value.patch);
-          await file.commit();
-          return file.value.value;
-        });
-        control.state = await passkeys.snapshot();
-      } else {
-        const draft = structuredClone(control.state);
-        const next = await plan(draft);
-        await users.updateUser(account.id, next.patch);
-        control.state = draft;
-        value = next.value;
-      }
-      return request.afterSuccess ? request.afterSuccess(value) : value;
-    });
-  }
-  const inspect: CredentialSynchronization['inspect'] = async (accountId, work) =>
-    credentialWriters.run(async () => {
-      const selected = await users.getUserById(accountId);
-      if (!selected?.operator) throw new ServiceUnavailableException('Unsupported account authority.');
-      const read = async () => work(Object.freeze(structuredClone(selected)), passkeys ? await passkeys.snapshot() : structuredClone(control.state));
-      return passkeys ? passkeys.withReadFence(read) : credentialWriters.read(read);
-    });
-  const beginOwnership: CredentialSynchronization['beginOwnership'] = async (purpose, request) => {
-    if (control.failure) throw control.failure;
-    // Auth policy unit-test port only; actual ownership transport has separate
-    // socket and Root issuer tests and is never replaced by this fixture.
-    const requestId = request?.requestId ?? 'c'.repeat(64);
-    const grant = { operationId: 'b'.repeat(64), requestId, purpose, admissionBinding: 'a'.repeat(64), state: 'pending' as const };
-    const broker = {
-      ownershipPrepare: async () => grant,
-      ownershipCheck: async () => grant,
-      ownershipComplete: async () => ({ ...grant, state: 'completed' as const }),
-    };
-    return request?.replay ? OwnershipWriteLease.resume(broker, purpose, requestId) : OwnershipWriteLease.prepare(broker, purpose, requestId);
+type Users = Pick<UserRepository, 'getUserById' | 'getFirstOperator' | 'updateUser'>;
+
+export function memoryPasskeys() {
+  const memory = { state: { version: 1, users: {} } as PasskeyState };
+  const store = {
+    snapshot: async () => structuredClone(memory.state),
+    withReadFence: async <T>(work: () => Promise<T>) => work(),
+    withPreparedChange: async <T, R>(
+      plan: (draft: PasskeyState) => T | Promise<T>,
+      work: (file: { value: T; changed: boolean; commit(): Promise<void> }) => Promise<R>,
+    ) => {
+      const draft = structuredClone(memory.state);
+      const value = await plan(draft);
+      return work({
+        value,
+        changed: JSON.stringify(draft) !== JSON.stringify(memory.state),
+        commit: async () => {
+          memory.state = draft;
+        },
+      });
+    },
   };
-  return { sync: { change, inspect, beginOwnership } as unknown as CredentialSynchronization, control };
+  return { memory, store: store as unknown as PasskeyStore };
+}
+
+/** The real change code over an account mock; the mock's own calls stand in for the database transaction. */
+export function credentialChangeFixture(users: Users, passkeys?: PasskeyStore) {
+  const fallback = memoryPasskeys();
+  const control: { failure?: Error; readonly state: PasskeyState } = {
+    get state() {
+      return fallback.memory.state;
+    },
+    set state(value: PasskeyState) {
+      fallback.memory.state = value;
+    },
+  };
+  const repository = {
+    withCredentialTransaction: async <T>(work: (tx: UserRepository) => Promise<T>) => {
+      if (control.failure) throw control.failure;
+      const row = async (id: number) => {
+        const found = (await users.getUserById(id)) ?? (await users.getFirstOperator());
+        return found?.id === id ? found : undefined;
+      };
+      return work(new Proxy(users as UserRepository, { get: (target, key) => (key === 'getUserById' ? row : Reflect.get(target, key)) }));
+    },
+  } as unknown as UserRepository;
+  return { sync: new CredentialChanges(repository, passkeys ?? fallback.store), control };
 }

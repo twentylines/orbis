@@ -1,6 +1,6 @@
 # Local account recovery
 
-On a release that includes the Orbis CLI, a server administrator can reset the operator password from an interactive terminal on the Docker host:
+A server administrator can reset the operator password from an interactive terminal on the Docker host:
 
 ```sh
 orbis reset-password
@@ -11,12 +11,6 @@ The CLI prompts for the new password and confirmation without echoing either.
 Recovery replaces the operator password, disables its previous two-factor enrollment, clears its registered passkeys and revokes its dashboard sessions. Sign in with the new password and set up your sign-in methods again in Security. If the CLI cannot confirm the result, check whether the new password works before retrying.
 
 The host command runs the recovery helper inside Core. It uses the existing private CLI key, a local Unix-second request timestamp and a signed request to Orbis on the container's loopback address. Browser sessions, app-host sessions and unauthenticated requests cannot use the reset endpoint.
-
-On an older Orbis release migrated from Runtipi CLI v4, the retained [upstream CLI](https://github.com/runtipi/cli/blob/develop/internal/commands/reset_password.go) also supports recovery. From that installation folder, run:
-
-```sh
-sudo ./runtipi-cli reset-password
-```
 
 ## Recovery failures
 

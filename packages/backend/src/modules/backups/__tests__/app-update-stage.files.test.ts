@@ -7,7 +7,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AppUpdateStage, type AppUpdateStageInput } from '../../docker/app-update-stage';
 import {
   appUpdateStorage,
-  beginAppImagePinUpdate,
   readAppImagePins,
   readStagedAppUpdate,
   requireAppImagePinUpdate,
@@ -255,9 +254,11 @@ it('refuses a changed retained-image generation and preserves both generations f
 });
 
 it('does not adopt an unbound legacy guard or allow duplicate live handles', async () => {
-  const legacy = await beginAppImagePinUpdate(input.directory, input.appUrn, input.metadata, input.env, true);
+  const guard = appUpdateStorage.updatePath(input.directory, input.appUrn);
+  await fs.mkdir(input.directory, { mode: 0o700 });
+  await fs.writeFile(guard, JSON.stringify({ version: 1, appUrn: input.appUrn, id: randomUUID(), phase: 'staged' }), { mode: 0o600 });
   await expect(AppUpdateStage.open(input)).rejects.toThrow();
-  await legacy.restoreMetadata();
+  await fs.rm(guard);
   const value = await ready();
   await expect(AppUpdateStage.open(input)).rejects.toThrow();
   expect(() => JSON.stringify(value)).toThrow();
@@ -392,7 +393,7 @@ it('runs the real request factory and update command through the actual V2 file 
         beginStagedAppUpdate: async (_urn: string, requestId: string) => {
           capturedRequest = requestId;
           stage = await AppUpdateStage.create({ ...input, requestId });
-          return { transaction: stage, retained: false };
+          return stage;
         },
         prepareStagedAppUpdate: async () => ({
           inputsSha256: 'e'.repeat(64),

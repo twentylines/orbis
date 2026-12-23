@@ -36,25 +36,25 @@ export async function resumeExistingAppBaseline(input: {
   const app = await repository.getAppByUrn(input.appUrn);
   if (!app || app.id !== binding.appId || app.createdAt !== binding.appCreatedAt || app.version !== binding.version || app.status !== 'updating')
     throw recovery();
+  const originalContainers = binding.originalContainers.map(({ id, imageId, service, running, paused, restarting }) => ({
+    id,
+    imageId,
+    service,
+    running,
+    paused,
+    restarting,
+  }));
   const proof = await ExistingAppBaseline.reopen({
     stage: input.stage,
     service: input.moduleRef.get(DockerService, { strict: false }),
     docker: input.docker,
     appUrn: input.appUrn,
     localDirectory: files.getAppPaths(input.appUrn).appDataDir,
-    socketPath: process.env.ORBIS_HOST_SOCKET ?? '',
     appId: app.id,
     appCreatedAt: app.createdAt,
     version: app.version,
     requestInputSha256: requestInputHash(input.form),
-    originalContainers: binding.originalContainers.map(({ id, imageId, service, running, paused, restarting }) => ({
-      id,
-      imageId,
-      service,
-      running,
-      paused,
-      restarting,
-    })),
+    originalContainers,
   });
   try {
     const previousLedger = await input.stage.confirmExistingBaseline(repository);
@@ -80,14 +80,7 @@ export async function resumeExistingAppBaseline(input: {
       previousLedger,
       targetMigrationIds,
       updateStatus: binding.originalContainers.some((row) => row.running || row.paused || row.restarting) ? 'running' : 'stopped',
-      originalContainers: binding.originalContainers.map(({ id, imageId, service, running, paused, restarting }) => ({
-        id,
-        imageId,
-        service,
-        running,
-        paused,
-        restarting,
-      })),
+      originalContainers,
     });
   } finally {
     await proof.close();

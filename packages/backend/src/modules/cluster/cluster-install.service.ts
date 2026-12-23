@@ -1,3 +1,5 @@
+import { isRecord } from '@/common/values';
+import { AppHeldException } from '@/common/app-changes';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { type } from 'arktype';
 import validator from 'validator';
@@ -136,7 +138,7 @@ export class ClusterInstallService {
   }
 
   private form(info: AppInfo, value: unknown) {
-    if (!value || typeof value !== 'object' || Array.isArray(value) || Buffer.byteLength(JSON.stringify(value)) > 64 * 1024) {
+    if (!isRecord(value) || Buffer.byteLength(JSON.stringify(value)) > 64 * 1024) {
       throw new BadRequestException('Check the app configuration.');
     }
     const fields = info.form_fields.filter((field) => field.type !== 'random');
@@ -194,6 +196,7 @@ export class ClusterInstallService {
       const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true });
       return { ...result, urn, accepted: true as const };
     } catch (error) {
+      if (error instanceof AppHeldException) return { accepted: false as const, message: error.message };
       if (error instanceof ConflictException) {
         return { accepted: false as const, message: 'This app is already installed on the selected server.' };
       }

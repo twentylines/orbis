@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Injectable } from '@nestjs/common';
@@ -28,7 +29,7 @@ export class I18nService {
     try {
       const raw = await fs.readFile(path.join(this.directory, `${locale}.json`), 'utf8');
       const parsed = JSON.parse(raw) as unknown;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined;
+      if (!isRecord(parsed)) return undefined;
       const bundle = parsed as Record<string, unknown>;
       if (this.cache.size >= MAX_CACHED_LOCALES) {
         const oldest = this.cache.keys().next().value;

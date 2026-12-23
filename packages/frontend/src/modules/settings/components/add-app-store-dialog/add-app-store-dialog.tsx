@@ -1,6 +1,6 @@
 import { createAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
@@ -42,8 +42,8 @@ export const AddAppStoreDialog = () => {
     },
   });
 
-  const onSubmit = (values: FormValues) => {
-    createAppStore.mutate({ body: values });
+  const clearError = () => {
+    if (createAppStore.isError) createAppStore.reset();
   };
 
   const formId = useId();
@@ -52,7 +52,7 @@ export const AddAppStoreDialog = () => {
     <div className="mt-3">
       <Button
         onClick={() => {
-          if (createAppStore.isError) createAppStore.reset();
+          clearError();
           addAppStoreDisclosure.open();
         }}
         intent="primary"
@@ -63,8 +63,7 @@ export const AddAppStoreDialog = () => {
       <Dialog
         open={addAppStoreDisclosure.isOpen}
         onOpenChange={(open) => {
-          if (open && createAppStore.isError) createAppStore.reset();
-          addAppStoreDisclosure.toggle(open);
+          if (!open) addAppStoreDisclosure.close();
         }}
       >
         <DialogContent className="app-store-dialog">
@@ -72,18 +71,14 @@ export const AddAppStoreDialog = () => {
             <DialogTitle>{t('APP_STORE_ADD_DIALOG_TITLE')}</DialogTitle>
           </DialogHeader>
           <DialogDescription className="d-flex flex-column">
-            <form onSubmit={handleSubmit(onSubmit)} id={formId}>
+            <form onSubmit={handleSubmit((values) => createAppStore.mutate({ body: values }))} id={formId}>
               <Input
                 label={t('APP_STORE_ADD_FORM_NAME')}
                 error={formState.errors.name?.message}
                 disabled={createAppStore.isPending}
                 type="text"
                 placeholder="my-awesome-repo"
-                {...register('name', {
-                  onChange: () => {
-                    if (createAppStore.isError) createAppStore.reset();
-                  },
-                })}
+                {...register('name', { onChange: clearError })}
               />
               <Input
                 label={t('APP_STORE_ADD_FORM_URL')}
@@ -92,11 +87,7 @@ export const AddAppStoreDialog = () => {
                 disabled={createAppStore.isPending}
                 type="text"
                 placeholder="https://github.com/myusername/my-awesome-repo"
-                {...register('url', {
-                  onChange: () => {
-                    if (createAppStore.isError) createAppStore.reset();
-                  },
-                })}
+                {...register('url', { onChange: clearError })}
               />
             </form>
             <AppStoreError error={createAppStore.error as TranslatableError | null} />

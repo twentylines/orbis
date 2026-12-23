@@ -9,6 +9,7 @@ import dotenv from 'dotenv';
 import { DATA_DIR } from '../constants';
 import { type } from 'arktype';
 import { getCliSecret } from './permissions-helpers';
+import { overwriteFile, replaceFile } from './replace-file';
 import { validationDiagnostic } from './validation-diagnostics';
 
 const OLD_DEFAULT_REPO_URL = 'https://github.com/meienberger/runtipi-appstore';
@@ -51,7 +52,7 @@ const generateSeed = async () => {
   if (!fs.existsSync(seedFilePath)) {
     const randomBytes = crypto.randomBytes(32);
     const seed = randomBytes.toString('hex');
-    await fs.promises.writeFile(seedFilePath, seed);
+    await replaceFile(seedFilePath, seed);
   }
 };
 
@@ -67,24 +68,17 @@ const getArchitecture = () => {
   throw new Error(`Unsupported architecture: ${arch}`);
 };
 
-export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}): Promise<Map<string, string>> => {
-  if (!options.readOnly) await getCliSecret(DATA_DIR);
+export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
+  await getCliSecret(DATA_DIR);
   const logger = new LoggerService('backend', path.join(path.join(DATA_DIR, 'logs')), process.env.LOG_LEVEL as LogLevel);
   logger.info('Generating system env file');
 
   const envUtils = new EnvUtils();
 
-  if (!options.readOnly) await fs.promises.mkdir(path.join(DATA_DIR, 'state'), { recursive: true });
+  await fs.promises.mkdir(path.join(DATA_DIR, 'state'), { recursive: true });
 
   const settingsFilePath = path.join(DATA_DIR, 'state', 'settings.json');
   const envFilePath = path.join(DATA_DIR, '.env');
-
-  if (options.readOnly) {
-    for (const file of [settingsFilePath, envFilePath, path.join(DATA_DIR, 'state', 'seed')]) {
-      const stat = await fs.promises.lstat(file);
-      if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Restore verification requires existing configuration files.');
-    }
-  }
 
   if (!fs.existsSync(envFilePath)) {
     await fs.promises.writeFile(envFilePath, '');
@@ -98,7 +92,7 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
   envMap.set('NODE_ENV', NODE_ENV || 'production');
 
   if (!fs.existsSync(settingsFilePath)) {
-    await fs.promises.writeFile(settingsFilePath, JSON.stringify({}));
+    await replaceFile(settingsFilePath, JSON.stringify({}));
   }
 
   const settingsFile = await fs.promises.readFile(settingsFilePath, 'utf-8');
@@ -109,7 +103,7 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
     throw new Error(validationDiagnostic('Invalid settings.json file', settings, (field) => settingsSchema.keyof().allows(field)));
   }
 
-  if (!options.readOnly) await generateSeed();
+  await generateSeed();
 
   if (settings.appsRepoUrl === OLD_DEFAULT_REPO_URL) {
     settings.appsRepoUrl = DEFAULT_REPO_URL;
@@ -194,15 +188,11 @@ export const generateSystemEnvFile = async (options: { readOnly?: boolean } = {}
 
   const generated = envUtils.envMapToString(envMap);
   const generatedValues = dotenv.parse(generated);
-  if (options.readOnly) dotenv.populate(process.env as Record<string, string>, generatedValues, { override: true });
-  else {
-    // Host enrollment binds the exact bytes. Keep the reviewed file when startup settings have the same effect.
-    const previousKeys = Object.keys(fileValues);
-    if (previousKeys.length !== Object.keys(generatedValues).length || previousKeys.some((key) => fileValues[key] !== generatedValues[key])) {
-      await fs.promises.writeFile(envFilePath, generated);
-    }
-    dotenv.config({ path: envFilePath, override: true, quiet: true });
+  const previousKeys = Object.keys(fileValues);
+  if (previousKeys.length !== Object.keys(generatedValues).length || previousKeys.some((key) => fileValues[key] !== generatedValues[key])) {
+    await overwriteFile(envFilePath, generated);
   }
+  dotenv.config({ path: envFilePath, override: true, quiet: true });
 
   startupBackupBeforeAppUpdate = settings.backupBeforeAppUpdate !== false;
   startupEnvironmentPrepared = true;

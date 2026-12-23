@@ -136,7 +136,7 @@ beforeEach(async () => {
       {
         reopenStagedAppUpdate: async (_urn: string, requestId: string) => {
           stage = await AppUpdateStage.open({ ...input, requestId });
-          return { transaction: stage, retained: false };
+          return stage;
         },
         prepareResumedAppUpdate: prepare,
         readCompletedOrdinaryAppUpdate: async (urn: AppUrn, requestId: string) => {
@@ -336,7 +336,7 @@ it('settles actual Task Centre queue redelivery after SQL completion without rep
     prepare.mockClear();
     inspect.mockClear();
     const reply = vi.fn(async () => {});
-    await module.get(AppLifecycleService).invokeCommand(event(), reply, true);
+    await module.get(AppLifecycleService).invokeCommand(event(), reply, { redelivered: true });
     expect(reply).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ success: true, alreadyCompleted: true }));
     expect((await tasks.read()).tasks).toMatchObject([{ id: input.requestId, status: 'succeeded' }]);
     expect(writes()).toHaveLength(1);
@@ -344,7 +344,7 @@ it('settles actual Task Centre queue redelivery after SQL completion without rep
     expect(prepare).not.toHaveBeenCalled();
     expect(inspect).not.toHaveBeenCalled();
     const saved = await fs.readFile(path.join(root, 'state/orbis-tasks/history.json'), 'utf8');
-    await module.get(AppLifecycleService).invokeCommand(event(), reply, true);
+    await module.get(AppLifecycleService).invokeCommand(event(), reply, { redelivered: true });
     expect(writes()).toHaveLength(1);
     expect(await fs.readFile(path.join(root, 'state/orbis-tasks/history.json'), 'utf8')).toBe(saved);
   } finally {

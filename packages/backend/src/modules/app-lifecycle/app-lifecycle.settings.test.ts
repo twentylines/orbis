@@ -32,13 +32,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
 });
-const deferred = () => {
-  let resolve!: () => void;
-  const promise = new Promise<void>((complete) => {
-    resolve = complete;
-  });
-  return { promise, resolve };
-};
 const urn = 'fixture:store' as Parameters<AppLifecycleService['updateAppSettings']>[0]['appUrn'];
 const form = { VALUE: 'new-value', openPort: false };
 
@@ -229,8 +222,8 @@ it.each(['job', 'restore'] as const)('rechecks pending %s evidence in the worker
 
 it('does not overwrite a later update after settings completion has reached the worker', async () => {
   const f = await fixture();
-  const entered = deferred();
-  const proceed = deferred();
+  const entered = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
   f.helpers.generateEnvFile.mockImplementation(async () => {
     f.writes.push('env');
     entered.resolve();
@@ -241,7 +234,7 @@ it('does not overwrite a later update after settings completion has reached the 
   await entered.promise;
   f.updates.execute.mockImplementation(async () => {
     f.changeApp({ version: 2, config: { VALUE: 'updated app' } });
-    return { requestId: randomUUID() };
+    return { requestId: randomUUID(), finished: Promise.resolve() };
   });
   const update = f.service.updateApp({ appUrn: urn, performBackup: false });
   await Promise.resolve();
@@ -253,6 +246,16 @@ it('does not overwrite a later update after settings completion has reached the 
   expect(f.mutex.resourceLocks.size).toBe(0);
 });
 
+it('still saves settings whose caller gave up before a worker was free', async () => {
+  const f = await fixture();
+  f.beforeDelivery(async () => {
+    const event = f.sent[0];
+    if (event) await f.tasks.unconfirmed(event);
+  });
+  await f.save();
+  expect(f.writes).toEqual(['compose', 'env', 'sql']);
+});
+
 it('does not replay an interrupted or unbound historical settings command', async () => {
   const f = await fixture();
   const data = appEventSchema.assert({ command: 'generate_env', requestId: randomUUID(), appUrn: urn, form });
@@ -260,7 +263,7 @@ it('does not replay an interrupted or unbound historical settings command', asyn
   await f.service.invokeCommand(data, reply);
   expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, statePreserved: true }));
   expect(f.writes).toEqual([]);
-  await f.service.invokeCommand(data, reply, true);
+  await f.service.invokeCommand(data, reply, { redelivered: true });
   expect(f.writes).toEqual([]);
 });
 
@@ -271,7 +274,7 @@ it('acknowledges completed redelivery without applying settings again', async ()
   if (!data) throw new Error('No settings command');
   f.changeApp({ version: 2, config: { VALUE: 'later version' } });
   const reply = vi.fn(async () => {});
-  await f.service.invokeCommand(data, reply, true);
+  await f.service.invokeCommand(data, reply, { redelivered: true });
   expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: true, alreadyCompleted: true }));
   expect(f.writes).toEqual(['compose', 'env', 'sql']);
   expect(f.getApp()).toMatchObject({ version: 2, config: { VALUE: 'later version' } });

@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR } from '@/common/constants';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { DesktopPreferencesService } from '@/modules/desktop-preferences/desktop-preferences.service';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
@@ -165,8 +168,11 @@ describe('SSEController log query validation', () => {
     const stream = controller.appEvents({ user: { id: 1 } } as never, '1').subscribe((event) => events.push(event));
     const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
     try {
-      notifyShutdown('stop-orbis');
-      notifyShutdown('shutdown');
+      for (const action of ['stop-orbis', 'shutdown']) {
+        await fs.promises.mkdir(path.join(DATA_DIR, 'state'), { recursive: true });
+        await fs.promises.writeFile(path.join(DATA_DIR, 'state', 'power.json'), JSON.stringify({ action, at: Date.now() / 1000 }));
+        notifyShutdown();
+      }
       expect(events).toEqual([
         { type: 'orbis-shutdown', data: { changed: true } },
         { type: 'host-shutdown', data: { changed: true } },

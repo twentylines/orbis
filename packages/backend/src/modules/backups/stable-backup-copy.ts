@@ -1,10 +1,10 @@
 import fs, { type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { type BackupLinkPolicy, validateBackupTree } from './backup-links';
+import { validateBackupTree } from './backup-links';
 import { preserveTreeMetadata } from './restore-transaction';
 
-type CopyOptions = { signal?: AbortSignal; check?: () => void; allowLinks?: BackupLinkPolicy };
+type CopyOptions = { signal?: AbortSignal; check?: () => void };
 type FileCopyOptions = CopyOptions & { beforeWrite?: (size: bigint) => Promise<void> };
 const maxNodes = 1_000_000;
 const maxBytes = 1024n ** 4n;
@@ -104,7 +104,6 @@ export async function copyStableBackupTree(source: string, destination: string, 
         bytes += copied.original.size;
         captured.set(relative, copied);
       } else if (entry.isSymbolicLink()) {
-        if (options.allowLinks === false) throw new Error('Backup contains unsupported file types');
         const target = await fs.promises.readlink(from);
         requireSame(entry, await fs.promises.lstat(from, { bigint: true }));
         await fs.promises.symlink(target, to);
@@ -168,10 +167,10 @@ export async function copyStableBackupTree(source: string, destination: string, 
       }
     };
     await verify(pinnedRoot, destination, '', false);
-    await validateBackupTree(destination, options.allowLinks, options.signal);
+    await validateBackupTree(destination, options.signal);
     // The bulk pass only applies attributes. Captured inode/metadata checks on
     // both sides keep a later pathname lookup from authorizing different input.
-    await preserveTreeMetadata(pinnedRoot, destination, options.allowLinks, options.signal);
+    await preserveTreeMetadata(pinnedRoot, destination, options.signal);
     await verify(pinnedRoot, destination, '', true);
     requireSame(original, await fs.promises.lstat(source, { bigint: true }));
     check(options);

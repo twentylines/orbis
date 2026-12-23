@@ -1,3 +1,5 @@
+import { absent, isMissing } from '@/common/read-private-file';
+import { writePrivateFile } from '@/common/write-private-file';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +11,8 @@ import { type } from 'arktype';
 import type { AppUrn } from '@runtipi/common/types';
 import { assertNoRestoreMounts } from './restore-mounts';
 import { appMigrationLedgerSchema } from '../apps/app-migration-ledger';
-import { type BackupLinkPolicy, validateBackupTree } from './backup-links';
+import { validateBackupTree } from './backup-links';
+import { syncDirectory } from '@/common/sync-directory';
 
 const groups = ['app-data', 'app', 'user-config'] as const;
 type Group = (typeof groups)[number];
@@ -21,28 +24,23 @@ type Journal = {
   phase: 'preparing' | 'swapping' | 'committed';
   entries: Entry[];
   migration?: RestoreMigration;
+  /** The installed version that belongs to the new files. */
+  tipiVersion?: number;
+  /** Which request replaces the app. Earlier releases did not record it. */
+  request?: string;
+  /** The files and the database agree again. Only the directories that nobody uses any more are left. */
+  settled?: true;
 };
+/** Whoever asked for the restore, and how it records for good that the app was replaced. */
+export type RestoreRequest = { id: string; replaced: () => Promise<void> };
 const restoreMigrationSchema = type({ appId: 'number.integer > 0 & number <= 2147483647', ledger: appMigrationLedgerSchema }).onUndeclaredKey(
   'reject',
 );
 type RestoreMigration = typeof restoreMigrationSchema.infer;
 type Locations = Record<Group, string>;
-type Sources = Record<Group, string | null> & { migration?: RestoreMigration };
+type Sources = Record<Group, string | null> & Pick<Journal, 'migration' | 'tipiVersion'>;
 
-const stat = async (file: string) =>
-  fs.promises.lstat(file).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  });
-
-const syncDirectory = async (directory: string) => {
-  const handle = await fs.promises.open(directory, 'r');
-  try {
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-};
+const stat = async (file: string) => fs.promises.lstat(file).catch(absent);
 
 const requireDirectory = async (directory: string) => {
   const value = await stat(directory);
@@ -99,9 +97,9 @@ const verifyCopiedMetadata = async (source: string, destination: string, signal?
     for (const name of await fs.promises.readdir(source)) await verifyCopiedMetadata(path.join(source, name), path.join(destination, name), signal);
 };
 
-export const preserveTreeMetadata = async (source: string, destination: string, allowLinks: BackupLinkPolicy = true, signal?: AbortSignal) => {
+export const preserveTreeMetadata = async (source: string, destination: string, signal?: AbortSignal) => {
   signal?.throwIfAborted();
-  await validateBackupTree(source, allowLinks, signal);
+  await validateBackupTree(source, signal);
   await visitCopiedTree(source, destination, process.platform !== 'linux', signal);
   if (process.platform === 'linux') {
     // One metadata pass per tree avoids a process per file and does not recopy data.
@@ -142,7 +140,7 @@ export class RestoreTransaction {
     private readonly logger: LoggerService,
     private readonly root: () => string,
     private readonly locations: (appUrn: AppUrn) => Locations,
-    private readonly reconcile: (appUrn: AppUrn, migration?: RestoreMigration) => Promise<void> = async () => undefined,
+    private readonly reconcile: (appUrn: AppUrn, restored?: Pick<Journal, 'migration' | 'tipiVersion'>) => Promise<void> = async () => undefined,
     private readonly checkMounts: (directory: string) => Promise<void> = assertNoRestoreMounts,
   ) {}
 
@@ -167,7 +165,7 @@ export class RestoreTransaction {
     return pending;
   }
 
-  public async isPending(appUrn: AppUrn) {
+  private async hasJournal(appUrn: AppUrn) {
     if (await stat(path.dirname(this.root()))) await requireDirectory(path.dirname(this.root()));
     if (await stat(this.root())) await requireDirectory(this.root());
     const directory = this.directory(appUrn);
@@ -176,22 +174,20 @@ export class RestoreTransaction {
     return true;
   }
 
+  /** Whether the app itself waits for a recovery. Leftovers of a finished restore never hold it. */
+  public async isPending(appUrn: AppUrn) {
+    if (!(await this.hasJournal(appUrn))) return false;
+    try {
+      return JSON.parse(await fs.promises.readFile(path.join(this.directory(appUrn), 'journal.json'), 'utf8')).settled !== true;
+    } catch (error) {
+      // Without a journal nothing was moved, or all of it is done.
+      return !isMissing(error);
+    }
+  }
+
   private async write(journal: Journal) {
     const directory = this.directory(journal.appUrn);
-    const temporary = path.join(directory, `journal-${randomUUID()}.tmp`);
-    const handle = await fs.promises.open(temporary, 'wx', 0o600);
-    try {
-      await handle.writeFile(`${JSON.stringify(journal)}\n`);
-      await handle.sync();
-    } finally {
-      await handle.close();
-    }
-    try {
-      await fs.promises.rename(temporary, path.join(directory, 'journal.json'));
-      await syncDirectory(directory);
-    } finally {
-      await fs.promises.rm(temporary, { force: true });
-    }
+    await writePrivateFile(path.join(directory, 'journal.json'), `${JSON.stringify(journal)}\n`);
   }
 
   private async read(appUrn: AppUrn): Promise<Journal | null> {
@@ -216,6 +212,7 @@ export class RestoreTransaction {
       const entry = record.entries[index];
       if (entry?.name !== name || entry.target !== locations[name] || typeof entry.existed !== 'boolean' || typeof entry.parent !== 'string')
         throw new Error('Restore locations changed; the recovery journal has been preserved');
+      if (record.settled) continue;
       await this.checkParent(entry);
       const workspace = this.workspace(record, entry);
       if (await stat(workspace)) {
@@ -241,6 +238,7 @@ export class RestoreTransaction {
 
   private async cleanup(journal: Journal) {
     for (const entry of journal.entries) {
+      if (!(await stat(path.dirname(entry.target)))) continue;
       await this.checkParent(entry);
       const workspace = this.workspace(journal, entry);
       if (await stat(workspace)) await this.checkMounts(workspace);
@@ -251,15 +249,35 @@ export class RestoreTransaction {
     await syncDirectory(this.root());
   }
 
-  private async recoverUnlocked(appUrn: AppUrn) {
-    if (!(await this.isPending(appUrn))) return;
+  private async settle(journal: Journal) {
+    await this.reconcile(journal.appUrn, journal.phase === 'committed' ? journal : undefined);
+    journal.settled = true;
+    await this.write(journal);
+  }
+
+  /** The app no longer depends on this. What fails here is repeated at the next start or change of the app. */
+  private async finish(journal: Journal, restore?: RestoreRequest) {
+    const replaced = journal.phase === 'committed' && (journal.request === undefined || journal.request === restore?.id);
+    try {
+      // Until this is recorded, only the journal can tell that the restore has finished.
+      if (replaced) await restore?.replaced();
+      await this.cleanup(journal);
+    } catch (error) {
+      this.logger.warn('The restore is complete. What it left behind is removed before the next change of the app.', error);
+    }
+    return replaced;
+  }
+
+  private async recoverUnlocked(appUrn: AppUrn, restore?: RestoreRequest) {
+    if (!(await this.hasJournal(appUrn))) return false;
     const journal = await this.read(appUrn);
     if (!journal) {
       // No live rename can precede the first durable journal, or follow its final removal.
       await fs.promises.rm(this.directory(appUrn), { recursive: true });
       await syncDirectory(this.root());
-      return;
+      return false;
     }
+    if (journal.settled) return this.finish(journal, restore);
     if (journal.phase === 'swapping') {
       for (const entry of [...journal.entries].reverse()) {
         await this.checkParent(entry);
@@ -286,25 +304,29 @@ export class RestoreTransaction {
     } else if (journal.phase === 'committed') {
       for (const entry of journal.entries) await requireDirectory(entry.target);
     }
-    await this.reconcile(appUrn, journal.phase === 'committed' ? journal.migration : undefined);
-    await this.cleanup(journal);
+    await this.settle(journal);
+    return this.finish(journal, restore);
   }
 
-  public async recover(appUrn: AppUrn) {
+  /** Says whether this very restore had already replaced the app before it was interrupted. */
+  public async recover(appUrn: AppUrn, restore?: RestoreRequest) {
     if (this.active.has(appUrn)) throw new Error('An app restore is already in progress');
     this.active.add(appUrn);
     try {
-      await this.recoverUnlocked(appUrn);
+      return await this.recoverUnlocked(appUrn, restore);
     } finally {
       this.active.delete(appUrn);
     }
   }
 
-  public async replace(appUrn: AppUrn, prepare: Sources | ((directory: string) => Promise<Sources>), options: { linkPolicy?: 'verbatim' } = {}) {
+  /** Fills a new directory through `prepare`, which says what of it belongs to the app, and swaps that in as a whole. */
+  public async replace(appUrn: AppUrn, prepare: (directory: string) => Promise<Sources>, restore?: RestoreRequest) {
     if (this.active.has(appUrn)) throw new Error('An app restore is already in progress');
     this.active.add(appUrn);
     try {
       await this.recoverUnlocked(appUrn);
+      if (await this.hasJournal(appUrn))
+        throw new Error(`Files of an earlier restore could not be removed. Free ${this.directory(appUrn)} and try again. Nothing was changed.`);
       const root = this.filesystem.getSafeFilePath(this.root());
       await ensureDirectory(path.dirname(root));
       await ensureDirectory(root);
@@ -320,7 +342,7 @@ export class RestoreTransaction {
         if (current) await this.checkMounts(target);
         entries.push({ name, target, parent: await fs.promises.realpath(path.dirname(target)), existed: Boolean(current) });
       }
-      const journal: Journal = { version: 1, appUrn, id: randomUUID(), phase: 'preparing', entries };
+      const journal: Journal = { version: 1, appUrn, id: randomUUID(), phase: 'preparing', entries, request: restore?.id };
       await fs.promises.mkdir(this.directory(appUrn), { mode: 0o700 });
       await syncDirectory(root);
       try {
@@ -330,44 +352,35 @@ export class RestoreTransaction {
           await fs.promises.mkdir(workspace, { mode: 0o700 });
           await syncDirectory(path.dirname(workspace));
         }
-        let sources: Sources;
-        let extraction: string | undefined;
-        if (typeof prepare === 'function') {
-          const dataEntry = entries[0];
-          if (!dataEntry) throw new Error('Missing app data restore location');
-          extraction = path.join(this.workspace(journal, dataEntry), 'extracted');
-          await fs.promises.mkdir(extraction, { mode: 0o700 });
-          sources = await prepare(extraction);
-        } else sources = prepare;
+        const dataEntry = entries[0];
+        if (!dataEntry) throw new Error('Missing app data restore location');
+        const extraction = path.join(this.workspace(journal, dataEntry), 'extracted');
+        await fs.promises.mkdir(extraction, { mode: 0o700 });
+        const sources = await prepare(extraction);
         for (const entry of entries) {
           const workspace = this.workspace(journal, entry);
           const incoming = path.join(workspace, 'incoming');
           const source = sources[entry.name];
           if (source) {
-            let moved = false;
-            if (extraction) {
-              const relative = path.relative(extraction, source);
-              if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Invalid restore staging location');
-              await requireDirectory(source);
-              try {
-                await fs.promises.rename(source, incoming);
-                await syncDirectory(path.dirname(source));
-                moved = true;
-              } catch (error) {
-                if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
-              }
-            }
-            if (!moved) {
+            const relative = path.relative(extraction, source);
+            if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Invalid restore staging location');
+            await requireDirectory(source);
+            try {
+              await fs.promises.rename(source, incoming);
+              await syncDirectory(path.dirname(source));
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== 'EXDEV') throw error;
               if (!(await this.filesystem.copyDirectory(source, incoming, { preserveTimestamps: true, verbatimSymlinks: true, dereference: false })))
                 throw new Error('App files could not be staged for restore');
-              await preserveTreeMetadata(source, incoming, options.linkPolicy);
+              await preserveTreeMetadata(source, incoming);
             }
           } else await fs.promises.mkdir(incoming);
-          await validateBackupTree(incoming, options.linkPolicy);
+          await validateBackupTree(incoming);
           await syncTree(incoming);
           await syncDirectory(workspace);
           await syncDirectory(path.dirname(workspace));
         }
+        journal.tipiVersion = sources.tipiVersion;
         if (sources.migration) journal.migration = restoreMigrationSchema.assert(sources.migration);
         journal.phase = 'swapping';
         await this.write(journal);
@@ -383,7 +396,8 @@ export class RestoreTransaction {
         await this.write(journal);
       } catch (error) {
         try {
-          await this.recoverUnlocked(appUrn);
+          // The new files may already have won although that could not be confirmed.
+          if (await this.recoverUnlocked(appUrn, restore)) return;
         } catch (recoveryError) {
           throw new AggregateError(
             [error, recoveryError],
@@ -392,12 +406,10 @@ export class RestoreTransaction {
         }
         throw error;
       }
-      await this.reconcile(appUrn, journal.migration);
-      try {
-        await this.cleanup(journal);
-      } catch (error) {
-        this.logger.warn('Restore completed; previous-directory cleanup will be retried before the next app operation', error);
-      }
+      await this.settle(journal).catch(async (error) => {
+        if (await this.isPending(appUrn)) throw error;
+      });
+      await this.finish(journal, restore);
     } finally {
       this.active.delete(appUrn);
     }

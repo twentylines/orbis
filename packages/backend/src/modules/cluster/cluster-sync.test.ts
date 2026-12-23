@@ -14,11 +14,12 @@ import { ClusterSyncController } from './cluster-sync.controller';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
+import { joinCluster } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterSyncService } from './cluster-sync.service';
-import { ClusterSyncStore, restoreDestinationSyncSettings } from './cluster-sync.store';
+import { ClusterSyncStore } from './cluster-sync.store';
 import { customisationSchema, projectCustomisation, syncHash, syncPeerSchema, syncValueSchemas, type SyncCategory } from './cluster-sync.schema';
-import { clusterRequest, CLUSTER_PROTOCOL, signedHeaders } from './cluster-transport';
+import { clusterRequest, signedHeaders } from './cluster-transport';
 
 import { bindClusterCertificate, clusterCertificate } from './cluster-certificate';
 import { clusterTlsFixture } from './cluster-tls.fixture';
@@ -88,15 +89,7 @@ beforeEach(async () => {
   await sourceState.create('Fixture cluster', 'Original identity');
   sourceId = (await sourceState.read()).id;
   targetId = (await targetState.read()).id;
-  const invite = await targetState.invite();
-  await targetState.accept({
-    protocol: CLUSTER_PROTOCOL,
-    code: invite.code,
-    adminId: sourceId,
-    adminName: 'Original identity',
-    clusterName: 'Fixture cluster',
-    secret: pairingSecret,
-  });
+  await joinCluster(targetState, { id: sourceId, name: 'Original identity', secret: pairingSecret });
   await sourceState.transaction((state) => {
     state.peers.push({ id: targetId, name: 'Receiving host', url: 'https://192.168.40.20', secret: pairingSecret, insecureLan: false });
   });
@@ -348,16 +341,8 @@ it('syncs a colour preset and explicitly inactive fine controls into a legacy re
 it('requires new receiving consent and primary choices after leaving and pairing again', async () => {
   await optIn(['customisation'], true);
   await targetState.leave();
-  const invite = await targetState.invite();
   const rotated = '2'.repeat(64);
-  await targetState.accept({
-    protocol: CLUSTER_PROTOCOL,
-    code: invite.code,
-    adminId: sourceId,
-    adminName: 'Admin',
-    clusterName: 'Fixture cluster',
-    secret: rotated,
-  });
+  await joinCluster(targetState, { id: sourceId, name: 'Admin', secret: rotated });
   await sourceState.transaction((state) => {
     const peer = state.peers.find((item) => item.id === targetId);
     if (peer) peer.secret = rotated;
@@ -554,17 +539,19 @@ it.each([{ version: 2 }, { schemaVersion: 99 }, { mode: 'future-display-mode' },
   },
 );
 
+const settingsFile = (key: 'source' | 'target') => path.join(root, key, 'state', 'cluster-sync', 'settings.json');
+const accountsReplaced = (key: 'source' | 'target') => path.join(root, key, 'state', 'accounts-replaced');
 async function restoreSyncFile(key: 'source' | 'target', hostId: string) {
-  const file = path.join(root, key, 'state', 'cluster-sync', 'settings.json');
-  const transformed = restoreDestinationSyncSettings(await fs.readFile(file), hostId);
-  if (!transformed) throw Error('Missing restored destination sync state');
-  await fs.writeFile(file, transformed, { mode: 0o600 });
-  return JSON.parse(Buffer.from(transformed).toString());
+  await fs.writeFile(accountsReplaced(key), '');
+  await new ClusterSyncStore(key === 'source' ? sourceConfig : targetConfig).read(hostId);
+  await expect(fs.stat(accountsReplaced(key))).rejects.toMatchObject({ code: 'ENOENT' });
+  return JSON.parse(await fs.readFile(settingsFile(key), 'utf8'));
 }
 
-it('preserves absent destination sync state without creating source plans or a new identity', () => {
-  expect(restoreDestinationSyncSettings(undefined, undefined)).toBeUndefined();
-  expect(restoreDestinationSyncSettings(undefined, sourceId)).toBeUndefined();
+it('has nothing to revoke where settings sync was never used', async () => {
+  await fs.writeFile(accountsReplaced('source'), '');
+  await sourceStore.read(sourceId);
+  await expect(fs.stat(settingsFile('source'))).rejects.toMatchObject({ code: 'ENOENT' });
 });
 it('retains each destination plan intent while clearing all old account and trust grants', async () => {
   await optIn(categories, true);
@@ -584,24 +571,17 @@ it('retains each destination plan intent while clearing all old account and trus
     source: { customisation: 'c'.repeat(64) },
     results: [{ category: 'customisation', status: 'applied', skippedApps: 0 }],
   }));
-  const bytes = Buffer.from(JSON.stringify(previous));
-  const snapshot = Buffer.from(bytes);
-  const transformed = restoreDestinationSyncSettings(bytes, sourceId);
-  expect(bytes).toEqual(snapshot);
-  expect(transformed).toEqual(restoreDestinationSyncSettings(snapshot, sourceId));
-  if (!transformed) throw Error('Missing transformed state');
-  const next = JSON.parse(Buffer.from(transformed).toString());
-  expect(next).toMatchObject({
+  await fs.writeFile(settingsFile('source'), JSON.stringify(previous), { mode: 0o600 });
+  const next = await restoreSyncFile('source', sourceId);
+  expect(next).toEqual({
     version: 1,
     hostId: sourceId,
     revision: 9,
     receiving: { revision: 5, userId: null, categories: [], trustRevision: null },
     receipts: {},
-  });
-  for (const [index, plan] of next.plans.entries()) {
-    expect(plan).toMatchObject({
-      hostId: previous.plans[index]?.hostId,
-      categories: previous.plans[index]?.categories,
+    plans: previous.plans.map(({ hostId, categories }, index) => ({
+      hostId,
+      categories,
       sourceUserId: null,
       trustRevision: null,
       revision: index + 1,
@@ -611,9 +591,61 @@ it('retains each destination plan intent while clearing all old account and trus
       status: 'disabled',
       lastAttemptAt: null,
       results: [],
-    });
-  }
+    })),
+  });
 });
+it.each([true, false])('withdraws grants at the first start after accounts were replaced only: %s', async (revoked) => {
+  await optIn(['customisation'], true);
+  await fs.writeFile(path.join(root, 'source', 'state', 'restored-apps.json'), JSON.stringify({ ready: false, apps: [] }));
+  if (revoked) await fs.writeFile(accountsReplaced('source'), '');
+  const store = new ClusterSyncStore(sourceConfig);
+  const started = service(sourceState, store, sourcePrefs, sourceUpdates, sourceConfig);
+  await started.onModuleInit();
+  await started.onModuleDestroy();
+  expect((await store.read(sourceId)).plans[0]).toMatchObject(
+    revoked ? { sourceUserId: null, automatic: false } : { sourceUserId: 1, automatic: true },
+  );
+});
+it.each(['reading the marker', 'saving the withdrawal', 'removing the marker'])(
+  'keeps sync off while %s fails, and withdraws every grant later',
+  async (step) => {
+    await optIn(['customisation'], true);
+    await fs.writeFile(accountsReplaced('source'), '');
+    const store = new ClusterSyncStore(sourceConfig);
+    const started = service(sourceState, store, sourcePrefs, sourceUpdates, sourceConfig);
+    vi.mocked(clusterRequest).mockClear();
+    const failure = Object.assign(new Error('I/O error'), { code: 'EIO' });
+    const real = { lstat: fs.lstat.bind(fs), rename: fs.rename.bind(fs), rm: fs.rm.bind(fs) };
+    const at = (file: unknown, name: string) => String(file).endsWith(name);
+    const broken = [
+      vi
+        .spyOn(fs, 'lstat')
+        .mockImplementation(((file: string, options: object) =>
+          step === 'reading the marker' && at(file, 'accounts-replaced') ? Promise.reject(failure) : real.lstat(file, options)) as typeof fs.lstat),
+      vi
+        .spyOn(fs, 'rename')
+        .mockImplementation((from, to) =>
+          step === 'saving the withdrawal' && at(to, 'settings.json') ? Promise.reject(failure) : real.rename(from, to),
+        ),
+      vi
+        .spyOn(fs, 'rm')
+        .mockImplementation((file, options) =>
+          step === 'removing the marker' && at(file, 'accounts-replaced') ? Promise.reject(failure) : real.rm(file, options),
+        ),
+    ];
+    await started.onModuleInit();
+    await started.tick();
+    await expect(started.status(1)).rejects.toThrow('stays off');
+    await expect(started.run(1, targetId, { revision: 1, expected: {} })).rejects.toThrow('stays off');
+    expect(clusterRequest).not.toHaveBeenCalled();
+    for (const spy of broken) spy.mockRestore();
+    await started.tick();
+    await expect(fs.stat(accountsReplaced('source'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await store.read(sourceId)).plans[0]).toMatchObject({ sourceUserId: null, automatic: false, categories: ['customisation'] });
+    expect(clusterRequest).not.toHaveBeenCalled();
+    await started.onModuleDestroy();
+  },
+);
 it.each([
   'host',
   'version',
@@ -621,18 +653,11 @@ it.each([
   'unknown-plan',
   'unknown-receiving',
   'unknown-category',
-  'duplicate-peer',
-  'self-peer',
-  'global-overflow',
-  'plan-overflow',
-  'reapproval-overflow',
-  'receiving-overflow',
-  'unsafe-account',
   'half-grant',
   'automatic-null-grant',
   'invalid-json',
   'oversized',
-] as const)('refuses unsafe destination sync state before restore: %s', async (kind) => {
+] as const)('refuses unsafe stored sync state: %s', async (kind) => {
   await optIn(['customisation'], true);
   const raw = await sourceStore.read(sourceId);
   const plans: Record<string, unknown>[] = raw.plans.map((plan) => ({ ...plan }));
@@ -646,25 +671,16 @@ it.each([
   if (kind === 'unknown-plan') plan.future = true;
   if (kind === 'unknown-receiving') receiving.future = true;
   if (kind === 'unknown-category') plan.categories = ['future'];
-  if (kind === 'duplicate-peer') plans.push(structuredClone(plan));
-  if (kind === 'self-peer') plan.hostId = sourceId;
-  if (kind === 'global-overflow') input.revision = Number.MAX_SAFE_INTEGER;
-  if (kind === 'plan-overflow') plan.revision = Number.MAX_SAFE_INTEGER;
-  if (kind === 'reapproval-overflow') plan.revision = Number.MAX_SAFE_INTEGER - 1;
-  if (kind === 'receiving-overflow') receiving.revision = Number.MAX_SAFE_INTEGER;
-  if (kind === 'unsafe-account') plan.sourceUserId = Number.MAX_SAFE_INTEGER + 1;
   if (kind === 'half-grant') plan.sourceUserId = null;
   if (kind === 'automatic-null-grant') {
     plan.sourceUserId = null;
     plan.trustRevision = null;
   }
   const bytes = kind === 'invalid-json' ? Buffer.from('{') : kind === 'oversized' ? Buffer.alloc(128 * 1024 + 1) : Buffer.from(JSON.stringify(input));
-  expect(() => restoreDestinationSyncSettings(bytes, sourceId)).toThrow('Destination settings sync needs review');
-});
-it('refuses present sync state when destination membership is absent or invalid', async () => {
-  await optIn(['customisation']);
-  const bytes = Buffer.from(JSON.stringify(await sourceStore.read(sourceId)));
-  for (const hostId of [undefined, '', 'not-a-host']) expect(() => restoreDestinationSyncSettings(bytes, hostId)).toThrow('needs review');
+  await fs.writeFile(settingsFile('source'), bytes, { mode: 0o600 });
+  await fs.writeFile(accountsReplaced('source'), '');
+  await expect(new ClusterSyncStore(sourceConfig).read(sourceId)).rejects.toThrow('needs local operator review');
+  expect(await fs.readFile(settingsFile('source'))).toEqual(bytes);
 });
 it('requires explicit saving after restore even when the new operator has the same numeric account id', async () => {
   const oldExpected = await optIn(['customisation'], true);

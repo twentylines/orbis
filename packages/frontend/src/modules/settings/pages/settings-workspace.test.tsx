@@ -5,7 +5,7 @@ import { DialogContent, DialogVisibilityContext } from '@/components/ui/Dialog/D
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { SettingsPanel, SettingsSearch, SettingsWorkspace } from './settings-workspace';
-import { SettingsDirtyIndicator, SettingsSaveProvider, SettingsSavingIndicator, settingsHeaderActionPortal } from './settings-save';
+import { SettingsDirtyIndicator, SettingsSaveProvider, settingsHeaderActionPortal } from './settings-save';
 import { settingsCatalogue, settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
 
 function VisibilityProbe() {
@@ -39,7 +39,7 @@ test('an inactive parent window cannot be made visible by a settings category', 
   );
   expect(markup).toContain('data-visible="false"');
 });
-test('categories expose a shared Orbis picker and only the visited category content initially', () => {
+test('categories expose one navigation and only the visited category content initially', () => {
   const panels = Object.fromEntries(settingsSections.map(({ id }) => [id, <input key={id} aria-label={`Draft ${id}`} />])) as Record<
     SettingsSection,
     React.ReactNode
@@ -50,7 +50,6 @@ test('categories expose a shared Orbis picker and only the visited category cont
   expect(markup).toContain('Settings categories');
   expect(markup).toContain('Backup &amp; recovery');
   expect(markup).toContain('Customisation');
-  expect(markup).toContain('aria-label="Settings category"');
   expect(markup).not.toContain('<select');
   expect(markup).toContain('Draft general');
   expect(markup).not.toContain('Draft customise');
@@ -180,17 +179,6 @@ test('React-mounted handlers query through the portal target, clear and blur, an
     layout: false,
     headerActionMoves: ['header', 'hidden', 'restored', 'removed'],
   });
-});
-
-test('save activity retains its reserved content while the polite announcement follows actual pending state', () => {
-  const idle = renderToStaticMarkup(<SettingsSavingIndicator pending={false} />);
-  const pending = renderToStaticMarkup(<SettingsSavingIndicator pending />);
-  expect(idle).toContain('data-saving="false" aria-hidden="true">Saving changes…');
-  expect(pending).toContain('data-saving="true" aria-hidden="true">Saving changes…');
-  expect(idle).toContain('class="visually-hidden"></span>');
-  expect(pending).toContain('class="visually-hidden">Saving changes…</span>');
-  expect(idle).toContain('aria-live="polite"');
-  expect(pending).toContain('aria-live="polite"');
 });
 
 test('sync failure replaces saved feedback in the same status pill and distinguishes unsaved changes', () => {

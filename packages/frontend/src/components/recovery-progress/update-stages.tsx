@@ -4,13 +4,11 @@ import './update-stages.css';
 // takes over. Transfers can occur before confirmation or during preparation.
 const stages = ['Checks', 'Sentinel', 'Host', 'Orbis', 'Restart', 'Verify'] as const;
 const positions = new Map<string, number>([
-  ['updating-sentinel', 1],
-  ['updating-host', 2],
+  ['stopping', 3],
+  ['snapshotting', 3],
   ['installing', 3],
   ['applying', 3],
   ['updating', 3],
-  ['staged', 3],
-  ['offline', 4],
   ['restarting', 4],
   ['starting', 4],
   ['verifying', 5],

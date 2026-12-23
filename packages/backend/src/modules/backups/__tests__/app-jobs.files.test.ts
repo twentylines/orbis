@@ -23,7 +23,6 @@ import { AppStatusSyncService } from '@/modules/app-lifecycle/app-status-sync.se
 import { SystemEventsQueue } from '@/modules/queue/entities/system-events';
 import { AppLifecycleCommandFactory } from '@/modules/app-lifecycle/app-lifecycle-command.factory';
 import { BackupAppHandler } from '@/modules/app-lifecycle/handlers/backup-app.handler';
-import { StartAppHandler } from '@/modules/app-lifecycle/handlers/start-app.handler';
 import { StatusManagerService } from '@/modules/app-lifecycle/services/status-manager.service';
 import { AppEventsQueue, appEventResultSchema } from '@/modules/queue/entities/app-events';
 import { DockerService } from '@/modules/docker/docker.service';
@@ -209,7 +208,7 @@ async function backupWorker() {
         void running.catch(reject);
       }),
   );
-  const handler = new BackupAppHandler(repository, queue, status, mock<StartAppHandler>(), config, jobs);
+  const handler = new BackupAppHandler(repository, queue, status, config, jobs);
   return {
     handler,
     queue,
@@ -276,7 +275,7 @@ it('does not execute a delayed queued backup after its request was cancelled', a
     async (value) => {
       settle(value);
     },
-    true,
+    { redelivered: true },
   );
   await vi.waitFor(() => expect(app.status).toBe('running'));
   expect(f.docker.composeApp).not.toHaveBeenCalled();
@@ -287,7 +286,7 @@ it('does not execute a delayed queued backup after its request was cancelled', a
     async (value) => {
       expect(value.cancelled).toBe(true);
     },
-    true,
+    { redelivered: true },
   );
   expect(f.docker.composeApp).not.toHaveBeenCalled();
 });
@@ -393,12 +392,26 @@ it('restores queued controls after restart only from the durable current operati
   const data = event();
   await admit(data);
   const renewedTasks = new TasksService(config, mock<LoggerService>());
-  expect((await renewedTasks.read()).tasks[0]?.status).toBe('interrupted');
+  expect((await renewedTasks.read()).tasks[0]).toMatchObject({ status: 'queued', cancellable: false });
   const renewed = new AppJobService(config, repository, renewedTasks);
   await renewed.onModuleInit();
   expect((await renewedTasks.read()).tasks[0]).toMatchObject({ status: 'queued', cancellable: true });
   expect((await renewed.getJob(urn, data.requestId)).job?.cancellable).toBe(true);
   await renewed.cancel(urn, data.requestId);
+});
+
+it('frees the app of a queued operation that the queue lost, but not of one that had begun', async () => {
+  const lost = event();
+  await admit(lost);
+  const renewedTasks = new TasksService(config, mock<LoggerService>());
+  const renewed = new AppJobService(config, repository, renewedTasks);
+  expect(await renewed.hasUnsettledJob(urn)).toBe(true);
+  await renewed.release(await renewedTasks.settleInherited(new Set([lost.requestId])));
+  expect(await renewed.hasUnsettledJob(urn)).toBe(true);
+  const again = new TasksService(config, mock<LoggerService>());
+  await renewed.release(await again.settleInherited(new Set()));
+  expect(await renewed.hasUnsettledJob(urn)).toBe(false);
+  expect((await again.read()).tasks[0]?.status).toBe('interrupted');
 });
 
 it('rejects different requests, applications and changed input without starting a worker', async () => {

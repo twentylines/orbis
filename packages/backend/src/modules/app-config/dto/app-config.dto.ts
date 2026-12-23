@@ -39,5 +39,3 @@ export const templateDiffSchema = type({
 export class TemplateDiffDto extends createArkDto(templateDiffSchema, {
   name: 'TemplateDiffDto',
 }) {}
-
-export type TemplateDiff = typeof templateDiffSchema.infer;

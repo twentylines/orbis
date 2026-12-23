@@ -9,7 +9,6 @@ function firstPaint(raw: string | null, { dark = false, blockedStorage = false, 
     document: { documentElement: { dataset } },
     localStorage: {
       getItem(key: string) {
-        if (key === 'orbis-public-theme-appearance-v1') return null;
         expect(key).toBe(preferenceStorageKey);
         if (blockedStorage) throw new Error('Storage denied');
         return raw;
@@ -32,6 +31,33 @@ describe('appearance before hydration', () => {
       localStorage: { getItem: (key: string) => (key === preferenceStorageKey ? JSON.stringify({ appearance: { textScale: 125 } }) : null) },
     });
     expect(styles.get('--orbis-text-scale')).toBe('1.25');
+  });
+
+  test('a cached old theme pack is removed and the first paint is the default look', () => {
+    const paint = (storage: Map<string, string>) => {
+      const dataset: Record<string, string> = {};
+      const attributes: string[] = [];
+      const styles = new Map<string, string>();
+      runInNewContext(appearanceBootstrap, {
+        document: {
+          documentElement: {
+            dataset,
+            style: { setProperty: (key: string, value: string) => styles.set(key, value) },
+            setAttribute: (key: string) => attributes.push(key),
+          },
+        },
+        localStorage: { getItem: (key: string) => storage.get(key) ?? null, removeItem: (key: string) => storage.delete(key) },
+      });
+      return { dataset, attributes, styles: [...styles] };
+    };
+    const preferences = JSON.stringify({ preset: 'frost', mode: 'dark' });
+    const pack = JSON.stringify({ version: 1, id: 'alpine', light: { surface: '#f4f6fa' }, dark: { surface: '#1b2534' } });
+    const leftover = new Map([
+      [preferenceStorageKey, preferences],
+      ['orbis-public-theme-appearance-v1', pack],
+    ]);
+    expect(paint(leftover)).toEqual(paint(new Map([[preferenceStorageKey, preferences]])));
+    expect([...leftover.keys()]).toEqual([preferenceStorageKey]);
   });
 
   test('new setup starts dark before hydration and explicit choices stay selected', () => {

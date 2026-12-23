@@ -5,11 +5,10 @@
   margin: 0;
   transition: padding-block-start 360ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.workspace-widget {
+.workspace-widget,
+.workspace[data-editing] .workspace-actions,
+.workspace .workspace-heading {
   position: relative;
-}
-.workspace[data-arranged] :is(.workspace-heading, .workspace-widget, .workspace-app) {
-  animation: none;
 }
 .workspace-edit-reveal {
   display: grid;
@@ -45,10 +44,12 @@
   scroll-margin-block: 120px 36px;
   border-radius: 24px;
 }
+.workspace[data-arranged] :is(.workspace-heading, .workspace-widget, .workspace-app),
 .workspace[data-editing] .workspace-app {
   animation: none;
 }
-.workspace[data-editing] .workspace-widget-content .workspace-section-heading > a {
+.workspace[data-editing] .workspace-widget-content .workspace-section-heading > a,
+.workspace-app-chooser-content .workspace-pin-list:empty {
   display: none;
 }
 .workspace-widget-editbar,
@@ -99,7 +100,6 @@
 .workspace-drag-grip,
 .workspace-widget-hide,
 .workspace-app-unpin {
-  box-sizing: border-box;
   display: grid;
   place-items: center;
   flex: none;
@@ -124,11 +124,6 @@
   outline: 3px solid var(--desktop-focus);
   outline-offset: -3px;
 }
-@media (max-width: 650px) {
-  .workspace .workspace-widget-editbar {
-    inset-inline: var(--orbis-compact-panel-space);
-  }
-}
 .workspace [data-sorting] {
   z-index: 30;
   background: var(--desktop-surface);
@@ -143,9 +138,6 @@
 }
 .workspace-widget-chooser {
   align-self: center;
-}
-.workspace[data-editing] .workspace-actions {
-  position: relative;
 }
 .workspace-widget-chooser .workspace-layout-options {
   position: absolute;
@@ -175,7 +167,6 @@
 .workspace-app-editing > button,
 :is(.workspace-editor-options, .workspace-widget-chooser) summary,
 .workspace-pin-list button {
-  box-sizing: border-box;
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--desktop-line);
@@ -208,10 +199,12 @@
   cursor: not-allowed;
 }
 .workspace-app-editing > button[aria-pressed="true"],
-.workspace-editor-options :is(button:not(:disabled), summary):hover {
+.workspace-editor-options :is(button:not(:disabled), summary):hover,
+.workspace-reset-layout:is(:hover, :focus-visible) {
   border-color: var(--desktop-accent);
 }
-:is(.workspace-editor-options, .workspace-widget-chooser) :is(button, summary, input):focus-visible {
+:is(.workspace-editor-options, .workspace-widget-chooser) :is(button, summary, input):focus-visible,
+body:has(.orbis-theme) .workspace-edit-controls .workspace-edit-toggle:focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
 }
@@ -227,16 +220,18 @@
 .workspace-app-chooser-content label {
   font-size: 0.875rem;
 }
-.workspace-app-chooser-content input {
-  box-sizing: border-box;
-  width: min(26rem, 100%);
+.workspace-app-chooser-content input,
+.workspace-reset-layout {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--desktop-line);
-  border-radius: 10px;
   background: var(--desktop-surface);
   color: var(--desktop-ink);
   font: inherit;
+}
+.workspace-app-chooser-content input {
+  width: min(26rem, 100%);
+  border-radius: 10px;
 }
 .workspace-app-chooser-content .workspace-pin-list {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
@@ -245,9 +240,6 @@
   scroll-padding: 6px;
   padding: 6px;
   margin: -6px;
-}
-.workspace-app-chooser-content .workspace-pin-list:empty {
-  display: none;
 }
 .workspace-app-chooser-content .workspace-pin-list button {
   container-type: normal;
@@ -260,7 +252,6 @@
 }
 .workspace[data-editing] .workspace-app-entry {
   display: flex;
-  flex-direction: column;
   border-radius: 16px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 14%, transparent);
 }
@@ -282,10 +273,6 @@
 :is(.workspace-editor-options, .workspace-widget-chooser) summary {
   min-height: 44px;
 }
-
-.workspace .workspace-heading {
-  position: relative;
-}
 .workspace-heading:has(.workspace-widget-chooser[open]) {
   z-index: 4;
   animation: none;
@@ -304,27 +291,10 @@
   padding: 0;
   box-shadow: none;
 }
-body:has(.orbis-theme) .workspace-edit-controls .workspace-edit-toggle:focus-visible {
-  outline: 3px solid var(--desktop-focus);
-  outline-offset: 2px;
-}
 .workspace-reset-layout {
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid var(--desktop-line);
   border-radius: 12px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  font: inherit;
   font-size: 0.8125rem;
   cursor: pointer;
-}
-.workspace-reset-layout:is(:hover, :focus-visible) {
-  border-color: var(--desktop-accent);
-}
-.workspace-reset-layout:focus-visible {
-  outline: 3px solid var(--desktop-focus);
-  outline-offset: 2px;
 }
 .workspace [data-sortable-over] {
   outline: 2px solid var(--desktop-focus);
@@ -348,6 +318,9 @@ body:has(.orbis-theme) .workspace-edit-controls .workspace-edit-toggle:focus-vis
 }
 
 @media (max-width: 650px) {
+  .workspace .workspace-widget-editbar {
+    inset-inline: var(--orbis-compact-panel-space);
+  }
   .workspace:not([data-editing]) .workspace-app-list {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 60px), 1fr));
     gap: 10px 8px;
@@ -365,7 +338,7 @@ body:has(.orbis-theme) .workspace-edit-controls .workspace-edit-toggle:focus-vis
     border: 0;
     background: transparent;
   }
-  .workspace:not([data-editing]) .workspace-app :is(.workspace-app-copy, .workspace-app-launch-indicator),
+  .workspace:not([data-editing]) .workspace-app .workspace-app-copy,
   .workspace:not([data-editing]) .workspace-app-manage {
     display: none;
   }

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import {
   pageScrollSelector,
   dockCollapseForMonitorChart,
@@ -12,6 +12,7 @@ import {
   type DockScrollSample,
 } from './dock-scroll-state';
 import { isRestoredFocus } from './use-tab-focus';
+import { pageScroller } from './page-scroll';
 import { useDesktopWindows } from './window-viewport';
 import { prefersReducedMotion } from './motion-setting';
 
@@ -19,14 +20,17 @@ const scrollSettleDelay = 160;
 const scrollTopDistance = 64;
 const isPastPaneStart = (pane: Element) => pane.scrollTop > 1;
 
-export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string, enabled: boolean, mode: DockMode = 'scroll') {
+export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string, enabled: boolean, mode: DockMode | 'corner' = 'scroll') {
   const [collapsed, setCollapsed] = useState(false);
   const [canScrollToTop, setCanScrollToTop] = useState(false);
   const expand = useRef(() => setCollapsed(false));
+  const collapse = useRef<(() => void) | null>(null);
   const scrollToTop = useRef<(() => void) | null>(null);
   const pointerTarget = useRef<Element | null>(null);
   const monitorDestination = useRef<string | null>(null);
-  const autoHide = mode === 'auto';
+  // The corner menu only opens on request, and stays until it is dismissed.
+  const corner = mode === 'corner';
+  const autoHide = mode === 'auto' || corner;
   const split = useDesktopWindows();
   // Auto-hide owns one inactivity timer across navigation, including the dashboard.
   const scrollRoute = autoHide ? 'auto' : mode === 'expanded' ? null : dockScrollRoute(route, split);
@@ -63,15 +67,21 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     let chartEntry = monitorDestination.current === scrollRoute;
     let manualChartScroll = false;
     monitorDestination.current = null;
+    // The value changes on every scroll frame, so it is set where only the ring inherits it.
+    const ring = nav.querySelector<SVGElement>('.desktop-dock-scroll-ring');
     const states = new Map<Element, DockScrollSample>();
     const pending = new Set<Element>();
-    const scrolling = document.scrollingElement ?? document.documentElement;
+    let scrolling = pageScroller();
     let activeSource: Element | null = null;
     let focusedSource: Element | null = null;
     // Intentional input selects a pane; passive layout clamps do not.
     let selectedPane: Element | null = null;
     let coveredRail: Element | null = null;
     let pointerInside = false;
+    // A dismissed corner menu ignores the pointer still resting on its button.
+    let resting = false;
+    // Reading down the page shrinks the corner button, whether or not its menu is open.
+    let tucked = false;
     let hidden = false;
     let frame = 0;
     let settleTimer: number | undefined;
@@ -95,6 +105,11 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       hidden = next;
       setCollapsed(next);
     };
+    const folded = () => (corner ? tucked : hidden);
+    const tuck = (next: boolean) => {
+      tucked = next;
+      nav.toggleAttribute('data-scroll-tucked', next);
+    };
     const scrollSurface = (element: Element) =>
       element === scrolling ||
       (element instanceof HTMLElement &&
@@ -107,14 +122,15 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     const syncScrollTop = (immediate = false) => {
       window.clearTimeout(settleTimer);
       const source = activeSource;
-      const pastStart = source && (autoHide || source === selectedPane ? isPastPaneStart(source) : source.scrollTop >= scrollTopDistance);
-      if (!hidden || !source?.isConnected || !scrollable(source) || !pastStart) {
+      const pastStart =
+        source && ((autoHide && !corner) || source === selectedPane ? isPastPaneStart(source) : source.scrollTop >= scrollTopDistance);
+      if (!hidden || (corner && !tucked) || !source?.isConnected || !scrollable(source) || !pastStart) {
         settledSource = null;
         setCanScrollToTop(false);
         return;
       }
       if (settledSource === source) return;
-      if (autoHide || immediate || dockScrollNearEnd(source.scrollTop, source.scrollHeight - source.clientHeight, source.clientHeight)) {
+      if ((autoHide && !corner) || immediate || dockScrollNearEnd(source.scrollTop, source.scrollHeight - source.clientHeight, source.clientHeight)) {
         settledSource = source;
         setCanScrollToTop(true);
         return;
@@ -140,6 +156,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       const source = activeSource;
       const progress =
         source?.isConnected && scrollable(source) ? dockScrollProgress(source.scrollTop, source.scrollHeight - source.clientHeight) : null;
+      if (tucked && (progress === null || (source?.scrollTop ?? 0) <= 12)) tuck(false);
       const rail = hidden && progress !== null ? source : null;
       if (coveredRail !== rail) {
         coveredRail?.removeAttribute('data-dock-scroll-ring');
@@ -147,13 +164,13 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
         coveredRail = rail;
       }
       nav.toggleAttribute('data-scroll-progress', progress !== null && (!autoHide || progress > 0));
-      nav.style.setProperty('--orbis-dock-scroll-remaining', String(1 - (progress ?? 0)));
+      ring?.style.setProperty('--orbis-dock-scroll-remaining', String(1 - (progress ?? 0)));
       syncScrollTop(immediate);
     };
     const register = (element: Element) => {
       if (states.has(element) || !scrollSurface(element)) return;
       // An empty catalogue can fill without resizing its scroll viewport.
-      states.set(element, sampleDockScroll(undefined, element.scrollTop, element.scrollHeight - element.clientHeight, hidden));
+      states.set(element, sampleDockScroll(undefined, element.scrollTop, element.scrollHeight - element.clientHeight, folded()));
       sizes?.observe(element);
     };
     const registerTree = (element: Element) => {
@@ -188,7 +205,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       selectedPane = pane;
       activeSource = pane;
       const next = autoHide ? hidden : scrollable(pane) && isPastPaneStart(pane) && (!gesture || hidden);
-      states.set(pane, sampleDockScroll(undefined, pane.scrollTop, pane.scrollHeight - pane.clientHeight, next));
+      states.set(pane, sampleDockScroll(undefined, pane.scrollTop, pane.scrollHeight - pane.clientHeight, corner ? tucked : next));
       commit(next);
       syncProgress(true);
       return true;
@@ -228,15 +245,25 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       else syncProgress();
     };
     // An open menu or keyboard focus keeps navigation accessible, even after the timer expires.
-    const scheduleHide = () => {
+    const hideAfter = (delay: number) => {
       if (!autoHide || hidden) return;
       window.clearTimeout(hideTimer);
       hideTimer = window.setTimeout(() => {
-        if (held()) return;
-        pointerInside = false;
-        commit(true);
-        syncProgress(true);
-      }, 2500);
+        if (!held()) dismiss();
+      }, delay);
+    };
+    const dismiss = () => {
+      window.clearTimeout(hideTimer);
+      pointerInside = false;
+      commit(true);
+      syncProgress(true);
+    };
+    const scheduleHide = () => {
+      if (!corner) hideAfter(2500);
+    };
+    collapse.current = () => {
+      resting = true;
+      dismiss();
     };
     const reveal = () => {
       chartEntry = false;
@@ -251,6 +278,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     const resize = () => {
       const widthChanged = width !== window.innerWidth;
       width = window.innerWidth;
+      scrolling = pageScroller();
       if (!autoHide && widthChanged) reveal();
       else refresh();
     };
@@ -288,7 +316,7 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
         // or two later. A later wheel in either direction takes over immediately.
         const input = wheel && performance.now() - wheel.time <= 120 ? wheel : undefined;
         const engaged = held();
-        let nextHidden = hidden;
+        let nextHidden = folded();
         let descending = false;
         let movedSource: Element | null = null;
         for (const source of pending) {
@@ -317,14 +345,22 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
           ) {
             movedSource = source;
           }
-          const next = sampleDockScroll(relevant ? previous : undefined, source.scrollTop, extent, hidden, engaged && !chartEntry, input?.direction);
+          const next = sampleDockScroll(
+            relevant ? previous : undefined,
+            source.scrollTop,
+            extent,
+            folded(),
+            engaged && !chartEntry,
+            input?.direction,
+          );
           states.set(source, next);
-          if (next.travel.collapsed !== hidden) nextHidden = next.travel.collapsed;
+          if (next.travel.collapsed !== folded()) nextHidden = next.travel.collapsed;
           if (relevant && previous && next.travel.direction === 1 && next.travel.top - previous.travel.top > 1) descending = true;
         }
         pending.clear();
         if (movedSource) activeSource = movedSource;
-        if (!autoHide) commit(!engaged && hidden && descending ? true : nextHidden);
+        if (corner) tuck(nextHidden);
+        else if (!autoHide) commit(!engaged && hidden && descending ? true : nextHidden);
         syncProgress();
       });
     };
@@ -332,9 +368,14 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       // A boundary event can be produced by the folding hit area moving
       // underneath a stationary pointer. Only pointer movement reveals it.
       if (event.pointerType === 'touch' || !(event.target instanceof Element)) return;
-      if (!event.target.closest('.desktop-dock-main, .desktop-dock-reveal, .orbis-app-tray, .desktop-activity-trigger')) {
+      if (!event.target.closest('.desktop-dock-main, .desktop-dock-reveal, .orbis-app-tray')) {
         if (pointerInside) leave();
         return;
+      }
+      if (resting && !event.target.closest('.orbis-app-tray')) return;
+      if (corner) {
+        if (event.target.closest('.orbis-app-tray')) return;
+        window.clearTimeout(hideTimer);
       }
       if (pointerInside) return scheduleHide();
       pointerInside = true;
@@ -342,7 +383,9 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
     };
     const leave = () => {
       pointerInside = false;
-      scheduleHide();
+      resting = false;
+      if (corner) hideAfter(350);
+      else scheduleHide();
     };
     const focus = (event: FocusEvent) => {
       if (isRestoredFocus(event)) return;
@@ -421,7 +464,8 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       changes.disconnect();
       coveredRail?.removeAttribute('data-dock-scroll-ring');
       nav.removeAttribute('data-scroll-progress');
-      nav.style.removeProperty('--orbis-dock-scroll-remaining');
+      nav.removeAttribute('data-scroll-tucked');
+      ring?.style.removeProperty('--orbis-dock-scroll-remaining');
       document.removeEventListener('focusin', focusScrollSurface);
       document.removeEventListener('click', activatePane, true);
       document.removeEventListener('scroll', receive, true);
@@ -438,15 +482,18 @@ export function useDockScroll(dock: RefObject<HTMLElement | null>, route: string
       window.removeEventListener('resize', resize);
       window.removeEventListener(dockCollapseForMonitorChart, collapseForChart);
       expand.current = () => setCollapsed(false);
+      collapse.current = null;
       scrollToTop.current = null;
     };
-  }, [dock, scrollRoute, enabled, autoHide]);
+  }, [dock, scrollRoute, enabled, autoHide, corner]);
 
+  const close = useCallback(() => collapse.current?.(), []);
   const isCollapsed = enabled && Boolean(scrollRoute) && collapsed;
   return {
     collapsed: isCollapsed,
     canScrollToTop: isCollapsed && canScrollToTop,
     expand: () => expand.current(),
+    collapse: close,
     scrollToTop: () => scrollToTop.current?.(),
   };
 }

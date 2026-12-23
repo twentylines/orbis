@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isRecord, sha256Hex } from '@/common/values';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { BadRequestException, ForbiddenException, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import {
@@ -17,10 +18,8 @@ import { SessionManager } from './session.manager';
 import { AuthService } from './auth.service';
 import { PasskeyStore, type StoredPasskey, type PasskeyState } from './passkey.store';
 import { sensitiveAccountBinding } from './sensitive-action-context';
-import { credentialWriters } from '../sentinel-recovery/writer-gate';
-import { CredentialSynchronization } from '../sentinel-recovery/credential-synchronization.service';
-import { MainPasskeySynchronization } from '../sentinel-recovery/main-passkey-synchronization.service';
-import type { MainCounterCeremony } from '../sentinel-recovery/host-broker';
+import { credentialWriters } from './credential-writers';
+import { CredentialChanges } from './credential-changes';
 import { PlatformAccessService } from '../platform-access/platform-access.service';
 import { getRequestOrigin } from './auth.guard';
 import { forwardedAuthOrigin, isTailnetHost } from './forward-auth-target';
@@ -38,18 +37,37 @@ type Ceremony = Context & {
   name?: string;
   actionBinding?: string;
   securityBinding?: string;
-  counter?: MainCounterCeremony;
 };
 type PasskeyUser = NonNullable<Awaited<ReturnType<UserRepository['getUserById']>>>;
-const proofHash = (user: PasskeyUser) =>
-  createHash('sha256').update(`${user.password}/${user.totpEnabled}/${user.totpSecret}/${user.salt}`).digest('hex');
-const totpBinding = (user: PasskeyUser) =>
-  user.totpEnabled && user.totpSecret && user.salt ? createHash('sha256').update(`${user.totpSecret}/${user.salt}`).digest('hex') : null;
+const proofHash = (user: PasskeyUser) => sha256Hex(`${user.password}/${user.totpEnabled}/${user.totpSecret}/${user.salt}`);
+const totpBinding = (user: PasskeyUser) => (user.totpEnabled && user.totpSecret && user.salt ? sha256Hex(`${user.totpSecret}/${user.salt}`) : null);
 const accountPolicy = (account: Pick<PasskeyState['users'][string], 'totpAfterPasskey'> | undefined, user: PasskeyUser) => {
   const binding = totpBinding(user);
   return { requireTotpAfterPasskey: Boolean(binding && account?.totpAfterPasskey === binding), totpEnabled: user.totpEnabled };
 };
 const fail = () => new BadRequestException('The passkey could not be verified. Try again or use your password.');
+async function assertedCounter(
+  response: AuthenticationResponseJSON,
+  expectedChallenge: string,
+  { origin: expectedOrigin, rpID: expectedRPID }: Context,
+  {
+    id,
+    publicKey,
+    counter,
+    transports,
+  }: Pick<StoredPasskey, 'id' | 'publicKey' | 'counter'> & { transports: readonly StoredPasskey['transports'][number][] },
+) {
+  const verification = await verifyAuthenticationResponse({
+    response,
+    expectedChallenge,
+    expectedOrigin,
+    expectedRPID,
+    requireUserVerification: true,
+    credential: { id, publicKey: new Uint8Array(Buffer.from(publicKey, 'base64url')), counter, transports: [...transports] },
+  }).catch(() => undefined);
+  if (!verification?.verified) throw fail();
+  return verification.authenticationInfo.newCounter;
+}
 const transports = new Set(['ble', 'cable', 'hybrid', 'internal', 'nfc', 'smart-card', 'usb']);
 
 @Injectable()
@@ -61,24 +79,14 @@ export class PasskeyService {
     private readonly auth: AuthService,
     private readonly users: UserRepository,
     private readonly sessions: SessionManager,
-    @Optional() private readonly credentialSync?: CredentialSynchronization,
-    @Optional() private readonly counterSync?: MainPasskeySynchronization,
+    private readonly changes: CredentialChanges,
     @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
-  private credentialChanges() {
-    if (!this.credentialSync)
-      throw new ServiceUnavailableException('The credential change could not be verified. Check recovery before trying again.');
-    return this.credentialSync;
-  }
   private async recheckCredentialAccount(user: Readonly<PasskeyUser>, req: Request) {
     const current = await this.users.getUserById(user.id);
     this.auth.assertSecurityChangeAllowed();
     this.browser(req);
     if (!current || proofHash(current) !== proofHash(user)) throw fail();
-  }
-  private counterChanges() {
-    if (!this.counterSync) throw new ServiceUnavailableException('The passkey could not be synchronized. Check recovery before trying again.');
-    return this.counterSync;
   }
   private origins() {
     const settings = this.config.get('userSettings');
@@ -131,11 +139,7 @@ export class PasskeyService {
         (req.headers.host?.startsWith('localhost:') || req.headers.host === 'localhost'
           ? `http://${req.headers.host}`
           : (this.origins().find((value) => new URL(value).host === req.headers.host) ?? (isTailnetHost(requestHost) ? requestOrigin : undefined)));
-      const ctx = await this.context({ ...req, headers: { ...req.headers, origin } } as Request);
-      if (this.counterSync) {
-        const readiness = await this.counterSync.readiness(ctx);
-        if (!readiness.available) return { available: false, reason: readiness.reason };
-      }
+      await this.context({ ...req, headers: { ...req.headers, origin } } as Request);
       return { available: true };
     } catch (error) {
       return { available: false, reason: error instanceof Error ? error.message : 'Passkeys require a trusted HTTPS address.' };
@@ -159,15 +163,15 @@ export class PasskeyService {
     return value;
   }
   private object(raw: unknown, keys: string[]) {
-    if (
-      !raw ||
-      typeof raw !== 'object' ||
-      Array.isArray(raw) ||
-      Object.keys(raw).some((key) => !keys.includes(key)) ||
-      JSON.stringify(raw).length > 100_000
-    )
-      throw fail();
-    return raw as Record<string, unknown>;
+    if (!isRecord(raw) || Object.keys(raw).some((key) => !keys.includes(key)) || JSON.stringify(raw).length > 100_000) throw fail();
+    return raw;
+  }
+  private withPassword(req: Request, userId: number, body: Record<string, unknown>) {
+    return async (user: Readonly<PasskeyUser>) => {
+      const proof = await this.auth.verifySensitiveAction(userId, body.password as string, body.totpCode as string | undefined);
+      if (proofHash(user) !== proofHash(proof)) throw fail();
+      await this.recheckCredentialAccount(user, req);
+    };
   }
   async list(req: Request) {
     const { userId } = this.browser(req);
@@ -199,13 +203,9 @@ export class PasskeyService {
       (body.totpCode !== undefined && typeof body.totpCode !== 'string')
     )
       throw fail();
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
-      authorize: async (user) => {
-        const proof = await this.auth.verifySensitiveAction(userId, body.password as string, body.totpCode as string | undefined);
-        if (proofHash(user) !== proofHash(proof)) throw fail();
-        await this.recheckCredentialAccount(user, req);
-      },
+      authorize: this.withPassword(req, userId, body),
       plan: (user, state) => {
         const binding = totpBinding(user);
         const account = state.users[userId];
@@ -220,10 +220,6 @@ export class PasskeyService {
   });
   registrationOptions = credentialWriters.wrap(async (req: Request, raw: unknown) => {
     const context = await this.context(req);
-    if (this.counterSync) {
-      const readiness = await this.counterSync.readiness(context);
-      if (!readiness.available) throw new ForbiddenException(readiness.reason);
-    }
     const browser = this.browser(req);
     const body = this.object(raw, ['password', 'totpCode', 'name']);
     if (
@@ -236,12 +232,8 @@ export class PasskeyService {
     )
       throw fail();
     this.prune();
-    const authorize = async (user: Readonly<PasskeyUser>) => {
-      const proof = await this.auth.verifySensitiveAction(browser.userId, body.password as string, body.totpCode as string | undefined);
-      if (proofHash(user) !== proofHash(proof)) throw fail();
-      await this.recheckCredentialAccount(user, req);
-    };
-    const existing = await this.credentialChanges().inspect(browser.userId, async (user, state) => {
+    const authorize = this.withPassword(req, browser.userId, body);
+    const existing = await this.changes.inspect(browser.userId, async (user, state) => {
       const account = state.users[user.id];
       if (!account) return null;
       await authorize(user);
@@ -250,7 +242,7 @@ export class PasskeyService {
     });
     const { user, account } =
       existing ??
-      (await this.credentialChanges().change({
+      (await this.changes.change({
         accountId: browser.userId,
         authorize,
         plan: (user, state) => {
@@ -297,7 +289,7 @@ export class PasskeyService {
     const ceremony = this.take(`register:${browser.sessionId}`, 'register', context);
     if (ceremony.userId !== browser.userId || !ceremony.name || !body.response || typeof body.response !== 'object') throw fail();
     let enrolled: StoredPasskey | undefined;
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: browser.userId,
       authorize: async (user) => {
         this.auth.assertSecurityChangeAllowed();
@@ -356,31 +348,17 @@ export class PasskeyService {
     if (typeof previous === 'string') this.challenges.delete(previous);
     await this.store.snapshot();
     const id = randomUUID();
-    const counter = await this.counterChanges().prepare({
-      ...context,
-      purpose: 'login',
-      ceremonyBinding: createHash('sha256')
-        .update(JSON.stringify(['login', id, context]))
-        .digest('hex'),
-    });
     const options = await generateAuthenticationOptions({
       rpID: context.rpID,
-      timeout: counter.mode === 'managed' ? 120_000 : PASSKEY_TTL,
+      timeout: PASSKEY_TTL,
       userVerification: 'required',
-      ...(counter.mode === 'managed'
-        ? {
-            challenge: new Uint8Array(Buffer.from(counter.challenge ?? '', 'base64url')),
-            allowCredentials: counter.credentialIds?.map((id) => ({ id })),
-          }
-        : {}),
     });
     this.prune();
     this.challenges.set(id, {
       ...context,
       kind: 'login',
       challenge: options.challenge,
-      expires: counter.expiresAtMs ?? Date.now() + PASSKEY_TTL,
-      counter,
+      expires: Date.now() + PASSKEY_TTL,
     });
     return { id, options };
   }
@@ -396,26 +374,14 @@ export class PasskeyService {
       throw fail();
     this.prune();
     const id = randomUUID();
-    const counter = await this.counterChanges().prepare({
-      ...context,
-      purpose: 'sensitive',
-      ceremonyBinding: createHash('sha256')
-        .update(JSON.stringify(['sensitive', id, context, actor, actionBinding]))
-        .digest('hex'),
-    });
-    if (counter.mode === 'managed' && (counter.accountId !== actor.userId || !credentials.some((key) => counter.credentialIds?.includes(key.id))))
-      throw fail();
     const options = await generateAuthenticationOptions({
       rpID: context.rpID,
       timeout: 2 * 60_000,
       userVerification: 'required',
-      ...(counter.mode === 'managed' ? { challenge: new Uint8Array(Buffer.from(counter.challenge ?? '', 'base64url')) } : {}),
-      allowCredentials: credentials
-        .filter((key) => counter.mode !== 'managed' || counter.credentialIds?.includes(key.id))
-        .map(({ id, transports }) => ({ id, transports })),
+      allowCredentials: credentials.map(({ id, transports }) => ({ id, transports })),
     });
     this.prune();
-    const expires = Math.min(counter.expiresAtMs ?? Number.POSITIVE_INFINITY, Date.now() + 2 * 60_000);
+    const expires = Date.now() + 2 * 60_000;
     this.challenges.set(id, {
       ...context,
       kind: 'sensitive',
@@ -425,7 +391,6 @@ export class PasskeyService {
       sessionId: actor.sessionBinding,
       securityBinding: actor.securityBinding,
       actionBinding,
-      counter,
     });
     const { extensions: _extensions, ...publicOptions } = options;
     return { challengeId: id, options: publicOptions, expiresAt: expires, requiresTotp: accountPolicy(account, user).requireTotpAfterPasskey };
@@ -452,12 +417,8 @@ export class PasskeyService {
       (body.totpCode !== undefined && (typeof body.totpCode !== 'string' || !/^\d{6}$/.test(body.totpCode)))
     )
       throw fail();
-    if (!ceremony.counter) throw fail();
-    return this.counterChanges().verify({
-      ceremony: ceremony.counter,
-      challenge: ceremony.challenge,
-      ...context,
-      response,
+    return this.changes.usePasskey({
+      rpID: context.rpID,
       authorize: async (state, repository) => {
         const account = state.users[actor.userId];
         const user = await repository.getUserById(actor.userId);
@@ -470,25 +431,7 @@ export class PasskeyService {
           (response.response.userHandle != null && response.response.userHandle !== account.handle)
         )
           throw fail();
-        let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
-        try {
-          verification = await verifyAuthenticationResponse({
-            response,
-            expectedChallenge: ceremony.challenge,
-            expectedOrigin: context.origin,
-            expectedRPID: context.rpID,
-            requireUserVerification: true,
-            credential: {
-              id: credential.id,
-              publicKey: new Uint8Array(Buffer.from(credential.publicKey, 'base64url')),
-              counter: credential.counter,
-              transports: [...credential.transports],
-            },
-          });
-        } catch {
-          throw fail();
-        }
-        if (!verification.verified) throw fail();
+        const newCounter = await assertedCounter(response, ceremony.challenge, context, credential);
         if (accountPolicy(account, user).requireTotpAfterPasskey)
           await this.auth.verifyPasskeyActionCode(user.id, body.totpCode as string | undefined);
         this.auth.assertSecurityChangeAllowed();
@@ -499,10 +442,10 @@ export class PasskeyService {
           !current?.operator ||
           sensitiveAccountBinding(current, structuredClone(state) as PasskeyState) !== actor.securityBinding ||
           browser.userId !== actor.userId ||
-          createHash('sha256').update(browser.sessionId).digest('hex') !== actor.sessionBinding
+          sha256Hex(browser.sessionId) !== actor.sessionBinding
         )
           throw fail();
-        return { accountId: user.id, credentialId: credential.id, newCounter: verification.authenticationInfo.newCounter, value: actor };
+        return { accountId: user.id, credentialId: credential.id, newCounter, value: actor };
       },
       afterSuccess: async (actor) => {
         this.auth.assertSecurityChangeAllowed();
@@ -522,12 +465,8 @@ export class PasskeyService {
       typeof response.response?.userHandle !== 'string'
     )
       throw fail();
-    if (!ceremony.counter) throw fail();
-    return this.counterChanges().verify({
-      ceremony: ceremony.counter,
-      challenge: ceremony.challenge,
-      ...context,
-      response,
+    return this.changes.usePasskey({
+      rpID: context.rpID,
       authorize: async (state, repository) => {
         const entry = Object.entries(state.users).find(([, account]) =>
           account.credentials.some((credential) => credential.id === response.id && credential.rpID === context.rpID),
@@ -535,31 +474,13 @@ export class PasskeyService {
         if (!entry || entry[1].handle !== response.response.userHandle) throw fail();
         const credential = entry[1].credentials.find((value) => value.id === response.id);
         if (!credential) throw fail();
-        let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
-        try {
-          verification = await verifyAuthenticationResponse({
-            response,
-            expectedChallenge: ceremony.challenge,
-            expectedOrigin: context.origin,
-            expectedRPID: context.rpID,
-            requireUserVerification: true,
-            credential: {
-              id: credential.id,
-              publicKey: new Uint8Array(Buffer.from(credential.publicKey, 'base64url')),
-              counter: credential.counter,
-              transports: [...credential.transports],
-            },
-          });
-        } catch {
-          throw fail();
-        }
-        if (!verification.verified) throw fail();
+        const newCounter = await assertedCounter(response, ceremony.challenge, context, credential);
         const user = await repository.getUserById(Number(entry[0]));
         if (!user) throw fail();
         return {
           accountId: user.id,
           credentialId: credential.id,
-          newCounter: verification.authenticationInfo.newCounter,
+          newCounter,
           value: { userId: user.id, totpAfterPasskey: entry[1].totpAfterPasskey, accountHash: proofHash(user) },
         };
       },
@@ -580,13 +501,9 @@ export class PasskeyService {
     const body = this.object(raw, ['id', 'password', 'totpCode']);
     if (typeof body.id !== 'string' || typeof body.password !== 'string' || (body.totpCode !== undefined && typeof body.totpCode !== 'string'))
       throw fail();
-    return this.credentialChanges().change({
+    return this.changes.change({
       accountId: userId,
-      authorize: async (user) => {
-        const proof = await this.auth.verifySensitiveAction(userId, body.password as string, body.totpCode as string | undefined);
-        if (proofHash(user) !== proofHash(proof)) throw fail();
-        await this.recheckCredentialAccount(user, req);
-      },
+      authorize: this.withPassword(req, userId, body),
       plan: (_user, state) => {
         const user = state.users[userId];
         if (user) user.credentials = user.credentials.filter((key) => key.id !== body.id);

@@ -1,0 +1,915 @@
+//! Whole updates and restores on a server that Docker and systemd are only played for. The power goes, or something
+//! fails, at every single place. Afterwards everything is as it was, or everything is new.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::backup::{Backups, Order, Store, Worker};
+use crate::change::{self, Change, State, Turn};
+use crate::docker::Docker;
+use crate::fake::{Fake, FakeUnits, Fault, Folder, faulty, release};
+use crate::files;
+use crate::fresh::Wanted;
+use crate::install::{Installer, describe_change, rescue};
+use crate::package::{Package, Trust, unpack};
+use crate::place::Place;
+use crate::power::{CORE, DATABASE, PROXY};
+use crate::restore::Restorer;
+use crate::seal::Key;
+use crate::systemd::Units;
+
+/// An installation with one app that runs, one that is stopped, and a container of somebody else.
+pub struct Server {
+    pub place: Place,
+    pub root: PathBuf,
+    pub fake: Fake,
+    pub docker: Docker,
+    pub units: FakeUnits,
+    pub port: u16,
+    pub folder: Folder,
+}
+
+/// Everything that counts: files, containers and services.
+type Sight = (
+    BTreeMap<PathBuf, String>,
+    BTreeMap<String, (String, bool)>,
+    BTreeSet<String>,
+);
+
+fn walk(path: &Path, seen: &mut BTreeMap<PathBuf, String>) {
+    let Ok(info) = fs::symlink_metadata(path) else { return };
+    if path.to_string_lossy().contains("power.json") {
+        // Only tells open browsers why the dashboard stops, and until when that counts.
+        return;
+    }
+    let content = if info.is_symlink() {
+        format!("{:?}", fs::read_link(path).unwrap())
+    } else if info.is_dir() {
+        files::items(path).for_each(|item| walk(&item.path(), seen));
+        String::new()
+    } else {
+        String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
+    };
+    seen.insert(path.to_owned(), format!("{:o} {content}", info.mode()));
+}
+
+impl Server {
+    pub fn new(name: &str) -> Self {
+        let folder = Folder::new(name);
+        let (place, root) = (Place::under(&folder), folder.join("srv/orbis"));
+        place.create().unwrap();
+        for path in [
+            &place.units,
+            &place.configuration.join("orbis"),
+            &place.configuration.join("sysusers.d"),
+            &place.configuration.join("tmpfiles.d"),
+        ] {
+            fs::create_dir_all(path).unwrap();
+        }
+        fs::create_dir_all(place.command.parent().unwrap()).unwrap();
+        fs::write(&place.command, "old command").unwrap();
+        fs::write(place.units.join("orbis-host.service"), "old unit").unwrap();
+        let fake = Fake::whole(&folder);
+        for name in ["core", "database", "proxy"] {
+            for version in 0..2 {
+                let mut images = fake.images.lock().unwrap();
+                images.insert(format!("{name}:{version}"), format!("sha256:{name}{version}"));
+            }
+        }
+        let server = Self {
+            port: fake.web(),
+            docker: fake.docker(),
+            units: FakeUnits::default(),
+            place,
+            root,
+            fake,
+            folder,
+        };
+        for (path, text) in [
+            (".env", "TIPI_VERSION='v4.12.0'\nMINE=1\n"),
+            ("VERSION", "v4.12.0\n"),
+            ("data/postgres/PG_VERSION", "17\n"),
+            ("state/settings.json", r#"{"port":1}"#),
+            ("apps/store/photos/config.json", "{}"),
+            ("apps/store/notes/config.json", "{}"),
+            ("repos/one/config.json", "{}"),
+            ("user-config/store/photos/app.env", "x"),
+            ("traefik/traefik.yml", "x"),
+            ("media/film", "x"),
+            ("app-data/shared", "x"),
+        ] {
+            server.write(path, text);
+        }
+        server.fill("before");
+        let own = |name: &str| {
+            json!({
+                "com.docker.compose.project": "runtipi",
+                "com.docker.compose.service": name,
+                "com.docker.compose.project.working_dir": server.root,
+            })
+        };
+        let app = |name: &str| json!({ "runtipi.managed": "true", "runtipi.appurn": format!("{name}:store") });
+        let data = |path: &str, inside: &str| format!("{}:{inside}", server.root.join(path).display());
+        let ports = json!({ "80/tcp": [{ "HostIp": "127.0.0.1", "HostPort": server.port.to_string() }] });
+        for (name, image, labels, binds, ports) in [
+            (
+                DATABASE,
+                "database:0",
+                own(DATABASE),
+                vec![data("data/postgres", "/var/lib/postgresql/data")],
+                Value::Null,
+            ),
+            (
+                CORE,
+                "core:0",
+                own(CORE),
+                vec![data("state", "/data/state"), data("app-data", "/app-data")],
+                Value::Null,
+            ),
+            (PROXY, "proxy:0", own(PROXY), vec![], ports),
+            (
+                "photos",
+                "photos:1",
+                app("photos"),
+                vec![data("app-data/store/photos", "/data"), "album:/album".into()],
+                Value::Null,
+            ),
+            (
+                "notes",
+                "notes:1",
+                app("notes"),
+                vec![data("app-data/store/notes", "/data")],
+                Value::Null,
+            ),
+            (
+                "stranger",
+                "stranger:1",
+                json!({}),
+                vec!["/srv/other:/data".into()],
+                Value::Null,
+            ),
+        ] {
+            let host = json!({ "Binds": binds, "PortBindings": ports });
+            let id = server
+                .fake
+                .add(name, &json!({ "Image": image, "Labels": labels, "HostConfig": host }));
+            if name != "notes" {
+                server.fake.running.lock().unwrap().push(id);
+            }
+        }
+        server
+            .units
+            .active
+            .lock()
+            .unwrap()
+            .insert("orbis-host.service".to_owned());
+        server
+    }
+
+    pub fn write(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    pub fn read(&self, path: &str) -> String {
+        fs::read_to_string(self.root.join(path)).unwrap_or_default()
+    }
+
+    /// Data that says when it was written.
+    fn fill(&self, when: &str) {
+        for path in [
+            "data/postgres/table",
+            "state/marker",
+            "app-data/store/photos/picture",
+            "app-data/store/notes/note",
+        ] {
+            self.write(path, when);
+        }
+        let album = self.fake.volume("album");
+        fs::write(Path::new(album["Mountpoint"].as_str().unwrap()).join("page"), when).unwrap();
+    }
+
+    fn album(&self) -> String {
+        fs::read_to_string(self.folder.join("volumes/album/_data/page")).unwrap_or_default()
+    }
+
+    pub fn see(&self) -> Sight {
+        let mut seen = BTreeMap::new();
+        let Place {
+            units,
+            settings,
+            command,
+            configuration,
+            ..
+        } = &self.place;
+        for path in [
+            &self.root,
+            units,
+            settings,
+            command,
+            configuration,
+            &self.place.current(),
+            &self.folder.join("volumes"),
+        ] {
+            walk(path, &mut seen);
+        }
+        let running = self.fake.running.lock().unwrap().clone();
+        let details = self.fake.details.lock().unwrap();
+        let containers = details
+            .iter()
+            .map(|(id, one)| (id.clone(), (one["Name"].to_string(), running.contains(id))));
+        (seen, containers.collect(), self.units.active.lock().unwrap().clone())
+    }
+
+    pub fn package(&self) -> Package {
+        let (data, keys) = release(&self.folder, "9.9.9", "new");
+        unpack(&data[..], &self.place.releases(), &keys, Trust::Official).unwrap()
+    }
+
+    pub fn install(&self, package: &Package) -> io::Result<()> {
+        self.install_to(package, Some(self.root.clone()))
+    }
+
+    pub fn install_to(&self, package: &Package, root: Option<PathBuf>) -> io::Result<()> {
+        let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
+        let mut record = turn.begin(describe_change(&self.place, package, "a"))?;
+        let installer = Installer {
+            place: &self.place,
+            docker: &self.docker,
+            units: &self.units,
+            package,
+            patience: Duration::from_millis(300),
+        };
+        let wanted = Wanted {
+            address: "127.0.0.1".into(),
+            http: self.port,
+            https: 1,
+        };
+        installer.install(&mut record, root, &wanted)
+    }
+
+    pub fn backups(&self) -> Backups {
+        let units = Box::new(self.units.clone());
+        Backups::new(
+            &self.root,
+            self.place.state.clone(),
+            self.fake.docker(),
+            units,
+            "/x".into(),
+        )
+    }
+
+    pub fn worker(&self) -> Worker<'_> {
+        Worker {
+            root: self.root.clone(),
+            state: self.place.state.clone(),
+            docker: &self.docker,
+        }
+    }
+
+    pub fn order() -> Order<'static> {
+        Order {
+            owner: 1,
+            password: None,
+            media: true,
+            label: None,
+        }
+    }
+
+    /// A finished backup of what is here now, and its key.
+    pub fn back_up(&self) -> (String, Key) {
+        let backups = self.backups();
+        let id = backups.make(&Self::order()).unwrap().id;
+        let both = fs::read(self.place.state.join("keys").join(&id)).unwrap();
+        self.worker().run("make", &id).unwrap();
+        self.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+        (id, crate::seal::Lock::split(&both).unwrap().1)
+    }
+
+    pub fn restore(&self, id: &str, key: &Key) -> io::Result<()> {
+        let extra = json!({ "kind": "restore", "backup": id, "root": self.root });
+        let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
+        drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
+        let restorer = Restorer {
+            place: &self.place,
+            docker: &self.docker,
+            units: &self.units,
+            root: self.root.clone(),
+            patience: Duration::from_millis(300),
+        };
+        restorer.run(&Store::new(&self.root).read(id)?, key)
+    }
+
+    pub fn rescue(&self) -> io::Result<Option<String>> {
+        rescue(&self.place, &self.docker, &self.units, "The server went down.")
+    }
+
+    /// Whether this container is there under its name, runs, and came from this image.
+    fn has(&self, name: &str, image: &str) -> bool {
+        let id = self.fake.id(name).unwrap_or_default();
+        let details = self.fake.details.lock().unwrap();
+        self.fake.running.lock().unwrap().contains(&id)
+            && details.get(&id).is_some_and(|one| one["Config"]["Image"] == image)
+    }
+
+    fn assert_no_leftovers(&self, sight: &Sight) {
+        let left = |path: &&PathBuf| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.starts_with(".orbis-") || name.contains("-before-")
+        };
+        assert_eq!(sight.0.keys().find(left), None);
+        assert!(
+            !sight
+                .1
+                .values()
+                .any(|(name, _)| name.contains("before") || name.contains("old-"))
+        );
+        assert!(!self.place.state.join("changes").exists());
+        assert!(self.has("stranger", "stranger:1"));
+    }
+
+    fn assert_updated(&self) {
+        let sight = self.see();
+        self.assert_no_leftovers(&sight);
+        for (name, image) in [
+            (DATABASE, "database:1"),
+            (CORE, "core:1"),
+            (PROXY, "proxy:1"),
+            ("photos", "photos:1"),
+        ] {
+            assert!(self.has(name, image), "{name}");
+        }
+        assert_eq!(sight.1.len(), 6);
+        assert_eq!(self.read(".env"), "TIPI_VERSION='v4.13.0'\nMINE=1\n");
+        assert_eq!(self.read("data/postgres/table"), "before");
+        assert_eq!(self.read("app-data/store/photos/picture"), "before");
+        assert!(
+            fs::read_link(&self.place.command)
+                .unwrap()
+                .ends_with("current/bin/orbis")
+        );
+        assert!(self.place.current().join("bin/orbis").exists());
+        assert!(self.units.runs("orbis-guard.socket"));
+    }
+
+    fn assert_restored(&self) {
+        let sight = self.see();
+        self.assert_no_leftovers(&sight);
+        for (name, image) in [(DATABASE, "database:0"), (CORE, "core:0"), (PROXY, "proxy:0")] {
+            assert!(self.has(name, image), "{name}");
+        }
+        assert_eq!(sight.1.len(), 4, "the old apps are gone");
+        for path in [
+            "state/marker",
+            "app-data/store/photos/picture",
+            "app-data/store/notes/note",
+        ] {
+            assert_eq!(self.read(path), "before", "{path}");
+        }
+        assert_eq!(self.album(), "before");
+        assert!(!self.root.join("data/postgres/table").exists() && !self.root.join("app-data/store/later").exists());
+        let apps: Value = serde_json::from_str(&self.read("state/restored-apps.json")).unwrap();
+        assert_eq!(apps, json!({ "ready": true, "apps": ["photos:store"] }));
+        assert!(self.root.join("state/accounts-replaced").exists());
+        assert_eq!(
+            self.read("state/settings.json"),
+            r#"{"port":2}"#,
+            "what describes this server stays"
+        );
+    }
+}
+
+fn same(before: &Sight, now: &Sight, told: &str) {
+    let lost = Vec::from_iter(before.0.iter().filter(|(path, text)| now.0.get(*path) != Some(*text)));
+    let added = Vec::from_iter(now.0.iter().filter(|(path, text)| before.0.get(*path) != Some(*text)));
+    assert!(
+        lost.is_empty() && added.is_empty(),
+        "{told}\nlost {lost:?}\nadded {added:?}"
+    );
+    assert_eq!((&now.1, &now.2), (&before.1, &before.2), "{told}");
+}
+
+type Work<'a> = Box<dyn Fn() -> io::Result<()> + 'a>;
+
+/// Runs the same thing with a fault at every place it passes, always on a new server.
+fn everywhere(name: &str, run: fn(&Server) -> Work<'_>, new: fn(&Server)) {
+    let once = |fault: Option<(usize, Fault)>| {
+        let server = Server::new(name);
+        let work = run(&server);
+        let before = server.see();
+        let (passed, result) = faulty(fault, work);
+        server
+            .rescue()
+            .unwrap_or_else(|error| panic!("{name} {fault:?}: {error}"));
+        assert!(change::read(&server.place.state).unwrap().is_none(), "{name} {fault:?}");
+        let how = change::result(&server.place.state, "a");
+        let told = format!("{name} {fault:?} {result:?} {how:?}");
+        if fault.is_none() {
+            println!("{told}");
+        }
+        match how.as_ref().map(|how| how.state) {
+            Some(State::Complete) => {
+                println!("{name} {fault:?} is new");
+                new(&server);
+            }
+            Some(State::Undone) => {
+                let how = how.unwrap();
+                assert!(how.notes.is_empty() && how.problems.is_empty() && !how.lost, "{told}");
+                assert!(!matches!(result, Some(Ok(()))), "{told}");
+                same(&before, &server.see(), &told);
+            }
+            None => {
+                assert!(!matches!(result, Some(Ok(()))), "{told}");
+                same(&before, &server.see(), &told);
+            }
+            _ => panic!("{told}"),
+        }
+        passed
+    };
+    let places = once(None);
+    assert!(places > 40, "{places}");
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                loop {
+                    let number = next.fetch_add(1, Ordering::SeqCst);
+                    let fault = if number.is_multiple_of(2) {
+                        Fault::Cut
+                    } else {
+                        Fault::Fail(1)
+                    };
+                    if number / 2 >= places {
+                        return;
+                    }
+                    once(Some((number / 2, fault)));
+                }
+            });
+        }
+    });
+}
+
+fn update(server: &Server) -> Work<'_> {
+    let package = server.package();
+    Box::new(move || server.install(&package))
+}
+
+fn restore(server: &Server) -> Work<'_> {
+    let (id, key) = server.back_up();
+    server.fill("after");
+    server.write("app-data/store/later/file", "after");
+    server.write("state/settings.json", r#"{"port":2}"#);
+    Box::new(move || server.restore(&id, &key))
+}
+
+#[test]
+fn an_update_works_or_never_happened_wherever_it_is_cut() {
+    everywhere("update", update, Server::assert_updated);
+}
+
+#[test]
+fn an_update_that_does_not_work_goes_back_wherever_that_is_cut() {
+    fn broken(server: &Server) -> Work<'_> {
+        server.fake.refuse("core:1", "it does not start");
+        update(server)
+    }
+    everywhere("undo", broken, |_| panic!("it cannot work"));
+}
+
+#[test]
+fn a_restore_works_or_never_happened_wherever_it_is_cut() {
+    everywhere("restore", restore, Server::assert_restored);
+}
+
+#[test]
+fn a_restore_that_does_not_work_goes_back_wherever_that_is_cut() {
+    fn broken(server: &Server) -> Work<'_> {
+        let work = restore(server);
+        server.fake.refuse("pg_restore", "unexpected end of file");
+        work
+    }
+    everywhere("unrestored", broken, |_| panic!("it cannot work"));
+}
+
+/// Whether nothing at all was asked of Docker that changes something.
+fn untouched(server: &Server) {
+    assert_eq!(server.fake.took(), Vec::<String>::new());
+}
+
+#[test]
+fn a_database_that_was_started_meanwhile_is_stopped_before_it_is_copied() {
+    let server = Server::new("meanwhile");
+    let package = server.package();
+    let database = server.fake.id(DATABASE).unwrap();
+    server.fake.running.lock().unwrap().retain(|id| *id != database);
+    server.fake.refuse("core:1", "it does not start");
+    let held = crate::hold::wait(&server.place.state, || ()).unwrap();
+    std::thread::scope(|scope| {
+        let installing = scope.spawn(|| server.install(&package));
+        let looked = || {
+            change::read(&server.place.state)
+                .unwrap()
+                .is_some_and(|change| change.step == "download")
+        };
+        assert!(files::wait_for(Duration::from_secs(5), 5, looked));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(change::read(&server.place.state).unwrap().unwrap().undo.is_empty());
+        // Somebody who had the lock first starts Orbis.
+        server.docker.start(DATABASE).unwrap();
+        server.fake.took();
+        drop(held);
+        installing.join().unwrap().unwrap_err();
+    });
+    let calls = server.fake.took();
+    assert!(calls.contains(&format!("stop {database}")), "{calls:?}");
+    assert!(server.has(DATABASE, "database:0"), "it ran, so it runs again");
+}
+
+#[test]
+fn a_container_that_was_replaced_meanwhile_is_not_copied_over() {
+    let server = Server::new("replaced");
+    let package = server.package();
+    let held = crate::hold::wait(&server.place.state, || ()).unwrap();
+    std::thread::scope(|scope| {
+        let installing = scope.spawn(|| server.install(&package));
+        std::thread::sleep(Duration::from_millis(500));
+        let id = server.fake.id(DATABASE).unwrap();
+        let old = server.fake.details.lock().unwrap().remove(&id).unwrap();
+        server.fake.add(DATABASE, &old["Config"]);
+        drop(held);
+        let error = installing.join().unwrap().unwrap_err().to_string();
+        assert!(error.contains("was replaced during the update"), "{error}");
+    });
+    assert!(server.has(CORE, "core:0"));
+}
+
+#[test]
+fn the_name_of_somebody_else_stops_an_update_before_anything_changes() {
+    for name in [DATABASE, CORE, PROXY] {
+        let server = Server::new("collision");
+        let package = server.package();
+        let id = server.fake.id(name).unwrap();
+        server.fake.details.lock().unwrap().remove(&id);
+        let stranger = server.fake.add(name, &json!({ "Image": "mine:1" }));
+        server.fake.running.lock().unwrap().push(stranger.clone());
+        let before = server.see();
+        let error = server.install(&package).unwrap_err().to_string();
+        assert!(error.contains(&format!("already called {name}")), "{error}");
+        untouched(&server);
+        same(&before, &server.see(), name);
+        assert!(server.fake.runs(&stranger));
+    }
+}
+
+#[test]
+fn only_the_link_itself_is_removed() {
+    use std::os::unix::fs::symlink;
+    let server = Server::new("links");
+    let wake = server.place.command.with_file_name("orbis-wake");
+    symlink(&server.place.command, &wake).unwrap();
+    let elsewhere = server.folder.join("srv/photos");
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(elsewhere.join("one"), "mine").unwrap();
+    let old = server.place.state.with_file_name("orbis-pairing");
+    symlink(&elsewhere, &old).unwrap();
+    // Data of this installation that an old name leads to.
+    let inside = server.place.state.with_file_name("orbis-ota");
+    fs::rename(server.root.join("media"), &inside).unwrap();
+    symlink(&inside, server.root.join("media")).unwrap();
+    server.install(&server.package()).unwrap();
+    assert!(
+        server.place.command.metadata().unwrap().is_file(),
+        "the program is there"
+    );
+    assert!(fs::symlink_metadata(&wake).is_err() && fs::symlink_metadata(&old).is_err());
+    assert_eq!(fs::read_to_string(elsewhere.join("one")).unwrap(), "mine");
+}
+
+#[test]
+fn a_version_without_sentinel_is_not_kept() {
+    let server = Server::new("sentinel");
+    let package = server.package();
+    server.fake.sentinel.store(false, Ordering::SeqCst);
+    // The dashboard did not answer before, so nothing is expected of it.
+    let core = server.fake.id(CORE).unwrap();
+    server.fake.running.lock().unwrap().retain(|id| *id != core);
+    let before = server.see();
+    let error = server.install(&package).unwrap_err().to_string();
+    assert!(error.contains("Sentinel does not answer"), "{error}");
+    same(&before, &server.see(), "sentinel");
+    server.fake.sentinel.store(true, Ordering::SeqCst);
+    server.install(&package).unwrap();
+    server.assert_updated();
+}
+
+#[test]
+fn a_list_of_apps_that_cannot_be_read_is_kept() {
+    let server = Server::new("unread");
+    let notes = server.fake.id("notes").unwrap();
+    let old = server.place.state.with_file_name("orbis-cli");
+    let list = old.join("resume.json");
+    fs::create_dir_all(&list).unwrap();
+    let package = server.package();
+    server.install(&package).unwrap();
+    let told = change::result(&server.place.state, "a").unwrap().notes;
+    assert!(told.len() == 1 && told[0].contains("started by hand"), "{told:?}");
+    assert!(list.exists(), "the next installation tries again");
+    fs::remove_dir(&list).unwrap();
+    fs::write(&list, json!({ "apps": [notes] }).to_string()).unwrap();
+    server.install(&package).unwrap();
+    assert!(!old.exists() && server.fake.runs("notes"));
+
+    let waiting = server.place.state.join(crate::power::WAITING_APPS);
+    fs::create_dir(&waiting).unwrap();
+    assert!(crate::power::add_waiting_apps(&server.place.state, &[notes]).is_err());
+    assert!(waiting.is_dir());
+}
+
+#[test]
+fn data_behind_a_link_is_changed_and_written_where_it_really_is() {
+    let server = Server::new("behind");
+    let disk = server.folder.join("mnt/apps");
+    fs::create_dir_all(disk.parent().unwrap()).unwrap();
+    fs::rename(server.root.join("app-data"), &disk).unwrap();
+    std::os::unix::fs::symlink(&disk, server.root.join("app-data")).unwrap();
+    let work = restore(&server);
+    server.fake.refuse("pg_restore", "damaged");
+    work().unwrap_err();
+    assert_eq!(server.read("app-data/store/photos/picture"), "after");
+    server.fake.refused.lock().unwrap().clear();
+    work().unwrap();
+    server.assert_restored();
+    assert!(server.root.join("app-data").is_symlink() && disk.join("store/photos/picture").is_file());
+    assert!(
+        change::result(&server.place.state, "a")
+            .unwrap()
+            .written
+            .contains(&disk)
+    );
+    let (steps, _) = faulty(None, || change::flush(&server.root.join("app-data")).unwrap());
+    assert_eq!(steps, 2, "the disk of the link and the one it leads to");
+}
+
+/// A record that was cut right after this state was written down.
+fn cut_after(server: &Server, state: State, kind: Value, retired: &str) {
+    let mut change = Change::new("a", None, "2.0.0", kind);
+    change.state = state;
+    change.retired = vec![server.fake.id(retired).unwrap()];
+    drop(
+        Turn::take(&server.place.state, Duration::ZERO)
+            .unwrap()
+            .unwrap()
+            .begin(change)
+            .unwrap(),
+    );
+}
+
+#[test]
+fn what_was_taken_back_is_never_cleaned_up_like_a_success() {
+    let server = Server::new("terminal");
+    let restore = json!({ "kind": "restore", "root": server.root, "apps": ["photos:store"] });
+    for (kind, container) in [(json!({}), CORE), (restore.clone(), "photos")] {
+        cut_after(&server, State::Undone, kind.clone(), container);
+        let before = server.see();
+        assert!(server.rescue().unwrap().is_none());
+        same(&before, &server.see(), container);
+        assert_eq!(change::result(&server.place.state, "a").unwrap().state, State::Undone);
+    }
+    cut_after(&server, State::Complete, restore, "photos");
+    server.rescue().unwrap();
+    assert!(server.fake.id("photos").is_none(), "only a success retires anything");
+}
+
+#[test]
+fn an_app_that_does_not_start_again_waits_for_host_and_orbis_for_the_next_start() {
+    let server = Server::new("waits");
+    let work = restore(&server);
+    let photos = server.fake.id("photos").unwrap();
+    server.fake.refuse("pg_restore", "damaged");
+    server.fake.refuse(&photos, "port is taken");
+    server.fake.refuse(PROXY, "port is taken");
+    work().unwrap_err();
+    let change = change::read(&server.place.state).unwrap().unwrap();
+    assert!(
+        change.only_starts() && change.problems[0].contains("The proxy did not start"),
+        "{change:?}"
+    );
+    assert!(server.fake.runs(CORE), "everything else is back");
+    let waiting: Vec<String> = files::load(&server.place.state.join(crate::power::WAITING_APPS), 4096).unwrap();
+    assert_eq!(waiting, [photos]);
+    server.fake.refused.lock().unwrap().clear();
+    server.rescue().unwrap();
+    assert!(server.fake.runs(PROXY) && change::read(&server.place.state).unwrap().is_none());
+    assert!(crate::power::start_waiting_apps(
+        &server.docker,
+        &server.units,
+        &server.place.state
+    ));
+    assert!(server.fake.runs("photos"));
+}
+
+#[test]
+fn host_starts_what_a_backup_could_not_for_as_long_as_it_takes() {
+    let server = Server::new("later");
+    let backups = server.backups();
+    std::thread::spawn({
+        let backups = server.backups();
+        move || backups.keep()
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let photos = server.fake.id("photos").unwrap();
+    server.fake.refuse(&photos, "Docker is busy");
+    let id = backups.make(&Server::order()).unwrap().id;
+    server.worker().run("make", &id).unwrap();
+    server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!server.fake.runs("photos"));
+    server.fake.refused.lock().unwrap().clear();
+    assert!(files::wait_for(Duration::from_secs(5), 20, || server
+        .fake
+        .runs("photos")));
+}
+
+#[test]
+fn only_one_backup_is_admitted_and_none_during_a_change() {
+    let server = Server::new("admission");
+    let started = std::sync::Barrier::new(4);
+    let admitted = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let backups = server.backups();
+                started.wait();
+                match backups.make(&Server::order()) {
+                    Ok(_) => admitted.fetch_add(1, Ordering::SeqCst),
+                    Err(error) => {
+                        assert!(error.to_string().contains("current backup"), "{error}");
+                        0
+                    }
+                };
+            });
+        }
+    });
+    assert_eq!(admitted.load(Ordering::SeqCst), 1);
+    assert_eq!(server.units.active(crate::backup::UNITS).unwrap().len(), 1);
+    let backups = server.backups();
+    let store = Store::new(&server.root);
+    let id = store.list()[0].id.clone();
+    backups.cancel(&id).unwrap();
+    assert!(
+        server.worker().run("make", &id).is_err(),
+        "what is left of it does not begin"
+    );
+
+    // Whoever changes something decides first, and backups look again after waiting for that.
+    let admission = crate::hold::admit(&server.place.state, Duration::ZERO).unwrap();
+    std::thread::scope(|scope| {
+        let making = scope.spawn(|| backups.make(&Server::order()));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!making.is_finished());
+        cut_after(&server, State::Changing, json!({}), CORE);
+        drop(admission);
+        let error = making.join().unwrap().unwrap_err().to_string();
+        assert!(error.contains("update or restore"), "{error}");
+    });
+    assert!(!server.units.busy(crate::backup::UNITS));
+}
+
+#[test]
+fn every_app_is_copied_on_its_own_whether_it_has_containers_or_not() {
+    let server = Server::new("stages");
+    server.write("apps/store/gone/config.json", "{}");
+    server.write("app-data/store/left/file", "x");
+    let made = json!({ "com.docker.compose.project": "gone_store" });
+
+    server.fake.volume("gone_data");
+    server.fake.volumes.lock().unwrap().get_mut("gone_data").unwrap()["Labels"] = made;
+    let page = server.folder.join("volumes/gone_data/_data/page");
+    fs::write(page, "kept").unwrap();
+    let (notes, photos) = (server.fake.id("notes").unwrap(), server.fake.id("photos").unwrap());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    *server.fake.hook.lock().unwrap() = Some(Box::new({
+        let (seen, running) = (seen.clone(), server.fake.running.clone());
+        let (hold, notes, photos) = (server.root.join(crate::pause::HOLD), notes.clone(), photos.clone());
+        move |call: &str| {
+            if call.starts_with("pg_dump") {
+                // Its owner starts it while the backup is still busy with something else.
+                running.lock().unwrap().push(notes.clone());
+            }
+            if call.starts_with("pg_dump") || call == format!("stop {notes}") || call == format!("stop {photos}") {
+                let hold: Value = files::load(&hold, 1 << 20).unwrap();
+                seen.lock()
+                    .unwrap()
+                    .push((hold["all"].clone(), hold["app"].clone(), hold["waiting"].clone()));
+            }
+        }
+    }));
+    let (id, key) = server.back_up();
+    let waits = |names: &[&str]| json!(names);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (json!(true), Value::Null, json!([])),
+            (
+                json!(false),
+                json!("notes:store"),
+                waits(&["notes:store", "photos:store"])
+            ),
+            (json!(false), json!("photos:store"), waits(&["photos:store"])),
+        ],
+        "each one is looked at again when its turn comes"
+    );
+    assert!(server.fake.runs("notes") && server.fake.runs("photos"));
+    assert!(!server.root.join(crate::pause::HOLD).exists());
+
+    let file = fs::File::open(Store::new(&server.root).of(&id).join(crate::backup::FILE)).unwrap();
+    let mut contents = crate::backup::Contents::open(file, &key).unwrap();
+    let mut names = Vec::new();
+    while let Some(entry) = contents.advance().unwrap() {
+        names.push(entry.path.display().to_string());
+    }
+    for name in [
+        "app-data/shared",
+        "app-data/store/left/file",
+        "app-data/store/notes/note",
+        "volumes/gone_data/page",
+        "volumes/album/page",
+        "data/media/film",
+    ] {
+        assert_eq!(
+            names.iter().filter(|one| *one == name).count(),
+            1,
+            "{name} in {names:?}"
+        );
+    }
+    let apps = contents.summary.unwrap().apps;
+    let apps = Vec::from_iter(apps.iter().map(|app| (app.urn.as_str(), app.running)));
+    assert_eq!(
+        apps,
+        [("gone:store", false), ("notes:store", false), ("photos:store", true)]
+    );
+}
+
+#[test]
+fn a_backup_only_says_that_its_database_opens_after_it_did() {
+    let server = Server::new("proved");
+    let (id, _) = server.back_up();
+    let backups = server.backups();
+    let check = || {
+        backups.check(&id, None).unwrap();
+        let result = server.worker().run("check", &id);
+        server.units.active.lock().unwrap().clear();
+        (result, Store::new(&server.root).read(&id).unwrap())
+    };
+    let (result, backup) = check();
+    result.unwrap();
+    assert_eq!(backup.review.unwrap()["database"], "restored");
+    server.fake.refuse("pg_restore", "damaged");
+    let (result, backup) = check();
+    assert!(result.is_err() && backup.review.is_none());
+}
+
+#[test]
+fn apps_are_handed_over_for_certain_or_the_restore_is_not_over() {
+    let server = Server::new("release");
+    let list = server.root.join("state/restored-apps.json");
+    cut_after(
+        &server,
+        State::Complete,
+        json!({ "kind": "restore", "root": server.root, "apps": ["photos:store"] }),
+        "photos",
+    );
+    let turn = Turn::take(&server.place.state, Duration::ZERO).unwrap().unwrap();
+    let mut record = turn.record().unwrap().unwrap();
+    server.fake.details.lock().unwrap().remove(&record.change.retired[0]);
+    // A damaged list is written again from the record.
+    fs::write(&list, "{\"ready\":fal").unwrap();
+    let mut over = false;
+    for at in 0.. {
+        // From there on, nothing works for longer than anybody tries.
+        let (_, result) = faulty(Some((at, Fault::Fail(500))), || {
+            crate::restore::finish(&server.docker, &mut record)
+        });
+        let pending = change::read(&server.place.state).unwrap();
+        if pending.is_none() {
+            over = true;
+            break;
+        }
+        assert!(result.unwrap().is_err());
+        assert_eq!(
+            (pending.unwrap().state, record.change.state),
+            (State::Complete, State::Complete)
+        );
+    }
+    assert!(over);
+    let apps: Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
+    assert_eq!(apps, json!({ "ready": true, "apps": ["photos:store"] }));
+}

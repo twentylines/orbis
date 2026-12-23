@@ -115,7 +115,6 @@ export const readResetStartup = () => document.documentElement.dataset.orbisRese
 export const readResetStartupPhase = () =>
   readResetStartup() ? (document.documentElement.dataset.orbisResetPhase === 'accepted' ? ('accepted' as const) : ('handoff' as const)) : null;
 export const resetStartupPhaseServerSnapshot = () => null;
-export const resetStartupServerSnapshot = () => false;
 export function subscribeResetStartup(changed: () => void) {
   window.addEventListener(resetStartupEvent, changed);
   return () => window.removeEventListener(resetStartupEvent, changed);

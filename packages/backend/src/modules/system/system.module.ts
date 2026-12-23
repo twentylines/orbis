@@ -19,41 +19,26 @@ import { SSEModule } from '@/core/sse/sse.module';
 import { SSEService } from '@/core/sse/sse.service';
 import { OrbisReleaseChannelsService } from './orbis-release-channels.service';
 import { SentinelService } from './sentinel.service';
-import { SentinelReleasesService } from './sentinel-releases.service';
 import { InstalledSoftwareService } from './installed-software.service';
+
+const shared = [
+  SystemService,
+  OrbisReleaseService,
+  OrbisReleaseChannelsService,
+  ContainerTelemetryService,
+  MetricHistoryService,
+  HostTelemetryService,
+  HostProcessesService,
+  HostSensorsService,
+  DriveHealthService,
+  HostDeviceHistoryService,
+];
 
 @Module({
   imports: [DockerModule, AppsModule, MonitoringActivityModule, SSEModule],
   controllers: [SystemController, ExchangeRatesController],
-  providers: [
-    ExchangeRatesService,
-    SystemService,
-    HostMemoryService,
-    InstalledSoftwareService,
-    SentinelService,
-    SentinelReleasesService,
-    OrbisReleaseService,
-    OrbisReleaseChannelsService,
-    ContainerTelemetryService,
-    MetricHistoryService,
-    HostTelemetryService,
-    HostProcessesService,
-    HostSensorsService,
-    DriveHealthService,
-    HostDeviceHistoryService,
-  ],
-  exports: [
-    SystemService,
-    OrbisReleaseService,
-    OrbisReleaseChannelsService,
-    ContainerTelemetryService,
-    MetricHistoryService,
-    HostTelemetryService,
-    HostProcessesService,
-    HostSensorsService,
-    DriveHealthService,
-    HostDeviceHistoryService,
-  ],
+  providers: [...shared, ExchangeRatesService, HostMemoryService, InstalledSoftwareService, SentinelService],
+  exports: shared,
 })
 export class SystemModule implements OnModuleInit {
   constructor(

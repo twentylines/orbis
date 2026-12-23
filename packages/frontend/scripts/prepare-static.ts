@@ -1,13 +1,15 @@
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { presetWallpaperSources, presetWidth } from '../src/desktop/wallpaper-presets';
 
-// Only public content-hashed bundles get sidecars. Never compress API responses.
+// Only the page itself and public content-hashed bundles get sidecars. Never compress API responses.
 const root = 'dist/client';
-for await (const path of new Bun.Glob('{assets,recovery}/*.{js,css}').scan(root)) {
+const paths = ['index.html', ...new Bun.Glob('{assets,recovery}/*.{js,css}').scanSync(root)];
+if (paths.length < 2) throw new Error('No bundles to compress.');
+for (const path of paths) {
   const file = Bun.file(`${root}/${path}`);
-  if (file.size < 1024 || !/-[\w-]{8}\.(js|css)$/.test(path)) continue;
+  if (file.size < 1024 || !/^index\.html$|-[\w-]{8}\.(js|css)$/.test(path)) continue;
   const bytes = await file.bytes();
-  await Bun.write(`${root}/${path}.br`, brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }));
+  await Bun.write(`${root}/${path}.br`, brotliCompressSync(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } }));
   await Bun.write(`${root}/${path}.gz`, gzipSync(bytes));
 }
 

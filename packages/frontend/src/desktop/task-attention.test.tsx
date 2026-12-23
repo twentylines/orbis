@@ -156,7 +156,7 @@ test.each([undefined, false, true])('shows the critical update badge only when c
     imageMatches: true,
   });
   if (compatible !== undefined)
-    client.setQueryData(orbisUpdateEligibilityOptions('v1.1.3', 7, 'v1.1.0', '4.10.1', false).queryKey, {
+    client.setQueryData(orbisUpdateEligibilityOptions('v1.1.3', 7, 'v1.1.0', '4.10.1').queryKey, {
       tag: 'v1.1.3',
       currentRuntipiVersion: '4.10.1',
       targetRuntipiVersion: compatible ? '4.10.1' : '4.12.0',

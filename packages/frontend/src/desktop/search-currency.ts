@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { convertCurrency } from './search-calculator';
 
 export type LocalCurrency = { code: string; reason: string };
@@ -107,7 +107,8 @@ const zones: Record<string, string> = {
   ),
   'Asia/Nicosia': 'EUR',
 };
-function currencyForZone(timeZone: string): string | undefined {
+function currencyForZone(timeZone?: string): string | undefined {
+  if (!timeZone) return;
   const zoneCurrency =
     zones[timeZone] ??
     (timeZone.startsWith('Australia/') ? 'AUD' : undefined) ??
@@ -128,11 +129,11 @@ function currencyForZone(timeZone: string): string | undefined {
       : undefined);
   return zoneCurrency;
 }
-export function inferLocalCurrency(timeZone: string, locale: string, deviceTimeZone?: string): LocalCurrency | null {
-  const deviceCurrency = deviceTimeZone ? currencyForZone(deviceTimeZone) : undefined;
+export function inferLocalCurrency(timeZone: string | undefined, locale: string, deviceTimeZone?: string): LocalCurrency | null {
+  const deviceCurrency = currencyForZone(deviceTimeZone);
   if (deviceCurrency) return { code: deviceCurrency, reason: `Device time zone: ${deviceTimeZone?.replaceAll('_', ' ')}` };
   const zoneCurrency = currencyForZone(timeZone);
-  if (zoneCurrency) return { code: zoneCurrency, reason: `System time zone: ${timeZone.replaceAll('_', ' ')}` };
+  if (zoneCurrency) return { code: zoneCurrency, reason: `System time zone: ${timeZone?.replaceAll('_', ' ')}` };
   try {
     const region = new Intl.Locale(locale).region;
     if (region && regions[region]) return { code: regions[region], reason: `Language region: ${region}` };
@@ -164,12 +165,11 @@ export function parseCurrencyQuery(query: string, local: LocalCurrency | null): 
 export type ExchangeRates = { base: 'EUR'; asOf: string; source: 'ECB'; sourceUrl: string; stale: boolean; rates: Record<string, string> };
 export const exchangeSource = 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html';
 export async function readExchangeRates(signal?: AbortSignal): Promise<ExchangeRates> {
-  const response = await dashboardFetch('/api/system/exchange-rates', {
-    credentials: 'same-origin',
-    signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
-  });
-  if (!response.ok) throw new Error('Exchange rates are unavailable. Try again later.');
-  const value = await response.json();
+  const value = await readJson<ExchangeRates>(
+    '/api/system/exchange-rates',
+    AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
+    'Exchange rates are unavailable. Try again later.',
+  );
   if (
     !value ||
     value.base !== 'EUR' ||

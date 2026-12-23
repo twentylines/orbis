@@ -78,20 +78,17 @@ test('unknown cancellation, accepted restore preparation and non-idle authority 
   await expect(cancelImportBeforeRestore(id, async () => ({ available: false, jobs: [] }))).rejects.toThrow('could not be checked');
 });
 
-test('a settled rollback unlocks only after genuine idle and never ignores a recovery hold', () => {
+test('a settled rollback unlocks only after genuine idle', () => {
   const restore: RestoreJob = {
     id,
     status: 'rolled-back',
     stage: 'complete',
-    phase: 'rolled-back',
     message: 'Original server recovered; uploaded backup not applied.',
-    needsRecovery: false,
-    progressUnavailable: false,
     canCancel: false,
-    canRecover: false,
+    updatedAt: 1,
+    percent: null,
   };
   expect(restoreCanResume(restore, { state: 'idle', supported: true })).toBe(true);
-  expect(restoreCanResume({ ...restore, needsRecovery: true }, { state: 'idle', supported: true })).toBe(false);
   for (const authority of [
     undefined,
     { state: 'idle', supported: false },

@@ -1,5 +1,16 @@
 import { type } from 'arktype';
 
+const ulimit = (message: string) =>
+  type
+    .or(
+      type('number').configure({ message }),
+      type({
+        soft: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_SOFT_INVALID' }),
+        hard: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_HARD_INVALID' }),
+      }),
+    )
+    .optional();
+
 export const serviceSchemaArk = type({
   // Required fields
   image: type('string').configure({ message: 'CUSTOM_APP_ERROR_IMAGE_REQUIRED' }),
@@ -11,42 +22,10 @@ export const serviceSchemaArk = type({
   networkMode: type('string').optional(),
   extraHosts: type('string[]').configure({ message: 'CUSTOM_APP_ERROR_EXTRA_HOST_INVALID' }).optional(),
   ulimits: type({
-    nproc: type
-      .or(
-        type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_NPROC_INVALID' }),
-        type({
-          soft: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_SOFT_INVALID' }),
-          hard: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_HARD_INVALID' }),
-        }),
-      )
-      .optional(),
-    nofile: type
-      .or(
-        type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_NOFILE_INVALID' }),
-        type({
-          soft: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_SOFT_INVALID' }),
-          hard: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_HARD_INVALID' }),
-        }),
-      )
-      .optional(),
-    core: type
-      .or(
-        type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_CORE_INVALID' }),
-        type({
-          soft: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_SOFT_INVALID' }),
-          hard: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_HARD_INVALID' }),
-        }),
-      )
-      .optional(),
-    memlock: type
-      .or(
-        type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_MEMLOCK_INVALID' }),
-        type({
-          soft: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_SOFT_INVALID' }),
-          hard: type('number').configure({ message: 'CUSTOM_APP_ERROR_ULIMIT_HARD_INVALID' }),
-        }),
-      )
-      .optional(),
+    nproc: ulimit('CUSTOM_APP_ERROR_ULIMIT_NPROC_INVALID'),
+    nofile: ulimit('CUSTOM_APP_ERROR_ULIMIT_NOFILE_INVALID'),
+    core: ulimit('CUSTOM_APP_ERROR_ULIMIT_CORE_INVALID'),
+    memlock: ulimit('CUSTOM_APP_ERROR_ULIMIT_MEMLOCK_INVALID'),
   }).optional(),
   addToMainNetwork: type('boolean').optional(),
   addPorts: type({

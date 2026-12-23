@@ -1,10 +1,10 @@
+import { isRecord } from '@/common/values';
 import { FORWARD_AUTH_COOKIE_NAME } from '@/common/constants';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { Injectable, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import jsonwebtoken from 'jsonwebtoken';
-import { installationHeld } from '@/common/installation-mode';
 import { UserRepository } from '../user/user.repository';
 import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
 import { getRequestOrigin } from './auth.guard';
@@ -47,13 +47,12 @@ export class AuthMiddleware implements NestMiddleware {
   }
 
   async use(req: Request, _: Response, next: NextFunction) {
-    if (installationHeld()) return next();
     const forwardAuthSessionId = req.cookies[FORWARD_AUTH_COOKIE_NAME];
     const bearerToken = req.headers.authorization;
     const isTraefikAuthRequest = this.isTraefikAuthRequest(req);
 
     const downloadPath = req.method === 'POST' ? nativeDownloadRequestPath(req.originalUrl) : undefined;
-    if (downloadPath && req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.hasOwn(req.body, nativeDownloadField)) {
+    if (downloadPath && isRecord(req.body) && Object.hasOwn(req.body, nativeDownloadField)) {
       await this.useBackupDownloadTicket(req, downloadPath);
       return next();
     }

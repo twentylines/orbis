@@ -11,7 +11,6 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { CacheService } from '@/core/cache/cache.service';
-import { EncryptionService } from '@/core/encryption/encryption.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { UserRepository } from '@/modules/user/user.repository';
 import { AuthController } from '../auth.controller';
@@ -21,10 +20,7 @@ import { PasskeyService } from '../passkey.service';
 import { PasskeyStore } from '../passkey.store';
 import { SessionManager } from '../session.manager';
 import { passkeyAuthenticator } from './passkey.fixture';
-import { credentialChangeFixture } from './credential-change.fixture';
-import { CredentialSynchronization } from '../../sentinel-recovery/credential-synchronization.service';
-import { MainPasskeySynchronization } from '../../sentinel-recovery/main-passkey-synchronization.service';
-import { HostCredentialRecoveryBroker } from '../../sentinel-recovery/host-broker';
+import { CredentialChanges } from '../credential-changes';
 
 describe('passkey HTTP boundaries and cookies', () => {
   let app: INestApplication;
@@ -73,16 +69,6 @@ describe('passkey HTTP boundaries and cookies', () => {
     auth.beginVerifiedLogin.mockReset().mockResolvedValue({ totpSessionId: '550e8400-e29b-41d4-a716-446655440013' });
     users.getUserById.mockReset().mockResolvedValue(operator);
     users.withCredentialTransaction.mockImplementation(async (work) => work(users));
-    vi.stubEnv('ORBIS_HOST_SOCKET', '/synthetic-passkey-http.sock');
-    // HTTP cookie/origin policy fixture; actual Host/Root/SQL ordering is
-    // verified separately through real UDS and native integration suites.
-    vi.spyOn(HostCredentialRecoveryBroker.prototype, 'admission').mockResolvedValue({ mode: 'unmanaged', binding: 'a'.repeat(64) });
-    vi.spyOn(HostCredentialRecoveryBroker.prototype, 'counterChallenge').mockImplementation(async (options) => ({
-      mode: 'unmanaged',
-      admissionBinding: options.admissionBinding,
-      purpose: options.purpose,
-      ceremonyBinding: options.ceremonyBinding,
-    }));
     sessions.destroyAllSessionsByUserId.mockReset().mockResolvedValue(undefined);
     sessions.isSessionForUser.mockReturnValue(true);
     const mod = await Test.createTestingModule({
@@ -92,13 +78,8 @@ describe('passkey HTTP boundaries and cookies', () => {
         PasskeyService,
         PasskeyStore,
         {
-          provide: CredentialSynchronization,
-          useFactory: (store: PasskeyStore) => credentialChangeFixture(users, store).sync,
-          inject: [PasskeyStore],
-        },
-        {
-          provide: MainPasskeySynchronization,
-          useFactory: (store: PasskeyStore) => new MainPasskeySynchronization(users, store, config, mock<EncryptionService>()),
+          provide: CredentialChanges,
+          useFactory: (store: PasskeyStore) => new CredentialChanges(users, store),
           inject: [PasskeyStore],
         },
         AuthGuard,
@@ -240,10 +221,10 @@ describe('passkey HTTP boundaries and cookies', () => {
     const listed = await request(app.getHttpServer()).get('/api/auth/passkeys').set('Host', 'orbis.example.test').set('Cookie', session);
     expect(listed.body.policy).toEqual({ requireTotpAfterPasskey: true, totpEnabled: true });
   });
-  it('returns a redacted unavailable response without issuing a ceremony cookie when host admission fails', async () => {
-    vi.mocked(HostCredentialRecoveryBroker.prototype.admission).mockRejectedValue(new Error('synthetic-private-host-error'));
+  it('returns a redacted unavailable response without issuing a ceremony cookie when passkey storage fails', async () => {
+    vi.spyOn(PasskeyStore.prototype, 'snapshot').mockRejectedValue(new Error('synthetic-private-host-error'));
     const reply = await post('/login/options').send({});
-    expect(reply.status).toBe(503);
+    expect(reply.status).toBe(500);
     expect(reply.headers['set-cookie']).toBeUndefined();
     expect(JSON.stringify(reply.body)).not.toContain('synthetic-private-host-error');
     expect(sessions.createSession).not.toHaveBeenCalled();

@@ -13,6 +13,7 @@ function fixture() {
   const attach = (frames: WallpaperFrame[]) => {
     snapshots.push(frames);
     for (const frame of frames) {
+      if (frame.displayed && !displayed.includes(frame.id)) displayed.push(frame.id);
       let image = images.get(frame.id);
       if (!image) {
         image = {
@@ -46,7 +47,6 @@ function fixture() {
     'A',
     { objectFit: 'cover' },
     attach,
-    (image) => displayed.push([...images].find(([, value]) => value === (image as unknown as Image))?.[0] ?? -1),
     () => errors++,
     (image) => (image as unknown as Image).computed,
     (image) => revealed.push([...images].find(([, value]) => value === (image as unknown as Image))?.[0] ?? -1),

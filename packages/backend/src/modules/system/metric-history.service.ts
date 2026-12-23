@@ -1,15 +1,15 @@
-import { coreCaptureRecoveryRequired } from '@/common/backup-maintenance';
+import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
-import { createInterface } from 'node:readline';
+import { readHistoryLines } from './history-lines';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/common';
 import { metricHistoryRanges, type MetricHistory, type MetricHistoryRange } from '@runtipi/common/schemas';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { HistorySampling } from './history-sampling';
 import { LoggerService } from '@/core/logger/logger.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 import { SystemService } from './system.service';
-import { installationHeld } from '@/common/installation-mode';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { decodeBucket, encodeBucket, historyPoint, mergeBuckets, metricSample, type MetricBucket } from './metric-history.model';
 
@@ -22,10 +22,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
   private minutes = new Map<number, MetricBucket>();
   private recent: MetricBucket[] = [];
   private restoredPartial?: MetricBucket;
-  private timer?: ReturnType<typeof setInterval>;
-  private unsubscribe?: () => void;
   private loading?: Promise<void>;
-  private pending?: Promise<void>;
   private writes: Promise<void> = Promise.resolve();
   private currentMinute: number | null = null;
   private lastSampleAt: number | null = null;
@@ -33,34 +30,30 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
   private storage: MetricHistory['storage'] = 'persistent';
   private collectorAvailable = false;
   private unreadable = false;
-  private closed = false;
   private writesSinceCompact = 0;
   private needsCompact = false;
+  private readonly sampling: HistorySampling;
 
   constructor(
     private readonly system: SystemService,
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
-    private readonly activity: MonitoringActivityService,
-  ) {}
+    activity: MonitoringActivityService,
+  ) {
+    this.sampling = new HistorySampling(
+      activity,
+      () => this.sample(),
+      () => this.checkpoint(),
+    );
+  }
 
   async onModuleInit() {
-    if (coreCaptureRecoveryRequired()) return;
-    if (installationHeld()) return;
     await this.load();
-    if (this.closed || this.timer) return;
-    this.unsubscribe = this.activity.subscribe((active) => {
-      if (!active && !this.closed) this.checkpoint();
-    });
-    this.timer = setInterval(() => void this.collect(), 10000);
-    this.timer.unref();
-    void this.collect();
+    this.sampling.start();
   }
 
   async onModuleDestroy() {
-    this.closed = true;
-    this.unsubscribe?.();
-    clearInterval(this.timer);
+    void this.sampling.stop();
     this.checkpoint();
     await this.writes;
   }
@@ -87,20 +80,11 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       let records = 0;
       try {
         if ((await handle.stat()).size > fileLimit) throw new Error('Metric history exceeds its storage bound');
-        const stream = handle.createReadStream({ encoding: 'utf8', autoClose: false });
-        const reader = createInterface({ input: stream, crlfDelay: Number.POSITIVE_INFINITY });
-        try {
-          for await (const line of reader) {
-            if (!line) continue;
-            if (++records > 40000) throw new Error('Metric history exceeds its record bound');
-            const bucket = decodeBucket(JSON.parse(line), Date.now());
-            this.minutes.set(bucket.bucketAt, bucket);
-            this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
-          }
-        } finally {
-          reader.close();
-          stream.destroy();
-        }
+        records = await readHistoryLines(handle, { records: 40000, lineBytes: fileLimit }, (value) => {
+          const bucket = decodeBucket(value, Date.now());
+          this.minutes.set(bucket.bucketAt, bucket);
+          this.persistedThrough = Math.max(this.persistedThrough ?? 0, bucket.lastAt);
+        });
       } finally {
         await handle.close();
       }
@@ -108,7 +92,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       this.prune();
       this.needsCompact = records !== this.minutes.size;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      if (isMissing(error)) return;
       this.unreadable = true;
       this.storage = 'unavailable';
       this.lastSampleAt = this.persistedThrough;
@@ -141,7 +125,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       const temporary = `${file}.${randomUUID()}.tmp`;
       try {
         await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-        if (this.needsCompact || this.writesSinceCompact >= 60) {
+        if (this.needsCompact || this.writesSinceCompact >= 720) {
           const retained = [...this.minutes.values()].sort((left, right) => left.bucketAt - right.bucketAt);
           await fs.writeFile(temporary, retained.map((item) => `${encodeBucket(item)}\n`).join(''), { mode: 0o600 });
           await fs.rename(temporary, file);
@@ -165,20 +149,16 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  collect(): Promise<void> {
-    if (this.closed) return Promise.resolve();
-    this.pending ??= this.sample().finally(() => {
-      this.pending = undefined;
-    });
-    return this.pending;
+  collect() {
+    return this.sampling.collect();
   }
 
   private async sample() {
     await this.load();
-    if (this.closed) return;
+    if (this.sampling.closed) return;
     try {
       const sample = metricSample(await this.system.getTelemetry());
-      if (this.closed) return;
+      if (this.sampling.closed) return;
       if (!sample || sample.lastAt > Date.now() + 1000 || sample.lastAt < Date.now() - 60000) throw new Error('Telemetry sample is not current');
       this.collectorAvailable = true;
       if (this.lastSampleAt !== null && sample.lastAt <= this.lastSampleAt) return;

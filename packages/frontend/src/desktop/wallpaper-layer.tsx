@@ -13,10 +13,7 @@ import {
   type WallpaperPresentationColours,
 } from './wallpaper-presets';
 import { readWallpaperImage, rememberBrowserWallpaper, wallpaperCacheEvent } from './wallpaper-cache';
-import { publicThemePackWallpaper, subscribeThemePackAppearance, themePackAppearanceSnapshot } from '@/modules/theme-packs/theme-pack-cache';
 import './wallpaper.css';
-import { setWallpaperTextSample } from './wallpaper-text';
-import type { WallpaperPixels } from './wallpaper-contrast';
 import { WallpaperTransition } from './wallpaper-transition';
 import { selectWallpaperColours } from './wallpaper-palette';
 
@@ -25,25 +22,13 @@ function presetPreview(source: string) {
   return preset ? presetWallpaperPreviews[preset] : undefined;
 }
 
-const contrastPixels = new WeakMap<HTMLImageElement, WallpaperPixels>();
-
-function imagePixels(image: HTMLImageElement): WallpaperPixels {
-  const cached = contrastPixels.get(image);
-  if (cached) return cached;
+function imagePixels(image: HTMLImageElement) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 96;
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context || !image.naturalWidth || !image.naturalHeight) throw new Error('Wallpaper pixels are unavailable.');
   context.drawImage(image, 0, 0, 96, 96);
-  const pixels = {
-    width: 96,
-    height: 96,
-    sourceWidth: image.naturalWidth,
-    sourceHeight: image.naturalHeight,
-    data: context.getImageData(0, 0, 96, 96).data,
-  };
-  contrastPixels.set(image, pixels);
-  return pixels;
+  return context.getImageData(0, 0, 96, 96).data;
 }
 
 const subscribeMotion = (changed: () => void) => {
@@ -62,7 +47,6 @@ function WallpaperImages({
   imageStyle,
   reduced,
   onError,
-  onReady,
   prepare,
   onReveal,
 }: {
@@ -70,12 +54,11 @@ function WallpaperImages({
   imageStyle: CSSProperties;
   reduced: boolean;
   onError?: () => void;
-  onReady: (image: HTMLImageElement) => void;
   prepare: (image: HTMLImageElement) => boolean;
   onReveal: (image: HTMLImageElement) => void;
 }) {
-  const callbacks = useRef({ onReady, onError, prepare, onReveal });
-  callbacks.current = { onReady, onError, prepare, onReveal };
+  const callbacks = useRef({ onError, prepare, onReveal });
+  callbacks.current = { onError, prepare, onReveal };
   const render = useRef<(frames: ReturnType<WallpaperTransition['snapshot']>) => void>(() => undefined);
   const transition = useRef<WallpaperTransition | null>(null);
   if (!transition.current)
@@ -83,7 +66,6 @@ function WallpaperImages({
       source,
       imageStyle,
       (frames) => render.current(frames),
-      (image) => callbacks.current.onReady(image),
       () => callbacks.current.onError?.(),
       undefined,
       (image) => callbacks.current.onReveal(image),
@@ -202,7 +184,6 @@ export function WallpaperLayer({
   const [revealed, setRevealed] = useState<{ source: string; image: string; glass: string } | null>(null);
   const preparedColours = useRef(new WeakMap<HTMLImageElement, WallpaperPresentationColours>());
   const systemReducedMotion = useSyncExternalStore(subscribeMotion, prefersReducedMotion, fullMotion);
-  const themePack = useSyncExternalStore(subscribeThemePackAppearance, themePackAppearanceSnapshot, themePackAppearanceSnapshot);
   const value = {
     wallpaperImage: null,
     wallpaperFit: 'cover' as const,
@@ -219,11 +200,7 @@ export function WallpaperLayer({
   const protectedText = Boolean(
     hash || value.wallpaperFit !== 'cover' || value.wallpaperX !== 50 || value.wallpaperY !== 0 || value.wallpaperDim || value.wallpaperBlur,
   );
-  const packSource =
-    choice.wallpaperMode === 'theme' || (choice.wallpaperMode === undefined && !choice.wallpaperPreset && !value.wallpaperImage)
-      ? themePack && publicThemePackWallpaper(themePack)
-      : null;
-  const fallback = packSource || wallpaperSources[resolveWallpaperKey(choice)];
+  const fallback = wallpaperSources[resolveWallpaperKey(choice)];
   const source = hash ? (custom.source ?? revealed?.image ?? null) : fallback;
   const surfaceSource = revealed?.glass ?? fallback;
   const wallpaperFilter = value.lowEffects || !value.wallpaperBlur ? '' : `blur(${value.wallpaperBlur}px)`;
@@ -235,7 +212,7 @@ export function WallpaperLayer({
       if (!automaticColours || preparedColours.current.has(image)) return true;
       try {
         const colours =
-          taggedWallpaperColours(source && current === presetPreview(source) ? source : current) ?? selectWallpaperColours(imagePixels(image).data);
+          taggedWallpaperColours(source && current === presetPreview(source) ? source : current) ?? selectWallpaperColours(imagePixels(image));
         preparedColours.current.set(image, colours);
         return true;
       } catch {
@@ -260,32 +237,10 @@ export function WallpaperLayer({
     },
     [automaticColours, onReveal, prepare, source],
   );
-  const publishContrast = useCallback(
-    (image: HTMLImageElement) => {
-      if (!layer.current?.parentElement?.classList.contains('desktop') || !image.naturalWidth || image.getAttribute('src') !== source) return;
-      try {
-        const pixels = imagePixels(image);
-        setWallpaperTextSample({ pixels, fit: value.wallpaperFit, x: value.wallpaperX, y: value.wallpaperY, dim: value.wallpaperDim / 100 });
-      } catch {
-        // Cross-origin pack artwork can disallow sampling; retain the theme's readable fallback.
-        setWallpaperTextSample(null);
-      }
-    },
-    [source, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim],
-  );
   useEffect(() => {
     for (const image of layer.current?.querySelectorAll<HTMLImageElement>('img[data-wallpaper-displayed="true"]') ?? [])
-      if (image.complete && image.naturalWidth > 0) {
-        publishContrast(image);
-        if (prepare(image)) reveal(image);
-      }
-  }, [prepare, publishContrast, reveal]);
-  useEffect(() => {
-    const desktop = layer.current?.parentElement?.classList.contains('desktop');
-    return () => {
-      if (desktop) setWallpaperTextSample(null);
-    };
-  }, []);
+      if (image.complete && image.naturalWidth > 0 && prepare(image)) reveal(image);
+  }, [prepare, reveal]);
   useLayoutEffect(() => {
     const surface = layer.current?.parentElement;
     if (!surface) return;
@@ -331,7 +286,6 @@ export function WallpaperLayer({
             transform: wallpaperScale || undefined,
           }}
           onError={hash ? custom.unavailable : undefined}
-          onReady={publishContrast}
           prepare={prepare}
           onReveal={reveal}
         />

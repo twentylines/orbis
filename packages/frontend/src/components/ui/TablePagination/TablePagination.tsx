@@ -1,12 +1,7 @@
-import {
-  Pagination,
-  PaginationContent,
-  PaginationEllipsis,
-  PaginationItem,
-  PaginationLink,
-  PaginationNext,
-  PaginationPrevious,
-} from '@/components/ui/Pagination/Pagination';
+import { IconChevronLeft, IconChevronRight, IconDots } from '@tabler/icons-react';
+import clsx from 'clsx';
+import { Button } from '@/components/ui/Button/Button';
+import './TablePagination.css';
 
 type TablePaginationProps = {
   totalPages: number;
@@ -56,31 +51,56 @@ export const TablePagination = ({ totalPages, currentPage, delta = 2, onPageChan
   const pages = generatePages();
 
   return (
-    <Pagination>
-      <PaginationContent>
-        <PaginationItem>
-          <PaginationPrevious onClick={onBack} disabled={currentPage === 1} />
-        </PaginationItem>
+    <nav aria-label="pagination" className="m-0 ms-auto">
+      <ul className="pagination">
+        <li className="page-item">
+          <Button
+            aria-label="Go to previous page"
+            aria-disabled={currentPage === 1}
+            disabled={currentPage === 1}
+            size="sm"
+            variant="ghost"
+            className="page-link cursor-pointer page-button"
+            onClick={onBack}
+          >
+            <IconChevronLeft aria-hidden="true" />
+          </Button>
+        </li>
         {pages.map((page) => (
-          <PaginationItem key={page.toString()} isActive={page === currentPage}>
+          <li key={page.toString()} className={clsx('page-item', { active: page === currentPage })}>
             {page === '...' ? (
-              <PaginationEllipsis />
+              <span aria-hidden="true" className="px-1 d-flex align-items-center justify-content-center h-100 paginaton-link">
+                <IconDots size={14} className="mx-1" />
+              </span>
             ) : (
-              <PaginationLink
+              <Button
+                size="sm"
+                variant="ghost"
+                className="page-link cursor-pointer pagination-link page-button"
                 onClick={(e) => {
                   e.preventDefault();
                   onPageChange(Number(page));
                 }}
               >
                 {page}
-              </PaginationLink>
+              </Button>
             )}
-          </PaginationItem>
+          </li>
         ))}
-        <PaginationItem>
-          <PaginationNext onClick={onNext} disabled={currentPage === totalPages} />
-        </PaginationItem>
-      </PaginationContent>
-    </Pagination>
+        <li className="page-item">
+          <Button
+            aria-label="Go to next page"
+            aria-disabled={currentPage === totalPages}
+            disabled={currentPage === totalPages}
+            size="sm"
+            variant="ghost"
+            className="page-link cursor-pointer page-button"
+            onClick={onNext}
+          >
+            <IconChevronRight aria-hidden="true" />
+          </Button>
+        </li>
+      </ul>
+    </nav>
   );
 };

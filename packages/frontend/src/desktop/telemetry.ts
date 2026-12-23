@@ -1,4 +1,4 @@
-import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import { readJson } from '@/lib/dashboard-json';
 import { useConnectionStore } from '@/stores/connection-store';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 
@@ -99,17 +99,12 @@ export function telemetryOptions(visible: boolean, path = '/api/system/telemetry
     queryKey: isLocal ? telemetryQueryKey : serverId ? ['cluster-server', serverId, 'telemetry'] : [...telemetryQueryKey, path],
     queryFn: async ({ signal }) => {
       if (isLocal) return loadTelemetry(signal);
-      const response = await dashboardFetch(path, { credentials: 'include', signal });
-      if (!response.ok) throw new Error('The selected server is unavailable');
-      return response.json();
+      return readJson(path, signal, 'The selected server is unavailable');
     },
     enabled: visible,
     ...readingSchedule(isLocal && streamFresh, live),
   });
 }
 
-export async function loadTelemetry(signal: AbortSignal): Promise<Telemetry> {
-  const response = await dashboardFetch('/api/system/telemetry', { credentials: 'include', signal });
-  if (!response.ok) throw new Error('Unable to read system telemetry');
-  return response.json() as Promise<Telemetry>;
-}
+export const loadTelemetry = (signal: AbortSignal): Promise<Telemetry> =>
+  readJson('/api/system/telemetry', signal, 'Unable to read system telemetry');

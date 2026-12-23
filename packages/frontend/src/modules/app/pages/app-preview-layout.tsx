@@ -1,3 +1,4 @@
+import { useDockBack } from '@/desktop/dock-back';
 import { catalogueReturnEvent } from '@/desktop/catalogue-return';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
@@ -264,22 +265,22 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
     );
   }, [capture, selected, selection, split, suggestionKind]);
 
+  const goBack = panelView
+    ? closePanel
+    : detailsPath
+      ? () => {
+          returningToDetails.current = true;
+          void navigate(detailsPath, { replace: true, preventScrollReset: true, state: location.state });
+        }
+      : close;
+  const docked = useDockBack(visible && !split && (editing || panelView) ? 'Back to app details' : null, goBack);
   const previewClose =
-    split || editing || panelView ? (
+    !docked && (split || editing || panelView) ? (
       <button
         type="button"
         className={`store-preview-close${!split && editing ? ' store-preview-back' : ''}`}
         aria-label={panelView || editing ? 'Back to app details' : 'Close app preview'}
-        onClick={
-          panelView
-            ? closePanel
-            : detailsPath
-              ? () => {
-                  returningToDetails.current = true;
-                  void navigate(detailsPath, { replace: true, preventScrollReset: true, state: location.state });
-                }
-              : close
-        }
+        onClick={goBack}
       >
         {!split && editing ? (
           <>
