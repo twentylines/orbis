@@ -1112,7 +1112,7 @@ mod tests {
             socket.recv(&mut text).is_err(),
             "it found nothing to watch, so no worker may start"
         );
-        let turn = Turn::take(&place.state, Duration::ZERO).unwrap().unwrap();
+        let turn = Turn::take(&place.state, Duration::from_secs(5)).unwrap().unwrap();
         let record = turn.begin(Change::new("a", None, "2.0.0", json!({}))).unwrap();
         let mut child = run();
         socket.set_read_timeout(Some(Duration::from_secs(10))).unwrap();

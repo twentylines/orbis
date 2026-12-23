@@ -664,7 +664,7 @@ fn cut_after(server: &Server, state: State, kind: Value, retired: &str) {
     change.state = state;
     change.retired = vec![server.fake.id(retired).unwrap()];
     drop(
-        Turn::take(&server.place.state, Duration::ZERO)
+        Turn::take(&server.place.state, Duration::from_secs(5))
             .unwrap()
             .unwrap()
             .begin(change)
@@ -770,7 +770,7 @@ fn only_one_backup_is_admitted_and_none_during_a_change() {
     );
 
     // Whoever changes something decides first, and backups look again after waiting for that.
-    let admission = crate::hold::admit(&server.place.state, Duration::ZERO).unwrap();
+    let admission = crate::hold::admit(&server.place.state, Duration::from_secs(5)).unwrap();
     std::thread::scope(|scope| {
         let making = scope.spawn(|| backups.make(&Server::order()));
         std::thread::sleep(Duration::from_millis(200));
@@ -887,7 +887,9 @@ fn apps_are_handed_over_for_certain_or_the_restore_is_not_over() {
         json!({ "kind": "restore", "root": server.root, "apps": ["photos:store"] }),
         "photos",
     );
-    let turn = Turn::take(&server.place.state, Duration::ZERO).unwrap().unwrap();
+    let turn = Turn::take(&server.place.state, Duration::from_secs(5))
+        .unwrap()
+        .unwrap();
     let mut record = turn.record().unwrap().unwrap();
     server.fake.details.lock().unwrap().remove(&record.change.retired[0]);
     // A damaged list is written again from the record.

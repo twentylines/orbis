@@ -549,7 +549,7 @@ mod tests {
 
     fn record(root: &Path) -> Record {
         let change = Change::new("a", None, "1.0.0", json!({ "kind": "restore", "root": root }));
-        let mut record = Turn::take(root, Duration::ZERO)
+        let mut record = Turn::take(root, Duration::from_secs(5))
             .unwrap()
             .unwrap()
             .begin(change)

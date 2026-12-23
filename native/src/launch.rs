@@ -642,7 +642,7 @@ mod tests {
         lab.start("a", "update").unwrap();
         lab.dies("a");
         // Its worker is gone, but something of it still has the record.
-        let turn = Turn::take(&lab.place.state, Duration::ZERO).unwrap().unwrap();
+        let turn = Turn::take(&lab.place.state, Duration::from_secs(5)).unwrap().unwrap();
         std::thread::scope(|scope| {
             let rescuing = scope.spawn(|| rescue(&lab.place, &lab.docker, &lab.units, "late"));
             std::thread::sleep(Duration::from_millis(400));

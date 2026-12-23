@@ -1,7 +1,8 @@
-import { isMissing } from '@/common/read-private-file';
 import crypto from 'node:crypto';
 import fs, { constants } from 'node:fs';
 import path from 'node:path';
+
+const isMissing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
 const pending = new Map<string, Promise<string>>();
 const invalid = () => new Error('CLI authentication storage is invalid or not private');

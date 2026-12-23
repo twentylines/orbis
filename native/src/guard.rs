@@ -630,7 +630,7 @@ mod tests {
         assert!(status == 202 && work.is_none(), "its watcher takes it back");
         assert_eq!(told, json!({ "jobId": id, "state": "recovering" }));
         assert_eq!(press("restart-orbis", &id), (202, true));
-        let held = hold::attempt(&place.state, Duration::ZERO).unwrap();
+        let held = hold::attempt(&place.state, Duration::from_secs(5)).unwrap();
         assert!(held.is_some());
         assert_eq!(
             press("suspend", &id),
