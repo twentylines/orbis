@@ -95,6 +95,8 @@ pub fn renew(container: &Value, old_image: &Value, image: &str, set: &[(&str, Op
     body.insert("Image".into(), json!(image));
 
     let mut host = object(&container["HostConfig"]);
+    // Podman reports this on every container, then refuses to start one that has it.
+    host.remove("MemorySwappiness");
     keep_unnamed_volumes(container, &mut host);
     let main = host
         .get("NetworkMode")
@@ -319,6 +321,7 @@ mod tests {
                 "Labels": {"version": "1", "mine": "yes"},
             },
             "HostConfig": {
+                "MemorySwappiness": 0,
                 "NetworkMode": "main", "Binds": ["/srv/a:/a:ro"], "PortBindings": {"80/tcp": [{"HostPort": "8080"}]},
                 "Mounts": [{"Type": "bind", "Source": "/srv/b", "Target": "/b"}],
             },
@@ -347,6 +350,7 @@ mod tests {
             assert!(body.get(key).is_none(), "{key}");
         }
         assert_eq!(body["HostConfig"]["Binds"], json!(["/srv/a:/a:ro", "abc:/data:rw"]));
+        assert!(body["HostConfig"].get("MemorySwappiness").is_none());
         assert_eq!(body["HostConfig"]["PortBindings"]["80/tcp"][0]["HostPort"], "8080");
         assert_eq!(
             body["NetworkingConfig"]["EndpointsConfig"],
