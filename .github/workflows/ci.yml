@@ -121,8 +121,14 @@ jobs:
       - run: cargo test --locked
       - name: Install, update, break and recover over real containers
         run: |
-          docker pull --quiet docker.io/library/busybox:1.37
-          sudo --preserve-env=PATH,HOME,RUSTUP_HOME,CARGO_HOME env ORBIS_LAB_DOCKER=/run/docker.sock \
+          command -v podman || { sudo apt-get update && sudo apt-get install --yes podman; }
+          proxy="docker.io/library/$(jq --raw-output .proxy ../scripts/release/images.json)"
+          sudo podman pull --quiet docker.io/library/busybox:1.37
+          sudo podman pull --quiet "$proxy"
+          sudo podman tag "$proxy" localhost/orbis-lab-traefik:1
+          sudo podman system service --time=0 unix:///run/orbis-lab.sock &
+          timeout 30 sh -c 'until sudo test -S /run/orbis-lab.sock; do sleep 0.2; done'
+          sudo --preserve-env=PATH,HOME,RUSTUP_HOME,CARGO_HOME env ORBIS_LAB_DOCKER=/run/orbis-lab.sock \
             cargo test --locked --test lab --test update -- --nocapture
 
   build:
