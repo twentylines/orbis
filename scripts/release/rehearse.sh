@@ -27,6 +27,8 @@ if [[ "$case" == update ]]; then
   for name in install-orbis.py orbis-installer-manifest.json orbis-installer.tar.gz; do
     curl -fsSL --retry 5 -o "$work/$name" "https://github.com/twentylines/orbis/releases/download/v0.9.15-beta.1/$name"
   done
+  # Test servers of GitHub let everyone write here, which this version refuses.
+  chmod go-w /opt
   python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color
   up
 fi
