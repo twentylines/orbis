@@ -123,7 +123,7 @@ impl Lab {
         // The second one leads to the dashboard, but not to Sentinel.
         for (number, console) in [(1, "X-Orbis-Console: 1"), (2, "X-Nothing: 1")] {
             let answer = format!(
-                "read method path rest; echo HTTP/1.1 200 OK; [ $path != /recovery/ ] || echo {console}; echo; echo ok"
+                "read method path rest; while read -r line && [ ${{#line}} -gt 1 ]; do :; done; echo HTTP/1.1 200 OK; [ $path != /recovery/ ] || echo {console}; echo; echo ok"
             );
             image(
                 &format!("localhost/orbis-lab-web:{number}"),
