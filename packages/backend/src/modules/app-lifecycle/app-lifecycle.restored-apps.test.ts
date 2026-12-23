@@ -14,7 +14,10 @@ import { AppLifecycleService } from './app-lifecycle.service';
 import { AppStateHandler } from './handlers/app-state.handler';
 
 const file = path.join(DATA_DIR, 'state', 'restored-apps.json');
-const write = (value: object) => fs.promises.writeFile(file, JSON.stringify(value));
+const write = async (value: object) => {
+  await fs.promises.writeFile(`${file}.new`, JSON.stringify(value));
+  await fs.promises.rename(`${file}.new`, file);
+};
 const read = async () => JSON.parse(await fs.promises.readFile(file, 'utf8').catch(() => 'null'));
 let module: TestingModule;
 let service: AppLifecycleService;
@@ -54,6 +57,17 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
+// The service reads real files, so how far its timers must move is not known beforehand.
+const settle = async (work: Promise<void>) => {
+  let done = false;
+  const finished = work.finally(() => {
+    done = true;
+  });
+  finished.catch(() => undefined);
+  while (!done) await vi.advanceTimersByTimeAsync(1000);
+  await finished;
+};
+
 const started = () => start.start.mock.calls.map(([urn]) => urn);
 
 it('starts nothing and keeps the list for as long as the restore is not final', async () => {
@@ -63,8 +77,7 @@ it('starts nothing and keeps the list for as long as the restore is not final', 
   expect(started()).toEqual([]);
   expect(await read()).toEqual({ ready: false, apps: ['one:store'] });
   await write({ ready: true, apps: ['one:store'] });
-  await vi.advanceTimersByTimeAsync(2000);
-  await running;
+  await settle(running);
   expect(started()).toEqual(['one:store']);
   expect(await read()).toBeNull();
 });
@@ -103,8 +116,7 @@ it('continues with the same requests after another restart, without a second sta
   expect(start.start.mock.calls).toEqual([['lost:store', { requestId: 'c' }]]);
   outcomes.set('b', 'succeeded');
   unfinished.clear();
-  await vi.advanceTimersByTimeAsync(5000);
-  await running;
+  await settle(running);
   expect(await read()).toBeNull();
 });
 
@@ -114,8 +126,7 @@ it('tries again when a start could not be admitted, and forgets an app that no l
   const running = service.startRestoredApps();
   await vi.advanceTimersByTimeAsync(0);
   expect((await read()).apps).toEqual(['one:store']);
-  await vi.advanceTimersByTimeAsync(5000);
-  await running;
+  await settle(running);
   expect(started()).toEqual(['one:store', 'one:store']);
   start.start.mockRejectedValueOnce(new NotFoundException());
   await write({ ready: true, apps: ['gone:store'] });

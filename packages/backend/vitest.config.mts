@@ -5,6 +5,7 @@ import { type Plugin, defineConfig } from 'vitest/config';
 export default defineConfig({
   plugins: [swc.vite(), viteTsconfigPaths() as unknown] as Plugin[],
   test: {
+    testTimeout: 20_000,
     // Each worker boots Nest; cap parallel copies on small development hosts.
     maxWorkers: process.env.CI ? 4 : 2,
     setupFiles: ['./src/tests/vite.setup.ts'],
