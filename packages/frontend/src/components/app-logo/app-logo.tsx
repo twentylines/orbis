@@ -1,6 +1,5 @@
 import clsx from 'clsx';
 import { memo, useState } from 'react';
-import './app-logo.css';
 
 const loadedLogos = new Set<string>();
 const failedLogos = new Map<string, number>();

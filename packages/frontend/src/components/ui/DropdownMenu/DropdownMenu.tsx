@@ -5,7 +5,6 @@ import { IconChevronDown } from '@tabler/icons-react';
 import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import '../dropdown.css';
 import { dropdownBoundaryOptions } from './dropdown-boundary';
 
 const MenuOpenContext = createContext(false);

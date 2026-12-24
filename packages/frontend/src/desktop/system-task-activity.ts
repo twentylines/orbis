@@ -130,7 +130,7 @@ export function systemActivityRecords(input: {
       title: orbisName(core.targetTag),
       status: states[core.state] ?? 'Status not confirmed',
       bucket: coreJobIsActive(core) ? 'active' : ['complete', 'succeeded', 'rolled-back'].includes(core.state) ? 'recent' : 'review',
-      ...(typeof core.startedAt === 'number' && core.startedAt > 0 ? { time: core.startedAt } : {}),
+      ...(typeof core.startedAt === 'number' && core.startedAt > 0 ? { time: core.startedAt * 1000 } : {}),
       ...(download ? { completed: download.currentBytes, total: download.totalBytes } : {}),
       path: '/updates',
       action: 'View update',

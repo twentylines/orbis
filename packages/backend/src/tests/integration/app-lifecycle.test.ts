@@ -876,7 +876,10 @@ describe('Retained-storage app lifecycle', () => {
 
   describe('update app config', () => {
     it('should successfully update app configuration', async () => {
-      const appInfo = await installRunning({ id: 'config-test' });
+      const appInfo = await installRunning({
+        id: 'config-test',
+        form_fields: [{ type: 'text', label: 'Field', env_variable: 'TEST_FIELD', required: false }],
+      });
 
       await appLifecycleService.updateAppSettings({ appUrn: appInfo.urn, form: { TEST_FIELD: 'new-value' } });
 
@@ -885,7 +888,10 @@ describe('Retained-storage app lifecycle', () => {
     });
 
     it('should mark app as pending restart when config changes', async () => {
-      const appInfo = await createAppInStore('test', { id: 'config-restart-test' });
+      const appInfo = await createAppInStore('test', {
+        id: 'config-restart-test',
+        form_fields: [{ type: 'text', label: 'Field', env_variable: 'TEST_FIELD', required: false }],
+      });
 
       await settle(appLifecycleService.installApp({ appUrn: appInfo.urn, form: { TEST_FIELD: 'old-value' } }));
 

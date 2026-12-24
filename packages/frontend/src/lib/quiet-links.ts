@@ -1,0 +1,53 @@
+const hidden = 'data-orbis-href';
+
+const show = (link: Element) => {
+  const href = link.getAttribute(hidden);
+  if (href === null) return;
+  if (!link.hasAttribute('href')) link.setAttribute('href', href);
+  for (const name of [hidden, ...(link.getAttribute('data-orbis-added') ?? '').split(' ').filter(Boolean), 'data-orbis-added'])
+    link.removeAttribute(name);
+};
+
+const hide = (link: HTMLAnchorElement) => {
+  if (link.origin !== window.location.origin || link.hasAttribute('download')) return;
+  if (link === document.activeElement && link.matches(':focus-visible')) return;
+  const added = Object.entries({ role: 'link', tabindex: '0' }).filter(([name]) => !link.hasAttribute(name));
+  for (const [name, value] of added) link.setAttribute(name, value);
+  link.setAttribute('data-orbis-added', added.map(([name]) => name).join(' '));
+  link.setAttribute(hidden, link.getAttribute('href') ?? '');
+  link.removeAttribute('href');
+};
+
+/**
+ * Browsers show the address of a hovered link in a bubble over the page. Links within Orbis
+ * give theirs up while the mouse rests on them, and have it back before anything uses it.
+ */
+export function quietLinks(target: Document = document) {
+  const over = (event: PointerEvent) => {
+    if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>('a[href]');
+    if (link) hide(link);
+  };
+  const out = (event: PointerEvent) => {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest(`[${hidden}]`);
+    if (link && !(event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) show(link);
+  };
+  const use = (event: Event) => {
+    if (event instanceof PointerEvent && event.type === 'pointerdown' && event.button === 0 && !event.ctrlKey) return;
+    for (const link of target.querySelectorAll(`[${hidden}]`)) show(link);
+    if (event.type !== 'click' || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>('a[href]');
+    if (link) setTimeout(() => link.matches('a[href]:hover') && hide(link));
+  };
+  const uses = ['pointerdown', 'click', 'auxclick', 'contextmenu', 'keydown'] as const;
+  target.addEventListener('pointerover', over, true);
+  target.addEventListener('pointerout', out, true);
+  for (const name of uses) target.addEventListener(name, use, true);
+  return () => {
+    target.removeEventListener('pointerover', over, true);
+    target.removeEventListener('pointerout', out, true);
+    for (const name of uses) target.removeEventListener(name, use, true);
+    for (const link of target.querySelectorAll(`[${hidden}]`)) show(link);
+  };
+}

@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { prefersReducedMotion } from './motion-setting';
 
-const action = 'button, a[href], summary, [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch]';
+const action =
+  'button, a[href],[data-orbis-href], summary, [role=button], [role=tab], [role=menuitem], [role=menuitemcheckbox], [role=menuitemradio], [role=switch]';
 
 // Browsers replay focusin on the same control when a tab regains focus.
 // Mark just that event, leaving subsequent keyboard navigation untouched.

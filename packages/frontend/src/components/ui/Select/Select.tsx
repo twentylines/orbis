@@ -9,7 +9,6 @@ import { Children, createContext, forwardRef, isValidElement, useContext, useId,
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '../DropdownMenu/DropdownMenu';
 import { DropdownMenuChevron } from '../DropdownMenu/DropdownMenu';
-import '../dropdown.css';
 
 type ItemProps = React.ComponentPropsWithoutRef<typeof Menu.RadioItem>;
 type Option = { value: string; label: React.ReactNode; text: string; disabled?: boolean };

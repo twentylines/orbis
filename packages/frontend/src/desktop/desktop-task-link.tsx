@@ -212,24 +212,22 @@ export function DesktopTaskLink() {
           }}
         >
           <Dialog.Title className="visually-hidden">Task centre</Dialog.Title>
-          {open ? (
-            <Suspense fallback={null}>
-              <DesktopTaskPopoverContent
-                visibilityOwner={String(user.id)}
-                attentionUnavailable={saved.isError}
-                retryAttention={() => saved.refetch({ cancelRefetch: false })}
-                tasks={tasks.data?.tasks ?? []}
-                restoreRequests={restoreRequests}
-                loading={tasks.isPending}
-                failed={tasks.isError}
-                storageUnavailable={tasks.data?.storage === 'unavailable'}
-                pendingRequests={pendingRequests}
-                criticalUpdate={Boolean(criticalKey)}
-                retry={() => tasks.refetch({ cancelRefetch: false })}
-                close={() => setOpen(false)}
-              />
-            </Suspense>
-          ) : null}
+          <Suspense fallback={null}>
+            <DesktopTaskPopoverContent
+              visibilityOwner={String(user.id)}
+              attentionUnavailable={saved.isError}
+              retryAttention={() => saved.refetch({ cancelRefetch: false })}
+              tasks={tasks.data?.tasks ?? []}
+              restoreRequests={restoreRequests}
+              loading={tasks.isPending}
+              failed={tasks.isError}
+              storageUnavailable={tasks.data?.storage === 'unavailable'}
+              pendingRequests={pendingRequests}
+              criticalUpdate={Boolean(criticalKey)}
+              retry={() => tasks.refetch({ cancelRefetch: false })}
+              close={() => setOpen(false)}
+            />
+          </Suspense>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

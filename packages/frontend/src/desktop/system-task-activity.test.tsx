@@ -169,7 +169,7 @@ test('additional feeds are operator/session/visibility gated and reuse cache key
   const trigger = await Bun.file(new URL('./desktop-task-link.tsx', import.meta.url)).text();
   const popover = await Bun.file(new URL('./desktop-task-popover.tsx', import.meta.url)).text();
   expect(page).toContain("useSystemTaskActivity(!appScope, 'page')");
-  expect(trigger).toMatch(/\{open \?[\s\S]*?<DesktopTaskPopoverContent/);
+  expect(trigger).toContain('<DesktopTaskPopoverContent');
   expect(popover).toContain('useSystemTaskActivity(true)');
 });
 

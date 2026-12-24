@@ -5,7 +5,7 @@ import type { CustomLink } from '@/types/app.types';
 import { IconEdit, IconTrash } from '@tabler/icons-react';
 import { Suspense, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { createLazy } from '@/lib/lazy-component';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 import './link-tile.css';
 
@@ -30,6 +30,8 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
   const linkAnchor = useRef<HTMLDivElement>(null);
   const addLinkDisclosure = useDisclosure();
   const deleteLinkDisclosure = useDisclosure();
+  const addLinkOpened = useOpenedOnce(addLinkDisclosure.isOpen);
+  const deleteLinkOpened = useOpenedOnce(deleteLinkDisclosure.isOpen);
   useIdlePreload(addLinkDialog.preload);
   useIdlePreload(deleteLinkDialog.preload);
 
@@ -68,12 +70,12 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      {addLinkDisclosure.isOpen ? (
+      {addLinkOpened ? (
         <Suspense fallback={null}>
           <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={addLinkDisclosure.close} link={link} />
         </Suspense>
       ) : null}
-      {deleteLinkDisclosure.isOpen ? (
+      {deleteLinkOpened ? (
         <Suspense fallback={null}>
           <DeleteLinkDialog isOpen={deleteLinkDisclosure.isOpen} onClose={deleteLinkDisclosure.close} linkTitle={link.title} linkId={link.id} />
         </Suspense>

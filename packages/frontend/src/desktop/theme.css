@@ -740,7 +740,7 @@ body:has(.orbis-theme) :is(.btn, button:focus):not(:focus-visible) {
   box-shadow: none;
 }
 body:has(.orbis-theme) .btn:focus-visible,
-html:root body:has(.orbis-theme) a[href]:focus-visible {
+html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]):focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
 }
@@ -821,7 +821,7 @@ body:has(.orbis-theme) a:not([class]),
 body:has(.orbis-theme) .form-text a {
   color: var(--desktop-accent);
 }
-html:root body:has(.orbis-theme) a[href] {
+html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]) {
   text-decoration-line: none;
 }
 html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn) {
@@ -837,7 +837,7 @@ html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-
   color: var(--desktop-ink);
 }
 @media (prefers-reduced-motion: reduce) {
-  html:root body:has(.orbis-theme) a[href] {
+  html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]) {
     transition: none;
   }
 }

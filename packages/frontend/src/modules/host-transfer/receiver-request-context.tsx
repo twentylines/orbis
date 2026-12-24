@@ -4,7 +4,7 @@ import toast from 'react-hot-toast';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { Button } from '@/components/ui/Button';
-import { createLazy } from '@/lib/lazy-component';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } from './receiver-request-api';
 import { pollRestoreRequests, RestoreRequestApiError } from './receiver-request-poll';
 
@@ -92,6 +92,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
   const mounted = useRef(true);
   const opener = useRef<HTMLElement | null>(null);
   const [reviewed, setReviewed] = useState<string | null>(null);
+  const reviewOpened = useOpenedOnce(reviewed !== null);
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => pollRestoreRequests(signal),
@@ -193,7 +194,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
   return (
     <RestoreRequestsContext.Provider value={value}>
       {children}
-      {reviewed ? (
+      {reviewOpened ? (
         <Suspense fallback={null}>
           <SourceRequestReview
             request={visible && !query.isError ? snapshot.incoming.find((record) => record.id === reviewed) : undefined}

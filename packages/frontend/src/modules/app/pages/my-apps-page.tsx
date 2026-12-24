@@ -11,7 +11,7 @@ import { ButtonTile } from '../components/button-tile/button-tile';
 import { IconLayoutGridAdd, IconLinkPlus } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
-import { createLazy } from '@/lib/lazy-component';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 
 const addLinkDialog = createLazy(
@@ -84,6 +84,7 @@ function LocalApps() {
   const { userSettings } = useAppContext();
 
   const addLinkDisclosure = useDisclosure();
+  const addLinkOpened = useOpenedOnce(addLinkDisclosure.isOpen);
   useIdlePreload(addLinkDialog.preload);
   const linkAnchor = useRef<HTMLButtonElement>(null);
   const openLink = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -242,7 +243,7 @@ function LocalApps() {
   return (
     <div className={clsx('orbis-app-library', { 'is-empty': installed.length === 0 })}>
       {installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
-      {addLinkDisclosure.isOpen ? (
+      {addLinkOpened ? (
         <Suspense fallback={null}>
           <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
         </Suspense>

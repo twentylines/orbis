@@ -10,7 +10,7 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useHostUpdateWatch } from './host-update-watch';
 import { coreWatchIsActive, coreUpdateTitle } from './core-update-state';
 import { ClusterContext } from './cluster-context';
-import { createLazy } from '@/lib/lazy-component';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 import './cluster.css';
 
@@ -208,6 +208,7 @@ export function ClusterSwitcher() {
   const cluster = useCluster();
   const opener = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const opened = useOpenedOnce(open);
   const hasMultiple = (cluster.data?.servers.length ?? 0) >= 2;
   useIdlePreload(serverSelector.preload, hasMultiple);
   if (!hasMultiple) return null;
@@ -226,7 +227,7 @@ export function ClusterSwitcher() {
       >
         <IconSwitchHorizontal size={20} aria-hidden="true" />
       </button>
-      {open ? (
+      {opened ? (
         <Suspense fallback={null}>
           <ServerSelector open={open} onOpenChange={setOpen} returnFocus={() => opener.current} />
         </Suspense>

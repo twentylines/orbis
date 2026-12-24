@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef, type HTMLAttributes } from 'react';
 import clsx from 'clsx';
 import { createSelectionMotion } from './selection-motion';
-import './selection-group.css';
 
 export function SelectionGroup({ as = 'div', className, children, ...props }: HTMLAttributes<HTMLElement> & { as?: 'div' | 'fieldset' }) {
   const group = useRef<HTMLElement | null>(null);

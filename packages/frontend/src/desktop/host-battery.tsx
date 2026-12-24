@@ -8,7 +8,6 @@ import { useQuery } from '@tanstack/react-query';
 import * as Dialog from '@radix-ui/react-dialog';
 import { IconBolt, IconClock, IconHeart } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
-import '../components/ui/dropdown.css';
 import './host-battery.css';
 
 const path = hostTelemetryQueryKey[1];

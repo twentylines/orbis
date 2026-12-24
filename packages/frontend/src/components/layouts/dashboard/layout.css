@@ -882,7 +882,7 @@ html[data-orbis-tab-focus]
   :is(.orbis-theme, [role="dialog"], [role="menu"])
   :is(
     button,
-    a[href],
+    a:is([href], [data-orbis-href]),
     summary,
     [role="button"],
     [role="tab"],
@@ -898,7 +898,7 @@ html[data-orbis-tab-focus]
 html:not([data-orbis-tab-focus])
   :is(
     button,
-    a[href],
+    a:is([href], [data-orbis-href]),
     summary,
     [role="button"],
     [role="tab"],

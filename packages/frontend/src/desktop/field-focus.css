@@ -4,7 +4,7 @@ body:has(.orbis-theme) :is(.form-control, .form-select) {
 }
 /* A fallback for keyboard controls. Component focus styles keep priority. */
 :where(body:has(.orbis-theme))
-  :where(button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
+  :where(button, a:is([href], [data-orbis-href]), input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
     :not(:disabled, [tabindex^="-"], h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])
   ):focus-visible {
   outline: 2px solid var(--desktop-focus);
@@ -41,7 +41,7 @@ body:has(.orbis-theme) .btn:is(:focus-visible, [aria-haspopup="menu"][aria-expan
 }
 @media (forced-colors: active) {
   :where(body:has(.orbis-theme))
-    :where(button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
+    :where(button, a:is([href], [data-orbis-href]), input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
       :not(:disabled, [tabindex^="-"], h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])
     ):focus-visible {
     outline: 2px solid Highlight;

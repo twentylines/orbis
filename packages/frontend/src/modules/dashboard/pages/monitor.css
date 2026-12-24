@@ -146,7 +146,7 @@
   border-color: color-mix(in srgb, var(--desktop-accent) 40%, var(--desktop-line));
   background: color-mix(in srgb, var(--desktop-accent) 9%, var(--monitor-card));
 }
-.desktop-monitor .monitor-summary-stat a.monitor-summary-target[href]:focus-visible,
+.desktop-monitor .monitor-summary-stat a.monitor-summary-target:is([href], [data-orbis-href]):focus-visible,
 .monitor-section-panel:focus-visible {
   outline: none;
 }

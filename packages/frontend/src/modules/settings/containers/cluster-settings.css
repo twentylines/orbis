@@ -353,3 +353,6 @@
 .cluster-invite-dialog .cluster-invite-error {
   margin: 0 var(--orbis-dialog-gutter) 16px;
 }
+.cluster-settings .nearby-visibility > p {
+  line-height: 1.65;
+}

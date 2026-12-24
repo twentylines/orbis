@@ -3,7 +3,6 @@
 import * as ContextMenuPrimitive from '@radix-ui/react-context-menu';
 import clsx from 'clsx';
 import type * as React from 'react';
-import '../dropdown.css';
 
 const ContextMenu = ContextMenuPrimitive.Root;
 

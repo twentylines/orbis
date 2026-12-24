@@ -4,7 +4,6 @@ import { useAppNames } from './task-centre-records';
 import { useSystemTaskActivity } from './use-system-task-activity';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
-import '../components/ui/dropdown.css';
 import './desktop-task-panel.css';
 
 export function DesktopTaskPopoverContent({

@@ -23,6 +23,7 @@ import { OperationBoundary } from './components/recovery-progress/operation-boun
 import { useShutdown } from './lib/shutdown';
 import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
 import { watchSuspension } from './lib/suspension';
+import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
 import { operationPrepaintBootstrap } from './components/recovery-progress/operation-continuity';
 
@@ -40,6 +41,11 @@ let navigationRecoveryChecked = false;
 let reloadDestinationChecked = false;
 // Only a cold redirect to Home skips the loader's normal auth read.
 let homeSeed: SessionSeed | undefined;
+
+// The font is optional: text shown before it arrives keeps the system font for the whole visit.
+const interfaceFont = () =>
+  Promise.race([document.fonts?.load('1em "Source Sans 3"').catch(() => undefined), new Promise((resolve) => window.setTimeout(resolve, 1500))]);
+
 let recoveredModuleNavigation = false;
 export async function clientLoader({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
@@ -48,6 +54,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   const first = !reloadDestinationChecked;
   const session = first && !url.pathname.startsWith('/recovery') ? routeSession(request) : undefined;
   session?.catch(() => undefined);
+  const font = first ? interfaceFont() : undefined;
   const restoration = await loadOperationStatus();
   if (restoration.state !== 'idle' && !['/login', '/reset-password'].includes(url.pathname)) return { restoration };
   if (!navigationRecoveryChecked) {
@@ -91,6 +98,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
     await Promise.all([early, prepareStartupData(user.data, url.pathname, request.signal)]);
   }
   if (url.pathname !== '/') {
+    await font;
     return { restoration, initialSession };
   }
 
@@ -115,6 +123,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!shutdown) return watchSuspension();
   }, [shutdown]);
+  useEffect(() => quietLinks(), []);
   const bootAppearance = typeof window === 'undefined' ? null : readCachedAppearance();
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {

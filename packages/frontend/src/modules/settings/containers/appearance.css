@@ -7,7 +7,7 @@
   flex-wrap: wrap;
   gap: 12px;
 }
-.appearance .theme-packs-settings > a.theme-settings-store-link[href] {
+.appearance .theme-packs-settings > a.theme-settings-store-link:is([href], [data-orbis-href]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;

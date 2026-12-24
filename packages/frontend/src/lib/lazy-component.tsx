@@ -7,6 +7,13 @@ function retryStaleChunk() {
   return event.defaultPrevented;
 }
 
+/** Mounts a dialog on its first opening and keeps it, so its closing animation still plays. */
+export function useOpenedOnce(open: boolean) {
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
+  return opened || open;
+}
+
 export function createLazy<M, P>(loadModule: () => Promise<M>, pick: (module: M) => ComponentType<P>) {
   let resolved: ComponentType<P> | null = null;
   let pending: Promise<M> | null = null;

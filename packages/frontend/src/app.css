@@ -3,6 +3,9 @@
 @import "./desktop/theme.css";
 @import "./desktop/field-focus.css";
 @import "./desktop/typography.css";
+@import "./components/ui/SelectionGroup/selection-group.css";
+@import "./components/ui/dropdown.css";
+@import "./components/app-logo/app-logo.css";
 
 :root {
   font-size: calc(100% * var(--orbis-text-scale, 1));
@@ -25,6 +28,10 @@
   :root {
     margin-left: 0;
   }
+}
+
+:where(a[data-orbis-href]) {
+  cursor: pointer;
 }
 
 main {

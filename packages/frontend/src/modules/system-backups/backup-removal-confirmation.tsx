@@ -188,7 +188,8 @@ export function BackupRemovalConfirmation({
             return;
           }
           const node = event.detail.originalEvent.target;
-          outside.current = node instanceof Element ? node.closest<HTMLElement>('button,a[href],input,select,textarea,[tabindex]') : null;
+          outside.current =
+            node instanceof Element ? node.closest<HTMLElement>('button,a[href],[data-orbis-href],input,select,textarea,[tabindex]') : null;
         }}
       >
         {backupRemovalContents({ kind: current?.kind ?? 'export', busy, disabled, error, onCancel, onRemove, cancelRef: cancel })}
