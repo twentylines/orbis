@@ -141,11 +141,14 @@ describe('Retained-storage app lifecycle', () => {
   dockerService.composeApp.mockResolvedValue({ success: true, stdout: '', stderr: '' });
 
   let queueFactory: QueueFactory;
+  let appMutex: AsyncMutex;
   let appEventsQueue: AppEventsQueue;
   async function settle(request: Promise<{ requestId: string }>, status: 'succeeded' | 'failed' = 'succeeded') {
     const result = await request;
     await waitFor(async () => {
-      expect((await tasksService.read()).tasks.find((task) => task.id === result.requestId)?.status).toBe(status);
+      const settled = (await tasksService.read()).tasks.find((task) => task.id === result.requestId);
+      expect(settled?.status).toBe(status);
+      expect(appMutex.resourceLocks.has(settled?.appUrn as AppUrn)).toBe(false);
     });
     return result;
   }
@@ -197,6 +200,7 @@ describe('Retained-storage app lifecycle', () => {
 
   beforeEach(async () => {
     loggerService.error.mockClear();
+    appMutex = new AsyncMutex();
     const realArchive = new ArchiveService(loggerService);
     archiveService = mock<ArchiveService>();
     archiveService.createTarGz.mockImplementation(realArchive.createTarGz);
@@ -338,7 +342,7 @@ describe('Retained-storage app lifecycle', () => {
         BackupAppHandler,
         {
           provide: APP_ASYNC_MUTEX,
-          useValue: new AsyncMutex(),
+          useValue: appMutex,
         },
         {
           provide: DockerService,
