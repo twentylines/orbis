@@ -34,8 +34,8 @@ const accessLabels: Record<Access, string> = {
 };
 const accessHints: Record<Access, string> = {
   view: 'Reads status, settings and logs. Changes nothing.',
-  manage: 'Also installs, starts, stops, updates and backs up apps, and changes their settings.',
-  full: 'Also deletes and restores apps, updates the system and restarts the server.',
+  manage: 'Reads everything. Installs, starts, stops, updates and backs up apps, and changes their settings.',
+  full: 'Does all of that. Deletes and restores apps, updates the system and restarts the server too.',
 };
 const lifetimes = { 30: '30 days', 90: '90 days', 365: '1 year' } as const;
 

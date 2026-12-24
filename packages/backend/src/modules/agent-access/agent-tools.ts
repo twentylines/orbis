@@ -1,3 +1,4 @@
+import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
 import type { AppUrn } from '@runtipi/common/types';
@@ -152,11 +153,11 @@ export const agentTools: Record<string, Tool> = {
         installed: Boolean(found.app),
         ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
         fields,
+        defaultPort: found.info.port,
         ...pick(found.info, [
           'short_desc',
           'description',
           'categories',
-          'port',
           'exposable',
           'force_expose',
           'available',
@@ -176,7 +177,7 @@ export const agentTools: Record<string, Tool> = {
     input: { app, lines: { type: 'integer', minimum: 1, maximum: 1000 } },
     run: async (input, { logs }) => {
       const { text, truncated } = await logs(Number(input.lines ?? 100), input.app as AppUrn | undefined);
-      return { log: hideSensitiveLines(text), truncated };
+      return { log: hideSensitiveLines(stripVTControlCharacters(text)), truncated };
     },
   },
   search_apps: {

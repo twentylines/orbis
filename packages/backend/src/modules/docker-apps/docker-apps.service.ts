@@ -13,6 +13,7 @@ import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { TasksService } from '../tasks/tasks.service';
 import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, protectedDockerContainer } from './docker-apps.model';
+import { joinLogFrames } from '../docker/container-logs';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { writePrivateFile } from '@/common/write-private-file';
 
@@ -203,17 +204,8 @@ export class DockerAppsService {
       const raw = await this.docker
         .getContainer(target.Id)
         .logs({ stdout: true, stderr: true, follow: false, tail: 80, abortSignal: AbortSignal.timeout(8000) });
-      // Non-TTY Docker output is multiplexed with an eight-byte header on each frame.
-      const frames: Buffer[] = [];
-      if (target.Config.Tty) frames.push(Buffer.isBuffer(raw) ? raw : Buffer.from(JSON.stringify(raw)));
-      else
-        for (let offset = 0; offset < raw.length; ) {
-          const end = offset + 8 + raw.readUInt32BE(offset + 4);
-          if (end > raw.length) throw new Error('Incomplete output');
-          frames.push(raw.subarray(offset + 8, end));
-          offset = end;
-        }
-      const text = stripVTControlCharacters(Buffer.concat(frames).toString('utf8'));
+      const output = target.Config.Tty ? (Buffer.isBuffer(raw) ? raw : Buffer.from(JSON.stringify(raw))) : joinLogFrames(raw);
+      const text = stripVTControlCharacters(output.toString('utf8'));
       return { text: hideSensitiveLines(text).slice(-32768) };
     } catch {
       throw new ServiceUnavailableException('Logs are unavailable for this container.');

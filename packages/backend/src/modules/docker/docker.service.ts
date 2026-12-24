@@ -6,12 +6,12 @@ import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
+import { followOrbisLogs, readOrbisLogs } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
@@ -202,7 +202,6 @@ export class DockerService {
     private readonly logger: LoggerService,
     private readonly config: ConfigurationService,
     private readonly appFilesManager: AppFilesManager,
-    private readonly filesystem: FilesystemService,
     private readonly appsService: AppsService,
   ) {}
 
@@ -658,23 +657,6 @@ export class DockerService {
     return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
   }
 
-  public getBaseComposeArgsRuntipi = async () => {
-    const { dataDir } = this.config.get('directories');
-    const args: string[] = ['--env-file', path.join(dataDir, '.env')];
-
-    args.push('--project-name', 'runtipi');
-
-    const composeFile = path.join(dataDir, 'docker-compose.yml');
-    args.push('-f', composeFile);
-
-    const userComposeFile = path.join(dataDir, 'user-config', 'tipi-compose.yml');
-    if (await this.filesystem.isFile(userComposeFile)) {
-      args.push('--file', userComposeFile);
-    }
-
-    return { args };
-  };
-
   public async composeApp(appUrn: AppUrn, command: string, options?: AppComposeOptions) {
     const base = await this.getBaseComposeArgsApp(appUrn, options);
     const { args, isCustomConfig, retainedImages } = base;
@@ -775,11 +757,15 @@ export class DockerService {
   }
 
   public async getLogsSnapshot(lines: number, appUrn?: AppUrn) {
-    const { args } = appUrn ? await this.getBaseComposeArgsApp(appUrn) : await this.getBaseComposeArgsRuntipi();
     const maximum = 256 * 1024;
+    if (!appUrn) {
+      const text = await readOrbisLogs(lines);
+      return { text: text.slice(-maximum), truncated: text.length > maximum };
+    }
+    const { args } = await this.getBaseComposeArgsApp(appUrn);
     return new Promise<{ text: string; truncated: boolean }>((resolve, reject) => {
       const child = spawn('docker-compose', [...args, 'logs', '--no-color', '--timestamps', '--tail', String(lines)], {
-        ...(appUrn ? { env: appComposeEnvironment(false) } : {}),
+        env: appComposeEnvironment(false),
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 10_000,
         killSignal: 'SIGKILL',
@@ -803,13 +789,13 @@ export class DockerService {
 
   public getLogsStream = async (maxLines: number, appUrn?: AppUrn) => {
     try {
-      const base = appUrn ? await this.getBaseComposeArgsApp(appUrn) : undefined;
-      const args = (base ?? (await this.getBaseComposeArgsRuntipi())).args;
+      if (!appUrn) return await followOrbisLogs(maxLines);
+      const { args } = await this.getBaseComposeArgsApp(appUrn);
 
       args.push('logs', '--follow', '-n', maxLines.toString());
 
       const logs = spawn('docker-compose', args, {
-        ...(appUrn ? { env: appComposeEnvironment(false) } : {}),
+        env: appComposeEnvironment(false),
         stdio: 'pipe',
       });
       logs.on('error', () => {

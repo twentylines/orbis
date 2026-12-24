@@ -1,12 +1,11 @@
 import { type Request, type Response } from 'express';
 import { All, Body, Controller, Post, Req, Res } from '@nestjs/common';
-import { ApiExcludeController } from '@nestjs/swagger';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { AgentKeysService } from './agent-keys.service';
 import { MCP_VERSIONS, McpService } from './mcp.service';
 
 const problem = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
 
-@ApiExcludeController()
 @Controller('mcp')
 export class McpController {
   constructor(
@@ -15,6 +14,7 @@ export class McpController {
   ) {}
 
   @Post()
+  @ApiExcludeEndpoint()
   async message(@Req() request: Request, @Res() response: Response, @Body() body: unknown) {
     response.setHeader('Cache-Control', 'no-store');
     const agent = await this.keys.verify(request.headers.authorization);
@@ -34,6 +34,7 @@ export class McpController {
   }
 
   @All()
+  @ApiExcludeEndpoint()
   other(@Res() response: Response) {
     response.setHeader('Allow', 'POST');
     response.status(405).json(problem(-32000, 'Send MCP messages with POST.'));

@@ -16,10 +16,12 @@ export function hideSecretSettings(config: Record<string, unknown>, fields: { en
   );
 }
 
+const hideCredentials = (text: string) => text.replace(/(\w+:\/\/[^\s:/@]*):[^\s@/]+@/g, `$1:${HIDDEN}@`);
+
 export const hideSecretLines = (text: string) =>
   text
     .split('\n')
-    .map((line) => line.replace(secretLine, `$1${HIDDEN}`).replace(/(\w+:\/\/[^\s:/@]*):[^\s@/]+@/g, `$1:${HIDDEN}@`))
+    .map((line) => hideCredentials(line.replace(secretLine, `$1${HIDDEN}`)))
     .join('\n');
 
 /** Puts back the values that were hidden when this text was read, so an edit never overwrites a secret it could not see. */
@@ -44,6 +46,7 @@ export function restoreSecretLines(edited: string, saved: string) {
 /** Drops secret-looking values from any API answer. */
 export function hideSecretsDeep(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(hideSecretsDeep);
+  if (typeof value === 'string') return hideCredentials(value);
   if (!isRecord(value)) return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, child]) => [key, typeof child === 'string' && child && secretName.test(key) ? HIDDEN : hideSecretsDeep(child)]),

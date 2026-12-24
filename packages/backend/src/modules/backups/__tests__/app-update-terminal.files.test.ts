@@ -355,7 +355,7 @@ it('settles actual Task Centre queue redelivery after SQL completion without rep
 it('exposes retained completion through the actual Docker service only after positive absence of the app barrier', async () => {
   const config = mock<ConfigurationService>();
   config.get.calledWith('directories').mockReturnValue({ dataDir: root } as never);
-  const service = new DockerService(mock(), config, mock(), mock(), mock());
+  const service = new DockerService(mock(), config, mock(), mock());
   expect(await service.readCompletedOrdinaryAppUpdate(event().appUrn, input.requestId)).toBeUndefined();
   expect((await factory.resumeUpdate(event())).success).toBe(true);
   expect(await service.readCompletedOrdinaryAppUpdate(event().appUrn, input.requestId)).toMatchObject({ version: 2, requestId: input.requestId });

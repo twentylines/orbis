@@ -21,7 +21,6 @@ import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
@@ -67,7 +66,7 @@ beforeEach(async () => {
   files.getSourceDockerComposeYaml.mockResolvedValue({ path: '/source.yml', content: { services: { web: { image: 'source:tag' } } } as never });
   apps.getApp.mockResolvedValue({ app: { id: 1, userConfigEnabled: true } } as never);
   apps.getInstalledApp.mockResolvedValue({ id: 1, userConfigEnabled: true } as never);
-  service = new DockerService(mock<LoggerService>(), config, files, mock<FilesystemService>(), apps);
+  service = new DockerService(mock<LoggerService>(), config, files, apps);
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({

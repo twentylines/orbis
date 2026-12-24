@@ -48,7 +48,6 @@ describe('base compose arguments', () => {
         {} as never,
         { get: () => ({ dataDir }) } as never,
         files as never,
-        {} as never,
         { getApp: async () => ({ app: { userConfigEnabled: enabled } }) } as never,
       );
       vi.spyOn(service, 'readAppImagePins').mockResolvedValue({ pins: {} as never, path: '/images.json' });

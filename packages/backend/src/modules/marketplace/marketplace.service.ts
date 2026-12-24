@@ -5,7 +5,7 @@ import { notEmpty, pLimit } from '@/common/helpers/file-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { createSearchMatcher } from '@runtipi/common/search';
 import type { AppUrn } from '@runtipi/common/types';
 import { AppStoreFilesManager } from '../app-stores/app-store-files-manager';
@@ -95,7 +95,7 @@ export class MarketplaceService {
 
     const store = stores.get(appStoreId);
     if (!store) {
-      throw new Error(`Store ${appStoreId} not found`);
+      throw new NotFoundException(`There is no app store named ${appStoreId}.`);
     }
 
     return { store };

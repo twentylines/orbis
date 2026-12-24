@@ -6,7 +6,6 @@ import type { AppUrn } from '@runtipi/common/types';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
@@ -56,7 +55,7 @@ beforeEach(async () => {
   apps = mock<AppsService>();
   apps.getApp.mockResolvedValue({ app: { userConfigEnabled: true } } as never);
   logger = mock<LoggerService>();
-  service = new DockerService(logger, config, files, mock<FilesystemService>(), apps);
+  service = new DockerService(logger, config, files, apps);
   release = vi.fn().mockResolvedValue(undefined);
   mocks.read.mockImplementation(async () => repairableMigratedCompose());
   mocks.prepare.mockImplementation(async () => ({ args: [...frozenArgs], fd: 42, release }));
