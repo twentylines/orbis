@@ -111,11 +111,7 @@ pub fn main(arguments: &[String]) -> i32 {
         return 2;
     }
     let config = Config::load();
-    let result = if config.denied
-        && !matches!(
-            command,
-            "help" | "--help" | "-h" | "version" | "--version" | "-v" | "status"
-        ) {
+    let result = if config.denied && (looks || command == "shutdown") {
         Err(io::ErrorKind::PermissionDenied.into())
     } else if looks {
         crate::operate::run(command, rest, &config)
