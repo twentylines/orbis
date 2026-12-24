@@ -60,7 +60,7 @@ export class AppService {
 
       if (this.cache.get('buster') !== version) {
         this.logger.info('Clearing cache...');
-        this.cache.clear();
+        this.cache.clearExceptSessions();
         this.cache.set('buster', version, ONE_DAY_IN_SECONDS * 365);
       }
 

@@ -351,6 +351,7 @@ fn told(change: &Change, units: &dyn Units) -> Value {
         "state": state,
         "phase": phase,
         "targetTag": format!("v{}", change.to),
+        "from": change.from.as_ref().map(|from| format!("v{from}")),
         "startedAt": change.extra.get("started"),
         "finishedAt": over.then_some(change.until),
         "percent": change.percent,

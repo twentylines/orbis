@@ -93,6 +93,21 @@ const stageCopy = {
   recovering: 'Recovering the previous state',
   resetting: 'Resetting preferences',
 } as const;
+/** Orbis is away for a moment during every update, and only a longer silence is worth a way out. */
+const updatePatience = 120_000;
+const outagePatience = 20_000;
+function useOverdue(waiting: boolean, patience: number) {
+  const [overdue, setOverdue] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setOverdue(true), patience);
+    return () => {
+      window.clearTimeout(timer);
+      setOverdue(false);
+    };
+  }, [waiting, patience]);
+  return overdue;
+}
 class OperationSessionUnavailable extends Error {}
 async function readCoreStatus(signal: AbortSignal) {
   const options: RequestInit = {
@@ -360,7 +375,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         await progress;
         if (!current) return;
         if (!coreRef.current) {
-          setSignInRequired('error' in result && result.error instanceof OperationSessionUnavailable);
+          const refused = 'error' in result && result.error instanceof OperationSessionUnavailable;
           shared = await loadOperationStatus(true);
           const missing =
             'data' in result &&
@@ -371,6 +386,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             (await normalControllerReady(controller.signal));
           if (!current) return;
           setNotStarted(missing);
+          setSignInRequired(refused);
+          if (refused) setSnapshot(shared);
         }
         if (shared?.state !== 'resetting') return 1000;
       }
@@ -577,11 +594,11 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   }, [replaced]);
   const authRoute = pathname === '/login' || pathname === '/reset-password';
   useEffect(() => {
-    if (followingUpdate || !signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
+    if (!signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
     const storage = operationContinuityStorage();
     if (storage && readOperationContinuity(storage)?.jobId === startedId.current) clearOperationContinuity(storage);
-    window.location.replace('/');
-  }, [followingUpdate, signInRequired, snapshot, authRoute]);
+    window.location.replace('/login');
+  }, [signInRequired, snapshot, authRoute]);
   useEffect(() => {
     if (snapshot?.state !== 'idle') {
       released.current = false;
@@ -703,9 +720,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
+  const overdue = useOverdue(reconnecting || Boolean(checkingSubmission), followingUpdate ? updatePatience : outagePatience);
   const download =
     (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
-  const lastConfirmed = coreStage && !download ? `Last step · ${coreStage}` : undefined;
   const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
   const hostRecovery = server.state === 'recovery' && !automaticReturn && !job;
   const interrupted = kind !== 'restore' && core?.phase === 'failed';
@@ -716,8 +733,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   );
   const terminalHelp = (
     <p className="recovery-terminal">
-      On the server, run {interrupted ? <code>orbis</code> : <code>orbis status</code>}
-      {interrupted ? ' to recover and start Orbis.' : '.'}
+      On the server, run <code>orbis</code> to recover and start Orbis.
     </p>
   );
   const report = interrupted && core && failure?.id === core.id && failure.targetTag === core.targetTag ? failure : null;
@@ -753,9 +769,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         ? 'Waiting to start.'
         : preparingUpdateDetail;
   } else if (reconnecting) {
-    progressStatus = core && !download ? 'Reconnecting' : undefined;
-    progressDetail = core ? lastConfirmed : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
+    progressStatus = core && !download ? coreStage : undefined;
+    progressDetail = core ? undefined : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
   }
+  if (overdue) progressDetail = 'This is taking longer than usual.';
   const title =
     restoration?.title ??
     (kind !== 'restore' && core
@@ -838,7 +855,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
               <dd>{core.id}</dd>
             </dl>
           ) : download ? (
-            <UpdateDownloadProgress value={download} lastReported={reconnecting} />
+            <UpdateDownloadProgress value={download} />
           ) : undefined
         }
         active={
@@ -863,21 +880,14 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             >
               Back to Updates
             </Button>
-          ) : interrupted || hostRecovery || reconnecting || checkingSubmission || (followingUpdate && signInRequired) ? (
+          ) : interrupted || hostRecovery || overdue ? (
             <>
-              {followingUpdate && signInRequired ? (
-                <Button asChild>
-                  <a href="/login" target="_blank" rel="noreferrer">
-                    Sign in to check progress
-                  </a>
-                </Button>
-              ) : null}
               {recoveryLink}
-              {interrupted || hostRecovery || reconnecting ? terminalHelp : null}
+              {overdue ? null : terminalHelp}
             </>
-          ) : kind === 'restore' ? (
+          ) : kind === 'restore' && job ? (
             <>
-              {job?.canCancel ? (
+              {job.canCancel ? (
                 <Button
                   variant="outline"
                   onClick={() => {
@@ -888,16 +898,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                   Stop restore
                 </Button>
               ) : null}
-              {matchingTerminal && !continuity.departing && job?.status === 'rolled-back' ? (
+              {matchingTerminal && !continuity.departing && job.status === 'rolled-back' ? (
                 <Button disabled={actionBusy} onClick={() => void continueRollback()}>
                   Continue
                 </Button>
-              ) : null}
-              {hostRecovery ? (
-                <>
-                  {recoveryLink}
-                  {terminalHelp}
-                </>
               ) : null}
             </>
           ) : undefined

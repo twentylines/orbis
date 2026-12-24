@@ -89,12 +89,11 @@ it('revokes all account streams without disconnecting a different account', asyn
   for (const subscription of subscriptions) subscription.unsubscribe();
 });
 
-it.each(['delete', 'clear', 'expiry'] as const)('releases an idle revoked stream within one second after %s', async (action) => {
+it.each(['delete', 'expiry'] as const)('releases an idle revoked stream within one second after %s', async (action) => {
   const session = await sessions.createSession(1);
   const complete = vi.fn();
   const subscription = controller.appEvents(browser(session)).subscribe({ complete });
   if (action === 'delete') await sessions.deleteSession(session);
-  if (action === 'clear') cache.clear();
   if (action === 'expiry') cache.set(`session:${session}`, '1', 0.5);
   await vi.advanceTimersByTimeAsync(1000);
   expect(subscription.closed).toBe(true);

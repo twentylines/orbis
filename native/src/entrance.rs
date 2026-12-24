@@ -9,17 +9,31 @@ use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::http::refuse;
+use crate::json::Json;
 
 pub const ROUTES: &str = "traefik/dynamic/orbis-sentinel.yml";
+const READ_BY_PROXY: &str = "/etc/traefik/dynamic/orbis-sentinel.yml";
 const PORT: u16 = 18_990;
 const ACCEPTED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const SPACE: usize = unsafe { libc::CMSG_SPACE(size_of::<libc::c_int>() as u32) } as usize;
+
+/// Earlier versions gave some proxies a folder elsewhere, and a route that the proxy does not read leads nowhere.
+pub fn routes_file(proxy: &Value, root: &Path) -> PathBuf {
+    let mounts = proxy["Mounts"].each().filter_map(|mount| {
+        let inside = Path::new(READ_BY_PROXY)
+            .strip_prefix(mount["Destination"].as_str()?)
+            .ok()?;
+        Some((inside, Path::new(mount["Source"].as_str()?)))
+    });
+    let closest = mounts.min_by_key(|(inside, _)| inside.components().count());
+    closest.map_or_else(|| root.join(ROUTES), |(inside, source)| source.join(inside))
+}
 
 /// Only a thread that is thrown away afterwards changes its network.
 pub fn open(process: i64) -> io::Result<TcpListener> {
@@ -213,6 +227,30 @@ mod tests {
         without_hopeless_certificates(&mut new);
         assert_eq!(new, labels("orbis.some-family.net"));
         assert!(routes(Some("orbis.some-family.net"), None, None).contains("myresolver"));
+    }
+
+    #[test]
+    fn the_route_goes_where_the_proxy_reads_it() {
+        let root = Path::new("/srv/orbis");
+        let mount = |source: &str, target: &str| json!({ "Source": source, "Destination": target });
+        let file = |mounts: Value| routes_file(&json!({ "Mounts": mounts }), root);
+        let usual = root.join(ROUTES);
+        assert_eq!(file(json!([])), usual);
+        assert_eq!(
+            file(json!([mount("/etc/traefik-backup", "/etc/traefik-backup")])),
+            usual
+        );
+        assert_eq!(file(json!([mount("/srv/orbis/traefik", "/etc/traefik")])), usual);
+        let mut mounts = json!([mount("/old/shared", "/shared"), mount("/old/config", "/etc/traefik")]);
+        assert_eq!(
+            file(mounts.clone()),
+            Path::new("/old/config/dynamic/orbis-sentinel.yml")
+        );
+        mounts
+            .as_array_mut()
+            .unwrap()
+            .push(mount("/new", "/etc/traefik/dynamic"));
+        assert_eq!(file(mounts), Path::new("/new/orbis-sentinel.yml"));
     }
 
     #[test]

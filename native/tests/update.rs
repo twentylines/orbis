@@ -55,7 +55,14 @@ impl Drop for Lab {
 }
 
 fn clear() {
-    for name in podman(&["ps", "-aq", "--filter", "name=^(runtipi|lab-app)"]).lines() {
+    for name in podman(&[
+        "ps",
+        "-aq",
+        "--filter",
+        "name=^(runtipi|lab-app|orbis-sentinel-console)",
+    ])
+    .lines()
+    {
         podman(&["rm", "-f", "-t", "0", name]);
     }
     podman(&[
@@ -426,4 +433,26 @@ fn installs_over_anything_and_always_ends_with_a_working_version() {
         .unwrap()
         .replace('\'', "");
     assert!(podman(&["exec", DATABASE, "env"]).contains(&secret) && podman(&["exec", CORE, "env"]).contains(&secret));
+
+    // Sentinel was away before too, and the page of Beta 1 answers in its place.
+    podman(&["rm", "-f", "-t", "0", PROXY]);
+    let port = format!("-p={PORT}:80");
+    let mut words = vec!["run", "-d", "--name", PROXY, "--network", "runtipi_tipi_main_network"];
+    let labels = ["project=runtipi", "service=runtipi-reverse-proxy"].map(|one| format!("com.docker.compose.{one}"));
+    words.extend(labels.iter().flat_map(|label| ["--label", label]));
+    words.extend([port.as_str(), "localhost/orbis-lab-web:2"]);
+    let old = podman(&words);
+    let page = "orbis-sentinel-console";
+    bystander(&["run", "-d", "--label", "io.orbis.sentinel.console=1"], page);
+    let proxy = || podman(&["inspect", "-f", "{{.Id}} {{.State.Status}}", PROXY]);
+    let bad = package_with(&lab.base, "9.0.5", "core:bad", "web:2");
+    lab.install(&units, &bad, "away-bad").unwrap_err();
+    assert_eq!((proxy(), state(page)), (format!("{old} running"), "running".into()));
+    assert_eq!(lab.last().notes, Vec::<String>::new());
+    lab.install(&units, &alone, "away").unwrap();
+    let last = lab.last();
+    assert_eq!((last.state, last.notes.len()), (State::Complete, 1), "{:?}", last.notes);
+    assert!(last.notes[0].contains("Sentinel does not answer"), "{:?}", last.notes);
+    assert_eq!(proxy(), format!("{old} running"));
+    assert_eq!(podman(&["ps", "-aq", "--filter", &format!("name={page}")]), "");
 }

@@ -462,7 +462,8 @@ impl Guard {
         let stack = self.orbis().stack()?;
         let proxy = stack.iter().find(|item| item.is(power::PROXY));
         let id = &proxy.ok_or(io::ErrorKind::NotFound)?.id;
-        let process = self.setup.docker.inspect(id)?["State"]["Pid"].as_i64().unwrap_or(0);
+        let proxy = self.setup.docker.inspect(id)?;
+        let process = proxy["State"]["Pid"].as_i64().unwrap_or(0);
         if process <= 1 {
             return Err(refuse("The proxy is not running"));
         }
@@ -475,7 +476,7 @@ impl Guard {
             host("LOCAL_DOMAIN").as_deref(),
             tailnet.as_deref(),
         );
-        let file = self.setup.root.join(entrance::ROUTES);
+        let file = entrance::routes_file(&proxy, &self.setup.root);
         if std::fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
             crate::files::replace(&file, text.as_bytes(), 0o644)?;
         }

@@ -1,5 +1,7 @@
 import type { SmartToolsPlan } from '@runtipi/common/schemas/drive-health';
 import http from 'node:http';
+import { notifyClientStatusChanged } from '@/common/restoration-status';
+import { followUpdate } from '@/common/update-gate';
 import path from 'node:path';
 import { BadRequestException, HttpException, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { gt, valid } from 'semver';
@@ -550,7 +552,9 @@ export class HostUpdatesService {
   async apply(id: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<{ jobId: string; state: string }> {
     const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable, selection);
     this.plans.delete(planId);
-    return this.call('/v1/apply', { planId });
+    const accepted = await this.call<{ jobId: string; state: string }>('/v1/apply', { planId });
+    void followUpdate(notifyClientStatusChanged).then(notifyClientStatusChanged);
+    return accepted;
   }
 
   recover(jobId: unknown): Promise<{ jobId: string; state: string }> {

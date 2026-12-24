@@ -214,7 +214,7 @@ describe('host update Unix socket transport', () => {
       const applyCalls = transport.mock.calls.filter(([options]) => typeof options === 'object' && 'path' in options && options.path === '/v1/apply');
       expect(applyCalls).toHaveLength(1);
       expect(applyCalls[0]?.[0]).toEqual(expect.objectContaining({ method: 'POST', signal: expect.any(AbortSignal) }));
-      expect(deadline).toHaveBeenLastCalledWith(120_000);
+      expect(deadline).toHaveBeenNthCalledWith(1, 120_000);
     } finally {
       transport.mockRestore();
       deadline.mockRestore();

@@ -301,6 +301,24 @@ for (const kind of ['another account', 'signed out', 'fewer rights'] as const) {
   signedIn = account;
   session = { isLoggedIn: true };
 }
+// A short silence belongs to every update. Only a long one is worth a way out.
+{
+  const patience = window.setTimeout;
+  Object.assign(window, { setTimeout: (run: () => void, time?: number) => patience(run, time === 20_000 ? 100 : time) });
+  const tab = await dashboard();
+  shared = 503;
+  await poll();
+  expect(scenes.at(-1)).toMatchObject({ open: true, title: 'Reconnecting to Orbis' });
+  expect(scenes.at(-1)?.actions).toBeFalsy();
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'This is taking longer than usual.' });
+  expect(scenes.at(-1)?.actions).toBeTruthy();
+  shared = { state: 'idle' };
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(false);
+  await act(async () => tab.unmount());
+  Object.assign(window, { setTimeout: patience });
+}
 // A request that never arrived must not hold the tab forever, and is never sent again.
 {
   const tab = await dashboard();
@@ -319,9 +337,11 @@ for (const kind of ['another account', 'signed out', 'fewer rights'] as const) {
   expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking update status.' });
   const realNow = Date.now;
   Date.now = () => realNow() + 136_000;
+  // Whoever is no longer signed in continues at the login page.
+  left = undefined;
   hostStatus = 401;
   await poll();
-  expect(scenes.at(-1)).toMatchObject({ open: true, detail: 'Checking update status.' });
+  expect(left).toMatchObject({ address: '/login' });
   hostStatus = 200;
   hostJob = { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', targetTag: 'v0.9.1', state: 'complete', phase: 'complete' };
   await poll();
@@ -478,7 +498,10 @@ for (const kind of ['active', 'terminal-hint', 'reported', 'cached', 'failed', '
     expect(childRenders).toBe(0);
   } else if (kind === 'active' || kind === 'terminal-hint' || kind === 'reported') {
     expect(open?.title).toBe('Orbis 0.9.2');
-    expect(open?.status).toBe(kind === 'reported' ? 'Starting Orbis' : 'Reconnecting');
+    // What Orbis was doing last still holds, and nobody has to do anything about it.
+    expect(open?.status).toBe({ reported: 'Starting Orbis', active: 'Downloading Orbis', 'terminal-hint': 'Finishing the update' }[kind]);
+    expect(open?.detail).toBeUndefined();
+    expect(open?.actions).toBeFalsy();
     expect(open?.variant).toBe('update');
     expect(open?.progress).toBeUndefined();
     expect(childRenders).toBe(0);
@@ -567,7 +590,7 @@ for (const kind of ['submitted-before-reply', 'unrelated-progress', 'matched-pro
     );
   });
   const matched = kind === 'matched-progress' || kind === 'matched-terminal';
-  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Reconnecting' : 'Preparing update';
+  const status = kind === 'matched-progress' ? 'Starting Orbis' : kind === 'matched-terminal' ? 'Finishing the update' : 'Preparing update';
   expect(lastOpen()).toMatchObject({ title: 'Orbis 0.9.2', status, variant: 'update' });
   if (!matched) expect(lastOpen()?.detail).toBe('Checking update status.');
   expect(Boolean(readSubmittedCoreUpdate())).toBe(!matched);

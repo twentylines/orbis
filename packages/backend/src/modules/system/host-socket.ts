@@ -2,6 +2,7 @@ import http from 'node:http';
 import path from 'node:path';
 
 type Endpoint =
+  | '/v1/status'
   | '/v1/telemetry'
   | '/v1/processes'
   | '/v1/sensors'

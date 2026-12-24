@@ -11,6 +11,8 @@ import { AppModule } from './app.module';
 import { AppService } from './app.service';
 import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
+import { notifyClientStatusChanged } from './common/restoration-status';
+import { followUpdate } from './common/update-gate';
 import { installVerifiedIngress } from './common/verified-ingress';
 import { ConfigurationService } from './core/config/configuration.service';
 import { TransferIngress } from './modules/host-transfer/transfer-ingress';
@@ -66,6 +68,7 @@ async function bootstrap() {
 
   await setupSwagger(app);
 
+  await followUpdate(notifyClientStatusChanged);
   await app.listen(3000);
   appService.refreshCatalogueAfterListen();
 }

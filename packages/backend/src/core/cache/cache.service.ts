@@ -72,7 +72,11 @@ export class CacheService {
     }
   }
 
-  public clear() {
-    prepareCached(this.db, 'DELETE FROM keyv').run();
+  /** Whoever is signed in stays signed in, here and in protected apps. */
+  public clearExceptSessions() {
+    prepareCached(
+      this.db,
+      `DELETE FROM keyv WHERE key NOT LIKE 'session:%' AND key NOT LIKE 'browser-session:%' AND key NOT LIKE 'forward-auth-%' AND key NOT LIKE 'totp%'`,
+    ).run();
   }
 }

@@ -597,16 +597,24 @@ fn only_the_link_itself_is_removed() {
 fn a_version_without_sentinel_is_not_kept() {
     let server = Server::new("sentinel");
     let package = server.package();
-    server.fake.sentinel.store(false, Ordering::SeqCst);
-    // The dashboard did not answer before, so nothing is expected of it.
-    let core = server.fake.id(CORE).unwrap();
-    server.fake.running.lock().unwrap().retain(|id| *id != core);
     let before = server.see();
+    let gone = server.fake.sentinel.clone();
+    *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+        if call.starts_with("rename") {
+            gone.store(false, Ordering::SeqCst);
+        }
+    }));
     let error = server.install(&package).unwrap_err().to_string();
     assert!(error.contains("Sentinel does not answer"), "{error}");
     same(&before, &server.see(), "sentinel");
-    server.fake.sentinel.store(true, Ordering::SeqCst);
+
+    // It is still away, which is no reason to stay on the old version.
     server.install(&package).unwrap();
+    let told = change::result(&server.place.state, "a").unwrap().notes;
+    assert!(
+        told.len() == 1 && told[0].contains("Sentinel does not answer"),
+        "{told:?}"
+    );
     server.assert_updated();
 }
 

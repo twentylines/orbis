@@ -4,6 +4,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { Subject } from 'rxjs';
 import { ResetState } from '@/modules/system-reset/reset-state';
 import { DATA_DIR } from './constants';
+import { currentUpdate, openDuringUpdate, updateHoldsOrbis } from './update-gate';
 import { currentResetStep, recoverySessionRoute, resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
 
 const clientStatusChanges = new Subject<undefined | 'host-shutdown' | 'orbis-shutdown'>();
@@ -33,12 +34,17 @@ export const notifyClientStatusChanged = () => {
   });
 };
 
-/** Updates and restores replace this process, so whoever answers in its place reports those. */
-export type OperationStatus = { state: 'idle' } | { state: 'resetting'; stage: 'preparing' | 'resetting' | 'recovering' };
+export type OperationStatus =
+  | { state: 'idle' }
+  | { state: 'resetting'; stage: 'preparing' | 'resetting' | 'recovering' }
+  | ({ state: 'updating' | 'downgrading' } & NonNullable<ReturnType<typeof currentUpdate>>);
 
 export async function readOperationStatus(readReset = () => new ResetState(DATA_DIR).read()): Promise<OperationStatus> {
   if (resetRecoveryHeld()) return { state: 'resetting', stage: 'recovering' };
-  if (!resetOperationActive()) return { state: 'idle' };
+  if (!resetOperationActive()) {
+    const update = currentUpdate();
+    return update ? { state: update.operation === 'update' ? 'updating' : 'downgrading', ...update } : { state: 'idle' };
+  }
   const reset = await readReset().catch(() => null);
   return { state: 'resetting', stage: reset?.phase === 'prepared' ? 'preparing' : 'resetting' };
 }
@@ -63,7 +69,12 @@ export async function restorationMiddleware(request: Request, response: Response
     if (step && snapshot.status.state === 'resetting' && snapshot.status.stage !== 'recovering') response.setHeader('X-Orbis-Reset-Step', step);
     return response.json(snapshot);
   }
-  if (!resetOperationActive() && !resetRecoveryHeld()) return next();
+  if (!resetOperationActive() && !resetRecoveryHeld()) {
+    if (!updateHoldsOrbis() || !pathname.startsWith('/api/') || openDuringUpdate(request, pathname)) return next();
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Retry-After', '2');
+    return response.status(503).json({ statusCode: 503, code: 'ORBIS_UPDATE_IN_PROGRESS', message: 'Orbis is being updated.' });
+  }
   if (!pathname.startsWith('/api/') || recoverySessionRoute(request.method, pathname)) return next();
   const open =
     request.method === 'GET'

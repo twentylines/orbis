@@ -26,6 +26,14 @@ describe('Cached session enumeration', () => {
     expect(cache.get('session:42:other')).toBe('session:other');
   });
 
+  it('forgets everything but who is signed in when the version changes', () => {
+    const sessions = ['session:one', 'session:41:one', 'browser-session:one', 'forward-auth-session:two', 'forward-auth-by-session:one:session:two'];
+    for (const key of [...sessions, 'en', 'app-embedding:demo']) cache.set(key, 'kept');
+    cache.clearExceptSessions();
+    expect(sessions.map((key) => cache.get(key))).toEqual(sessions.map(() => 'kept'));
+    expect([cache.get('en'), cache.get('app-embedding:demo')]).toEqual([undefined, undefined]);
+  });
+
   it('returns an empty list only when the database successfully has no matches', async () => {
     await expect(cache.getByPrefix('session:41:')).resolves.toEqual([]);
   });

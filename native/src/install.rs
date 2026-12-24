@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::change::{self, Change, Record, State, Turn, Undo, now, remove};
 use crate::containers::{self, Definition, renew};
 use crate::docker::{Container, Docker, found};
-use crate::entrance::ROUTES;
+use crate::entrance::{ROUTES, routes_file};
 use crate::files::{self, real};
 use crate::fresh::{self, Wanted};
 use crate::hold;
@@ -106,6 +106,8 @@ struct Plan {
     product: Product,
     /// The usual address answered before the change, so it must answer afterwards.
     answered: bool,
+    /// The same for Sentinel.
+    reachable: bool,
     /// Data that nothing here may remove, wherever it really is.
     data: Vec<PathBuf>,
     /// Apps that Beta 1 stopped are known here too now, or there were none.
@@ -193,6 +195,11 @@ pub enum Page {
     Sentinel,
     /// The part of Sentinel that can do something, asked through the page.
     Guard,
+}
+
+/// Beta 1 kept the page of Sentinel in a container of its own.
+fn is_old_sentinel(container: &Container) -> bool {
+    container.is("orbis-sentinel-console") && container.label("io.orbis.sentinel.console").is_some()
 }
 
 pub fn answers(ports: &Ports, page: Page) -> bool {
@@ -384,6 +391,7 @@ impl Installer<'_> {
         require_spaces(&[(beside, size(&database)), (&self.place.state, rest)])?;
         Ok(Plan {
             answered: !fresh && answers(&ports, Page::Dashboard),
+            reachable: !fresh && answers(&ports, Page::Sentinel),
             data: [root.clone(), crate::backup::app_data(self.docker, &root)?]
                 .into_iter()
                 .chain(["backups"].into_iter().chain(SAVED).map(|part| root.join(part)))
@@ -492,6 +500,11 @@ impl Installer<'_> {
         let orbis = self.orbis(Some(plan.root.clone()));
         let changing = |name: &str| plan.parts.iter().any(|part| part.name == name && part.new.is_some());
         let (mut live, mut writers, mut proxy) = (Vec::new(), Vec::new(), None);
+        // Its answers would pass for those of the new Sentinel.
+        let old_page = self.docker.list()?.into_iter().find(is_old_sentinel);
+        if let Some(page) = old_page.as_ref().filter(|page| !page.stopped()) {
+            live.push(page.id.clone());
+        }
         for name in [DATABASE, QUEUE, CORE, PROXY] {
             let part = plan.parts.iter().find(|part| part.name == name);
             let Some(known) = part.map_or(plan.queue.as_ref(), |part| part.old.as_ref()) else {
@@ -524,10 +537,20 @@ impl Installer<'_> {
         orbis.announce("update");
         // The dashboard goes first, and what looks stopped is stopped as well. The proxy stays up while it can, so
         // Sentinel has the usual address during the change.
+        let halt = |name: &str, id: &str| {
+            let grace = match name {
+                DATABASE => 60,
+                CORE | QUEUE | PROXY => 15,
+                _ => 2,
+            };
+            let halted = self.docker.halt(id, grace);
+            halted.map_err(|error| refuse(format!("{name} could not be stopped: {error}")))
+        };
         for (name, id) in writers.iter().rev().chain(&proxy) {
-            self.docker
-                .halt(id, if *name == DATABASE { 60 } else { 15 })
-                .map_err(|error| refuse(format!("{name} could not be stopped: {error}")))?;
+            halt(name, id)?;
+        }
+        if let Some(page) = &old_page {
+            halt("The earlier Sentinel page", &page.id)?;
         }
 
         record.step("save", Duration::from_secs(1800))?;
@@ -602,12 +625,21 @@ impl Installer<'_> {
         if expected && !dashboard_answers(self.docker, &plan.ports) {
             return Err(refuse("The new version runs but does not answer at the usual address."));
         }
-        self.sentinel_answers(plan)?;
+        // Every way to help Sentinel takes time of its own.
+        record.step("check", Duration::from_secs(300))?;
+        if let Err(problem) = self.sentinel_answers(plan) {
+            let dashboard = || answers(&plan.ports, Page::Dashboard);
+            let alone = !files::wait_for(self.patience.min(Duration::from_secs(20)), 250, dashboard);
+            if plan.reachable || plan.fresh || alone {
+                return Err(problem);
+            }
+            // It was away before as well, and going back would not bring it back.
+            record.write(|change| change.notes.push(problem.to_string()))?;
+        }
         self.keep_waiting_apps(record, plan)
     }
 
-    /// Sentinel takes its own address a moment after the proxy starts. No version is final without this way back, whether
-    /// the dashboard answers or not, and whatever was there before.
+    /// Sentinel takes its own address a moment after the proxy starts.
     fn sentinel_answers(&self, plan: &Plan) -> io::Result<()> {
         let ready = || answers(&plan.ports, Page::Sentinel) && answers(&plan.ports, Page::Guard);
         if files::wait_for(self.patience.min(Duration::from_secs(10)), 250, ready) {
@@ -615,6 +647,11 @@ impl Installer<'_> {
         }
         let parts = ["orbis-guard.socket", "orbis-sentinel.service"].map(str::to_owned);
         let restarted = self.units.manage("restart", &parts);
+        if files::wait_for(self.patience.min(Duration::from_secs(20)), 250, ready) {
+            return Ok(());
+        }
+        // A proxy that missed the new route reads it when it starts.
+        let _ = self.docker.restart(PROXY, 5);
         if files::wait_for(self.patience.min(Duration::from_secs(20)), 250, ready) {
             return Ok(());
         }
@@ -697,6 +734,13 @@ impl Installer<'_> {
         }
         // Taken back only once the program that keeps writing it has stopped.
         record.keep(&plan.root.join(ROUTES))?;
+        let proxy = plan.parts.iter().find(|part| part.name == PROXY);
+        if let Some(old) = proxy.and_then(|part| part.old.as_ref()) {
+            let file = routes_file(old, &plan.root);
+            if file != plan.root.join(ROUTES) {
+                record.keep(&file)?;
+            }
+        }
         let stoppable: Vec<String> = names.iter().filter(|name| *name != units::RESCUE).cloned().collect();
         record.can_undo(Undo::StopUnits {
             units: stoppable.clone(),
@@ -774,11 +818,9 @@ impl Installer<'_> {
                     [CORE, DATABASE, PROXY].contains(&service)
                         && container.names.iter().any(|name| name.starts_with(&start))
                 });
-            // Sentinel answers for itself now, and Host carries its own traffic.
-            let sentinel =
-                container.is("orbis-sentinel-console") && container.label("io.orbis.sentinel.console").is_some();
+            // Host carries its own traffic now.
             let tailnet = container.label("com.twentylines.orbis.tailnet.root").is_some();
-            if replaced || sentinel || tailnet || is_leftover(&container) {
+            if replaced || is_old_sentinel(&container) || tailnet || is_leftover(&container) {
                 let _ = self.docker.force_remove(&container.id);
             }
         }
