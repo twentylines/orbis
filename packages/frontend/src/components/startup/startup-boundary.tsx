@@ -165,6 +165,7 @@ export function StartupBoundary({
       homeTarget && !firstSetup && !operationBoot.operation && sessionTransition !== 'logging-out' && sessionTransition !== 'preparing-orbis';
     const ordinaryLogin =
       authTarget && !desktopTarget && window.location.pathname === '/login' && !sessionTransition && !firstSetup && !operationBoot.operation;
+    const directPage = desktopTarget && !homeTarget && !sessionTransition && !firstSetup && !operationBoot.operation;
     const tileEntrance = ordinaryHome && !reduced;
     if (
       morph &&
@@ -206,13 +207,13 @@ export function StartupBoundary({
       }
       if (sessionTransition === 'creating-account') setPhase('revealing');
       else if (tileEntrance) setPhase(morph && !morph.cancelled ? 'finishing' : 'revealing');
-      else timer = window.setTimeout(() => setPhase('finishing'), 0);
+      else timer = window.setTimeout(() => setPhase(directPage ? 'revealing' : 'finishing'), 0);
     };
     const finishLoading = () => {
       if (readinessResuming.current) {
         setWorkspaceSlow(false);
         setPhase('complete');
-      } else if (!tileEntrance && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);
+      } else if (!tileEntrance && !directPage && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);
       else reveal();
     };
     const appearanceTransition = new AbortController();
