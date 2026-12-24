@@ -1,3 +1,5 @@
+import { linkDrop } from './link-drop';
+
 const hidden = 'data-orbis-href';
 
 const show = (link: Element) => {
@@ -9,7 +11,6 @@ const show = (link: Element) => {
 };
 
 const hide = (link: HTMLAnchorElement) => {
-  if (link.origin !== window.location.origin || link.hasAttribute('download')) return;
   if (link === document.activeElement && link.matches(':focus-visible')) return;
   const added = Object.entries({ role: 'link', tabindex: '0' }).filter(([name]) => !link.hasAttribute(name));
   for (const [name, value] of added) link.setAttribute(name, value);
@@ -18,20 +19,33 @@ const hide = (link: HTMLAnchorElement) => {
   link.removeAttribute('href');
 };
 
+/** Where a link to another site goes. Apps on this server are not another site. */
+export const otherSite = ({ protocol, hostname }: HTMLAnchorElement) =>
+  /^https?:$/.test(protocol) && hostname !== window.location.hostname ? hostname.replace(/^www\./, '') : undefined;
+
 /**
- * Browsers show the address of a hovered link in a bubble over the page. Links within Orbis
- * give theirs up while the mouse rests on them, and have it back before anything uses it.
+ * Browsers show the address of a hovered link in a bubble over the page. Links give theirs up
+ * while the mouse rests on them, and have it back before anything uses it. A link to another
+ * site says so in a drop of its own.
  */
 export function quietLinks(target: Document = document) {
   const over = (event: PointerEvent) => {
     if (event.pointerType !== 'mouse' || !(event.target instanceof Element)) return;
     const link = event.target.closest<HTMLAnchorElement>('a[href]');
-    if (link) hide(link);
+    if (!link) return;
+    const site = otherSite(link);
+    hide(link);
+    if (site) linkDrop().enter(link, site, event.clientX);
   };
+  const move = (event: PointerEvent) => linkDrop().move(event.clientX);
+  const leave = () => linkDrop().leave();
   const out = (event: PointerEvent) => {
     if (!(event.target instanceof Element)) return;
     const link = event.target.closest(`[${hidden}]`);
-    if (link && !(event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) show(link);
+    if (link && !(event.relatedTarget instanceof Node && link.contains(event.relatedTarget))) {
+      show(link);
+      leave();
+    }
   };
   const use = (event: Event) => {
     if (event instanceof PointerEvent && event.type === 'pointerdown' && event.button === 0 && !event.ctrlKey) return;
@@ -43,10 +57,17 @@ export function quietLinks(target: Document = document) {
   const uses = ['pointerdown', 'click', 'auxclick', 'contextmenu', 'keydown'] as const;
   target.addEventListener('pointerover', over, true);
   target.addEventListener('pointerout', out, true);
+  target.addEventListener('pointermove', move, { capture: true, passive: true });
+  target.addEventListener('pointerdown', leave, true);
+  target.addEventListener('scroll', leave, { capture: true, passive: true });
   for (const name of uses) target.addEventListener(name, use, true);
   return () => {
     target.removeEventListener('pointerover', over, true);
     target.removeEventListener('pointerout', out, true);
+    target.removeEventListener('pointermove', move, true);
+    target.removeEventListener('pointerdown', leave, true);
+    target.removeEventListener('scroll', leave, true);
+    linkDrop().remove();
     for (const name of uses) target.removeEventListener(name, use, true);
     for (const link of target.querySelectorAll(`[${hidden}]`)) show(link);
   };

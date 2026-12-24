@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { quietLinks } from './quiet-links';
+import { dropOutline } from './link-drop';
+import { otherSite, quietLinks } from './quiet-links';
 
 let stop: () => void;
 const pointer = (type: string, node: Element, init: PointerEventInit = {}) =>
@@ -7,7 +8,7 @@ const pointer = (type: string, node: Element, init: PointerEventInit = {}) =>
 const link = (id: string) => document.getElementById(id) as HTMLAnchorElement;
 
 beforeEach(() => {
-  document.body.innerHTML = `<a id="own" href="/apps"><span id="inner">Apps</span></a><a id="other" href="https://example.com/">Other</a>`;
+  document.body.innerHTML = `<a id="own" href="/apps"><span id="inner">Apps</span></a><a id="other" href="https://www.example.com/">Other</a>`;
   stop = quietLinks();
 });
 afterEach(() => stop());
@@ -42,8 +43,25 @@ test('a click finds the address', () => {
   expect(seen).toHaveBeenCalledWith('/apps');
 });
 
-test('links to other sites and touches are left alone', () => {
-  pointer('pointerover', link('other'));
+test('a touch leaves links alone', () => {
   pointer('pointerover', link('own'), { pointerType: 'touch' });
-  expect(link('other').hasAttribute('href') && link('own').hasAttribute('href')).toBe(true);
+  expect(link('own').hasAttribute('href')).toBe(true);
+});
+
+test('only links to another site name it', () => {
+  expect(otherSite(link('own'))).toBeUndefined();
+  expect(otherSite(link('other'))).toBe('example.com');
+  link('other').href = `http://${window.location.hostname}:8123/`;
+  expect(otherSite(link('other'))).toBeUndefined();
+  link('other').href = 'mailto:someone@example.com';
+  expect(otherSite(link('other'))).toBeUndefined();
+});
+
+test('the drop never draws an impossible outline', () => {
+  for (const out of [0, 0.05, 0.5, 1, 1.3])
+    for (const lean of [-60, 0, 60]) {
+      const { path, centre } = dropOutline(out, 90, lean, 12);
+      expect(path).not.toMatch(/NaN|Infinity|A-/);
+      expect(centre).toBeLessThanOrEqual(0);
+    }
 });

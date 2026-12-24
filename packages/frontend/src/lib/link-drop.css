@@ -1,0 +1,46 @@
+.orbis-link-drop {
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  color: var(--desktop-action-ink);
+  pointer-events: none;
+}
+
+.orbis-link-drop svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  fill: var(--desktop-action);
+  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 28%));
+}
+
+.orbis-link-drop span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: min(260px, 100vw - 40px);
+  overflow: hidden;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+  .orbis-link-drop {
+    color: CanvasText;
+    forced-color-adjust: none;
+  }
+
+  .orbis-link-drop svg {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+}

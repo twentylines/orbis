@@ -30,10 +30,10 @@ export class ArchiveService {
     const fileType = await spawnAsync('file', ['--brief', '--mime-type', sourceFile]);
     const mimeType = fileType.stdout.trim();
 
-    let args = ['-xzpf', sourceFile, '-C', destinationDir];
+    let args = ['--warning=no-timestamp', '-xzpf', sourceFile, '-C', destinationDir];
 
     if (mimeType === 'application/x-tar') {
-      args = ['-xpf', sourceFile, '-C', destinationDir];
+      args = ['--warning=no-timestamp', '-xpf', sourceFile, '-C', destinationDir];
     }
 
     this.logger.debug(`Extracting archive with args: tar ${args.join(' ')}`);

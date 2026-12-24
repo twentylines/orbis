@@ -203,6 +203,8 @@ describe('BackupManager real files and archives', () => {
     await write(path.join(appDataDir, 'database-backups', 'snapshot.bin'), binary);
     await write(path.join(appDataDir, 'backups', 'kept.txt'), 'application-owned backup\n');
     await write(path.join(appDataDir, '.hidden', 'space name.txt'), 'hidden file\n');
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    await fs.promises.utimes(path.join(appDataDir, '.hidden', 'space name.txt'), tomorrow, tomorrow);
     await manager.backupApp(appUrn);
     const backups = await manager.listBackupsByAppId(appUrn);
     expect(backups).toHaveLength(1);
