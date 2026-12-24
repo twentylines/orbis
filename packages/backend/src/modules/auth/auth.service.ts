@@ -279,7 +279,7 @@ export class AuthService {
       },
       plan: (user) => {
         const salt = user.salt || this.sessionManager.generateSalt();
-        const secret = TotpAuthenticator.generateSecret();
+        const secret = TotpAuthenticator.generateSecret(20);
         return {
           patch: { totpSecret: this.encryption.encrypt(secret, salt), salt },
           value: { uri: TotpAuthenticator.keyuri(user.username, 'Orbis', secret), key: secret },

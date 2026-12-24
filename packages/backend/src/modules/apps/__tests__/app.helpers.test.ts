@@ -327,6 +327,30 @@ describe('AppHelpers', () => {
       expect(generate).toHaveBeenCalledWith('RANDOM_VAR', 16, undefined);
     });
 
+    it.each([
+      ['a supplied value first', 'chosen', 'saved', 'chosen'],
+      ['the saved value when none is supplied', '', 'saved', 'saved'],
+      ['a new value when the saved one is blank', undefined, ' ', 'generated'],
+    ])('uses %s for a random field', async (_name, supplied, saved, expected) => {
+      appFilesManager.getInstalledAppInfo.mockResolvedValue({
+        ...mockAppInfo,
+        form_fields: [{ env_variable: 'TOKEN', label: 'Token', type: 'random', required: false }],
+      });
+      appFilesManager.getAppEnv.mockResolvedValue({ path: testAppEnv, content: `OTHER=1\r\nTOKEN=${saved}\r\n` });
+      vi.spyOn(envUtils, 'createRandomString').mockReturnValue('generated');
+      await appHelpers.generateEnvFile(testAppUrn, { TOKEN: supplied });
+      expect(writtenEnv().get('TOKEN')).toBe(expected);
+    });
+
+    it.each([
+      [undefined, '127.0.0.1:8080'],
+      [9100, '127.0.0.1:9100'],
+    ])('names the address of an app whose chosen port is %s', async (port, address) => {
+      appFilesManager.getInstalledAppInfo.mockResolvedValue(mockAppInfo);
+      await appHelpers.generateEnvFile(testAppUrn, { port });
+      expect(writtenEnv().get('APP_DOMAIN')).toBe(address);
+    });
+
     it('should write the transformed env map to file', async () => {
       // Arrange
       appFilesManager.getInstalledAppInfo.mockResolvedValue({

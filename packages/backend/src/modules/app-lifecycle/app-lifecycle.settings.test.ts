@@ -46,7 +46,13 @@ async function fixture() {
     status: 'running',
     config: { VALUE: 'original' },
   });
-  const info = createMockAppInfo({ id: 'fixture', urn, port: 17890, exposable: true });
+  const info = createMockAppInfo({
+    id: 'fixture',
+    urn,
+    port: 17890,
+    exposable: true,
+    form_fields: [{ env_variable: 'VALUE', label: 'Value', type: 'text', required: false }],
+  });
   const repository = mock<AppsRepository>();
   const jobs = mock<AppJobService>();
   const backups = mock<BackupManager>();
@@ -165,6 +171,21 @@ it('saves through the real handler, queue worker and command without holding the
   expect(f.validation.validateUpdateConfigSettings).toHaveBeenCalledTimes(2);
   expect(f.mutex.resourceLocks.size).toBe(0);
   expect((await f.tasks.read()).tasks[0]).toMatchObject({ id: saved.requestId, status: 'succeeded' });
+});
+
+it('needs no restart when the same settings are saved in another order', async () => {
+  const f = await fixture();
+  await f.save();
+  f.changeApp({ pendingRestart: false });
+  await f.save(Object.fromEntries(Object.entries(form).reverse()) as typeof form);
+  expect(f.getApp().pendingRestart).toBe(false);
+});
+
+it('keeps only settings that Orbis or the app knows', async () => {
+  const f = await fixture();
+  await f.save({ ...form, REMOVED_FIELD: 'old' } as typeof form);
+  expect(f.getApp().config).not.toHaveProperty('REMOVED_FIELD');
+  expect(f.getApp()).toMatchObject({ config: expect.objectContaining(form) });
 });
 
 it('refuses settings admission while a live app operation owns the lock', async () => {

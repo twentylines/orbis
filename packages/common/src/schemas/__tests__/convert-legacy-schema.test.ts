@@ -1,7 +1,26 @@
 import { describe, it, expect } from 'vitest';
-import { convertLegacyToYaml } from '../utils/convert-legacy-schema.js';
+import { parse, stringify } from 'yaml';
+import { convertLegacyToYaml, convertYamlToLegacy } from '../utils/convert-legacy-schema.js';
 
 describe('convertLegacyToYaml', () => {
+  it.each([undefined, 2])('keeps list and text health checks in both directions for schema %s', (schemaVersion) => {
+    const list = ['CMD', '/app/health check', '--header', 'X-Status: "ready now"', ''];
+    const text = 'curl -fsS http://localhost/health || exit 1';
+    const compose: unknown = parse(
+      stringify(
+        convertLegacyToYaml({
+          schemaVersion,
+          services: [
+            { name: 'list', image: 'app:latest', isMain: true, healthCheck: { test: list } },
+            { name: 'text', image: 'app:latest', healthCheck: { test: text } },
+          ],
+        }),
+      ),
+    );
+    expect(compose).toMatchObject({ services: { list: { healthcheck: { test: list } }, text: { healthcheck: { test: text } } } });
+    expect(convertYamlToLegacy(compose).services.map((service) => service.healthCheck?.test)).toEqual([list, text]);
+  });
+
   it('should correctly convert legacy JSON with overrides to YAML format', () => {
     const legacyJson = {
       services: [

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
@@ -37,9 +38,10 @@ export class GenerateAppEnvCommand extends AppLifecycleCommand {
       logger.info(`Regenerating app.env file for app ${appUrn}`);
       await this.ensureAppDir(appUrn, parsed);
       await appHelpers.generateEnvFile(appUrn, parsed);
+      const settings = getAppConfigUpdate(info, parsed);
       await repository.updateSettingsIfCurrent(app, {
-        ...getAppConfigUpdate(info, parsed),
-        pendingRestart: app.pendingRestart || JSON.stringify(app.config) !== JSON.stringify(parsed),
+        ...settings,
+        pendingRestart: app.pendingRestart || !isDeepStrictEqual(app.config, settings.config),
       });
 
       return { success: true, message: `App ${appUrn} env file regenerated successfully` };

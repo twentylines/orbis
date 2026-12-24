@@ -20,6 +20,15 @@ export class AppValidationService {
     private readonly logger: LoggerService,
   ) {}
 
+  private validateFieldValues(appInfo: AppInfo, form: ParsedForm) {
+    for (const field of appInfo.form_fields ?? []) {
+      const value = form[field.env_variable];
+      if (typeof value === 'string' && /[\r\n]/.test(value)) {
+        throw new TranslatableError('APP_ERROR_VALUE_LINE_BREAK', { field: field.label || field.env_variable });
+      }
+    }
+  }
+
   private validateDomainSettings(form: ParsedForm) {
     const { exposed, domain } = form;
 
@@ -120,6 +129,7 @@ export class AppValidationService {
 
   public async validateInstallSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId?: number) {
     assertUmbrelRuntimeAccess(appInfo, form);
+    this.validateFieldValues(appInfo, form);
     await this.validateDemoModeLimit(excludeAppId);
     this.validateDomainSettings(form);
     this.validateArchitecture(appUrn, appInfo);
@@ -131,6 +141,7 @@ export class AppValidationService {
 
   public async validateUpdateConfigSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId: number) {
     assertUmbrelRuntimeAccess(appInfo, form);
+    this.validateFieldValues(appInfo, form);
     this.validateDomainSettings(form);
     this.validateExposability(appUrn, appInfo, form);
     this.validateForceExpose(appUrn, appInfo, form.exposed);

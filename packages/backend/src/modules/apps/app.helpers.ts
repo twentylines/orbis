@@ -84,8 +84,9 @@ export class AppHelpers {
       const envVar = field.env_variable;
 
       if (field.type === 'random') {
-        if (existingAppEnvMap.has(envVar)) {
-          envMap.set(envVar, existingAppEnvMap.get(envVar) as string);
+        const chosen = [formValue, existingAppEnvMap.get(envVar)].find((value) => typeof value === 'string' && value.trim());
+        if (typeof chosen === 'string') {
+          envMap.set(envVar, chosen);
           continue;
         }
 
@@ -116,8 +117,9 @@ export class AppHelpers {
     envMap.set('APP_HOST', internalIp);
     envMap.set('APP_PROTOCOL', 'http');
 
-    if (config.port && form.port) {
-      envMap.set('APP_DOMAIN', `${internalIp}:${form.port}`);
+    const port = form.port ?? config.port;
+    if (port) {
+      envMap.set('APP_DOMAIN', `${internalIp}:${port}`);
     }
 
     if (form.exposedLocal) {

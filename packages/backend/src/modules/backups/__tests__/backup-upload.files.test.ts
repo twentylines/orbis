@@ -16,6 +16,7 @@ import type { AppsService } from '@/modules/apps/apps.service';
 import type { AppsRepository } from '@/modules/apps/apps.repository';
 import type { Request } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
 import { BackupManager } from '../backup.manager';
 import { BackupUploadStorage, type BackupUploadFile } from '../backup-upload.storage';
 
@@ -229,7 +230,12 @@ describe('Streamed backup uploads with real files and archives', () => {
       getUserComposeFile: async () => ({ path: path.join(directory, 'docker-compose.yml'), content: null }),
       getUserEnv: async () => ({ path: path.join(directory, 'app.env'), content: null }),
     } as unknown as AppFilesManager;
-    const service = new UserConfigService(files, {} as AppsRepository, {} as AppsService, filesystem);
+    const service = new UserConfigService(
+      files,
+      fromPartial<AppsRepository>({ getAppByUrn: async () => ({ id: 1 }) }),
+      {} as AppsService,
+      filesystem,
+    );
     const before = await fs.promises.lstat(outside, { bigint: true });
     await expect(service.updateUserConfig(appUrn, { dockerCompose: 'services: {}', appEnv: 'SETTING=updated' })).rejects.toThrow(
       'could not be saved',
@@ -252,7 +258,12 @@ describe('Streamed backup uploads with real files and archives', () => {
       getUserComposeFile: async () => ({ path: path.join(directory, 'docker-compose.yml'), content: null }),
       getUserEnv: async () => ({ path: path.join(directory, 'app.env'), content: null }),
     } as unknown as AppFilesManager;
-    const service = new UserConfigService(files, {} as AppsRepository, {} as AppsService, filesystem);
+    const service = new UserConfigService(
+      files,
+      fromPartial<AppsRepository>({ getAppByUrn: async () => ({ id: 1 }) }),
+      {} as AppsService,
+      filesystem,
+    );
     await service.updateUserConfig(appUrn, { dockerCompose: 'services: {}', appEnv: 'SETTING=updated' });
     for (const [name, contents] of [
       ['docker-compose.yml', 'services: {}'],

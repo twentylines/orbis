@@ -77,7 +77,7 @@ export class EnvUtils {
    */
   public envStringToMap = (envString: string) => {
     const envMap = new Map<string, string>();
-    const envArray = envString.split('\n');
+    const envArray = envString.split(/\r?\n/);
 
     for (const env of envArray) {
       if (env.startsWith('#')) continue;

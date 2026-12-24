@@ -629,7 +629,14 @@ describe('target app settings', () => {
 
   it('uses and saves the target exposure settings without changing the saved request', async () => {
     const f = fixture();
-    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, exposable: false, port: 8090 }));
+    f.files.getInstalledAppInfo.mockResolvedValue(
+      createMockAppInfo({
+        tipi_version: 2,
+        exposable: false,
+        port: 8090,
+        form_fields: [{ env_variable: 'EXTRA', label: 'Extra', type: 'text', required: false }],
+      }),
+    );
     const validator = new AppValidationService(f.apps, mock<ConfigurationService>(), mock<LoggerService>());
     f.validation.validateUpdateConfigSettings.mockImplementation((...args) => validator.validateUpdateConfigSettings(...args));
     const form = { exposed: true, exposedLocal: true, enableAuth: true, domain: 'example.test', openPort: false, EXTRA: 'keep' };
