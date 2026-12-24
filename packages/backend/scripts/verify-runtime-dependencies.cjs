@@ -115,6 +115,12 @@ const verifyTarFsRuntime = async (tarFs) => {
     assert.equal(metadata.version, entry.version);
   }
   const runtime = createRequire(path.join(root, 'runtime-probe.cjs'));
+  const webauthn = runtime('./webauthn.cjs');
+  const options = await webauthn.generateAuthenticationOptions({ rpID: 'example.test' });
+  assert.ok(options.challenge);
+  assert.equal(webauthn.decodeCredentialPublicKey(Uint8Array.of(0xa1, 3, 0x26)).get(3), -7);
+  assert.ok(runtime('./web-push.cjs').generateVAPIDKeys().publicKey);
+  assert.equal(runtime('./psl.cjs').parse('app.example.co.uk').domain, 'example.co.uk');
   const argon2 = runtime('argon2');
   const sample = 'Orbis image build check';
   const encoded = await argon2.hash(sample);
@@ -123,11 +129,34 @@ const verifyTarFsRuntime = async (tarFs) => {
   const Docker = runtime('dockerode');
   const docker = new Docker({ socketPath: '/var/run/docker.sock' });
   assert.equal(typeof docker.getContainer('runtime-probe').inspect, 'function');
-  assert.equal(typeof runtime('dockerode/lib/session'), 'function');
+  const session = runtime.resolve('dockerode/lib/session');
+  assert.equal(require.cache[session], undefined);
+  const stop = new Error('BuildKit session probe');
+  docker.modem.dial = (options, callback) => {
+    assert.equal(options.path, '/session');
+    callback(stop);
+  };
+  await assert.rejects(docker.buildImage(null, { version: '2' }), stop);
+  assert.equal(typeof require.cache[session].exports, 'function');
   const dockerRequire = createRequire(runtime.resolve('dockerode'));
   await verifyTarFsRuntime(dockerRequire('tar-fs'));
   const modemRequire = createRequire(createRequire(runtime.resolve('dockerode')).resolve('docker-modem'));
-  assert.equal(typeof modemRequire('ssh2').Client, 'function');
+  const ssh = modemRequire.resolve('./ssh');
+  assert.equal(require.cache[ssh], undefined);
+  const http = modemRequire('./http').http;
+  const request = http.request;
+  try {
+    http.request = () => {
+      throw stop;
+    };
+    for (const protocol of ['http', 'ssh']) {
+      const client = new Docker({ protocol, host: 'http://127.0.0.1', port: 2375 });
+      await assert.rejects(client.ping(), stop);
+      assert.equal(Boolean(require.cache[ssh]), protocol === 'ssh');
+    }
+  } finally {
+    http.request = request;
+  }
   const archives = verifyArchiveRuntime();
   process.stdout.write(
     `${JSON.stringify({ lockfileSha256: manifest.lockfileSha256, packages: manifest.packages.length, nativeHashVerified: true, dockerClientVerified: true, tarFsRoundTripVerified: true, ...archives, node: process.version, architecture: process.arch })}\n`,

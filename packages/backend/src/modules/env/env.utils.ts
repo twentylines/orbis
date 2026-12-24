@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '@/common/constants';
 import { Injectable } from '@nestjs/common';
-import webpush from 'web-push';
 
 type RandomFieldEncoding = 'hex' | 'base64';
 
 @Injectable()
 export class EnvUtils {
   public generateVapidKeys = () => {
+    const webpush: typeof import('web-push') = require('web-push');
     const vapidKeys = webpush.generateVAPIDKeys();
     return {
       publicKey: vapidKeys.publicKey,

@@ -200,6 +200,13 @@ it('refuses missing, wrong, removed and expired keys, and all keys after a new p
   expect((await send(second, request('ping'))).status).toBe(401);
 });
 
+it('serves many requests at once while the last use is being noted', async () => {
+  const key = await connect();
+  const answers = await Promise.all(Array.from({ length: 60 }, () => send(key, request('ping'))));
+  expect(answers.map((answer) => answer.status)).toEqual(Array(60).fill(200));
+  expect(await keys.list(3)).toMatchObject([{ lastUsedAt: expect.any(Number) }]);
+});
+
 it('stores only a fingerprint of the key and says so when the list is damaged', async () => {
   const key = await connect();
   const file = path.join(folder, 'state/agent-keys.json');

@@ -6,7 +6,7 @@ import { SHA256, UUID_V4, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, type OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { type } from 'arktype';
 import { UserRepository } from '../user/user.repository';
 import { AGENT_ACCESS, type AgentAccess } from './agent-tools';
@@ -37,7 +37,7 @@ type StoredKey = (typeof storedKeys.infer)['keys'][number];
 const accountBinding = (user: { id: number; password: string }) => sha256Hex(`${user.id}:${user.password}`);
 
 @Injectable()
-export class AgentKeysService {
+export class AgentKeysService implements OnModuleDestroy {
   private readonly writes = new KeyedQueue();
 
   constructor(
@@ -46,11 +46,15 @@ export class AgentKeysService {
     private readonly logger: LoggerService,
   ) {}
 
+  async onModuleDestroy() {
+    await this.writes.settled('keys');
+  }
+
   private file() {
     return path.join(this.config.get('directories').dataDir, 'state', 'agent-keys.json');
   }
 
-  private async read(): Promise<StoredKey[]> {
+  private async load(): Promise<StoredKey[]> {
     try {
       const file = await readPrivateFile(this.file(), { maximum: 64 * 1024 }).catch(absent);
       return file ? storedKeys.assert(JSON.parse(file.bytes.toString())).keys : [];
@@ -60,9 +64,14 @@ export class AgentKeysService {
     }
   }
 
+  /** Waits for a write in progress, because a file that is just being replaced counts as unsafe to read. */
+  private read() {
+    return this.writes.run('keys', () => this.load());
+  }
+
   private change(edit: (keys: StoredKey[]) => StoredKey[]) {
     return this.writes.run('keys', async () => {
-      const keys = edit(await this.read());
+      const keys = edit(await this.load());
       await writePrivateFile(this.file(), JSON.stringify({ version: 1, keys }));
     });
   }

@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs';
 import path from 'node:path';
 import type { BunPlugin } from 'bun';
+import { deferredModules } from './scripts/deferred-modules';
 import { runtimeDependencies } from './scripts/package-runtime-dependencies';
 import { assertNoPrivateBuildPaths } from './scripts/production-artifact-privacy';
 import { productionHealthAssets } from './scripts/production-health-assets';
@@ -20,6 +21,19 @@ const productionSwaggerStub: BunPlugin = {
     build.onResolve({ filter: /^nestjs-arktype$/ }, () => ({
       path: arktypeStubPath,
     }));
+  },
+};
+
+let hashPatches = 0;
+const reuseHashes: BunPlugin = {
+  name: 'orbis-arktype-hashes',
+  setup(build) {
+    build.onLoad({ filter: /\/@ark\/schema\/out\/parse\.js$/ }, async ({ path }) => {
+      const source = await Bun.file(path).text();
+      const field = '        innerHash,\n';
+      if (++hashPatches !== 1 || source.split(field).length !== 2) throw new Error('Unexpected ArkType hash layout');
+      return { contents: source.replace(field, '        innerHash: innerHash === hash ? hash : innerHash,\n'), loader: 'js' };
+    });
   },
 };
 
@@ -44,7 +58,7 @@ const result = await Bun.build({
   format: 'esm',
   target: 'node',
   env: 'disable',
-  plugins: [healthAssets.plugin, productionSwaggerStub],
+  plugins: [healthAssets.plugin, productionSwaggerStub, await deferredModules('./dist'), reuseHashes],
   banner: healthAssets.banner,
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   sourcemap: true,
@@ -58,6 +72,7 @@ const result = await Bun.build({
 });
 
 if (!result.success) throw new AggregateError(result.logs, 'Production server build failed');
+if (hashPatches !== 1) throw new Error('ArkType hash reuse was not applied');
 await assertNoPrivateBuildPaths(result.outputs);
 const sourceMaps = result.outputs.filter((output) => output.path.endsWith('.map'));
 if (sourceMaps.length !== 1) throw new Error('Production server source map is missing');

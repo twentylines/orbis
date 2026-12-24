@@ -4,7 +4,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { decodeCredentialPublicKey } from '@simplewebauthn/server/helpers';
 import { type } from 'arktype';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { type PasskeyState, passkeyStateSchema } from '../auth/passkey.store';
@@ -19,6 +18,7 @@ const RS256 = -257;
 
 /** Sentinel gets plain key parts, so it does not need to understand COSE. */
 const passkey = ({ id, rpID, publicKey }: Account['credentials'][number]): object[] => {
+  const { decodeCredentialPublicKey }: typeof import('@simplewebauthn/server/helpers') = require('@simplewebauthn/server/helpers');
   const parts = decodeCredentialPublicKey(new Uint8Array(Buffer.from(publicKey, 'base64url'))) as unknown as Map<number, number | Uint8Array>;
   const part = (label: number) => Buffer.from(parts.get(label) as Uint8Array).toString('base64url');
   const kind = parts.get(3);

@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
+import { deferredModules } from './deferred-modules';
 import { packageRuntimeDependencies, runtimeDependencies } from './package-runtime-dependencies';
 
 const temporary: string[] = [];
@@ -271,6 +272,22 @@ describe('frozen runtime dependency packaging', () => {
     expect(existsSync(join(tar, 'test', 'fixtures', 'invalid.tar'))).toBe(true);
   });
 
+  it.each([0, 2])('rejects %i SSH declarations without publishing a partially patched Docker client', (count) => {
+    const { root, workspace, output, lockfile } = fixture();
+    const docker = join(root, 'node_modules', 'dockerode');
+    const modem = join(docker, 'node_modules', 'docker-modem');
+    module(docker, { name: 'dockerode', version: '1.0.0', dependencies: { 'docker-modem': '*' } });
+    module(modem, { name: 'docker-modem', version: '1.0.0' });
+    mkdirSync(join(docker, 'lib'));
+    mkdirSync(join(modem, 'lib'));
+    const original = "  withSession = require('./session'),";
+    writeFileSync(join(docker, 'lib/docker.js'), original);
+    writeFileSync(join(modem, 'lib/modem.js'), "  ssh = require('./ssh'),".repeat(count));
+    expect(() => packageRuntimeDependencies(workspace, output, lockfile, ['dockerode'])).toThrow('declaration for ssh');
+    expect(existsSync(output)).toBe(false);
+    expect(readFileSync(join(docker, 'lib/docker.js'), 'utf8')).toBe(original);
+  });
+
   it('loads the installed locked modules and their runtime assets from the standalone output', async () => {
     const { root, output } = fixture();
     const workspace = resolve(import.meta.dirname, '..');
@@ -300,6 +317,7 @@ describe('frozen runtime dependency packaging', () => {
     const encoded = await argon2.hash('orbis-runtime-package-check');
     expect(await argon2.verify(encoded, 'orbis-runtime-package-check')).toBe(true);
     expect(await argon2.verify(encoded, 'other-value')).toBe(false);
+    await deferredModules(join(root, 'runtime'));
     const nativeNode = spawnSync('node', [join(workspace, 'scripts', 'verify-runtime-dependencies.cjs'), join(root, 'runtime')], {
       encoding: 'utf8',
       timeout: 30000,

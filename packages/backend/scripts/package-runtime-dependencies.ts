@@ -88,6 +88,13 @@ const packageRoot = (name: string, from: string, installRoot: string) => {
   return null;
 };
 
+const deferDockerModule = (file: string, binding: string, module: string) => {
+  const source = readFileSync(file, 'utf8');
+  const declaration = `${binding} = require('./${module}'),`;
+  if (source.split(declaration).length !== 2) throw new Error(`Unexpected Docker dependency declaration for ${binding}`);
+  writeFileSync(file, source.replace(declaration, `${binding} = (...args) => require('./${module}')(...args),`));
+};
+
 export function packageRuntimeDependencies(workspace: string, output: string, lockfile: string, names: readonly string[] = runtimeDependencies) {
   const source = realpathSync(workspace);
   const target = resolve(output);
@@ -149,6 +156,11 @@ export function packageRuntimeDependencies(workspace: string, output: string, lo
   };
   try {
     for (const { name, root } of roots) copy(root, join(stage, name), new Map());
+    if (names.includes('dockerode')) {
+      const docker = join(stage, 'dockerode');
+      deferDockerModule(join(docker, 'lib/docker.js'), 'withSession', 'session');
+      deferDockerModule(join(docker, 'node_modules/docker-modem/lib/modem.js'), 'ssh', 'ssh');
+    }
     const manifest = { schema: 'orbis.runtime-dependencies.v1', lockfileSha256, packages: packages.sort((a, b) => a.path.localeCompare(b.path)) };
     writeFileSync(join(stage, '.orbis-runtime-dependencies.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     if (existsSync(target)) throw new Error('Runtime output appeared during packaging');

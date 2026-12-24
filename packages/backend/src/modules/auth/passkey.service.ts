@@ -2,14 +2,7 @@ import { isRecord, sha256Hex } from '@/common/values';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { BadRequestException, ForbiddenException, Injectable, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
-import {
-  generateRegistrationOptions,
-  verifyRegistrationResponse,
-  generateAuthenticationOptions,
-  verifyAuthenticationResponse,
-  type RegistrationResponseJSON,
-  type AuthenticationResponseJSON,
-} from '@simplewebauthn/server';
+import type { RegistrationResponseJSON, AuthenticationResponseJSON, verifyRegistrationResponse } from '@simplewebauthn/server';
 import type { Request } from 'express';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
@@ -23,6 +16,8 @@ import { CredentialChanges } from './credential-changes';
 import { PlatformAccessService } from '../platform-access/platform-access.service';
 import { getRequestOrigin } from './auth.guard';
 import { forwardedAuthOrigin, isTailnetHost } from './forward-auth-target';
+
+const webauthn = (): typeof import('@simplewebauthn/server') => require('@simplewebauthn/server');
 
 export const PASSKEY_COOKIE = 'orbis-passkey-ceremony';
 export const PASSKEY_TTL = 5 * 60_000;
@@ -57,14 +52,16 @@ async function assertedCounter(
     transports,
   }: Pick<StoredPasskey, 'id' | 'publicKey' | 'counter'> & { transports: readonly StoredPasskey['transports'][number][] },
 ) {
-  const verification = await verifyAuthenticationResponse({
-    response,
-    expectedChallenge,
-    expectedOrigin,
-    expectedRPID,
-    requireUserVerification: true,
-    credential: { id, publicKey: new Uint8Array(Buffer.from(publicKey, 'base64url')), counter, transports: [...transports] },
-  }).catch(() => undefined);
+  const verification = await webauthn()
+    .verifyAuthenticationResponse({
+      response,
+      expectedChallenge,
+      expectedOrigin,
+      expectedRPID,
+      requireUserVerification: true,
+      credential: { id, publicKey: new Uint8Array(Buffer.from(publicKey, 'base64url')), counter, transports: [...transports] },
+    })
+    .catch(() => undefined);
   if (!verification?.verified) throw fail();
   return verification.authenticationInfo.newCounter;
 }
@@ -253,7 +250,7 @@ export class PasskeyService {
           return { patch: {}, value: { user: structuredClone(user), account: structuredClone(current) } };
         },
       }));
-    const options = await generateRegistrationOptions({
+    const options = await webauthn().generateRegistrationOptions({
       rpName: 'Orbis',
       rpID: context.rpID,
       userID: new Uint8Array(Buffer.from(account.handle, 'base64url')),
@@ -297,7 +294,7 @@ export class PasskeyService {
         if (ceremony.expires <= Date.now() || ceremony.accountHash !== proofHash(user)) throw fail();
         let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
         try {
-          verification = await verifyRegistrationResponse({
+          verification = await webauthn().verifyRegistrationResponse({
             response: body.response as RegistrationResponseJSON,
             expectedChallenge: ceremony.challenge,
             expectedOrigin: context.origin,
@@ -348,7 +345,7 @@ export class PasskeyService {
     if (typeof previous === 'string') this.challenges.delete(previous);
     await this.store.snapshot();
     const id = randomUUID();
-    const options = await generateAuthenticationOptions({
+    const options = await webauthn().generateAuthenticationOptions({
       rpID: context.rpID,
       timeout: PASSKEY_TTL,
       userVerification: 'required',
@@ -374,7 +371,7 @@ export class PasskeyService {
       throw fail();
     this.prune();
     const id = randomUUID();
-    const options = await generateAuthenticationOptions({
+    const options = await webauthn().generateAuthenticationOptions({
       rpID: context.rpID,
       timeout: 2 * 60_000,
       userVerification: 'required',

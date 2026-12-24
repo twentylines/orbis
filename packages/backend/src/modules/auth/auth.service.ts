@@ -11,7 +11,6 @@ import { UserRepository } from '@/modules/user/user.repository';
 import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
-import psl from 'psl';
 import validator from 'validator';
 import type { LoginBody, RegisterBody } from './dto/auth.dto';
 import { AuthAttemptBudget } from './auth-attempt-budget';
@@ -58,6 +57,7 @@ export class AuthService {
       return undefined;
     }
 
+    const psl: typeof import('psl') = require('psl');
     const parsed = psl.parse(domain);
     if (parsed.error) {
       return undefined;

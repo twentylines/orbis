@@ -110,9 +110,9 @@ FROM runtime_base AS application
 COPY --from=builder /app/runtime-node-modules ./node_modules
 COPY --from=builder /app/packages/backend/scripts/verify-node-security.cjs ./verify-node-security.cjs
 COPY --from=builder /app/packages/backend/scripts/verify-runtime-dependencies.cjs ./verify-runtime-dependencies.cjs
-RUN node ./verify-node-security.cjs --verify-alpine && node ./verify-runtime-dependencies.cjs
 COPY --from=builder /app/package.json ./
 COPY --from=builder /app/packages/backend/dist ./
+RUN node ./verify-node-security.cjs --verify-alpine && node ./verify-runtime-dependencies.cjs
 RUN test -s /app/orbis-cli.mjs && chmod 0755 /app/orbis-cli.mjs
 
 # Assets
