@@ -1,4 +1,4 @@
-import { lt, valid } from 'semver';
+import { lt, valid } from '@/lib/semver-lite';
 import { orbisName, orbisRelease } from './orbis-version';
 import { readDownloadProgress, type DownloadProgress } from './download-progress';
 

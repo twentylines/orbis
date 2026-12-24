@@ -1,9 +1,8 @@
 import { panelPosition, usePanelPosition } from './use-panel-position';
 import { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
-import { AnimatePresence, motion } from 'framer-motion';
 import * as Dialog from '@radix-ui/react-dialog';
 import { IconActivity, IconAlertTriangle } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, Suspense, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from './motion-preferences';
@@ -22,28 +21,20 @@ import { useHostUpdateWatch } from './host-update-watch';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import toast from 'react-hot-toast';
-import { DesktopTaskPanel } from './desktop-task-panel';
-import { useAppNames } from './task-centre-records';
-import { useSystemTaskActivity } from './use-system-task-activity';
 import { TaskPillFace, useTaskPill } from './task-pill';
-import '../components/ui/dropdown.css';
-import './desktop-task-panel.css';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
 
-function TaskBadge({ alert, reducedMotion, children }: { alert: boolean; reducedMotion: boolean; children: ReactNode }) {
-  return (
-    <motion.span
-      className="desktop-task-badge desktop-task-count"
-      data-alert={alert || undefined}
-      aria-hidden="true"
-      initial={reducedMotion ? false : { opacity: 0, scale: 0.6 }}
-      animate={{ opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.6, transition: { duration: reducedMotion ? 0 : 0.18 } }}
-      transition={{ duration: reducedMotion ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-    >
-      {children}
-    </motion.span>
-  );
-}
+const taskPopover = createLazy(
+  () => import('./desktop-task-popover'),
+  (module) => module.DesktopTaskPopoverContent,
+);
+const DesktopTaskPopoverContent = taskPopover.Component;
+const animatedTaskBadge = createLazy(
+  () => import('./task-pill-motion'),
+  (module) => module.AnimatedTaskBadge,
+);
+export const preloadTaskBadge = animatedTaskBadge.preload;
 
 export function DesktopTaskLink() {
   const [open, setOpen] = useState(false);
@@ -78,8 +69,6 @@ export function DesktopTaskLink() {
   const pending = useRef(new Set<string>());
   const restoreRequests = useRestoreRequests();
   const pendingRequests = restoreRequests?.pendingCount ?? 0;
-  const names = useAppNames(open);
-  const systemActivity = useSystemTaskActivity(open);
   const location = useLocation();
   const reducedMotion = Boolean(useReducedMotion());
   const { offer } = useHostUpdateWatch();
@@ -157,9 +146,18 @@ export function DesktopTaskLink() {
     location.pathname === '/tasks'
       ? 0
       : keys.filter((key) => !seen.has(key) && (attentionKnown || key.startsWith('critical:') || key === 'history-unavailable')).length;
-  const activeTasks =
-    (tasks.data?.tasks.filter(taskIsActive).length ?? 0) + systemActivity.records.filter((record) => record.feed === 'drives').length;
+  const activeTasks = tasks.data?.tasks.filter(taskIsActive).length ?? 0;
   const count = (pill ? 0 : activeTasks) + pendingRequests || alerts;
+  const LoadedBadge = useSyncExternalStore(
+    animatedTaskBadge.subscribe,
+    () => animatedTaskBadge.getLoaded(),
+    () => null,
+  );
+  useIdlePreload(taskPopover.preload);
+  useIdlePreload(animatedTaskBadge.preload, !LoadedBadge);
+  useEffect(() => {
+    if (count > 0 && !LoadedBadge) void animatedTaskBadge.preload();
+  }, [count, LoadedBadge]);
   return (
     <Dialog.Root
       open={open}
@@ -179,6 +177,8 @@ export function DesktopTaskLink() {
           className="desktop-task-trigger"
           data-attention-state={attentionState}
           aria-busy={attentionState === 'loading' || undefined}
+          onPointerEnter={taskPopover.preload}
+          onFocus={taskPopover.preload}
           aria-label={`Open task centre, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}${pill ? `, ${pill.label}` : ''}`}
         >
           <TaskPillFace pill={pill}>
@@ -188,13 +188,13 @@ export function DesktopTaskLink() {
               <IconActivity size={20} aria-hidden="true" />
             )}
           </TaskPillFace>
-          <AnimatePresence initial={false}>
-            {count > 0 ? (
-              <TaskBadge key="activity" alert={alerts > 0} reducedMotion={reducedMotion}>
-                {count}
-              </TaskBadge>
-            ) : null}
-          </AnimatePresence>
+          {LoadedBadge ? (
+            <LoadedBadge count={count} alert={alerts > 0} reducedMotion={reducedMotion} />
+          ) : count > 0 ? (
+            <span className="desktop-task-badge desktop-task-count" data-alert={alerts > 0 || undefined} aria-hidden="true">
+              {count}
+            </span>
+          ) : null}
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
@@ -212,22 +212,24 @@ export function DesktopTaskLink() {
           }}
         >
           <Dialog.Title className="visually-hidden">Task centre</Dialog.Title>
-          <DesktopTaskPanel
-            visibilityOwner={String(user.id)}
-            attentionUnavailable={saved.isError}
-            retryAttention={() => saved.refetch({ cancelRefetch: false })}
-            tasks={tasks.data?.tasks ?? []}
-            names={names}
-            restoreRequests={restoreRequests}
-            systemActivity={systemActivity}
-            loading={tasks.isPending}
-            failed={tasks.isError}
-            storageUnavailable={tasks.data?.storage === 'unavailable'}
-            pendingRequests={pendingRequests}
-            criticalUpdate={Boolean(criticalKey)}
-            retry={() => tasks.refetch({ cancelRefetch: false })}
-            close={() => setOpen(false)}
-          />
+          {open ? (
+            <Suspense fallback={null}>
+              <DesktopTaskPopoverContent
+                visibilityOwner={String(user.id)}
+                attentionUnavailable={saved.isError}
+                retryAttention={() => saved.refetch({ cancelRefetch: false })}
+                tasks={tasks.data?.tasks ?? []}
+                restoreRequests={restoreRequests}
+                loading={tasks.isPending}
+                failed={tasks.isError}
+                storageUnavailable={tasks.data?.storage === 'unavailable'}
+                pendingRequests={pendingRequests}
+                criticalUpdate={Boolean(criticalKey)}
+                retry={() => tasks.refetch({ cancelRefetch: false })}
+                close={() => setOpen(false)}
+              />
+            </Suspense>
+          ) : null}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

@@ -1,9 +1,15 @@
 import { ReceiverRequestProvider } from '@/modules/host-transfer/receiver-request-context';
 import { AppContextProvider } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
-import { GuestDashboard } from '@/modules/dashboard/pages/guest-dashboard';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Suspense, useMemo } from 'react';
+import { createLazy } from '@/lib/lazy-component';
+
+const guestDashboard = createLazy(
+  () => import('@/modules/dashboard/pages/guest-dashboard'),
+  (module) => module.GuestDashboard,
+);
+const GuestDashboard = guestDashboard.Component;
 import { ErrorBoundary } from 'react-error-boundary';
 import { Navigate, useLocation, useOutlet } from 'react-router';
 import { ErrorPage } from '../error/error-page';
@@ -36,7 +42,11 @@ export default () => {
   if (signInRedirect) return <Navigate {...signInRedirect} replace />;
 
   if (isGuestDashboardEnabled && !isLoggedIn) {
-    return <GuestDashboard />;
+    return (
+      <Suspense fallback={null}>
+        <GuestDashboard />
+      </Suspense>
+    );
   }
 
   return (

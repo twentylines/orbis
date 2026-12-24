@@ -1,6 +1,6 @@
 import { readJson } from '@/lib/dashboard-json';
-import { taskHistorySchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
-import { type } from 'arktype';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
+import { isTaskHistory } from './tasks-validators';
 import { useQuery } from '@tanstack/react-query';
 import { useWindowVisible } from './window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
@@ -35,8 +35,8 @@ export const useTasks = (enabled = true) => {
     enabled: visible && enabled,
     queryKey: ['tasks'],
     queryFn: async ({ signal }) => {
-      const parsed = taskHistorySchema(await readJson('/api/tasks', signal, 'Task history is unavailable', 'no-store'));
-      if (parsed instanceof type.errors) throw new Error('Task history returned an invalid response');
+      const parsed = await readJson('/api/tasks', signal, 'Task history is unavailable', 'no-store');
+      if (!isTaskHistory(parsed)) throw new Error('Task history returned an invalid response');
       return parsed;
     },
     refetchInterval: sseConnected ? 30_000 : 5000,

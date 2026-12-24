@@ -1,5 +1,6 @@
 import { pageScroller } from '@/desktop/page-scroll';
 import { routeScrollPane } from '@/desktop/window-viewport';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { motion } from 'framer-motion';
@@ -95,46 +96,48 @@ export function StoreViewTransition({ active, apps, themes }: { active: StoreVie
 
   const transition = { duration: reduced || !size?.animate ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] as const };
   return (
-    <motion.div
-      ref={host}
-      onFocusCapture={(event) => {
-        if (event.target instanceof HTMLElement) lastFocus.current = event.target;
-      }}
-      className="orbis-store-view-transition"
-      initial={false}
-      animate={size ? { height: size.height } : {}}
-      transition={transition}
-    >
-      {(['apps', 'themes'] as const).map((view) => {
-        const selected = active === view;
-        return (
-          <motion.div
-            key={view}
-            ref={(element) => {
-              panels.current[view] = element;
-            }}
-            className="orbis-store-view-panel"
-            data-store-view-panel={view}
-            aria-hidden={!selected || undefined}
-            inert={!selected}
-            initial={false}
-            animate={{
-              opacity: selected ? 1 : 0,
-              y: reduced ? 0 : selected ? 0 : -4,
-              visibility: 'visible',
-              transitionEnd: { visibility: selected ? 'visible' : 'hidden' },
-            }}
-            transition={{ duration: reduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
-            style={{
-              position: selected ? 'relative' : 'absolute',
-              inset: selected ? undefined : '0 0 auto',
-              pointerEvents: selected ? undefined : 'none',
-            }}
-          >
-            <WindowVisibilityContext.Provider value={visible && selected}>{view === 'themes' ? themes : apps}</WindowVisibilityContext.Provider>
-          </motion.div>
-        );
-      })}
-    </motion.div>
+    <OrbisMotionConfig>
+      <motion.div
+        ref={host}
+        onFocusCapture={(event) => {
+          if (event.target instanceof HTMLElement) lastFocus.current = event.target;
+        }}
+        className="orbis-store-view-transition"
+        initial={false}
+        animate={size ? { height: size.height } : {}}
+        transition={transition}
+      >
+        {(['apps', 'themes'] as const).map((view) => {
+          const selected = active === view;
+          return (
+            <motion.div
+              key={view}
+              ref={(element) => {
+                panels.current[view] = element;
+              }}
+              className="orbis-store-view-panel"
+              data-store-view-panel={view}
+              aria-hidden={!selected || undefined}
+              inert={!selected}
+              initial={false}
+              animate={{
+                opacity: selected ? 1 : 0,
+                y: reduced ? 0 : selected ? 0 : -4,
+                visibility: 'visible',
+                transitionEnd: { visibility: selected ? 'visible' : 'hidden' },
+              }}
+              transition={{ duration: reduced ? 0 : 0.28, ease: [0.22, 1, 0.36, 1] }}
+              style={{
+                position: selected ? 'relative' : 'absolute',
+                inset: selected ? undefined : '0 0 auto',
+                pointerEvents: selected ? undefined : 'none',
+              }}
+            >
+              <WindowVisibilityContext.Provider value={visible && selected}>{view === 'themes' ? themes : apps}</WindowVisibilityContext.Provider>
+            </motion.div>
+          );
+        })}
+      </motion.div>
+    </OrbisMotionConfig>
   );
 }

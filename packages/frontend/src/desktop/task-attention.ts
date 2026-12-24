@@ -1,7 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/schemas/task-history';
-import { type } from 'arktype';
-import { gt, lte, valid } from 'semver';
+import { isTaskAttentionLedger, taskAttentionKey } from './tasks-validators';
+import { gt, lte, valid } from '@/lib/semver-lite';
 import { newerOrbisRelease, type OrbisRelease } from './orbis-release';
 export { taskAttentionKey };
 
@@ -67,9 +66,9 @@ export async function requestTaskAcknowledgements(signal: AbortSignal, keys?: re
   });
   signal.throwIfAborted();
   if (!response.ok) throw new Error('Task alerts could not be saved or read. Open Tasks and try again.');
-  const value = taskAttentionLedgerSchema(await response.json());
+  const value: unknown = await response.json();
   signal.throwIfAborted();
-  if (value instanceof type.errors) throw new Error('Task acknowledgement storage returned an invalid response.');
+  if (!isTaskAttentionLedger(value)) throw new Error('Task acknowledgement storage returned an invalid response.');
   return value;
 }
 const epochs = new WeakMap<object, number>();

@@ -46,7 +46,7 @@ import { usePageScrollRestoration } from '@/desktop/page-scroll';
 import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
 import { ClusterConnection, ClusterProvider, ClusterServerLabel, ClusterSwitcher } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
-import { TailscaleAccessControl } from '@/desktop/tailscale-access';
+import { TailscaleAccessControl } from '@/desktop/tailscale-control';
 import { IconApps, IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';

@@ -4,6 +4,9 @@ import { UUID_V4 } from '@/lib/identifiers';
 import { type } from 'arktype';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { confirmedSourceCertificate, type SourceCertificate } from './source-certificate';
+import { RestoreRequestApiError } from './receiver-request-poll';
+
+export { RestoreRequestApiError };
 
 const size = type(count).or('null');
 const encryption = "'source-account-password' | 'separate-passphrase'" as const;
@@ -92,30 +95,6 @@ export function restoreRequestEndpoint(path = '') {
   if (!match?.[2] || !UUID_V4.test(match[2]) || (match[1] === 'incoming' ? match[3] === 'start' : !['start', 'cancel'].includes(match[3] ?? '')))
     throw new Error('Invalid restore request action.');
   return `/api/system-backups/transfers/requests${path}`;
-}
-const refusals: Record<string, string> = {
-  AUTH_ERROR_INVALID_PASSWORD: 'The account password was not accepted. Enter it again.',
-  AUTH_ERROR_TOTP_INVALID_CODE: 'The authentication code was not accepted. Enter a current code.',
-};
-const guidance: Record<number, string> = {
-  400: 'Check the source address, password, authentication code and certificate confirmation.',
-  401: 'Sign in again to continue this restore request.',
-  403: 'This action requires an operator session and a verified private HTTPS source.',
-  404: 'This restore request is unavailable or expired. Start a new request.',
-  409: 'Check active transfers, backup recovery and source approval, then refresh status.',
-  429: 'Too many attempts. Wait a minute before trying again.',
-};
-export class RestoreRequestApiError extends Error {
-  constructor(
-    public readonly status: number,
-    reason?: unknown,
-  ) {
-    const message = reason && typeof reason === 'object' && 'message' in reason ? reason.message : undefined;
-    super(
-      (typeof message === 'string' && refusals[message]) ||
-        (guidance[status] ?? 'The source could not be reached. Check its private HTTPS address, certificate trust and Orbis version.'),
-    );
-  }
 }
 const parse = <T>(schema: (value: unknown) => T | type.errors, value: unknown) =>
   checked(schema, value, 'The restore request response could not be verified. Refresh status.');

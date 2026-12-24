@@ -1,6 +1,7 @@
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { Suspense, lazy, useEffect, useRef } from 'react';
 import { useLocation, useNavigate, useNavigation, useSearchParams } from 'react-router';
 import { AppStoresContainer } from '../containers/app-stores-container';
@@ -141,64 +142,66 @@ export default function SettingsPage() {
     </Suspense>
   );
   return (
-    <div className="desktop-settings" ref={root}>
-      <SettingsSaveProvider
-        backgroundSaving={syncState === 'saving' || savingToggle}
-        signal={sessionAbortSignal}
-        sync={current === 'customise' ? { state: syncState, cacheAvailable } : undefined}
-      >
-        <AppUpdatePolicyProvider>
-          <SettingsWorkspace
-            current={current}
-            access={access}
-            browsing={browsing}
-            targeted={allowedTarget !== undefined}
-            onBrowse={browse}
-            onSection={(section) => updateLocation(section)}
-            onSetting={(entry) => updateLocation(entry.section, entry)}
-            panels={{
-              general: serverPanel('general'),
-              customise: <Appearance />,
-              store: (
-                <Suspense fallback={loading}>
-                  <AppStoresContainer />
-                </Suspense>
-              ),
-              updates: serverPanel('updates'),
-              backups: serverPanel('backups'),
-              'time-machine': null,
-              https: <HttpsSettings />,
-              security: (
-                <Suspense fallback={loading}>
-                  <SecurityContainer totpEnabled={Boolean(user.totpEnabled)} username={user.username} />
-                </Suspense>
-              ),
-              cluster: protect(
-                <div id="setting-cluster-pairing">
-                  <ClusterSettings />
-                </div>,
-              ),
-              integrations: (
-                <Suspense fallback={loading}>
-                  <HostIntegrations operator={access.operator} />
-                </Suspense>
-              ),
-              logs: protect(
-                <div id="setting-system-logs">
+    <OrbisMotionConfig>
+      <div className="desktop-settings" ref={root}>
+        <SettingsSaveProvider
+          backgroundSaving={syncState === 'saving' || savingToggle}
+          signal={sessionAbortSignal}
+          sync={current === 'customise' ? { state: syncState, cacheAvailable } : undefined}
+        >
+          <AppUpdatePolicyProvider>
+            <SettingsWorkspace
+              current={current}
+              access={access}
+              browsing={browsing}
+              targeted={allowedTarget !== undefined}
+              onBrowse={browse}
+              onSection={(section) => updateLocation(section)}
+              onSetting={(entry) => updateLocation(entry.section, entry)}
+              panels={{
+                general: serverPanel('general'),
+                customise: <Appearance />,
+                store: (
                   <Suspense fallback={loading}>
-                    <LogsContainer />
+                    <AppStoresContainer />
                   </Suspense>
-                </div>,
-              ),
-              about: (
-                <Suspense fallback={loading}>
-                  <About />
-                </Suspense>
-              ),
-            }}
-          />
-        </AppUpdatePolicyProvider>
-      </SettingsSaveProvider>
-    </div>
+                ),
+                updates: serverPanel('updates'),
+                backups: serverPanel('backups'),
+                'time-machine': null,
+                https: <HttpsSettings />,
+                security: (
+                  <Suspense fallback={loading}>
+                    <SecurityContainer totpEnabled={Boolean(user.totpEnabled)} username={user.username} />
+                  </Suspense>
+                ),
+                cluster: protect(
+                  <div id="setting-cluster-pairing">
+                    <ClusterSettings />
+                  </div>,
+                ),
+                integrations: (
+                  <Suspense fallback={loading}>
+                    <HostIntegrations operator={access.operator} />
+                  </Suspense>
+                ),
+                logs: protect(
+                  <div id="setting-system-logs">
+                    <Suspense fallback={loading}>
+                      <LogsContainer />
+                    </Suspense>
+                  </div>,
+                ),
+                about: (
+                  <Suspense fallback={loading}>
+                    <About />
+                  </Suspense>
+                ),
+              }}
+            />
+          </AppUpdatePolicyProvider>
+        </SettingsSaveProvider>
+      </div>
+    </OrbisMotionConfig>
   );
 }

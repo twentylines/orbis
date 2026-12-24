@@ -1,14 +1,9 @@
-import { MotionConfig } from 'framer-motion';
 import { createContext, useContext, useSyncExternalStore, type PropsWithChildren } from 'react';
 
 const ReducedMotion = createContext(false);
 
 export function MotionPreferences({ reduced, children }: PropsWithChildren<{ reduced: boolean }>) {
-  return (
-    <ReducedMotion.Provider value={reduced}>
-      <MotionConfig reducedMotion={reduced ? 'always' : 'user'}>{children}</MotionConfig>
-    </ReducedMotion.Provider>
-  );
+  return <ReducedMotion.Provider value={reduced}>{children}</ReducedMotion.Provider>;
 }
 
 function mediaPreference(condition: string) {

@@ -1,5 +1,5 @@
 import { readDownloadProgress } from '@/desktop/download-progress';
-import { formatBackupBytes } from '@/modules/system-backups/contracts';
+import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { RecoveryProgressBar } from './recovery-progress';
 
 export function UpdateDownloadProgress({

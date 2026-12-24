@@ -1,10 +1,21 @@
-import { DockerManagement } from './docker-management';
 import { DockerPower } from './docker-power';
 import { dockerCardId, dockerInventory, dockerStatus, readDocker, revealDockerCard, selectDockerApps } from '@/desktop/docker-inventory';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { DockerAdoptionDialog } from './docker-adoption-dialog';
 import { useAppContext } from '@/context/app-context';
-import { type ComponentProps, useLayoutEffect, useRef, useState } from 'react';
+import { Suspense, type ComponentProps, useLayoutEffect, useRef, useState } from 'react';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+
+const dockerManagement = createLazy(
+  () => import('./docker-management'),
+  (module) => module.DockerManagement,
+);
+const DockerManagement = dockerManagement.Component;
+const dockerAdoptionDialog = createLazy(
+  () => import('./docker-adoption-dialog'),
+  (module) => module.DockerAdoptionDialog,
+);
+const DockerAdoptionDialog = dockerAdoptionDialog.Component;
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconBrandDocker, IconRefresh, IconTrash } from '@tabler/icons-react';
 import type { DockerApp, DockerAppRemoval } from '@runtipi/common/schemas';
@@ -81,6 +92,8 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
     }
   }
   const managing = managementKey && inventory.data?.apps.find((app) => app.powerKey === managementKey);
+  useIdlePreload(dockerManagement.preload, user.operator === true && (inventory.data?.apps.length ?? 0) > 0);
+  useIdlePreload(dockerAdoptionDialog.preload, user.operator === true && Boolean(inventory.data?.apps.some((app) => app.source === 'docker')));
   // Warm only the intended row. A click always checks the plan again before enabling removal.
   const warmReview = (id: string) => {
     if (visible && user.operator && !reviewTargets.length) void queryClient.prefetchQuery({ ...removalQuery([id]), staleTime: 10000 });
@@ -357,13 +370,21 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                               aria-label={`Manage ${app.name}`}
                               aria-haspopup="dialog"
                               disabled={pendingUninstalls.has(app.id)}
+                              onPointerEnter={dockerManagement.preload}
+                              onFocus={dockerManagement.preload}
                               onClick={() => setManagementKey(app.powerKey)}
                             >
                               <span className="orbis-control-label">Manage</span>
                             </Button>
                           ) : null}
                           {user.operator && app.source === 'docker' ? (
-                            <Button onClick={() => setAdoption(app)} aria-haspopup="dialog" aria-label={`Adopt ${app.name}`}>
+                            <Button
+                              onPointerEnter={dockerAdoptionDialog.preload}
+                              onFocus={dockerAdoptionDialog.preload}
+                              onClick={() => setAdoption(app)}
+                              aria-haspopup="dialog"
+                              aria-label={`Adopt ${app.name}`}
+                            >
                               <span className="orbis-control-label">Adopt</span>
                             </Button>
                           ) : null}
@@ -391,8 +412,16 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
           )}
         </>
       ) : null}
-      {managing && user.operator ? <DockerManagement app={managing} onClose={() => setManagementKey(undefined)} /> : null}
-      {adoption ? <DockerAdoptionDialog key={adoption.id} app={adoption} onClose={() => setAdoption(null)} /> : null}
+      {managing && user.operator ? (
+        <Suspense fallback={null}>
+          <DockerManagement app={managing} onClose={() => setManagementKey(undefined)} />
+        </Suspense>
+      ) : null}
+      {adoption ? (
+        <Suspense fallback={null}>
+          <DockerAdoptionDialog key={adoption.id} app={adoption} onClose={() => setAdoption(null)} />
+        </Suspense>
+      ) : null}
       <Dialog
         open={showReview}
         onOpenChange={(open) => {

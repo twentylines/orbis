@@ -167,8 +167,10 @@ test('additional feeds are operator/session/visibility gated and reuse cache key
   expect(source).not.toContain('/api/host-updates');
   const page = await Bun.file(new URL('../modules/tasks/pages/tasks.tsx', import.meta.url)).text();
   const trigger = await Bun.file(new URL('./desktop-task-link.tsx', import.meta.url)).text();
+  const popover = await Bun.file(new URL('./desktop-task-popover.tsx', import.meta.url)).text();
   expect(page).toContain("useSystemTaskActivity(!appScope, 'page')");
-  expect(trigger).toContain('useSystemTaskActivity(open)');
+  expect(trigger).toMatch(/\{open \?[\s\S]*?<DesktopTaskPopoverContent/);
+  expect(popover).toContain('useSystemTaskActivity(true)');
 });
 
 test('one visible task/settings surface owns active-job polling while the popup observes its shared cache', () => {

@@ -21,6 +21,7 @@ import { containerHealthFilter, withContainerHealthFilter, type ContainerHealthF
 import { useResourceRanking } from '@/desktop/resource-ranking';
 import * as Accordion from '@radix-ui/react-accordion';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { revealPageFocus } from '@/desktop/window-viewport';
 import './container-resources.css';
@@ -133,303 +134,305 @@ export const ContainerResources = memo(function ContainerResources({ compact = f
   );
 
   return (
-    <section
-      ref={panel}
-      tabIndex={-1}
-      data-dialog-focus-fallback
-      className={`container-resources ${compact ? 'is-compact' : ''}`}
-      id={compact ? undefined : 'containers'}
-      aria-label="Docker resource usage"
-    >
-      <div className="container-resources-toolbar">
-        <div className="container-resources-heading">
-          <h2 ref={heading} tabIndex={-1}>
-            <IconBrandDocker size={20} aria-hidden="true" />
-            <span className="orbis-control-label">{compact ? 'Usage' : 'Container health and usage'}</span>
-          </h2>
+    <OrbisMotionConfig>
+      <section
+        ref={panel}
+        tabIndex={-1}
+        data-dialog-focus-fallback
+        className={`container-resources ${compact ? 'is-compact' : ''}`}
+        id={compact ? undefined : 'containers'}
+        aria-label="Docker resource usage"
+      >
+        <div className="container-resources-toolbar">
+          <div className="container-resources-heading">
+            <h2 ref={heading} tabIndex={-1}>
+              <IconBrandDocker size={20} aria-hidden="true" />
+              <span className="orbis-control-label">{compact ? 'Usage' : 'Container health and usage'}</span>
+            </h2>
+          </div>
+          <ResourceSort label="Sort containers by" sort={sort} onChange={setSort} />
         </div>
-        <ResourceSort label="Sort containers by" sort={sort} onChange={setSort} />
-      </div>
-      {compact ? null : (
-        <SelectionGroup as="fieldset" className="container-health-overview">
-          <legend className="visually-hidden">Container status</legend>
-          <button type="button" aria-pressed={filter === 'all'} onClick={() => changeFilter('all')}>
-            <span>All</span>
-            <strong>{containers.length}</strong>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'attention'}
-            onClick={() => {
-              changeFilter(filter === 'attention' ? 'all' : 'attention');
-            }}
-          >
-            <span>Needs attention</span>
-            <strong>{counts.attention}</strong>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'running'}
-            onClick={() => {
-              changeFilter(filter === 'running' ? 'all' : 'running');
-            }}
-          >
-            <span>Running</span>
-            <strong>{counts.running}</strong>
-          </button>
-          <button
-            type="button"
-            aria-pressed={filter === 'stopped'}
-            onClick={() => {
-              changeFilter(filter === 'stopped' ? 'all' : 'stopped');
-            }}
-          >
-            <span>Stopped</span>
-            <strong>{counts.stopped}</strong>
-          </button>
-        </SelectionGroup>
-      )}
-      {compact ? null : (
-        <div className="container-resource-filters">
-          <input
-            type="search"
-            className="form-control"
-            aria-label="Find a container"
-            placeholder="Find a container"
-            value={search}
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setLimit(12);
-            }}
-          />
-          <Select
-            value={filter}
-            onValueChange={(value) => {
-              changeFilter(containerHealthFilter(value));
-            }}
-          >
-            <SelectTrigger fitContent className="container-health-select" value={filter} aria-label="Container status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All containers</SelectItem>
-              <SelectItem value="attention">Needs attention</SelectItem>
-              <SelectItem value="running">Running</SelectItem>
-              <SelectItem value="stopped">Stopped</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-      {compact ? null : (
-        <details className="container-resources-note">
-          <summary>
-            <DisclosureIndicator size={16} />
-            About these readings
-          </summary>
-          <p>
-            CPU: 100% is one logical processor. Memory excludes reclaimable file cache. Host process and container readings overlap; this list covers
-            Docker containers only.
-          </p>
-          <p>Readings stay live while you use this list. Rows keep their positions until you leave it.</p>
-        </details>
-      )}
-      {unavailable ? (
-        <div className="container-resources-notice">
-          <p role="alert">Docker readings are unavailable. {telemetry.data?.containers.length ? 'Previous readings may be stale.' : ''}</p>
-          <button
-            type="button"
-            className="container-resource-action container-resource-retry"
-            aria-busy={telemetry.isFetching}
-            onClick={() => telemetry.refetch({ cancelRefetch: false })}
-          >
-            {telemetry.isFetching ? 'Checking…' : 'Retry'}
-          </button>
-        </div>
-      ) : null}
-      {telemetry.isPending ? <LoadingRows label="Reading Docker containers" rows={compact ? 3 : 5} /> : null}
-      {!telemetry.isPending && !unavailable && !visible.length ? (
-        <output className="container-resources-empty">
-          {searchTerm
-            ? 'No containers match your search and status filter.'
-            : filter === 'attention' && !compact
-              ? 'No containers need attention.'
-              : filter === 'running' || compact
-                ? 'No running containers.'
-                : filter === 'stopped'
-                  ? 'No stopped containers.'
-                  : appUrn
-                    ? 'No containers found for this app.'
-                    : 'No Docker containers found.'}
-        </output>
-      ) : null}
-      <ContainerResourceFocus list={list} fallback={heading} scope={panel}>
-        <Accordion.Root type="multiple" value={expanded} onValueChange={setExpanded} asChild>
-          <ol className="container-resource-list" ref={list} {...ranking.interaction}>
-            {visible.map((item) => {
-              const label = labelFor(item);
-              const health = appDockerHealth([item]);
-              const cpu =
-                item.cpuPercent === null
-                  ? item.state === 'running'
-                    ? item.statsAvailable
-                      ? 'Sampling…'
-                      : 'Unavailable'
-                    : '—'
-                  : `${item.cpuPercent.toFixed(1)}%`;
-              const memory = item.memoryBytes === null ? '—' : formatBytes(item.memoryBytes);
-              const urn = item.appUrn;
-              const canOpen = !appUrn && urn && names.has(urn);
-              const needsAttention = ['unhealthy', 'starting'].includes(health.state);
-              const canRestart = !unavailable && local && user.operator && urn && names.has(urn) && needsAttention;
-              const reading = (
-                <>
-                  <span className="container-resource-name">
-                    <strong>{label}</strong>
-                    <span className="container-resource-meta">
-                      {item.appUrn && label !== item.name ? <small>{item.name}</small> : null}
-                      {compact ? null : (
-                        <span className="docker-health" data-health={health.state}>
-                          <i aria-hidden="true" />
-                          <span>{health.label}</span>
-                        </span>
-                      )}
+        {compact ? null : (
+          <SelectionGroup as="fieldset" className="container-health-overview">
+            <legend className="visually-hidden">Container status</legend>
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => changeFilter('all')}>
+              <span>All</span>
+              <strong>{containers.length}</strong>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === 'attention'}
+              onClick={() => {
+                changeFilter(filter === 'attention' ? 'all' : 'attention');
+              }}
+            >
+              <span>Needs attention</span>
+              <strong>{counts.attention}</strong>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === 'running'}
+              onClick={() => {
+                changeFilter(filter === 'running' ? 'all' : 'running');
+              }}
+            >
+              <span>Running</span>
+              <strong>{counts.running}</strong>
+            </button>
+            <button
+              type="button"
+              aria-pressed={filter === 'stopped'}
+              onClick={() => {
+                changeFilter(filter === 'stopped' ? 'all' : 'stopped');
+              }}
+            >
+              <span>Stopped</span>
+              <strong>{counts.stopped}</strong>
+            </button>
+          </SelectionGroup>
+        )}
+        {compact ? null : (
+          <div className="container-resource-filters">
+            <input
+              type="search"
+              className="form-control"
+              aria-label="Find a container"
+              placeholder="Find a container"
+              value={search}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setLimit(12);
+              }}
+            />
+            <Select
+              value={filter}
+              onValueChange={(value) => {
+                changeFilter(containerHealthFilter(value));
+              }}
+            >
+              <SelectTrigger fitContent className="container-health-select" value={filter} aria-label="Container status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All containers</SelectItem>
+                <SelectItem value="attention">Needs attention</SelectItem>
+                <SelectItem value="running">Running</SelectItem>
+                <SelectItem value="stopped">Stopped</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+        {compact ? null : (
+          <details className="container-resources-note">
+            <summary>
+              <DisclosureIndicator size={16} />
+              About these readings
+            </summary>
+            <p>
+              CPU: 100% is one logical processor. Memory excludes reclaimable file cache. Host process and container readings overlap; this list
+              covers Docker containers only.
+            </p>
+            <p>Readings stay live while you use this list. Rows keep their positions until you leave it.</p>
+          </details>
+        )}
+        {unavailable ? (
+          <div className="container-resources-notice">
+            <p role="alert">Docker readings are unavailable. {telemetry.data?.containers.length ? 'Previous readings may be stale.' : ''}</p>
+            <button
+              type="button"
+              className="container-resource-action container-resource-retry"
+              aria-busy={telemetry.isFetching}
+              onClick={() => telemetry.refetch({ cancelRefetch: false })}
+            >
+              {telemetry.isFetching ? 'Checking…' : 'Retry'}
+            </button>
+          </div>
+        ) : null}
+        {telemetry.isPending ? <LoadingRows label="Reading Docker containers" rows={compact ? 3 : 5} /> : null}
+        {!telemetry.isPending && !unavailable && !visible.length ? (
+          <output className="container-resources-empty">
+            {searchTerm
+              ? 'No containers match your search and status filter.'
+              : filter === 'attention' && !compact
+                ? 'No containers need attention.'
+                : filter === 'running' || compact
+                  ? 'No running containers.'
+                  : filter === 'stopped'
+                    ? 'No stopped containers.'
+                    : appUrn
+                      ? 'No containers found for this app.'
+                      : 'No Docker containers found.'}
+          </output>
+        ) : null}
+        <ContainerResourceFocus list={list} fallback={heading} scope={panel}>
+          <Accordion.Root type="multiple" value={expanded} onValueChange={setExpanded} asChild>
+            <ol className="container-resource-list" ref={list} {...ranking.interaction}>
+              {visible.map((item) => {
+                const label = labelFor(item);
+                const health = appDockerHealth([item]);
+                const cpu =
+                  item.cpuPercent === null
+                    ? item.state === 'running'
+                      ? item.statsAvailable
+                        ? 'Sampling…'
+                        : 'Unavailable'
+                      : '—'
+                    : `${item.cpuPercent.toFixed(1)}%`;
+                const memory = item.memoryBytes === null ? '—' : formatBytes(item.memoryBytes);
+                const urn = item.appUrn;
+                const canOpen = !appUrn && urn && names.has(urn);
+                const needsAttention = ['unhealthy', 'starting'].includes(health.state);
+                const canRestart = !unavailable && local && user.operator && urn && names.has(urn) && needsAttention;
+                const reading = (
+                  <>
+                    <span className="container-resource-name">
+                      <strong>{label}</strong>
+                      <span className="container-resource-meta">
+                        {item.appUrn && label !== item.name ? <small>{item.name}</small> : null}
+                        {compact ? null : (
+                          <span className="docker-health" data-health={health.state}>
+                            <i aria-hidden="true" />
+                            <span>{health.label}</span>
+                          </span>
+                        )}
+                      </span>
                     </span>
-                  </span>
-                  <span className="container-resource-values">
-                    <span>
-                      <small>CPU</small>
-                      <b>{cpu}</b>
+                    <span className="container-resource-values">
+                      <span>
+                        <small>CPU</small>
+                        <b>{cpu}</b>
+                      </span>
+                      <span>
+                        <small>Memory</small>
+                        <b>{memory}</b>
+                      </span>
                     </span>
-                    <span>
-                      <small>Memory</small>
-                      <b>{memory}</b>
+                    <span className="container-resource-bar" aria-hidden="true">
+                      <i style={{ width: `${(Math.max(0, item[sort] ?? 0) / maximum) * 100}%` }} />
                     </span>
-                  </span>
-                  <span className="container-resource-bar" aria-hidden="true">
-                    <i style={{ width: `${(Math.max(0, item[sort] ?? 0) / maximum) * 100}%` }} />
-                  </span>
-                </>
-              );
-              return compact ? (
-                <li key={item.id} data-container={item.name}>
-                  {reading}
-                </li>
-              ) : (
-                <Accordion.Item key={item.id} value={item.id} asChild>
-                  <li className="container-resource-entry" data-container={item.name}>
-                    <Accordion.Header className="container-resource-row-heading" aria-label={label}>
-                      <Accordion.Trigger className="container-resource-toggle">
-                        {reading}
-                        <DisclosureIndicator />
-                        <span className="visually-hidden">Container details</span>
-                      </Accordion.Trigger>
-                    </Accordion.Header>
-                    <AnimatePresence initial={false}>
-                      {expanded.includes(item.id) ? (
-                        <Accordion.Content key={item.id} className="container-resource-expanded" forceMount>
-                          <ResourceDetailsMotion>
-                            <div className="container-resource-detail-body">
-                              <p>{containerHealthReason(item)}</p>
-                              {item.readiness?.lastCheckAt ? (
-                                <p>
-                                  Last healthcheck:{' '}
-                                  <time dateTime={item.readiness.lastCheckAt}>{new Date(item.readiness.lastCheckAt).toLocaleTimeString()}</time>
-                                </p>
-                              ) : null}
-                              <dl>
-                                <div>
-                                  <dt>State</dt>
-                                  <dd>{item.state}</dd>
-                                </div>
-                                <div>
-                                  <dt>Healthcheck</dt>
-                                  <dd>{item.health === 'not-configured' ? 'Not configured' : health.label}</dd>
-                                </div>
-                                <div>
-                                  <dt>Memory limit</dt>
-                                  <dd>{formatBytes(item.memoryLimitBytes)}</dd>
-                                </div>
-                                <div>
-                                  <dt>Network received / sent</dt>
-                                  <dd>
-                                    {formatBytes(item.receivedBytes)} / {formatBytes(item.transmittedBytes)}
-                                  </dd>
-                                </div>
-                                <div>
-                                  <dt>Disk read / written</dt>
-                                  <dd>
-                                    {formatBytes(item.blockReadBytes)} / {formatBytes(item.blockWriteBytes)}
-                                  </dd>
-                                </div>
-                              </dl>
-                              {canOpen || canRestart ? (
-                                <div className="container-resource-actions">
-                                  {canOpen ? (
-                                    <Link
-                                      className="container-resource-action"
-                                      to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}`}
-                                    >
-                                      Open application
-                                    </Link>
-                                  ) : null}
-                                  {canOpen && needsAttention ? (
-                                    <Link
-                                      className="container-resource-action"
-                                      to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}?tab=logs`}
-                                    >
-                                      <IconFileText size={17} aria-hidden="true" />
-                                      <span className="orbis-control-label">View logs</span>
-                                    </Link>
-                                  ) : null}
-                                  {canRestart ? (
-                                    <button
-                                      type="button"
-                                      className="container-resource-action"
-                                      onClick={(event) => {
-                                        restartAnchor.current = event.currentTarget;
-                                        setRestartReview({ urn, point: confirmationPointer(event, event.currentTarget), open: true });
-                                      }}
-                                    >
-                                      <IconRefresh size={17} aria-hidden="true" />
-                                      <span className="orbis-control-label">Restart app</span>
-                                    </button>
-                                  ) : null}
-                                </div>
-                              ) : null}
-                            </div>
-                          </ResourceDetailsMotion>
-                        </Accordion.Content>
-                      ) : null}
-                    </AnimatePresence>
+                  </>
+                );
+                return compact ? (
+                  <li key={item.id} data-container={item.name}>
+                    {reading}
                   </li>
-                </Accordion.Item>
-              );
-            })}
-          </ol>
-        </Accordion.Root>
-      </ContainerResourceFocus>
-      {!compact && ordered.length > visible.length ? (
-        <button type="button" className="container-retry" onClick={() => setLimit((value) => value + 12)}>
-          Show 12 more · {ordered.length - visible.length} remaining
-        </button>
-      ) : null}
-      {restartApp ? (
-        <AppLifecycleDialog
-          action="restart"
-          anchor={restartAnchor}
-          point={restartReview?.point}
-          info={restartApp.info}
-          isOpen={Boolean(restartReview?.open)}
-          onClose={() => setRestartReview((review) => (review?.open ? { ...review, open: false } : review))}
-        />
-      ) : null}
-      {!compact && telemetry.data ? (
-        <p className="container-resources-note">
-          {visible.length} of {ordered.length} matching containers · Sampled {new Date(telemetry.data.sampledAt).toLocaleTimeString()}
-          {telemetry.data.omitted > 0 ? ` · Showing 200 containers; ${telemetry.data.omitted} omitted` : ''}
-          {unavailable ? ' · Stale' : ''}
-        </p>
-      ) : null}
-    </section>
+                ) : (
+                  <Accordion.Item key={item.id} value={item.id} asChild>
+                    <li className="container-resource-entry" data-container={item.name}>
+                      <Accordion.Header className="container-resource-row-heading" aria-label={label}>
+                        <Accordion.Trigger className="container-resource-toggle">
+                          {reading}
+                          <DisclosureIndicator />
+                          <span className="visually-hidden">Container details</span>
+                        </Accordion.Trigger>
+                      </Accordion.Header>
+                      <AnimatePresence initial={false}>
+                        {expanded.includes(item.id) ? (
+                          <Accordion.Content key={item.id} className="container-resource-expanded" forceMount>
+                            <ResourceDetailsMotion>
+                              <div className="container-resource-detail-body">
+                                <p>{containerHealthReason(item)}</p>
+                                {item.readiness?.lastCheckAt ? (
+                                  <p>
+                                    Last healthcheck:{' '}
+                                    <time dateTime={item.readiness.lastCheckAt}>{new Date(item.readiness.lastCheckAt).toLocaleTimeString()}</time>
+                                  </p>
+                                ) : null}
+                                <dl>
+                                  <div>
+                                    <dt>State</dt>
+                                    <dd>{item.state}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Healthcheck</dt>
+                                    <dd>{item.health === 'not-configured' ? 'Not configured' : health.label}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Memory limit</dt>
+                                    <dd>{formatBytes(item.memoryLimitBytes)}</dd>
+                                  </div>
+                                  <div>
+                                    <dt>Network received / sent</dt>
+                                    <dd>
+                                      {formatBytes(item.receivedBytes)} / {formatBytes(item.transmittedBytes)}
+                                    </dd>
+                                  </div>
+                                  <div>
+                                    <dt>Disk read / written</dt>
+                                    <dd>
+                                      {formatBytes(item.blockReadBytes)} / {formatBytes(item.blockWriteBytes)}
+                                    </dd>
+                                  </div>
+                                </dl>
+                                {canOpen || canRestart ? (
+                                  <div className="container-resource-actions">
+                                    {canOpen ? (
+                                      <Link
+                                        className="container-resource-action"
+                                        to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}`}
+                                      >
+                                        Open application
+                                      </Link>
+                                    ) : null}
+                                    {canOpen && needsAttention ? (
+                                      <Link
+                                        className="container-resource-action"
+                                        to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}?tab=logs`}
+                                      >
+                                        <IconFileText size={17} aria-hidden="true" />
+                                        <span className="orbis-control-label">View logs</span>
+                                      </Link>
+                                    ) : null}
+                                    {canRestart ? (
+                                      <button
+                                        type="button"
+                                        className="container-resource-action"
+                                        onClick={(event) => {
+                                          restartAnchor.current = event.currentTarget;
+                                          setRestartReview({ urn, point: confirmationPointer(event, event.currentTarget), open: true });
+                                        }}
+                                      >
+                                        <IconRefresh size={17} aria-hidden="true" />
+                                        <span className="orbis-control-label">Restart app</span>
+                                      </button>
+                                    ) : null}
+                                  </div>
+                                ) : null}
+                              </div>
+                            </ResourceDetailsMotion>
+                          </Accordion.Content>
+                        ) : null}
+                      </AnimatePresence>
+                    </li>
+                  </Accordion.Item>
+                );
+              })}
+            </ol>
+          </Accordion.Root>
+        </ContainerResourceFocus>
+        {!compact && ordered.length > visible.length ? (
+          <button type="button" className="container-retry" onClick={() => setLimit((value) => value + 12)}>
+            Show 12 more · {ordered.length - visible.length} remaining
+          </button>
+        ) : null}
+        {restartApp ? (
+          <AppLifecycleDialog
+            action="restart"
+            anchor={restartAnchor}
+            point={restartReview?.point}
+            info={restartApp.info}
+            isOpen={Boolean(restartReview?.open)}
+            onClose={() => setRestartReview((review) => (review?.open ? { ...review, open: false } : review))}
+          />
+        ) : null}
+        {!compact && telemetry.data ? (
+          <p className="container-resources-note">
+            {visible.length} of {ordered.length} matching containers · Sampled {new Date(telemetry.data.sampledAt).toLocaleTimeString()}
+            {telemetry.data.omitted > 0 ? ` · Showing 200 containers; ${telemetry.data.omitted} omitted` : ''}
+            {unavailable ? ' · Stale' : ''}
+          </p>
+        ) : null}
+      </section>
+    </OrbisMotionConfig>
   );
 });

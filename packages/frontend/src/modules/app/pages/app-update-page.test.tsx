@@ -87,6 +87,7 @@ vi.mock('@uiw/react-codemirror', async (original) => ({
 }));
 
 vi.mock('framer-motion', () => ({
+  MotionConfig: ({ children }: { children: ReactNode }) => <>{children}</>,
   motion: {
     div: ({ children }: { children: ReactNode }) => <div>{children}</div>,
   },

@@ -14,12 +14,9 @@ test('top-bar controls stay masked during the morph and return through a blur tr
 });
 
 test('the original bounds morph retains its opening and closing durations without fading the header', async () => {
-  const source = await Bun.file(new URL('./command-search.tsx', import.meta.url)).text();
+  const source = await Bun.file(new URL('./command-search-dialog.tsx', import.meta.url)).text();
   const close = source.slice(source.indexOf('  const close = useCallback('), source.indexOf('  useLayoutEffect(() => {'));
-  const opening = source.slice(
-    source.indexOf('  useLayoutEffect(() => {'),
-    source.indexOf('  useEffect(() => {\n    window.addEventListener(commandSearchEvent'),
-  );
+  const opening = source.slice(source.indexOf('  useLayoutEffect(() => {'), source.indexOf('  const didInitialOpen = useRef(false);'));
   expect(close).toContain('duration: 360');
   expect(opening).toContain('duration: 460');
   const closeHeader = close.slice(close.indexOf('const exit = element.animate('), close.indexOf("exit.id = 'orbis-search-bar-close'"));
@@ -39,7 +36,7 @@ test('closing does not add an opaque paint layer or compositing boundary over th
 });
 
 test('closing crossfades the label while preserving the actual query and accessible name', async () => {
-  const source = await Bun.file(new URL('./command-search.tsx', import.meta.url)).text();
+  const source = await Bun.file(new URL('./command-search-dialog.tsx', import.meta.url)).text();
   const css = await Bun.file(new URL('./command-search.css', import.meta.url)).text();
   expect(source).toContain('value={search}');
   expect(source).not.toContain("value={closing ? '' : search}");

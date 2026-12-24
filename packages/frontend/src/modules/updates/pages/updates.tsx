@@ -1,5 +1,6 @@
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { AnimatePresence, motion } from 'framer-motion';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { PackagePages } from './package-pages';
 import { UpdateDownloadButton } from './update-download-button';
 import { hostPackageInventoryOptions, type HostPackage } from '@/desktop/host-package-inventory';
@@ -508,769 +509,782 @@ function LocalUpdates() {
   }, [packageJob.data?.job?.id, packageJob.data?.job?.kind, packageJobState, systemPackages.refetch, host.refetch, queryClient]);
 
   return (
-    <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined}>
-      <div className="desktop-updates-toolbar">
-        <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
-          {(
-            [
-              { key: 'system', label: 'System', Icon: IconServerCog, count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) },
-              { key: 'apps', label: 'Applications', Icon: IconPackage, count: appTasks.data && !apps.isError && apps.data ? available.length : null },
-            ] as const
-          ).map(({ key, label, Icon, count }, index, tabs) => (
-            <button
-              type="button"
-              role="tab"
-              key={key}
-              id={`${tabsId}-${key}-tab`}
-              aria-controls={`${tabsId}-${key}-panel`}
-              aria-selected={section === key}
-              aria-label={count ? `${label}, ${count} available ${count === 1 ? 'update' : 'updates'}` : undefined}
-              tabIndex={section === key ? 0 : -1}
-              onClick={() => setSection(key)}
-              onKeyDown={(event) => {
-                const nextIndex =
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? tabs.length - 1
-                      : event.key === 'ArrowRight' || event.key === 'ArrowLeft'
-                        ? 1 - index
-                        : null;
-                if (nextIndex === null) return;
-                event.preventDefault();
-                const next = tabs[nextIndex];
-                if (!next) return;
-                setSection(next.key);
-                document.getElementById(`${tabsId}-${next.key}-tab`)?.focus();
-              }}
-            >
-              <Icon size={18} aria-hidden="true" />
-              <span>{label}</span>
-              {count ? (
-                <span className="desktop-updates-tab-count" aria-hidden="true">
-                  <span className="orbis-control-label">{count}</span>
-                </span>
-              ) : null}
-            </button>
-          ))}
-        </SelectionGroup>
-        <div className="desktop-updates-toolbar-actions">
-          <UpdateCheckButton checking={scanning} disabled={!visible} onCheck={() => void checkUpdates()} />
-          <Link className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
-            <IconSettings size={18} aria-hidden="true" /> <span className="orbis-control-label">Update settings</span>
-          </Link>
-        </div>
-      </div>
-      {scanning ? (
-        <output className="desktop-update-scanning" aria-live="polite">
-          <strong>Checking for updates…</strong>
-          <RecoveryProgressBar label="Checking for updates" variant="scan" />
-        </output>
-      ) : null}
-      <div
-        className="desktop-update-views"
-        hidden={scanning}
-        inert={scanning}
-        onAnimationEnd={(event) => {
-          if (event.target === event.currentTarget && event.animationName === 'update-view-reveal') setAnimateCheck(false);
-        }}
-      >
-        <section
-          className="desktop-updates-card desktop-updates-apps"
-          id={`${tabsId}-apps-panel`}
-          role="tabpanel"
-          aria-labelledby={`${tabsId}-apps-tab`}
-          hidden={section !== 'apps'}
-          tabIndex={-1}
-          data-dialog-focus-fallback
-        >
-          <div className="desktop-updates-card-head">
-            <span className="desktop-updates-card-icon">
-              <IconPackage size={20} aria-hidden="true" />
-            </span>
-            <div className="desktop-app-update-title">
-              <h2>Applications</h2>
-              {available.length > 0 ? <p>{available.length === 1 ? '1 update available' : `${available.length} updates available`}</p> : null}
-            </div>
-            <div className="desktop-update-actions">
-              <Link className="desktop-update-action secondary" to="/apps">
-                Manage applications
-              </Link>
-              {!apps.isError && available.length > 0 && user.operator ? <UpdateAllButton /> : null}
-            </div>
-          </div>
-          {apps.isPending ? <p>Checking installed applications…</p> : null}
-          {apps.isError ? <p role="alert">Application updates could not be checked. Try again from Applications.</p> : null}
-          {appTasksUnresolved && appTasks.isError ? (
-            <div role="alert">
-              <p>Application update activity could not be checked.</p>
-              <button type="button" className="desktop-update-action secondary" onClick={() => void appTasks.refetch()}>
-                Retry
-              </button>
-            </div>
-          ) : null}
-          {appTasksUnresolved && !appTasks.isError && !apps.isPending ? <p>Checking application update activity…</p> : null}
-          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p>Up to date</p> : null}
-          <ul className="desktop-updates-app-list">
-            <AnimatePresence initial={false}>
-              {appRows.map(({ item, status }) => (
-                <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />
-              ))}
-            </AnimatePresence>
-          </ul>
-        </section>
-
-        <div
-          className="desktop-updates-grid"
-          id={`${tabsId}-system-panel`}
-          role="tabpanel"
-          aria-labelledby={`${tabsId}-system-tab`}
-          hidden={section !== 'system'}
-        >
-          <div className="desktop-release-overview">
-            <section className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby={`${tabsId}-orbis-title`}>
-              <div className="desktop-updates-product">
-                <div className="desktop-updates-card-head desktop-updates-product-head">
-                  <h2 id={`${tabsId}-orbis-title`}>Orbis</h2>
-                  {build.data && !build.isError ? (
-                    <>
-                      <p>
-                        Installed <strong>{orbisName(build.data.version)}</strong>
-                      </p>
-                      {build.data.internalBuild ? <p className="desktop-build-number">Internal {build.data.internalBuild}</p> : null}
-                      {orbisBuildNumber(build.data.version) ? <p className="desktop-build-number">{formatOrbisVersion(build.data.version)}</p> : null}
-                    </>
-                  ) : null}
-                  {build.isPending ? <output>Reading installed version…</output> : null}
-                  {build.isError ? <p role="alert">The installed version could not be loaded.</p> : null}
-                </div>
-                <div className="desktop-updates-product-content">
-                  {lastCoreReview?.status === 'error' ? <p role="alert">Check for updates again to review this release.</p> : null}
-                  <div className="desktop-update-summary">
-                    <div aria-live="polite">
-                      {latest ? (
-                        <p>
-                          {canPlan ? (
-                            <>
-                              Update available <strong>{orbisName(latest.tag)}</strong>
-                            </>
-                          ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
-                            'Up to date'
-                          ) : (
-                            <>
-                              Latest release <strong>{orbisName(latest.tag)}</strong>
-                            </>
-                          )}
-                        </p>
-                      ) : null}
-                      {orbisUpdateAvailable && eligibility.isLoading ? <output>Checking release compatibility…</output> : null}
-                      {orbisUpdateAvailable && hostUpdateBlocked && !eligibility.isError ? (
-                        <p>This release requires a supported Orbis Host updater.</p>
-                      ) : null}
-                      {orbisUpdateAvailable && eligibility.isError ? (
-                        <p role="alert">Could not verify update compatibility. Check for updates again.</p>
-                      ) : null}
-                    </div>
-                    <UpdateDownloadButton
-                      aria-label="Update"
-                      aria-expanded={Boolean(reviewing)}
-                      available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
-                      busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
-                      disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
-                      ref={section === 'system' ? install?.setButton : undefined}
-                      onClick={() => {
-                        if (latest && !queryClient.isMutating({ mutationKey: ['orbis-compatibility', 'update', user.id] }))
-                          reviewCore.mutate(latest.tag);
-                      }}
-                    />
-                  </div>
-                  <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
-                    {channels.isError ? (
-                      <p role="alert">
-                        {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release information
-                        is hidden until status recovers.
-                      </p>
-                    ) : null}
-                    {channels.data && !channels.isError && releases.isError ? (
-                      <p role="alert">
-                        {orbisReleaseErrorMessage(
-                          releases.error,
-                          'Published Orbis releases could not be checked. No current or latest release is shown.',
-                        )}
-                      </p>
-                    ) : null}
-                    {channels.data && !channels.isError && releases.data?.length === 0 ? <p>No published Orbis releases.</p> : null}
-                  </div>
-                </div>
-                <div className="desktop-updates-artwork" data-brand="orbis" aria-hidden="true">
-                  <OrbisLogo size={80} plain />
-                </div>
-              </div>
-              {buildWarning && !jobBusy && !activeWatch ? (
-                <div className="desktop-critical-update" role="note" aria-label={buildWarning}>
-                  <IconAlertTriangle size={22} aria-hidden="true" />
-                  <div>
-                    <strong>{buildWarning}</strong>
-                    {latest?.installedStatus === 'critical' ? (
-                      <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
-                    ) : null}
-                    {latest?.installedStatus === 'deprecated' ? (
-                      <p>
-                        Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
-                        <a href="https://github.com/twentylines/orbis#install">CLI installer</a>.
-                      </p>
-                    ) : null}
-                    {latest?.priority === 'critical' && orbisUpdateAvailable ? <p>This release includes security fixes.</p> : null}
-                  </div>
-                </div>
-              ) : null}
-              {user?.operator !== true ? <p className="desktop-update-note">Sign in with an administrator account to update Orbis.</p> : null}
-              {user?.operator === true && host.isPending ? <p className="desktop-update-note">Connecting to Orbis Host…</p> : null}
-              {host.isError ? <output className="desktop-update-note">{restarting ? watch.message : 'Connecting to Orbis Host…'}</output> : null}
-              {host.data && !host.data.available ? (
-                <p className="desktop-update-note">
-                  {restarting ? watch.message : host.data.reason || 'Host service disconnected. Connect it before updating Orbis.'}
-                </p>
-              ) : null}
-              {host.data?.available && !host.data.enrolled ? (
-                <p className="desktop-update-note">This installation is not enrolled for host updates.</p>
-              ) : null}
-              {host.data?.available && host.data.enrolled && !host.data.imageMatches ? (
-                <p className="desktop-update-note" role="alert">
-                  {host.data.imageState === 'unknown' ? (
-                    'Orbis Host could not check the installed version. Updates continue once Docker answers.'
-                  ) : (
-                    <>
-                      The running dashboard is not the version that was installed. On the server, run <code>orbis install</code> to repair it before
-                      updating. Your data stays.
-                    </>
-                  )}
-                </p>
-              ) : null}
-              {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
-                <section className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
-                  <strong>{job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}</strong>
-                  <span>{job.message || corePhase || (jobBusy ? 'Orbis will reopen automatically.' : job.state)}</span>
-                  {jobBusy && job.download && (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
-                    <UpdateDownloadProgress value={job.download} />
-                  ) : null}
-                  {job.state === 'interrupted' ? (
-                    <button type="button" disabled={recover.isPending} onClick={() => recover.mutate(job.id)}>
-                      {recover.isPending
-                        ? 'Starting recovery…'
-                        : job.backupPolicy === 'none'
-                          ? 'Recover interrupted update'
-                          : 'Restore previous release'}
-                    </button>
-                  ) : null}
-                </section>
-              ) : null}
-              {showWatch ? (
-                <section className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
-                  <strong>{coreUpdateTitle(showWatch.phase, showWatch.operation)}</strong>
-                  <span>{showWatch.message}</span>
-                </section>
-              ) : null}
-              <div
-                className="core-install-space"
-                data-expanded={Boolean(!showWatch && initialisingCore)}
-                inert={Boolean(showWatch || !initialisingCore)}
+    <OrbisMotionConfig>
+      <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined}>
+        <div className="desktop-updates-toolbar">
+          <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
+            {(
+              [
+                { key: 'system', label: 'System', Icon: IconServerCog, count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) },
+                {
+                  key: 'apps',
+                  label: 'Applications',
+                  Icon: IconPackage,
+                  count: appTasks.data && !apps.isError && apps.data ? available.length : null,
+                },
+              ] as const
+            ).map(({ key, label, Icon, count }, index, tabs) => (
+              <button
+                type="button"
+                role="tab"
+                key={key}
+                id={`${tabsId}-${key}-tab`}
+                aria-controls={`${tabsId}-${key}-panel`}
+                aria-selected={section === key}
+                aria-label={count ? `${label}, ${count} available ${count === 1 ? 'update' : 'updates'}` : undefined}
+                tabIndex={section === key ? 0 : -1}
+                onClick={() => setSection(key)}
+                onKeyDown={(event) => {
+                  const nextIndex =
+                    event.key === 'Home'
+                      ? 0
+                      : event.key === 'End'
+                        ? tabs.length - 1
+                        : event.key === 'ArrowRight' || event.key === 'ArrowLeft'
+                          ? 1 - index
+                          : null;
+                  if (nextIndex === null) return;
+                  event.preventDefault();
+                  const next = tabs[nextIndex];
+                  if (!next) return;
+                  setSection(next.key);
+                  document.getElementById(`${tabsId}-${next.key}-tab`)?.focus();
+                }}
               >
-                <div>
-                  <div className="core-install-card" ref={section === 'system' ? install?.setSlot : undefined}>
-                    <AnimatePresence initial={false}>
-                      {!showWatch && initialisingCore && (!reviewing || Boolean(transfer)) ? (
-                        <motion.div className="core-install-readout" exit={{ opacity: 0 }} transition={{ duration: 0.46 }}>
-                          {(checkingCore || reviewing) && transfer ? (
-                            <UpdateDownloadProgress value={transfer} verified={reviewing} />
-                          ) : (
-                            <section aria-label="Orbis update status" aria-live="polite">
-                              <strong>{checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
-                            </section>
-                          )}
-                        </motion.div>
-                      ) : null}
-                    </AnimatePresence>
-                  </div>
-                </div>
+                <Icon size={18} aria-hidden="true" />
+                <span>{label}</span>
+                {count ? (
+                  <span className="desktop-updates-tab-count" aria-hidden="true">
+                    <span className="orbis-control-label">{count}</span>
+                  </span>
+                ) : null}
+              </button>
+            ))}
+          </SelectionGroup>
+          <div className="desktop-updates-toolbar-actions">
+            <UpdateCheckButton checking={scanning} disabled={!visible} onCheck={() => void checkUpdates()} />
+            <Link className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
+              <IconSettings size={18} aria-hidden="true" /> <span className="orbis-control-label">Update settings</span>
+            </Link>
+          </div>
+        </div>
+        {scanning ? (
+          <output className="desktop-update-scanning" aria-live="polite">
+            <strong>Checking for updates…</strong>
+            <RecoveryProgressBar label="Checking for updates" variant="scan" />
+          </output>
+        ) : null}
+        <div
+          className="desktop-update-views"
+          hidden={scanning}
+          inert={scanning}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget && event.animationName === 'update-view-reveal') setAnimateCheck(false);
+          }}
+        >
+          <section
+            className="desktop-updates-card desktop-updates-apps"
+            id={`${tabsId}-apps-panel`}
+            role="tabpanel"
+            aria-labelledby={`${tabsId}-apps-tab`}
+            hidden={section !== 'apps'}
+            tabIndex={-1}
+            data-dialog-focus-fallback
+          >
+            <div className="desktop-updates-card-head">
+              <span className="desktop-updates-card-icon">
+                <IconPackage size={20} aria-hidden="true" />
+              </span>
+              <div className="desktop-app-update-title">
+                <h2>Applications</h2>
+                {available.length > 0 ? <p>{available.length === 1 ? '1 update available' : `${available.length} updates available`}</p> : null}
               </div>
-              {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
-                <p className="desktop-update-note" role="alert">
-                  {updateRequestRejected(lastCoreUpdate.error)
-                    ? lastCoreUpdate.error?.message
-                    : 'Orbis is checking whether the update started. Check the update status before retrying.'}
-                </p>
-              ) : null}
-              {recover.isError ? (
-                <p className="desktop-update-note" role="alert">
-                  {updateRequestRejected(recover.error) ? recover.error.message : 'Check the latest recovery status in Settings under About.'}
-                </p>
-              ) : null}
-            </section>
-
-            {latest ? (
-              <div className="desktop-updates-card desktop-updates-release">
-                <OrbisReleaseNotes
-                  latest={latest}
-                  installed={build.data?.version}
-                  channel={channels.data?.current}
-                  compact
-                  action={
-                    <a href={latest.url} target="_blank" rel="noreferrer" className="desktop-release-source">
-                      <IconBrandGithub size={17} aria-hidden="true" />
-                      <span className="orbis-control-label">View release on GitHub</span>
-                    </a>
-                  }
-                />
-                {latest.imageManifestUrl ? null : <p>No Orbis image manifest is attached to this release.</p>}
+              <div className="desktop-update-actions">
+                <Link className="desktop-update-action secondary" to="/apps">
+                  Manage applications
+                </Link>
+                {!apps.isError && available.length > 0 && user.operator ? <UpdateAllButton /> : null}
+              </div>
+            </div>
+            {apps.isPending ? <p>Checking installed applications…</p> : null}
+            {apps.isError ? <p role="alert">Application updates could not be checked. Try again from Applications.</p> : null}
+            {appTasksUnresolved && appTasks.isError ? (
+              <div role="alert">
+                <p>Application update activity could not be checked.</p>
+                <button type="button" className="desktop-update-action secondary" onClick={() => void appTasks.refetch()}>
+                  Retry
+                </button>
               </div>
             ) : null}
-          </div>
-          <section className="desktop-updates-card desktop-updates-host" aria-label="Operating system">
-            <PackagePages
-              history={
-                lastPackageUpdate?.state === 'complete' ? (
-                  <SystemUpdateProgress job={lastPackageUpdate} />
-                ) : latestPackageJob?.kind === 'refresh' && latestPackageJob.state === 'complete' && latestPackageJob.lastUpdateOutput?.text ? (
-                  <UpdateTerminal output={latestPackageJob.lastUpdateOutput} state="archived" />
-                ) : null
-              }
-              available={user.operator && !systemJobActive && Boolean(packageInventory?.packageCount)}
-              fullUpgrade={fullUpgrade}
-              renderPackages={(lastUpdate, log) => (
-                <>
-                  {systemPackages.data?.truncated ? <output>Showing the first 1,000 packages. Check the host for the complete list.</output> : null}
-                  <div className="package-guidance">
-                    {fullUpgrade ? (
-                      <p className="desktop-update-note">
-                        This distribution requires a full upgrade. If the full set is unavailable, update it with the host package manager.
-                      </p>
-                    ) : readyPackageCount > 0 ? (
-                      <p className="desktop-update-note">Clear a ready package to exclude it from this update.</p>
-                    ) : null}
-                    {lastUpdate}
-                  </div>
-                  {log}
-                  <div className="desktop-host-package-toolbar">
-                    <label className="desktop-host-package-search">
-                      <span>Filter package details</span>
-                      <input
-                        type="search"
-                        placeholder="Name or repository"
-                        value={packageSearch}
-                        onChange={(event) => {
-                          setPackageSearch(event.target.value);
-                          setSelectedPackage(null);
-                        }}
-                      />
-                    </label>
-                    {!fullUpgrade && readyPackageCount > 0 ? (
-                      <div className="desktop-host-package-selection">
-                        <strong>
-                          {selectedPackages.length} of {readyPackageCount} ready selected
-                        </strong>
-                        <div>
-                          <button
-                            type="button"
-                            disabled={
-                              matchingReadyPackages.length === 0 || (!matchingSelection && matchingSelectionExceedsLimit) || packageControlsBlocked
-                            }
-                            onClick={() => {
-                              const names = matchingReadyPackages.map((item) => item.name);
-                              setSelectedPackages(
-                                matchingSelection
-                                  ? selectedPackages.filter((name) => !names.includes(name))
-                                  : [...new Set([...selectedPackages, ...names])],
-                              );
-                            }}
-                          >
-                            {matchingSelection
-                              ? packageSearch
-                                ? 'Clear matching'
-                                : 'Clear selection'
-                              : packageSearch
-                                ? 'Select matching'
-                                : 'Select all ready'}
-                          </button>
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-                  {readyPackageCount > packageUpdateLimit ? (
-                    <p className="desktop-update-note">
-                      Up to {packageUpdateLimit} packages can be updated at a time. Remaining updates will be listed after installation.
-                    </p>
-                  ) : null}
-                  <ul className="desktop-host-package-list" aria-label="Available host package updates">
-                    {matchingPackages.map((item) => (
-                      <li className="desktop-host-package" key={item.name}>
-                        <label className="desktop-host-package-title">
-                          <input
-                            type="checkbox"
-                            aria-label={`Select ${item.name} for update`}
-                            checked={selectedNames.has(item.name)}
-                            disabled={
-                              fullUpgrade ||
-                              !readinessKnown ||
-                              item.ready !== true ||
-                              packageControlsBlocked ||
-                              (!selectedNames.has(item.name) && selectedPackages.length >= packageUpdateLimit)
-                            }
-                            onChange={(event) => {
-                              setSelectedPackages(
-                                event.target.checked ? [...selectedPackages, item.name] : selectedPackages.filter((name) => name !== item.name),
-                              );
-                            }}
-                          />
-                          <strong>
-                            {[...item.name.matchAll(/[^:-]*[:-]|[^:-]+$/g)].map((part) => (
-                              <Fragment key={part.index}>
-                                <WrapWords text={part[0]} />
-                                <wbr />
-                              </Fragment>
-                            ))}
-                          </strong>
-                          {item.security ? <span>Security</span> : null}
-                          {readinessKnown && !item.ready ? <span>Deferred</span> : null}
-                        </label>
-                        <p className="desktop-host-package-versions">
-                          <code>{item.installedVersion}</code>
-                          <span aria-hidden="true">→</span>
-                          <code>{item.candidateVersion}</code>
-                        </p>
-                        <small>{packageSources(item.sources)}</small>
-                        <div className="desktop-host-package-foot">
-                          <span>{packageSize(item.downloadBytes)}</span>
-                          <button
-                            type="button"
-                            aria-pressed={selectedPackage === item.name}
-                            onClick={() => setSelectedPackage(selectedPackage === item.name ? null : item.name)}
-                          >
-                            {selectedPackage === item.name ? 'Hide changes' : 'View changes'}
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                  {matchingPackages.length === 0 ? <p>No packages match that search.</p> : null}
-                  {selectedPackage ? (
-                    <section className="desktop-host-changelog" aria-label={`${selectedPackage} changelog`}>
-                      <div>
-                        <strong>{selectedPackage} changelog</strong>
-                        <button type="button" onClick={() => setSelectedPackage(null)} aria-label="Close package changelog">
-                          Close
-                        </button>
-                      </div>
-                      {packageChangelog.isPending ? <p>Reading the distribution changelog…</p> : null}
-                      {packageChangelog.isError ? <p role="alert">The distribution changelog could not be read.</p> : null}
-                      {packageChangelog.data?.available ? (
-                        <>
-                          <p>
-                            {packageChangelog.data.source} · candidate {packageChangelog.data.candidateVersion}
-                            {packageChangelog.data.truncated ? ' · Showing the first part' : ''}
-                          </p>
-                          <textarea
-                            className="desktop-host-changelog-body"
-                            aria-label="Distribution changelog text"
-                            readOnly
-                            spellCheck={false}
-                            value={packageChangelog.data.body}
-                          />
-                        </>
-                      ) : null}
-                      {packageChangelog.data && !packageChangelog.data.available ? (
-                        <p>{packageChangelog.data.reason || 'No distribution changelog available.'}</p>
-                      ) : null}
-                    </section>
-                  ) : null}
-                </>
-              )}
-              renderOverview={(details, expanded) => (
-                <>
-                  <div className="desktop-updates-product">
-                    <OperatingSystemArtwork name={osName} />
-                    <div className="desktop-updates-card-head desktop-updates-product-head">
-                      <h2 id={`${tabsId}-os-title`} className="package-switch" aria-label={expanded ? 'Package details' : 'Operating system'}>
-                        <span aria-hidden={expanded}>Operating system</span>
-                        <span aria-hidden={!expanded}>Package details</span>
-                      </h2>
-                      {osName ? <p>{osName}</p> : null}
-                    </div>
-                    <div className="desktop-updates-product-content" hidden={systemJobActive}>
-                      <div className="desktop-update-summary">
-                        {needsTools ? (
-                          <div className="os-setup" id={`${tabsId}-setup-tools`}>
-                            <h3>Enable system updates</h3>
-                            <p>Install {setupPackages?.join(', ')} and their dependencies.</p>
-                          </div>
-                        ) : null}
-                        {user.operator && !packageStatusUnavailable && systemPackages.data?.available ? (
-                          <div aria-live="polite">
-                            <p>
-                              <strong>
-                                {readinessKnown
-                                  ? readyPackageCount > 0
-                                    ? `${readyPackageCount} update${readyPackageCount === 1 ? '' : 's'} ready`
-                                    : deferredPackageCount
-                                      ? 'Updates deferred'
-                                      : 'Up to date'
-                                  : 'Package readiness unavailable'}
-                              </strong>
-                              {readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
-                                ? ` · ${selectedPackages.length} selected`
-                                : null}
-                              {readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : null}
-                            </p>
-                            {(systemPackages.data.packageCount ?? 0) > 0 && (!readinessKnown || deferredPackageCount > 0) ? (
-                              <p>
-                                {systemPackages.data.packageCount} available
-                                {readinessKnown && deferredPackageCount ? ` · ${deferredPackageCount} deferred by ${manager}` : ''}
-                              </p>
-                            ) : null}
-                            {readinessKnown ? null : (
-                              <p>
-                                {systemPackages.data.readiness === undefined
-                                  ? 'Update the system service to check which packages are ready.'
-                                  : `${manager} could not confirm which packages are ready. Check for updates to try again.`}
-                              </p>
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                      {user.operator && packageInventory?.checkedAt ? (
-                        <p className="desktop-os-check-status">
-                          Last checked{' '}
-                          <time dateTime={packageInventory.checkedAt}>
-                            {new Date(packageInventory.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                          </time>
-                        </p>
-                      ) : null}
-                    </div>
-                    <div className="os-actions">
-                      {details}
-                      <UpdateDownloadButton
-                        available={user.operator && !systemJobActive && (readyPackageCount > 0 || needsTools || installPackages.isPending)}
-                        busy={installPackages.isPending}
-                        aria-label={
-                          needsTools
-                            ? installPackages.isPending
-                              ? 'Installing Orbis tools'
-                              : 'Enable system updates'
-                            : installPackages.isPending
-                              ? packageRequestStage === 'checking'
-                                ? 'Checking updates'
-                                : 'Starting update'
-                              : 'Update system'
-                        }
-                        ref={packageButton}
-                        aria-haspopup={needsTools ? undefined : 'dialog'}
-                        aria-expanded={needsTools ? undefined : confirmPackages || Boolean(packageReview)}
-                        aria-describedby={needsTools ? `${tabsId}-setup-tools` : undefined}
-                        disabled={packageButtonDisabled}
-                        onClick={() => (needsTools ? installPackages.mutate('setup') : setConfirmPackages(true))}
-                      />
-                    </div>
-                  </div>
-                  {user.operator && packageRestartRequired(systemPackages.data, restart) ? (
-                    <div className="desktop-update-actions desktop-host-update-actions">
-                      <span>Restart to finish installing updates</span>
-                      <button
-                        type="button"
-                        className="desktop-update-action"
-                        aria-haspopup="dialog"
-                        aria-expanded={Boolean(restartPlan)}
-                        aria-busy={reviewRestart.isPending}
-                        aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
-                        disabled={
-                          !restart?.available ||
-                          restartError ||
-                          reviewRestart.isPending ||
-                          applyRestart.isPending ||
-                          restart.job?.state === 'restarting' ||
-                          packageControlsBlocked ||
-                          coreWatchIsActive(watch)
-                        }
-                        onClick={(event) => {
-                          systemActionFocus.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
-                          restartReviewButton.current = event.currentTarget;
-                          reviewRestart.mutate();
-                        }}
-                      >
-                        <IconPower size={17} aria-hidden="true" />
-                        <span className="orbis-control-label">Restart</span>
-                      </button>
-                    </div>
-                  ) : null}
-
-                  <Dialog
-                    open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
-                    onOpenChange={setConfirmPackages}
-                  >
-                    <AnchoredDialogContent action anchor={packageButton} onCloseAutoFocus={() => setClosingConfirmation(false)}>
-                      <DialogHeader>
-                        <DialogTitle>
-                          Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
-                        </DialogTitle>
-                      </DialogHeader>
-                      <DialogDescription>
-                        Services may restart. You choose when to reboot. Package changes can’t be undone automatically.
-                      </DialogDescription>
-                      <ActionConfirmationChoices
-                        cancelLabel="Cancel"
-                        confirmLabel="Install updates"
-                        onCancel={() => setConfirmPackages(false)}
-                        onConfirm={() => {
-                          setClosingConfirmation(true);
-                          setConfirmPackages(false);
-                          if (!packageButtonDisabled) installPackages.mutate([...selectedPackages]);
-                        }}
-                      />
-                    </AnchoredDialogContent>
-                  </Dialog>
-                  <Dialog
-                    open={Boolean(packageReview) && !closingConfirmation}
-                    onOpenChange={(open) => {
-                      if (!open) installPackages.reset();
-                    }}
-                  >
-                    <AnchoredDialogContent action alignChoices size="md" anchor={packageButton} className="app-form-confirm">
-                      <DialogHeader>
-                        <DialogTitle>Include required packages?</DialogTitle>
-                      </DialogHeader>
-                      <DialogDescription>
-                        {packageReviewExpired
-                          ? 'Review expired. Check for updates again.'
-                          : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
-                      </DialogDescription>
-                      <ActionConfirmationChoices
-                        cancelLabel="Cancel"
-                        confirmLabel="Include and update"
-                        onCancel={() => installPackages.reset()}
-                        disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
-                        onConfirm={() => {
-                          if (packageReview) installPackages.mutate(packageReview);
-                        }}
-                      />
-                      <div className="orbis-dialog-section app-form-fields">
-                        <ul className="package-extras">
-                          {packageReview?.extras.map((item) => (
-                            <li key={item.name}>
-                              <span>
-                                {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong>
-                              </span>
-                              <code>{item.candidateVersion}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    </AnchoredDialogContent>
-                  </Dialog>
-                  {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
-                  {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
-                  {user.operator && restart?.available === false && !missingHostFeatures.length && !packageStatusUnavailable ? (
-                    <p className="desktop-update-note">{restart.reason}</p>
-                  ) : null}
-                  {restartError && !packageStatusUnavailable ? (
-                    <p role="alert">Restart status could not be checked. Reconnecting to the server.</p>
-                  ) : null}
-                  {restart?.job?.state === 'failed' ? <p role="alert">Restart didn’t start. Try again when the server reconnects.</p> : null}
-                  {reviewRestart.isError || applyRestart.isError ? (
-                    <p role="alert">Restart could not be started. Check the server status before trying again.</p>
-                  ) : null}
-                  <Dialog
-                    modal={false}
-                    open={Boolean(restartPlan)}
-                    onOpenChange={(open) => {
-                      if (!open && !applyRestart.isPending) closeRestartReview();
-                    }}
-                  >
-                    <AnchoredDialogContent action anchor={restartReviewButton} data-action-tint="warning" closeDisabled={applyRestart.isPending}>
-                      <DialogHeader>
-                        <DialogTitle>Restart this server?</DialogTitle>
-                      </DialogHeader>
-                      <DialogDescription>Apps go offline until the server is ready</DialogDescription>
-                      {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
-                        <div className="modal-body">
-                          {restartReviewExpired ? <output>Restart details expired. Reopen this review to continue.</output> : null}
-                          {reviewRestart.isError || applyRestart.isError ? (
-                            <p role="alert">Restart could not be started. Check the server status before trying again.</p>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      <ActionConfirmationChoices
-                        cancelLabel="Cancel"
-                        confirmLabel={applyRestart.isPending ? 'Restarting…' : 'Restart'}
-                        pending={applyRestart.isPending || reviewRestart.isPending}
-                        disabled={!restartPlan}
-                        cancelDisabled={applyRestart.isPending}
-                        onCancel={closeRestartReview}
-                        onConfirm={() => {
-                          if (!restartPlan) return;
-                          if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
-                            applyRestart.reset();
-                            reviewRestart.mutate();
-                          } else applyRestart.mutate(restartPlan.planId);
-                        }}
-                      />
-                    </AnchoredDialogContent>
-                  </Dialog>
-                  {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
-                  {needsTools && !packageJob.isError ? null : externalPackages && !packageJob.isError && systemPackages.data?.available === false ? (
-                    <p className="desktop-update-note">{systemPackages.data.reason || 'Manage operating system updates on the host.'}</p>
-                  ) : packageStatusUnavailable ? (
-                    <div className="desktop-host-package-error" role="alert">
-                      <p>Orbis couldn’t check system updates. Use Check for updates to try again.</p>
-                    </div>
-                  ) : null}
-                  {failedRefresh ? (
-                    <output className="desktop-update-note">
-                      Use Check for updates to refresh the package list. Your installed packages are unchanged.
-                    </output>
-                  ) : null}
-                  <AnimatePresence mode="wait">
-                    {latestPackageJob && latestPackageJob.state !== 'complete' && latestPackageJob.kind !== 'refresh' ? (
-                      <SystemUpdateActivity key={latestPackageJob.id} job={latestPackageJob} />
-                    ) : null}
-                  </AnimatePresence>
-                </>
-              )}
-            />
+            {appTasksUnresolved && !appTasks.isError && !apps.isPending ? <p>Checking application update activity…</p> : null}
+            {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p>Up to date</p> : null}
+            <ul className="desktop-updates-app-list">
+              <AnimatePresence initial={false}>
+                {appRows.map(({ item, status }) => (
+                  <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />
+                ))}
+              </AnimatePresence>
+            </ul>
           </section>
-          <SentinelStatus active={visible && section === 'system'}>
-            {user.operator ? (
-              <div id={`${tabsId}-host-help`} className="desktop-sentinel-connection">
-                <h3>System connection</h3>
-                {host.isPending ? <output>Checking connection…</output> : null}
-                {host.isError ? <p role="alert">{restarting ? watch.message : 'Waiting for the system service to respond.'}</p> : null}
-                {!host.isError && host.data ? (
-                  host.data.available ? (
-                    missingHostFeatures.length ? (
+
+          <div
+            className="desktop-updates-grid"
+            id={`${tabsId}-system-panel`}
+            role="tabpanel"
+            aria-labelledby={`${tabsId}-system-tab`}
+            hidden={section !== 'system'}
+          >
+            <div className="desktop-release-overview">
+              <section className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby={`${tabsId}-orbis-title`}>
+                <div className="desktop-updates-product">
+                  <div className="desktop-updates-card-head desktop-updates-product-head">
+                    <h2 id={`${tabsId}-orbis-title`}>Orbis</h2>
+                    {build.data && !build.isError ? (
                       <>
                         <p>
-                          <strong>System service update needed</strong>
+                          Installed <strong>{orbisName(build.data.version)}</strong>
                         </p>
-                        <p>Update the system service to enable {missingHostFeatures.join(' and ')}.</p>
-                        <a
-                          className="desktop-update-action secondary"
-                          href="https://github.com/twentylines/orbis#install"
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          View setup guide
-                        </a>
+                        {build.data.internalBuild ? <p className="desktop-build-number">Internal {build.data.internalBuild}</p> : null}
+                        {orbisBuildNumber(build.data.version) ? (
+                          <p className="desktop-build-number">{formatOrbisVersion(build.data.version)}</p>
+                        ) : null}
                       </>
-                    ) : (
-                      <p>System connected</p>
-                    )
-                  ) : (
-                    <p>{restarting ? watch.message : host.data.reason || 'System service disconnected.'}</p>
-                  )
+                    ) : null}
+                    {build.isPending ? <output>Reading installed version…</output> : null}
+                    {build.isError ? <p role="alert">The installed version could not be loaded.</p> : null}
+                  </div>
+                  <div className="desktop-updates-product-content">
+                    {lastCoreReview?.status === 'error' ? <p role="alert">Check for updates again to review this release.</p> : null}
+                    <div className="desktop-update-summary">
+                      <div aria-live="polite">
+                        {latest ? (
+                          <p>
+                            {canPlan ? (
+                              <>
+                                Update available <strong>{orbisName(latest.tag)}</strong>
+                              </>
+                            ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
+                              'Up to date'
+                            ) : (
+                              <>
+                                Latest release <strong>{orbisName(latest.tag)}</strong>
+                              </>
+                            )}
+                          </p>
+                        ) : null}
+                        {orbisUpdateAvailable && eligibility.isLoading ? <output>Checking release compatibility…</output> : null}
+                        {orbisUpdateAvailable && hostUpdateBlocked && !eligibility.isError ? (
+                          <p>This release requires a supported Orbis Host updater.</p>
+                        ) : null}
+                        {orbisUpdateAvailable && eligibility.isError ? (
+                          <p role="alert">Could not verify update compatibility. Check for updates again.</p>
+                        ) : null}
+                      </div>
+                      <UpdateDownloadButton
+                        aria-label="Update"
+                        aria-expanded={Boolean(reviewing)}
+                        available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
+                        busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
+                        disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
+                        ref={section === 'system' ? install?.setButton : undefined}
+                        onClick={() => {
+                          if (latest && !queryClient.isMutating({ mutationKey: ['orbis-compatibility', 'update', user.id] }))
+                            reviewCore.mutate(latest.tag);
+                        }}
+                      />
+                    </div>
+                    <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
+                      {channels.isError ? (
+                        <p role="alert">
+                          {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release
+                          information is hidden until status recovers.
+                        </p>
+                      ) : null}
+                      {channels.data && !channels.isError && releases.isError ? (
+                        <p role="alert">
+                          {orbisReleaseErrorMessage(
+                            releases.error,
+                            'Published Orbis releases could not be checked. No current or latest release is shown.',
+                          )}
+                        </p>
+                      ) : null}
+                      {channels.data && !channels.isError && releases.data?.length === 0 ? <p>No published Orbis releases.</p> : null}
+                    </div>
+                  </div>
+                  <div className="desktop-updates-artwork" data-brand="orbis" aria-hidden="true">
+                    <OrbisLogo size={80} plain />
+                  </div>
+                </div>
+                {buildWarning && !jobBusy && !activeWatch ? (
+                  <div className="desktop-critical-update" role="note" aria-label={buildWarning}>
+                    <IconAlertTriangle size={22} aria-hidden="true" />
+                    <div>
+                      <strong>{buildWarning}</strong>
+                      {latest?.installedStatus === 'critical' ? (
+                        <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
+                      ) : null}
+                      {latest?.installedStatus === 'deprecated' ? (
+                        <p>
+                          Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
+                          <a href="https://github.com/twentylines/orbis#install">CLI installer</a>.
+                        </p>
+                      ) : null}
+                      {latest?.priority === 'critical' && orbisUpdateAvailable ? <p>This release includes security fixes.</p> : null}
+                    </div>
+                  </div>
                 ) : null}
-              </div>
-            ) : null}
-          </SentinelStatus>
+                {user?.operator !== true ? <p className="desktop-update-note">Sign in with an administrator account to update Orbis.</p> : null}
+                {user?.operator === true && host.isPending ? <p className="desktop-update-note">Connecting to Orbis Host…</p> : null}
+                {host.isError ? <output className="desktop-update-note">{restarting ? watch.message : 'Connecting to Orbis Host…'}</output> : null}
+                {host.data && !host.data.available ? (
+                  <p className="desktop-update-note">
+                    {restarting ? watch.message : host.data.reason || 'Host service disconnected. Connect it before updating Orbis.'}
+                  </p>
+                ) : null}
+                {host.data?.available && !host.data.enrolled ? (
+                  <p className="desktop-update-note">This installation is not enrolled for host updates.</p>
+                ) : null}
+                {host.data?.available && host.data.enrolled && !host.data.imageMatches ? (
+                  <p className="desktop-update-note" role="alert">
+                    {host.data.imageState === 'unknown' ? (
+                      'Orbis Host could not check the installed version. Updates continue once Docker answers.'
+                    ) : (
+                      <>
+                        The running dashboard is not the version that was installed. On the server, run <code>orbis install</code> to repair it before
+                        updating. Your data stays.
+                      </>
+                    )}
+                  </p>
+                ) : null}
+                {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
+                  <section className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
+                    <strong>{job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}</strong>
+                    <span>{job.message || corePhase || (jobBusy ? 'Orbis will reopen automatically.' : job.state)}</span>
+                    {jobBusy &&
+                    job.download &&
+                    (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
+                      <UpdateDownloadProgress value={job.download} />
+                    ) : null}
+                    {job.state === 'interrupted' ? (
+                      <button type="button" disabled={recover.isPending} onClick={() => recover.mutate(job.id)}>
+                        {recover.isPending
+                          ? 'Starting recovery…'
+                          : job.backupPolicy === 'none'
+                            ? 'Recover interrupted update'
+                            : 'Restore previous release'}
+                      </button>
+                    ) : null}
+                  </section>
+                ) : null}
+                {showWatch ? (
+                  <section className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
+                    <strong>{coreUpdateTitle(showWatch.phase, showWatch.operation)}</strong>
+                    <span>{showWatch.message}</span>
+                  </section>
+                ) : null}
+                <div
+                  className="core-install-space"
+                  data-expanded={Boolean(!showWatch && initialisingCore)}
+                  inert={Boolean(showWatch || !initialisingCore)}
+                >
+                  <div>
+                    <div className="core-install-card" ref={section === 'system' ? install?.setSlot : undefined}>
+                      <AnimatePresence initial={false}>
+                        {!showWatch && initialisingCore && (!reviewing || Boolean(transfer)) ? (
+                          <motion.div className="core-install-readout" exit={{ opacity: 0 }} transition={{ duration: 0.46 }}>
+                            {(checkingCore || reviewing) && transfer ? (
+                              <UpdateDownloadProgress value={transfer} verified={reviewing} />
+                            ) : (
+                              <section aria-label="Orbis update status" aria-live="polite">
+                                <strong>{checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
+                              </section>
+                            )}
+                          </motion.div>
+                        ) : null}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                </div>
+                {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
+                  <p className="desktop-update-note" role="alert">
+                    {updateRequestRejected(lastCoreUpdate.error)
+                      ? lastCoreUpdate.error?.message
+                      : 'Orbis is checking whether the update started. Check the update status before retrying.'}
+                  </p>
+                ) : null}
+                {recover.isError ? (
+                  <p className="desktop-update-note" role="alert">
+                    {updateRequestRejected(recover.error) ? recover.error.message : 'Check the latest recovery status in Settings under About.'}
+                  </p>
+                ) : null}
+              </section>
+
+              {latest ? (
+                <div className="desktop-updates-card desktop-updates-release">
+                  <OrbisReleaseNotes
+                    latest={latest}
+                    installed={build.data?.version}
+                    channel={channels.data?.current}
+                    compact
+                    action={
+                      <a href={latest.url} target="_blank" rel="noreferrer" className="desktop-release-source">
+                        <IconBrandGithub size={17} aria-hidden="true" />
+                        <span className="orbis-control-label">View release on GitHub</span>
+                      </a>
+                    }
+                  />
+                  {latest.imageManifestUrl ? null : <p>No Orbis image manifest is attached to this release.</p>}
+                </div>
+              ) : null}
+            </div>
+            <section className="desktop-updates-card desktop-updates-host" aria-label="Operating system">
+              <PackagePages
+                history={
+                  lastPackageUpdate?.state === 'complete' ? (
+                    <SystemUpdateProgress job={lastPackageUpdate} />
+                  ) : latestPackageJob?.kind === 'refresh' && latestPackageJob.state === 'complete' && latestPackageJob.lastUpdateOutput?.text ? (
+                    <UpdateTerminal output={latestPackageJob.lastUpdateOutput} state="archived" />
+                  ) : null
+                }
+                available={user.operator && !systemJobActive && Boolean(packageInventory?.packageCount)}
+                fullUpgrade={fullUpgrade}
+                renderPackages={(lastUpdate, log) => (
+                  <>
+                    {systemPackages.data?.truncated ? <output>Showing the first 1,000 packages. Check the host for the complete list.</output> : null}
+                    <div className="package-guidance">
+                      {fullUpgrade ? (
+                        <p className="desktop-update-note">
+                          This distribution requires a full upgrade. If the full set is unavailable, update it with the host package manager.
+                        </p>
+                      ) : readyPackageCount > 0 ? (
+                        <p className="desktop-update-note">Clear a ready package to exclude it from this update.</p>
+                      ) : null}
+                      {lastUpdate}
+                    </div>
+                    {log}
+                    <div className="desktop-host-package-toolbar">
+                      <label className="desktop-host-package-search">
+                        <span>Filter package details</span>
+                        <input
+                          type="search"
+                          placeholder="Name or repository"
+                          value={packageSearch}
+                          onChange={(event) => {
+                            setPackageSearch(event.target.value);
+                            setSelectedPackage(null);
+                          }}
+                        />
+                      </label>
+                      {!fullUpgrade && readyPackageCount > 0 ? (
+                        <div className="desktop-host-package-selection">
+                          <strong>
+                            {selectedPackages.length} of {readyPackageCount} ready selected
+                          </strong>
+                          <div>
+                            <button
+                              type="button"
+                              disabled={
+                                matchingReadyPackages.length === 0 || (!matchingSelection && matchingSelectionExceedsLimit) || packageControlsBlocked
+                              }
+                              onClick={() => {
+                                const names = matchingReadyPackages.map((item) => item.name);
+                                setSelectedPackages(
+                                  matchingSelection
+                                    ? selectedPackages.filter((name) => !names.includes(name))
+                                    : [...new Set([...selectedPackages, ...names])],
+                                );
+                              }}
+                            >
+                              {matchingSelection
+                                ? packageSearch
+                                  ? 'Clear matching'
+                                  : 'Clear selection'
+                                : packageSearch
+                                  ? 'Select matching'
+                                  : 'Select all ready'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                    {readyPackageCount > packageUpdateLimit ? (
+                      <p className="desktop-update-note">
+                        Up to {packageUpdateLimit} packages can be updated at a time. Remaining updates will be listed after installation.
+                      </p>
+                    ) : null}
+                    <ul className="desktop-host-package-list" aria-label="Available host package updates">
+                      {matchingPackages.map((item) => (
+                        <li className="desktop-host-package" key={item.name}>
+                          <label className="desktop-host-package-title">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${item.name} for update`}
+                              checked={selectedNames.has(item.name)}
+                              disabled={
+                                fullUpgrade ||
+                                !readinessKnown ||
+                                item.ready !== true ||
+                                packageControlsBlocked ||
+                                (!selectedNames.has(item.name) && selectedPackages.length >= packageUpdateLimit)
+                              }
+                              onChange={(event) => {
+                                setSelectedPackages(
+                                  event.target.checked ? [...selectedPackages, item.name] : selectedPackages.filter((name) => name !== item.name),
+                                );
+                              }}
+                            />
+                            <strong>
+                              {[...item.name.matchAll(/[^:-]*[:-]|[^:-]+$/g)].map((part) => (
+                                <Fragment key={part.index}>
+                                  <WrapWords text={part[0]} />
+                                  <wbr />
+                                </Fragment>
+                              ))}
+                            </strong>
+                            {item.security ? <span>Security</span> : null}
+                            {readinessKnown && !item.ready ? <span>Deferred</span> : null}
+                          </label>
+                          <p className="desktop-host-package-versions">
+                            <code>{item.installedVersion}</code>
+                            <span aria-hidden="true">→</span>
+                            <code>{item.candidateVersion}</code>
+                          </p>
+                          <small>{packageSources(item.sources)}</small>
+                          <div className="desktop-host-package-foot">
+                            <span>{packageSize(item.downloadBytes)}</span>
+                            <button
+                              type="button"
+                              aria-pressed={selectedPackage === item.name}
+                              onClick={() => setSelectedPackage(selectedPackage === item.name ? null : item.name)}
+                            >
+                              {selectedPackage === item.name ? 'Hide changes' : 'View changes'}
+                            </button>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    {matchingPackages.length === 0 ? <p>No packages match that search.</p> : null}
+                    {selectedPackage ? (
+                      <section className="desktop-host-changelog" aria-label={`${selectedPackage} changelog`}>
+                        <div>
+                          <strong>{selectedPackage} changelog</strong>
+                          <button type="button" onClick={() => setSelectedPackage(null)} aria-label="Close package changelog">
+                            Close
+                          </button>
+                        </div>
+                        {packageChangelog.isPending ? <p>Reading the distribution changelog…</p> : null}
+                        {packageChangelog.isError ? <p role="alert">The distribution changelog could not be read.</p> : null}
+                        {packageChangelog.data?.available ? (
+                          <>
+                            <p>
+                              {packageChangelog.data.source} · candidate {packageChangelog.data.candidateVersion}
+                              {packageChangelog.data.truncated ? ' · Showing the first part' : ''}
+                            </p>
+                            <textarea
+                              className="desktop-host-changelog-body"
+                              aria-label="Distribution changelog text"
+                              readOnly
+                              spellCheck={false}
+                              value={packageChangelog.data.body}
+                            />
+                          </>
+                        ) : null}
+                        {packageChangelog.data && !packageChangelog.data.available ? (
+                          <p>{packageChangelog.data.reason || 'No distribution changelog available.'}</p>
+                        ) : null}
+                      </section>
+                    ) : null}
+                  </>
+                )}
+                renderOverview={(details, expanded) => (
+                  <>
+                    <div className="desktop-updates-product">
+                      <OperatingSystemArtwork name={osName} />
+                      <div className="desktop-updates-card-head desktop-updates-product-head">
+                        <h2 id={`${tabsId}-os-title`} className="package-switch" aria-label={expanded ? 'Package details' : 'Operating system'}>
+                          <span aria-hidden={expanded}>Operating system</span>
+                          <span aria-hidden={!expanded}>Package details</span>
+                        </h2>
+                        {osName ? <p>{osName}</p> : null}
+                      </div>
+                      <div className="desktop-updates-product-content" hidden={systemJobActive}>
+                        <div className="desktop-update-summary">
+                          {needsTools ? (
+                            <div className="os-setup" id={`${tabsId}-setup-tools`}>
+                              <h3>Enable system updates</h3>
+                              <p>Install {setupPackages?.join(', ')} and their dependencies.</p>
+                            </div>
+                          ) : null}
+                          {user.operator && !packageStatusUnavailable && systemPackages.data?.available ? (
+                            <div aria-live="polite">
+                              <p>
+                                <strong>
+                                  {readinessKnown
+                                    ? readyPackageCount > 0
+                                      ? `${readyPackageCount} update${readyPackageCount === 1 ? '' : 's'} ready`
+                                      : deferredPackageCount
+                                        ? 'Updates deferred'
+                                        : 'Up to date'
+                                    : 'Package readiness unavailable'}
+                                </strong>
+                                {readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
+                                  ? ` · ${selectedPackages.length} selected`
+                                  : null}
+                                {readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : null}
+                              </p>
+                              {(systemPackages.data.packageCount ?? 0) > 0 && (!readinessKnown || deferredPackageCount > 0) ? (
+                                <p>
+                                  {systemPackages.data.packageCount} available
+                                  {readinessKnown && deferredPackageCount ? ` · ${deferredPackageCount} deferred by ${manager}` : ''}
+                                </p>
+                              ) : null}
+                              {readinessKnown ? null : (
+                                <p>
+                                  {systemPackages.data.readiness === undefined
+                                    ? 'Update the system service to check which packages are ready.'
+                                    : `${manager} could not confirm which packages are ready. Check for updates to try again.`}
+                                </p>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                        {user.operator && packageInventory?.checkedAt ? (
+                          <p className="desktop-os-check-status">
+                            Last checked{' '}
+                            <time dateTime={packageInventory.checkedAt}>
+                              {new Date(packageInventory.checkedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+                            </time>
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="os-actions">
+                        {details}
+                        <UpdateDownloadButton
+                          available={user.operator && !systemJobActive && (readyPackageCount > 0 || needsTools || installPackages.isPending)}
+                          busy={installPackages.isPending}
+                          aria-label={
+                            needsTools
+                              ? installPackages.isPending
+                                ? 'Installing Orbis tools'
+                                : 'Enable system updates'
+                              : installPackages.isPending
+                                ? packageRequestStage === 'checking'
+                                  ? 'Checking updates'
+                                  : 'Starting update'
+                                : 'Update system'
+                          }
+                          ref={packageButton}
+                          aria-haspopup={needsTools ? undefined : 'dialog'}
+                          aria-expanded={needsTools ? undefined : confirmPackages || Boolean(packageReview)}
+                          aria-describedby={needsTools ? `${tabsId}-setup-tools` : undefined}
+                          disabled={packageButtonDisabled}
+                          onClick={() => (needsTools ? installPackages.mutate('setup') : setConfirmPackages(true))}
+                        />
+                      </div>
+                    </div>
+                    {user.operator && packageRestartRequired(systemPackages.data, restart) ? (
+                      <div className="desktop-update-actions desktop-host-update-actions">
+                        <span>Restart to finish installing updates</span>
+                        <button
+                          type="button"
+                          className="desktop-update-action"
+                          aria-haspopup="dialog"
+                          aria-expanded={Boolean(restartPlan)}
+                          aria-busy={reviewRestart.isPending}
+                          aria-describedby={missingHostFeatures.length ? `${tabsId}-host-help` : undefined}
+                          disabled={
+                            !restart?.available ||
+                            restartError ||
+                            reviewRestart.isPending ||
+                            applyRestart.isPending ||
+                            restart.job?.state === 'restarting' ||
+                            packageControlsBlocked ||
+                            coreWatchIsActive(watch)
+                          }
+                          onClick={(event) => {
+                            systemActionFocus.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
+                            restartReviewButton.current = event.currentTarget;
+                            reviewRestart.mutate();
+                          }}
+                        >
+                          <IconPower size={17} aria-hidden="true" />
+                          <span className="orbis-control-label">Restart</span>
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <Dialog
+                      open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
+                      onOpenChange={setConfirmPackages}
+                    >
+                      <AnchoredDialogContent action anchor={packageButton} onCloseAutoFocus={() => setClosingConfirmation(false)}>
+                        <DialogHeader>
+                          <DialogTitle>
+                            Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
+                          </DialogTitle>
+                        </DialogHeader>
+                        <DialogDescription>
+                          Services may restart. You choose when to reboot. Package changes can’t be undone automatically.
+                        </DialogDescription>
+                        <ActionConfirmationChoices
+                          cancelLabel="Cancel"
+                          confirmLabel="Install updates"
+                          onCancel={() => setConfirmPackages(false)}
+                          onConfirm={() => {
+                            setClosingConfirmation(true);
+                            setConfirmPackages(false);
+                            if (!packageButtonDisabled) installPackages.mutate([...selectedPackages]);
+                          }}
+                        />
+                      </AnchoredDialogContent>
+                    </Dialog>
+                    <Dialog
+                      open={Boolean(packageReview) && !closingConfirmation}
+                      onOpenChange={(open) => {
+                        if (!open) installPackages.reset();
+                      }}
+                    >
+                      <AnchoredDialogContent action alignChoices size="md" anchor={packageButton} className="app-form-confirm">
+                        <DialogHeader>
+                          <DialogTitle>Include required packages?</DialogTitle>
+                        </DialogHeader>
+                        <DialogDescription>
+                          {packageReviewExpired
+                            ? 'Review expired. Check for updates again.'
+                            : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
+                        </DialogDescription>
+                        <ActionConfirmationChoices
+                          cancelLabel="Cancel"
+                          confirmLabel="Include and update"
+                          onCancel={() => installPackages.reset()}
+                          disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
+                          onConfirm={() => {
+                            if (packageReview) installPackages.mutate(packageReview);
+                          }}
+                        />
+                        <div className="orbis-dialog-section app-form-fields">
+                          <ul className="package-extras">
+                            {packageReview?.extras.map((item) => (
+                              <li key={item.name}>
+                                <span>
+                                  {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong>
+                                </span>
+                                <code>{item.candidateVersion}</code>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      </AnchoredDialogContent>
+                    </Dialog>
+                    {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
+                    {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
+                    {user.operator && restart?.available === false && !missingHostFeatures.length && !packageStatusUnavailable ? (
+                      <p className="desktop-update-note">{restart.reason}</p>
+                    ) : null}
+                    {restartError && !packageStatusUnavailable ? (
+                      <p role="alert">Restart status could not be checked. Reconnecting to the server.</p>
+                    ) : null}
+                    {restart?.job?.state === 'failed' ? <p role="alert">Restart didn’t start. Try again when the server reconnects.</p> : null}
+                    {reviewRestart.isError || applyRestart.isError ? (
+                      <p role="alert">Restart could not be started. Check the server status before trying again.</p>
+                    ) : null}
+                    <Dialog
+                      modal={false}
+                      open={Boolean(restartPlan)}
+                      onOpenChange={(open) => {
+                        if (!open && !applyRestart.isPending) closeRestartReview();
+                      }}
+                    >
+                      <AnchoredDialogContent action anchor={restartReviewButton} data-action-tint="warning" closeDisabled={applyRestart.isPending}>
+                        <DialogHeader>
+                          <DialogTitle>Restart this server?</DialogTitle>
+                        </DialogHeader>
+                        <DialogDescription>Apps go offline until the server is ready</DialogDescription>
+                        {restartReviewExpired || reviewRestart.isError || applyRestart.isError ? (
+                          <div className="modal-body">
+                            {restartReviewExpired ? <output>Restart details expired. Reopen this review to continue.</output> : null}
+                            {reviewRestart.isError || applyRestart.isError ? (
+                              <p role="alert">Restart could not be started. Check the server status before trying again.</p>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        <ActionConfirmationChoices
+                          cancelLabel="Cancel"
+                          confirmLabel={applyRestart.isPending ? 'Restarting…' : 'Restart'}
+                          pending={applyRestart.isPending || reviewRestart.isPending}
+                          disabled={!restartPlan}
+                          cancelDisabled={applyRestart.isPending}
+                          onCancel={closeRestartReview}
+                          onConfirm={() => {
+                            if (!restartPlan) return;
+                            if (restartReviewExpired || reviewRestart.isError || applyRestart.isError || restartPlan.expiresAt * 1000 <= Date.now()) {
+                              applyRestart.reset();
+                              reviewRestart.mutate();
+                            } else applyRestart.mutate(restartPlan.planId);
+                          }}
+                        />
+                      </AnchoredDialogContent>
+                    </Dialog>
+                    {user?.operator !== true ? <p>Host package details require an operator account.</p> : null}
+                    {needsTools && !packageJob.isError ? null : externalPackages &&
+                      !packageJob.isError &&
+                      systemPackages.data?.available === false ? (
+                      <p className="desktop-update-note">{systemPackages.data.reason || 'Manage operating system updates on the host.'}</p>
+                    ) : packageStatusUnavailable ? (
+                      <div className="desktop-host-package-error" role="alert">
+                        <p>Orbis couldn’t check system updates. Use Check for updates to try again.</p>
+                      </div>
+                    ) : null}
+                    {failedRefresh ? (
+                      <output className="desktop-update-note">
+                        Use Check for updates to refresh the package list. Your installed packages are unchanged.
+                      </output>
+                    ) : null}
+                    <AnimatePresence mode="wait">
+                      {latestPackageJob && latestPackageJob.state !== 'complete' && latestPackageJob.kind !== 'refresh' ? (
+                        <SystemUpdateActivity key={latestPackageJob.id} job={latestPackageJob} />
+                      ) : null}
+                    </AnimatePresence>
+                  </>
+                )}
+              />
+            </section>
+            <SentinelStatus active={visible && section === 'system'}>
+              {user.operator ? (
+                <div id={`${tabsId}-host-help`} className="desktop-sentinel-connection">
+                  <h3>System connection</h3>
+                  {host.isPending ? <output>Checking connection…</output> : null}
+                  {host.isError ? <p role="alert">{restarting ? watch.message : 'Waiting for the system service to respond.'}</p> : null}
+                  {!host.isError && host.data ? (
+                    host.data.available ? (
+                      missingHostFeatures.length ? (
+                        <>
+                          <p>
+                            <strong>System service update needed</strong>
+                          </p>
+                          <p>Update the system service to enable {missingHostFeatures.join(' and ')}.</p>
+                          <a
+                            className="desktop-update-action secondary"
+                            href="https://github.com/twentylines/orbis#install"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View setup guide
+                          </a>
+                        </>
+                      ) : (
+                        <p>System connected</p>
+                      )
+                    ) : (
+                      <p>{restarting ? watch.message : host.data.reason || 'System service disconnected.'}</p>
+                    )
+                  ) : null}
+                </div>
+              ) : null}
+            </SentinelStatus>
+          </div>
         </div>
       </div>
-    </div>
+    </OrbisMotionConfig>
   );
 }

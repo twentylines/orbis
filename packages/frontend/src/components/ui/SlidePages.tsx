@@ -1,5 +1,6 @@
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { PropsWithChildren } from 'react';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import './SlidePages.css';
 
@@ -27,21 +28,23 @@ function Page({ children }: PropsWithChildren) {
 export function SlidePages({ step, forward, children }: PropsWithChildren<{ step: number; forward: boolean }>) {
   const reduced = useReducedMotion();
   return (
-    <div className="orbis-slide-pages">
-      <AnimatePresence initial={false} mode="popLayout" custom={forward}>
-        <motion.div
-          key={step}
-          data-slide-step={step}
-          variants={slide}
-          custom={forward}
-          initial="enter"
-          animate="center"
-          exit="exit"
-          transition={{ duration: reduced ? 0 : slideDuration / 1000, ease: slideEase }}
-        >
-          <Page>{children}</Page>
-        </motion.div>
-      </AnimatePresence>
-    </div>
+    <OrbisMotionConfig>
+      <div className="orbis-slide-pages">
+        <AnimatePresence initial={false} mode="popLayout" custom={forward}>
+          <motion.div
+            key={step}
+            data-slide-step={step}
+            variants={slide}
+            custom={forward}
+            initial="enter"
+            animate="center"
+            exit="exit"
+            transition={{ duration: reduced ? 0 : slideDuration / 1000, ease: slideEase }}
+          >
+            <Page>{children}</Page>
+          </motion.div>
+        </AnimatePresence>
+      </div>
+    </OrbisMotionConfig>
   );
 }

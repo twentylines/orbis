@@ -1,6 +1,8 @@
 import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
+import { createLazy } from '@/lib/lazy-component';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
@@ -16,8 +18,8 @@ import {
   useAcceptedCoreUpdate,
   useCoreUpdatePreparation,
 } from '@/desktop/core-update-request';
-import { backupRequest } from '@/modules/system-backups/backup-api';
-import { restoreStatusSchema, type RestoreJob } from '@/modules/system-backups/contracts';
+import { isRestoreStatus, restoreStatusRequest } from './restore-status-api';
+import type { RestoreJob } from '@/modules/system-backups/contracts';
 import {
   advanceCoreUpdate,
   coreJobIsActive,
@@ -72,7 +74,11 @@ import {
   rollbackCanContinue,
   type OperationSnapshot,
 } from './operation-status';
-import { SystemResetWizard } from '@/modules/system-reset/system-reset';
+const systemResetWizard = createLazy(
+  () => import('@/modules/system-reset/system-reset'),
+  (module) => module.SystemResetWizard,
+);
+const SystemResetWizard = systemResetWizard.Component;
 import { workspaceStillOwned } from '@/lib/workspace-account';
 import { hasAcceptedResetReceipt, openResetOnboarding } from '@/modules/system-reset/reset-completion';
 
@@ -218,6 +224,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const resetGenerations = useRef(new ResetGenerationTracker());
   const resetAuthorization = useRef(new ResetAuthorization());
   const [resetRecovery, setResetRecovery] = useState(false);
+  useEffect(() => {
+    if (resetRecovery) systemResetWizard.preload();
+  }, [resetRecovery]);
   const [reviewReset, setReviewReset] = useState(false);
   const startedId = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -451,9 +460,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       if (next.state !== 'idle') setSnapshot((previous) => (sameOperationSnapshot(previous, next) ? previous : next));
       if (observed.current && kind === 'restore') {
         try {
-          const raw = await backupRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
+          const raw = await restoreStatusRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
           if (!current) return;
-          if (!restoreStatusSchema.allows(raw)) throw new Error('Restore status is unavailable.');
+          if (!isRestoreStatus(raw)) throw new Error('Restore status is unavailable.');
           const confirmed = raw.job;
           if (confirmed && marker?.jobId === confirmed.id && marker.operation === 'restore' && ['running', 'departing'].includes(marker.phase))
             startedId.current = confirmed.id;
@@ -617,7 +626,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     setActionError(null);
     form.reset();
     try {
-      await backupRequest(`/restores/${job.id}/cancel`, 'POST', { password, ...(code ? { totpCode: code } : {}) });
+      await restoreStatusRequest(`/restores/${job.id}/cancel`, 'POST', { password, ...(code ? { totpCode: code } : {}) });
       setConfirming(false);
       setAttempt((value) => value + 1);
     } catch (error) {
@@ -631,8 +640,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     setActionBusy(true);
     setActionError(null);
     try {
-      const raw = await backupRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
-      if (!restoreStatusSchema.allows(raw) || raw.job?.id !== job.id || raw.job.status !== 'rolled-back')
+      const raw = await restoreStatusRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
+      if (!isRestoreStatus(raw) || raw.job?.id !== job.id || raw.job.status !== 'rolled-back')
         throw new Error('The restore result could not be confirmed. Check again.');
       const fresh = await readOperationStatus();
       if (!rollbackCanContinue(raw.job, startedId.current, fresh)) throw new Error('The server is still checking the restore. Try again.');
@@ -768,12 +777,23 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             <h1>Reset paused</h1>
             <p>Confirm your original account choice to continue.</p>
             <div>
-              <button type="button" onClick={() => setReviewReset(true)}>
+              <button
+                type="button"
+                onPointerEnter={systemResetWizard.preload}
+                onFocus={systemResetWizard.preload}
+                onClick={() => setReviewReset(true)}
+              >
                 Review reset
               </button>
               <a href="/recovery/">Open Sentinel</a>
             </div>
-            {reviewReset ? <SystemResetWizard open recovery onClose={() => setReviewReset(false)} /> : null}
+            {reviewReset ? (
+              <ErrorBoundary fallback={<p role="alert">Reset review could not be loaded. Reload the page or open Sentinel.</p>}>
+                <Suspense fallback={null}>
+                  <SystemResetWizard open recovery onClose={() => setReviewReset(false)} />
+                </Suspense>
+              </ErrorBoundary>
+            ) : null}
           </div>
         ) : (
           <StartupSurface

@@ -1,3 +1,4 @@
+import './validation-runtime';
 import { type } from 'arktype';
 import { SHA256, UUID_V4 } from './identifiers';
 

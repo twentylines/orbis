@@ -42,6 +42,7 @@ import {
   type ReactNode,
 } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { useNavigate } from 'react-router';
 import { finishSetup, prepareSetupHome, setupAppUpdateSteps, setupScheduleAllowsNext, type SetupAppChoices, type SetupSaveStep } from './setup-save';
 import { nextSetupStep, previousSetupStep, setupCanFinish, setupPosition, setupStepCopy, type SetupEntry, type SetupStep } from './setup-navigation';
@@ -434,391 +435,393 @@ export const Welcome = () => {
   }, []);
 
   return (
-    <DesktopPreferencesPreview value={draft} onChange={setDraft}>
-      <AuthLayout
-        busy={saving}
-        setup
-        scene={<SetupSpace className="orbis-setup-space" variant="nebula" />}
-        progress={
-          <header className="orbis-setup-header">
-            <div className="orbis-setup-progress-label">
-              <span>{recoveryStep ? (step === 'transfer' ? 'Server transfer' : 'Backup recovery') : 'Setup'}</span>
-              <span>{recoveryStep ? 'Review & restore' : `${position.current} / ${position.total}`}</span>
-            </div>
-            {recoveryStep ? null : (
-              <div
-                className="orbis-setup-progress"
-                role="progressbar"
-                aria-label="Setup progress"
-                aria-valuemin={1}
-                aria-valuemax={position.total}
-                aria-valuenow={position.current}
-                aria-valuetext={`Step ${position.current} of ${position.total}: ${setupStepCopy[step].title}`}
-              >
-                <span style={{ transform: `scaleX(${position.current / position.total})` }} />
+    <OrbisMotionConfig>
+      <DesktopPreferencesPreview value={draft} onChange={setDraft}>
+        <AuthLayout
+          busy={saving}
+          setup
+          scene={<SetupSpace className="orbis-setup-space" variant="nebula" />}
+          progress={
+            <header className="orbis-setup-header">
+              <div className="orbis-setup-progress-label">
+                <span>{recoveryStep ? (step === 'transfer' ? 'Server transfer' : 'Backup recovery') : 'Setup'}</span>
+                <span>{recoveryStep ? 'Review & restore' : `${position.current} / ${position.total}`}</span>
               </div>
-            )}
-          </header>
-        }
-      >
-        <section className="orbis-setup" aria-labelledby={headingId} aria-busy={saving || transitioning} data-reduced={reduceSetupMotion}>
-          <SetupStage stageRef={stage} stepElement={stepElement} reduced={reduceSetupMotion} pending={stepLayoutPending}>
-            <AnimatePresence key={reduceSetupMotion ? step : 'slide'} initial={false} mode="sync" custom={direction}>
-              <SetupStepPanel
-                key={step}
-                direction={direction}
-                reduced={reduceSetupMotion}
-                onReady={onStepReady}
-                onSettled={onStepSettled}
-                headingId={headingId}
-              >
-                <div className="orbis-setup-intro">
-                  <h2 id={headingId} tabIndex={-1}>
-                    {step === 'time-machine' ? (
-                      <>
-                        <IconHistory size="1em" aria-hidden="true" />
-                        <span className="orbis-control-label">{setupStepCopy[step].title}</span>
-                      </>
-                    ) : (
-                      setupStepCopy[step].title
-                    )}
-                  </h2>
-                  {setupStepCopy[step].description ? <p>{setupStepCopy[step].description}</p> : null}
+              {recoveryStep ? null : (
+                <div
+                  className="orbis-setup-progress"
+                  role="progressbar"
+                  aria-label="Setup progress"
+                  aria-valuemin={1}
+                  aria-valuemax={position.total}
+                  aria-valuenow={position.current}
+                  aria-valuetext={`Step ${position.current} of ${position.total}: ${setupStepCopy[step].title}`}
+                >
+                  <span style={{ transform: `scaleX(${position.current / position.total})` }} />
                 </div>
-                {step === 'restore' ? (
-                  <Suspense fallback={<output>Loading backup options…</output>}>
-                    <SetupBackups embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
-                  </Suspense>
-                ) : null}
-                {step === 'transfer' ? (
-                  <Suspense fallback={<output>Loading transfer options…</output>}>
-                    <SetupTransfer mode="receive" embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
-                  </Suspense>
-                ) : null}
-                {recoveryStep ? null : (
-                  <form
-                    id="setup-form"
-                    className="orbis-setup-form"
-                    onSubmit={(event: FormEvent<HTMLFormElement>) => {
-                      if (event.target !== event.currentTarget) return;
-                      event.preventDefault();
-                      if (setupCanFinish(step, entry)) void save();
-                      else if ((step !== 'server' || nameValid) && (step !== 'updates' || scheduleValid)) go(nextSetupStep(step, entry));
-                    }}
-                  >
-                    <fieldset disabled={saving} className="orbis-setup-fields">
-                      {step === 'choose' ? (
-                        <div className="orbis-setup-entry-choices">
-                          {setupEntries
-                            .filter(({ value }) => value === 'fresh' || user.operator)
-                            .map(({ value, title, text, load }) => (
-                              <button
-                                key={value}
-                                type="button"
-                                aria-pressed={entry === value}
-                                onClick={() => {
-                                  setEntry(value);
-                                  void load?.().catch(() => undefined);
-                                }}
-                              >
-                                <strong>{title}</strong>
-                                <span>{text}</span>
-                              </button>
-                            ))}
-                        </div>
-                      ) : null}
-                      {step === 'server' ? (
+              )}
+            </header>
+          }
+        >
+          <section className="orbis-setup" aria-labelledby={headingId} aria-busy={saving || transitioning} data-reduced={reduceSetupMotion}>
+            <SetupStage stageRef={stage} stepElement={stepElement} reduced={reduceSetupMotion} pending={stepLayoutPending}>
+              <AnimatePresence key={reduceSetupMotion ? step : 'slide'} initial={false} mode="sync" custom={direction}>
+                <SetupStepPanel
+                  key={step}
+                  direction={direction}
+                  reduced={reduceSetupMotion}
+                  onReady={onStepReady}
+                  onSettled={onStepSettled}
+                  headingId={headingId}
+                >
+                  <div className="orbis-setup-intro">
+                    <h2 id={headingId} tabIndex={-1}>
+                      {step === 'time-machine' ? (
                         <>
-                          <div className="orbis-setup-name-mark" aria-hidden="true">
-                            <IconDeviceDesktop size={42} />
-                            <span>{name.trim() || 'Your server'}</span>
-                          </div>
-                          <Input
-                            label="Server name"
-                            name="setup-server-name"
-                            value={name}
-                            maxLength={40}
-                            required
-                            onChange={(event) => setName(event.target.value)}
-                            aria-describedby="setup-name-help"
-                          />
-                          <p id="setup-name-help" className="orbis-setup-help">
-                            Up to 40 characters.
-                          </p>
+                          <IconHistory size="1em" aria-hidden="true" />
+                          <span className="orbis-control-label">{setupStepCopy[step].title}</span>
                         </>
-                      ) : null}
-                      {step === 'customisation' ? <SetupCustomisation draft={draft} onChange={setDraft} /> : null}
-                      {step === 'performance' ? (
-                        <>
-                          <div className="orbis-setup-performance">
-                            {(
-                              [
-                                { low: false, title: 'Full experience', text: 'Backdrop blur, depth and fluid motion.', Icon: IconLayoutDashboard },
-                                {
-                                  low: true,
-                                  title: 'Save resources',
-                                  text: 'Solid surfaces and less movement for lighter browsing.',
-                                  Icon: IconLeaf,
-                                },
-                              ] as const
-                            ).map(({ low, title, text, Icon }) => (
-                              <button
-                                key={title}
-                                type="button"
-                                aria-pressed={draft.appearance.lowEffects === low}
-                                onClick={() => setAppearance({ lowEffects: low })}
-                              >
-                                <Icon size={28} aria-hidden="true" />
-                                <strong>{title}</strong>
-                                <span>{text}</span>
-                                {draft.appearance.lowEffects === low ? <IconCheck size={18} aria-hidden="true" /> : null}
-                              </button>
-                            ))}
+                      ) : (
+                        setupStepCopy[step].title
+                      )}
+                    </h2>
+                    {setupStepCopy[step].description ? <p>{setupStepCopy[step].description}</p> : null}
+                  </div>
+                  {step === 'restore' ? (
+                    <Suspense fallback={<output>Loading backup options…</output>}>
+                      <SetupBackups embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
+                    </Suspense>
+                  ) : null}
+                  {step === 'transfer' ? (
+                    <Suspense fallback={<output>Loading transfer options…</output>}>
+                      <SetupTransfer mode="receive" embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
+                    </Suspense>
+                  ) : null}
+                  {recoveryStep ? null : (
+                    <form
+                      id="setup-form"
+                      className="orbis-setup-form"
+                      onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                        if (event.target !== event.currentTarget) return;
+                        event.preventDefault();
+                        if (setupCanFinish(step, entry)) void save();
+                        else if ((step !== 'server' || nameValid) && (step !== 'updates' || scheduleValid)) go(nextSetupStep(step, entry));
+                      }}
+                    >
+                      <fieldset disabled={saving} className="orbis-setup-fields">
+                        {step === 'choose' ? (
+                          <div className="orbis-setup-entry-choices">
+                            {setupEntries
+                              .filter(({ value }) => value === 'fresh' || user.operator)
+                              .map(({ value, title, text, load }) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  aria-pressed={entry === value}
+                                  onClick={() => {
+                                    setEntry(value);
+                                    void load?.().catch(() => undefined);
+                                  }}
+                                >
+                                  <strong>{title}</strong>
+                                  <span>{text}</span>
+                                </button>
+                              ))}
                           </div>
-                          <div className="orbis-setup-choice-group">
-                            <Switch
-                              label="Background blur"
-                              checked={glassEnabled}
-                              disabled={draft.appearance.lowEffects || oled}
-                              aria-describedby="setup-glass-help"
-                              onCheckedChange={(enabled) => {
-                                setAppearance({
-                                  [resolvedSetupMode === 'dark' ? 'darkMaterial' : 'lightMaterial']: {
-                                    ...material,
-                                    transparency: enabled ? 'glass' : 'solid',
-                                    glassBlur: enabled && material.glassBlur === 0 ? null : material.glassBlur,
-                                    chromeBlur: enabled && material.chromeBlur === 0 ? null : material.chromeBlur,
-                                  },
-                                });
-                              }}
-                            />
-                            <p id="setup-glass-help" className="orbis-setup-help">
-                              {oled
-                                ? 'OLED uses black panels.'
-                                : draft.appearance.lowEffects
-                                  ? 'Save resources uses solid panels with no blur.'
-                                  : 'Softens the wallpaper behind panels during setup, sign-in and in your workspace. Turn off for solid panels.'}
-                            </p>
-                          </div>
-                          <Switch
-                            label="Reduce movement"
-                            checked={draft.appearance.motion === 'reduced'}
-                            onCheckedChange={(reduced) => setAppearance({ motion: reduced ? 'reduced' : 'system' })}
-                          />
-                          <AppLaunchModeChoice
-                            value={draft.appLaunch.mode}
-                            onChange={(mode) => setDraft({ ...draft, appLaunch: { ...draft.appLaunch, mode } })}
-                          />
-                        </>
-                      ) : null}
-                      {step === 'updates' ? (
-                        canManageUpdates ? (
+                        ) : null}
+                        {step === 'server' ? (
                           <>
-                            {updateSettings.isPending ? <output>Reading update preferences…</output> : null}
-                            {updateSettings.isError ? (
-                              <div className="orbis-setup-notice">
-                                <p>Update preferences could not be read. They will stay as they are.</p>
-                                <Button type="button" variant="outline" onClick={() => void updateSettings.refetch()}>
-                                  Try again
-                                </Button>
-                              </div>
-                            ) : null}
-                            {updateSettings.data ? (
-                              <>
-                                <Switch
-                                  label="Automatically update Orbis"
-                                  checked={automatic.orbis.enabled}
-                                  disabled={!updateSettings.data.available}
-                                  onCheckedChange={(enabled) => setAutomaticDraft({ ...automatic, orbis: { ...automatic.orbis, enabled } })}
-                                />
-                                <p className="orbis-setup-help">
-                                  Off by default. Updates wait until everyone has left Orbis. Your apps keep running.
-                                </p>
-                                {updateSettings.data.available ? null : (
-                                  <p className="orbis-setup-help">
-                                    {updateSettings.data.reason || 'Automatic updates are unavailable on this host.'}
-                                  </p>
-                                )}
-                                {automatic.orbis.enabled ? (
-                                  <div className="orbis-setup-schedule">
-                                    <Select
-                                      value={automatic.orbis.mode}
-                                      onValueChange={(mode) => {
-                                        if (mode === 'idle' || mode === 'scheduled')
-                                          setAutomaticDraft({ ...automatic, orbis: { ...automatic.orbis, mode } });
-                                      }}
-                                    >
-                                      <SelectTrigger id="setup-update-mode" label="When to update" value={automatic.orbis.mode}>
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        <SelectItem value="idle">When Orbis is idle</SelectItem>
-                                        <SelectItem value="scheduled">At a scheduled time</SelectItem>
-                                      </SelectContent>
-                                    </Select>
-                                  </div>
-                                ) : null}
-                                <Switch
-                                  label="Automatically update apps"
-                                  checked={automatic.apps?.enabled ?? false}
-                                  disabled={!updateSettings.data.available}
-                                  onCheckedChange={(enabled) => setAutomaticDraft({ ...automatic, apps: { enabled } })}
-                                />
-                                <p className="orbis-setup-help">
-                                  Off by default. Store apps, including future installs, use the daily schedule. Each app can stay manual. Custom apps
-                                  stay manual.
-                                </p>
-                              </>
-                            ) : null}
-                            {eligibleApps.length > 0 ? (
-                              <details className="orbis-setup-app-updates">
-                                <summary>
-                                  Choose apps for automatic updates <span>{appChoices.length} selected</span>
-                                </summary>
-                                <p>
-                                  Choose which installed apps may update. Unselected apps stay manual; existing custom schedules are kept. Updates may
-                                  restart an app.
-                                </p>
-                                {installed.isPending ? <p>Reading installed apps…</p> : null}
-                                {installed.isError ? (
-                                  <p>
-                                    Installed apps could not be read.{' '}
-                                    <button type="button" onClick={() => void installed.refetch()}>
-                                      Try again
-                                    </button>
-                                  </p>
-                                ) : null}
-                                <div className="orbis-setup-app-list">
-                                  {eligibleApps.map(({ info }) => (
-                                    <label key={info.urn}>
-                                      <input
-                                        disabled={!updateSettings.data?.available}
-                                        type="checkbox"
-                                        checked={appChoices.includes(info.urn)}
-                                        onChange={(event) =>
-                                          setAppChoices((current) =>
-                                            event.target.checked
-                                              ? [...(current ?? appChoices), info.urn]
-                                              : (current ?? appChoices).filter((urn) => urn !== info.urn),
-                                          )
-                                        }
-                                      />
-                                      <span>{info.name}</span>
-                                    </label>
-                                  ))}
-                                </div>
-                              </details>
-                            ) : null}
-                            {updateSettings.data && sharedScheduleNeeded ? (
-                              <p className="orbis-setup-help">
-                                {timeValid
-                                  ? `Shared daily app time: ${automatic.schedule.time} (${automatic.schedule.timezone}). Custom apps stay manual.`
-                                  : 'Choose a daily update time below. Custom apps stay manual.'}
-                              </p>
-                            ) : null}
-                            {sharedScheduleNeeded || !timeValid ? (
-                              <div className="orbis-setup-schedule">
-                                <TimeField control={time} label="Update time" id="setup-update-time" name="setup-update-time" disabled={saving} />
-                                <p className="orbis-setup-help">
-                                  Daily in {automatic.schedule.timezone}. Shared by selected apps and scheduled Orbis updates.
-                                </p>
-                              </div>
-                            ) : null}
+                            <div className="orbis-setup-name-mark" aria-hidden="true">
+                              <IconDeviceDesktop size={42} />
+                              <span>{name.trim() || 'Your server'}</span>
+                            </div>
+                            <Input
+                              label="Server name"
+                              name="setup-server-name"
+                              value={name}
+                              maxLength={40}
+                              required
+                              onChange={(event) => setName(event.target.value)}
+                              aria-describedby="setup-name-help"
+                            />
+                            <p id="setup-name-help" className="orbis-setup-help">
+                              Up to 40 characters.
+                            </p>
                           </>
-                        ) : (
-                          <p>Automatic updates are managed by an operator. You can install available updates from the Updates page.</p>
-                        )
-                      ) : null}
-                      {step === 'time-machine' ? <SetupTimeMachineStep /> : null}
-                      {step === 'ready' ? (
-                        <dl className="orbis-setup-review">
-                          <ReviewRow label="Server">{name.trim()}</ReviewRow>
-                          <ReviewRow label="Appearance">
-                            {presetLabels[draft.preset]} ·{' '}
-                            {draft.mode === 'system' ? 'System' : draft.mode === 'dark' ? (draft.appearance.oledDark ? 'OLED' : 'Dark') : 'Light'}
-                          </ReviewRow>
-                          <ReviewRow label="Wallpaper">
-                            {draft.wallpaperMode === 'theme'
-                              ? 'Match palette'
-                              : draft.appearance.wallpaperImage
-                                ? 'Your image'
-                                : draft.wallpaperPreset
-                                  ? presetLabels[draft.wallpaperPreset]
-                                  : draft.wallpaper}
-                          </ReviewRow>
-                          <ReviewRow label="Performance">
-                            {draft.appearance.lowEffects ? 'Save resources' : 'Full experience'}
-                            {!draft.appearance.lowEffects && !glassEnabled ? ' · Solid panels' : ''}
-                            {draft.appearance.motion === 'reduced' ? ' · Reduced movement' : ''}
-                          </ReviewRow>
-                          <ReviewRow label="Open apps">{draft.appLaunch.mode === 'window' ? 'Window layout' : 'Open apps in new tabs'}</ReviewRow>
-                          <ReviewRow label="Automatic updates">
-                            {automaticEdited ? (automatic.orbis.enabled ? 'Orbis enabled' : 'Orbis manual') : 'Existing preferences kept'} ·{' '}
-                            {automatic.apps?.enabled
-                              ? 'Apps enabled'
-                              : appChoices.length
-                                ? `${appChoices.length} ${appChoices.length === 1 ? 'app' : 'apps'} selected`
-                                : 'Apps manual'}
-                          </ReviewRow>
-                          {sharedScheduleNeeded ? (
-                            <ReviewRow label="Daily schedule">
-                              {automatic.schedule.time} · {automatic.schedule.timezone}
+                        ) : null}
+                        {step === 'customisation' ? <SetupCustomisation draft={draft} onChange={setDraft} /> : null}
+                        {step === 'performance' ? (
+                          <>
+                            <div className="orbis-setup-performance">
+                              {(
+                                [
+                                  { low: false, title: 'Full experience', text: 'Backdrop blur, depth and fluid motion.', Icon: IconLayoutDashboard },
+                                  {
+                                    low: true,
+                                    title: 'Save resources',
+                                    text: 'Solid surfaces and less movement for lighter browsing.',
+                                    Icon: IconLeaf,
+                                  },
+                                ] as const
+                              ).map(({ low, title, text, Icon }) => (
+                                <button
+                                  key={title}
+                                  type="button"
+                                  aria-pressed={draft.appearance.lowEffects === low}
+                                  onClick={() => setAppearance({ lowEffects: low })}
+                                >
+                                  <Icon size={28} aria-hidden="true" />
+                                  <strong>{title}</strong>
+                                  <span>{text}</span>
+                                  {draft.appearance.lowEffects === low ? <IconCheck size={18} aria-hidden="true" /> : null}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="orbis-setup-choice-group">
+                              <Switch
+                                label="Background blur"
+                                checked={glassEnabled}
+                                disabled={draft.appearance.lowEffects || oled}
+                                aria-describedby="setup-glass-help"
+                                onCheckedChange={(enabled) => {
+                                  setAppearance({
+                                    [resolvedSetupMode === 'dark' ? 'darkMaterial' : 'lightMaterial']: {
+                                      ...material,
+                                      transparency: enabled ? 'glass' : 'solid',
+                                      glassBlur: enabled && material.glassBlur === 0 ? null : material.glassBlur,
+                                      chromeBlur: enabled && material.chromeBlur === 0 ? null : material.chromeBlur,
+                                    },
+                                  });
+                                }}
+                              />
+                              <p id="setup-glass-help" className="orbis-setup-help">
+                                {oled
+                                  ? 'OLED uses black panels.'
+                                  : draft.appearance.lowEffects
+                                    ? 'Save resources uses solid panels with no blur.'
+                                    : 'Softens the wallpaper behind panels during setup, sign-in and in your workspace. Turn off for solid panels.'}
+                              </p>
+                            </div>
+                            <Switch
+                              label="Reduce movement"
+                              checked={draft.appearance.motion === 'reduced'}
+                              onCheckedChange={(reduced) => setAppearance({ motion: reduced ? 'reduced' : 'system' })}
+                            />
+                            <AppLaunchModeChoice
+                              value={draft.appLaunch.mode}
+                              onChange={(mode) => setDraft({ ...draft, appLaunch: { ...draft.appLaunch, mode } })}
+                            />
+                          </>
+                        ) : null}
+                        {step === 'updates' ? (
+                          canManageUpdates ? (
+                            <>
+                              {updateSettings.isPending ? <output>Reading update preferences…</output> : null}
+                              {updateSettings.isError ? (
+                                <div className="orbis-setup-notice">
+                                  <p>Update preferences could not be read. They will stay as they are.</p>
+                                  <Button type="button" variant="outline" onClick={() => void updateSettings.refetch()}>
+                                    Try again
+                                  </Button>
+                                </div>
+                              ) : null}
+                              {updateSettings.data ? (
+                                <>
+                                  <Switch
+                                    label="Automatically update Orbis"
+                                    checked={automatic.orbis.enabled}
+                                    disabled={!updateSettings.data.available}
+                                    onCheckedChange={(enabled) => setAutomaticDraft({ ...automatic, orbis: { ...automatic.orbis, enabled } })}
+                                  />
+                                  <p className="orbis-setup-help">
+                                    Off by default. Updates wait until everyone has left Orbis. Your apps keep running.
+                                  </p>
+                                  {updateSettings.data.available ? null : (
+                                    <p className="orbis-setup-help">
+                                      {updateSettings.data.reason || 'Automatic updates are unavailable on this host.'}
+                                    </p>
+                                  )}
+                                  {automatic.orbis.enabled ? (
+                                    <div className="orbis-setup-schedule">
+                                      <Select
+                                        value={automatic.orbis.mode}
+                                        onValueChange={(mode) => {
+                                          if (mode === 'idle' || mode === 'scheduled')
+                                            setAutomaticDraft({ ...automatic, orbis: { ...automatic.orbis, mode } });
+                                        }}
+                                      >
+                                        <SelectTrigger id="setup-update-mode" label="When to update" value={automatic.orbis.mode}>
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="idle">When Orbis is idle</SelectItem>
+                                          <SelectItem value="scheduled">At a scheduled time</SelectItem>
+                                        </SelectContent>
+                                      </Select>
+                                    </div>
+                                  ) : null}
+                                  <Switch
+                                    label="Automatically update apps"
+                                    checked={automatic.apps?.enabled ?? false}
+                                    disabled={!updateSettings.data.available}
+                                    onCheckedChange={(enabled) => setAutomaticDraft({ ...automatic, apps: { enabled } })}
+                                  />
+                                  <p className="orbis-setup-help">
+                                    Off by default. Store apps, including future installs, use the daily schedule. Each app can stay manual. Custom
+                                    apps stay manual.
+                                  </p>
+                                </>
+                              ) : null}
+                              {eligibleApps.length > 0 ? (
+                                <details className="orbis-setup-app-updates">
+                                  <summary>
+                                    Choose apps for automatic updates <span>{appChoices.length} selected</span>
+                                  </summary>
+                                  <p>
+                                    Choose which installed apps may update. Unselected apps stay manual; existing custom schedules are kept. Updates
+                                    may restart an app.
+                                  </p>
+                                  {installed.isPending ? <p>Reading installed apps…</p> : null}
+                                  {installed.isError ? (
+                                    <p>
+                                      Installed apps could not be read.{' '}
+                                      <button type="button" onClick={() => void installed.refetch()}>
+                                        Try again
+                                      </button>
+                                    </p>
+                                  ) : null}
+                                  <div className="orbis-setup-app-list">
+                                    {eligibleApps.map(({ info }) => (
+                                      <label key={info.urn}>
+                                        <input
+                                          disabled={!updateSettings.data?.available}
+                                          type="checkbox"
+                                          checked={appChoices.includes(info.urn)}
+                                          onChange={(event) =>
+                                            setAppChoices((current) =>
+                                              event.target.checked
+                                                ? [...(current ?? appChoices), info.urn]
+                                                : (current ?? appChoices).filter((urn) => urn !== info.urn),
+                                            )
+                                          }
+                                        />
+                                        <span>{info.name}</span>
+                                      </label>
+                                    ))}
+                                  </div>
+                                </details>
+                              ) : null}
+                              {updateSettings.data && sharedScheduleNeeded ? (
+                                <p className="orbis-setup-help">
+                                  {timeValid
+                                    ? `Shared daily app time: ${automatic.schedule.time} (${automatic.schedule.timezone}). Custom apps stay manual.`
+                                    : 'Choose a daily update time below. Custom apps stay manual.'}
+                                </p>
+                              ) : null}
+                              {sharedScheduleNeeded || !timeValid ? (
+                                <div className="orbis-setup-schedule">
+                                  <TimeField control={time} label="Update time" id="setup-update-time" name="setup-update-time" disabled={saving} />
+                                  <p className="orbis-setup-help">
+                                    Daily in {automatic.schedule.timezone}. Shared by selected apps and scheduled Orbis updates.
+                                  </p>
+                                </div>
+                              ) : null}
+                            </>
+                          ) : (
+                            <p>Automatic updates are managed by an operator. You can install available updates from the Updates page.</p>
+                          )
+                        ) : null}
+                        {step === 'time-machine' ? <SetupTimeMachineStep /> : null}
+                        {step === 'ready' ? (
+                          <dl className="orbis-setup-review">
+                            <ReviewRow label="Server">{name.trim()}</ReviewRow>
+                            <ReviewRow label="Appearance">
+                              {presetLabels[draft.preset]} ·{' '}
+                              {draft.mode === 'system' ? 'System' : draft.mode === 'dark' ? (draft.appearance.oledDark ? 'OLED' : 'Dark') : 'Light'}
                             </ReviewRow>
-                          ) : null}
-                        </dl>
-                      ) : null}
-                    </fieldset>
-                  </form>
-                )}
-              </SetupStepPanel>
-            </AnimatePresence>
-          </SetupStage>
-          {error ? <InlineFeedback className="orbis-setup-error">{error}</InlineFeedback> : null}
-          <footer className="orbis-setup-footer">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => go(previousSetupStep(step, entry))}
-              disabled={previousSetupStep(step, entry) === null || saving || restoreBusy || transitioning}
-            >
-              <IconArrowLeft size={18} aria-hidden="true" />
-              Back
-            </Button>
-            {saving || recoveryStep ? (
-              <div className="orbis-setup-footer-status">
-                <output aria-live="polite">
-                  {saving
-                    ? savingStep
-                    : step === 'transfer'
-                      ? restoreBusy
-                        ? 'Follow transfer or restore progress above.'
-                        : 'Approve the transfer, then review the received backup.'
-                      : restoreBusy
-                        ? 'Follow the backup progress above.'
-                        : 'Verify the backup before confirming replacement.'}
-                </output>
-              </div>
-            ) : null}
-            {recoveryStep ? null : (
+                            <ReviewRow label="Wallpaper">
+                              {draft.wallpaperMode === 'theme'
+                                ? 'Match palette'
+                                : draft.appearance.wallpaperImage
+                                  ? 'Your image'
+                                  : draft.wallpaperPreset
+                                    ? presetLabels[draft.wallpaperPreset]
+                                    : draft.wallpaper}
+                            </ReviewRow>
+                            <ReviewRow label="Performance">
+                              {draft.appearance.lowEffects ? 'Save resources' : 'Full experience'}
+                              {!draft.appearance.lowEffects && !glassEnabled ? ' · Solid panels' : ''}
+                              {draft.appearance.motion === 'reduced' ? ' · Reduced movement' : ''}
+                            </ReviewRow>
+                            <ReviewRow label="Open apps">{draft.appLaunch.mode === 'window' ? 'Window layout' : 'Open apps in new tabs'}</ReviewRow>
+                            <ReviewRow label="Automatic updates">
+                              {automaticEdited ? (automatic.orbis.enabled ? 'Orbis enabled' : 'Orbis manual') : 'Existing preferences kept'} ·{' '}
+                              {automatic.apps?.enabled
+                                ? 'Apps enabled'
+                                : appChoices.length
+                                  ? `${appChoices.length} ${appChoices.length === 1 ? 'app' : 'apps'} selected`
+                                  : 'Apps manual'}
+                            </ReviewRow>
+                            {sharedScheduleNeeded ? (
+                              <ReviewRow label="Daily schedule">
+                                {automatic.schedule.time} · {automatic.schedule.timezone}
+                              </ReviewRow>
+                            ) : null}
+                          </dl>
+                        ) : null}
+                      </fieldset>
+                    </form>
+                  )}
+                </SetupStepPanel>
+              </AnimatePresence>
+            </SetupStage>
+            {error ? <InlineFeedback className="orbis-setup-error">{error}</InlineFeedback> : null}
+            <footer className="orbis-setup-footer">
               <Button
-                type="submit"
-                form="setup-form"
-                intent="primary"
-                disabled={
-                  saving ||
-                  transitioning ||
-                  syncState === 'loading' ||
-                  (step === 'choose' && entry === null) ||
-                  (step === 'server' && !nameValid) ||
-                  ((step === 'updates' || step === 'ready') && !scheduleValid)
-                }
+                type="button"
+                variant="ghost"
+                onClick={() => go(previousSetupStep(step, entry))}
+                disabled={previousSetupStep(step, entry) === null || saving || restoreBusy || transitioning}
               >
-                {saving ? 'Saving…' : step === 'ready' ? 'Finish' : 'Continue'}
+                <IconArrowLeft size={18} aria-hidden="true" />
+                Back
               </Button>
-            )}
-          </footer>
-        </section>
-      </AuthLayout>
-    </DesktopPreferencesPreview>
+              {saving || recoveryStep ? (
+                <div className="orbis-setup-footer-status">
+                  <output aria-live="polite">
+                    {saving
+                      ? savingStep
+                      : step === 'transfer'
+                        ? restoreBusy
+                          ? 'Follow transfer or restore progress above.'
+                          : 'Approve the transfer, then review the received backup.'
+                        : restoreBusy
+                          ? 'Follow the backup progress above.'
+                          : 'Verify the backup before confirming replacement.'}
+                  </output>
+                </div>
+              ) : null}
+              {recoveryStep ? null : (
+                <Button
+                  type="submit"
+                  form="setup-form"
+                  intent="primary"
+                  disabled={
+                    saving ||
+                    transitioning ||
+                    syncState === 'loading' ||
+                    (step === 'choose' && entry === null) ||
+                    (step === 'server' && !nameValid) ||
+                    ((step === 'updates' || step === 'ready') && !scheduleValid)
+                  }
+                >
+                  {saving ? 'Saving…' : step === 'ready' ? 'Finish' : 'Continue'}
+                </Button>
+              )}
+            </footer>
+          </section>
+        </AuthLayout>
+      </DesktopPreferencesPreview>
+    </OrbisMotionConfig>
   );
 };

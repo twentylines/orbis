@@ -13,9 +13,16 @@ import { Button } from '@/components/ui/Button';
 import { useStartupReady } from '@/components/startup/startup-boundary';
 import { useLocation } from 'react-router';
 import toast from 'react-hot-toast';
-import { desktopWindowsSchema, type DesktopWindows, type DesktopWindowId, type DesktopWindowState } from '@runtipi/common/schemas/desktop-windows';
-import { appLaunchSchema, defaultAppLaunch, type AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
-import { desktopAppearanceSchema, normaliseDesktopAppearance, type DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
+import type { DesktopWindows, DesktopWindowId, DesktopWindowState } from '@runtipi/common/schemas/desktop-windows';
+import type { AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
+import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
+import {
+  defaultAppLaunch,
+  isAppLaunchPreferences,
+  isDesktopAppearance,
+  isDesktopWindows,
+  normaliseDesktopAppearance,
+} from './preferences-validators';
 import { useResolvedColourMode, readSystemColourMode, type ColourMode, type ResolvedColourMode } from './colour-mode';
 import {
   desktopMaterialForMode,
@@ -100,7 +107,7 @@ type StoredWorkspacePreferences = Omit<WorkspacePreferences, 'pinnedApps' | 'sho
 type StoredDesktopPreferences = Pick<DesktopPreferences, 'serverName' | 'preset' | 'density'> &
   Partial<Omit<DesktopPreferences, 'workspace' | 'appearance'>> & {
     workspace?: StoredWorkspacePreferences;
-    appearance?: typeof desktopAppearanceSchema.infer;
+    appearance?: Partial<DesktopAppearance>;
   };
 
 const isWidgetList = (value: unknown): value is WidgetId[] =>
@@ -137,13 +144,13 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
       themePresets.some((preset) => preset === candidate.wallpaperPreset)) &&
     (candidate.workspace === undefined || isWorkspacePreferences(candidate.workspace)) &&
     (candidate.toolbarOrder === undefined || validToolbarOrder(candidate.toolbarOrder)) &&
-    (candidate.windows === undefined || desktopWindowsSchema.allows(candidate.windows)) &&
-    (candidate.appLaunch === undefined || appLaunchSchema.allows(candidate.appLaunch)) &&
+    (candidate.windows === undefined || isDesktopWindows(candidate.windows)) &&
+    (candidate.appLaunch === undefined || isAppLaunchPreferences(candidate.appLaunch)) &&
     (candidate.showLogicalProcessors === undefined || typeof candidate.showLogicalProcessors === 'boolean') &&
     (candidate.showStoreRecommendations === undefined || typeof candidate.showStoreRecommendations === 'boolean') &&
     (candidate.hiddenStoreRecommendationCategories === undefined ||
       validHiddenRecommendationCategories(candidate.hiddenStoreRecommendationCategories)) &&
-    (candidate.appearance === undefined || desktopAppearanceSchema.allows(candidate.appearance))
+    (candidate.appearance === undefined || isDesktopAppearance(candidate.appearance))
   );
 };
 
@@ -240,7 +247,37 @@ function onboardingStatus(value: unknown) {
   };
 }
 
-async function readServerPreferences(signal: AbortSignal) {
+let early: { promise: ReturnType<typeof loadServerPreferences>; at: number } | undefined;
+
+export function clearEarlyServerPreferences() {
+  early = undefined;
+}
+
+export async function readServerPreferencesEarly(signal?: AbortSignal) {
+  early = undefined;
+  if (signal?.aborted) return;
+  const timeout = AbortSignal.timeout(3000);
+  const promise = loadServerPreferences(signal ? AbortSignal.any([signal, timeout]) : timeout);
+  const entry = { promise, at: Date.now() };
+  early = entry;
+  await promise.catch(() => {
+    if (early === entry) early = undefined;
+  });
+}
+
+async function readServerPreferences(signal: AbortSignal, allowEarly = false) {
+  const ready = early;
+  early = undefined;
+  if (allowEarly && ready && Date.now() - ready.at < 5000) {
+    try {
+      return await ready.promise;
+    } catch {
+      // Fall through to the normal path where failures are reported.
+    }
+  }
+  return loadServerPreferences(signal);
+}
+async function loadServerPreferences(signal: AbortSignal) {
   const [preferences, setup] = await Promise.all(
     ['/api/desktop-preferences', '/api/desktop-preferences/onboarding'].map(async (url) => {
       const response = await dashboardFetch(url, { credentials: 'include', cache: 'no-store', signal });
@@ -490,6 +527,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
 
   useEffect(() => {
     if (!isLoggedIn || sessionAbortSignal.aborted) {
+      clearEarlyServerPreferences();
       setServerReady(false);
       setRequiresOnboarding(true);
       setOnboardingOrigin('fresh');
@@ -507,7 +545,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     const canReplace = loadAttempt === 0 || acknowledgedRevision.current === loadRevision;
     setSyncState('loading');
     setLoadError(false);
-    readServerPreferences(AbortSignal.any([controller.signal, sessionAbortSignal]))
+    readServerPreferences(AbortSignal.any([controller.signal, sessionAbortSignal]), loadAttempt === 0 && !requiresFreshRestore)
       .then(({ value, status, capabilities }) => {
         if (disposed || controller.signal.aborted || !isCurrentSession()) return;
         if (revision.current === loadRevision && canReplace) {
@@ -541,7 +579,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [isLoggedIn, loadAttempt, sessionEpoch, sessionAbortSignal, isCurrentSession, replacePreferences, acceptCapabilities]);
+  }, [isLoggedIn, loadAttempt, sessionEpoch, sessionAbortSignal, isCurrentSession, replacePreferences, acceptCapabilities, requiresFreshRestore]);
 
   useEffect(() => {
     if (!canSave() || !serverReady) return;
@@ -764,7 +802,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   };
 
   const updateAppearance = (value: Partial<DesktopAppearance>) => {
-    if (!canEdit() || completingSetup.current || !desktopAppearanceSchema.allows(value)) return;
+    if (!canEdit() || completingSetup.current || !isDesktopAppearance(value)) return;
     recordEdits(['appearance']);
     const { wallpaperUnsplash: _selection, ...appearance } = value;
     replacePreferences((previous) => ({ ...previous, appearance: mergeAppearance(previous.appearance, appearance) }));
@@ -772,7 +810,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
 
   const updateWindow = (id: DesktopWindowId, value: DesktopWindowState) => {
     if (!canEdit() || completingSetup.current) return;
-    if (!desktopWindowsSchema.allows({ [id]: value })) return;
+    if (!isDesktopWindows({ [id]: value })) return;
     recordEdits(['windows']);
     replacePreferences((previous) => ({ ...previous, windows: { ...previous.windows, [id]: value } }));
   };

@@ -2,6 +2,7 @@ import { endDesktopSessionEvent } from '@/components/startup/auth-session-naviga
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -13,8 +14,6 @@ import {
   type PropsWithChildren,
   type ReactNode,
 } from 'react';
-import { createPortal } from 'react-dom';
-import { AnimatePresence } from 'framer-motion';
 import { useLocation } from 'react-router';
 import { IconX } from '@tabler/icons-react';
 import toast from 'react-hot-toast';
@@ -26,21 +25,25 @@ import { useDesktopWindows } from './window-viewport';
 import { dockNavigationFocusTarget } from './dock';
 import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
-import { appOpeningMode, appRestorePlan } from './app-opening';
+import { appRestorePlan } from './app-opening';
 import { readOpenedApps, rememberOpenedApp, type OpenedApps } from './app-library';
-import { appWindowReducer, appWindowRatio, appWorkspace, minimizedAppGroups, parkedAppLayout, type AppLaunchRequest } from './app-window-state';
-import { AppWindow } from './app-window';
+import { appWindowReducer, appWorkspace, minimizedAppGroups, type AppLaunchRequest } from './app-window-state';
 import { useAppWindowArea } from './app-window-area';
-import { AppSplitPicker } from './app-split-picker';
-import { AppSplitDivider } from './app-split-divider';
 import { desktopNavigation } from './navigation';
 import { AppEmbeddingProvider } from './app-embedding';
 import { appLaunchEvent } from './app-launch-event';
 import { usePlatformAccess } from './platform-access-context';
 import { allowsAppAddress, privateAppAccessMessage } from './platform-access';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
-import './app-launcher.css';
 
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+
+const appWindowLayer = createLazy(
+  () => import('./app-window-layer'),
+  (module) => module.AppWindowLayer,
+);
+const AppWindowLayer = appWindowLayer.Component;
 const trayMemberSelector = (urn: string) => `[data-tray-member="${CSS.escape(urn)}"]`;
 
 const AppLauncherContext = createContext<(request: AppLaunchRequest) => boolean>(() => false);
@@ -54,6 +57,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
   const access = usePlatformAccess();
   const { restricted, apps, appsPending, appsFailed, status } = access;
   const desktop = useDesktopWindows();
+  useIdlePreload(appWindowLayer.preload, desktop);
   const location = useLocation();
   const section = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
   const { preferences, update } = useDesktopPreferences();
@@ -309,111 +313,41 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
         <AppLauncherContext.Provider value={openApp}>
           <AppTrayContext.Provider value={minimizedApps}>
             {children}
-            {launchableWindows.length > 0 && typeof document !== 'undefined'
-              ? createPortal(
-                  <>
-                    {launchableWindows.map((item) => (
-                      <AppWindow
-                        key={item.request.urn}
-                        item={item}
-                        active={workspace.active === item.request.urn}
-                        desktop={windowsEnabled}
-                        area={area}
-                        ratio={appWindowRatio(state, item)}
-                        serverName={preferences.serverName}
-                        internalIp={userSettings.internalIp}
-                        localDomain={userSettings.localDomain}
-                        sslPort={userSettings.sslPort}
-                        saved={preferences.appLaunch.apps[item.request.urn]?.bounds}
-                        origin={origins.current.get(item.request.urn)?.bounds}
-                        originOpacity={origins.current.get(item.request.urn)?.opacity}
-                        trayReady={Boolean(tray)}
-                        trayTarget={() => flightTarget(item.request.urn)}
-                        trayElement={() => {
-                          const button = trayButton(item.request.urn);
-                          return button?.querySelector<HTMLElement>(trayMemberSelector(item.request.urn)) ?? button;
-                        }}
-                        onPlace={(mode) => {
-                          if (mode === 'maximized' && item.mode !== mode) publishThemeSound('window.maximize');
-                          const partner = [...launchableWindows]
-                            .reverse()
-                            .find(
-                              (candidate) =>
-                                candidate.request.urn !== item.request.urn &&
-                                candidate.section === item.section &&
-                                candidate.status === 'visible' &&
-                                candidate.request.launchUrl &&
-                                appOpeningMode(
-                                  preferences.appLaunch,
-                                  candidate.request.urn,
-                                  candidate.request.launchUrl,
-                                  window.location.origin,
-                                  desktop,
-                                ) === 'window',
-                            );
-                          dispatch({ type: 'place', urn: item.request.urn, mode, partner: partner?.request.urn });
-                        }}
-                        onFocus={() => dispatch({ type: 'focus', urn: item.request.urn })}
-                        onDetachChange={(detached) =>
-                          setDetachedWindow((current) => (detached ? item.request.urn : current === item.request.urn ? null : current))
-                        }
-                        onMinimize={() => {
-                          publishThemeSound('window.minimize');
-                          dispatch({ type: 'minimize', urn: item.request.urn });
-                        }}
-                        onMinimized={() => {
-                          dispatch({ type: 'minimized', urn: item.request.urn });
-                          if (!item.automatic && !parkedAppLayout(state, item.request.urn)) restoreFocus(item.request.urn, true);
-                        }}
-                        onClose={() => {
-                          publishThemeSound('window.close');
-                          dispatch({ type: 'close', urn: item.request.urn });
-                        }}
-                        onRemoved={() => remove(item.request.urn, true)}
-                        onAddressChange={(url) => dispatch({ type: 'address', urn: item.request.urn, previous: item.request.launchUrl, url })}
-                        onTab={() => {
-                          if (!permitsFrame(item.request)) {
-                            reportPrivateAccess(item.request.urn);
-                            return;
-                          }
-                          window.open(item.request.launchUrl, '_blank', 'noopener,noreferrer');
-                          remove(item.request.urn);
-                        }}
-                        onSave={(bounds) => saveBounds(item.request.urn, bounds)}
-                      />
-                    ))}
-                    <AnimatePresence>
-                      {windowsEnabled && split && !split.partner && !workspace.pickerDismissed && detachedWindow !== split.anchor ? (
-                        <AppSplitPicker
-                          key={`${section}:${split.anchor}:${split.side}`}
-                          anchor={split.anchor}
-                          side={split.side === 'left' ? 'right' : 'left'}
-                          area={area}
-                          ratio={ratio}
-                          opened={launchableWindows.map(({ request }) => request)}
-                          pairedApps={pairedApps}
-                          onChoose={(request) => {
-                            if (!permits(request)) {
-                              reportPrivateAccess(request.urn);
-                              return;
-                            }
-                            remember(request);
-                            dispatch({ type: 'pair', request });
-                          }}
-                          onClose={() => {
-                            dispatch({ type: 'dismiss-picker' });
-                            restoreFocus(split?.anchor ?? '');
-                          }}
-                        />
-                      ) : null}
-                    </AnimatePresence>
-                    {windowsEnabled && split?.partner ? (
-                      <AppSplitDivider area={area} ratio={ratio} onChange={(value) => dispatch({ type: 'ratio', value })} />
-                    ) : null}
-                  </>,
-                  document.body,
-                )
-              : null}
+            {launchableWindows.length > 0 && typeof document !== 'undefined' ? (
+              <Suspense fallback={null}>
+                <AppWindowLayer
+                  launchableWindows={launchableWindows}
+                  state={state}
+                  workspace={workspace}
+                  windowsEnabled={windowsEnabled}
+                  desktop={desktop}
+                  section={section}
+                  area={area}
+                  split={split}
+                  ratio={ratio}
+                  detachedWindow={detachedWindow}
+                  serverName={preferences.serverName}
+                  internalIp={userSettings.internalIp}
+                  localDomain={userSettings.localDomain}
+                  sslPort={userSettings.sslPort}
+                  appLaunch={preferences.appLaunch}
+                  origins={origins}
+                  trayReady={Boolean(tray)}
+                  flightTarget={flightTarget}
+                  trayButton={trayButton}
+                  pairedApps={pairedApps}
+                  permits={permits}
+                  permitsFrame={permitsFrame}
+                  reportPrivateAccess={reportPrivateAccess}
+                  remember={remember}
+                  restoreFocus={restoreFocus}
+                  remove={remove}
+                  saveBounds={saveBounds}
+                  setDetachedWindow={setDetachedWindow}
+                  dispatch={dispatch}
+                />
+              </Suspense>
+            ) : null}
           </AppTrayContext.Provider>
         </AppLauncherContext.Provider>
       </OpenedAppsContext.Provider>

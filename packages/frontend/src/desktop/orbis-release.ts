@@ -1,6 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { queryOptions } from '@tanstack/react-query';
-import { gt, lte, rcompare, valid } from 'semver';
+import { gt, lte, rcompare, valid } from '@/lib/semver-lite';
 import { rememberOrbisName } from './orbis-version';
 import { type OrbisReleaseChannel, parseOrbisVersion } from '@runtipi/common/schemas/orbis-release-channel';
 

@@ -1,8 +1,16 @@
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { presetWallpaperSources, presetWidth } from '../src/desktop/wallpaper-presets';
+import { buildPreloadScript, collectPreloadAssets, injectPreloadHead, parseRouteManifest } from './preload-assets';
 
 // Only the page itself and public content-hashed bundles get sidecars. Never compress API responses.
 const root = 'dist/client';
+const manifestNames = await Array.fromAsync(new Bun.Glob('assets/manifest-*.js').scan(root));
+if (manifestNames.length !== 1 || !manifestNames[0]) throw new Error('Expected one route manifest.');
+const manifest = parseRouteManifest(await Bun.file(`${root}/${manifestNames[0]}`).text());
+const page = await Bun.file(`${root}/index.html`).text();
+const { shell, apps } = collectPreloadAssets(manifest, page);
+await Bun.write(`${root}/index.html`, injectPreloadHead(page, buildPreloadScript(shell, apps)));
+
 const paths = ['index.html', ...new Bun.Glob('{assets,recovery}/*.{js,css}').scanSync(root)];
 if (paths.length < 2) throw new Error('No bundles to compress.');
 for (const path of paths) {

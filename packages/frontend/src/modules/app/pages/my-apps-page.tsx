@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from 'react-router';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
-import { useRef } from 'react';
+import { Suspense, useRef } from 'react';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { EmptyPage } from '@/components/empty-page/empty-page';
 import type { CustomLink } from '@/types/app.types';
@@ -11,7 +11,24 @@ import { ButtonTile } from '../components/button-tile/button-tile';
 import { IconLayoutGridAdd, IconLinkPlus } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
-import { AddLinkDialog } from '../components/dialogs/add-link/add-link-dialog';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+
+const addLinkDialog = createLazy(
+  () => import('../components/dialogs/add-link/add-link-dialog'),
+  (module) => module.AddLinkDialog,
+);
+const AddLinkDialog = addLinkDialog.Component;
+const clusterApps = createLazy(
+  () => import('@/desktop/cluster-views'),
+  (module) => module.ClusterApps,
+);
+const ClusterApps = clusterApps.Component;
+const appClientConnection = createLazy(
+  () => import('../components/app-client-connection/app-client-connection'),
+  (module) => module.AppClientConnection,
+);
+const AppClientConnection = appClientConnection.Component;
 import '@/styles/app-grid.css';
 import { useAppContext } from '@/context/app-context';
 import clsx from 'clsx';
@@ -23,7 +40,6 @@ import { selectLibraryApps } from '@/desktop/app-library';
 import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-controls';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterApps } from '@/desktop/cluster-views';
 import { useStorePreview } from './store-preview-context';
 import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
@@ -31,11 +47,16 @@ import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { appOpeningMode, primaryAppAddress } from '@/desktop/app-opening';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
-import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
 
 export default () => {
   const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterApps />;
+  useIdlePreload(clusterApps.preload, (cluster.data?.servers.length ?? 0) > 1);
+  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local))
+    return (
+      <Suspense fallback={null}>
+        <ClusterApps />
+      </Suspense>
+    );
   return <LocalApps />;
 };
 
@@ -57,11 +78,13 @@ function LocalApps() {
 
   const { data: links } = useSuspenseQuery({
     ...getLinksOptions(),
+    staleTime: 5000,
   });
 
   const { userSettings } = useAppContext();
 
   const addLinkDisclosure = useDisclosure();
+  useIdlePreload(addLinkDialog.preload);
   const linkAnchor = useRef<HTMLButtonElement>(null);
   const openLink = (event: React.MouseEvent<HTMLButtonElement>) => {
     linkAnchor.current = event.currentTarget;
@@ -133,7 +156,9 @@ function LocalApps() {
     return showPrivateConnection ? (
       <div key={app.id} className={`${cardClass} app-client-card`}>
         {card}
-        <AppClientConnection urn={info.urn} name={info.name} />
+        <Suspense fallback={null}>
+          <AppClientConnection urn={info.urn} name={info.name} />
+        </Suspense>
       </div>
     ) : (
       card
@@ -157,7 +182,7 @@ function LocalApps() {
               <IconLayoutGridAdd size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add custom app</span>
             </button>
-            <button type="button" className="btn" onClick={openLink}>
+            <button type="button" className="btn" onPointerEnter={addLinkDialog.preload} onFocus={addLinkDialog.preload} onClick={openLink}>
               <IconLinkPlus size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add external link</span>
             </button>
@@ -217,7 +242,11 @@ function LocalApps() {
   return (
     <div className={clsx('orbis-app-library', { 'is-empty': installed.length === 0 })}>
       {installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
-      <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
+      {addLinkDisclosure.isOpen ? (
+        <Suspense fallback={null}>
+          <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

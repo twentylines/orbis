@@ -3,6 +3,7 @@ import { measuredPercent } from '@/components/recovery-progress/restore-presenta
 import { formatBackupBytes } from '@/modules/system-backups/contracts';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
@@ -244,198 +245,200 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
   const completed = transferProgress?.completedBytes;
   const total = transferProgress?.totalBytes;
   return (
-    <div className="receiver-request-card">
-      <RecoveryScene
-        open={showScene}
-        title="Transferring"
-        status={transferStatus}
-        detail={completed !== undefined && total != null ? `${formatBackupBytes(completed)} of ${formatBackupBytes(total)}` : undefined}
-        progress={completed !== undefined ? measuredPercent(completed, total ?? null) : undefined}
-        active={showScene}
-        actions={
-          !busy && job && pending ? (
-            <>
-              <Button onClick={cancel}>Cancel</Button>
-              <Button onClick={requests.refresh}>Refresh</Button>
-            </>
-          ) : undefined
-        }
-      />
-      <AnimatePresence initial={false} mode="wait">
-        <motion.form
-          key={stage}
-          ref={form}
-          className="receiver-request-form"
-          onSubmit={submit}
-          noValidate
-          initial={{ opacity: 0, x: reduced ? 0 : 16 }}
-          animate={{ opacity: 1, x: 0 }}
-          exit={{ opacity: 0, x: reduced ? 0 : -16 }}
-          transition={{ duration: reduced ? 0 : 0.2 }}
-        >
-          {stage === 'source' ? (
-            <>
-              <p>Choose the Orbis server to restore from. Its operator will approve your request on that server.</p>
-              {resumableRequests.length ? (
-                <section className="receiver-request-resume">
-                  <Button
-                    className="receiver-request-resume-trigger"
-                    type="button"
-                    variant="outline"
-                    aria-expanded={resumeOpen}
-                    aria-controls={`${id}-resume-list`}
-                    onClick={() => setResumeOpen((open) => !open)}
-                  >
-                    Resume ({resumableRequests.length})
-                  </Button>
-                  <AnimatePresence initial={false}>
-                    {resumeOpen ? (
-                      <motion.ul
-                        className="receiver-request-list"
-                        id={`${id}-resume-list`}
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: 'auto' }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={{ duration: reduced ? 0 : 0.16 }}
-                      >
-                        {resumableRequests.map((value) => (
-                          <li key={value.id}>
-                            <div className="receiver-request-resume-copy">
-                              <strong className="host-transfer-address">{value.sourceOrigin}</strong>
-                              <span>{resumableRequestStatus(value.status)}</span>
-                              <time dateTime={new Date(value.expiresAt).toISOString()}>
-                                Available until {new Date(value.expiresAt).toLocaleString()}
-                              </time>
-                            </div>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              onClick={() => {
-                                setCurrent(value);
-                                setStage('request');
-                                setError(null);
-                              }}
-                            >
-                              Continue
-                            </Button>
-                          </li>
-                        ))}
-                      </motion.ul>
+    <OrbisMotionConfig>
+      <div className="receiver-request-card">
+        <RecoveryScene
+          open={showScene}
+          title="Transferring"
+          status={transferStatus}
+          detail={completed !== undefined && total != null ? `${formatBackupBytes(completed)} of ${formatBackupBytes(total)}` : undefined}
+          progress={completed !== undefined ? measuredPercent(completed, total ?? null) : undefined}
+          active={showScene}
+          actions={
+            !busy && job && pending ? (
+              <>
+                <Button onClick={cancel}>Cancel</Button>
+                <Button onClick={requests.refresh}>Refresh</Button>
+              </>
+            ) : undefined
+          }
+        />
+        <AnimatePresence initial={false} mode="wait">
+          <motion.form
+            key={stage}
+            ref={form}
+            className="receiver-request-form"
+            onSubmit={submit}
+            noValidate
+            initial={{ opacity: 0, x: reduced ? 0 : 16 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={{ opacity: 0, x: reduced ? 0 : -16 }}
+            transition={{ duration: reduced ? 0 : 0.2 }}
+          >
+            {stage === 'source' ? (
+              <>
+                <p>Choose the Orbis server to restore from. Its operator will approve your request on that server.</p>
+                {resumableRequests.length ? (
+                  <section className="receiver-request-resume">
+                    <Button
+                      className="receiver-request-resume-trigger"
+                      type="button"
+                      variant="outline"
+                      aria-expanded={resumeOpen}
+                      aria-controls={`${id}-resume-list`}
+                      onClick={() => setResumeOpen((open) => !open)}
+                    >
+                      Resume ({resumableRequests.length})
+                    </Button>
+                    <AnimatePresence initial={false}>
+                      {resumeOpen ? (
+                        <motion.ul
+                          className="receiver-request-list"
+                          id={`${id}-resume-list`}
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: reduced ? 0 : 0.16 }}
+                        >
+                          {resumableRequests.map((value) => (
+                            <li key={value.id}>
+                              <div className="receiver-request-resume-copy">
+                                <strong className="host-transfer-address">{value.sourceOrigin}</strong>
+                                <span>{resumableRequestStatus(value.status)}</span>
+                                <time dateTime={new Date(value.expiresAt).toISOString()}>
+                                  Available until {new Date(value.expiresAt).toLocaleString()}
+                                </time>
+                              </div>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                onClick={() => {
+                                  setCurrent(value);
+                                  setStage('request');
+                                  setError(null);
+                                }}
+                              >
+                                Continue
+                              </Button>
+                            </li>
+                          ))}
+                        </motion.ul>
+                      ) : null}
+                    </AnimatePresence>
+                  </section>
+                ) : null}
+                <Input
+                  name="sourceOrigin"
+                  type="url"
+                  label="Source private HTTPS address"
+                  placeholder="https://orbis.home.arpa"
+                  value={address}
+                  onChange={(event) => {
+                    setAddress(event.currentTarget.value);
+                    setCertificate(null);
+                    setError(null);
+                  }}
+                  required
+                  maxLength={2048}
+                  disabled={busy}
+                />
+                <NearbyServers
+                  onSelect={(origin) => {
+                    setAddress(origin);
+                    setCertificate(null);
+                    setError(null);
+                  }}
+                />
+                <SourceCertificatePicker key={`${id}:${address}`} disabled={busy} value={certificate} onChange={setCertificate} />
+              </>
+            ) : stage === 'verify' ? (
+              <>
+                <p>Confirm with your account on this server. Your password stays here; the source operator signs in separately.</p>
+                <strong className="host-transfer-address">{address}</strong>
+                <AccountFields disabled={busy} />
+                <Checkbox name="confirmRequest" value="yes" required disabled={busy} label="Request an encrypted backup for review on this server." />
+                {busy ? <RecoveryProgress label="Connecting to source" /> : null}
+              </>
+            ) : job ? (
+              <>
+                <strong className="host-transfer-address">{job.sourceOrigin}</strong>
+                {job.canStart ? (
+                  <>
+                    <p>Compare these fingerprints with the source operator before continuing.</p>
+                    <RequestFingerprint label="Source fingerprint" value={job.sourceFingerprint} />
+                    <RequestFingerprint label="Destination fingerprint" value={job.destinationFingerprint} />
+                    <Checkbox name="confirmSource" value="yes" required disabled={busy} label="The source fingerprint matches its screen." />
+                  </>
+                ) : job.status === 'complete' ? (
+                  <>
+                    <RecoveryProgress label="Encrypted backup received" completed={job.completedBytes} total={job.totalBytes} settled />
+                    <p>
+                      {job.encryption === 'source-account-password'
+                        ? 'Continue with the source account password used when this backup was approved.'
+                        : 'Continue with the separate backup password chosen on the source.'}{' '}
+                      Review the backup before applying it.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    {['awaiting-source-approval', 'checking-approval'].includes(job.status) ? (
+                      <>
+                        <RecoveryProgress label="Waiting for source approval" />
+                        <p>Open Orbis on the source server and review its restore request notice.</p>
+                        <RequestFingerprint label="Source fingerprint" value={job.sourceFingerprint} />
+                        <RequestFingerprint label="Destination fingerprint" value={job.destinationFingerprint} />
+                      </>
                     ) : null}
-                  </AnimatePresence>
-                </section>
-              ) : null}
-              <Input
-                name="sourceOrigin"
-                type="url"
-                label="Source private HTTPS address"
-                placeholder="https://orbis.home.arpa"
-                value={address}
-                onChange={(event) => {
-                  setAddress(event.currentTarget.value);
-                  setCertificate(null);
-                  setError(null);
-                }}
-                required
-                maxLength={2048}
-                disabled={busy}
-              />
-              <NearbyServers
-                onSelect={(origin) => {
-                  setAddress(origin);
-                  setCertificate(null);
-                  setError(null);
-                }}
-              />
-              <SourceCertificatePicker key={`${id}:${address}`} disabled={busy} value={certificate} onChange={setCertificate} />
-            </>
-          ) : stage === 'verify' ? (
-            <>
-              <p>Confirm with your account on this server. Your password stays here; the source operator signs in separately.</p>
-              <strong className="host-transfer-address">{address}</strong>
-              <AccountFields disabled={busy} />
-              <Checkbox name="confirmRequest" value="yes" required disabled={busy} label="Request an encrypted backup for review on this server." />
-              {busy ? <RecoveryProgress label="Connecting to source" /> : null}
-            </>
-          ) : job ? (
-            <>
-              <strong className="host-transfer-address">{job.sourceOrigin}</strong>
-              {job.canStart ? (
-                <>
-                  <p>Compare these fingerprints with the source operator before continuing.</p>
-                  <RequestFingerprint label="Source fingerprint" value={job.sourceFingerprint} />
-                  <RequestFingerprint label="Destination fingerprint" value={job.destinationFingerprint} />
-                  <Checkbox name="confirmSource" value="yes" required disabled={busy} label="The source fingerprint matches its screen." />
-                </>
-              ) : job.status === 'complete' ? (
-                <>
-                  <RecoveryProgress label="Encrypted backup received" completed={job.completedBytes} total={job.totalBytes} settled />
-                  <p>
-                    {job.encryption === 'source-account-password'
-                      ? 'Continue with the source account password used when this backup was approved.'
-                      : 'Continue with the separate backup password chosen on the source.'}{' '}
-                    Review the backup before applying it.
-                  </p>
-                </>
+                    {job.status === 'source-exporting' ? (
+                      <RecoveryProgress
+                        label={restoreExportStage(job.exportProgress?.stage)}
+                        completed={job.exportProgress?.completedBytes}
+                        total={job.exportProgress?.totalBytes}
+                      />
+                    ) : null}
+                    {job.status === 'receiving' ? (
+                      <RecoveryProgress label="Receiving encrypted backup" completed={job.completedBytes} total={job.totalBytes} />
+                    ) : null}
+                    {restoreRequestStopped.has(job.status) ? <InlineFeedback>{job.message}</InlineFeedback> : null}
+                  </>
+                )}
+              </>
+            ) : null}
+            {error || requests.error ? <InlineFeedback>{error ?? requests.error}</InlineFeedback> : null}
+            <div className="receiver-request-actions">
+              <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
+                {busy ? 'Working…' : 'Cancel'}
+              </Button>
+              {stage === 'source' || stage === 'verify' || job?.canStart ? (
+                <Button type="submit" intent="primary" disabled={busy}>
+                  Continue
+                </Button>
+              ) : job?.status === 'complete' ? (
+                <Button type="button" intent="primary" onClick={() => setStage('review')}>
+                  Continue
+                </Button>
               ) : (
-                <>
-                  {['awaiting-source-approval', 'checking-approval'].includes(job.status) ? (
-                    <>
-                      <RecoveryProgress label="Waiting for source approval" />
-                      <p>Open Orbis on the source server and review its restore request notice.</p>
-                      <RequestFingerprint label="Source fingerprint" value={job.sourceFingerprint} />
-                      <RequestFingerprint label="Destination fingerprint" value={job.destinationFingerprint} />
-                    </>
-                  ) : null}
-                  {job.status === 'source-exporting' ? (
-                    <RecoveryProgress
-                      label={restoreExportStage(job.exportProgress?.stage)}
-                      completed={job.exportProgress?.completedBytes}
-                      total={job.exportProgress?.totalBytes}
-                    />
-                  ) : null}
-                  {job.status === 'receiving' ? (
-                    <RecoveryProgress label="Receiving encrypted backup" completed={job.completedBytes} total={job.totalBytes} />
-                  ) : null}
-                  {restoreRequestStopped.has(job.status) ? <InlineFeedback>{job.message}</InlineFeedback> : null}
-                </>
+                <Button type="button" variant="outline" disabled={busy} onClick={requests.refresh}>
+                  Refresh
+                </Button>
               )}
-            </>
-          ) : null}
-          {error || requests.error ? <InlineFeedback>{error ?? requests.error}</InlineFeedback> : null}
-          <div className="receiver-request-actions">
-            <Button type="button" variant="outline" disabled={busy} onClick={cancel}>
-              {busy ? 'Working…' : 'Cancel'}
-            </Button>
-            {stage === 'source' || stage === 'verify' || job?.canStart ? (
-              <Button type="submit" intent="primary" disabled={busy}>
-                Continue
+            </div>
+            {stage === 'verify' && !busy ? (
+              <Button
+                type="button"
+                variant="link"
+                onClick={() => {
+                  form.current?.reset();
+                  setError(null);
+                  setStage('source');
+                }}
+              >
+                Change source
               </Button>
-            ) : job?.status === 'complete' ? (
-              <Button type="button" intent="primary" onClick={() => setStage('review')}>
-                Continue
-              </Button>
-            ) : (
-              <Button type="button" variant="outline" disabled={busy} onClick={requests.refresh}>
-                Refresh
-              </Button>
-            )}
-          </div>
-          {stage === 'verify' && !busy ? (
-            <Button
-              type="button"
-              variant="link"
-              onClick={() => {
-                form.current?.reset();
-                setError(null);
-                setStage('source');
-              }}
-            >
-              Change source
-            </Button>
-          ) : null}
-        </motion.form>
-      </AnimatePresence>
-    </div>
+            ) : null}
+          </motion.form>
+        </AnimatePresence>
+      </div>
+    </OrbisMotionConfig>
   );
 }

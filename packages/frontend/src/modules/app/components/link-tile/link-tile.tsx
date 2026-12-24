@@ -3,11 +3,22 @@ import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } 
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { CustomLink } from '@/types/app.types';
 import { IconEdit, IconTrash } from '@tabler/icons-react';
-import { useRef } from 'react';
+import { Suspense, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { AddLinkDialog } from '../dialogs/add-link/add-link-dialog';
-import { DeleteLinkDialog } from '../dialogs/delete-link/delete-link-dialog';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
 import './link-tile.css';
+
+const addLinkDialog = createLazy(
+  () => import('../dialogs/add-link/add-link-dialog'),
+  (module) => module.AddLinkDialog,
+);
+const AddLinkDialog = addLinkDialog.Component;
+const deleteLinkDialog = createLazy(
+  () => import('../dialogs/delete-link/delete-link-dialog'),
+  (module) => module.DeleteLinkDialog,
+);
+const DeleteLinkDialog = deleteLinkDialog.Component;
 
 type LinkTileProps = {
   link: CustomLink;
@@ -19,6 +30,8 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
   const linkAnchor = useRef<HTMLDivElement>(null);
   const addLinkDisclosure = useDisclosure();
   const deleteLinkDisclosure = useDisclosure();
+  useIdlePreload(addLinkDialog.preload);
+  useIdlePreload(deleteLinkDialog.preload);
 
   const handleEdit = () => {
     addLinkDisclosure.open();
@@ -45,18 +58,26 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
-          <ContextMenuItem onClick={handleEdit}>
+          <ContextMenuItem onPointerEnter={addLinkDialog.preload} onFocus={addLinkDialog.preload} onClick={handleEdit}>
             <IconEdit size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_EDIT_CONTEXT_MENU')}</span>
           </ContextMenuItem>
-          <ContextMenuItem onClick={handleDelete}>
+          <ContextMenuItem onPointerEnter={deleteLinkDialog.preload} onFocus={deleteLinkDialog.preload} onClick={handleDelete}>
             <IconTrash size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_DELETE_CONTEXT_MENU')}</span>
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
-      <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={addLinkDisclosure.close} link={link} />
-      <DeleteLinkDialog isOpen={deleteLinkDisclosure.isOpen} onClose={deleteLinkDisclosure.close} linkTitle={link.title} linkId={link.id} />
+      {addLinkDisclosure.isOpen ? (
+        <Suspense fallback={null}>
+          <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={addLinkDisclosure.close} link={link} />
+        </Suspense>
+      ) : null}
+      {deleteLinkDisclosure.isOpen ? (
+        <Suspense fallback={null}>
+          <DeleteLinkDialog isOpen={deleteLinkDisclosure.isOpen} onClose={deleteLinkDisclosure.close} linkTitle={link.title} linkId={link.id} />
+        </Suspense>
+      ) : null}
     </>
   );
 };

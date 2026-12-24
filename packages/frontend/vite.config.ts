@@ -34,8 +34,17 @@ export default defineConfig(({ isSsrBuild }) => ({
       ? undefined
       : {
           output: {
-            // Keep configuration ahead of schema modules instead of merging it into the root chunk.
-            manualChunks: (id) => (id === path.resolve(__dirname, './src/lib/validation-runtime.ts') ? 'validation-runtime' : undefined),
+            experimentalMinChunkSize: 30000,
+            // Keep ArkType and its runtime config isolated so routes without schemas never download or initialize it.
+            manualChunks: (id) => {
+              if (
+                id === path.resolve(__dirname, './src/lib/validation-runtime.ts') ||
+                /[\\/]node_modules[\\/](?:\.bun[\\/][^\\/]+[\\/]node_modules[\\/])?(?:arktype|@ark[\\/]|arkregex)[\\/]/.test(id)
+              ) {
+                return 'arktype-runtime';
+              }
+              return undefined;
+            },
           },
         },
   },

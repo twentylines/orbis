@@ -12,7 +12,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { InstallForm, type FormValues, type InstallSettings } from '@/modules/app/components/install-form/install-form';
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
-import { clusterRequest, ServerSelector, useCluster } from './cluster';
+import { clusterRequest, useCluster } from './cluster';
+import { ServerSelector } from './cluster-rack';
 import { useDesktopDisplay } from './preferences';
 import './cluster-install.css';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';

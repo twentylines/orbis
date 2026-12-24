@@ -5,6 +5,7 @@ import { useAppContext } from '@/context/app-context';
 import { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
 import { useAppNames } from '@/desktop/task-centre-records';
 import { useSystemTaskActivity } from '@/desktop/use-system-task-activity';
+import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { DesktopTaskPanel } from '@/desktop/desktop-task-panel';
 import './tasks.css';
 
@@ -55,23 +56,25 @@ export default function Tasks() {
           </button>
         </div>
       ) : null}
-      <DesktopTaskPanel
-        visibilityOwner={String(user.id)}
-        key={appScope ?? 'all'}
-        surface="page"
-        initialSource={appScope ?? 'all'}
-        tasks={records}
-        names={names}
-        restoreRequests={appScope ? undefined : requests}
-        systemActivity={appScope ? undefined : systemActivity}
-        loading={tasks.isPending}
-        failed={tasks.isError}
-        storageUnavailable={tasks.data?.storage === 'unavailable'}
-        pendingRequests={appScope ? 0 : (requests?.pendingCount ?? 0)}
-        criticalUpdate={false}
-        retry={() => tasks.refetch({ cancelRefetch: false })}
-        close={() => undefined}
-      />
+      <OrbisMotionConfig>
+        <DesktopTaskPanel
+          visibilityOwner={String(user.id)}
+          key={appScope ?? 'all'}
+          surface="page"
+          initialSource={appScope ?? 'all'}
+          tasks={records}
+          names={names}
+          restoreRequests={appScope ? undefined : requests}
+          systemActivity={appScope ? undefined : systemActivity}
+          loading={tasks.isPending}
+          failed={tasks.isError}
+          storageUnavailable={tasks.data?.storage === 'unavailable'}
+          pendingRequests={appScope ? 0 : (requests?.pendingCount ?? 0)}
+          criticalUpdate={false}
+          retry={() => tasks.refetch({ cancelRefetch: false })}
+          close={() => undefined}
+        />
+      </OrbisMotionConfig>
     </div>
   );
 }

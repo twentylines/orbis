@@ -75,7 +75,7 @@ test('an unhandled launch leaves search open rather than silently navigating to 
 });
 
 test('input and native result activation share the launcher action without intercepting composing Enter', async () => {
-  const source = await Bun.file(new URL('./command-search.tsx', import.meta.url)).text();
+  const source = await Bun.file(new URL('./command-search-dialog.tsx', import.meta.url)).text();
   expect(source).toContain("if (isComposingInput(event.nativeEvent)) return;\n                        if (event.key === 'Enter'");
   expect(source).toContain('activateResult(firstResult)');
   expect(source).toContain('onClick={() => activateResult(result)}');

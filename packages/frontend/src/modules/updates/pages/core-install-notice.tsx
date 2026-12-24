@@ -1,9 +1,17 @@
-import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
-import { useReducedMotion } from '@/desktop/motion-preferences';
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren, type RefObject } from 'react';
+import {
+  createContext,
+  Suspense,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PropsWithChildren,
+  type RefObject,
+} from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SystemPrompt } from '@/components/notifications/orbis-toaster';
-import { createPortal } from 'react-dom';
 import { useAppContext } from '@/context/app-context';
 import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
@@ -11,6 +19,14 @@ import { coreHostCanPlan, coreWatchIsActive, validCoreUpdate } from '@/desktop/c
 import { rememberAcceptedCoreUpdate, useHostUpdateWatch } from '@/desktop/host-update-watch';
 import { orbisName } from '@/desktop/orbis-version';
 import { useReviewExpired } from '@/desktop/use-review-expired';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+
+const coreInstallChoicesPortal = createLazy(
+  () => import('./core-install-choices'),
+  (module) => module.CoreInstallChoicesPortal,
+);
+const CoreInstallChoicesPortal = coreInstallChoicesPortal.Component;
 
 type InstallReview = ReleaseCompatibility & { installed: string; deadline: number; plan?: { planId: string } };
 type ReviewSession = {
@@ -25,36 +41,6 @@ type ReviewSession = {
 };
 const ReviewContext = createContext<ReviewSession | null>(null);
 export const useInstallReview = () => useContext(ReviewContext);
-
-// Keep the controls mounted through the closing spring, but retire their
-// pointer and keyboard actions as soon as the decision is made.
-function InstallChoices({ children }: PropsWithChildren) {
-  const present = useIsPresent();
-  const reduced = useReducedMotion();
-  return (
-    <motion.div
-      className="core-install-expand"
-      inert={!present}
-      initial={reduced ? false : { height: 0, opacity: 0, scale: 0.91 }}
-      animate={{ height: 'auto', opacity: 1, scale: 1 }}
-      exit={{ opacity: 0, scale: reduced ? 1 : 0.92 }}
-      transition={
-        reduced
-          ? { duration: 0 }
-          : {
-              height: { duration: 0.38, ease: [0.2, 0.8, 0.25, 1] },
-              scale: { type: 'spring', stiffness: 390, damping: 24 },
-              opacity: { duration: present ? 0.22 : 0.46 },
-            }
-      }
-      onAnimationComplete={() => {
-        if (present && document.activeElement?.closest('.core-install-inline')) document.activeElement.scrollIntoView({ block: 'nearest' });
-      }}
-    >
-      {children}
-    </motion.div>
-  );
-}
 
 // A verified download belongs to the signed-in workspace. Only its opener belongs to the route.
 export function CoreInstallProvider({ children, session, suspended }: PropsWithChildren<{ session: object; suspended: boolean }>) {
@@ -129,6 +115,10 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
     requestAnimationFrame(() => button?.focus({ preventScroll: true }));
   };
   const open = Boolean(review && user.operator && !suspended);
+  useIdlePreload(coreInstallChoicesPortal.preload, Boolean(slot || review));
+  useEffect(() => {
+    if (slot) coreInstallChoicesPortal.preload();
+  }, [slot]);
   const dismiss = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (open && slot) dismiss.current?.focus({ preventScroll: true });
@@ -136,38 +126,21 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
   return (
     <ReviewContext.Provider value={value}>
       {children}
-      {slot
-        ? createPortal(
-            <AnimatePresence onExitComplete={() => setClosing(false)}>
-              {open ? (
-                <InstallChoices>
-                  <fieldset
-                    className="core-install-inline"
-                    aria-label={title}
-                    onKeyDown={(event) => {
-                      if (event.key === 'Escape') {
-                        event.stopPropagation();
-                        cancel();
-                      }
-                    }}
-                  >
-                    <strong>{title}</strong>
-                    {detail}
-                    <div>
-                      <button type="button" ref={dismiss} onClick={cancel}>
-                        Cancel
-                      </button>
-                      <button type="button" disabled={disabled} onClick={submit}>
-                        Update
-                      </button>
-                    </div>
-                  </fieldset>
-                </InstallChoices>
-              ) : null}
-            </AnimatePresence>,
-            slot,
-          )
-        : null}
+      {slot ? (
+        <Suspense fallback={null}>
+          <CoreInstallChoicesPortal
+            slot={slot}
+            open={open}
+            title={title}
+            detail={detail}
+            disabled={disabled}
+            dismiss={dismiss}
+            cancel={cancel}
+            submit={submit}
+            onExitComplete={() => setClosing(false)}
+          />
+        </Suspense>
+      ) : null}
       {!slot && open && review ? (
         <SystemPrompt
           message={

@@ -3,6 +3,7 @@ import type { SessionSeed } from '@/lib/route-session';
 import { UserContextProvider } from '@/context/user-context';
 import { QueryClientProvider, QueryErrorResetBoundary } from '@tanstack/react-query';
 import { createAppQueryClient } from '@/lib/query-client';
+import { takeStartupClient } from '@/lib/startup-data';
 import { type PropsWithChildren, Suspense, useLayoutEffect, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { ErrorPage } from '../error/error-page';
@@ -39,7 +40,7 @@ const ThemedProviders = ({ children }: PropsWithChildren) => {
 
 export const Providers = ({ children, initialSession }: PropsWithChildren<{ initialSession?: SessionSeed }>) => {
   const [queryClient] = useState(() => {
-    const client = createAppQueryClient();
+    const client = takeStartupClient(initialSession) ?? createAppQueryClient();
     if (initialSession && Date.now() - initialSession.at < 2000)
       client.setQueryData(userContextQueryKey(), initialSession.data, { updatedAt: initialSession.at });
     return client;

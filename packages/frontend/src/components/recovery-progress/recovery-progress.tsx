@@ -1,6 +1,6 @@
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
-import { formatBackupBytes, progressPercent } from '@/modules/system-backups/contracts';
+import { formatBackupBytes, progressPercent } from '@/modules/system-backups/format-backup';
 import type { CSSProperties } from 'react';
 import './recovery-progress.css';
 

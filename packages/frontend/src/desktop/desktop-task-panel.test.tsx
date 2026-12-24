@@ -201,9 +201,11 @@ test('phone and desktop positioning maintains outer gutters for the new panel wi
 test('popup and full Tasks page use the same record aggregation and rendered view', async () => {
   const page = await Bun.file(new URL('../modules/tasks/pages/tasks.tsx', import.meta.url)).text();
   const trigger = await Bun.file(new URL('./desktop-task-link.tsx', import.meta.url)).text();
+  const popover = await Bun.file(new URL('./desktop-task-popover.tsx', import.meta.url)).text();
   const panel = await Bun.file(new URL('./desktop-task-panel.tsx', import.meta.url)).text();
   expect(page).toContain('<DesktopTaskPanel');
-  expect(trigger).toContain('<DesktopTaskPanel');
+  expect(trigger).toContain('<DesktopTaskPopoverContent');
+  expect(popover).toContain('<DesktopTaskPanel');
   expect(panel).toContain('<SourceRestoreRequests requestId=');
   expect(trigger).toContain('modal={false}');
 });

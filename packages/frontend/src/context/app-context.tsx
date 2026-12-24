@@ -23,6 +23,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   // Suspense handles an initial failure; cached context keeps the desktop usable during a server restart.
   const { data: appContext } = useSuspenseQuery({
     ...appContextOptions(),
+    staleTime: 2000,
     queryFn: async ({ signal }) => {
       const { data } = await fetchAppContext({ headers: { 'X-Orbis-Context': 'desktop' }, signal, throwOnError: true });
       return data;

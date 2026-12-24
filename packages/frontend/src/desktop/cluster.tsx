@@ -1,20 +1,24 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { useReducedMotion } from '@/desktop/motion-preferences';
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { Link, useLocation, useNavigate } from 'react-router';
-import { IconPlus, IconSwitchHorizontal, IconX } from '@tabler/icons-react';
-import * as Dialog from '@radix-ui/react-dialog';
+import { Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useLocation, useNavigate } from 'react-router';
+import { IconSwitchHorizontal } from '@tabler/icons-react';
 import { useDesktopDisplay } from './preferences';
-import { hostCpuPercent, type Telemetry } from './telemetry';
+import type { Telemetry } from './telemetry';
 import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
-import { RackDeck } from './rack-deck';
-import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useHostUpdateWatch } from './host-update-watch';
 import { coreWatchIsActive, coreUpdateTitle } from './core-update-state';
 import { ClusterContext } from './cluster-context';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
 import './cluster.css';
+
+const serverSelector = createLazy(
+  () => import('./cluster-rack'),
+  (module) => module.ServerSelector,
+);
+const ServerSelector = serverSelector.Component;
 
 export type ClusterServer = { id: string; name: string; url: string; role: 'admin' | 'member'; local: boolean; certificateSha256?: string };
 export type Cluster = {
@@ -200,147 +204,13 @@ export function useCluster() {
   return value;
 }
 
-function useRackReadings(enabled: boolean, readings?: Record<string, ServerReading>) {
-  const cluster = useCluster();
-  const servers = cluster.data?.servers ?? [];
-  const samples = useQueries({
-    queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'telemetry'],
-      queryFn: () => clusterRequest<Telemetry>(`/servers/${encodeURIComponent(server.id)}/read/telemetry`),
-      enabled,
-      staleTime: 9000,
-      refetchInterval: enabled ? 10000 : false,
-      refetchIntervalInBackground: false,
-      retry: false,
-    })),
-  });
-  return Object.fromEntries(
-    servers.map((server, index) => {
-      const query = samples[index];
-      const sample = query?.isError ? undefined : query?.data;
-      const total = sample?.memory.totalBytes;
-      const available = sample?.memory.availableBytes;
-      return [
-        server.id,
-        query?.isError
-          ? { cpu: null, memory: null, online: false }
-          : (readings?.[server.id] ??
-            (sample
-              ? {
-                  cpu: hostCpuPercent(sample.cpu),
-                  memory: typeof total === 'number' && total > 0 && typeof available === 'number' ? (1 - available / total) * 100 : null,
-                  online: true,
-                }
-              : undefined)),
-      ];
-    }),
-  );
-}
-
-export function ServerSelector({
-  open,
-  onOpenChange,
-  returnFocus,
-  selectedId,
-  onSelect,
-  purpose = 'switch',
-}: {
-  open: boolean;
-  onOpenChange: (value: boolean) => void;
-  returnFocus?: () => HTMLElement | null;
-  selectedId?: string;
-  onSelect?: (id: string) => void;
-  purpose?: 'switch' | 'install';
-}) {
-  const cluster = useCluster();
-  const { preferences } = useDesktopDisplay();
-  const readings = useRackReadings(open);
-  const reduceMotion = useReducedMotion();
-  const closing = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    if (!open && closing.current) clearTimeout(closing.current);
-    return () => {
-      if (closing.current) clearTimeout(closing.current);
-    };
-  }, [open]);
-  const choose = (id: string) => {
-    if (onSelect) onSelect(id);
-    else cluster.select(id);
-    if (closing.current) clearTimeout(closing.current);
-    if (reduceMotion) onOpenChange(false);
-    else closing.current = setTimeout(() => onOpenChange(false), 340);
-  };
-  return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="cluster-selector-backdrop" data-purpose={purpose} />
-        <Dialog.Content
-          className="cluster-selector orbis-theme"
-          data-purpose={purpose}
-          data-desktop-preset={preferences.preset}
-          onOpenAutoFocus={(event) => {
-            const content = event.target;
-            const rack = content instanceof HTMLElement ? content.querySelector<HTMLElement>('.cluster-rack-stage') : null;
-            if (rack) {
-              event.preventDefault();
-              rack.focus({ preventScroll: true });
-            }
-          }}
-          onCloseAutoFocus={(event) => {
-            const opener = returnFocus?.();
-            const target = opener?.isConnected
-              ? opener
-              : document.querySelector<HTMLElement>('.cluster-switcher, .desktop-dock-item[aria-current="page"]');
-            if (target) {
-              event.preventDefault();
-              target.focus({ preventScroll: true });
-            }
-          }}
-        >
-          <div className="cluster-selector-heading">
-            <div>
-              <span className="cluster-dialog-kicker">{purpose === 'install' ? 'Install on a server' : 'Switch server'}</span>
-              <Dialog.Title>
-                <WrapWords text={cluster.data?.name || preferences.serverName} />
-              </Dialog.Title>
-            </div>
-            <Dialog.Close className="cluster-selector-close" aria-label="Close server selector">
-              <IconX size={20} aria-hidden="true" />
-            </Dialog.Close>
-          </div>
-          <Dialog.Description className="visually-hidden">
-            {purpose === 'install'
-              ? 'Select the server that will run this app.'
-              : 'Browse the 3D rack and select a server to view its apps and status.'}
-          </Dialog.Description>
-          <div className="cluster-selector-body">
-            <RackDeck
-              servers={cluster.data?.servers ?? []}
-              localName={preferences.serverName}
-              selectedId={selectedId ?? cluster.selectedId}
-              readings={readings}
-              onSelect={choose}
-              showMerged={purpose === 'switch'}
-              entrance
-            />
-            {purpose === 'switch' && cluster.data?.role !== 'member' ? (
-              <Link className="cluster-pair-link" to="/settings?tab=cluster" onClick={() => onOpenChange(false)}>
-                <IconPlus size={17} aria-hidden="true" />
-                <span className="orbis-control-label">Pair a server</span>
-              </Link>
-            ) : null}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
 export function ClusterSwitcher() {
   const cluster = useCluster();
   const opener = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  if ((cluster.data?.servers.length ?? 0) < 2) return null;
+  const hasMultiple = (cluster.data?.servers.length ?? 0) >= 2;
+  useIdlePreload(serverSelector.preload, hasMultiple);
+  if (!hasMultiple) return null;
   return (
     <>
       <button
@@ -350,57 +220,17 @@ export function ClusterSwitcher() {
         aria-label={`Switch server in ${cluster.data?.name}`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        onPointerEnter={serverSelector.preload}
+        onFocus={serverSelector.preload}
         onClick={() => setOpen(true)}
       >
         <IconSwitchHorizontal size={20} aria-hidden="true" />
       </button>
-      <ServerSelector open={open} onOpenChange={setOpen} returnFocus={() => opener.current} />
-    </>
-  );
-}
-
-export function ServerRack({
-  readings,
-  cpu,
-  memory,
-  online,
-}: {
-  readings?: Record<string, ServerReading>;
-  cpu?: number | null;
-  memory?: number | null;
-  online?: boolean;
-}) {
-  const cluster = useCluster();
-  const { preferences } = useDesktopDisplay();
-  const [engaged, setEngaged] = useState(false);
-  const currentReadings =
-    cluster.selectedId && (cpu !== undefined || memory !== undefined)
-      ? { ...readings, [cluster.selectedId]: { cpu: cpu ?? null, memory: memory ?? null, online } }
-      : readings;
-  const liveReadings = useRackReadings(engaged, currentReadings);
-  return (
-    <div className="cluster-rack">
-      {cluster.data?.role !== 'standalone' ? (
-        <div className="cluster-rack-caption">
-          <strong>{cluster.data?.name || preferences.serverName}</strong>
-          <span>
-            {cluster.data?.servers.length ?? 1} server{(cluster.data?.servers.length ?? 1) === 1 ? '' : 's'}
-          </span>
-        </div>
+      {open ? (
+        <Suspense fallback={null}>
+          <ServerSelector open={open} onOpenChange={setOpen} returnFocus={() => opener.current} />
+        </Suspense>
       ) : null}
-      {cluster.data?.servers.length ? (
-        <RackDeck
-          servers={cluster.data.servers}
-          localName={preferences.serverName}
-          selectedId={cluster.selectedId}
-          readings={liveReadings}
-          onSelect={cluster.select}
-          onEngagedChange={setEngaged}
-          standalone={cluster.data.role === 'standalone'}
-        />
-      ) : (
-        <output className="cluster-rack-loading">{cluster.isError ? 'Server list unavailable' : 'Loading servers…'}</output>
-      )}
-    </div>
+    </>
   );
 }

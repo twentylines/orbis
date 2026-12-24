@@ -41,6 +41,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
   const setConnectionStatus = useConnectionStore((state) => state.setStatus);
   const pending = useRef(newRefreshBatch());
   const hasOpened = useRef(false);
+  const needsReconnectSync = useRef(false);
   const refresh = ({
     urn,
     catalogue,
@@ -94,15 +95,21 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
     topic: 'app',
     params: appStreamParams,
     onOpen: () => {
+      const resync = hasOpened.current || needsReconnectSync.current;
+      hasOpened.current = true;
+      needsReconnectSync.current = false;
+      if (!resync) return;
       announcePreferences();
       window.dispatchEvent(new Event(clientStatusHintEvent));
-      refresh({ app: true, catalogue: hasOpened.current, reconnect: hasOpened.current, tasks: true });
-      hasOpened.current = true;
+      refresh({ app: true, catalogue: true, reconnect: true, tasks: true });
     },
     onPreferencesChanged: announcePreferences,
     onTasksChanged: () => refresh({ tasks: true }),
     onTelemetry: telemetry.accept,
-    onError: telemetry.reset,
+    onError: () => {
+      needsReconnectSync.current = true;
+      telemetry.reset();
+    },
     onClientStatusChanged: () => {
       announcePreferences();
       refresh({ context: true });

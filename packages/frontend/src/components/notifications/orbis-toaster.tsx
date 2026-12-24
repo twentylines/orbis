@@ -7,50 +7,48 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type FocusEvent,
   type PropsWithChildren,
-  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import toast, { resolveValue, useToaster, type Toast } from 'react-hot-toast';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { IconAlertCircle, IconAlertTriangle, IconCheck, IconLoader2, IconX } from '@tabler/icons-react';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+import type { PromptItem, SystemPromptData } from './orbis-toaster-tray';
 import './orbis-toaster.css';
 
-const spring = { type: 'spring', stiffness: 440, damping: 30, mass: 0.92 } as const;
-const retract = {
-  opacity: 0,
-  y: -9,
-  scale: 0.86,
-  transition: {
-    y: { ...spring, restDelta: 0.4, restSpeed: 12 },
-    scale: { ...spring, velocity: 2.2, restDelta: 0.008, restSpeed: 0.2 },
-    opacity: { delay: 0.055, duration: 0.15 },
-  },
-} as const;
-
-type Prompt = {
-  message: ReactNode;
-  disabled: boolean;
-  confirmLabel: string;
-  cancelLabel: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-};
+type Prompt = SystemPromptData;
 
 // A pending decision belongs to the workspace, outside the timed toast queue.
 const promptId = 'system-prompt';
+const animatedCards = createLazy(
+  () => import('./orbis-toaster-tray'),
+  (module) => module.AnimatedNotificationCards,
+);
 const PromptContext = createContext<((prompt: Prompt | null) => void) | null>(null);
 
 export function SystemPrompt(prompt: Prompt) {
-  const setPrompt = useContext(PromptContext);
+  const publish = useContext(PromptContext);
+  const { message, disabled, confirmLabel, cancelLabel } = prompt;
+  const latest = useRef(prompt);
+  latest.current = prompt;
   useLayoutEffect(() => {
-    setPrompt?.(prompt);
-    return () => setPrompt?.(null);
-  }, [setPrompt, prompt]);
+    if (!publish) return;
+    publish({
+      message,
+      disabled,
+      confirmLabel,
+      cancelLabel,
+      onCancel: () => latest.current.onCancel(),
+      onConfirm: () => latest.current.onConfirm(),
+    });
+  }, [publish, message, disabled, confirmLabel, cancelLabel]);
+  useLayoutEffect(() => () => publish?.(null), [publish]);
   return null;
 }
 
@@ -80,6 +78,22 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
   const [focused, setFocused] = useState(false);
   const visibleToasts = toasts.filter((item) => item.visible);
   const hasVisibleNotifications = Boolean(prompt) || visibleToasts.length > 0;
+  const AnimatedCards = useSyncExternalStore(
+    animatedCards.subscribe,
+    () => animatedCards.getLoaded(),
+    () => null,
+  );
+  const [useAnimated, setUseAnimated] = useState(() => AnimatedCards !== null);
+
+  useIdlePreload(animatedCards.preload, !AnimatedCards);
+
+  useEffect(() => {
+    if (hasVisibleNotifications && !AnimatedCards) animatedCards.preload();
+  }, [hasVisibleNotifications, AnimatedCards]);
+
+  useEffect(() => {
+    if (AnimatedCards && !useAnimated && !hasVisibleNotifications) setUseAnimated(true);
+  }, [AnimatedCards, useAnimated, hasVisibleNotifications]);
 
   useEffect(() => {
     if (!hovered && !focused) return;
@@ -112,8 +126,9 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
   };
 
   const restoreFocus = (id: string) => {
-    const focused = document.activeElement;
-    if (!(focused instanceof HTMLElement) || focused.closest<HTMLElement>('[data-notification-id]')?.dataset.notificationId !== id) return;
+    const focusedElement = document.activeElement;
+    if (!(focusedElement instanceof HTMLElement) || focusedElement.closest<HTMLElement>('[data-notification-id]')?.dataset.notificationId !== id)
+      return;
     const visibleIds = new Set(toasts.filter((item) => item.visible).map((item) => item.id));
     if (prompt) visibleIds.add(promptId);
     const buttons = Array.from(tray.current?.querySelectorAll<HTMLButtonElement>('.orbis-notification-dismiss') ?? []).filter(
@@ -134,6 +149,12 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
     if (hoveredIds.current.size === 0) setHovered(false);
     restoreFocus(id);
     toast.dismiss(id);
+  };
+  const dismissPrompt = () => {
+    hoveredIds.current.delete(promptId);
+    if (hoveredIds.current.size === 0) setHovered(false);
+    restoreFocus(promptId);
+    prompt?.onCancel();
   };
   const onFocus = (event: FocusEvent<HTMLElement>) => {
     if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -159,138 +180,119 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
         const id = action?.closest<HTMLElement>('[data-notification-id]')?.dataset.notificationId;
         if (id) restoreFocus(id);
       }}
+      onKeyDownCapture={(event) => {
+        if (!prompt || event.key !== 'Escape' || !(event.target instanceof Element)) return;
+        const card = event.target.closest<HTMLElement>('[data-notification-id]');
+        if (card?.dataset.notificationId === promptId && card.dataset.notificationExiting !== 'true') {
+          event.stopPropagation();
+          dismissPrompt();
+        }
+      }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
       }}
     >
-      <AnimatePresence>
-        {prompt && (
-          <NotificationCard
-            key={promptId}
-            item={{ ...prompt, id: promptId, type: 'prompt', ariaProps: { role: 'status', 'aria-live': 'polite' } }}
-            reducedMotion={reducedMotion}
-            onHoverStart={enterCard}
-            onHoverEnd={leaveCard}
-            onDismiss={() => {
-              hoveredIds.current.delete(promptId);
-              if (hoveredIds.current.size === 0) setHovered(false);
-              restoreFocus(promptId);
-              prompt.onCancel();
-            }}
-          />
-        )}
-        {visibleToasts.map((item) => (
-          <NotificationCard
-            key={item.id}
-            item={item}
-            reducedMotion={Boolean(reducedMotion)}
-            onHoverStart={enterCard}
-            onHoverEnd={leaveCard}
-            onDismiss={dismiss}
-          />
-        ))}
-      </AnimatePresence>
+      {useAnimated && AnimatedCards ? (
+        <AnimatedCards
+          prompt={prompt}
+          promptId={promptId}
+          visibleToasts={visibleToasts}
+          reducedMotion={Boolean(reducedMotion)}
+          onHoverStart={enterCard}
+          onHoverEnd={leaveCard}
+          onDismiss={dismiss}
+          onDismissPrompt={dismissPrompt}
+        />
+      ) : (
+        <>
+          {prompt && (
+            <StaticNotificationCard
+              key={promptId}
+              item={{ ...prompt, id: promptId, type: 'prompt', ariaProps: { role: 'status', 'aria-live': 'polite' } }}
+              onHoverStart={enterCard}
+              onHoverEnd={leaveCard}
+              onDismiss={dismissPrompt}
+            />
+          )}
+          {visibleToasts.map((item) => (
+            <StaticNotificationCard key={item.id} item={item} onHoverStart={enterCard} onHoverEnd={leaveCard} onDismiss={dismiss} />
+          ))}
+        </>
+      )}
     </aside>,
     document.body,
   );
 }
 
-type PromptItem = Prompt & { type: 'prompt'; id: string; ariaProps: Toast['ariaProps'] };
-
-function NotificationCard({
+function StaticNotificationCard({
   item,
-  reducedMotion,
   onDismiss,
   onHoverStart,
   onHoverEnd,
 }: {
   item: Toast | PromptItem;
-  reducedMotion: boolean;
   onDismiss: (id: string) => void;
   onHoverStart: (id: string) => void;
   onHoverEnd: (id: string) => void;
 }) {
-  const present = useIsPresent();
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
   useEffect(() => {
-    if (!present || kind === 'loading' || kind === 'prompt') return;
+    if (kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');
     else if (kind === 'success') publishThemeSound('notification.success');
     else publishThemeSound(alert ? 'notification.warning' : 'notification.info');
-  }, [alert, kind, present]);
-  const contentMotion = { layout: reducedMotion ? false : 'position', transition: { layout: spring } } as const;
+  }, [alert, kind]);
   const Icon = item.type === 'error' ? IconAlertCircle : alert ? IconAlertTriangle : item.type === 'loading' ? IconLoader2 : OrbisLogo;
   return (
-    <motion.div
-      layout={!reducedMotion}
+    <div
       className="orbis-notification"
       data-notification-type={item.type}
       data-notification-alert={alert || undefined}
       data-notification-id={item.id}
-      data-notification-exiting={!present}
+      data-notification-exiting={false}
       {...item.ariaProps}
-      aria-live={present ? item.ariaProps['aria-live'] : 'off'}
+      role={item.ariaProps.role}
+      aria-live={item.ariaProps['aria-live']}
       aria-atomic="true"
-      inert={!present}
-      onPointerEnter={() => present && onHoverStart(item.id)}
-      onPointerMove={() => present && onHoverStart(item.id)}
+      onPointerEnter={() => onHoverStart(item.id)}
+      onPointerMove={() => onHoverStart(item.id)}
       onPointerLeave={() => onHoverEnd(item.id)}
-      onKeyDown={(event) => {
-        if (present && item.type === 'prompt' && event.key === 'Escape') {
-          event.stopPropagation();
-          onDismiss(item.id);
-        }
-      }}
-      initial={reducedMotion ? false : { opacity: 0, y: -24, scale: 0.88 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : retract}
-      transition={reducedMotion ? { duration: 0 } : { layout: spring, y: spring, scale: spring, opacity: { duration: 0.13 } }}
     >
-      <motion.span {...contentMotion} className="orbis-notification-icon" aria-hidden="true">
+      <span className="orbis-notification-icon" aria-hidden="true">
         {(!alert && item.type !== 'prompt' && item.icon) || <Icon size={alert || kind === 'loading' ? 24 : 34} />}
         {kind === 'success' && !alert && (
           <span className="orbis-notification-check">
             <IconCheck size={13} stroke={3} />
           </span>
         )}
-      </motion.span>
-      <motion.div {...contentMotion} className="orbis-notification-message">
-        {item.type === 'prompt' ? item.message : resolveValue(item.message, item)}
-      </motion.div>
+      </span>
+      <div className="orbis-notification-message">{item.type === 'prompt' ? item.message : resolveValue(item.message, item)}</div>
       {item.type === 'prompt' ? (
-        <motion.div {...contentMotion} className="orbis-notification-choices">
-          <button
-            type="button"
-            className="orbis-notification-dismiss"
-            disabled={!present}
-            aria-label={item.cancelLabel}
-            onClick={() => onDismiss(item.id)}
-          >
+        <div className="orbis-notification-choices">
+          <button type="button" className="orbis-notification-dismiss" aria-label={item.cancelLabel} onClick={() => onDismiss(item.id)}>
             <IconX size={20} aria-hidden="true" />
           </button>
           <button
             type="button"
             className="orbis-notification-action"
-            disabled={!present || item.disabled}
+            disabled={item.disabled}
             aria-label={item.confirmLabel}
             onClick={item.onConfirm}
           >
             <IconCheck size={20} aria-hidden="true" />
           </button>
-        </motion.div>
+        </div>
       ) : (
-        <motion.button
-          {...contentMotion}
+        <button
           type="button"
           className="orbis-notification-dismiss"
-          disabled={!present}
           aria-label={alert ? 'Dismiss alert' : 'Dismiss notification'}
           onClick={() => onDismiss(item.id)}
         >
           <IconX size={16} stroke={1.8} aria-hidden="true" />
-        </motion.button>
+        </button>
       )}
-    </motion.div>
+    </div>
   );
 }

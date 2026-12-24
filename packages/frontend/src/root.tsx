@@ -1,4 +1,5 @@
-import './lib/validation-runtime';
+import { prepareStartupData } from './lib/startup-data';
+import { readServerPreferencesEarly } from './desktop/preferences';
 import { useEffect } from 'react';
 import { OrbisToaster } from './components/notifications/orbis-toaster';
 import { Links, Meta, Outlet, Scripts, ScrollRestoration, isRouteErrorResponse, redirect } from 'react-router';
@@ -33,6 +34,8 @@ export const links: Route.LinksFunction = () => [
   { rel: 'manifest', href: '/icons/site.webmanifest?v=c1eb491eafa0' },
 ];
 
+const isAuthOrRecoveryPath = (pathname: string) => /^\/(?:login|register|reset-password|playground|recovery)(?:\/|$)/.test(pathname);
+
 let navigationRecoveryChecked = false;
 let reloadDestinationChecked = false;
 // Only a cold redirect to Home skips the loader's normal auth read.
@@ -42,6 +45,9 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   const url = new URL(request.url);
   const redirected = homeSeed;
   homeSeed = undefined;
+  const first = !reloadDestinationChecked;
+  const session = first && !url.pathname.startsWith('/recovery') ? routeSession(request) : undefined;
+  session?.catch(() => undefined);
   const restoration = await loadOperationStatus();
   if (restoration.state !== 'idle' && !['/login', '/reset-password'].includes(url.pathname)) return { restoration };
   if (!navigationRecoveryChecked) {
@@ -62,7 +68,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   if (reloadDestinationChecked && url.pathname !== '/' && !['/login', '/register', '/reset-password'].includes(url.pathname)) {
     return { restoration, initialSession: url.pathname === '/dashboard' ? redirected : undefined };
   }
-  const user = await routeSession(request);
+  const user = await (session ?? routeSession(request));
   request.signal.throwIfAborted();
   const initialSession = restoration.state === 'idle' && user.data ? { data: user.data, at: Date.now() } : undefined;
   if (restoration.state === 'idle' && !reloadDestinationChecked) {
@@ -79,6 +85,10 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       homeSeed = initialSession;
       return redirect(destination);
     }
+  }
+  if (first && user.data?.isLoggedIn && restoration.state === 'idle' && url.pathname !== '/' && !isAuthOrRecoveryPath(url.pathname)) {
+    const early = readServerPreferencesEarly(request.signal);
+    await Promise.all([early, prepareStartupData(user.data, url.pathname, request.signal)]);
   }
   if (url.pathname !== '/') {
     return { restoration, initialSession };
@@ -109,8 +119,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending()) {
-        // The update watcher owns the reload; import failures still reach their error boundary.
+      if (coreUpdateIsPending() || navigator.onLine === false) {
+        // The update watcher owns the reload; offline and unretried failures reach their error boundary.
         return;
       }
       try {

@@ -147,7 +147,8 @@ const { appContextQueryKey, userContextQueryKey } = await import('@/api-client/@
 const { AppContextProvider } = await import('@/context/app-context');
 const { UserContextProvider } = await import('@/context/user-context');
 const { RestoreRequestsContext, emptyRestoreRequests } = await import('@/modules/host-transfer/receiver-request-context');
-const { DesktopTaskLink } = await import('./desktop-task-link');
+const { DesktopTaskLink, preloadTaskBadge } = await import('./desktop-task-link');
+await preloadTaskBadge();
 const { createRoot } = await import('react-dom/client');
 const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
 client.setQueryData(appContextQueryKey(), { user: { id: 7, operator: true } });

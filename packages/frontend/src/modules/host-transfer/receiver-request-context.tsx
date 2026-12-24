@@ -1,17 +1,18 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { Button } from '@/components/ui/Button';
-import { SourceRequestReview } from './source-request-review';
-import {
-  readRestoreRequests,
-  RestoreRequestApiError,
-  type IncomingRestoreRequest,
-  type OutgoingRestoreRequest,
-  type RestoreRequests,
-} from './receiver-request-api';
+import { createLazy } from '@/lib/lazy-component';
+import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } from './receiver-request-api';
+import { pollRestoreRequests, RestoreRequestApiError } from './receiver-request-poll';
+
+const sourceRequestReview = createLazy(
+  () => import('./source-request-review'),
+  (module) => module.SourceRequestReview,
+);
+const SourceRequestReview = sourceRequestReview.Component;
 
 export const emptyRestoreRequests: RestoreRequests = { version: 1, incoming: [], outgoing: [] };
 export function requestPollingAllowed(visible: boolean, operator: boolean, error: unknown) {
@@ -93,7 +94,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
   const [reviewed, setReviewed] = useState<string | null>(null);
   const query = useQuery({
     queryKey,
-    queryFn: ({ signal }) => readRestoreRequests(signal),
+    queryFn: ({ signal }) => pollRestoreRequests(signal),
     enabled: visible && operator,
     retry: false,
     staleTime: 4000,
@@ -164,6 +165,9 @@ function RequestSession({ instance, operator, children }: { instance: string; op
     }
   }, [query.isError, instance]);
   const unavailable = query.error instanceof RestoreRequestApiError && [401, 403, 404].includes(query.error.status);
+  useEffect(() => {
+    if (snapshot.incoming.length > 0) sourceRequestReview.preload();
+  }, [snapshot.incoming.length]);
   const value: RequestContext = {
     authority,
     snapshot,
@@ -189,17 +193,21 @@ function RequestSession({ instance, operator, children }: { instance: string; op
   return (
     <RestoreRequestsContext.Provider value={value}>
       {children}
-      <SourceRequestReview
-        request={visible && !query.isError ? snapshot.incoming.find((record) => record.id === reviewed) : undefined}
-        authority={authority}
-        disabled={!value.available || !visible}
-        onUpdate={(record) => {
-          value.remember(record);
-          setReviewed(null);
-        }}
-        onClose={() => setReviewed(null)}
-        restoreFocusTo={opener}
-      />
+      {reviewed ? (
+        <Suspense fallback={null}>
+          <SourceRequestReview
+            request={visible && !query.isError ? snapshot.incoming.find((record) => record.id === reviewed) : undefined}
+            authority={authority}
+            disabled={!value.available || !visible}
+            onUpdate={(record) => {
+              value.remember(record);
+              setReviewed(null);
+            }}
+            onClose={() => setReviewed(null)}
+            restoreFocusTo={opener}
+          />
+        </Suspense>
+      ) : null}
     </RestoreRequestsContext.Provider>
   );
 }
