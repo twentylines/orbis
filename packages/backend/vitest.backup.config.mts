@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [swc.vite(), viteTsconfigPaths() as unknown] as Plugin[],
   test: {
     maxWorkers: 1,
-    setupFiles: ['src/tests/real-files.setup.ts'],
+    setupFiles: ['src/tests/own-temporary-directory.ts', 'src/tests/real-files.setup.ts'],
     include: [
       'src/core/local-tls/__tests__/*.files.test.ts',
       'src/common/helpers/__tests__/*.files.test.ts',

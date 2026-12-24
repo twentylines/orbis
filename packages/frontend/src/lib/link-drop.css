@@ -1,3 +1,4 @@
+/* Links without a fill of their own get the glass of the menus. */
 .orbis-link-drop {
   position: fixed;
   z-index: 2147483000;
@@ -5,22 +6,35 @@
   left: 0;
   width: 0;
   height: 0;
-  color: var(--desktop-action-ink);
+  color: var(--desktop-ink);
   pointer-events: none;
 }
 
-.orbis-link-drop svg {
+.orbis-link-drop > div,
+.orbis-link-drop > svg {
   position: absolute;
-  top: 0;
-  left: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  fill: var(--desktop-action);
-  filter: drop-shadow(0 3px 8px rgb(0 0 0 / 28%));
+  width: 640px;
+  height: 58px;
+  transform-origin: 50% 56px;
 }
 
-.orbis-link-drop span {
+.orbis-link-drop[data-below="true"] > :is(div, svg) {
+  transform: scaleY(-1);
+}
+
+.orbis-link-drop > div {
+  background: color-mix(in srgb, var(--desktop-surface) 80%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.orbis-link-drop > svg {
+  overflow: visible;
+  fill: none;
+  stroke: var(--desktop-line);
+  stroke-width: 1px;
+}
+
+.orbis-link-drop > span {
   position: absolute;
   top: 0;
   left: 0;
@@ -36,11 +50,5 @@
 @media (forced-colors: active) {
   .orbis-link-drop {
     color: CanvasText;
-    forced-color-adjust: none;
-  }
-
-  .orbis-link-drop svg {
-    fill: Canvas;
-    stroke: CanvasText;
   }
 }
