@@ -52,6 +52,7 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
   inset: -1px;
   transform: translateZ(0);
 }
+.orbis-link-drop > div > div::before,
 :root[data-orbis-header-glass="true"] :is(.desktop-route-surface, .workspace-widget-material)::before {
   filter: var(--orbis-wallpaper-filter, ) var(--desktop-pane-filter);
   content: "";

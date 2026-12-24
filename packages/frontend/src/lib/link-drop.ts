@@ -17,6 +17,10 @@ const step = (spring: Spring, stiffness: number, damping: number, seconds: numbe
 const settled = ({ at, speed, to }: Spring) => Math.abs(to - at) < 0.004 && Math.abs(speed) < 0.02;
 const mix = (from: number, to: number, part: number) => from + (to - from) * part;
 const clamp = (value: number, low: number, high: number) => Math.min(Math.max(value, low), Math.max(low, high));
+const wallpaper = ['image', 'fit', 'filter', 'scale', 'position', 'dim']
+  .map((name) => `--orbis-wallpaper-${name}`)
+  .concat('--workspace-wallpaper-dim');
+const clear = /^(?:transparent|.*[,/] ?0\))$/;
 const still = () => prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
 
 /** Outline of the drop, its neck and its foot, left open along the edge that it grows from. */
@@ -55,6 +59,8 @@ function createDrop() {
   root.className = 'orbis-link-drop';
   root.setAttribute('aria-hidden', 'true');
   const glass = document.createElement('div');
+  const material = document.createElement('div');
+  glass.append(material);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const shape = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   const label = document.createElement('span');
@@ -75,13 +81,18 @@ function createDrop() {
   let edge = 0;
   let spread = 15;
 
-  // The drop is part of what it grows from, so it wears the same fill, edge and text colour.
+  // The drop is part of what it grows from, so it wears the same edge and text colour, and the
+  // same fill over the same layers: wallpaper, page, and every card around the link.
   const dress = (source: HTMLElement) => {
     const { backgroundColor, backgroundImage, borderTopColor, borderTopStyle, borderTopWidth, color } = getComputedStyle(source);
     const edge = borderTopStyle === 'none' ? 0 : Number.parseFloat(borderTopWidth) || 0;
-    const plain = /^(?:transparent|.*[,/] ?0\))$/.test(backgroundColor) && backgroundImage === 'none' && !edge;
-    root.dataset.plain = String(plain);
-    Object.assign(glass.style, plain ? { background: '' } : { background: `${backgroundImage} ${backgroundColor}` });
+    const plain = clear.test(backgroundColor) && backgroundImage === 'none' && !edge;
+    const layers = backgroundImage === 'none' ? [] : [backgroundImage];
+    for (let part: HTMLElement | null = source; part && !part.matches('.desktop, body'); part = part.parentElement) {
+      const colour = getComputedStyle(part).backgroundColor;
+      if (!clear.test(colour)) layers.push(`linear-gradient(${colour}, ${colour})`);
+    }
+    material.style.setProperty('--drop-fill', layers.join(', ') || 'none');
     Object.assign(shape.style, plain ? { stroke: '', strokeWidth: '' } : { stroke: borderTopColor, strokeWidth: `${edge}px` });
     label.style.color = plain ? '' : color;
     return plain ? undefined : edge;
@@ -97,6 +108,8 @@ function createDrop() {
       const below = box.top < height + gap + margin;
       root.style.transform = `translate(${x}px, ${below ? box.bottom - edge / 2 : box.top + edge / 2}px)`;
       under = below;
+      const top = below ? box.bottom - edge / 2 - 2 : box.top + edge / 2 - sheet.y;
+      material.style.setProperty('--drop-inset', `${-top}px auto auto ${sheet.x - x}px`);
       const wanted = clamp((mouse - x) * 0.14, -9, 9);
       lean.to = clamp(wanted, margin + width / 2 - x, window.innerWidth - margin - width / 2 - x);
     }
@@ -146,6 +159,8 @@ function createDrop() {
       label.textContent = text;
       Object.assign(out, { at: 0, speed: 0 });
       link = next;
+      const desktop = getComputedStyle(document.querySelector('.desktop') ?? document.documentElement);
+      for (const name of wallpaper) material.style.setProperty(name, desktop.getPropertyValue(name));
       document.body.append(root);
       width = Math.ceil(label.offsetWidth) + 20;
       draw();

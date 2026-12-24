@@ -1,4 +1,4 @@
-/* Links without a fill of their own get the glass of the menus. */
+/* A drop repeats what lies below its link, so both have exactly the same colour. */
 .orbis-link-drop {
   position: fixed;
   z-index: 2147483000;
@@ -22,15 +22,36 @@
   transform: scaleY(-1);
 }
 
-.orbis-link-drop > div {
-  background: color-mix(in srgb, var(--desktop-surface) 80%, transparent);
-  backdrop-filter: blur(12px);
+/* The mask cuts wallpaper and fill as one, or the wallpaper shines through along the edge. */
+.orbis-link-drop > div > div {
+  position: absolute;
+  inset: 0;
+  mask-image: linear-gradient(black, black);
+}
+
+.orbis-link-drop[data-below="true"] > div > div {
+  transform: scaleY(-1);
+}
+
+.orbis-link-drop[data-below] > div > div::before {
+  position: absolute;
+  inset: var(--drop-inset);
+  width: 100vw;
+  height: var(--orbis-tab-height, 100dvh);
+}
+
+.orbis-link-drop > div > div::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--drop-fill), var(--desktop-pane-surface);
 }
 
 .orbis-link-drop > svg {
   overflow: visible;
   fill: none;
   stroke: var(--desktop-line);
+  stroke-linecap: square;
   stroke-width: 1px;
 }
 
