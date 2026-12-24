@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::change::{self, Change, Record, State, Turn, Undo, now, remove};
 use crate::containers::{self, Definition, renew};
-use crate::docker::{Docker, found};
+use crate::docker::{Container, Docker, found};
 use crate::entrance::ROUTES;
 use crate::files::{self, real};
 use crate::fresh::{self, Wanted};
@@ -778,7 +778,7 @@ impl Installer<'_> {
             let sentinel =
                 container.is("orbis-sentinel-console") && container.label("io.orbis.sentinel.console").is_some();
             let tailnet = container.label("com.twentylines.orbis.tailnet.root").is_some();
-            if replaced || sentinel || tailnet {
+            if replaced || sentinel || tailnet || is_leftover(&container) {
                 let _ = self.docker.force_remove(&container.id);
             }
         }
@@ -918,6 +918,15 @@ impl Installer<'_> {
         }
         old
     }
+}
+
+/// Copies that earlier versions made while they changed something, and forgot.
+fn is_leftover(container: &Container) -> bool {
+    let named = |start: &str| container.names.iter().any(|name| name.starts_with(start));
+    container.stopped()
+        && (named("/orbis-retained-") && container.label("io.orbis.restore.role").is_some()
+            || named("/orbis-controller-probe-") && container.label("io.orbis.controller-probe").is_some()
+            || named("/orbis-proxy-original-") && container.label("com.docker.compose.service") == Some(PROXY))
 }
 
 fn is_old_unit(name: &str) -> bool {

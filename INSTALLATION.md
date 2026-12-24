@@ -63,6 +63,8 @@ Leftovers of earlier Orbis installers are removed once the new release runs.
 
 Open **Settings → Integrations** and set up Tailscale. Orbis installs it on the server if needed, shows the sign-in link, and requests the certificate for the server's private name.
 
+The address is `https://server.your-tailnet.ts.net`. It ends in `:8443` if something else already uses that name, if Orbis only listens on your home network, or if an earlier version set it up that way.
+
 Two settings belong to your tailnet, not to the server:
 
 - Turn on [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). The server's name then appears in public certificate logs.

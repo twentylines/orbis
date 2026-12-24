@@ -291,7 +291,7 @@ export function tailscaleSetupMessage(status: PlatformAccessStatus | undefined) 
       }
       switch (status.dashboard) {
         case 'conflict':
-          return 'Tailscale Serve already uses the HTTPS port of this server. Turn that route off on the server, then refresh the status.';
+          return 'Tailscale Serve already uses the ports Orbis needs. Turn one of those routes off on the server, then refresh the status.';
         case 'not-configured':
           return 'Set up a private address for Orbis and your apps on this tailnet.';
         case 'unavailable':

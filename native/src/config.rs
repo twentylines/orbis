@@ -18,6 +18,8 @@ pub struct Config {
     pub state: PathBuf,
     /// Where releases come from, if not from Orbis itself.
     pub releases: Option<String>,
+    /// Only administrators may read where Orbis lives.
+    pub denied: bool,
 }
 
 impl Config {
@@ -31,7 +33,9 @@ impl Config {
         let root = files::setting(path, "ORBIS_ROOT")
             .map(PathBuf::from)
             .filter(|root| root.is_absolute());
+        let opened = std::fs::File::open(path);
         Self {
+            denied: opened.is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied),
             root,
             context: files::setting(path, "ORBIS_DOCKER_CONTEXT").unwrap_or_else(|| "default".to_owned()),
             releases: std::env::var("ORBIS_RELEASES")
@@ -43,6 +47,9 @@ impl Config {
     }
 
     pub fn installed(&self) -> io::Result<&Path> {
+        if self.denied {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
         let root = self.root.as_deref();
         root.ok_or_else(|| refuse("Orbis is not installed on this server."))
     }
@@ -57,5 +64,23 @@ impl Config {
             certificates: "/run/orbis-guard/certificates.json".into(),
             place: Place::default(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_installation_is_not_a_missing_one() {
+        let missing = Config::from(Path::new("/nowhere/orbis.env"));
+        assert_eq!(
+            missing.installed().unwrap_err().to_string(),
+            "Orbis is not installed on this server."
+        );
+        if unsafe { libc::geteuid() } != 0 {
+            let hidden = Config::from(Path::new("/proc/1/environ"));
+            assert_eq!(hidden.installed().unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        }
     }
 }

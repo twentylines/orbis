@@ -332,13 +332,36 @@ fn installs_over_anything_and_always_ends_with_a_working_version() {
         json!({ "units": [], "apps": [stopped], "docker": ["x"] }).to_string(),
     )
     .unwrap();
-    for name in ["runtipi-before-test", "runtipi-queue"] {
+    for name in ["runtipi-before-test", "runtipi-queue", "orbis-retained-mine"] {
         bystander(&["run", "-d"], name);
+    }
+    let forgotten = [
+        ("orbis-retained-one-responder", "io.orbis.restore.role=responder"),
+        ("orbis-controller-probe-two", "io.orbis.controller-probe=two"),
+        (
+            "orbis-proxy-original-three",
+            "com.docker.compose.service=runtipi-reverse-proxy",
+        ),
+    ];
+    for (name, label) in forgotten {
+        bystander(&["create", "--label", label], name);
     }
     lab.install(&units, &good, "good").unwrap();
     assert_eq!(lab.last().state, State::Complete);
     let state = |name: &str| podman(&["inspect", "-f", "{{.State.Status}}", name]);
-    for name in ["runtipi-before-test", "runtipi-queue", "lab-app-stopped"] {
+    for (name, _) in forgotten {
+        assert_eq!(
+            podman(&["ps", "-aq", "--filter", &format!("name={name}")]),
+            "",
+            "{name}"
+        );
+    }
+    for name in [
+        "runtipi-before-test",
+        "runtipi-queue",
+        "orbis-retained-mine",
+        "lab-app-stopped",
+    ] {
         assert_eq!(state(name), "running", "{name}");
         podman(&["rm", "-f", "-t", "0", name]);
     }

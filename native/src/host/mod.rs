@@ -91,7 +91,7 @@ impl Host {
             packages: Packages::new(state, program, Box::new(Systemd)),
             restart: Restart::new(state, Box::new(Systemd)),
             backups,
-            tailscale: Tailscale::new(config.root.clone(), state, Box::new(Systemd)),
+            tailscale: Tailscale::new(&config, Box::new(Systemd)),
             config,
         })
     }
@@ -254,6 +254,7 @@ mod tests {
             context: "default".to_owned(),
             state: root.clone(),
             releases: None,
+            denied: false,
         };
         let host = Host::new(config, "/bin/true".into());
         let listener = UnixListener::bind(&own).unwrap();

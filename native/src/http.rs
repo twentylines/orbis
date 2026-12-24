@@ -225,10 +225,15 @@ impl Response {
 
 pub struct Reply {
     pub status: u16,
+    headers: Headers,
     pub body: Vec<u8>,
 }
 
 impl Reply {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        header(&self.headers, name)
+    }
+
     pub fn json(&self) -> io::Result<Value> {
         serde_json::from_slice(&self.body).map_err(|_| invalid("The service sent an invalid response"))
     }
@@ -359,12 +364,14 @@ pub fn call(
     };
     let answer = Answer::read(BufReader::new(source), MAX_HEAD)?;
     let mut body = Vec::new();
+    let headers = answer.headers;
     answer.body.take(limit as u64 + 1).read_to_end(&mut body)?;
     if body.len() > limit {
         return Err(invalid("The response is too large"));
     }
     Ok(Reply {
         status: answer.status,
+        headers,
         body,
     })
 }
