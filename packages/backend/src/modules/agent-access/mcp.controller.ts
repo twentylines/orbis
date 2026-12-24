@@ -1,0 +1,41 @@
+import { type Request, type Response } from 'express';
+import { All, Body, Controller, Post, Req, Res } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
+import { AgentKeysService } from './agent-keys.service';
+import { MCP_VERSIONS, McpService } from './mcp.service';
+
+const problem = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
+
+@ApiExcludeController()
+@Controller('mcp')
+export class McpController {
+  constructor(
+    private readonly keys: AgentKeysService,
+    private readonly mcp: McpService,
+  ) {}
+
+  @Post()
+  async message(@Req() request: Request, @Res() response: Response, @Body() body: unknown) {
+    response.setHeader('Cache-Control', 'no-store');
+    const agent = await this.keys.verify(request.headers.authorization);
+    if (!agent) {
+      response.setHeader('WWW-Authenticate', 'Bearer realm="Orbis"');
+      response.status(401).json(problem(-32001, 'This key is not valid any more. Connect the app again in Orbis, under Settings, Integrations.'));
+      return;
+    }
+    const version = request.headers['mcp-protocol-version'];
+    if (version !== undefined && !MCP_VERSIONS.includes(String(version))) {
+      response.status(400).json(problem(-32000, `Orbis supports the MCP versions ${MCP_VERSIONS.join(', ')}.`));
+      return;
+    }
+    const reply = await this.mcp.handle(body, { ...agent, port: request.socket.localPort ?? 3000 });
+    if (reply) response.status(200).json(reply);
+    else response.status(202).end();
+  }
+
+  @All()
+  other(@Res() response: Response) {
+    response.setHeader('Allow', 'POST');
+    response.status(405).json(problem(-32000, 'Send MCP messages with POST.'));
+  }
+}

@@ -9,6 +9,7 @@ import { UserRepository } from '../user/user.repository';
 import { forwardedAuthOrigin, forwardAuthSessionMatches, parseForwardAuthSession } from './forward-auth-target';
 import { getRequestOrigin } from './auth.guard';
 import { readBrowserSession, readForwardAuthAccount } from './browser-session';
+import { agentTickets } from '../agent-access/agent-tickets';
 import { nativeDownloadField, nativeDownloadRequestPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 
 @Injectable()
@@ -85,6 +86,16 @@ export class AuthMiddleware implements NestMiddleware {
             req.dashboardSessionId = session.sessionId;
           }
         }
+      }
+      return next();
+    }
+
+    if (bearerToken?.startsWith('OrbisAgent ')) {
+      const userId = isTraefikAuthRequest ? undefined : agentTickets.consume(bearerToken, req.method, req.originalUrl);
+      const user = userId === undefined ? undefined : await this.userRepository.getUserDtoById(userId);
+      if (user?.operator) {
+        req.user = user;
+        req.authMethod = 'session';
       }
       return next();
     }

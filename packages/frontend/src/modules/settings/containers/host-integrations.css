@@ -3,7 +3,7 @@
   gap: 1.5rem;
 }
 
-.host-integrations > :is(.tailscale-access-settings, .docker-integration) {
+.host-integrations > :is(.tailscale-access-settings, .docker-integration, .orbis-integration) {
   display: grid;
   gap: 1rem;
   min-inline-size: 0;

@@ -13,6 +13,7 @@ import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { TasksService } from '../tasks/tasks.service';
 import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, protectedDockerContainer } from './docker-apps.model';
+import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { writePrivateFile } from '@/common/write-private-file';
 
 type Group = { id: string; containers: Dockerode.ContainerInspectInfo[] };
@@ -213,13 +214,7 @@ export class DockerAppsService {
           offset = end;
         }
       const text = stripVTControlCharacters(Buffer.concat(frames).toString('utf8'));
-      return {
-        text: text
-          .split('\n')
-          .map((line) => (/authorization|cookie|password|secret|token|private.?key|api.?key|bearer\s/i.test(line) ? '[Sensitive line hidden]' : line))
-          .join('\n')
-          .slice(-32768),
-      };
+      return { text: hideSensitiveLines(text).slice(-32768) };
     } catch {
       throw new ServiceUnavailableException('Logs are unavailable for this container.');
     }

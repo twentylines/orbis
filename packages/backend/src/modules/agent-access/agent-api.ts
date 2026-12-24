@@ -1,0 +1,68 @@
+import { isRecord } from '@/common/values';
+import { agentTickets } from './agent-tickets';
+import { ToolError } from './agent-input';
+
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+type Query = Record<string, string | number | undefined>;
+
+/** Fills in a route such as /apps/:urn. A value can never add a path segment of its own. */
+export function apiPath(route: string, values: Record<string, unknown> = {}, query: Query = {}) {
+  const path = route.replace(/:(\w+)/g, (_match, name: string) => {
+    const value = String(values[name] ?? '');
+    if (!value || value === '.' || value === '..') throw new ToolError(`"${name}" is not valid.`);
+    return encodeURIComponent(value).replaceAll('%3A', ':');
+  });
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) if (value !== undefined) search.set(name, String(value));
+  return `/api${path}${search.size ? `?${search}` : ''}`;
+}
+
+export class AgentApi {
+  constructor(
+    private readonly port: number,
+    private readonly userId: number,
+    private readonly translate: (message: string, values?: Record<string, string>) => string,
+  ) {}
+
+  /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
+  async call(method: Method, path: string, body?: unknown): Promise<unknown> {
+    const origin = `http://127.0.0.1:${this.port}`;
+    const response = await fetch(origin + path, {
+      method,
+      headers: {
+        authorization: agentTickets.issue(this.userId, method, path),
+        origin,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(5 * 60_000),
+    });
+    const text = await response.text();
+    let answer: unknown = text;
+    try {
+      answer = text ? JSON.parse(text) : null;
+    } catch {
+      // Some routes answer in plain text.
+    }
+    if (response.ok) return answer;
+    const message = isRecord(answer) && typeof answer.message === 'string' ? answer.message : `Orbis refused this request (${response.status}).`;
+    const values = isRecord(answer) && isRecord(answer.intlParams) ? (answer.intlParams as Record<string, string>) : undefined;
+    throw new ToolError(this.translate(message, values));
+  }
+
+  get(route: string, values?: Record<string, unknown>, query?: Query) {
+    return this.call('GET', apiPath(route, values, query));
+  }
+  post(route: string, values?: Record<string, unknown>, body: unknown = {}) {
+    return this.call('POST', apiPath(route, values), body);
+  }
+  put(route: string, values: Record<string, unknown> | undefined, body: unknown) {
+    return this.call('PUT', apiPath(route, values), body);
+  }
+  patch(route: string, values?: Record<string, unknown>, body: unknown = {}) {
+    return this.call('PATCH', apiPath(route, values), body);
+  }
+  remove(route: string, values?: Record<string, unknown>, body?: unknown) {
+    return this.call('DELETE', apiPath(route, values), body);
+  }
+}

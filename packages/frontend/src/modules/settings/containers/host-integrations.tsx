@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
 import { TailscaleAccessSettings } from '@/desktop/tailscale-access';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { OrbisIntegration } from './orbis-integration';
 import './host-integrations.css';
 
 type DockerIntegrations = {
@@ -120,6 +121,7 @@ export function HostIntegrations({ operator }: { operator: boolean }) {
     <div className="host-integrations">
       <TailscaleAccessSettings operator={operator} />
       {operator ? <DockerIntegration /> : null}
+      {operator ? <OrbisIntegration /> : null}
     </div>
   );
 }

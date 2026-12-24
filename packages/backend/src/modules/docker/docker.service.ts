@@ -13,7 +13,7 @@ import dotenv from 'dotenv';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
 import { parse } from 'yaml';
@@ -772,6 +772,33 @@ export class DockerService {
       throw new Error(Buffer.concat(stderr).toString().trim());
     }
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
+  }
+
+  public async getLogsSnapshot(lines: number, appUrn?: AppUrn) {
+    const { args } = appUrn ? await this.getBaseComposeArgsApp(appUrn) : await this.getBaseComposeArgsRuntipi();
+    const maximum = 256 * 1024;
+    return new Promise<{ text: string; truncated: boolean }>((resolve, reject) => {
+      const child = spawn('docker-compose', [...args, 'logs', '--no-color', '--timestamps', '--tail', String(lines)], {
+        ...(appUrn ? { env: appComposeEnvironment(false) } : {}),
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: 10_000,
+        killSignal: 'SIGKILL',
+      });
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      const append = (chunk: Buffer) => {
+        chunks.push(chunk.subarray(0, Math.max(0, maximum - bytes)));
+        bytes += chunk.length;
+        if (bytes > maximum) child.kill();
+      };
+      child.stdout.on('data', append);
+      child.stderr.on('data', append);
+      child.once('error', reject);
+      child.once('close', (code) => {
+        if (code === 0 || bytes > maximum) resolve({ text: Buffer.concat(chunks).toString('utf8'), truncated: bytes > maximum });
+        else reject(new ServiceUnavailableException('The logs could not be read.'));
+      });
+    });
   }
 
   public getLogsStream = async (maxLines: number, appUrn?: AppUrn) => {

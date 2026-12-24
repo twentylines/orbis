@@ -1,0 +1,31 @@
+.orbis-integration > * {
+  margin: 0;
+}
+
+.host-integrations .orbis-integration .docker-tailscale-list li {
+  align-items: center;
+}
+
+.agent-connect-form,
+.agent-setup {
+  display: grid;
+  gap: 1rem;
+}
+
+.agent-connect-form > *,
+.agent-setup > * {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.agent-connect-hint {
+  margin: 0.5rem 0 0;
+  color: var(--desktop-muted);
+}
+
+.agent-setup pre {
+  padding: 1rem;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: all;
+}

@@ -61,7 +61,7 @@ export class ResetState {
         path.join(state, 'wallpapers', `${id}.image.saved`),
       ]),
       path.join(this.dataDir, '.orbis-onboarding-origin.json'),
-      ...(accounts === 'remove' ? [path.join(state, 'password-change-request')] : []),
+      ...(accounts === 'remove' ? [path.join(state, 'password-change-request'), path.join(state, 'agent-keys.json')] : []),
     ];
     for (const target of targets) await fs.rm(target, { recursive: true, force: true });
   }

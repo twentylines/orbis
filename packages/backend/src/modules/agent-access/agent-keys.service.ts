@@ -1,0 +1,131 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { KeyedQueue } from '@/common/keyed-queue';
+import { absent, readPrivateFile } from '@/common/read-private-file';
+import { SHA256, UUID_V4, sha256Hex } from '@/common/values';
+import { writePrivateFile } from '@/common/write-private-file';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { LoggerService } from '@/core/logger/logger.service';
+import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { type } from 'arktype';
+import { UserRepository } from '../user/user.repository';
+import { AGENT_ACCESS, type AgentAccess } from './agent-tools';
+
+const maximumKeys = 20;
+const dayMs = 24 * 60 * 60_000;
+const lastUsedStepMs = 60 * 60_000;
+const token = /^orbis_[A-Za-z0-9_-]{43}$/;
+
+const timestamp = type('number.integer >= 0');
+const storedKeys = type({
+  version: '1',
+  keys: type({
+    id: UUID_V4,
+    name: '1 <= string <= 40',
+    access: type.enumerated(...AGENT_ACCESS),
+    digest: SHA256,
+    userId: 'number.integer > 0',
+    account: SHA256,
+    createdAt: timestamp,
+    expiresAt: timestamp,
+    lastUsedAt: timestamp.or('null'),
+  }).array(),
+});
+type StoredKey = (typeof storedKeys.infer)['keys'][number];
+
+/** Changes with the password, so a new password disconnects every AI app. */
+const accountBinding = (user: { id: number; password: string }) => sha256Hex(`${user.id}:${user.password}`);
+
+@Injectable()
+export class AgentKeysService {
+  private readonly writes = new KeyedQueue();
+
+  constructor(
+    private readonly config: ConfigurationService,
+    private readonly users: UserRepository,
+    private readonly logger: LoggerService,
+  ) {}
+
+  private file() {
+    return path.join(this.config.get('directories').dataDir, 'state', 'agent-keys.json');
+  }
+
+  private async read(): Promise<StoredKey[]> {
+    try {
+      const file = await readPrivateFile(this.file(), { maximum: 64 * 1024 }).catch(absent);
+      return file ? storedKeys.assert(JSON.parse(file.bytes.toString())).keys : [];
+    } catch (error) {
+      this.logger.error('The list of connected AI apps could not be read', error);
+      throw new ServiceUnavailableException('The list of connected AI apps could not be read. The Orbis log has the reason.');
+    }
+  }
+
+  private change(edit: (keys: StoredKey[]) => StoredKey[]) {
+    return this.writes.run('keys', async () => {
+      const keys = edit(await this.read());
+      await writePrivateFile(this.file(), JSON.stringify({ version: 1, keys }));
+    });
+  }
+
+  async list(userId: number) {
+    const now = Date.now();
+    const user = await this.users.getUserById(userId);
+    const account = user ? accountBinding(user) : undefined;
+    return (await this.read())
+      .filter((key) => key.userId === userId)
+      .map(({ id, name, access, createdAt, expiresAt, lastUsedAt, account: bound }) => ({
+        id,
+        name,
+        access,
+        createdAt,
+        expiresAt,
+        lastUsedAt,
+        active: expiresAt > now && bound === account,
+      }));
+  }
+
+  async create(user: { id: number; password: string }, name: string, access: AgentAccess, days: number) {
+    const secret = `orbis_${randomBytes(32).toString('base64url')}`;
+    const now = Date.now();
+    const key: StoredKey = {
+      id: randomUUID(),
+      name,
+      access,
+      digest: sha256Hex(secret),
+      userId: user.id,
+      account: accountBinding(user),
+      createdAt: now,
+      expiresAt: now + days * dayMs,
+      lastUsedAt: null,
+    };
+    await this.change((keys) => {
+      if (keys.length >= maximumKeys) throw new ConflictException(`Up to ${maximumKeys} AI apps can be connected. Remove one first.`);
+      return [...keys, key];
+    });
+    return { id: key.id, key: secret, expiresAt: key.expiresAt };
+  }
+
+  remove(userId: number, id: string) {
+    return this.change((keys) => {
+      const kept = keys.filter((key) => key.id !== id || key.userId !== userId);
+      if (kept.length === keys.length) throw new NotFoundException('This AI app is no longer connected.');
+      return kept;
+    });
+  }
+
+  async verify(authorization: string | undefined) {
+    const secret = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
+    if (!secret || !token.test(secret)) return undefined;
+    const digest = sha256Hex(secret);
+    const now = Date.now();
+    const key = (await this.read()).find((item) => item.digest === digest);
+    if (!key || key.expiresAt <= now) return undefined;
+    const user = await this.users.getUserById(key.userId);
+    if (!user?.operator || accountBinding(user) !== key.account) return undefined;
+    if (now - (key.lastUsedAt ?? 0) >= lastUsedStepMs)
+      void this.change((keys) => keys.map((item) => (item.id === key.id ? { ...item, lastUsedAt: now } : item))).catch((error) =>
+        this.logger.warn(`The last use of an AI app could not be noted: ${String(error)}`),
+      );
+    return { userId: key.userId, name: key.name, access: key.access };
+  }
+}

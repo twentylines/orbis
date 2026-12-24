@@ -9,7 +9,7 @@ export const settingsSections = [
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
   { id: 'cluster', label: 'Cluster', detail: 'Paired servers and sync' },
-  { id: 'integrations', label: 'Integrations', detail: 'Tailscale and Docker' },
+  { id: 'integrations', label: 'Integrations', detail: 'Tailscale, Docker and AI apps' },
   { id: 'logs', label: 'Logs', detail: 'Server diagnostics' },
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
@@ -416,6 +416,14 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     section: 'integrations',
     anchor: 'setting-docker-integrations',
     aliases: 'docker containers images engine daemons host integration tailscale container',
+    operator: true,
+  },
+  {
+    id: 'orbis-integration',
+    label: 'AI apps',
+    section: 'integrations',
+    anchor: 'setting-orbis-integration',
+    aliases: 'orbis mcp ai agent assistant claude codex cursor chatgpt connect key token access',
     operator: true,
   },
   {

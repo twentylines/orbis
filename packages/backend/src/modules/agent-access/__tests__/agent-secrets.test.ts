@@ -1,0 +1,48 @@
+import { expect, it } from 'vitest';
+import { apiPath } from '../agent-api';
+import { checkInput } from '../agent-input';
+import { hideSecretLines, hideSecretsDeep, hideSecretSettings, restoreSecretLines } from '../agent-secrets';
+
+it('hides settings by declared type and by name, and leaves the rest readable', () => {
+  expect(
+    hideSecretSettings({ PIN: 'a', API_TOKEN: 'b', USER: 'c', EMPTY_PASSWORD: '', port: 80 }, [{ env_variable: 'PIN', type: 'password' }]),
+  ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '', port: 80 });
+  expect(hideSecretsDeep({ a: [{ password: 'x', name: 'y' }], seed: 1 })).toEqual({ a: [{ password: '[hidden]', name: 'y' }], seed: 1 });
+});
+
+it('hides secret lines and puts them back after an edit', () => {
+  const saved =
+    'services:\n  db:\n    environment:\n      DB_PASSWORD: hunter2\n      FROM_ENV_PASSWORD: ${DB}\n      - API_KEY=abc\n      URL: postgres://me:pw@db/x';
+  const hidden = hideSecretLines(saved);
+  expect(hidden).not.toMatch(/hunter2|abc|:pw@/);
+  expect(hidden).toContain('${DB}');
+  expect(restoreSecretLines(`${hidden}\n      NEW: 1`, saved)).toBe(`${saved}\n      NEW: 1`);
+});
+
+it('refuses to guess which saved secret belongs to a hidden line', () => {
+  const saved = 'PASSWORD=one\nPASSWORD=two';
+  expect(() => restoreSecretLines(hideSecretLines(saved), saved)).toThrow('full value');
+  expect(() => restoreSecretLines('TOKEN=[hidden]', saved)).toThrow('full value');
+});
+
+it('never lets a value add its own path', () => {
+  expect(apiPath('/apps/:urn/x', { urn: 'demo:store' }, { page: 2, search: 'a&b' })).toBe('/api/apps/demo:store/x?page=2&search=a%26b');
+  expect(apiPath('/marketplace/:id', { id: '../auth/password' })).toBe('/api/marketplace/..%2Fauth%2Fpassword');
+  for (const id of ['', '.', '..', undefined]) expect(() => apiPath('/marketplace/:id', { id })).toThrow('not valid');
+});
+
+it('explains wrong options by name', () => {
+  const rules = {
+    app: { type: 'string', pattern: '^a:b$' },
+    lines: { type: 'integer', maximum: 5 },
+    show: { type: 'array', items: { type: 'string', enum: ['x'] } },
+  } as const;
+  expect(checkInput(undefined, rules)).toEqual({});
+  expect(checkInput({ app: 'a:b', lines: 5, show: ['x'] }, rules, ['app'])).toMatchObject({ lines: 5 });
+  expect(() => checkInput({}, rules, ['app'])).toThrow('"app" is required');
+  expect(() => checkInput({ app: 'c' }, rules)).toThrow('"app" must be valid');
+  expect(() => checkInput({ lines: 6 }, rules)).toThrow('"lines" must be a whole number from 0 to 5');
+  expect(() => checkInput({ show: ['y'] }, rules)).toThrow('one of x');
+  expect(() => checkInput({ constructor: 1 }, rules)).toThrow('not known');
+  expect(() => checkInput([], rules)).toThrow('must be an object');
+});

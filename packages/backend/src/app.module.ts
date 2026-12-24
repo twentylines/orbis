@@ -49,6 +49,7 @@ import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './com
 import { ResetModule } from './modules/system-reset/reset.module';
 import { ThemeFrameworkCatalogueModule } from './modules/theme-framework-catalogue/theme-framework-catalogue.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
+import { AgentAccessModule } from './modules/agent-access/agent-access.module';
 
 const DEFAULT_THROTTLE_TTL = 60_000;
 const DEFAULT_THROTTLE_LIMIT = 300;
@@ -94,6 +95,7 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   NearbyDiscoveryModule,
   ResetModule,
   SettingsBackupsModule,
+  AgentAccessModule,
 ];
 
 if (process.env.NODE_ENV === 'production') {
