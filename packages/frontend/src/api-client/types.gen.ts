@@ -39,8 +39,8 @@ export type AppContextDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
-            requires_https?: boolean;
             supported: boolean;
+            requires_https?: boolean;
         };
         gallery?: Array<string>;
         release_notes?: string;
@@ -90,6 +90,7 @@ export type AppContextDto = {
             version: string;
         }>;
     };
+    assistantReady?: boolean;
 };
 
 export type UserSettingsBody = {
@@ -213,8 +214,8 @@ export type MyAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
-                requires_https?: boolean;
                 supported: boolean;
+                requires_https?: boolean;
             };
             gallery?: Array<string>;
             gid?: number;
@@ -303,8 +304,8 @@ export type GuestAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
-                requires_https?: boolean;
                 supported: boolean;
+                requires_https?: boolean;
             };
             gallery?: Array<string>;
             gid?: number;
@@ -378,8 +379,8 @@ export type GetAppDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
-            requires_https?: boolean;
             supported: boolean;
+            requires_https?: boolean;
         };
         gallery?: Array<string>;
         gid?: number;
@@ -427,9 +428,9 @@ export type GetComposeDiffDto = {
     current: string | null;
     new: string | null;
     accessReview?: {
-        version: string;
-        items: Array<string>;
-        confirmation: string;
+        confirmation?: string;
+        items?: Array<string>;
+        version?: string;
     };
 };
 
@@ -453,8 +454,8 @@ export type SearchAppsDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
-            requires_https?: boolean;
             supported: boolean;
+            requires_https?: boolean;
         };
         installed?: boolean;
         sources?: Array<{
@@ -782,32 +783,40 @@ export type UninstallAppBody = {
     removeBackups: boolean;
 };
 
+export type RestoreAppBody = {
+    filename: string;
+};
+
 export type UpdateAppBody = {
     performBackup: boolean;
     accessConfirmation?: string;
+    expected?: {
+        latestVersion?: number;
+        version?: number;
+    };
 };
 
 export type UnfinishedUpdateDto = {
     unfinished: {
         back: {
             keepsVolumes: boolean;
-            snapshot?: string;
             withData: boolean;
+            snapshot?: string;
         } | null;
-        error?: string;
         keep: boolean;
         requestId: string | '00000000-0000-0000-0000-000000000000' | 'ffffffff-ffff-ffff-ffff-ffffffffffff' | null;
+        error?: string;
     } | null;
 };
 
 export type FinishUpdateBody = {
-    back?: {
-        keepsVolumes: boolean;
-        snapshot?: string;
-        withData: boolean;
-    } | null;
     choice: 'back' | 'keep';
     requestId: string | '00000000-0000-0000-0000-000000000000' | 'ffffffff-ffff-ffff-ffff-ffffffffffff' | null;
+    back?: {
+        keepsVolumes: boolean;
+        withData: boolean;
+        snapshot?: string;
+    } | null;
 };
 
 export type LinksDto = {
@@ -1054,6 +1063,56 @@ export type ApplyDockerAdoptionDto = {
 export type CancelDockerAdoptionDto = {
     appUrn: string;
     reviewId: string;
+};
+
+export type AssistantSettingsDto = {
+    enabled: boolean;
+};
+
+export type ChooseAssistantProgramDto = {
+    program: string;
+    use: boolean;
+};
+
+export type FavouriteAssistantDto = {
+    favourite: boolean;
+    model: string;
+    program: string;
+};
+
+export type ManageAssistantDto = {
+    action: 'install' | 'remove' | 'update';
+    program: 'claude' | 'codex';
+};
+
+export type LoginAssistantDto = {
+    program: 'claude' | 'codex';
+};
+
+export type FinishAssistantDto = {
+    id: string;
+    cancel?: boolean;
+    code?: string;
+};
+
+export type AskAssistantDto = {
+    program: string;
+    text: string;
+    conversation?: string;
+    effort?: string;
+    model?: string;
+};
+
+export type DecideAssistantActionDto = {
+    confirm: boolean;
+};
+
+export type ConnectAgentDto = {
+    access: 'full' | 'manage' | 'view';
+    days: 30 | 365 | 90;
+    name: string;
+    password: string;
+    totpCode?: string;
 };
 
 export type UserContextData = {
@@ -2113,6 +2172,20 @@ export type CancelAppJobResponses = {
 
 export type CancelAppJobResponse = CancelAppJobResponses[keyof CancelAppJobResponses];
 
+export type AppLifecycleFailedInstallFormData = {
+    body?: never;
+    path: {
+        urn: string;
+        requestId: string;
+    };
+    query?: never;
+    url: '/api/app-lifecycle/{urn}/jobs/{requestId}/install-form';
+};
+
+export type AppLifecycleFailedInstallFormResponses = {
+    200: unknown;
+};
+
 export type AppLifecycleReviewInterruptedInstallData = {
     body?: never;
     path: {
@@ -2218,6 +2291,21 @@ export type ResetAppResponses = {
 };
 
 export type ResetAppResponse = ResetAppResponses[keyof ResetAppResponses];
+
+export type AppLifecycleRestoreAppData = {
+    body: RestoreAppBody;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/app-lifecycle/{urn}/restore';
+};
+
+export type AppLifecycleRestoreAppResponses = {
+    default: LifecycleRequestDto;
+};
+
+export type AppLifecycleRestoreAppResponse = AppLifecycleRestoreAppResponses[keyof AppLifecycleRestoreAppResponses];
 
 export type UpdateAppData = {
     body: UpdateAppBody;
@@ -3580,6 +3668,148 @@ export type ClusterPlatformAccessPeerResponses = {
     201: unknown;
 };
 
+export type HostTransferCertificateFingerprintData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/certificates/fingerprint';
+};
+
+export type HostTransferCertificateFingerprintResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/requests';
+};
+
+export type ReceiverRequestListResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestCreateData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/requests';
+};
+
+export type ReceiverRequestCreateResponses = {
+    201: unknown;
+};
+
+export type ReceiverRequestApproveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system-backups/transfers/requests/incoming/{id}/approve';
+};
+
+export type ReceiverRequestApproveResponses = {
+    202: unknown;
+};
+
+export type ReceiverRequestRejectData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system-backups/transfers/requests/incoming/{id}/reject';
+};
+
+export type ReceiverRequestRejectResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestCancelIncomingData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system-backups/transfers/requests/incoming/{id}/cancel';
+};
+
+export type ReceiverRequestCancelIncomingResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestStartData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system-backups/transfers/requests/outgoing/{id}/start';
+};
+
+export type ReceiverRequestStartResponses = {
+    202: unknown;
+};
+
+export type ReceiverRequestCancelOutgoingData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/system-backups/transfers/requests/outgoing/{id}/cancel';
+};
+
+export type ReceiverRequestCancelOutgoingResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerCreateData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/request';
+};
+
+export type ReceiverRequestPeerCreateResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/request-status';
+};
+
+export type ReceiverRequestPeerStatusResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerCancelData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/request-cancel';
+};
+
+export type ReceiverRequestPeerCancelResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerFileData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/request-file';
+};
+
+export type ReceiverRequestPeerFileResponses = {
+    200: unknown;
+};
+
 export type SystemBackupsListData = {
     body?: never;
     path?: never;
@@ -3765,145 +3995,449 @@ export type BackupRestoresReuseResponses = {
     201: unknown;
 };
 
-export type HostTransferCertificateFingerprintData = {
+export type ThemeSoundsListData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/system-backups/transfers/certificates/fingerprint';
+    url: '/api/themes/sounds';
 };
 
-export type HostTransferCertificateFingerprintResponses = {
+export type ThemeSoundsListResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestListData = {
+export type ThemeSoundsFileData = {
     body?: never;
-    path?: never;
+    path: {
+        digest: string;
+    };
     query?: never;
-    url: '/api/system-backups/transfers/requests';
+    url: '/api/themes/sounds/files/{digest}';
 };
 
-export type ReceiverRequestListResponses = {
+export type ThemeSoundsFileResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestCreateData = {
+export type ThemeSoundsRemoveData = {
+    body?: never;
+    path: {
+        event: string;
+    };
+    query?: never;
+    url: '/api/themes/sounds/{event}';
+};
+
+export type ThemeSoundsRemoveResponses = {
+    200: unknown;
+};
+
+export type ThemeSoundsPutData = {
+    body?: never;
+    path: {
+        event: string;
+    };
+    query?: never;
+    url: '/api/themes/sounds/{event}';
+};
+
+export type ThemeSoundsPutResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsDiscardAllData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/system-backups/transfers/requests';
+    url: '/api/themes/drafts';
 };
 
-export type ReceiverRequestCreateResponses = {
+export type ThemeDraftsDiscardAllResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/drafts';
+};
+
+export type ThemeDraftsListResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsSaveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/drafts';
+};
+
+export type ThemeDraftsSaveResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsDiscardData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/drafts/{id}';
+};
+
+export type ThemeDraftsDiscardResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsReviewData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/drafts/{id}';
+};
+
+export type ThemeDraftsReviewResponses = {
+    200: unknown;
+};
+
+export type ThemeDraftsApproveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/drafts/{id}/approve';
+};
+
+export type ThemeDraftsApproveResponses = {
     201: unknown;
 };
 
-export type ReceiverRequestApproveData = {
+export type ThemeDraftsDownloadData = {
     body?: never;
     path: {
         id: string;
     };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/incoming/{id}/approve';
-};
-
-export type ReceiverRequestApproveResponses = {
-    202: unknown;
-};
-
-export type ReceiverRequestRejectData = {
-    body?: never;
-    path: {
-        id: string;
+    query: {
+        version: string;
     };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/incoming/{id}/reject';
+    url: '/api/themes/packages/{id}';
 };
 
-export type ReceiverRequestRejectResponses = {
+export type ThemeDraftsDownloadResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestCancelIncomingData = {
+export type ThemeDraftsFilesData = {
     body?: never;
     path: {
         id: string;
     };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/incoming/{id}/cancel';
+    query: {
+        version: string;
+    };
+    url: '/api/themes/packages/{id}/files';
 };
 
-export type ReceiverRequestCancelIncomingResponses = {
+export type ThemeDraftsFilesResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestStartData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/outgoing/{id}/start';
-};
-
-export type ReceiverRequestStartResponses = {
-    202: unknown;
-};
-
-export type ReceiverRequestCancelOutgoingData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/outgoing/{id}/cancel';
-};
-
-export type ReceiverRequestCancelOutgoingResponses = {
-    200: unknown;
-};
-
-export type ReceiverRequestPeerCreateData = {
+export type ThemePublishingListData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/system-backups/transfers/peer/request';
+    url: '/api/themes/publishing';
 };
 
-export type ReceiverRequestPeerCreateResponses = {
+export type ThemePublishingListResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestPeerStatusData = {
+export type ThemePublishingPrepareData = {
     body?: never;
-    path?: never;
+    path: {
+        id: string;
+    };
     query?: never;
-    url: '/api/system-backups/transfers/peer/request-status';
+    url: '/api/themes/publishing/{id}/prepare';
 };
 
-export type ReceiverRequestPeerStatusResponses = {
+export type ThemePublishingPrepareResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestPeerCancelData = {
+export type ThemePublishingPublishData = {
     body?: never;
-    path?: never;
+    path: {
+        id: string;
+    };
     query?: never;
-    url: '/api/system-backups/transfers/peer/request-cancel';
+    url: '/api/themes/publishing/{id}';
 };
 
-export type ReceiverRequestPeerCancelResponses = {
+export type ThemePublishingPublishResponses = {
+    201: unknown;
+};
+
+export type ThemePublishingDeclineData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/publishing/{id}/request';
+};
+
+export type ThemePublishingDeclineResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestPeerFileData = {
+export type ThemePublishingAskedData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/publishing/{id}/request';
+};
+
+export type ThemePublishingAskedResponses = {
+    200: unknown;
+};
+
+export type ThemePublishingAskData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/publishing/{id}/request';
+};
+
+export type ThemePublishingAskResponses = {
+    200: unknown;
+};
+
+export type ThemePublishingWithdrawData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/publishing/{id}/withdraw';
+};
+
+export type ThemePublishingWithdrawResponses = {
+    200: unknown;
+};
+
+export type ThemePublishingReplaceKeyData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/system-backups/transfers/peer/request-file';
+    url: '/api/themes/publishing/key/replace';
 };
 
-export type ReceiverRequestPeerFileResponses = {
+export type ThemePublishingReplaceKeyResponses = {
+    200: unknown;
+};
+
+export type ThemesListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes';
+};
+
+export type ThemesListResponses = {
+    200: unknown;
+};
+
+export type ThemesInstallData = {
+    body?: never;
+    path?: never;
+    query: {
+        replace: string;
+    };
+    url: '/api/themes';
+};
+
+export type ThemesInstallResponses = {
+    201: unknown;
+};
+
+export type ThemesReferenceData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/reference';
+};
+
+export type ThemesReferenceResponses = {
+    200: unknown;
+};
+
+export type ThemesMineData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/mine';
+};
+
+export type ThemesMineResponses = {
+    200: unknown;
+};
+
+export type ThemesChooseData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/mine';
+};
+
+export type ThemesChooseResponses = {
+    200: unknown;
+};
+
+export type ThemesSignInData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/sign-in';
+};
+
+export type ThemesSignInResponses = {
+    200: unknown;
+};
+
+export type ThemesChooseSignInData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/sign-in';
+};
+
+export type ThemesChooseSignInResponses = {
+    200: unknown;
+};
+
+export type ThemesCheckData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/check';
+};
+
+export type ThemesCheckResponses = {
+    200: unknown;
+};
+
+export type ThemesReadCatalogueData = {
+    body?: never;
+    path?: never;
+    query: {
+        search: string;
+        category: string;
+    };
+    url: '/api/themes/catalogue';
+};
+
+export type ThemesReadCatalogueResponses = {
+    200: unknown;
+};
+
+export type ThemesDetailsData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/catalogue/{id}';
+};
+
+export type ThemesDetailsResponses = {
+    200: unknown;
+};
+
+export type ThemesInstallFromCatalogueData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/catalogue/{id}';
+};
+
+export type ThemesInstallFromCatalogueResponses = {
+    201: unknown;
+};
+
+export type ThemesPictureData = {
+    body?: never;
+    path: {
+        id: string;
+        sha256: string;
+    };
+    query?: never;
+    url: '/api/themes/catalogue/{id}/pictures/{sha256}';
+};
+
+export type ThemesPictureResponses = {
+    200: unknown;
+};
+
+export type ThemesRepairData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/repair';
+};
+
+export type ThemesRepairResponses = {
+    200: unknown;
+};
+
+export type ThemesFileData = {
+    body?: never;
+    path: {
+        digest: string;
+    };
+    query?: never;
+    url: '/api/themes/files/{digest}/{file}';
+};
+
+export type ThemesFileResponses = {
+    200: unknown;
+};
+
+export type ThemesWithdrawData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/{id}/withdrawn';
+};
+
+export type ThemesWithdrawResponses = {
+    200: unknown;
+};
+
+export type ThemesRemoveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/themes/{id}';
+};
+
+export type ThemesRemoveResponses = {
     200: unknown;
 };
 
@@ -3982,6 +4516,244 @@ export type ResetRecoverData = {
 
 export type ResetRecoverResponses = {
     202: unknown;
+};
+
+export type AssistantStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/assistant';
+};
+
+export type AssistantStatusResponses = {
+    200: unknown;
+};
+
+export type AssistantChangeAssistantData = {
+    body: AssistantSettingsDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant';
+};
+
+export type AssistantChangeAssistantResponses = {
+    200: unknown;
+};
+
+export type AssistantEnabledData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/enabled';
+};
+
+export type AssistantEnabledResponses = {
+    200: unknown;
+};
+
+export type AssistantChooseAssistantProgramData = {
+    body: ChooseAssistantProgramDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/programs';
+};
+
+export type AssistantChooseAssistantProgramResponses = {
+    200: unknown;
+};
+
+export type AssistantFavouriteData = {
+    body: FavouriteAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/favourites';
+};
+
+export type AssistantFavouriteResponses = {
+    200: unknown;
+};
+
+export type AssistantManageData = {
+    body: ManageAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/manage';
+};
+
+export type AssistantManageResponses = {
+    201: unknown;
+};
+
+export type AssistantLoginData = {
+    body: LoginAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/login';
+};
+
+export type AssistantLoginResponses = {
+    201: unknown;
+};
+
+export type AssistantFinishData = {
+    body: FinishAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/finish';
+};
+
+export type AssistantFinishResponses = {
+    201: unknown;
+};
+
+export type AssistantConversationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/conversations';
+};
+
+export type AssistantConversationsResponses = {
+    200: unknown;
+};
+
+export type AssistantRemoveAssistantConversationData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}';
+};
+
+export type AssistantRemoveAssistantConversationResponses = {
+    200: unknown;
+};
+
+export type AssistantConversationData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}';
+};
+
+export type AssistantConversationResponses = {
+    200: unknown;
+};
+
+export type AssistantAskAssistantData = {
+    body: AskAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/messages';
+};
+
+export type AssistantAskAssistantResponses = {
+    201: unknown;
+};
+
+export type AssistantStopAssistantData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}/stop';
+};
+
+export type AssistantStopAssistantResponses = {
+    201: unknown;
+};
+
+export type AssistantDecideAssistantActionData = {
+    body: DecideAssistantActionDto;
+    path: {
+        id: string;
+        action: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}/actions/{action}';
+};
+
+export type AssistantDecideAssistantActionResponses = {
+    201: unknown;
+};
+
+export type AssistantReviewedData = {
+    body: DecideAssistantActionDto;
+    path: {
+        id: string;
+        action: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}/actions/{action}/reviewed';
+};
+
+export type AssistantReviewedResponses = {
+    201: unknown;
+};
+
+export type AssistantLiveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/assistant/conversations/{id}/live';
+};
+
+export type AssistantLiveResponses = {
+    200: unknown;
+};
+
+export type AgentAccessListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/agent-access';
+};
+
+export type AgentAccessListResponses = {
+    200: unknown;
+};
+
+export type AgentAccessConnectData = {
+    body: ConnectAgentDto;
+    path?: never;
+    query?: never;
+    url: '/api/agent-access';
+};
+
+export type AgentAccessConnectResponses = {
+    201: unknown;
+};
+
+export type AgentAccessAllowData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/agent-access/{id}/rights';
+};
+
+export type AgentAccessAllowResponses = {
+    200: unknown;
+};
+
+export type AgentAccessDisconnectData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/agent-access/{id}';
+};
+
+export type AgentAccessDisconnectResponses = {
+    200: unknown;
 };
 
 export type SettingsBackupsListData = {
@@ -4153,6 +4925,199 @@ export type SettingsBackupApplyRollbackData = {
 };
 
 export type SettingsBackupApplyRollbackResponses = {
+    200: unknown;
+};
+
+export type WidgetsListData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/widgets';
+};
+
+export type WidgetsListResponses = {
+    200: unknown;
+};
+
+export type WidgetsGuideData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/widgets/guide';
+};
+
+export type WidgetsGuideResponses = {
+    200: unknown;
+};
+
+export type WidgetsReadSourceData = {
+    body?: never;
+    path: {
+        name: string;
+    };
+    query?: never;
+    url: '/api/widgets/sources/{name}';
+};
+
+export type WidgetsReadSourceResponses = {
+    200: unknown;
+};
+
+export type WidgetsReadPlacesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/widgets/places';
+};
+
+export type WidgetsReadPlacesResponses = {
+    200: unknown;
+};
+
+export type WidgetsSavePlaceData = {
+    body?: never;
+    headers: {
+        'if-match': string;
+    };
+    path: {
+        place: string;
+    };
+    query?: never;
+    url: '/api/widgets/places/{place}';
+};
+
+export type WidgetsSavePlaceResponses = {
+    200: unknown;
+};
+
+export type WidgetsCheckData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/widgets/check';
+};
+
+export type WidgetsCheckResponses = {
+    201: unknown;
+};
+
+export type WidgetsSaveDraftData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/widgets/drafts';
+};
+
+export type WidgetsSaveDraftResponses = {
+    201: unknown;
+};
+
+export type WidgetsDiscardData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/widgets/drafts/{id}';
+};
+
+export type WidgetsDiscardResponses = {
+    200: unknown;
+};
+
+export type WidgetsReviewData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/widgets/drafts/{id}';
+};
+
+export type WidgetsReviewResponses = {
+    200: unknown;
+};
+
+export type WidgetsApproveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/widgets/drafts/{id}/approve';
+};
+
+export type WidgetsApproveResponses = {
+    201: unknown;
+};
+
+export type WidgetsRemoveData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/widgets/own/{id}';
+};
+
+export type WidgetsRemoveResponses = {
+    200: unknown;
+};
+
+export type WidgetsContentData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/widgets/own/{id}';
+};
+
+export type WidgetsContentResponses = {
+    200: unknown;
+};
+
+export type WidgetsOwnDataData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        approval: string;
+    };
+    url: '/api/widgets/own/{id}/data';
+};
+
+export type WidgetsOwnDataResponses = {
+    200: unknown;
+};
+
+export type WidgetsReadFilesData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query: {
+        version: string;
+    };
+    url: '/api/widgets/own/{id}/files';
+};
+
+export type WidgetsReadFilesResponses = {
+    200: unknown;
+};
+
+export type WidgetsAssetData = {
+    body?: never;
+    path: {
+        id: string;
+        digest: string;
+    };
+    query?: never;
+    url: '/api/widgets/own/{id}/files/{digest}/{file}';
+};
+
+export type WidgetsAssetResponses = {
     200: unknown;
 };
 

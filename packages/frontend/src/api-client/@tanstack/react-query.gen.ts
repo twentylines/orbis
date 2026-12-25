@@ -3,8 +3,8 @@
 import { type DefaultError, type InfiniteData, infiniteQueryOptions, queryOptions, type UseMutationOptions } from '@tanstack/react-query';
 
 import { client } from '../client.gen';
-import { accountSecurityRead, accountSecurityUpdate, acknowledgeWelcome, appContext, appEmbeddingCheck, appEvents, appLifecycleFinishUpdate, appLifecycleGetUnfinishedUpdate, appLifecycleReviewInterruptedInstall, appLogsEvents, appNetworkChange, authListPasskeys, authPasskeyAvailability, authPasskeyLoginOptions, authPasskeyLoginVerify, authReadPasskeyPolicy, authRegisterPasskeyOptions, authRegisterPasskeyVerify, authRemovePasskey, authUpdatePasskeyPolicy, automaticUpdatesRead, automaticUpdatesReadApp, automaticUpdatesReadSystem, automaticUpdatesUpdate, automaticUpdatesUpdateApp, automaticUpdatesUpdateSystem, backupAllApps, backupApp, backupImportsCancel, backupImportsCreate, backupImportsList, backupImportsReceive, backupImportsRemove, backupImportsReview, backupRestoresCancel, backupRestoresReuse, backupRestoresStart, backupRestoresStatus, browserPresencePresence, cancelAppJob, changePassword, changeUsername, check, clusterCommand, clusterCreate, clusterDescribe, clusterIcon, clusterInvite, clusterLeave, clusterPairingAccess, clusterPairingAuthorize, clusterPairingChallenge, clusterPairingComplete, clusterPairingConnect, clusterPeer, clusterPlatformAccessPaired, clusterPlatformAccessPeer, clusterRead, clusterRemove, clusterRename, clusterSyncAutomatic, clusterSyncPeer, clusterSyncReceiving, clusterSyncRun, clusterSyncSave, clusterSyncStatus, createAppStore, createCustomApp, createLink, deleteAppBackup, deleteAppStore, deleteLink, desktopPreferencesCompleteOnboarding, desktopPreferencesDeleteWallpaper, desktopPreferencesGet, desktopPreferencesOnboarding, desktopPreferencesPut, desktopPreferencesUploadWallpaper, desktopPreferencesWallpaper, desktopPreferencesWallpaperInfo, disableTotp, disableUserConfig, dockerAdoptionApply, dockerAdoptionCancel, dockerAdoptionPrepare, dockerAdoptionReview, dockerAdoptionStatus, dockerAppsCheckDockerWindow, dockerAppsList, dockerAppsLogs, dockerAppsPower, dockerAppsReview, dockerAppsReviews, dockerAppsUninstall, downloadBackup, downloadLocalCertificate, editLink, enableUserConfig, exchangeRatesRead, forwardAuth, getAllAppStores, getApp, getAppBackups, getAppComposeDiff, getAppConfigDiff, getAppJob, getAppSources, getEditableAppConfig, getEnabledAppStores, getGuestApps, getGuestLinks, getImage, getInstalledApps, getLinks, getRandomPort, getTemplateDiff, getTotpUri, getTranslation, getUserConfig, hostTransferCertificateFingerprint, hostUpdatesAppData, hostUpdatesAppDataCancel, hostUpdatesAppDataCheck, hostUpdatesAppDataGoOn, hostUpdatesAppDataMove, hostUpdatesAppDataRemoveOld, hostUpdatesAppDataSettle, hostUpdatesApply, hostUpdatesChangeChannel, hostUpdatesCompletionNotice, hostUpdatesDownload, hostUpdatesDriveTest, hostUpdatesPackageApply, hostUpdatesPackageChangelog, hostUpdatesPackageJob, hostUpdatesPackagePlan, hostUpdatesPackageRefresh, hostUpdatesPackages, hostUpdatesPackageSetup, hostUpdatesPlan, hostUpdatesRecover, hostUpdatesReleaseCompatibility, hostUpdatesRestartApply, hostUpdatesRestartPlan, hostUpdatesRestartStatus, hostUpdatesSmartToolsApply, hostUpdatesSmartToolsPlan, hostUpdatesStableChannelApply, hostUpdatesStableChannelPlan, hostUpdatesStatus, hostUpdatesTailscaleSetup, hostUpdatesTailscaleSetupStatus, ignoreAppVersion, incrementAllAppVersions, installApp, login, logout, nearbyDiscoveryInterfaces, nearbyDiscoveryPolicy, nearbyDiscoveryScan, nearbyDiscoveryStatus, type Options, platformAccessAppLaunches, platformAccessStatus, pullAppStores, receiverRequestApprove, receiverRequestCancelIncoming, receiverRequestCancelOutgoing, receiverRequestCreate, receiverRequestList, receiverRequestPeerCancel, receiverRequestPeerCreate, receiverRequestPeerFile, receiverRequestPeerStatus, receiverRequestReject, receiverRequestStart, register, resetApp, resetBegin, resetOptions, resetPassword, resetRecover, restartAllApps, restartApp, restoreAppBackup, runtipiLogsEvents, searchApps, seedDatabase, setAllAppSubnetToNull, setAllAppUpdateAvailable, settingsBackupApplyBegin, settingsBackupApplyRollback, settingsBackupApplyStatus, settingsBackupImportsCreate, settingsBackupImportsList, settingsBackupImportsRemove, settingsBackupImportsReview, settingsBackupImportsUpload, settingsBackupsCreate, settingsBackupsDownload, settingsBackupsDownloadInfo, settingsBackupsDownloadSession, settingsBackupsList, settingsBackupsRemove, setupTotp, startAllApps, startAllApps2, startApp, stopAllApps, stopApp, syncWithTemplate, systemBackupsCancel, systemBackupsDownload, systemBackupsImportSaved, systemBackupsList, systemBackupsRemove, systemBuild, systemContainerTelemetry, systemDockerIntegrations, systemDriveHealth, systemHostDeviceHistory, systemHostProcesses, systemHostSensors, systemHostTelemetry, systemInstalledSoftwareVersions, systemLatestOrbisRelease, systemLoad, systemMetricHistory, systemOrbisReleaseChannels, systemOrbisReleaseHistory, systemSentinelStatus, systemTelemetry, tasksAcknowledge, tasksAttention, tasksGet, traefik, unignoreAppVersion, uninstallAllApps, uninstallApp, updateAllApps, updateApp, updateAppMetadata, updateAppSettings, updateAppStore, updateCustomApp, updateEditableAppConfig, updateUserConfig, updateUserSettings, uploadAppImage, uploadBackup, userContext, verifyTotp } from '../sdk.gen';
-import type { AccountSecurityReadData, AccountSecurityUpdateData, AcknowledgeWelcomeData, AppContextData, AppContextResponse, AppEmbeddingCheckData, AppEventsData, AppLifecycleFinishUpdateData, AppLifecycleFinishUpdateResponse, AppLifecycleGetUnfinishedUpdateData, AppLifecycleGetUnfinishedUpdateResponse, AppLifecycleReviewInterruptedInstallData, AppLogsEventsData, AppNetworkChangeData, AppNetworkChangeResponse, AuthListPasskeysData, AuthPasskeyAvailabilityData, AuthPasskeyLoginOptionsData, AuthPasskeyLoginVerifyData, AuthReadPasskeyPolicyData, AuthRegisterPasskeyOptionsData, AuthRegisterPasskeyVerifyData, AuthRemovePasskeyData, AuthUpdatePasskeyPolicyData, AutomaticUpdatesReadAppData, AutomaticUpdatesReadData, AutomaticUpdatesReadSystemData, AutomaticUpdatesUpdateAppData, AutomaticUpdatesUpdateData, AutomaticUpdatesUpdateSystemData, BackupAllAppsData, BackupAppData, BackupAppResponse, BackupImportsCancelData, BackupImportsCreateData, BackupImportsListData, BackupImportsReceiveData, BackupImportsRemoveData, BackupImportsReviewData, BackupRestoresCancelData, BackupRestoresReuseData, BackupRestoresStartData, BackupRestoresStatusData, BrowserPresencePresenceData, BrowserPresencePresenceResponse, CancelAppJobData, CancelAppJobResponse, ChangePasswordData, ChangeUsernameData, CheckData, CheckError, CheckResponse, ClusterCommandData, ClusterCreateData, ClusterDescribeData, ClusterIconData, ClusterInviteData, ClusterLeaveData, ClusterPairingAccessData, ClusterPairingAuthorizeData, ClusterPairingChallengeData, ClusterPairingCompleteData, ClusterPairingConnectData, ClusterPeerData, ClusterPlatformAccessPairedData, ClusterPlatformAccessPeerData, ClusterReadData, ClusterRemoveData, ClusterRenameData, ClusterSyncAutomaticData, ClusterSyncPeerData, ClusterSyncReceivingData, ClusterSyncRunData, ClusterSyncSaveData, ClusterSyncStatusData, CreateAppStoreData, CreateAppStoreResponse, CreateCustomAppData, CreateCustomAppResponse, CreateLinkData, DeleteAppBackupData, DeleteAppStoreData, DeleteLinkData, DesktopPreferencesCompleteOnboardingData, DesktopPreferencesCompleteOnboardingResponse, DesktopPreferencesDeleteWallpaperData, DesktopPreferencesGetData, DesktopPreferencesGetResponse, DesktopPreferencesOnboardingData, DesktopPreferencesOnboardingResponse, DesktopPreferencesPutData, DesktopPreferencesPutResponse, DesktopPreferencesUploadWallpaperData, DesktopPreferencesWallpaperData, DesktopPreferencesWallpaperInfoData, DisableTotpData, DisableUserConfigData, DockerAdoptionApplyData, DockerAdoptionCancelData, DockerAdoptionPrepareData, DockerAdoptionReviewData, DockerAdoptionStatusData, DockerAppsCheckDockerWindowData, DockerAppsListData, DockerAppsLogsData, DockerAppsPowerData, DockerAppsReviewData, DockerAppsReviewsData, DockerAppsUninstallData, DownloadBackupData, DownloadLocalCertificateData, EditLinkData, EnableUserConfigData, ExchangeRatesReadData, ForwardAuthData, GetAllAppStoresData, GetAllAppStoresResponse, GetAppBackupsData, GetAppBackupsResponse, GetAppComposeDiffData, GetAppComposeDiffResponse, GetAppConfigDiffData, GetAppConfigDiffResponse, GetAppData, GetAppJobData, GetAppJobResponse, GetAppResponse, GetAppSourcesData, GetAppSourcesResponse, GetEditableAppConfigData, GetEditableAppConfigResponse, GetEnabledAppStoresData, GetEnabledAppStoresResponse, GetGuestAppsData, GetGuestAppsResponse, GetGuestLinksData, GetGuestLinksResponse, GetImageData, GetInstalledAppsData, GetInstalledAppsResponse, GetLinksData, GetLinksResponse, GetRandomPortData, GetRandomPortResponse, GetTemplateDiffData, GetTemplateDiffResponse, GetTotpUriData, GetTotpUriResponse, GetTranslationData, GetUserConfigData, GetUserConfigResponse, HostTransferCertificateFingerprintData, HostUpdatesAppDataCancelData, HostUpdatesAppDataCheckData, HostUpdatesAppDataData, HostUpdatesAppDataGoOnData, HostUpdatesAppDataMoveData, HostUpdatesAppDataRemoveOldData, HostUpdatesAppDataSettleData, HostUpdatesApplyData, HostUpdatesChangeChannelData, HostUpdatesCompletionNoticeData, HostUpdatesDownloadData, HostUpdatesDriveTestData, HostUpdatesPackageApplyData, HostUpdatesPackageChangelogData, HostUpdatesPackageJobData, HostUpdatesPackagePlanData, HostUpdatesPackageRefreshData, HostUpdatesPackagesData, HostUpdatesPackageSetupData, HostUpdatesPlanData, HostUpdatesRecoverData, HostUpdatesReleaseCompatibilityData, HostUpdatesRestartApplyData, HostUpdatesRestartPlanData, HostUpdatesRestartStatusData, HostUpdatesSmartToolsApplyData, HostUpdatesSmartToolsPlanData, HostUpdatesStableChannelApplyData, HostUpdatesStableChannelPlanData, HostUpdatesStatusData, HostUpdatesTailscaleSetupData, HostUpdatesTailscaleSetupStatusData, IgnoreAppVersionData, IncrementAllAppVersionsData, InstallAppData, InstallAppResponse, LoginData, LoginResponse, LogoutData, NearbyDiscoveryInterfacesData, NearbyDiscoveryPolicyData, NearbyDiscoveryScanData, NearbyDiscoveryStatusData, PlatformAccessAppLaunchesData, PlatformAccessStatusData, PullAppStoresData, PullAppStoresResponse, ReceiverRequestApproveData, ReceiverRequestCancelIncomingData, ReceiverRequestCancelOutgoingData, ReceiverRequestCreateData, ReceiverRequestListData, ReceiverRequestPeerCancelData, ReceiverRequestPeerCreateData, ReceiverRequestPeerFileData, ReceiverRequestPeerStatusData, ReceiverRequestRejectData, ReceiverRequestStartData, RegisterData, RegisterResponse, ResetAppData, ResetAppResponse, ResetBeginData, ResetOptionsData, ResetPasswordData, ResetPasswordResponse, ResetRecoverData, RestartAllAppsData, RestartAppData, RestartAppResponse, RestoreAppBackupData, RestoreAppBackupResponse, RuntipiLogsEventsData, SearchAppsData, SearchAppsResponse, SeedDatabaseData, SetAllAppSubnetToNullData, SetAllAppUpdateAvailableData, SettingsBackupApplyBeginData, SettingsBackupApplyRollbackData, SettingsBackupApplyStatusData, SettingsBackupImportsCreateData, SettingsBackupImportsListData, SettingsBackupImportsRemoveData, SettingsBackupImportsReviewData, SettingsBackupImportsUploadData, SettingsBackupsCreateData, SettingsBackupsDownloadData, SettingsBackupsDownloadInfoData, SettingsBackupsDownloadSessionData, SettingsBackupsListData, SettingsBackupsRemoveData, SetupTotpData, StartAllApps2Data, StartAllAppsData, StartAppData, StartAppResponse, StopAllAppsData, StopAppData, StopAppResponse, SyncWithTemplateData, SyncWithTemplateResponse, SystemBackupsCancelData, SystemBackupsDownloadData, SystemBackupsImportSavedData, SystemBackupsListData, SystemBackupsRemoveData, SystemBuildData, SystemContainerTelemetryData, SystemDockerIntegrationsData, SystemDriveHealthData, SystemHostDeviceHistoryData, SystemHostProcessesData, SystemHostSensorsData, SystemHostTelemetryData, SystemInstalledSoftwareVersionsData, SystemLatestOrbisReleaseData, SystemLoadData, SystemLoadResponse, SystemMetricHistoryData, SystemOrbisReleaseChannelsData, SystemOrbisReleaseHistoryData, SystemSentinelStatusData, SystemTelemetryData, TasksAcknowledgeData, TasksAttentionData, TasksGetData, TraefikData, UnignoreAppVersionData, UninstallAllAppsData, UninstallAppData, UninstallAppResponse, UpdateAllAppsData, UpdateAllAppsResponse, UpdateAppData, UpdateAppMetadataData, UpdateAppResponse, UpdateAppSettingsData, UpdateAppSettingsResponse, UpdateAppStoreData, UpdateAppStoreResponse, UpdateCustomAppData, UpdateEditableAppConfigData, UpdateEditableAppConfigResponse, UpdateUserConfigData, UpdateUserSettingsData, UpdateUserSettingsResponse, UploadAppImageData, UploadBackupData, UserContextData, UserContextResponse, VerifyTotpData, VerifyTotpResponse } from '../types.gen';
+import { accountSecurityRead, accountSecurityUpdate, acknowledgeWelcome, agentAccessAllow, agentAccessConnect, agentAccessDisconnect, agentAccessList, appContext, appEmbeddingCheck, appEvents, appLifecycleFailedInstallForm, appLifecycleFinishUpdate, appLifecycleGetUnfinishedUpdate, appLifecycleRestoreApp, appLifecycleReviewInterruptedInstall, appLogsEvents, appNetworkChange, assistantAskAssistant, assistantChangeAssistant, assistantChooseAssistantProgram, assistantConversation, assistantConversations, assistantDecideAssistantAction, assistantEnabled, assistantFavourite, assistantFinish, assistantLive, assistantLogin, assistantManage, assistantRemoveAssistantConversation, assistantReviewed, assistantStatus, assistantStopAssistant, authListPasskeys, authPasskeyAvailability, authPasskeyLoginOptions, authPasskeyLoginVerify, authReadPasskeyPolicy, authRegisterPasskeyOptions, authRegisterPasskeyVerify, authRemovePasskey, authUpdatePasskeyPolicy, automaticUpdatesRead, automaticUpdatesReadApp, automaticUpdatesReadSystem, automaticUpdatesUpdate, automaticUpdatesUpdateApp, automaticUpdatesUpdateSystem, backupAllApps, backupApp, backupImportsCancel, backupImportsCreate, backupImportsList, backupImportsReceive, backupImportsRemove, backupImportsReview, backupRestoresCancel, backupRestoresReuse, backupRestoresStart, backupRestoresStatus, browserPresencePresence, cancelAppJob, changePassword, changeUsername, check, clusterCommand, clusterCreate, clusterDescribe, clusterIcon, clusterInvite, clusterLeave, clusterPairingAccess, clusterPairingAuthorize, clusterPairingChallenge, clusterPairingComplete, clusterPairingConnect, clusterPeer, clusterPlatformAccessPaired, clusterPlatformAccessPeer, clusterRead, clusterRemove, clusterRename, clusterSyncAutomatic, clusterSyncPeer, clusterSyncReceiving, clusterSyncRun, clusterSyncSave, clusterSyncStatus, createAppStore, createCustomApp, createLink, deleteAppBackup, deleteAppStore, deleteLink, desktopPreferencesCompleteOnboarding, desktopPreferencesDeleteWallpaper, desktopPreferencesGet, desktopPreferencesOnboarding, desktopPreferencesPut, desktopPreferencesUploadWallpaper, desktopPreferencesWallpaper, desktopPreferencesWallpaperInfo, disableTotp, disableUserConfig, dockerAdoptionApply, dockerAdoptionCancel, dockerAdoptionPrepare, dockerAdoptionReview, dockerAdoptionStatus, dockerAppsCheckDockerWindow, dockerAppsList, dockerAppsLogs, dockerAppsPower, dockerAppsReview, dockerAppsReviews, dockerAppsUninstall, downloadBackup, downloadLocalCertificate, editLink, enableUserConfig, exchangeRatesRead, forwardAuth, getAllAppStores, getApp, getAppBackups, getAppComposeDiff, getAppConfigDiff, getAppJob, getAppSources, getEditableAppConfig, getEnabledAppStores, getGuestApps, getGuestLinks, getImage, getInstalledApps, getLinks, getRandomPort, getTemplateDiff, getTotpUri, getTranslation, getUserConfig, hostTransferCertificateFingerprint, hostUpdatesAppData, hostUpdatesAppDataCancel, hostUpdatesAppDataCheck, hostUpdatesAppDataGoOn, hostUpdatesAppDataMove, hostUpdatesAppDataRemoveOld, hostUpdatesAppDataSettle, hostUpdatesApply, hostUpdatesChangeChannel, hostUpdatesCompletionNotice, hostUpdatesDownload, hostUpdatesDriveTest, hostUpdatesPackageApply, hostUpdatesPackageChangelog, hostUpdatesPackageJob, hostUpdatesPackagePlan, hostUpdatesPackageRefresh, hostUpdatesPackages, hostUpdatesPackageSetup, hostUpdatesPlan, hostUpdatesRecover, hostUpdatesReleaseCompatibility, hostUpdatesRestartApply, hostUpdatesRestartPlan, hostUpdatesRestartStatus, hostUpdatesSmartToolsApply, hostUpdatesSmartToolsPlan, hostUpdatesStableChannelApply, hostUpdatesStableChannelPlan, hostUpdatesStatus, hostUpdatesTailscaleSetup, hostUpdatesTailscaleSetupStatus, ignoreAppVersion, incrementAllAppVersions, installApp, login, logout, nearbyDiscoveryInterfaces, nearbyDiscoveryPolicy, nearbyDiscoveryScan, nearbyDiscoveryStatus, type Options, platformAccessAppLaunches, platformAccessStatus, pullAppStores, receiverRequestApprove, receiverRequestCancelIncoming, receiverRequestCancelOutgoing, receiverRequestCreate, receiverRequestList, receiverRequestPeerCancel, receiverRequestPeerCreate, receiverRequestPeerFile, receiverRequestPeerStatus, receiverRequestReject, receiverRequestStart, register, resetApp, resetBegin, resetOptions, resetPassword, resetRecover, restartAllApps, restartApp, restoreAppBackup, runtipiLogsEvents, searchApps, seedDatabase, setAllAppSubnetToNull, setAllAppUpdateAvailable, settingsBackupApplyBegin, settingsBackupApplyRollback, settingsBackupApplyStatus, settingsBackupImportsCreate, settingsBackupImportsList, settingsBackupImportsRemove, settingsBackupImportsReview, settingsBackupImportsUpload, settingsBackupsCreate, settingsBackupsDownload, settingsBackupsDownloadInfo, settingsBackupsDownloadSession, settingsBackupsList, settingsBackupsRemove, setupTotp, startAllApps, startAllApps2, startApp, stopAllApps, stopApp, syncWithTemplate, systemBackupsCancel, systemBackupsDownload, systemBackupsImportSaved, systemBackupsList, systemBackupsRemove, systemBuild, systemContainerTelemetry, systemDockerIntegrations, systemDriveHealth, systemHostDeviceHistory, systemHostProcesses, systemHostSensors, systemHostTelemetry, systemInstalledSoftwareVersions, systemLatestOrbisRelease, systemLoad, systemMetricHistory, systemOrbisReleaseChannels, systemOrbisReleaseHistory, systemSentinelStatus, systemTelemetry, tasksAcknowledge, tasksAttention, tasksGet, themeDraftsApprove, themeDraftsDiscard, themeDraftsDiscardAll, themeDraftsDownload, themeDraftsFiles, themeDraftsList, themeDraftsReview, themeDraftsSave, themePublishingAsk, themePublishingAsked, themePublishingDecline, themePublishingList, themePublishingPrepare, themePublishingPublish, themePublishingReplaceKey, themePublishingWithdraw, themesCheck, themesChoose, themesChooseSignIn, themesDetails, themesFile, themesInstall, themesInstallFromCatalogue, themesList, themesMine, themeSoundsFile, themeSoundsList, themeSoundsPut, themeSoundsRemove, themesPicture, themesReadCatalogue, themesReference, themesRemove, themesRepair, themesSignIn, themesWithdraw, traefik, unignoreAppVersion, uninstallAllApps, uninstallApp, updateAllApps, updateApp, updateAppMetadata, updateAppSettings, updateAppStore, updateCustomApp, updateEditableAppConfig, updateUserConfig, updateUserSettings, uploadAppImage, uploadBackup, userContext, verifyTotp, widgetsApprove, widgetsAsset, widgetsCheck, widgetsContent, widgetsDiscard, widgetsGuide, widgetsList, widgetsOwnData, widgetsReadFiles, widgetsReadPlaces, widgetsReadSource, widgetsRemove, widgetsReview, widgetsSaveDraft, widgetsSavePlace } from '../sdk.gen';
+import type { AccountSecurityReadData, AccountSecurityUpdateData, AcknowledgeWelcomeData, AgentAccessAllowData, AgentAccessConnectData, AgentAccessDisconnectData, AgentAccessListData, AppContextData, AppContextResponse, AppEmbeddingCheckData, AppEventsData, AppLifecycleFailedInstallFormData, AppLifecycleFinishUpdateData, AppLifecycleFinishUpdateResponse, AppLifecycleGetUnfinishedUpdateData, AppLifecycleGetUnfinishedUpdateResponse, AppLifecycleRestoreAppData, AppLifecycleRestoreAppResponse, AppLifecycleReviewInterruptedInstallData, AppLogsEventsData, AppNetworkChangeData, AppNetworkChangeResponse, AssistantAskAssistantData, AssistantChangeAssistantData, AssistantChooseAssistantProgramData, AssistantConversationData, AssistantConversationsData, AssistantDecideAssistantActionData, AssistantEnabledData, AssistantFavouriteData, AssistantFinishData, AssistantLiveData, AssistantLoginData, AssistantManageData, AssistantRemoveAssistantConversationData, AssistantReviewedData, AssistantStatusData, AssistantStopAssistantData, AuthListPasskeysData, AuthPasskeyAvailabilityData, AuthPasskeyLoginOptionsData, AuthPasskeyLoginVerifyData, AuthReadPasskeyPolicyData, AuthRegisterPasskeyOptionsData, AuthRegisterPasskeyVerifyData, AuthRemovePasskeyData, AuthUpdatePasskeyPolicyData, AutomaticUpdatesReadAppData, AutomaticUpdatesReadData, AutomaticUpdatesReadSystemData, AutomaticUpdatesUpdateAppData, AutomaticUpdatesUpdateData, AutomaticUpdatesUpdateSystemData, BackupAllAppsData, BackupAppData, BackupAppResponse, BackupImportsCancelData, BackupImportsCreateData, BackupImportsListData, BackupImportsReceiveData, BackupImportsRemoveData, BackupImportsReviewData, BackupRestoresCancelData, BackupRestoresReuseData, BackupRestoresStartData, BackupRestoresStatusData, BrowserPresencePresenceData, BrowserPresencePresenceResponse, CancelAppJobData, CancelAppJobResponse, ChangePasswordData, ChangeUsernameData, CheckData, CheckError, CheckResponse, ClusterCommandData, ClusterCreateData, ClusterDescribeData, ClusterIconData, ClusterInviteData, ClusterLeaveData, ClusterPairingAccessData, ClusterPairingAuthorizeData, ClusterPairingChallengeData, ClusterPairingCompleteData, ClusterPairingConnectData, ClusterPeerData, ClusterPlatformAccessPairedData, ClusterPlatformAccessPeerData, ClusterReadData, ClusterRemoveData, ClusterRenameData, ClusterSyncAutomaticData, ClusterSyncPeerData, ClusterSyncReceivingData, ClusterSyncRunData, ClusterSyncSaveData, ClusterSyncStatusData, CreateAppStoreData, CreateAppStoreResponse, CreateCustomAppData, CreateCustomAppResponse, CreateLinkData, DeleteAppBackupData, DeleteAppStoreData, DeleteLinkData, DesktopPreferencesCompleteOnboardingData, DesktopPreferencesCompleteOnboardingResponse, DesktopPreferencesDeleteWallpaperData, DesktopPreferencesGetData, DesktopPreferencesGetResponse, DesktopPreferencesOnboardingData, DesktopPreferencesOnboardingResponse, DesktopPreferencesPutData, DesktopPreferencesPutResponse, DesktopPreferencesUploadWallpaperData, DesktopPreferencesWallpaperData, DesktopPreferencesWallpaperInfoData, DisableTotpData, DisableUserConfigData, DockerAdoptionApplyData, DockerAdoptionCancelData, DockerAdoptionPrepareData, DockerAdoptionReviewData, DockerAdoptionStatusData, DockerAppsCheckDockerWindowData, DockerAppsListData, DockerAppsLogsData, DockerAppsPowerData, DockerAppsReviewData, DockerAppsReviewsData, DockerAppsUninstallData, DownloadBackupData, DownloadLocalCertificateData, EditLinkData, EnableUserConfigData, ExchangeRatesReadData, ForwardAuthData, GetAllAppStoresData, GetAllAppStoresResponse, GetAppBackupsData, GetAppBackupsResponse, GetAppComposeDiffData, GetAppComposeDiffResponse, GetAppConfigDiffData, GetAppConfigDiffResponse, GetAppData, GetAppJobData, GetAppJobResponse, GetAppResponse, GetAppSourcesData, GetAppSourcesResponse, GetEditableAppConfigData, GetEditableAppConfigResponse, GetEnabledAppStoresData, GetEnabledAppStoresResponse, GetGuestAppsData, GetGuestAppsResponse, GetGuestLinksData, GetGuestLinksResponse, GetImageData, GetInstalledAppsData, GetInstalledAppsResponse, GetLinksData, GetLinksResponse, GetRandomPortData, GetRandomPortResponse, GetTemplateDiffData, GetTemplateDiffResponse, GetTotpUriData, GetTotpUriResponse, GetTranslationData, GetUserConfigData, GetUserConfigResponse, HostTransferCertificateFingerprintData, HostUpdatesAppDataCancelData, HostUpdatesAppDataCheckData, HostUpdatesAppDataData, HostUpdatesAppDataGoOnData, HostUpdatesAppDataMoveData, HostUpdatesAppDataRemoveOldData, HostUpdatesAppDataSettleData, HostUpdatesApplyData, HostUpdatesChangeChannelData, HostUpdatesCompletionNoticeData, HostUpdatesDownloadData, HostUpdatesDriveTestData, HostUpdatesPackageApplyData, HostUpdatesPackageChangelogData, HostUpdatesPackageJobData, HostUpdatesPackagePlanData, HostUpdatesPackageRefreshData, HostUpdatesPackagesData, HostUpdatesPackageSetupData, HostUpdatesPlanData, HostUpdatesRecoverData, HostUpdatesReleaseCompatibilityData, HostUpdatesRestartApplyData, HostUpdatesRestartPlanData, HostUpdatesRestartStatusData, HostUpdatesSmartToolsApplyData, HostUpdatesSmartToolsPlanData, HostUpdatesStableChannelApplyData, HostUpdatesStableChannelPlanData, HostUpdatesStatusData, HostUpdatesTailscaleSetupData, HostUpdatesTailscaleSetupStatusData, IgnoreAppVersionData, IncrementAllAppVersionsData, InstallAppData, InstallAppResponse, LoginData, LoginResponse, LogoutData, NearbyDiscoveryInterfacesData, NearbyDiscoveryPolicyData, NearbyDiscoveryScanData, NearbyDiscoveryStatusData, PlatformAccessAppLaunchesData, PlatformAccessStatusData, PullAppStoresData, PullAppStoresResponse, ReceiverRequestApproveData, ReceiverRequestCancelIncomingData, ReceiverRequestCancelOutgoingData, ReceiverRequestCreateData, ReceiverRequestListData, ReceiverRequestPeerCancelData, ReceiverRequestPeerCreateData, ReceiverRequestPeerFileData, ReceiverRequestPeerStatusData, ReceiverRequestRejectData, ReceiverRequestStartData, RegisterData, RegisterResponse, ResetAppData, ResetAppResponse, ResetBeginData, ResetOptionsData, ResetPasswordData, ResetPasswordResponse, ResetRecoverData, RestartAllAppsData, RestartAppData, RestartAppResponse, RestoreAppBackupData, RestoreAppBackupResponse, RuntipiLogsEventsData, SearchAppsData, SearchAppsResponse, SeedDatabaseData, SetAllAppSubnetToNullData, SetAllAppUpdateAvailableData, SettingsBackupApplyBeginData, SettingsBackupApplyRollbackData, SettingsBackupApplyStatusData, SettingsBackupImportsCreateData, SettingsBackupImportsListData, SettingsBackupImportsRemoveData, SettingsBackupImportsReviewData, SettingsBackupImportsUploadData, SettingsBackupsCreateData, SettingsBackupsDownloadData, SettingsBackupsDownloadInfoData, SettingsBackupsDownloadSessionData, SettingsBackupsListData, SettingsBackupsRemoveData, SetupTotpData, StartAllApps2Data, StartAllAppsData, StartAppData, StartAppResponse, StopAllAppsData, StopAppData, StopAppResponse, SyncWithTemplateData, SyncWithTemplateResponse, SystemBackupsCancelData, SystemBackupsDownloadData, SystemBackupsImportSavedData, SystemBackupsListData, SystemBackupsRemoveData, SystemBuildData, SystemContainerTelemetryData, SystemDockerIntegrationsData, SystemDriveHealthData, SystemHostDeviceHistoryData, SystemHostProcessesData, SystemHostSensorsData, SystemHostTelemetryData, SystemInstalledSoftwareVersionsData, SystemLatestOrbisReleaseData, SystemLoadData, SystemLoadResponse, SystemMetricHistoryData, SystemOrbisReleaseChannelsData, SystemOrbisReleaseHistoryData, SystemSentinelStatusData, SystemTelemetryData, TasksAcknowledgeData, TasksAttentionData, TasksGetData, ThemeDraftsApproveData, ThemeDraftsDiscardAllData, ThemeDraftsDiscardData, ThemeDraftsDownloadData, ThemeDraftsFilesData, ThemeDraftsListData, ThemeDraftsReviewData, ThemeDraftsSaveData, ThemePublishingAskData, ThemePublishingAskedData, ThemePublishingDeclineData, ThemePublishingListData, ThemePublishingPrepareData, ThemePublishingPublishData, ThemePublishingReplaceKeyData, ThemePublishingWithdrawData, ThemesCheckData, ThemesChooseData, ThemesChooseSignInData, ThemesDetailsData, ThemesFileData, ThemesInstallData, ThemesInstallFromCatalogueData, ThemesListData, ThemesMineData, ThemeSoundsFileData, ThemeSoundsListData, ThemeSoundsPutData, ThemeSoundsRemoveData, ThemesPictureData, ThemesReadCatalogueData, ThemesReferenceData, ThemesRemoveData, ThemesRepairData, ThemesSignInData, ThemesWithdrawData, TraefikData, UnignoreAppVersionData, UninstallAllAppsData, UninstallAppData, UninstallAppResponse, UpdateAllAppsData, UpdateAllAppsResponse, UpdateAppData, UpdateAppMetadataData, UpdateAppResponse, UpdateAppSettingsData, UpdateAppSettingsResponse, UpdateAppStoreData, UpdateAppStoreResponse, UpdateCustomAppData, UpdateEditableAppConfigData, UpdateEditableAppConfigResponse, UpdateUserConfigData, UpdateUserSettingsData, UpdateUserSettingsResponse, UploadAppImageData, UploadBackupData, UserContextData, UserContextResponse, VerifyTotpData, VerifyTotpResponse, WidgetsApproveData, WidgetsAssetData, WidgetsCheckData, WidgetsContentData, WidgetsDiscardData, WidgetsGuideData, WidgetsListData, WidgetsOwnDataData, WidgetsReadFilesData, WidgetsReadPlacesData, WidgetsReadSourceData, WidgetsRemoveData, WidgetsReviewData, WidgetsSaveDraftData, WidgetsSavePlaceData } from '../types.gen';
 
 export type QueryKey<TOptions extends Options> = [
     Pick<TOptions, 'baseUrl' | 'body' | 'headers' | 'path' | 'query'> & {
@@ -1318,6 +1318,21 @@ export const cancelAppJobMutation = (options?: Partial<Options<CancelAppJobData>
     return mutationOptions;
 };
 
+export const appLifecycleFailedInstallFormQueryKey = (options: Options<AppLifecycleFailedInstallFormData>) => createQueryKey('appLifecycleFailedInstallForm', options);
+
+export const appLifecycleFailedInstallFormOptions = (options: Options<AppLifecycleFailedInstallFormData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof appLifecycleFailedInstallFormQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await appLifecycleFailedInstallForm({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: appLifecycleFailedInstallFormQueryKey(options)
+});
+
 export const appLifecycleReviewInterruptedInstallQueryKey = (options: Options<AppLifecycleReviewInterruptedInstallData>) => createQueryKey('appLifecycleReviewInterruptedInstall', options);
 
 export const appLifecycleReviewInterruptedInstallOptions = (options: Options<AppLifecycleReviewInterruptedInstallData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof appLifecycleReviewInterruptedInstallQueryKey>>({
@@ -1407,6 +1422,20 @@ export const resetAppMutation = (options?: Partial<Options<ResetAppData>>): UseM
     const mutationOptions: UseMutationOptions<ResetAppResponse, DefaultError, Options<ResetAppData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await resetApp({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const appLifecycleRestoreAppMutation = (options?: Partial<Options<AppLifecycleRestoreAppData>>): UseMutationOptions<AppLifecycleRestoreAppResponse, DefaultError, Options<AppLifecycleRestoreAppData>> => {
+    const mutationOptions: UseMutationOptions<AppLifecycleRestoreAppResponse, DefaultError, Options<AppLifecycleRestoreAppData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await appLifecycleRestoreApp({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -2953,6 +2982,175 @@ export const clusterPlatformAccessPeerMutation = (options?: Partial<Options<Clus
     return mutationOptions;
 };
 
+export const hostTransferCertificateFingerprintMutation = (options?: Partial<Options<HostTransferCertificateFingerprintData>>): UseMutationOptions<unknown, DefaultError, Options<HostTransferCertificateFingerprintData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<HostTransferCertificateFingerprintData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await hostTransferCertificateFingerprint({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestListQueryKey = (options?: Options<ReceiverRequestListData>) => createQueryKey('receiverRequestList', options);
+
+export const receiverRequestListOptions = (options?: Options<ReceiverRequestListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof receiverRequestListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await receiverRequestList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: receiverRequestListQueryKey(options)
+});
+
+export const receiverRequestCreateMutation = (options?: Partial<Options<ReceiverRequestCreateData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCreateData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCreateData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestCreate({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestApproveMutation = (options?: Partial<Options<ReceiverRequestApproveData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestApproveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestApproveData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestApprove({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestRejectMutation = (options?: Partial<Options<ReceiverRequestRejectData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestRejectData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestRejectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestReject({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestCancelIncomingMutation = (options?: Partial<Options<ReceiverRequestCancelIncomingData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelIncomingData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelIncomingData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestCancelIncoming({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestStartMutation = (options?: Partial<Options<ReceiverRequestStartData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestStartData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestStartData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestStart({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestCancelOutgoingMutation = (options?: Partial<Options<ReceiverRequestCancelOutgoingData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelOutgoingData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelOutgoingData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestCancelOutgoing({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestPeerCreateMutation = (options?: Partial<Options<ReceiverRequestPeerCreateData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCreateData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCreateData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestPeerCreate({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestPeerStatusMutation = (options?: Partial<Options<ReceiverRequestPeerStatusData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerStatusData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerStatusData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestPeerStatus({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestPeerCancelMutation = (options?: Partial<Options<ReceiverRequestPeerCancelData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCancelData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCancelData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestPeerCancel({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const receiverRequestPeerFileMutation = (options?: Partial<Options<ReceiverRequestPeerFileData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerFileData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerFileData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await receiverRequestPeerFile({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
 export const systemBackupsListQueryKey = (options?: Options<SystemBackupsListData>) => createQueryKey('systemBackupsList', options);
 
 export const systemBackupsListOptions = (options?: Options<SystemBackupsListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof systemBackupsListQueryKey>>({
@@ -3166,25 +3364,11 @@ export const backupRestoresReuseMutation = (options?: Partial<Options<BackupRest
     return mutationOptions;
 };
 
-export const hostTransferCertificateFingerprintMutation = (options?: Partial<Options<HostTransferCertificateFingerprintData>>): UseMutationOptions<unknown, DefaultError, Options<HostTransferCertificateFingerprintData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<HostTransferCertificateFingerprintData>> = {
-        mutationFn: async (fnOptions) => {
-            const { data } = await hostTransferCertificateFingerprint({
-                ...options,
-                ...fnOptions,
-                throwOnError: true
-            });
-            return data;
-        }
-    };
-    return mutationOptions;
-};
+export const themeSoundsListQueryKey = (options?: Options<ThemeSoundsListData>) => createQueryKey('themeSoundsList', options);
 
-export const receiverRequestListQueryKey = (options?: Options<ReceiverRequestListData>) => createQueryKey('receiverRequestList', options);
-
-export const receiverRequestListOptions = (options?: Options<ReceiverRequestListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof receiverRequestListQueryKey>>({
+export const themeSoundsListOptions = (options?: Options<ThemeSoundsListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeSoundsListQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
-        const { data } = await receiverRequestList({
+        const { data } = await themeSoundsList({
             ...options,
             ...queryKey[0],
             signal,
@@ -3192,13 +3376,28 @@ export const receiverRequestListOptions = (options?: Options<ReceiverRequestList
         });
         return data;
     },
-    queryKey: receiverRequestListQueryKey(options)
+    queryKey: themeSoundsListQueryKey(options)
 });
 
-export const receiverRequestCreateMutation = (options?: Partial<Options<ReceiverRequestCreateData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCreateData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCreateData>> = {
+export const themeSoundsFileQueryKey = (options: Options<ThemeSoundsFileData>) => createQueryKey('themeSoundsFile', options);
+
+export const themeSoundsFileOptions = (options: Options<ThemeSoundsFileData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeSoundsFileQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themeSoundsFile({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themeSoundsFileQueryKey(options)
+});
+
+export const themeSoundsRemoveMutation = (options?: Partial<Options<ThemeSoundsRemoveData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeSoundsRemoveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeSoundsRemoveData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestCreate({
+            const { data } = await themeSoundsRemove({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3209,10 +3408,10 @@ export const receiverRequestCreateMutation = (options?: Partial<Options<Receiver
     return mutationOptions;
 };
 
-export const receiverRequestApproveMutation = (options?: Partial<Options<ReceiverRequestApproveData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestApproveData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestApproveData>> = {
+export const themeSoundsPutMutation = (options?: Partial<Options<ThemeSoundsPutData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeSoundsPutData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeSoundsPutData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestApprove({
+            const { data } = await themeSoundsPut({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3223,10 +3422,10 @@ export const receiverRequestApproveMutation = (options?: Partial<Options<Receive
     return mutationOptions;
 };
 
-export const receiverRequestRejectMutation = (options?: Partial<Options<ReceiverRequestRejectData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestRejectData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestRejectData>> = {
+export const themeDraftsDiscardAllMutation = (options?: Partial<Options<ThemeDraftsDiscardAllData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsDiscardAllData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsDiscardAllData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestReject({
+            const { data } = await themeDraftsDiscardAll({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3237,10 +3436,25 @@ export const receiverRequestRejectMutation = (options?: Partial<Options<Receiver
     return mutationOptions;
 };
 
-export const receiverRequestCancelIncomingMutation = (options?: Partial<Options<ReceiverRequestCancelIncomingData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelIncomingData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelIncomingData>> = {
+export const themeDraftsListQueryKey = (options?: Options<ThemeDraftsListData>) => createQueryKey('themeDraftsList', options);
+
+export const themeDraftsListOptions = (options?: Options<ThemeDraftsListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeDraftsListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themeDraftsList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themeDraftsListQueryKey(options)
+});
+
+export const themeDraftsSaveMutation = (options?: Partial<Options<ThemeDraftsSaveData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsSaveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsSaveData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestCancelIncoming({
+            const { data } = await themeDraftsSave({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3251,10 +3465,10 @@ export const receiverRequestCancelIncomingMutation = (options?: Partial<Options<
     return mutationOptions;
 };
 
-export const receiverRequestStartMutation = (options?: Partial<Options<ReceiverRequestStartData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestStartData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestStartData>> = {
+export const themeDraftsDiscardMutation = (options?: Partial<Options<ThemeDraftsDiscardData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsDiscardData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsDiscardData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestStart({
+            const { data } = await themeDraftsDiscard({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3265,10 +3479,25 @@ export const receiverRequestStartMutation = (options?: Partial<Options<ReceiverR
     return mutationOptions;
 };
 
-export const receiverRequestCancelOutgoingMutation = (options?: Partial<Options<ReceiverRequestCancelOutgoingData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelOutgoingData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestCancelOutgoingData>> = {
+export const themeDraftsReviewQueryKey = (options: Options<ThemeDraftsReviewData>) => createQueryKey('themeDraftsReview', options);
+
+export const themeDraftsReviewOptions = (options: Options<ThemeDraftsReviewData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeDraftsReviewQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themeDraftsReview({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themeDraftsReviewQueryKey(options)
+});
+
+export const themeDraftsApproveMutation = (options?: Partial<Options<ThemeDraftsApproveData>>): UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsApproveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemeDraftsApproveData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestCancelOutgoing({
+            const { data } = await themeDraftsApprove({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3279,10 +3508,55 @@ export const receiverRequestCancelOutgoingMutation = (options?: Partial<Options<
     return mutationOptions;
 };
 
-export const receiverRequestPeerCreateMutation = (options?: Partial<Options<ReceiverRequestPeerCreateData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCreateData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCreateData>> = {
+export const themeDraftsDownloadQueryKey = (options: Options<ThemeDraftsDownloadData>) => createQueryKey('themeDraftsDownload', options);
+
+export const themeDraftsDownloadOptions = (options: Options<ThemeDraftsDownloadData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeDraftsDownloadQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themeDraftsDownload({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themeDraftsDownloadQueryKey(options)
+});
+
+export const themeDraftsFilesQueryKey = (options: Options<ThemeDraftsFilesData>) => createQueryKey('themeDraftsFiles', options);
+
+export const themeDraftsFilesOptions = (options: Options<ThemeDraftsFilesData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themeDraftsFilesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themeDraftsFiles({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themeDraftsFilesQueryKey(options)
+});
+
+export const themePublishingListQueryKey = (options?: Options<ThemePublishingListData>) => createQueryKey('themePublishingList', options);
+
+export const themePublishingListOptions = (options?: Options<ThemePublishingListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themePublishingListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themePublishingList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themePublishingListQueryKey(options)
+});
+
+export const themePublishingPrepareMutation = (options?: Partial<Options<ThemePublishingPrepareData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingPrepareData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingPrepareData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestPeerCreate({
+            const { data } = await themePublishingPrepare({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3293,10 +3567,10 @@ export const receiverRequestPeerCreateMutation = (options?: Partial<Options<Rece
     return mutationOptions;
 };
 
-export const receiverRequestPeerStatusMutation = (options?: Partial<Options<ReceiverRequestPeerStatusData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerStatusData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerStatusData>> = {
+export const themePublishingPublishMutation = (options?: Partial<Options<ThemePublishingPublishData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingPublishData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingPublishData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestPeerStatus({
+            const { data } = await themePublishingPublish({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3307,10 +3581,10 @@ export const receiverRequestPeerStatusMutation = (options?: Partial<Options<Rece
     return mutationOptions;
 };
 
-export const receiverRequestPeerCancelMutation = (options?: Partial<Options<ReceiverRequestPeerCancelData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCancelData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerCancelData>> = {
+export const themePublishingDeclineMutation = (options?: Partial<Options<ThemePublishingDeclineData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingDeclineData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingDeclineData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestPeerCancel({
+            const { data } = await themePublishingDecline({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3321,10 +3595,285 @@ export const receiverRequestPeerCancelMutation = (options?: Partial<Options<Rece
     return mutationOptions;
 };
 
-export const receiverRequestPeerFileMutation = (options?: Partial<Options<ReceiverRequestPeerFileData>>): UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerFileData>> => {
-    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ReceiverRequestPeerFileData>> = {
+export const themePublishingAskedQueryKey = (options: Options<ThemePublishingAskedData>) => createQueryKey('themePublishingAsked', options);
+
+export const themePublishingAskedOptions = (options: Options<ThemePublishingAskedData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themePublishingAskedQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themePublishingAsked({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themePublishingAskedQueryKey(options)
+});
+
+export const themePublishingAskMutation = (options?: Partial<Options<ThemePublishingAskData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingAskData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingAskData>> = {
         mutationFn: async (fnOptions) => {
-            const { data } = await receiverRequestPeerFile({
+            const { data } = await themePublishingAsk({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themePublishingWithdrawMutation = (options?: Partial<Options<ThemePublishingWithdrawData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingWithdrawData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingWithdrawData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themePublishingWithdraw({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themePublishingReplaceKeyMutation = (options?: Partial<Options<ThemePublishingReplaceKeyData>>): UseMutationOptions<unknown, DefaultError, Options<ThemePublishingReplaceKeyData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemePublishingReplaceKeyData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themePublishingReplaceKey({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesListQueryKey = (options?: Options<ThemesListData>) => createQueryKey('themesList', options);
+
+export const themesListOptions = (options?: Options<ThemesListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesListQueryKey(options)
+});
+
+export const themesInstallMutation = (options?: Partial<Options<ThemesInstallData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesInstallData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesInstallData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesInstall({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesReferenceQueryKey = (options?: Options<ThemesReferenceData>) => createQueryKey('themesReference', options);
+
+export const themesReferenceOptions = (options?: Options<ThemesReferenceData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesReferenceQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesReference({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesReferenceQueryKey(options)
+});
+
+export const themesMineQueryKey = (options?: Options<ThemesMineData>) => createQueryKey('themesMine', options);
+
+export const themesMineOptions = (options?: Options<ThemesMineData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesMineQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesMine({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesMineQueryKey(options)
+});
+
+export const themesChooseMutation = (options?: Partial<Options<ThemesChooseData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesChooseData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesChooseData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesChoose({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesSignInQueryKey = (options?: Options<ThemesSignInData>) => createQueryKey('themesSignIn', options);
+
+export const themesSignInOptions = (options?: Options<ThemesSignInData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesSignInQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesSignIn({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesSignInQueryKey(options)
+});
+
+export const themesChooseSignInMutation = (options?: Partial<Options<ThemesChooseSignInData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesChooseSignInData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesChooseSignInData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesChooseSignIn({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesCheckMutation = (options?: Partial<Options<ThemesCheckData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesCheckData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesCheckData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesCheck({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesReadCatalogueQueryKey = (options: Options<ThemesReadCatalogueData>) => createQueryKey('themesReadCatalogue', options);
+
+export const themesReadCatalogueOptions = (options: Options<ThemesReadCatalogueData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesReadCatalogueQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesReadCatalogue({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesReadCatalogueQueryKey(options)
+});
+
+export const themesDetailsQueryKey = (options: Options<ThemesDetailsData>) => createQueryKey('themesDetails', options);
+
+export const themesDetailsOptions = (options: Options<ThemesDetailsData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesDetailsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesDetails({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesDetailsQueryKey(options)
+});
+
+export const themesInstallFromCatalogueMutation = (options?: Partial<Options<ThemesInstallFromCatalogueData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesInstallFromCatalogueData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesInstallFromCatalogueData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesInstallFromCatalogue({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesPictureQueryKey = (options: Options<ThemesPictureData>) => createQueryKey('themesPicture', options);
+
+export const themesPictureOptions = (options: Options<ThemesPictureData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesPictureQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesPicture({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesPictureQueryKey(options)
+});
+
+export const themesRepairMutation = (options?: Partial<Options<ThemesRepairData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesRepairData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesRepairData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesRepair({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesFileQueryKey = (options: Options<ThemesFileData>) => createQueryKey('themesFile', options);
+
+export const themesFileOptions = (options: Options<ThemesFileData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof themesFileQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await themesFile({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: themesFileQueryKey(options)
+});
+
+export const themesWithdrawMutation = (options?: Partial<Options<ThemesWithdrawData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesWithdrawData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesWithdrawData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesWithdraw({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const themesRemoveMutation = (options?: Partial<Options<ThemesRemoveData>>): UseMutationOptions<unknown, DefaultError, Options<ThemesRemoveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ThemesRemoveData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await themesRemove({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3425,6 +3974,292 @@ export const resetRecoverMutation = (options?: Partial<Options<ResetRecoverData>
     const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<ResetRecoverData>> = {
         mutationFn: async (fnOptions) => {
             const { data } = await resetRecover({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantStatusQueryKey = (options?: Options<AssistantStatusData>) => createQueryKey('assistantStatus', options);
+
+export const assistantStatusOptions = (options?: Options<AssistantStatusData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof assistantStatusQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await assistantStatus({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: assistantStatusQueryKey(options)
+});
+
+export const assistantChangeAssistantMutation = (options?: Partial<Options<AssistantChangeAssistantData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantChangeAssistantData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantChangeAssistantData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantChangeAssistant({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantEnabledQueryKey = (options?: Options<AssistantEnabledData>) => createQueryKey('assistantEnabled', options);
+
+export const assistantEnabledOptions = (options?: Options<AssistantEnabledData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof assistantEnabledQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await assistantEnabled({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: assistantEnabledQueryKey(options)
+});
+
+export const assistantChooseAssistantProgramMutation = (options?: Partial<Options<AssistantChooseAssistantProgramData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantChooseAssistantProgramData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantChooseAssistantProgramData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantChooseAssistantProgram({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantFavouriteMutation = (options?: Partial<Options<AssistantFavouriteData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantFavouriteData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantFavouriteData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantFavourite({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantManageMutation = (options?: Partial<Options<AssistantManageData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantManageData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantManageData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantManage({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantLoginMutation = (options?: Partial<Options<AssistantLoginData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantLoginData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantLoginData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantLogin({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantFinishMutation = (options?: Partial<Options<AssistantFinishData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantFinishData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantFinishData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantFinish({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantConversationsQueryKey = (options?: Options<AssistantConversationsData>) => createQueryKey('assistantConversations', options);
+
+export const assistantConversationsOptions = (options?: Options<AssistantConversationsData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof assistantConversationsQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await assistantConversations({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: assistantConversationsQueryKey(options)
+});
+
+export const assistantRemoveAssistantConversationMutation = (options?: Partial<Options<AssistantRemoveAssistantConversationData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantRemoveAssistantConversationData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantRemoveAssistantConversationData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantRemoveAssistantConversation({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantConversationQueryKey = (options: Options<AssistantConversationData>) => createQueryKey('assistantConversation', options);
+
+export const assistantConversationOptions = (options: Options<AssistantConversationData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof assistantConversationQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await assistantConversation({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: assistantConversationQueryKey(options)
+});
+
+export const assistantAskAssistantMutation = (options?: Partial<Options<AssistantAskAssistantData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantAskAssistantData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantAskAssistantData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantAskAssistant({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantStopAssistantMutation = (options?: Partial<Options<AssistantStopAssistantData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantStopAssistantData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantStopAssistantData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantStopAssistant({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantDecideAssistantActionMutation = (options?: Partial<Options<AssistantDecideAssistantActionData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantDecideAssistantActionData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantDecideAssistantActionData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantDecideAssistantAction({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantReviewedMutation = (options?: Partial<Options<AssistantReviewedData>>): UseMutationOptions<unknown, DefaultError, Options<AssistantReviewedData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AssistantReviewedData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await assistantReviewed({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const assistantLiveQueryKey = (options: Options<AssistantLiveData>) => createQueryKey('assistantLive', options);
+
+export const assistantLiveOptions = (options: Options<AssistantLiveData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof assistantLiveQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await assistantLive({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: assistantLiveQueryKey(options)
+});
+
+export const agentAccessListQueryKey = (options?: Options<AgentAccessListData>) => createQueryKey('agentAccessList', options);
+
+export const agentAccessListOptions = (options?: Options<AgentAccessListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof agentAccessListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await agentAccessList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: agentAccessListQueryKey(options)
+});
+
+export const agentAccessConnectMutation = (options?: Partial<Options<AgentAccessConnectData>>): UseMutationOptions<unknown, DefaultError, Options<AgentAccessConnectData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AgentAccessConnectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await agentAccessConnect({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const agentAccessAllowMutation = (options?: Partial<Options<AgentAccessAllowData>>): UseMutationOptions<unknown, DefaultError, Options<AgentAccessAllowData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AgentAccessAllowData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await agentAccessAllow({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const agentAccessDisconnectMutation = (options?: Partial<Options<AgentAccessDisconnectData>>): UseMutationOptions<unknown, DefaultError, Options<AgentAccessDisconnectData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<AgentAccessDisconnectData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await agentAccessDisconnect({
                 ...options,
                 ...fnOptions,
                 throwOnError: true
@@ -3635,6 +4470,225 @@ export const settingsBackupApplyRollbackMutation = (options?: Partial<Options<Se
     };
     return mutationOptions;
 };
+
+export const widgetsListQueryKey = (options?: Options<WidgetsListData>) => createQueryKey('widgetsList', options);
+
+export const widgetsListOptions = (options?: Options<WidgetsListData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsListQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsList({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsListQueryKey(options)
+});
+
+export const widgetsGuideQueryKey = (options?: Options<WidgetsGuideData>) => createQueryKey('widgetsGuide', options);
+
+export const widgetsGuideOptions = (options?: Options<WidgetsGuideData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsGuideQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsGuide({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsGuideQueryKey(options)
+});
+
+export const widgetsReadSourceQueryKey = (options: Options<WidgetsReadSourceData>) => createQueryKey('widgetsReadSource', options);
+
+export const widgetsReadSourceOptions = (options: Options<WidgetsReadSourceData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsReadSourceQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsReadSource({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsReadSourceQueryKey(options)
+});
+
+export const widgetsReadPlacesQueryKey = (options?: Options<WidgetsReadPlacesData>) => createQueryKey('widgetsReadPlaces', options);
+
+export const widgetsReadPlacesOptions = (options?: Options<WidgetsReadPlacesData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsReadPlacesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsReadPlaces({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsReadPlacesQueryKey(options)
+});
+
+export const widgetsSavePlaceMutation = (options?: Partial<Options<WidgetsSavePlaceData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsSavePlaceData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsSavePlaceData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsSavePlace({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsCheckMutation = (options?: Partial<Options<WidgetsCheckData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsCheckData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsCheckData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsCheck({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsSaveDraftMutation = (options?: Partial<Options<WidgetsSaveDraftData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsSaveDraftData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsSaveDraftData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsSaveDraft({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsDiscardMutation = (options?: Partial<Options<WidgetsDiscardData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsDiscardData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsDiscardData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsDiscard({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsReviewQueryKey = (options: Options<WidgetsReviewData>) => createQueryKey('widgetsReview', options);
+
+export const widgetsReviewOptions = (options: Options<WidgetsReviewData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsReviewQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsReview({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsReviewQueryKey(options)
+});
+
+export const widgetsApproveMutation = (options?: Partial<Options<WidgetsApproveData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsApproveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsApproveData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsApprove({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsRemoveMutation = (options?: Partial<Options<WidgetsRemoveData>>): UseMutationOptions<unknown, DefaultError, Options<WidgetsRemoveData>> => {
+    const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<WidgetsRemoveData>> = {
+        mutationFn: async (fnOptions) => {
+            const { data } = await widgetsRemove({
+                ...options,
+                ...fnOptions,
+                throwOnError: true
+            });
+            return data;
+        }
+    };
+    return mutationOptions;
+};
+
+export const widgetsContentQueryKey = (options: Options<WidgetsContentData>) => createQueryKey('widgetsContent', options);
+
+export const widgetsContentOptions = (options: Options<WidgetsContentData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsContentQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsContent({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsContentQueryKey(options)
+});
+
+export const widgetsOwnDataQueryKey = (options: Options<WidgetsOwnDataData>) => createQueryKey('widgetsOwnData', options);
+
+export const widgetsOwnDataOptions = (options: Options<WidgetsOwnDataData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsOwnDataQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsOwnData({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsOwnDataQueryKey(options)
+});
+
+export const widgetsReadFilesQueryKey = (options: Options<WidgetsReadFilesData>) => createQueryKey('widgetsReadFiles', options);
+
+export const widgetsReadFilesOptions = (options: Options<WidgetsReadFilesData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsReadFilesQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsReadFiles({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsReadFilesQueryKey(options)
+});
+
+export const widgetsAssetQueryKey = (options: Options<WidgetsAssetData>) => createQueryKey('widgetsAsset', options);
+
+export const widgetsAssetOptions = (options: Options<WidgetsAssetData>) => queryOptions<unknown, DefaultError, unknown, ReturnType<typeof widgetsAssetQueryKey>>({
+    queryFn: async ({ queryKey, signal }) => {
+        const { data } = await widgetsAsset({
+            ...options,
+            ...queryKey[0],
+            signal,
+            throwOnError: true
+        });
+        return data;
+    },
+    queryKey: widgetsAssetQueryKey(options)
+});
 
 export const seedDatabaseMutation = (options?: Partial<Options<SeedDatabaseData>>): UseMutationOptions<unknown, DefaultError, Options<SeedDatabaseData>> => {
     const mutationOptions: UseMutationOptions<unknown, DefaultError, Options<SeedDatabaseData>> = {
