@@ -659,7 +659,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        const app = Boolean(kind && ((kind === 'app' && name === 'menu.app') || targetLists[kind]?.includes(inside ?? '')));
+        const app = Boolean(kind && ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) || targetLists[kind]?.includes(inside ?? '')));
         if (chosen === 'open-page') opensPages = true;
         if (part === 'checkbox' && chosen !== 'set-view' && chosen !== 'toggle-part') {
           report(written ?? tag, `A tick box cannot do "${chosen}".`, 'It takes set-view or toggle-part. Use a button for the rest.');
@@ -704,7 +704,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             target = [to.value];
           } else {
             const known = currentName('module', to.value, api);
-            const reachable = [...pages, ...Object.keys(modules)];
+            const reachable = [...pages, ...Object.keys(modules).filter((entry) => !entry.startsWith('app.'))];
             if (!reachable.includes(known)) {
               const near = suggest(to.value, reachable);
               report(to, `There is no page called "${to.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`);
@@ -1149,7 +1149,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       report(open.tag, 'Nothing happens here when somebody presses it.', `Give it action="...", or put <part name="${open.opens}"> inside it.`);
     if (open.repeat && !open.single && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
-    if (open.control && !open.named && node?.type === 'part' && !node.block?.label && !hasText(node.children))
+    if (open.control && !open.named && node?.type === 'part' && node.name !== 'select' && !node.block?.label && !hasText(node.children))
       report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
   };
 

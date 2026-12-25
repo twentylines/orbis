@@ -3,6 +3,7 @@ import { lists as knownLists } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import * as Tabs from '@radix-ui/react-tabs';
 import { createContext, use, useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useCluster } from '@/desktop/cluster';
@@ -11,6 +12,7 @@ import type { MenuLine } from '../shell/menu-lines';
 import { drawBarPart, MenuRow } from '../shell/bar-parts';
 import { statusOf, type Part } from '../shell/shell-parts';
 import type { PageControls } from './page-state';
+import { categoryName } from './theme-scope';
 
 type Table = Extract<ViewNode, { type: 'table' }>;
 type TabRow = Extract<ViewNode, { type: 'tabs' }>;
@@ -184,6 +186,8 @@ const sortWords: Record<string, string> = {
   cpu: 'Processor',
   memory: 'Memory',
   version: 'Version',
+  source: 'Store',
+  added: 'Date added',
 };
 type Option = { value: string; label: string };
 function Choices({
@@ -232,6 +236,7 @@ function ServerChoice({ classes }: { classes: string[] }) {
 }
 const all = 'all';
 function ListChoice({ node, controls, lists }: { node: Part; controls: PageControls; lists: Lists }) {
+  const { t } = useTranslation();
   const { of = '', by, classes } = node;
   if (by === 'sort') {
     const fields = Object.keys(knownLists[of as keyof typeof knownLists]?.fields ?? {}).filter((field) => Object.hasOwn(sortWords, field));
@@ -240,13 +245,15 @@ function ListChoice({ node, controls, lists }: { node: Part; controls: PageContr
         label="Sort by"
         value={controls.state.sorted?.[of]?.field ?? 'title'}
         options={fields.map((field) => ({ value: field, label: sortWords[field] ?? field }))}
-        change={(field) => controls.sort(of, { field, down: field === 'cpu' || field === 'memory' })}
+        change={(field) => controls.sort(of, { field, down: ['cpu', 'memory', 'added'].includes(field) })}
         classes={classes}
       />
     );
   }
   const found = new Map(
-    (lists[of] ?? []).flatMap(({ category, categoryId }) => (typeof categoryId === 'string' ? [[categoryId, String(category)]] : [])),
+    (lists[of] ?? []).flatMap(({ categoryId }) =>
+      typeof categoryId === 'string' ? categoryId.split(' ').map((id): [string, string] => [id, categoryName(id, t)]) : [],
+    ),
   );
   const options = [...found].map(([value, label]) => ({ value, label })).sort((left, right) => left.label.localeCompare(right.label));
   return (

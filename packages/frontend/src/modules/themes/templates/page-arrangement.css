@@ -72,6 +72,12 @@
   flex-direction: column;
   overflow: auto;
 }
+:where(.page-window .desktop-main > .page-arrangement > *) {
+  flex: none;
+}
+.page-arrangement > section[data-module]:empty {
+  display: none;
+}
 .page-tabs:not([data-own]) {
   display: flex;
   flex: 1;

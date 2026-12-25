@@ -62,7 +62,7 @@ export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translat
     ...(category && { category: categoryName(category, t), categoryId: category }),
   };
 }
-const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers'];
+const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers', 'catalogue'];
 
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {

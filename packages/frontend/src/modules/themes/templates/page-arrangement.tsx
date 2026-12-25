@@ -44,6 +44,12 @@ export function useFormat() {
 
 const covered = (nodes: readonly TemplateNode[]): string[] =>
   nodes.flatMap((node) => ('children' in node ? [...(node.type === 'tab' ? (node.categories ?? []) : []), ...covered(node.children)] : []));
+/** What a template opens itself with a button of its own. */
+const opensItself = (nodes: readonly TemplateNode[]): string[] =>
+  nodes.flatMap((node) => [
+    ...(node.type === 'part' && node.action === 'open-page' ? [(node.target ?? []).join('')] : []),
+    ...('children' in node ? opensItself(node.children) : []),
+  ]);
 const inWholeBefore = (names: ReadonlySet<string>) => [...names].filter((name) => name.endsWith('.live') || name === 'cores');
 
 /** Turns the checked template of a page, or of one of its categories, into its arrangement. `asset` finds the files of the theme. */
@@ -55,15 +61,30 @@ export function createPageArrangement(
 ): PageArrangement {
   const [page = ''] = name.split('.');
   const inside = new Set(placements(nodes).flatMap((node) => (node.type === 'module' && !node.as ? [node.name] : [])));
-  const tabbed = new Set(covered(nodes));
+  // The whole list of the store holds every category of it.
+  const catalogue = page === 'store' && name === page && namesIn(nodes).has('catalogue');
+  const tabbed = new Set([
+    ...covered(nodes),
+    ...(catalogue ? Object.keys(contract).filter((entry) => entry.startsWith('store.') && entry !== 'store.themes') : []),
+  ]);
+  const linked = new Set(opensItself(nodes));
   const lively = inWholeBefore(namesIn(nodes));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
-  function View({ modules, current, open, about }: PageArrangementProps) {
+  function View({ modules, current, open, about, address, app }: PageArrangementProps) {
     const root = useRef<HTMLDivElement>(null);
-    const place = usePageFrame()?.place;
+    const frame = usePageFrame();
+    const place = frame?.place;
+    const inUse = frame?.inUse;
     const navigate = useNavigate();
-    const controls = usePageState(name, nodes, current);
+    const addressOf = (target: string) => (address && target.startsWith(`${page}.`) ? address(target.slice(page.length + 1)) : pageAddress(target));
+    const controls = usePageState(
+      name,
+      nodes,
+      current,
+      addressOf,
+      catalogue && current && current !== 'apps' && current !== 'themes' ? current : undefined,
+    );
     const { state, view: chosenView, hidden } = controls;
     const opened = useMemo(() => openTabs(nodes, state), [nodes, state]);
     const names = useMemo(() => new Set([...namesIn(opened), ...lively]), [opened]);
@@ -79,7 +100,7 @@ export function createPageArrangement(
           })),
       [modules],
     );
-    const base = useThemeScope(opened, { values: { 'page.view': chosenView }, lists: { categories }, elsewhere: liveNames });
+    const base = useThemeScope(opened, { values: { ...app?.values, 'page.view': chosenView }, lists: { categories }, elsewhere: liveNames });
     const live = usePageReadings(names, base.lists.apps ?? noRows);
     const scope: TemplateScope = {
       ...base,
@@ -90,8 +111,11 @@ export function createPageArrangement(
     };
     const format = useFormat();
     const { press, able, question } = useTemplateActions();
-    const pressHere = ({ action, target, waits }: ViewAction) => {
+    const pressHere = ({ action, target: named, waits }: ViewAction) => {
       if (waits && needsTarget(action)) return undefined;
+      const target = named ?? (app && actions[action as ActionName]?.target === 'app' ? `app:${app.urn}` : undefined);
+      const category = target?.replace(/^category:/, '');
+      if (action === 'open-page' && address && category?.startsWith(`${page}.`)) return () => void navigate(addressOf(category));
       if (action === 'set-view' && target) return () => controls.setView(target);
       if (action === 'toggle-part' && target) return () => controls.togglePart(target);
       return press({ action, ...(target && { target }) });
@@ -113,15 +137,23 @@ export function createPageArrangement(
       ...drawn.flatMap((node) => (node.type === 'module' ? [node.name] : [])),
       ...[...inside].filter((entry) => !closed.has(entry)),
     ]);
-    const rest = available.filter(({ id }) => !there.has(`${page}.${id}`) && (about === undefined || id === about));
+    const left = available.filter(
+      ({ id }) =>
+        !there.has(`${page}.${id}`) &&
+        !linked.has(`${page}.${id}`) &&
+        !(catalogue && tabbed.has(`${page}.${id}`)) &&
+        (about === undefined || id === about),
+    );
+    const urgent = left.filter((module) => module.urgent);
+    const rest = left.filter((module) => !module.urgent);
     const byName = new Map(available.map((module) => [`${page}.${module.id}`, module]));
     // The theme draws this category itself. What Orbis has beyond that opens as Orbis draws it.
     const openRest =
       open &&
       ((id: string) => {
         if (!tabbed.has(`${page}.${id}`) && about === undefined) return open(id);
-        const address = pageAddress(`${page}.${id}`);
-        void navigate(`${address}${address.includes('?') ? '&' : '?'}${wholeModule}=${id}`);
+        const place = addressOf(`${page}.${id}`);
+        void navigate(`${place}${place.includes('?') ? '&' : '?'}${wholeModule}=${id}`);
       });
     const more = <More key="more" page={page} modules={rest} current={current} open={openRest} />;
     const lines =
@@ -131,13 +163,14 @@ export function createPageArrangement(
           <span part="menu.item.label">{label}</span>
         </DropdownMenuItem>
       ));
-    const hasSlot = usesSlot(opened, 'more');
+    const hasSlot = usesSlot(nodes, 'more');
     useEffect(() => {
-      if (!current) return;
+      const holds = root.current?.contains(document.activeElement);
+      if (!current || holds || inUse?.() === false) return;
       const target = root.current?.querySelector<HTMLElement>(`section[data-module="${CSS.escape(current)}"]`);
       target?.scrollIntoView({ block: 'start' });
       target?.focus({ preventScroll: true });
-    }, [current]);
+    }, [current, inUse]);
     useLayoutEffect(() => {
       if (!place) return;
       place.dataset.drawn = '';
@@ -168,6 +201,9 @@ export function createPageArrangement(
     );
     const contents = (
       <div ref={root} className="page-arrangement" data-page-template={name}>
+        {urgent.map((module) => (
+          <Contents key={module.id} page={page} module={module} />
+        ))}
         <TemplateView nodes={view} host={host} />
         {hasSlot ? null : more}
         {question}

@@ -48,22 +48,17 @@ interface IProps {
   metadata?: AppMetadata;
 }
 
-export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
+export type AppPanel = 'meta' | 'info' | 'resources' | 'operations' | 'backups' | 'logs' | 'user-config';
+
+/** What there is to see of an app, for the tabs of Orbis and for a theme that places each part itself. */
+export function useAppPanels({ info, app, metadata }: IProps): { metaTabId: string; installed: boolean; panels: Record<AppPanel, React.ReactNode> } {
   const { t } = useTranslation();
 
   const urn = extractAppUrn(info.urn as AppUrn);
   const isUserApp = urn.appStoreId === '_user';
   const metaTabId = isUserApp ? 'notes' : 'description';
 
-  const [params, setParams] = useSearchParams();
-  const location = useLocation();
-  const preview = useStorePreview();
   const installed = Boolean(app && app.status !== 'missing');
-  const allowedTabs = installed
-    ? [metaTabId, 'info', 'backups', 'logs', 'user-config', 'resources', 'operations']
-    : [metaTabId, 'info', 'operations'];
-  const requestedTab = params.get('tab') || metaTabId;
-  const currentTab = allowedTabs.includes(requestedTab) ? requestedTab : metaTabId;
   const [isEditing, setIsEditing] = React.useState(false);
   const [meta, setMeta] = React.useState(info.description);
   const schemaVersion = metadata?.composeSchemaVersion;
@@ -82,50 +77,9 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
 
   useUnsavedWork(isEditing && meta !== info.description && !saveMetaMutation.isPending, { keepsTabs: true });
 
-  const handleTabChange = (newTab: string) => {
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        next.set('tab', newTab);
-        return next;
-      },
-      {
-        preventScrollReset: true,
-        state:
-          preview?.nextHistory() ??
-          (location.pathname.startsWith('/app-store/')
-            ? nextStorePreviewHistory(location.state as StorePreviewHistory | null, location.search, true)
-            : location.state),
-      },
-    );
-  };
-
-  return (
-    <Tabs className="app-detail-tabs" value={currentTab} onValueChange={handleTabChange} orientation="horizontal">
-      <TabsList aria-label="Application sections">
-        <TabsTrigger value={metaTabId}>{isUserApp ? t('APP_DETAILS_NOTES') : t('APP_DETAILS_DESCRIPTION')}</TabsTrigger>
-        <TabsTrigger value="resources" disabled={!installed}>
-          Resources
-        </TabsTrigger>
-        <TabsTrigger value="operations">Operations</TabsTrigger>
-        <TabsTrigger value="backups" disabled={!installed}>
-          {t('APP_BACKUPS_TAB_TITLE')}
-        </TabsTrigger>
-        <TabsTrigger value="logs" disabled={!installed}>
-          {t('APP_LOGS_TAB_TITLE')}
-        </TabsTrigger>
-        <TabsTrigger value="user-config" disabled={!installed}>
-          {t('APP_FILES_TAB_TITLE')}
-        </TabsTrigger>
-        <TabsTrigger value="info">{t('APP_DETAILS_BASE_INFO')}</TabsTrigger>
-      </TabsList>
-      <TabsContent value="resources">
-        <ContainerResources appUrn={info.urn} />
-      </TabsContent>
-      <TabsContent value="operations">
-        <AppOperations appUrn={info.urn} />
-      </TabsContent>
-      <TabsContent value={metaTabId}>
+  const panels: Record<AppPanel, React.ReactNode> = {
+    meta: (
+      <>
         {info.deprecated && (
           <Alert variant="danger" className="mb-4">
             <AlertIcon>
@@ -197,13 +151,10 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
             </Suspense>
           </div>
         </div>
-      </TabsContent>
-      <TabsContent value="backups">
-        <Suspense fallback={<output className="app-panel-loading">Loading application details…</output>}>
-          <AppBackups info={info} status={app?.status ?? 'missing'} />
-        </Suspense>
-      </TabsContent>
-      <TabsContent value="info">
+      </>
+    ),
+    info: (
+      <>
         <DataGrid>
           <DataGridItem title={t('APP_DETAILS_SOURCE_CODE')}>
             <a target="_blank" rel="noreferrer" className="app-detail-link" href={info.source}>
@@ -244,8 +195,27 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
             </DataGridItem>
           )}
         </DataGrid>
-      </TabsContent>
-      <TabsContent value="logs">
+      </>
+    ),
+    resources: (
+      <>
+        <ContainerResources appUrn={info.urn} />
+      </>
+    ),
+    operations: (
+      <>
+        <AppOperations appUrn={info.urn} />
+      </>
+    ),
+    backups: (
+      <>
+        <Suspense fallback={<output className="app-panel-loading">Loading application details…</output>}>
+          <AppBackups info={info} status={app?.status ?? 'missing'} />
+        </Suspense>
+      </>
+    ),
+    logs: (
+      <>
         {app?.status === 'running' ? (
           <Suspense fallback={<output className="app-panel-loading">Loading application details…</output>}>
             <AppLogs key={info.urn} appUrn={info.urn} />
@@ -257,14 +227,78 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
             <a href="/settings?tab=logs">Open instance logs</a>
           </div>
         )}
-      </TabsContent>
-      <TabsContent value="user-config">
+      </>
+    ),
+    'user-config': (
+      <>
         {app && (
           <Suspense fallback={<output className="app-panel-loading">Loading application details…</output>}>
             <AppUserConfig info={info} />
           </Suspense>
         )}
-      </TabsContent>
+      </>
+    ),
+  };
+  return { metaTabId, installed, panels };
+}
+
+export const AppDetailsTabs = (props: IProps) => {
+  const { t } = useTranslation();
+  const isUserApp = extractAppUrn(props.info.urn as AppUrn).appStoreId === '_user';
+  const { metaTabId, installed, panels } = useAppPanels(props);
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const preview = useStorePreview();
+  const allowedTabs = installed
+    ? [metaTabId, 'info', 'backups', 'logs', 'user-config', 'resources', 'operations']
+    : [metaTabId, 'info', 'operations'];
+  const requestedTab = params.get('tab') || metaTabId;
+  const currentTab = allowedTabs.includes(requestedTab) ? requestedTab : metaTabId;
+
+  const handleTabChange = (newTab: string) => {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.set('tab', newTab);
+        return next;
+      },
+      {
+        preventScrollReset: true,
+        state:
+          preview?.nextHistory() ??
+          (location.pathname.startsWith('/app-store/')
+            ? nextStorePreviewHistory(location.state as StorePreviewHistory | null, location.search, true)
+            : location.state),
+      },
+    );
+  };
+
+  return (
+    <Tabs className="app-detail-tabs" value={currentTab} onValueChange={handleTabChange} orientation="horizontal">
+      <TabsList aria-label="Application sections">
+        <TabsTrigger value={metaTabId}>{isUserApp ? t('APP_DETAILS_NOTES') : t('APP_DETAILS_DESCRIPTION')}</TabsTrigger>
+        <TabsTrigger value="resources" disabled={!installed}>
+          Resources
+        </TabsTrigger>
+        <TabsTrigger value="operations">Operations</TabsTrigger>
+        <TabsTrigger value="backups" disabled={!installed}>
+          {t('APP_BACKUPS_TAB_TITLE')}
+        </TabsTrigger>
+        <TabsTrigger value="logs" disabled={!installed}>
+          {t('APP_LOGS_TAB_TITLE')}
+        </TabsTrigger>
+        <TabsTrigger value="user-config" disabled={!installed}>
+          {t('APP_FILES_TAB_TITLE')}
+        </TabsTrigger>
+        <TabsTrigger value="info">{t('APP_DETAILS_BASE_INFO')}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="resources">{panels.resources}</TabsContent>
+      <TabsContent value="operations">{panels.operations}</TabsContent>
+      <TabsContent value={metaTabId}>{panels.meta}</TabsContent>
+      <TabsContent value="backups">{panels.backups}</TabsContent>
+      <TabsContent value="info">{panels.info}</TabsContent>
+      <TabsContent value="logs">{panels.logs}</TabsContent>
+      <TabsContent value="user-config">{panels['user-config']}</TabsContent>
     </Tabs>
   );
 };

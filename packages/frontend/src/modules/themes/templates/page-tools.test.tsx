@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { processRows, record } from './page-readings';
+import { catalogueRows, processRows, record } from './page-readings';
 import { readKept, usePageState } from './page-state';
 
 vi.mock('../active-look', () => ({ useLook: () => ({ id: 'trial' }) }));
@@ -63,4 +63,30 @@ test('a process in both lists of the host is shown once, as a share of the whole
   const process = { pid: 4, name: 'orbis', cpuPercent: 50, memoryBytes: 10 };
   const data = { available: true, byMemory: [process], byCpu: [process] } as unknown as Parameters<typeof processRows>[0];
   expect(processRows(data, 4)).toEqual([{ id: 'process:4', title: 'orbis', pid: 4, cpu: 12.5, memory: 10 }]);
+});
+
+test('the catalogue says what is here and where it comes from, and leaves out what it does not know', () => {
+  const app = {
+    urn: 'plex:runtipi',
+    id: 'plex',
+    name: 'Plex',
+    short_desc: '',
+    categories: ['media', 'music'],
+    store: 'runtipi',
+    created_at: 0,
+  } as unknown as Parameters<typeof catalogueRows>[0][number];
+  const rows = (installed: string[]) => catalogueRows([app], new Set(installed), (category) => category.toUpperCase());
+  expect(rows([])).toEqual([
+    {
+      id: 'app:plex:runtipi',
+      title: 'Plex',
+      icon: 'plex:runtipi',
+      category: 'MEDIA',
+      categoryId: 'media music',
+      source: 'Runtipi',
+      installed: false,
+      state: 'Not installed',
+    },
+  ]);
+  expect(rows(['app:plex:runtipi'])[0]).toMatchObject({ installed: true, state: 'Installed' });
 });

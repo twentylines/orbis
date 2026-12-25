@@ -69,7 +69,9 @@ export type WidgetSize = (typeof widgetSizes)[number];
 export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks'] as const;
 export type PageName = (typeof pages)[number];
 
-type Module = { kind: ModuleKind; page?: PageName; label: string; about: string };
+type Module = { kind: ModuleKind; page?: PageName | 'app'; label: string; about: string };
+const app = (label: string, about: string) => ({ kind: 'collection', page: 'app', label, about }) as const;
+const apps = (label: string, about: string) => ({ kind: 'collection', page: 'apps', label, about }) as const;
 const settings = (label: string, about: string) => ({ kind: 'collection', page: 'settings', label, about }) as const;
 const home = (label: string, about: string) => ({ kind: 'collection', page: 'home', label, about }) as const;
 const monitor = (label: string, about: string) => ({ kind: 'collection', page: 'monitor', label, about }) as const;
@@ -83,6 +85,22 @@ export const modules = {
   'home.status': home('System status', 'Processor, memory, storage and network now.'),
   'home.operations': home('Recent operations', 'The latest installs, updates and backups.'),
   'home.attention': home('Needs attention', 'Stopped apps, updates and health warnings.'),
+  'home.widgets': home('Widgets', 'The widgets somebody added to Home.'),
+  'apps.library': apps('Apps and links', 'Installed apps and external links as Orbis lists them, with everything to do for several at once.'),
+  'apps.docker': apps('Other Docker apps', 'What runs in Docker without Orbis.'),
+  'apps.paired': apps('Apps on paired servers', 'Only there with a paired server.'),
+  'app.notices': app(
+    'Notices',
+    'What this app needs to be told now: a restart, an unfinished update, one in progress. Orbis puts it on top when it is left out.',
+  ),
+  'app.actions': app('Actions', 'The buttons of Orbis for this app, also those a theme has no action for.'),
+  'app.about': app('Description', 'What the app is, or the notes of a custom one.'),
+  'app.details': app('Details', 'Source, port, categories and architectures.'),
+  'app.resources': app('Resources', 'What its containers use.'),
+  'app.operations': app('Operations', 'What was done with it.'),
+  'app.backups': app('Backups', 'Its backups, to restore or delete.'),
+  'app.logs': app('Logs', 'What its containers write.'),
+  'app.files': app('Files', 'Its own configuration files.'),
   'settings.general': settings('General', 'Server and network.'),
   'settings.customise': settings('Customisation', 'Colours and workspace.'),
   'settings.store': settings('Store', 'Sources and app updates.'),
@@ -131,8 +149,8 @@ export const modules = {
 export type ModuleName = keyof typeof modules;
 
 /** The pages with every category that can open as a window of its own, and the page of one app. */
-type CategoryName = Exclude<ModuleName, `home.${string}`>;
-const categoryNames = (Object.keys(modules) as ModuleName[]).filter((name): name is CategoryName => !name.startsWith('home.'));
+type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}`>;
+export const categoryNames = (Object.keys(modules) as ModuleName[]).filter((name): name is CategoryName => !/^(?:home|apps?)\./.test(name));
 export type PageTemplate = `page.${PageName | CategoryName | 'app'}`;
 export const pageTemplates: readonly PageTemplate[] = [...pages, 'app' as const, ...categoryNames].map((name) => `page.${name}` as const);
 
@@ -184,7 +202,7 @@ export const blockAttributes = [
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
-export const templatesToCome: readonly TemplateName[] = ['page.home', 'page.apps', 'page.app'];
+export const templatesToCome: readonly TemplateName[] = [];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
@@ -730,7 +748,8 @@ export type PresentationName = keyof typeof presentation;
 
 const sequences = ['startup', 'shutdown'] as const;
 const ask = ['question'] as const;
-const ofApp = ['menu.app'] as const;
+const ofApp = ['menu.app', 'page.app'] as const;
+const onApp = ['page.app'] as const;
 const ofWindow = ['menu.window'] as const;
 
 type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; values?: readonly string[] };
@@ -749,6 +768,7 @@ export const data = {
   'app.title': { type: 'text', in: ofApp, about: 'The name of the app this is about.' },
   'app.icon': { type: 'image', in: ofApp, about: 'Its logo.' },
   'app.status': { type: 'text', in: ofApp, about: 'What it is doing, such as running or stopped.' },
+  'app.state': { type: 'text', in: ofApp, about: 'The same in words, "Not installed" for an app of the store.' },
   'app.category': { type: 'text', in: ofApp, about: 'Its first category.' },
   'app.version': { type: 'text', in: ofApp, about: 'The version that is installed.' },
   'app.running': { type: 'flag', in: ofApp, about: 'It runs.' },
@@ -756,6 +776,12 @@ export const data = {
   'app.update': { type: 'flag', in: ofApp, about: 'It has an update.' },
   'app.pinned': { type: 'flag', in: ofApp, about: 'The account has pinned it.' },
   'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
+  'app.detail': { type: 'text', in: onApp, about: 'What it is, in one line.' },
+  'app.latest': { type: 'text', in: onApp, about: 'The version it can be updated to. Absent when it is current.' },
+  'app.author': { type: 'text', in: onApp, about: 'Who made it.' },
+  'app.source': { type: 'text', in: onApp, about: 'The store it comes from.' },
+  'app.address': { type: 'text', in: onApp, about: 'Where it opens. Absent while it does not run.' },
+  'app.installed': { type: 'flag', in: onApp, about: 'It is installed. Without it this page shows an app of the store.' },
   'window.address': { type: 'text', in: frame, about: 'Where the page is, for example Settings › Security.' },
   'question.title': { type: 'text', in: ask, about: 'What is asked.' },
   'question.text': { type: 'text', in: ask, about: 'The explanation. Can be absent.' },
@@ -906,6 +932,12 @@ export const lists = {
     fields: { title: 'text', percent: 'percent', speed: 'text', received: 'rate', sent: 'rate', state: 'text', live: 'series' },
   },
   sensors: { about: 'Temperatures.', in: inPages, limit: 64, fields: { title: 'text', temperature: 'temperature', detail: 'text' } },
+  catalogue: {
+    about: 'Every app of the stores this server uses. {state} is "Installed" for the ones that are here.',
+    in: inPages,
+    limit: 2000,
+    fields: { title: 'text', icon: 'image', detail: 'text', category: 'text', source: 'text', state: 'text', installed: 'flag', added: 'date' },
+  },
   servers: {
     about: 'This server and the paired ones.',
     in: inPages,
@@ -951,13 +983,14 @@ export const shellLists: readonly ListName[] = [
   'running',
   'network',
   'sensors',
+  'catalogue',
   'servers',
 ];
 /** Lists whose entries are apps. An action for an app needs no target inside them. */
 export const appLists: readonly string[] = ['apps', 'pinned', 'frequent', 'running'];
 /** What an action needs, and the lists whose entries are just that. */
 export const targetLists: Record<string, readonly string[]> = {
-  app: appLists,
+  app: [...appLists, 'catalogue'],
   link: ['links'],
   server: ['servers'],
   'page or module': ['pages', 'categories'],
@@ -983,7 +1016,7 @@ export const actions = {
   'uninstall-app': { target: 'app', about: 'Removes an app after a question.' },
   'pin-app': { target: 'app', about: 'Pins an app.' },
   'unpin-app': { target: 'app', about: 'Takes the pin away.' },
-  'install-app': { target: 'app', about: 'Shows an app of the store, ready to install.' },
+  'install-app': { target: 'app', about: 'Asks for the options of an app of the store and installs it.' },
   'add-app': { target: null, about: 'Adds an app that is in no store.' },
   'add-link': { target: null, about: 'Adds an external link.' },
   'open-link': { target: 'link', about: 'Opens an external link in a new tab. Only inside <repeat items="links">.' },

@@ -55,7 +55,14 @@ export type PageControls = {
 };
 
 /** Everything somebody can choose on a page that a theme draws. The address decides about tabs that stand for a category. */
-export function usePageState(name: string, nodes: readonly TemplateNode[], current: string | null | undefined): PageControls {
+export function usePageState(
+  name: string,
+  nodes: readonly TemplateNode[],
+  current: string | null | undefined,
+  addressOf: (category: string) => string = pageAddress,
+  /** What the address asks the list of the store for. */
+  wanted?: string,
+): PageControls {
   const place = `${useLook()?.id ?? 'orbis'}/${name}`;
   const { key, pathname, search } = useLocation();
   const navigate = useNavigate();
@@ -66,6 +73,11 @@ export function usePageState(name: string, nodes: readonly TemplateNode[], curre
   const [chosen, setChosen] = useState<Record<string, string>>({});
   const [sorted, setSorted] = useState<Record<string, Sorting>>({});
   const [found, setFound] = useState<Record<string, { text?: string; category?: string }>>({});
+  const [asked, setAsked] = useState<string>();
+  if (wanted !== asked) {
+    setAsked(wanted);
+    if (wanted) setFound((before) => ({ ...before, catalogue: { ...before.catalogue, category: wanted } }));
+  }
   const change = useCallback(
     (next: (before: Kept) => Kept) =>
       setKept((before) => {
@@ -100,7 +112,7 @@ export function usePageState(name: string, nodes: readonly TemplateNode[], curre
     openTab: (id, tab) => {
       const category = rows.find((row) => row.id === id)?.categories[tab]?.[0];
       setPicked((before) => ({ ...before, [id]: { tab, at: category ? '' : key } }));
-      const address = category && pageAddress(category);
+      const address = category && addressOf(category);
       if (address && address !== pathname + search) void navigate(address, { replace: true, preventScrollReset: true });
     },
   };

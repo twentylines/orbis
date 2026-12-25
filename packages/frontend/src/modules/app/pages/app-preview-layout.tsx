@@ -1,4 +1,5 @@
 import { useDrafts } from '@/desktop/page-frame';
+import { usePageArrangement } from '@/desktop/page-modules';
 import { useDockBack } from '@/desktop/dock-back';
 import { catalogueReturnEvent } from '@/desktop/catalogue-return';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
@@ -33,7 +34,21 @@ function alignCatalogueCard(catalogue: HTMLElement, card: HTMLElement, previousT
   catalogue.scrollTop += top - wanted;
 }
 
-export function AppPreviewLayout({ source, selected, children }: { source: 'store' | 'installed'; selected: string | null; children: ReactNode }) {
+type LayoutProps = { source: 'store' | 'installed'; selected: string | null; children: ReactNode };
+
+/** A page that a theme draws has its window for itself, so the list and the app do not stand beside each other. */
+export function AppPreviewLayout(props: LayoutProps) {
+  const app = usePageArrangement('app');
+  const list = usePageArrangement(props.source === 'store' ? 'store' : 'apps');
+  return app || list ? <OnePage {...props} /> : <SplitLayout {...props} />;
+}
+
+function OnePage({ selected, children }: LayoutProps) {
+  const outlet = useOutlet();
+  return selected ? <Suspense fallback={<DelayedRouteLoading label="Loading app…" />}>{outlet}</Suspense> : children;
+}
+
+function SplitLayout({ source, selected, children }: LayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const split = useDesktopWindows();

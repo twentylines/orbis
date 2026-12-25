@@ -35,7 +35,8 @@ export type InstalledApp = MyAppsDto['installed'][number];
 /** Something Orbis asks or shows before it does it. */
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
-  | { kind: 'add-link'; app?: undefined };
+  | { kind: 'add-link'; app?: undefined }
+  | { kind: 'install'; urn: string; app?: undefined };
 /** Set by a workspace that has a place for these questions, so that they outlive the menu they came from. */
 export const AskAppContext = createContext<((question: AppQuestion) => void) | null>(null);
 
@@ -102,7 +103,7 @@ export function useTemplateActions(given?: ShellActions): {
       const details = (tab = '') => navigate(`/apps/${place(info.urn)}${tab && `?tab=${tab}`}`);
       const launchUrl = address(found);
       const request = { ...info, ...(launchUrl && { launchUrl }) };
-      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link'>) => {
+      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link' | 'install'>) => {
         if (outer) outer({ kind, app: found });
         else if (kind === 'start' || kind === 'stop' || kind === 'restart') askHere({ kind, app: found });
         else if (kind === 'update') navigate(`/apps/${place(info.urn)}/update`);
@@ -182,12 +183,20 @@ export function useTemplateActions(given?: ShellActions): {
     };
     return ({ action, target: written = '' }: ViewAction) => {
       const target = written.replace(/^(?:app|link|page|category|server):/, '');
-      if (isAppAction(action)) return possible(action, target) ? () => void run(action, target).catch(failed) : undefined;
+      if (isAppAction(action)) {
+        // An entry of the store that is not installed has a page and nothing else.
+        const stranger = written.startsWith('app:') && client.getQueryData(getInstalledAppsOptions().queryKey) && !known(target);
+        if (stranger ? action !== 'app-details' : !possible(action, target)) return undefined;
+        return () => void run(action, target).catch(failed);
+      }
       switch (action) {
         case 'open-page':
           return () => navigate(pageAddress(target));
         case 'install-app':
-          return known(target) ? undefined : () => navigate(`/app-store/${place(target)}`);
+          if (known(target)) return undefined;
+          return outer && user.operator && target.includes(':')
+            ? () => outer({ kind: 'install', urn: target })
+            : () => navigate(`/app-store/${place(target)}`);
         case 'open-link':
           return () => void openLink(target).catch(() => toast.error('The links could not be read. Try again.'));
         case 'add-app':

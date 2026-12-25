@@ -1,11 +1,13 @@
-import type { PageName } from '@runtipi/common/schemas/theme/registry';
+import type { PageName as Pages } from '@runtipi/common/schemas/theme/registry';
 import { IconChevronLeft } from '@tabler/icons-react';
 import { useEffect, useId, useRef } from 'react';
 import { useLocation } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { useDockBack } from './dock-back';
 import { usePageFrame } from './page-frame';
-import { usePageArrangement, type PageArrangement, type PageModule } from './page-modules';
+import { usePageArrangement, type PageArrangement, type PageArrangementProps, type PageModule } from './page-modules';
+
+type PageName = Pages | 'app';
 
 export type Shown = { arrangement: PageArrangement | null; alone: string | null };
 
@@ -36,7 +38,9 @@ export function ShownModules({
   current,
   open,
   back,
-}: {
+  address,
+  app,
+}: Pick<PageArrangementProps, 'address' | 'app'> & {
   page: PageName;
   shown: Shown;
   modules: readonly PageModule[];
@@ -47,13 +51,13 @@ export function ShownModules({
   const title = useId();
   const section = useRef<HTMLElement>(null);
   const windowed = usePageFrame()?.only !== undefined;
-  const drawn = usePageArrangement(`${page}.${alone ?? ''}`);
+  const drawn = usePageArrangement(`${page as Pages}.${alone ?? ''}`);
   const whole = new URLSearchParams(useLocation().search).get(wholeModule) === alone;
   const docked = useDockBack(alone !== null && !windowed ? back.label : null, back.run);
   useEffect(() => {
     if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus();
   }, [alone, windowed]);
-  if (alone === null) return arrangement ? <arrangement.View modules={modules} current={current} open={open} /> : null;
+  if (alone === null) return arrangement ? <arrangement.View modules={modules} current={current} open={open} {...{ address, app }} /> : null;
   const module = modules.find(({ id, available }) => available && id === alone);
   if (drawn && module && !whole) return <drawn.View modules={modules} current={null} open={open} about={alone} />;
   return (

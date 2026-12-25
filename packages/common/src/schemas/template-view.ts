@@ -164,7 +164,7 @@ function pageLists(nodes: readonly TemplateNode[], scope: TemplateScope) {
     const words = plainWord(text).split(/\s+/).filter(Boolean);
     const sort = sortOf(name);
     let list = rowsOf(scope, name).filter(({ values }) => {
-      if (category && values.categoryId !== category) return false;
+      if (category && !String(values.categoryId).split(' ').includes(category)) return false;
       const all = plainWord([values.title, values.detail, values.category].filter((entry) => typeof entry === 'string').join(' '));
       return words.every((word) => all.includes(word));
     });

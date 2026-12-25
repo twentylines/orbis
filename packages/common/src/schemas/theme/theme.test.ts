@@ -456,10 +456,15 @@ describe('a whole folder', () => {
     ]);
   });
 
-  it('says which templates are not shown yet', () => {
-    const { ok, messages } = folder({ 'theme.json': minimal, 'templates/page.home.html': '<p>x</p>', 'templates/page.tasks.html': '<p>x</p>' });
+  it('takes a template for every page, and for the page of one app', () => {
+    const { ok, messages } = folder({
+      'theme.json': minimal,
+      'templates/page.home.html': '<module name="home.widgets"/>',
+      'templates/page.apps.html': '<module name="apps.docker"/>',
+      'templates/page.app.html': '<p>{app.title}</p><module name="app.logs"/><part name="button" action="restart-app">Restart</part>',
+    });
     expect(ok).toBe(true);
-    expect(messages).toMatchObject([{ level: 'warning', file: 'templates/page.home.html', message: 'This Orbis does not show this template yet.' }]);
+    expect(messages).toEqual([]);
   });
 
   it.each([

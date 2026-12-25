@@ -2,6 +2,7 @@ import { readJson, type JsonNode } from './json.js';
 import { parseVersion } from './version.js';
 import { assetPath, createReport, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
+  categoryNames,
   currentName,
   engineHere,
   iconNames,
@@ -462,7 +463,7 @@ function readOwnLimits(entry: JsonNode | undefined, report: Report): OwnLimits {
   return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined));
 }
 
-const windowNames: readonly string[] = [...pages, 'app', ...Object.keys(modules)];
+const windowNames: readonly string[] = [...pages, 'app', ...categoryNames];
 function readWindows(entry: JsonNode | undefined, report: Report): Record<string, WindowLook> {
   const found: [string, WindowLook][] = [];
   for (const [name, { key, node }] of readObject(entry, 'windows', report)) {

@@ -1,9 +1,13 @@
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import type { HostProcesses } from '@runtipi/common/schemas/host-processes';
+import { lists as knownLists } from '@runtipi/common/schemas/theme/registry';
 import { orbisServiceLabel } from '@runtipi/common/schemas/container-telemetry';
 import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
+import type { SearchAppsDto } from '@/api-client';
+import { searchAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useCluster } from '@/desktop/cluster';
 import { useServerPath } from '@/desktop/cluster-data';
 import { appDockerHealth } from '@/desktop/container-health';
@@ -14,7 +18,9 @@ import { readJson } from '@/lib/dashboard-json';
 import { useHostReadings } from '@/modules/dashboard/components/host-devices';
 import { sensorOptions } from '@/modules/dashboard/components/use-system-health';
 import { statusNetwork, usagePercent } from '@/modules/dashboard/components/system-readings';
+import { storeLabel } from '@/modules/app/components/app-source/app-source';
 import { useConnectionStore } from '@/stores/connection-store';
+import { categoryName } from './theme-scope';
 
 type Values = Record<string, WidgetValue | undefined>;
 export type Readings = { values: Values; lists: Record<string, WidgetRow[]>; readings: number };
@@ -49,6 +55,7 @@ export const liveNames: ReadonlySet<string> = new Set([
   'containers',
   'containers.count',
   'running',
+  'catalogue',
   'sensors',
   'servers',
 ]);
@@ -150,6 +157,25 @@ export function processRows(data: HostProcesses | undefined, cores: number): Wid
   );
 }
 
+export function catalogueRows(found: SearchAppsDto['data'], installed: ReadonlySet<string>, nameOf: (category: string) => string): WidgetRow[] {
+  return found.map(({ urn, name, short_desc, categories, store, created_at, ...app }) => {
+    const here = app.installed === true || installed.has(`app:${urn}`);
+    const [first] = categories;
+    return row({
+      id: `app:${urn}`,
+      title: name,
+      icon: urn,
+      detail: short_desc || undefined,
+      category: first && nameOf(first),
+      categoryId: categories.join(' ') || undefined,
+      source: store && storeLabel(store),
+      installed: here,
+      state: here ? 'Installed' : 'Not installed',
+      added: created_at > 0 ? created_at : undefined,
+    });
+  });
+}
+
 const sum = (numbers: (number | null)[]) => {
   const found = numbers.filter((number) => number !== null);
   return found.length ? found.reduce((all, number) => all + number, 0) : undefined;
@@ -179,6 +205,17 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
   }).data;
   const containers = useContainerTelemetry('metrics', ofContainers).data?.containers;
   const sensors = useQuery(sensorOptions(visible && names.has('sensors'), paths('/api/system/host-sensors'))).data;
+  const { t } = useTranslation();
+  const found = useQuery({
+    ...searchAppsOptions({ query: { pageSize: knownLists.catalogue.limit } }),
+    enabled: names.has('catalogue'),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
+  }).data?.data;
+  const catalogue = useMemo(
+    () => catalogueRows(found ?? [], new Set(apps.map(({ id }) => String(id))), (category) => categoryName(category, t)),
+    [found, apps, t],
+  );
   const cores = sample?.cpu.perCorePercent.length ?? 1;
   const here = !selectedServer || selectedServer.local;
 
@@ -233,6 +270,7 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
       processes: processList,
       containers: containerList,
       running: runningList,
+      catalogue,
       sensors: sensors?.available
         ? sensors.temperatures.map(({ id, label, chip, celsius }) =>
             row({ id: `sensor:${id}`, title: label, detail: chip, temperature: known(celsius) }),

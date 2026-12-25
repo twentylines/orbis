@@ -129,3 +129,20 @@ test('opening a category from More mounts only the visible panel', async () => {
   expect(view.getAllByLabelText('Draft security')).toHaveLength(1);
   expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull();
 });
+
+test('what a template opens with its own button is not listed again, and a place for the rest may stand in a closed tab', () => {
+  const linked = render(<Settings arrangement={arrange('<part name="button" action="open-page" target="settings.logs">Logs</part>')} />, {
+    wrapper: MemoryRouter,
+  });
+  const listed = names(linked.container.querySelectorAll('.page-more [data-module]'));
+  expect(listed).toContain('security');
+  expect(listed).not.toContain('logs');
+  cleanup();
+  const tabs = render(
+    <Settings arrangement={arrange('<tabs><tab label="One"><p>one</p></tab><tab label="Rest"><slot name="more"/></tab></tabs>')} />,
+    { wrapper: MemoryRouter },
+  );
+  expect(tabs.container.querySelector('.page-more')).toBeNull();
+  fireEvent.mouseDown(tabs.getByRole('tab', { name: 'Rest' }), { button: 0 });
+  expect(tabs.container.querySelector('.page-more')).toBeTruthy();
+});

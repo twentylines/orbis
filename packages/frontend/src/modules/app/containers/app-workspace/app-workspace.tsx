@@ -1,6 +1,7 @@
 import { useStorePreview } from '../../pages/store-preview-context';
 import { nextStorePreviewHistory, type StorePreviewHistory } from '../../pages/store-preview-navigation';
 import { useDockBack } from '@/desktop/dock-back';
+import { usePageArrangement } from '@/desktop/page-modules';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { appHealthSnapshot, displayedAppStatus } from '@/desktop/container-health';
 import { useAppContext } from '@/context/app-context';
@@ -8,7 +9,7 @@ import { useContainerTelemetry } from '@/desktop/containers';
 import { taskIsActive, useTasks } from '@/desktop/tasks';
 import type { AppDetails, AppInfo, AppMetadata } from '@/types/app.types';
 import { IconActivity, IconArrowLeft } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppStatus } from '../../components/app-status/app-status';
@@ -19,9 +20,21 @@ import './app-workspace.css';
 import { AppSource, AppStoreName } from '../../components/app-source/app-source';
 import { AppCatalogueDetails } from '../../components/store-discover/app-catalogue-details';
 
-type Props = { info: AppInfo; app?: AppDetails | null; metadata: AppMetadata; logo?: ReactNode };
+export type Props = { info: AppInfo; app?: AppDetails | null; metadata: AppMetadata; logo?: ReactNode };
 
-export function AppWorkspace({ info, app, metadata, logo }: Props) {
+const DrawnApp = lazy(() => import('./drawn-app'));
+
+export function AppWorkspace(props: Props) {
+  const arrangement = usePageArrangement('app');
+  if (!arrangement) return <OwnWorkspace {...props} />;
+  return (
+    <Suspense fallback={null}>
+      <DrawnApp {...props} />
+    </Suspense>
+  );
+}
+
+function OwnWorkspace({ info, app, metadata, logo }: Props) {
   const { userSettings, user } = useAppContext();
   const { t } = useTranslation();
   const location = useLocation();
