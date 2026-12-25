@@ -11,6 +11,7 @@ import type { AppStatus } from '@/core/database/drizzle/types';
 import { SystemEventsQueue } from '../queue/entities/system-events';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppJobService } from './services/app-job.service';
+import { appsAreMoved } from '@/common/app-changes';
 import { readInstallHold } from './install-request-receipt';
 
 const TRANSITIONAL_STATES: AppStatus[] = [
@@ -63,6 +64,8 @@ export class AppStatusSyncService {
       this.logger.debug('Starting app status sync');
 
       const apps = await this.appRepository.getApps();
+      if (await appsAreMoved())
+        return { success: true, message: 'The app data is being moved', syncedCount: 0, skippedCount: apps.length, totalApps: apps.length };
       const containers = await this.docker.listContainers({
         all: true,
         filters: { label: ['runtipi.managed=true'] },

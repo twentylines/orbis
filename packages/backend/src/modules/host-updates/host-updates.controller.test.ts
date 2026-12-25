@@ -2,7 +2,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthService } from '../auth/auth.service';
 import { sentinelFixture } from '../system-reset/recovery-session.fixture';
@@ -11,6 +11,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesController } from './host-updates.controller';
 import { HostUpdatesService } from './host-updates.service';
 import { HostUpdatesGuard } from './host-updates.guard';
@@ -22,6 +23,8 @@ describe('host update authorization', () => {
   const hostUpdates = mock<HostUpdatesService>();
   const downgrades = mock<OrbisDowngradeService>();
   const logger = mock<LoggerService>();
+  const restartAllApps = vi.fn(async () => {});
+  const settle = vi.fn(async (_: string, restart: () => Promise<void>) => restart());
 
   it('limits private access setup and sign-in links to the operator session', async () => {
     const route = '/host-updates/tailscale/setup';
@@ -54,6 +57,67 @@ describe('host update authorization', () => {
       .expect('Cache-Control', /no-store/)
       .expect(200);
     expect(hostUpdates.tailscaleSetup).toHaveBeenLastCalledWith(false);
+  });
+
+  it('passes a move of the app data on only from an operator session and with one exact field', async () => {
+    const route = '/host-updates/app-data';
+    const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
+    const server = app.getHttpServer();
+    const actions = [
+      ['check', { folder: '/mnt/disk' }, 200],
+      ['move', { folder: '/mnt/disk' }, 202],
+      ['cancel', { id: 'one' }, 202],
+      ['old/remove', { path: '/srv/orbis/app-data' }, 202],
+    ] as const;
+    for (const Authorization of ['Bearer guest-session', 'Bearer fixture-cli'])
+      await request(server)
+        .get(route)
+        .set({ ...headers, Authorization })
+        .expect(403);
+    for (const [action, body] of actions) {
+      for (const change of [{ Authorization: 'Bearer guest-session' }, { Authorization: 'Bearer fixture-cli' }, { Origin: 'https://other.example' }])
+        await request(server)
+          .post(`${route}/${action}`)
+          .set({ ...headers, ...change })
+          .send(body)
+          .expect(403);
+      for (const wrong of [{}, { ...body, force: true }, { [Object.keys(body)[0] as string]: 5 }, { [Object.keys(body)[0] as string]: ' ' }])
+        await request(server).post(`${route}/${action}`).set(headers).send(wrong).expect(400);
+    }
+    const [goOn, settled] = [`${route}/go-on`, `${route}/settle`];
+    for (const [action, body] of [
+      [goOn, { copy: false }],
+      [settled, {}],
+    ] as const)
+      for (const change of [{ Authorization: 'Bearer guest-session' }, { Origin: 'https://other.example' }])
+        await request(server)
+          .post(action)
+          .set({ ...headers, ...change })
+          .send(body)
+          .expect(403);
+    for (const wrong of [{}, { copy: 'yes' }, { copy: true, force: true }]) await request(server).post(goOn).set(headers).send(wrong).expect(400);
+    await request(server).post(settled).set(headers).send({ force: true }).expect(400);
+    expect(hostUpdates.appData).not.toHaveBeenCalled();
+    for (const [action, body, status] of [...actions, ['go-on', { copy: true }, 202] as const]) {
+      hostUpdates.appData.mockResolvedValueOnce({ action });
+      await request(server).post(`${route}/${action}`).set(headers).send(body).expect(status, { action });
+      expect(hostUpdates.appData).toHaveBeenLastCalledWith(`/${action}`, body);
+    }
+  });
+
+  it('gives the apps the folder of Orbis back only when they use another one', async () => {
+    const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
+    const send = () => request(app.getHttpServer()).post('/host-updates/app-data/settle').set(headers).send({});
+    const status = { home: '/srv/orbis/app-data', split: null };
+    hostUpdates.appData.mockResolvedValueOnce(status);
+    await send().expect(409);
+    hostUpdates.appData.mockResolvedValueOnce({ home: '/srv/other', split: '/mnt/disk/app-data' });
+    await send().expect(409);
+    expect(settle).not.toHaveBeenCalled();
+    hostUpdates.appData.mockResolvedValueOnce({ ...status, split: '/mnt/disk/app-data' }).mockResolvedValueOnce(status);
+    await send().expect(202, status);
+    expect(settle).toHaveBeenCalledExactlyOnceWith('/srv/orbis', expect.any(Function));
+    expect(restartAllApps).toHaveBeenCalledOnce();
   });
 
   it('restricts physical drive tests to an operator session and exact action fields', async () => {
@@ -146,7 +210,8 @@ describe('host update authorization', () => {
     const module = await Test.createTestingModule({
       controllers: [HostUpdatesController],
       providers: [
-        { provide: ConfigurationService, useValue: { get: () => ({ dataDir }) } },
+        { provide: ConfigurationService, useValue: { get: () => ({ dataDir }), settleAppDataPath: settle } },
+        { provide: AppLifecycleService, useValue: { restartAllApps } },
         AuthGuard,
         HostUpdatesGuard,
         { provide: AuthService, useValue: { operatorActionContext: async () => operator } },
