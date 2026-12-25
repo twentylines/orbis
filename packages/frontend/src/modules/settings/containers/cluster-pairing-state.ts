@@ -64,9 +64,8 @@ export function pairingRequest(draft: PairingDraft): ClusterPairRequest {
   }
   if (address.username || address.password || address.pathname !== '/' || address.search || address.hash)
     throw new Error('Enter the server origin only, without a path, query or sign-in details.');
-  if (address.protocol !== 'https:' && address.protocol !== 'http:')
-    throw new Error('Use an HTTPS address, or explicitly allow HTTP on a trusted private LAN.');
-  if (address.protocol === 'http:') throw new Error('HTTP is unencrypted. Confirm the private LAN warning before pairing.');
+  if (address.protocol !== 'https:' && address.protocol !== 'http:') throw new Error('Use the https:// address of the other server.');
+  if (address.protocol === 'http:') throw new Error('Use the https:// address of the other server.');
   const certificate = draft.certificateMode === 'peer' ? draft.certificate : null;
   if (draft.certificateMode === 'peer' && !certificate) throw new Error('Choose the other server’s public certificate, or use normal HTTPS trust.');
   if (certificate && (!draft.confirmedCertificate || !isSha256(certificate.sha256)))

@@ -66,7 +66,7 @@ for (const overrides of [
   });
 test('account pairing refuses HTTP', () => {
   for (const certificateMode of ['system', 'peer'] as const)
-    expect(() => pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode }))).toThrow('unencrypted');
+    expect(() => pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode }))).toThrow('https://');
 });
 
 test('deferred invitation and paired result cannot repopulate a changed authority or unmounted view', async () => {

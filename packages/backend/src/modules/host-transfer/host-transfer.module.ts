@@ -12,5 +12,6 @@ import { DockerModule } from '../docker/docker.module';
   imports: [AuthModule, SystemBackupsModule, DockerModule],
   controllers: [HostTransferController, ReceiverRequestController, ReceiverRequestPeerController],
   providers: [TransferTransport, TransferIngress, ReceiverRequestService],
+  exports: [TransferIngress],
 })
 export class HostTransferModule {}
