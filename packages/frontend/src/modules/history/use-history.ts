@@ -7,6 +7,7 @@ import {
   chooseSchedule,
   forgetMoment,
   goBack,
+  moveHistory,
   type HistorySchedule,
   type HistorySnapshot,
   type HistorySpot,
@@ -49,6 +50,10 @@ export function useHistoryActions() {
     }),
     unlock: useMutation({
       mutationFn: ({ recoveryKey, credentials }: { recoveryKey: string; credentials: BackupCredentials }) => unlockHistory(recoveryKey, credentials),
+      ...settled,
+    }),
+    move: useMutation({
+      mutationFn: ({ folder, credentials }: { folder: string | null; credentials: BackupCredentials }) => moveHistory(folder, credentials),
       ...settled,
     }),
     beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),

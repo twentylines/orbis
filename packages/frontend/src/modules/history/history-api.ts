@@ -36,6 +36,8 @@ export const historySchema = type({ available: 'false' }).or({
   problem: 'string | null',
   /** There is a history, and this server has lost its recovery key. */
   locked: 'boolean',
+  /** Without a folder it is next to Orbis. On the same disk it does not survive that disk. */
+  place: { folder: 'string | null', sameDisk: 'boolean', freeBytes: type(count).or('null') },
   schedule: scheduleSchema,
   next: type(time).or('null'),
   run: type({ ...work, addedBytes: count }).or('null'),
@@ -87,6 +89,8 @@ export const goBack = (moment: string, app?: string, credentials?: BackupCredent
   ask(historySchema, '/back', { moment, app, confirmation: 'replace', credentials });
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
 export const unlockHistory = (key: string, credentials: BackupCredentials) => ask(historySchema, '/unlock', { key, credentials });
+/** Keeps the history in this folder from now on, or next to Orbis with `null`. The one from before stays where it is. */
+export const moveHistory = (folder: string | null, credentials: BackupCredentials) => ask(historySchema, '/place', { folder, credentials });
 /** Puts a history that nobody can open aside. Nothing is deleted. */
 export const beginNewHistory = (credentials: BackupCredentials) => ask(historySchema, '/new', credentials);
 export const readFolder = (spot: HistorySpot, signal?: AbortSignal) => ask(folderSchema, '/browse', spot, signal);

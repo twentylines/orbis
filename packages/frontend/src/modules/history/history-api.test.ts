@@ -24,6 +24,7 @@ const history = {
   available: true,
   problem: null,
   locked: false,
+  place: { folder: null, sameDisk: true, freeBytes: 7 },
   schedule: { every: 'day', day: 0, hour: 3, minute: 0 },
   next: 9,
   run: null,

@@ -221,6 +221,7 @@ impl Host {
             ("POST", "/v1/history/forget") => backups.forget(id),
             ("POST", "/v1/history/key") => backups.history_key(),
             ("POST", "/v1/history/unlock") => backups.unlock_history(body["key"].text()),
+            ("POST", "/v1/history/place") => backups.move_history(body["folder"].as_str()),
             ("POST", "/v1/history/new") => backups.begin_new_history(),
             ("POST", "/v1/history/browse") => backups.browse(&spot()?),
             ("POST", "/v1/history/take") => backups.take_out(owner, &spot()?).map(|taken| json!(taken)),

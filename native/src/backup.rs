@@ -1041,13 +1041,14 @@ impl Backups {
             // Then it takes the recovery key, or a new beginning.
             "locked": problem.is_some() && keeper::is_locked(&self.store.root, &self.state).unwrap_or_default(),
             "problem": problem,
+            "place": self.history_place(),
             "restore": crate::restore::status(&self.state),
         })
     }
 
     /// Reading them takes a moment, and pages ask often.
     fn moments(&self) -> io::Result<Value> {
-        let place = keeper::place(&self.store.root).join("snapshots");
+        let place = keeper::place(&self.store.root)?.join("snapshots");
         let changed = fs::metadata(&place).and_then(|info| info.modified()).ok();
         let mut known = files::locked(&self.moments);
         if let (Some((at, moments)), Some(changed)) = (&*known, changed)
@@ -1092,6 +1093,27 @@ impl Backups {
 
     pub fn unlock_history(&self, key: &str) -> io::Result<Value> {
         self.change_history(|root, state| keeper::unlock(root, state, key))
+    }
+
+    /// A copy on the disk that Orbis is on does not survive that disk.
+    fn history_place(&self) -> Value {
+        let folder = keeper::chosen(&self.store.root).ok().flatten();
+        let at = folder.clone().unwrap_or_else(|| self.store.root.clone());
+        let disk = |path: &Path| {
+            fs::metadata(path)
+                .map(|info| std::os::unix::fs::MetadataExt::dev(&info))
+                .ok()
+        };
+        json!({
+            "folder": folder,
+            "sameDisk": disk(&at) == disk(&self.store.root),
+            "free": crate::package::free_space(&at).ok(),
+        })
+    }
+
+    pub fn move_history(&self, folder: Option<&str>) -> io::Result<Value> {
+        let data = app_data(&self.docker, &self.store.root)?;
+        self.change_history(|root, state| keeper::settle_in(root, state, &data, folder.map(Path::new)))
     }
 
     pub fn begin_new_history(&self) -> io::Result<Value> {

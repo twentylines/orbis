@@ -29,6 +29,8 @@ export type HostHistory = {
   problem: string | null;
   /** There is a history, and this server has lost its recovery key. */
   locked: boolean;
+  /** `folder` is one on another disk that was chosen, or none for the usual place next to Orbis. */
+  place: { folder: string | null; sameDisk: boolean; free: number | null };
   restore: HostRestore | null;
 };
 
@@ -80,13 +82,14 @@ export class HistoryService {
   }
 
   private describe(history: HostHistory) {
-    const { run, schedule, next, moments, problem, locked, restore } = history;
+    const { run, schedule, next, moments, problem, locked, place, restore } = history;
     // A restore of a backup file has a page of its own.
     const back = restore && (restore.app || moments.some(({ id }) => id === restore.backup)) ? restore : null;
     return {
       available: true as const,
       problem,
       locked,
+      place: { folder: place.folder, sameDisk: place.sameDisk, freeBytes: place.free },
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
       next,
       run: run && { ...running(run), addedBytes: run.size },
@@ -157,6 +160,12 @@ export class HistoryService {
   async unlock(owner: number, { password, totpCode }: Credentials, key: string) {
     await this.auth.verifySensitiveAction(owner, password, totpCode);
     return this.describe(await this.host.history<HostHistory>('/unlock', { key }));
+  }
+
+  /** Nothing is moved. The history from before stays where it is, and comes back when its place is chosen again. */
+  async move(owner: number, { password, totpCode }: Credentials, folder: string | null) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/place', { folder }));
   }
 
   /** The old one is put aside. It takes its key and a restic program to read it. */

@@ -19,6 +19,7 @@ const schedule = type({
 const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
 const back = type({ '+': 'reject', moment: uuid, 'app?': app, confirmation: "'replace'", 'credentials?': 'object' });
 const unlock = type({ '+': 'reject', key: '1 <= string <= 100', credentials: 'object' });
+const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', credentials: 'object' });
 const one = type({ '+': 'reject', moment: uuid, 'credentials?': 'object' });
 
 function asked<T>(schema: (value: unknown) => T | type.errors, body: unknown): T {
@@ -85,6 +86,14 @@ export class HistoryController {
   unlock(@Req() request: Request, @Body() body: unknown) {
     const { key, credentials } = asked(unlock, body);
     return this.history.unlock(backupOperator(request), backupCredentials(credentials), key);
+  }
+
+  @Post('place')
+  @HttpCode(200)
+  @Throttle(few)
+  move(@Req() request: Request, @Body() body: unknown) {
+    const { folder, credentials } = asked(place, body);
+    return this.history.move(backupOperator(request), backupCredentials(credentials), folder);
   }
 
   @Post('new')

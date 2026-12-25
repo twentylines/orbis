@@ -29,6 +29,9 @@ const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 /// The disks the apps had at the last run, so that one that went away is noticed.
 const MOUNTS: &str = "backups/history-mounts.json";
+const PLACE: &str = "backups/history-place.json";
+/// What the history is called in a folder that somebody chose.
+const FOLDER: &str = "orbis-history";
 const MOST_NOTES: usize = 100;
 const PARTS_TO_READ: i64 = 30;
 /// Every file of this part could be read, and every other part is there.
@@ -36,8 +39,61 @@ const COMPLETE: &str = "complete";
 /// This app had no data at that time.
 const EMPTY: &str = "empty";
 
-pub fn place(root: &Path) -> PathBuf {
-    root.join("backups/history")
+/// The folder on another disk that was chosen for the history, if there is one.
+pub fn chosen(root: &Path) -> io::Result<Option<PathBuf>> {
+    files::known(&root.join(PLACE), 8192)
+}
+
+pub fn place(root: &Path) -> io::Result<PathBuf> {
+    Ok(chosen(root)?.map_or_else(|| root.join("backups/history"), |folder| folder.join(FOLDER)))
+}
+
+/// The history that is there. One in a chosen folder always exists, so without it the disk is away.
+fn find(root: &Path) -> io::Result<Option<PathBuf>> {
+    let at = place(root)?;
+    if Repository::exists(&at) {
+        return Ok(Some(at));
+    }
+    match chosen(root)? {
+        Some(folder) => Err(refuse(format!(
+            "The history is not in {}. Connect the disk it is on, or choose another place.",
+            folder.display()
+        ))),
+        None => Ok(None),
+    }
+}
+
+/// From now on the history is kept in this folder, or next to Orbis again. The one from before stays where it is.
+pub fn settle_in(root: &Path, state: &Path, data: &Path, folder: Option<&Path>) -> io::Result<()> {
+    let file = root.join(PLACE);
+    let Some(folder) = folder else {
+        return match fs::remove_file(&file) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => files::sync_name(&file),
+        };
+    };
+    if !folder.is_absolute() || !folder.is_dir() {
+        return Err(refuse("Choose a folder that exists on this server."));
+    }
+    let folder = files::real(folder);
+    // It would become a part of itself, or go away together with what it protects.
+    if [root, data].iter().any(|own| folder.starts_with(files::real(own))) {
+        return Err(refuse("Choose a folder outside of Orbis and its app data."));
+    }
+    let at = folder.join(FOLDER);
+    if Repository::exists(&at) {
+        // A server without a history can take one over. It asks for the key then.
+        if let Some(secret) = secret(state)? {
+            Repository::enter(&at, &secret).map_err(|error| match error.to_string() == repository::WRONG {
+                true => refuse("This folder holds the history of another server. Choose another folder."),
+                false => error,
+            })?;
+        }
+    } else {
+        Repository::create(&at, &secret(state)?.map_or_else(|| new_secret(state), Ok)?)?;
+    }
+    files::directory(&root.join("backups"), 0o700)?;
+    files::save(&file, &folder)
 }
 
 fn key_file(state: &Path) -> PathBuf {
@@ -62,11 +118,11 @@ fn new_secret(state: &Path) -> io::Result<String> {
 
 /// To add or remove something. Nobody else cleans up here as long as this exists.
 fn open(root: &Path, state: &Path) -> io::Result<Repository> {
-    let at = place(root);
-    match (secret(state)?, Repository::exists(&at)) {
-        (Some(secret), true) => Repository::work_on(&at, &secret),
-        (None, true) => Err(refuse(NEEDS_KEY)),
-        (secret, false) => {
+    match (secret(state)?, find(root)?) {
+        (Some(secret), Some(at)) => Repository::work_on(&at, &secret),
+        (None, Some(_)) => Err(refuse(NEEDS_KEY)),
+        (secret, None) => {
+            let at = place(root)?;
             files::directory(&root.join("backups"), 0o700)?;
             files::directory(&at, 0o700)?;
             let mut repository = Repository::create(&at, &secret.map_or_else(|| new_secret(state), Ok)?)?;
@@ -83,10 +139,7 @@ fn is_whole(orbis: &Snapshot, all: &BTreeMap<String, Snapshot>) -> bool {
 
 /// The apps and the moments that can be gone back to, newest first.
 pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
-    let at = place(root);
-    if !Repository::exists(&at) {
-        return Ok(json!([]));
-    }
+    let Some(at) = find(root)? else { return Ok(json!([])) };
     let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
     let (snapshots, _) = Repository::enter(&at, &secret)?.snapshots()?;
     let mut runs: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
@@ -136,16 +189,13 @@ fn remove(repository: &Repository, snapshots: &BTreeMap<String, Snapshot>, run: 
 /// The key of this history was lost here, and somebody still has it.
 pub fn unlock(root: &Path, state: &Path, key: &str) -> io::Result<()> {
     let key = key.split_whitespace().collect::<String>().to_uppercase();
-    Repository::enter(&place(root), &key)?;
+    Repository::enter(&place(root)?, &key)?;
     files::replace(&key_file(state), key.as_bytes(), 0o600)
 }
 
 /// Whether there is a history that the key of this server does not open.
 pub fn is_locked(root: &Path, state: &Path) -> io::Result<bool> {
-    let at = place(root);
-    if !Repository::exists(&at) {
-        return Ok(false);
-    }
+    let Some(at) = find(root)? else { return Ok(false) };
     let Some(secret) = secret(state)? else { return Ok(true) };
     match Repository::enter(&at, &secret) {
         Err(error) if error.to_string() == repository::WRONG => Ok(true),
@@ -160,18 +210,24 @@ pub fn start_over(root: &Path, state: &Path) -> io::Result<()> {
             "This history can be opened. Remove what you no longer need instead.",
         ));
     }
-    let aside = format!("history-locked-{}", files::clock().as_secs());
-    files::rename(&place(root), &root.join("backups").join(aside))?;
+    let at = place(root)?;
+    let name = at.file_name().unwrap_or_default().to_string_lossy();
+    let aside = format!("{name}-locked-{}", files::clock().as_secs());
+    files::rename(&at, &at.with_file_name(aside))?;
     match fs::remove_file(key_file(state)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-        _ => Ok(()),
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
     }
+    if chosen(root)?.is_some() {
+        Repository::create(&at, &new_secret(state)?)?;
+    }
+    Ok(())
 }
 
 /// Removes one moment for good. The next run frees its space.
 pub fn forget(root: &Path, state: &Path, run: &str) -> io::Result<()> {
     let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
-    let mut repository = Repository::enter(&place(root), &secret)?;
+    let mut repository = Repository::enter(&place(root)?, &secret)?;
     repository.claim()?;
     let (snapshots, _) = repository.snapshots()?;
     remove(&repository, &snapshots, run)
@@ -222,10 +278,7 @@ pub struct Moment {
 impl Moment {
     pub fn open(root: &Path, state: &Path, run: &str) -> io::Result<Self> {
         let gone = || refuse("This moment is no longer in the history.");
-        let at = place(root);
-        if !Repository::exists(&at) {
-            return Err(gone());
-        }
+        let at = find(root)?.ok_or_else(gone)?;
         let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
         let mut moment = Self {
             repository: Repository::open(&at, &secret)?,

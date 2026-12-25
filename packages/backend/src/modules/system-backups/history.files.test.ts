@@ -50,6 +50,7 @@ const history: HostHistory = {
   ],
   problem: null,
   locked: false,
+  place: { folder: null, sameDisk: true, free: 7 },
   restore: null,
 };
 
@@ -163,6 +164,18 @@ it('puts nothing back without the password, and never takes half a request', asy
   expect(asked()).toEqual([
     ['/unlock', { key: 'ABCD' }],
     ['/new', {}],
+  ]);
+});
+
+it('moves the history only with the password', async () => {
+  expect((await get()).body.place).toEqual({ folder: null, sameDisk: true, freeBytes: 7 });
+  await post('/place', { folder: '/mnt/usb' }).expect(400);
+  await post('/place', { credentials: { password: 'right' } }).expect(400);
+  expect(asked()).toEqual([]);
+  for (const folder of ['/mnt/usb', null]) await post('/place', { folder, credentials: { password: 'right' } }).expect(200);
+  expect(asked()).toEqual([
+    ['/place', { folder: '/mnt/usb' }],
+    ['/place', { folder: null }],
   ]);
 });
 

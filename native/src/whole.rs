@@ -1120,7 +1120,7 @@ fn kept(server: &Server, app: Option<&str>) -> (Value, crate::history::Repositor
     let part = moment["parts"].each().find(|part| part["app"].as_str() == app);
     let name = part.unwrap()["id"].text().to_owned();
     let secret = keeper::secret(&server.place.state).unwrap().unwrap();
-    let repository = Repository::open(&keeper::place(&server.root), &secret).unwrap();
+    let repository = Repository::open(&keeper::place(&server.root).unwrap(), &secret).unwrap();
     let tree = repository::id(&repository.snapshots().unwrap().0[&name].tree).unwrap();
     (moments, repository, tree)
 }
@@ -1425,6 +1425,70 @@ fn a_missing_disk_never_looks_like_an_empty_app() {
         .find(|moment| moment["id"] == good.id.as_str())
         .unwrap();
     assert_eq!(whole["whole"], true);
+}
+
+#[test]
+fn the_history_can_live_on_another_disk() {
+    let server = Server::new("history-place");
+    let run = |id: &str| server.worker().run("history", id);
+    let backups = server.backups();
+    let disk = server.folder.join("usb");
+    fs::create_dir_all(&disk).unwrap();
+    let chosen = disk.to_str().unwrap();
+    let count = || backups.history()["moments"].each().count();
+    let first = remember(&server, run);
+    assert_eq!((first.state, count()), (crate::backup::State::Ready, 1));
+    for wrong in ["usb", "/nowhere", server.root.join("media").to_str().unwrap()] {
+        assert!(backups.move_history(Some(wrong)).is_err(), "{wrong}");
+    }
+    assert_eq!(count(), 1);
+
+    let moved = backups.move_history(Some(chosen)).unwrap();
+    assert_eq!(moved["place"]["folder"], chosen);
+    assert_eq!(count(), 0);
+    let second = remember(&server, run);
+    assert_eq!((second.state, second.reason), (crate::backup::State::Ready, None));
+    assert_eq!(count(), 1);
+
+    // Only the empty folder below the disk is left.
+    let away = server.folder.join("away");
+    fs::rename(&disk, &away).unwrap();
+    fs::create_dir_all(&disk).unwrap();
+    let refused = remember(&server, run);
+    assert_eq!(refused.state, crate::backup::State::Failed);
+    assert!(refused.reason.unwrap().starts_with("The history is not in"));
+    let told = backups.history();
+    assert!(told["problem"].text().starts_with("The history is not in"), "{told}");
+    assert_eq!(told["locked"], false);
+    assert_eq!(
+        fs::read_dir(&disk).unwrap().count(),
+        0,
+        "no second history begins there"
+    );
+    fs::remove_dir(&disk).unwrap();
+    fs::rename(&away, &disk).unwrap();
+    server.fill("after");
+    server
+        .put(&second.id, Some("photos:store"), &Source::Moment(&second.id))
+        .unwrap();
+    assert_eq!(server.read("app-data/store/photos/picture"), "before");
+
+    // Back next to Orbis is the history from before, and the other one waits.
+    backups.move_history(None).unwrap();
+    assert_eq!(backups.history()["moments"][0]["id"], first.id.as_str());
+    assert!(backups.move_history(Some(chosen)).unwrap()["moments"].each().count() >= 1);
+
+    // Another server only takes it over with the key.
+    let key = backups.history_key().unwrap()["key"].text().to_owned();
+    let other = Server::new("history-place-other");
+    let theirs = other.backups();
+    let found = theirs.move_history(Some(chosen)).unwrap();
+    assert_eq!(found["locked"], true, "{found}");
+    assert_eq!(theirs.unlock_history(&key).unwrap()["locked"], false);
+    let third = Server::new("history-place-third");
+    remember(&third, |id| third.worker().run("history", id));
+    let error = third.backups().move_history(Some(chosen)).unwrap_err().to_string();
+    assert!(error.contains("another server"), "{error}");
 }
 
 #[test]
