@@ -348,6 +348,12 @@ describe('theme.json', () => {
   });
 });
 
+it.each(['app', 'list.item', 'row', 'status'])('a partly stopped app can be told from a failed one on %s', (part) => {
+  const { messages, css } = checkCss(`[part="${part}"][warning] { color: orange }`);
+  expect(messages).toEqual([]);
+  expect(css).toContain('[data-level="warning"]');
+});
+
 describe('hover tooltips', () => {
   const found = (css: string) => checkCss(css).messages.map(({ level, message }) => [level, message]);
   const refused = [['error', 'Orbis has no hover tooltips.']];
