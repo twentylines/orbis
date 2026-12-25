@@ -29,30 +29,43 @@ test('the page moves with the port, name or address it was opened with, and only
   expect(moved('http://127.0.0.1/settings', { port: 8080 })).toBe('http://127.0.0.1:8080');
 });
 
-function network(states: (string | null)[], next: boolean[] = []) {
+type Said = 'running' | 'complete' | 'undone' | null;
+function network(here: Said[], there: Said[] = [null]) {
+  const asked: string[] = [];
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL) => {
-      const url = input instanceof Request ? input.url : String(input);
-      const here = url.startsWith(`${old}/`);
-      const answer = here ? (states.length > 1 ? states.shift() : states[0]) : next.length > 1 ? next.shift() : next[0];
-      if (!answer) throw new TypeError('Failed to fetch');
-      return Response.json(here ? { id: 'a', state: answer, reason: answer === 'undone' ? 'Port 81 is used by "photos".' : null } : {});
+      if (!(input instanceof Request)) throw new TypeError('Failed to fetch');
+      const said = input.url.startsWith(`${old}/`) ? here : there;
+      if (said === there) asked.push(input.url);
+      const state = said.length > 1 ? said.shift() : said[0];
+      if (!state) throw new TypeError('Failed to fetch');
+      return Response.json({ id: 'a', state, reason: state === 'undone' ? 'Port 81 is used by "photos".' : null });
     },
     { preconnect: real.fetch.preconnect },
   );
+  return asked;
 }
 const follow = (next: string | null) => followNetworkChange('a', next, new AbortController().signal, 1);
+const next = 'http://192.168.0.30:81';
 
 test('it stays, goes to the new address, or tells why nothing changed', async () => {
   network(['running', null, 'running', 'complete']);
   expect(await follow(null)).toBeNull();
 
-  network(['running', null], [false, true]);
-  expect(await follow('http://192.168.0.30:81')).toBe('http://192.168.0.30:81');
+  const asked = network(['running', null], [null, 'running', 'running', 'running', 'running', 'complete']);
+  expect(await follow(next)).toBe(next);
+  expect(asked).toEqual(Array(6).fill(`${next}/api/user-settings/network/a`));
 
-  network(['running', null, null, 'undone'], [false]);
-  await expect(follow('http://192.168.0.30:81')).rejects.toThrow('Port 81 is used by "photos".');
+  network(['running', null, null, 'undone']);
+  await expect(follow(next)).rejects.toThrow('Port 81 is used by "photos".');
 
-  network(['complete'], [false]);
+  network(['complete']);
   expect(await follow('https://home.lan')).toBeNull();
+});
+
+test('a new address that answers is not opened while the change can still be taken back', async () => {
+  network([null, null, null, null, null, null, 'undone'], ['running', 'running', 'running', 'running', 'running', null]);
+  await expect(follow(next)).rejects.toThrow('photos');
+  network([null], ['running', 'running', 'running', 'running', 'undone']);
+  await expect(follow(next)).rejects.toThrow('photos');
 });

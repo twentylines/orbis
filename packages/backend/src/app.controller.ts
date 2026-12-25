@@ -77,12 +77,10 @@ export class AppController {
     return this.network.save(body);
   }
 
+  /** The page that asks may have an address without a session by now. Only whoever made the change knows its identifier. */
   @Get('/user-settings/network/:id')
-  @UseGuards(AuthGuard)
   @ApiResponse({ type: NetworkChangeDto })
-  async networkChange(@Req() req: Request, @Param('id') id: string) {
-    if (req.authMethod !== 'session' || req.user?.operator !== true)
-      throw new ForbiddenException('An operator session is required to change server settings.');
+  async networkChange(@Param('id') id: string) {
     return NetworkChangeDto.parse(await this.network.status(id), { reportOnly: true });
   }
 

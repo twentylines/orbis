@@ -330,8 +330,13 @@ export class HostUpdatesService {
     return this.call<T>(`/v1/backups${action}`, body);
   }
 
-  async changeNetwork(settings: NetworkSettings, proxyFile: string | null): Promise<string> {
-    const { id } = await this.call<{ id: unknown }>('/v1/network', { settings, proxyFile });
+  /** As they are on the server, which may have been told something else than the dashboard. */
+  networkSettings(): Promise<NetworkSettings> {
+    return this.call('/v1/network');
+  }
+
+  async changeNetwork(order: { before: NetworkSettings; changes: Partial<NetworkSettings>; proxyFile: string | null }): Promise<string> {
+    const { id } = await this.call<{ id: unknown }>('/v1/network', order);
     if (typeof id !== 'string') throw new ServiceUnavailableException('The Orbis host service did not say how the change goes on.');
     return id;
   }

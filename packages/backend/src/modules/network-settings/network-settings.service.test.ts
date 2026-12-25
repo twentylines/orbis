@@ -33,6 +33,7 @@ function fixture(persistTraefikConfig = false) {
   config.get.calledWith('userSettings').mockReturnValue({ persistTraefikConfig } as never);
   config.get.calledWith('demoMode').mockReturnValue(false as never);
   const host = mock<HostUpdatesService>();
+  host.networkSettings.mockResolvedValue(current);
   host.changeNetwork.mockResolvedValue('change-1');
   host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'complete', reason: null });
   const tls = mock<LocalTlsService>();
@@ -62,12 +63,12 @@ it('takes a port over only once Host made it work', async () => {
   let state: 'running' | 'complete' = 'running';
   host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null }));
   expect(await service.save({ port: 8080 })).toEqual({ networkChange: 'change-1' });
-  expect(host.changeNetwork).toHaveBeenCalledExactlyOnceWith({ ...current, port: 8080 }, null);
+  expect(host.changeNetwork).toHaveBeenCalledExactlyOnceWith({ before: current, changes: { port: 8080 }, proxyFile: null });
   expect((await service.status('change-1')).state).toBe('running');
   expect(config.adoptNetworkSettings).not.toHaveBeenCalled();
   state = 'complete';
   expect((await service.status('change-1')).state).toBe('complete');
-  expect(config.adoptNetworkSettings).toHaveBeenCalledExactlyOnceWith({ ...current, port: 8080 });
+  expect(config.adoptNetworkSettings).toHaveBeenCalledExactlyOnceWith({ port: 8080 });
   expect(config.setUserSettings).not.toHaveBeenCalled();
 });
 
@@ -84,10 +85,42 @@ it('keeps the old settings when Host went back or refused', async () => {
   expect(config.setUserSettings).not.toHaveBeenCalled();
 });
 
+it('works on one change at a time, from the first look until it is over', async () => {
+  const { config, host, service } = fixture();
+  const checked = Promise.withResolvers<undefined>();
+  problem.mockReturnValueOnce(checked.promise);
+  const slow = service.save({ forwardAuthUrl: 'https://auth.example.com/verify' });
+  await expect(service.save({ trustedProxyIps: '', port: 81 })).rejects.toThrow('still working on another network setting');
+  let state: 'running' | 'complete' = 'running';
+  host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null }));
+  checked.resolve(undefined);
+  await slow;
+  await expect(service.save({ port: 81 })).rejects.toThrow('still working');
+  expect(host.changeNetwork).toHaveBeenCalledOnce();
+  state = 'complete';
+  await service.status('change-1');
+  expect(config.adoptNetworkSettings.mock.calls).toEqual([[{ forwardAuthUrl: 'https://auth.example.com/verify' }]]);
+  expect((await service.save({ port: 81 })).networkChange).toBe('change-1');
+});
+
+it('sends only what was changed, on top of what the server really has', async () => {
+  const { config, host, service } = fixture();
+  const real = { ...current, trustedProxyIps: '192.0.2.1', port: 8081 };
+  host.networkSettings.mockResolvedValue(real);
+  await service.save({ domain: 'orbis.family.net' });
+  expect(host.changeNetwork).toHaveBeenCalledExactlyOnceWith({ before: real, changes: { domain: 'orbis.family.net' }, proxyFile: null });
+  await service.status('change-1');
+  host.changeNetwork.mockClear();
+  expect(await service.save({ port: 8081 })).toEqual({ networkChange: null });
+  expect(host.changeNetwork).not.toHaveBeenCalled();
+  expect(config.adoptNetworkSettings).toHaveBeenLastCalledWith({ port: 8081 });
+});
+
 it('makes a certificate for both names before a new local domain counts', async () => {
   const { host, tls, service } = fixture();
   await service.save({ localDomain: 'home.lan' });
   expect(tls.ensure).toHaveBeenCalledExactlyOnceWith('home.lan', 'orbis.lan');
+  await service.status('change-1');
   host.changeNetwork.mockClear();
   tls.ensure.mockRejectedValueOnce(new Error('Invalid local TLS domain'));
   await expect(service.save({ localDomain: 'home' })).rejects.toThrow('certificate for home');
@@ -99,12 +132,12 @@ it('checks trusted proxies and writes them for the proxy', async () => {
   const { host, service } = fixture();
   await expect(service.save({ trustedProxyIps: '10.0.0.0/8, nas' })).rejects.toThrow('nas is not an IP address');
   await service.save({ trustedProxyIps: ' 10.0.0.0/8,192.0.2.1 ' });
-  const [settings, file] = host.changeNetwork.mock.calls[0] ?? [];
-  expect(settings?.trustedProxyIps).toBe('10.0.0.0/8, 192.0.2.1');
-  expect(file).toContain('- 10.0.0.0/8');
+  const order = host.changeNetwork.mock.calls[0]?.[0];
+  expect(order?.changes).toEqual({ trustedProxyIps: '10.0.0.0/8, 192.0.2.1' });
+  expect(order?.proxyFile).toContain('- 10.0.0.0/8');
   const own = fixture(true);
   await own.service.save({ trustedProxyIps: '192.0.2.1' });
-  expect(own.host.changeNetwork.mock.calls[0]?.[1]).toBeNull();
+  expect(own.host.changeNetwork.mock.calls[0]?.[0].proxyFile).toBeNull();
 });
 
 it('asks a sign-in service first whether it decides at all', async () => {

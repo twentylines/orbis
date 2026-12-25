@@ -253,11 +253,12 @@ export class ConfigurationService {
   }
 
   /** Takes over what Host has just made work, without a restart. */
-  public async adoptNetworkSettings(settings: NetworkSettings) {
-    this.config.userSettings = { ...this.config.userSettings, ...settings };
-    this.config.internalIp = settings.internalIp;
-    this.config.traefik.trustedProxyIps = parseTrustedProxyIps(settings.trustedProxyIps).trustedProxyIps;
-    await this.setUserSettings(settings);
+  public async adoptNetworkSettings(changes: Partial<NetworkSettings>) {
+    this.config.userSettings = { ...this.config.userSettings, ...changes };
+    const { internalIp, trustedProxyIps } = this.networkSettings();
+    this.config.internalIp = internalIp;
+    this.config.traefik.trustedProxyIps = parseTrustedProxyIps(trustedProxyIps).trustedProxyIps;
+    await this.setUserSettings(changes);
   }
 
   public async adoptRestoredUserSettingsRuntime(value: unknown) {

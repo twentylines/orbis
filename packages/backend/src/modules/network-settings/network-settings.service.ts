@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { BadRequestException, HttpException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable } from '@nestjs/common';
 import type { UserSettingsBody } from '@/app.dto';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { traefikConfig } from '@/common/helpers/traefik-config';
@@ -17,6 +17,8 @@ const LONGEST = 20 * 60_000;
 @Injectable()
 export class NetworkSettingsService {
   private followed?: { id: string; done: Promise<void> };
+  /** From the first look at the settings until the change is over. */
+  private changing = false;
 
   constructor(
     private readonly config: ConfigurationService,
@@ -34,8 +36,8 @@ export class NetworkSettingsService {
     const isNetwork = ([key]: [string, unknown]) => (NETWORK_SETTINGS as readonly string[]).includes(key);
     const current = this.config.networkSettings();
     const wanted = { ...current, ...this.checked(Object.fromEntries(all.filter(isNetwork))) };
-    const changed = NETWORK_SETTINGS.some((key) => wanted[key] !== current[key]);
-    const networkChange = changed ? await this.start(current, wanted) : null;
+    const changed = NETWORK_SETTINGS.filter((key) => wanted[key] !== current[key]);
+    const networkChange = changed.length ? await this.start(Object.fromEntries(changed.map((key) => [key, wanted[key]]))) : null;
     const others = all.filter((entry) => !isNetwork(entry));
     if (others.length) await this.config.setUserSettings(Object.fromEntries(others));
     return { networkChange };
@@ -60,7 +62,30 @@ export class NetworkSettingsService {
     return wanted;
   }
 
-  private async start(current: NetworkSettings, wanted: NetworkSettings) {
+  private async start(changes: Partial<NetworkSettings>) {
+    if (this.changing) throw new ConflictException('Orbis is still working on another network setting. Wait a moment and save this again.');
+    this.changing = true;
+    let followed = false;
+    try {
+      const current = await this.host.networkSettings();
+      const wanted = { ...current, ...changes };
+      if (NETWORK_SETTINGS.every((key) => wanted[key] === current[key])) {
+        await this.config.adoptNetworkSettings(changes);
+        return null;
+      }
+      const id = await this.prepare(current, wanted, changes);
+      const done = this.follow(id, changes).finally(() => {
+        this.changing = false;
+      });
+      followed = true;
+      this.followed = { id, done };
+      return id;
+    } finally {
+      if (!followed) this.changing = false;
+    }
+  }
+
+  private async prepare(current: NetworkSettings, wanted: NetworkSettings, changes: Partial<NetworkSettings>) {
     if (wanted.forwardAuthUrl !== current.forwardAuthUrl && isExternalForwardAuth(wanted.forwardAuthUrl)) {
       const problem = await forwardAuthProblem(wanted.forwardAuthUrl, wanted.domain);
       if (problem) throw new BadRequestException(problem);
@@ -72,9 +97,7 @@ export class NetworkSettingsService {
         throw new BadRequestException(`Orbis could not make a certificate for ${wanted.localDomain}. Use a name such as orbis.lan.`);
       });
     }
-    const id = await this.host.changeNetwork(wanted, await this.proxyFile(current, wanted));
-    this.followed = { id, done: this.follow(id, current, wanted) };
-    return id;
+    return this.host.changeNetwork({ before: current, changes, proxyFile: await this.proxyFile(current, wanted) });
   }
 
   /** Someone who keeps their own proxy settings lists trusted proxies there too. */
@@ -85,7 +108,7 @@ export class NetworkSettingsService {
     return template && traefikConfig(template, parseTrustedProxyIps(wanted.trustedProxyIps).trustedProxyIps);
   }
 
-  private async follow(id: string, before: NetworkSettings, wanted: NetworkSettings) {
+  private async follow(id: string, changes: Partial<NetworkSettings>) {
     const end = Date.now() + LONGEST;
     while (Date.now() < end) {
       await delay(500, undefined, { ref: false });
@@ -93,8 +116,8 @@ export class NetworkSettingsService {
         const { state } = await this.host.networkStatus(id);
         if (state === 'running') continue;
         if (state !== 'complete') return;
-        await this.config.adoptNetworkSettings(wanted);
-        if (wanted.localDomain !== before.localDomain) await this.markApps();
+        await this.config.adoptNetworkSettings(changes);
+        if (changes.localDomain) await this.markApps();
         return;
       } catch (error) {
         if (error instanceof HttpException && error.getStatus() === 409) return;

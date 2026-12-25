@@ -1,6 +1,6 @@
 import { appNetworkChange } from '@/api-client/sdk.gen';
 
-const PATIENCE = 120_000;
+const PATIENCE = 180_000;
 const PROBES = 3;
 
 export const networkFields = ['domain', 'localDomain', 'internalIp', 'listenIp', 'port', 'sslPort', 'forwardAuthUrl', 'trustedProxyIps'] as const;
@@ -22,15 +22,16 @@ export function originAfter({ protocol, hostname, port, origin }: Location, befo
   return target.origin === origin ? null : target.origin;
 }
 
-const answers = (origin: string, signal: AbortSignal) =>
-  fetch(`${origin}/api/health`, {
-    mode: 'no-cors',
+/** How the change goes, as far as this address says. An empty one is that of this page. */
+const ask = (id: string, baseUrl: string, signal: AbortSignal) =>
+  appNetworkChange({
+    path: { id },
+    ...(baseUrl && { baseUrl, credentials: 'omit' as const }),
     cache: 'no-store',
-    credentials: 'omit',
     signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
   }).then(
-    () => true,
-    () => false,
+    ({ data }) => data,
+    () => undefined,
   );
 
 let following = 0;
@@ -48,24 +49,19 @@ export async function followNetworkChange(id: string, next: string | null, signa
 
 async function follow(id: string, next: string | null, signal: AbortSignal, pause: number): Promise<string | null> {
   const end = Date.now() + PATIENCE;
-  let arrived = 0;
-  let complete = 0;
+  let stays = 0;
   while (Date.now() < end) {
     await new Promise((resolve) => setTimeout(resolve, pause));
     signal.throwIfAborted();
-    const { data } = await appNetworkChange({ path: { id }, signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]) }).catch(() => ({
-      data: undefined,
-    }));
-    if (data?.state === 'undone') throw new Error(data.reason ?? 'The change did not work, so the old settings are back.');
-    if (data?.state === 'running') continue;
-    if (data) complete++;
-    if (!next && data) return null;
-    if (!next) continue;
-    if (await answers(next, signal)) arrived++;
-    // While the old address says nothing, the change could still be taken back.
-    if (arrived && (data || arrived >= PROBES)) return next;
-    if (complete >= PROBES) return null;
+    const [here, there] = await Promise.all([ask(id, '', signal), next ? ask(id, next, signal) : undefined]);
+    const undone = [here, there].find((change) => change?.state === 'undone');
+    if (undone) throw new Error(undone.reason ?? 'The change did not work, so the old settings are back.');
+    if (there?.state === 'complete') return next;
+    if (here?.state !== 'complete') continue;
+    // The new address may not be known everywhere yet, and this one still works.
+    if (!next || ++stays >= PROBES) return null;
   }
+  // A browser says nothing about an address whose certificate it does not know.
   if (next) return next;
   throw new Error('Orbis no longer answers at this address. On the server, see where it listens with: sudo orbis network');
 }
