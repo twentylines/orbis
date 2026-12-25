@@ -1,5 +1,6 @@
 //! Putting a backup in place of what is there. Like an update, it either works or everything returns.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -276,6 +277,7 @@ impl Restorer<'_> {
         let mut contents = Contents::open(file, key)?;
         let mut folders: Vec<(Entry, PathBuf)> = Vec::new();
         let mut done = 0;
+        let mut held = BTreeSet::new();
         while let Some(mut entry) = contents.advance()? {
             done += entry.size;
             self.wanted(record)?;
@@ -285,6 +287,9 @@ impl Restorer<'_> {
             let below = match entry.path.strip_prefix("app-data") {
                 Ok(rest) => {
                     entry.path = rest.to_owned();
+                    if entry.kind != Kind::Directory {
+                        held.insert(entry.path.iter().take(2).collect::<PathBuf>());
+                    }
                     &apps
                 }
                 Err(_) => &near,
@@ -316,6 +321,17 @@ impl Restorer<'_> {
         let summary = contents
             .summary
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
+        // Made while a disk was missing, it would delete the only data there is.
+        for app in &summary.apps {
+            if backup::has_data(&data, &app.urn)
+                && !backup::folder(&app.urn).is_some_and(|folder| held.contains(&folder))
+            {
+                return Err(refuse(format!(
+                    "This backup does not hold the data of {}, which is still on this server. Choose another backup.",
+                    app.urn
+                )));
+            }
+        }
         for needed in [DUMP, "data/.env", "data/state"] {
             if !near.join(needed).exists() {
                 return Err(refuse("This file is not a complete Orbis backup."));
