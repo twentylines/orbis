@@ -486,13 +486,25 @@ pub fn read(repository: &Repository, node: &Node, mut out: impl Write) -> io::Re
     Ok(())
 }
 
+/// How much all files below this hold.
+pub fn size(repository: &Repository, tree: &Id) -> io::Result<u64> {
+    let mut bytes = 0;
+    for node in list(repository, tree)? {
+        bytes += match node.kind.as_str() {
+            "dir" => size(repository, &node.subtree()?)?,
+            _ => node.size,
+        };
+    }
+    Ok(bytes)
+}
+
 pub struct Restorer<'a> {
     pub repository: &'a Repository,
     pub progress: &'a mut dyn FnMut(u64) -> io::Result<()>,
     pub bytes: u64,
     /// Attributes this disk does not know, for example.
     pub problems: Vec<String>,
-    names: HashMap<(u64, u64), PathBuf>,
+    names: HashMap<(u64, u64, String), PathBuf>,
 }
 
 impl<'a> Restorer<'a> {
@@ -524,7 +536,8 @@ impl<'a> Restorer<'a> {
                 symlink(target, to)?;
             }
             "file" => {
-                let key = (node.device_id, node.inode);
+                // The number of a deleted file is used again, so its time has to be the same as well.
+                let key = (node.device_id, node.inode, node.ctime.clone());
                 if node.links > 1 {
                     if let Some(first) = self.names.get(&key)
                         && fs::hard_link(first, to).is_ok()

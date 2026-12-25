@@ -22,7 +22,7 @@ use crate::json::Json;
 use crate::package::{Package, Trust, unpack};
 use crate::place::Place;
 use crate::power::{CORE, DATABASE, PROXY};
-use crate::restore::Restorer;
+use crate::restore::{Restorer, Source};
 use crate::seal::Key;
 use crate::systemd::Units;
 
@@ -52,8 +52,9 @@ type Sight = (
 
 fn walk(path: &Path, seen: &mut BTreeMap<PathBuf, String>) {
     let Ok(info) = fs::symlink_metadata(path) else { return };
-    if path.to_string_lossy().contains("power.json") {
-        // Only tells open browsers why the dashboard stops, and until when that counts.
+    let text = path.to_string_lossy();
+    if text.contains("power.json") || text.ends_with("backups/history") {
+        // The first only tells open browsers why the dashboard stops. The second has tests of its own.
         return;
     }
     let content = if info.is_symlink() {
@@ -303,7 +304,16 @@ impl Server {
     }
 
     pub fn restore(&self, id: &str, key: &Key) -> io::Result<()> {
-        let extra = json!({ "kind": "restore", "backup": id, "root": self.root });
+        let backup = Store::new(&self.root).read(id)?;
+        self.put(id, None, &Source::File(&backup, key))
+    }
+
+    /// Puts something back, from a backup or from the history.
+    fn put(&self, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
+        let mut extra = json!({ "kind": "restore", "backup": id, "root": self.root });
+        if let Some(app) = app {
+            extra["app"] = app.into();
+        }
         let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
         drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
         let restorer = Restorer {
@@ -313,7 +323,7 @@ impl Server {
             root: self.root.clone(),
             patience: Duration::from_millis(300),
         };
-        restorer.run(&Store::new(&self.root).read(id)?, key)
+        restorer.run(source)
     }
 
     pub fn rescue(&self) -> io::Result<Option<String>> {
@@ -505,6 +515,108 @@ fn a_restore_that_does_not_work_goes_back_wherever_that_is_cut() {
         work
     }
     everywhere("unrestored", broken, |_| panic!("it cannot work"));
+}
+
+/// The same as `restore`, but from the history.
+fn go_back(server: &Server) -> Work<'_> {
+    let run = remember(server, |id| server.worker().run("history", id));
+    assert_eq!((run.state, run.reason), (crate::backup::State::Ready, None));
+    server.fill("after");
+    server.write("app-data/store/later/file", "after");
+    server.write("state/settings.json", r#"{"port":2}"#);
+    Box::new(move || server.put(&run.id, None, &Source::Moment(&run.id)))
+}
+
+#[test]
+fn going_back_in_the_history_works_or_never_happened_wherever_it_is_cut() {
+    everywhere("back", go_back, Server::assert_restored);
+}
+
+#[test]
+fn going_back_that_does_not_work_goes_back_itself_wherever_that_is_cut() {
+    fn broken(server: &Server) -> Work<'_> {
+        let work = go_back(server);
+        server.fake.refuse("pg_restore", "unexpected end of file");
+        work
+    }
+    everywhere("unback", broken, |_| panic!("it cannot work"));
+}
+
+#[test]
+fn going_back_keeps_data_on_other_disks_where_it_is() {
+    let server = Server::new("back-spread");
+    spread(&server);
+    let work = go_back(&server);
+    for path in SPREAD {
+        server.write(path, "after");
+    }
+    server.write("app-data/store/notes/disk/later", "after");
+    server.write("app-data/store/empty/disk/theirs", "after");
+    crate::fake::mount(&server.root.join("app-data/store/empty/disk"));
+    work().unwrap();
+    assert_spread(&server);
+}
+
+/// What one app stored, while everything else stays as it is now.
+fn put_back(server: &Server) -> Work<'_> {
+    let run = remember(server, |id| server.worker().run("history", id));
+    server.fill("after");
+    server.write("app-data/store/photos/later", "after");
+    let photos = server.fake.id("photos").unwrap();
+    server.docker.halt(&photos, 1).unwrap();
+    Box::new(move || server.put(&run.id, Some("photos:store"), &Source::Moment(&run.id)))
+}
+
+#[test]
+fn one_app_goes_back_alone_or_not_at_all_wherever_that_is_cut() {
+    everywhere("back-app", put_back, |server| {
+        server.assert_no_leftovers(&server.see());
+        assert_eq!(server.read("app-data/store/photos/picture"), "before");
+        assert!(!server.root.join("app-data/store/photos/later").exists());
+        assert_eq!(server.album(), "before");
+        for path in ["state/marker", "app-data/store/notes/note"] {
+            assert_eq!(server.read(path), "after", "{path}");
+        }
+        assert!(!server.root.join("state/restored-apps.json").exists());
+        // What was replaced can be brought back as well.
+        let moments = crate::history::keeper::moments(&server.root, &server.place.state).unwrap();
+        let kept = moments.each().find(|moment| moment["why"] == "before").unwrap();
+        let moment =
+            crate::history::keeper::Moment::open(&server.root, &server.place.state, kept["id"].text()).unwrap();
+        let to = server.folder.join("look");
+        fs::create_dir_all(&to).unwrap();
+        moment.unpack_app("photos:store", &to, &mut |_| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(to.join("data/picture")).unwrap(), "after");
+        fs::remove_dir_all(&to).unwrap();
+    });
+}
+
+#[test]
+fn what_a_moment_does_not_hold_is_never_replaced() {
+    let server = Server::new("back-refused");
+    let photos = server.fake.id("photos").unwrap();
+    server
+        .fake
+        .refused
+        .lock()
+        .unwrap()
+        .insert(format!("stop {photos}"), String::new());
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.fake.refused.lock().unwrap().clear();
+    server.fill("after");
+    let before = server.see();
+    let refused = |app: Option<&str>, reason: &str| {
+        let error = server
+            .put(&run.id, app, &Source::Moment(&run.id))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(reason), "{error}");
+        same(&before, &server.see(), reason);
+    };
+    refused(None, "nothing of photos:store");
+    refused(Some("photos:store"), "Stop this app first");
+    assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
+    assert!(server.backups().go_back("somewhere", None).is_err());
 }
 
 /// Whether nothing at all was asked of Docker that changes something.

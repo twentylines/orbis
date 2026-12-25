@@ -54,6 +54,7 @@ const LOOKS: [Duration; 2] = if cfg!(test) {
 };
 /// A database of its own, to prove that a backup can be restored.
 const TRIAL: &str = "orbis_check";
+pub const TRIAL_FILE: &str = ".orbis-check.dump";
 /// The work the dashboard still has to do. It belongs to one moment on one server.
 const QUEUE_TABLE: &str = "public.orbis_queue_jobs";
 const REVIEWED: Duration = Duration::from_secs(3600);
@@ -390,7 +391,7 @@ impl<'a> Database<'a> {
     pub fn trial(&self, size: u64, save: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
         // PostgreSQL itself must not run out of space for this.
         require_space(&self.outside, size.saturating_mul(5))?;
-        let (inside, outside) = self.exchange(".orbis-check.dump")?;
+        let (inside, outside) = self.exchange(TRIAL_FILE)?;
         let result = save(&outside).and_then(|()| {
             fs::set_permissions(&outside, fs::Permissions::from_mode(0o644))?;
             self.awake(|| {
@@ -812,17 +813,17 @@ impl Backups {
     }
 
     /// Gives the work to a unit of its own. The key never appears in a command line.
-    fn send(&self, unit: &str, backup: &Backup, action: &str, key: &[u8]) -> io::Result<()> {
+    fn send(&self, unit: &str, id: &str, action: &str, key: &[u8]) -> io::Result<()> {
         let keys = self.state.join("keys");
         files::directory(&keys, 0o700)?;
-        files::replace(&keys.join(&backup.id), key, 0o600)?;
+        files::replace(&keys.join(id), key, 0o600)?;
         let words = [
             self.program.to_string_lossy().into_owned(),
             "backup-work".to_owned(),
             action.to_owned(),
-            backup.id.clone(),
+            id.to_owned(),
         ];
-        let started = if action == "restore" {
+        let started = if ["restore", "go-back"].contains(&action) {
             // This one has a watcher.
             self.units.detach(unit, &words)
         } else {
@@ -831,7 +832,7 @@ impl Backups {
             self.units.detach_then(unit, &words, &then)
         };
         started.inspect_err(|_| {
-            let _ = fs::remove_file(keys.join(&backup.id));
+            let _ = fs::remove_file(keys.join(id));
         })
     }
 
@@ -887,11 +888,12 @@ impl Backups {
     }
 
     fn start(&self, backup: &mut Backup, action: &str, key: &[u8]) -> io::Result<()> {
-        self.send(&unit(&backup.id), backup, action, key).inspect_err(|error| {
-            backup.state = State::Failed;
-            backup.reason = Some(format!("systemd could not start the backup: {error}"));
-            let _ = self.store.save(backup);
-        })
+        self.send(&unit(&backup.id), &backup.id, action, key)
+            .inspect_err(|error| {
+                backup.state = State::Failed;
+                backup.reason = Some(format!("systemd could not start the backup: {error}"));
+                let _ = self.store.save(backup);
+            })
     }
 
     /// Makes room for a file. With `from`, one that is already on this server.
@@ -971,9 +973,33 @@ impl Backups {
             state: self.state.clone(),
             ..Place::default()
         };
-        crate::restore::begin(&place, &self.docker, &*self.units, &self.store.root, &backup, |unit| {
-            self.send(unit, &backup, "restore", key.bytes())
+        crate::restore::begin(&place, &self.docker, &*self.units, &self.store.root, id, None, |unit| {
+            self.send(unit, id, "restore", key.bytes())
         })
+    }
+
+    /// Puts back the whole server as it was at a moment in the history, or what one stopped app stored.
+    pub fn go_back(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        self.free()?;
+        let known = crate::history::keeper::moments(&self.store.root, &self.state)?;
+        let found = known.each().find(|one| one["id"] == moment);
+        let found = found.ok_or_else(|| refuse("This moment is no longer in the history."))?;
+        if !found["parts"].each().any(|part| part["app"].as_str() == app) {
+            return Err(refuse("This moment does not hold that. Choose another one."));
+        }
+        let place = Place {
+            state: self.state.clone(),
+            ..Place::default()
+        };
+        crate::restore::begin(
+            &place,
+            &self.docker,
+            &*self.units,
+            &self.store.root,
+            moment,
+            app,
+            |unit| self.send(unit, moment, "go-back", b"-"),
+        )
     }
 
     pub fn cancel_restore(&self, id: &str) -> io::Result<Value> {

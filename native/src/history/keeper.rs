@@ -12,18 +12,19 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::moment;
-use super::repository::{self, Repository, Snapshot};
-use super::tree::{Before, Root, Saver};
+use super::repository::{self, DAMAGED, Id, Repository, Snapshot};
+use super::tree::{self, Before, Restorer, Root, Saver};
 use crate::auth::random;
-use crate::backup::{self, Backup, DUMP, Database, MEDIA, PARTS, Plan, SUMMARY, Store, Worker};
+use crate::backup::{self, Backup, DUMP, Database, MEDIA, PARTS, Plan, SUMMARY, Store, Summary, Volume, Worker};
 use crate::files;
-use crate::http::refuse;
+use crate::http::{invalid, refuse};
 use crate::package::hex;
 use crate::pause::{self, Pause};
 
 const ORBIS: &str = "orbis";
 /// Letters and digits that nobody mixes up.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 const MOST_NOTES: usize = 100;
 
 pub fn place(root: &Path) -> PathBuf {
@@ -54,7 +55,7 @@ fn open(root: &Path, state: &Path) -> io::Result<Repository> {
     let at = place(root);
     match (secret(state)?, Repository::exists(&at)) {
         (Some(secret), true) => Repository::open(&at, &secret),
-        (None, true) => Err(refuse("The history of this server needs its recovery key.")),
+        (None, true) => Err(refuse(NEEDS_KEY)),
         (secret, false) => {
             files::directory(&root.join("backups"), 0o700)?;
             files::directory(&at, 0o700)?;
@@ -100,6 +101,179 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
         })
     };
     Ok(runs.into_iter().rev().map(moment).collect())
+}
+
+/// One moment, opened to take something out of it.
+pub struct Moment {
+    repository: Repository,
+    orbis: Option<Id>,
+    apps: BTreeMap<String, Id>,
+}
+
+impl Moment {
+    pub fn open(root: &Path, state: &Path, run: &str) -> io::Result<Self> {
+        let gone = || refuse("This moment is no longer in the history.");
+        let at = place(root);
+        if !Repository::exists(&at) {
+            return Err(gone());
+        }
+        let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
+        let mut moment = Self {
+            repository: Repository::open(&at, &secret)?,
+            orbis: None,
+            apps: BTreeMap::new(),
+        };
+        for snapshot in moment.repository.snapshots()?.0.values() {
+            if snapshot.tag("run:") == Some(run) {
+                let tree = repository::id(&snapshot.tree)?;
+                match snapshot.tag("app:") {
+                    Some(app) => drop(moment.apps.insert(app.to_owned(), tree)),
+                    None => moment.orbis = Some(tree),
+                }
+            }
+        }
+        (moment.orbis.is_some() || !moment.apps.is_empty())
+            .then_some(moment)
+            .ok_or_else(gone)
+    }
+
+    fn app(&self, urn: &str) -> io::Result<&Id> {
+        let missing = || refuse(format!("This moment has nothing of {urn}. Choose another one."));
+        self.apps.get(urn).ok_or_else(missing)
+    }
+
+    fn text(&self, tree: &Id, name: &str) -> io::Result<Vec<u8>> {
+        let node = tree::find(&self.repository, tree, Path::new(name))?;
+        let mut text = Vec::new();
+        tree::read(&self.repository, &node.ok_or_else(|| invalid(DAMAGED))?, &mut text)?;
+        Ok(text)
+    }
+
+    /// What the whole server consisted of.
+    pub fn summary(&self) -> io::Result<Summary> {
+        let orbis = self.orbis.ok_or_else(|| {
+            refuse("This moment does not hold the whole server. Put back single apps from it, or choose another one.")
+        })?;
+        let summary: Summary = serde_json::from_slice(&self.text(&orbis, SUMMARY)?)?;
+        // An app without its data must not come back empty.
+        summary.apps.iter().try_for_each(|app| self.app(&app.urn).map(drop))?;
+        Ok(summary)
+    }
+
+    /// How much Orbis and the apps need, or only this app.
+    pub fn sizes(&self, app: Option<&str>) -> io::Result<(u64, u64)> {
+        let size = |tree: &Id| tree::size(&self.repository, tree);
+        match app {
+            Some(urn) => Ok((0, size(self.app(urn)?)?)),
+            None => {
+                let orbis = self.orbis.iter().map(size).sum::<io::Result<_>>()?;
+                Ok((orbis, self.apps.values().map(size).sum::<io::Result<_>>()?))
+            }
+        }
+    }
+
+    /// Unpacks the whole server like a backup file: `near` gets what belongs to Orbis, `apps` the app data.
+    pub fn unpack(&self, near: &Path, apps: &Path, progress: &mut dyn FnMut(u64) -> io::Result<()>) -> io::Result<()> {
+        let mut done = 0;
+        let data = near.join("data");
+        for path in [&data, &near.join("volumes")] {
+            files::directory(path, 0o700)?;
+        }
+        for (urn, tree) in self
+            .orbis
+            .iter()
+            .map(|tree| (None, tree))
+            .chain(self.apps.iter().map(|(urn, tree)| (Some(urn.as_str()), tree)))
+        {
+            let mut shown = |bytes: u64| progress(done + bytes);
+            let mut restorer = Restorer::new(&self.repository, &mut shown);
+            for node in tree::list(&self.repository, tree)? {
+                let name = node.name()?.to_string_lossy().into_owned();
+                let to = match (urn, name.as_str(), name.split_once('.')) {
+                    (_, SUMMARY, _) | (Some(_), "app" | "config", _) => continue,
+                    (None, "app-data", _) => {
+                        // It was only made to be there.
+                        fs::remove_dir(apps)?;
+                        apps.to_owned()
+                    }
+                    (None, "env", _) => data.join(".env"),
+                    (None, DUMP, _) => near.join(DUMP),
+                    (None, _, Some(("app-data", store))) => apps.join(store),
+                    (None, part, None) => data.join(part),
+                    (Some(urn), "data", _) => apps.join(backup::folder(urn).ok_or_else(|| invalid(DAMAGED))?),
+                    (Some(_), _, Some(("volume", volume))) => near.join("volumes").join(volume),
+                    _ => return Err(invalid(DAMAGED)),
+                };
+                if let Some(parent) = to.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                restorer.place(&node, &to)?;
+            }
+            done += restorer.bytes;
+        }
+        Ok(())
+    }
+
+    /// Unpacks what one app stored. Returns its storage in Docker.
+    pub fn unpack_app(
+        &self,
+        urn: &str,
+        to: &Path,
+        progress: &mut dyn FnMut(u64) -> io::Result<()>,
+    ) -> io::Result<Vec<Volume>> {
+        let tree = self.app(urn)?;
+        let about: Value = serde_json::from_slice(&self.text(tree, SUMMARY)?)?;
+        let mut restorer = Restorer::new(&self.repository, progress);
+        for node in tree::list(&self.repository, tree)? {
+            let name = node.name()?;
+            if name == "data" || name.to_string_lossy().starts_with("volume.") {
+                restorer.place(&node, &to.join(name))?;
+            }
+        }
+        Ok(serde_json::from_value(about["volumes"].clone())?)
+    }
+}
+
+/// Adds the present state of one stopped app, so that putting back something older can be taken back as well.
+pub fn keep_app(worker: &Worker, urn: &str, id: &str) -> io::Result<()> {
+    let mut repository = open(&worker.root, &worker.state)?;
+    repository.claim()?;
+    let known = latest(&repository)?.remove(&Some(urn.to_owned()));
+    let mut backup = Backup {
+        id: id.to_owned(),
+        label: Some("before".to_owned()),
+        ..Backup::default()
+    };
+    let data = backup::app_data(worker.docker, &worker.root)?;
+    let plan = worker.plan(&backup, &data)?;
+    let mut run = Run {
+        worker,
+        store: &Store::new(&worker.root),
+        backup: &mut backup,
+        repository,
+        data,
+        done: 0,
+        shown: Instant::now(),
+    };
+    let roots = run.of_app(&plan, urn);
+    let read = run.read(&roots, &[(SUMMARY, &describe(&plan, urn)?)], &|_| false, known, false)?;
+    run.keep(Some(urn), read, &roots)
+}
+
+/// The last reading of Orbis and of every app.
+fn latest(repository: &Repository) -> io::Result<HashMap<Option<String>, Before>> {
+    let mut known: HashMap<Option<String>, Before> = HashMap::new();
+    for snapshot in repository.snapshots()?.0.values() {
+        let before = Before {
+            tree: repository::id(&snapshot.tree)?,
+            since: snapshot.seconds(),
+        };
+        let latest = known.entry(snapshot.tag("app:").map(str::to_owned)).or_insert(before);
+        if latest.since < before.since {
+            *latest = before;
+        }
+    }
+    Ok(known)
 }
 
 struct Read {
@@ -243,18 +417,7 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     let mut repository = open(&worker.root, &worker.state)?;
     repository.claim()?;
     let data = backup::app_data(worker.docker, &worker.root)?;
-    let (snapshots, _) = repository.snapshots()?;
-    let mut known: HashMap<Option<String>, Before> = HashMap::new();
-    for snapshot in snapshots.values() {
-        let before = Before {
-            tree: repository::id(&snapshot.tree)?,
-            since: snapshot.seconds(),
-        };
-        let latest = known.entry(snapshot.tag("app:").map(str::to_owned)).or_insert(before);
-        if latest.since < before.since {
-            *latest = before;
-        }
-    }
+    let mut known = latest(&repository)?;
     backup.step = "copy".to_owned();
     store.save(backup)?;
     let mut run = Run {

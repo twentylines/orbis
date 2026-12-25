@@ -15,7 +15,7 @@ use orbis::host::packages::Packages;
 use orbis::host::restart::Restart;
 use orbis::observer::Observer;
 use orbis::place::Place;
-use orbis::restore::Restorer;
+use orbis::restore::{Restorer, Source};
 use orbis::seal::Key;
 use orbis::sentinel::{Entrance, Sentinel};
 use orbis::{cli, systemd, tls};
@@ -79,10 +79,10 @@ fn run_backup(arguments: &[String]) -> Outcome {
         state: config.state.clone(),
         docker: &docker,
     };
-    if action != "restore" {
+    if action != "restore" && action != "go-back" {
         return Ok(worker.run(action, id)?);
     }
-    let key = Key::from(&worker.key(id)?).ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
+    let key = worker.key(id)?;
     let place = Place {
         state: config.state,
         ..Place::default()
@@ -94,7 +94,11 @@ fn run_backup(arguments: &[String]) -> Outcome {
         root: root.clone(),
         patience: Duration::from_secs(300),
     };
-    Ok(restorer.run(&Store::new(&root).read(id)?, &key)?)
+    if action == "go-back" {
+        return Ok(restorer.run(&Source::Moment(id))?);
+    }
+    let key = Key::from(&key).ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
+    Ok(restorer.run(&Source::File(&Store::new(&root).read(id)?, &key))?)
 }
 
 fn run_host() -> Outcome {
