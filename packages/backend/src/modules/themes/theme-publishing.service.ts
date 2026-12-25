@@ -15,7 +15,7 @@ import { findPersonal, type Personal, publicFiles } from './public-files';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { type Catalogue, type Entry, reasonFor } from './theme-catalogue-schema';
 import { checkTheme, themeOf } from './theme-check';
-import { DeskRefusal, LIST, refusalFor, ThemeDesk } from './theme-desk';
+import { INBOX, LIST, post, refusalFor, waitingFrom } from './theme-desk';
 import { ThemeDraftsService, type Version } from './theme-drafts.service';
 import { readPackage, writePackage } from './theme-files';
 import { pageOf } from './theme-page';
@@ -96,11 +96,11 @@ export class ThemePublishingService {
     const { source } = this.catalogue;
     if (!source) return { desk: null, reason: this.catalogue.problem ?? 'This server has no theme store.' };
     // The way to a store on the internet comes with the public store. Until then only a folder of this computer takes themes.
-    const folder = source.url.protocol === 'file:' ? path.dirname(fileURLToPath(source.url)) : null;
-    const isList = folder && path.basename(fileURLToPath(source.url)) === LIST;
-    const desk = isList ? await ThemeDesk.open(folder) : null;
-    return desk?.keyText === source.keyText
-      ? { desk, reason: null }
+    const list = source.url.protocol === 'file:' ? fileURLToPath(source.url) : '';
+    const folder = path.dirname(list);
+    const inbox = path.basename(list) === LIST ? await fs.stat(path.join(folder, INBOX)).catch(absent) : null;
+    return inbox?.isDirectory()
+      ? { desk: { folder, keyText: source.keyText }, reason: null }
       : { desk: null, reason: 'This theme store does not take themes from Orbis yet.' };
   }
 
@@ -122,6 +122,8 @@ export class ThemePublishingService {
       available: Boolean(desk),
       problem: key === 'damaged' ? lostKey : reason,
       damagedKey: key === 'damaged',
+      /** On its way: the store has not looked at it yet. */
+      sent: desk && own ? await waitingFrom(desk.folder, own) : [],
       waiting: (await this.requests()).map(({ digest: _digest, ...request }) => request),
       themes: (known?.themes ?? [])
         .filter((entry) => own !== null && entry.publisher?.key === own)
@@ -210,10 +212,10 @@ export class ThemePublishingService {
       const key = existing ?? (await this.createKey());
       const { version, notes } = prepared;
       const statement = { action: 'publish' as const, store: desk.keyText, id, version, sha256: sha256Hex(bytes), bytes: bytes.length, notes };
-      await this.send(() => desk.receive(writeLetter(statement, key), bytes), `${prepared.name} was not published.`);
+      await this.send(desk.folder, writeLetter(statement, key), `${prepared.name} was not sent.`, bytes);
       await this.forget(id).catch((error) => this.logger.warn('A finished request to publish a theme stays in the list', error));
       return {
-        published: true,
+        sent: true,
         id,
         name: prepared.name,
         version,
@@ -289,20 +291,16 @@ export class ThemePublishingService {
       if (unknown || !wanted.length)
         throw new ConflictException(unknown ? `Version ${unknown} is not public.` : 'All versions are withdrawn already.');
       const statement = { action: 'withdraw' as const, store: desk.keyText, id, versions: wanted, reason };
-      await this.send(() => desk.receive(writeLetter(statement, key)), `${entry.name} was not withdrawn.`);
-      return { withdrawn: wanted };
+      await this.send(desk.folder, writeLetter(statement, key), `${entry.name} was not withdrawn.`);
+      return { sent: true, versions: wanted };
     });
   }
 
-  private async send(work: () => Promise<unknown>, failed: string) {
-    try {
-      await work();
-    } catch (error) {
-      if (error instanceof DeskRefusal) throw new ConflictException(`${failed} ${error.message}`);
-      this.logger.error('The theme store could not take a theme', error);
+  private async send(folder: string, letter: string, failed: string, bytes?: Buffer) {
+    await post(folder, letter, bytes).catch((error) => {
+      this.logger.error('Nothing could be sent to the theme store', error);
       throw new ServiceUnavailableException(`${failed} The theme store had a problem. Try again later.`);
-    }
-    await this.catalogue.latest({ afresh: true });
+    });
   }
 }
 

@@ -1,22 +1,25 @@
+import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { sha256Hex } from '@/common/values';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportThemes, importThemes } from '../theme-export';
+import { openCatalogue } from '../theme-catalogue-schema';
 import { sealCatalogue } from '../theme-catalogue-writer';
 import { ThemeCatalogueService } from '../theme-catalogue.service';
-import { KEY, readCatalogueFile, ThemeDesk } from '../theme-desk';
+import { createStore, post, stopTheme, takeIn } from '../theme-desk';
 import { ThemeDraftsService } from '../theme-drafts.service';
 import { readPackage, writePackage } from '../theme-files';
 import { publicKeyText, writeLetter } from '../theme-publication';
 import { ThemePublishingService } from '../theme-publishing.service';
 import { ThemeStoreService } from '../theme-store.service';
-import { folder, png } from './theme-package.fixture';
+import { asZip, folder, png } from './theme-package.fixture';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -26,6 +29,13 @@ let shop: string;
 const storeKey = generateKeyPairSync('ed25519').privateKey;
 const logger = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
 const list = () => path.join(shop, 'catalogue.json');
+async function readList() {
+  const catalogue = openCatalogue(await fs.readFile(list()), storeKey);
+  if (!catalogue) throw new Error('not signed');
+  return catalogue;
+}
+/** What the people of the store do: everything in the inbox has to be right. */
+const accept = async () => expect((await takeIn(shop, storeKey)).map(({ refusal }) => refusal)).not.toContainEqual(expect.any(String));
 
 const server = (name: string) => {
   const directories = { dataDir: path.join(root, name) };
@@ -69,17 +79,17 @@ type Server = ReturnType<typeof server>;
 async function publish({ store, publishing }: Server, files = theme()) {
   await store.install(files, 'file');
   const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
-  return publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
+  const sent = await publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
+  await accept();
+  return sent;
 }
 
 beforeEach(async () => {
   vi.stubEnv('ORBIS_VERSION', '0.9.15');
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-publishing-'));
   shop = path.join(root, 'shop');
-  await fs.mkdir(shop);
+  await createStore(shop, storeKey);
   for (const name of ['one', 'two']) await fs.mkdir(path.join(root, name, 'state'), { recursive: true });
-  await fs.writeFile(path.join(shop, KEY), storeKey.export({ format: 'pem', type: 'pkcs8' }));
-  await fs.writeFile(list(), sealCatalogue({ version: 1, issue: 0, themes: [], withdrawn: [] }, storeKey));
   vi.stubEnv('ORBIS_THEME_CATALOGUE', pathToFileURL(list()).href);
   vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', publicKeyText(storeKey));
 });
@@ -107,11 +117,15 @@ describe('before a theme goes public', () => {
       problems: [],
     });
     expect(seen.files.map(({ name }) => name)).toEqual(['assets/desktop.png', 'assets/hills.png', 'theme.css', 'theme.json']);
-    expect((await readCatalogueFile(list())).themes).toEqual([]);
+    expect((await readList()).themes).toEqual([]);
     await expect(fs.stat(path.join(one.dataDir, 'state/themes/publisher.json'))).rejects.toThrow('ENOENT');
 
     await one.publishing.publish('hills', { version: 'installed' }, { digest: seen.digest }, 'olivia');
-    const files = await readPackage(await fs.readFile(path.join(shop, 'hills-1.0.0.orbis')));
+    expect((await one.publishing.list()).sent).toEqual([{ action: 'publish', id: 'hills', versions: ['1.0.0'] }]);
+    expect((await readList()).themes).toEqual([]);
+    await accept();
+    expect((await one.publishing.list()).sent).toEqual([]);
+    const files = await readPackage(await fs.readFile(path.join(shop, 'themes/hills/hills-1.0.0.orbis')));
     expect([...files.keys()].sort()).toEqual(seen.files.map(({ name }) => name));
     for (const name of await fs.readdir(shop, { recursive: true }))
       if (/\.(?:orbis|png)$/.test(name)) expect((await fs.readFile(path.join(shop, name))).includes('13.4 E')).toBe(false);
@@ -128,7 +142,7 @@ describe('before a theme goes public', () => {
     await expect(go(bare.digest)).rejects.toThrow('changed meanwhile');
     const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
     await expect(publishing.publish('hills', { version: 'installed', notes: 'Other' }, { digest }, 'olivia')).rejects.toThrow('changed meanwhile');
-    expect((await readCatalogueFile(list())).themes).toEqual([]);
+    expect((await readList()).themes).toEqual([]);
   });
 
   it('finds names and addresses of the person, who has to confirm them', async () => {
@@ -145,7 +159,7 @@ describe('before a theme goes public', () => {
     ]);
     const go = (personal: boolean) => publishing.publish('hills', { version: 'installed' }, { digest, personal }, 'anna');
     await expect(go(false)).rejects.toThrow('confirm that it may be public');
-    expect(await go(true)).toMatchObject({ published: true });
+    expect(await go(true)).toMatchObject({ sent: true });
   });
 });
 
@@ -158,7 +172,7 @@ describe('an AI app that asks', () => {
     await expect(publishing.ask('hills', undefined, 'olivia', 'Claude')).rejects.toThrow('cannot be published yet. Say who made it.');
     await store.install(theme(), 'file');
     expect(await publishing.ask('hills', 'First one', 'olivia', 'Claude')).toMatchObject({ waiting: true, version: '1.0.0', notes: 'First one' });
-    expect((await readCatalogueFile(list())).themes).toEqual([]);
+    expect((await readList()).themes).toEqual([]);
     expect((await publishing.list()).waiting).toEqual([
       { id: 'hills', name: 'Hills', version: '1.0.0', notes: 'First one', by: 'Claude', at: expect.any(Number) },
     ]);
@@ -168,8 +182,9 @@ describe('an AI app that asks', () => {
     const now = await publishing.asked('hills', 'olivia');
     expect(now).toMatchObject({ changed: true, version: '1.0.1' });
     await publishing.publish('hills', { version: 'installed', notes: now.notes }, { digest: now.digest }, 'olivia');
+    await accept();
     expect((await publishing.list()).waiting).toEqual([]);
-    expect((await readCatalogueFile(list())).themes[0]?.versions).toMatchObject([{ version: '1.0.1', notes: 'First one' }]);
+    expect((await readList()).themes[0]?.versions).toMatchObject([{ version: '1.0.1', notes: 'First one' }]);
 
     await store.install(theme('1.1.0'), 'file');
     await publishing.ask('hills', undefined, 'olivia', 'Claude');
@@ -181,7 +196,7 @@ describe('an AI app that asks', () => {
 describe('a published theme', () => {
   it('is updated and withdrawn by the server that published it, and by no other', async () => {
     const [one, two] = [server('one'), server('two')];
-    expect(await publish(one)).toMatchObject({ published: true, version: '1.0.0', next: expect.stringContaining('settings backup') });
+    expect(await publish(one)).toMatchObject({ sent: true, version: '1.0.0', next: expect.stringContaining('settings backup') });
     await two.catalogue.install('hills');
     expect((await two.store.installed()).themes).toMatchObject([{ id: 'hills', version: '1.0.0', source: 'catalogue' }]);
 
@@ -194,7 +209,8 @@ describe('a published theme', () => {
     await expect(publish(two, theme('2.0.0'))).rejects.toThrow('Somebody else already published a theme with the id "hills".');
     await expect(two.publishing.withdraw('hills', 'Mine now')).rejects.toThrow('did not publish');
 
-    expect(await one.publishing.withdraw('hills', 'Broken on phones', ['1.1.0'])).toEqual({ withdrawn: ['1.1.0'] });
+    expect(await one.publishing.withdraw('hills', 'Broken on phones', ['1.1.0'])).toEqual({ sent: true, versions: ['1.1.0'] });
+    await accept();
     await two.catalogue.latest({ afresh: true });
     expect((await two.catalogue.details('hills')).versions).toMatchObject([
       { version: '1.1.0', withdrawn: 'Broken on phones' },
@@ -202,6 +218,7 @@ describe('a published theme', () => {
     ]);
     expect((await one.publishing.list()).themes).toMatchObject([{ id: 'hills', versions: [{ version: '1.1.0' }, { version: '1.0.0' }] }]);
     await one.publishing.withdraw('hills', 'All of it');
+    await accept();
     await expect(one.publishing.withdraw('hills', 'Again')).rejects.toThrow('withdrawn already');
     await publish(one, theme('1.2.0'));
     await two.catalogue.latest({ afresh: true });
@@ -224,7 +241,7 @@ describe('a published theme', () => {
     }
     const again = server('two');
     await publish(again, theme('1.1.0'));
-    expect((await readCatalogueFile(list())).themes[0]?.versions.map(({ version }) => version)).toEqual(['1.0.0', '1.1.0']);
+    expect((await readList()).themes[0]?.versions.map(({ version }) => version)).toEqual(['1.0.0', '1.1.0']);
 
     const third = server('three');
     await fs.mkdir(path.join(third.dataDir, 'state'), { recursive: true });
@@ -250,54 +267,120 @@ describe('a published theme', () => {
 });
 
 describe('the store', () => {
-  it('believes nothing it was sent', async () => {
-    const desk = await ThemeDesk.open(shop);
-    if (!desk) throw new Error('no desk');
-    const [key, other] = [generateKeyPairSync('ed25519').privateKey, generateKeyPairSync('ed25519').privateKey];
-    const letter = (files: Map<string, Uint8Array>, more: object = {}, signer = key) => {
-      const { bytes } = writePackage(files);
-      const statement = {
-        action: 'publish',
-        store: desk.keyText,
-        id: 'hills',
-        version: '1.0.0',
-        sha256: sha256Hex(bytes),
-        bytes: bytes.length,
-        notes: '',
-      };
-      return [writeLetter({ ...statement, ...more } as never, signer), bytes] as const;
-    };
-    const [good, bytes] = letter(theme());
-    const forged = JSON.parse(good);
-    for (const [wrong, reason] of [
-      ['{}', 'signature'],
-      [JSON.stringify({ ...forged, signed: forged.signed.replace('1.0.0', '9.0.0') }), 'signature'],
-      [JSON.stringify({ ...forged, key: publicKeyText(other) }), 'signature'],
-      [letter(theme(), { store: publicKeyText(other) })[0], 'another store'],
-      [letter(theme(), { version: '2.0.0' })[0], 'another one than the signed one'],
-    ] as const)
-      await expect(desk.receive(wrong, bytes)).rejects.toThrow(reason);
-    await expect(desk.receive(good, Buffer.concat([bytes, Buffer.from('x')]))).rejects.toThrow('arrived damaged');
-    await expect(desk.receive(...letter(theme('1.0.0', {}, { 'run.js': 'alert(1)' })))).rejects.toThrow('Orbis does not use this file.');
-    await expect(desk.receive(...letter(folder()))).rejects.toThrow('needs a licence and an author');
-    expect((await readCatalogueFile(list())).issue).toBe(0);
+  const [key, other] = [generateKeyPairSync('ed25519').privateKey, generateKeyPairSync('ed25519').privateKey];
+  const statement = (bytes: Buffer, more: object = {}) =>
+    ({
+      action: 'publish',
+      store: publicKeyText(storeKey),
+      id: 'hills',
+      version: '1.0.0',
+      sha256: sha256Hex(bytes),
+      bytes: bytes.length,
+      notes: '',
+      ...more,
+    }) as Parameters<typeof writeLetter>[0];
+  /** Puts it there without asking Orbis, as anybody could. */
+  async function drop(letter: string, bytes?: Buffer, name = 'sent') {
+    await fs.writeFile(path.join(shop, 'inbox', `${name}.json`), letter);
+    if (bytes) await fs.writeFile(path.join(shop, 'inbox', `${name}.orbis`), bytes);
+  }
+  const inbox = () => fs.readdir(path.join(shop, 'inbox'));
 
-    await desk.receive(good, bytes);
-    await expect(desk.receive(good, bytes)).rejects.toThrow('already public');
-    await expect(desk.receive(...letter(theme('1.1.0'), { version: '1.1.0' }, other))).rejects.toThrow('Somebody else');
-    expect((await readCatalogueFile(list())).issue).toBe(1);
+  it('believes nothing it was sent, and says the same before and after', async () => {
+    const good = writePackage(theme()).bytes;
+    const letter = writeLetter(statement(good), key);
+    const forged = JSON.parse(letter);
+    const packed = (files: Map<string, Uint8Array>) => {
+      const { bytes } = writePackage(files);
+      return [writeLetter(statement(bytes), key), bytes] as const;
+    };
+    const byHand = asZip(theme());
+    for (const [wrong, bytes, reason] of [
+      ['{}', good, 'signature'],
+      [JSON.stringify({ ...forged, signed: forged.signed.replace('1.0.0', '9.0.0') }), good, 'signature'],
+      [JSON.stringify({ ...forged, key: publicKeyText(other) }), good, 'signature'],
+      [writeLetter(statement(good, { store: publicKeyText(other) }), key), good, 'another store'],
+      [writeLetter(statement(good, { version: '2.0.0' }), key), good, 'another one than the signed one'],
+      [letter, Buffer.concat([good, Buffer.from('x')]), 'arrived damaged'],
+      [letter, undefined, 'The theme itself is missing.'],
+      [writeLetter(statement(byHand), key), byHand, 'Orbis did not pack this theme.'],
+      [...packed(theme('1.0.0', {}, { 'run.js': 'alert(1)' })), 'Orbis does not use this file.'],
+      [...packed(theme('1.0.0', { api: 2 })), 'newer Orbis'],
+      [...packed(folder()), 'needs a licence and an author'],
+    ] as const) {
+      await drop(wrong, bytes);
+      for (const signer of [null, storeKey]) expect((await takeIn(shop, signer))[0]?.refusal).toContain(reason);
+      expect(await inbox()).toEqual([]);
+    }
+    expect(await readList()).toMatchObject({ issue: 0, themes: [] });
+    for (const name of ['lonely.orbis', 'notes.txt', '.gitkeep']) await fs.writeFile(path.join(shop, 'inbox', name), 'x');
+    expect((await takeIn(shop, null)).map(({ about }) => about).sort()).toEqual(['lonely.orbis', 'notes.txt']);
+    expect(await takeIn(shop, storeKey)).toEqual([]);
+    expect(await inbox()).toHaveLength(3);
+  });
+
+  it('never lets a public version change, neither by sending it again nor in the folder', async () => {
+    await drop(...[writeLetter(statement(writePackage(theme()).bytes), key), writePackage(theme()).bytes]);
+    expect(await takeIn(shop, null)).toEqual([{ name: 'sent', about: 'hills 1.0.0', refusal: null }]);
+    expect(await readList()).toMatchObject({ issue: 0, themes: [] });
+    await accept();
+    const { bytes } = writePackage(theme('1.0.0', { description: 'Something else' }));
+    await drop(writeLetter(statement(bytes), key), bytes);
+    expect((await takeIn(shop, null))[0]?.refusal).toContain('Version 1.0.0 is already public.');
+    const next = writePackage(theme('1.1.0')).bytes;
+    await drop(writeLetter(statement(next, { version: '1.1.0' }), other), next);
+    expect((await takeIn(shop, storeKey))[0]?.refusal).toContain('Somebody else already published');
+    expect((await readList()).issue).toBe(1);
+
+    await expect(takeIn(shop, other)).rejects.toThrow('This is the key of another store.');
+    const file = path.join(shop, 'themes/hills/hills-1.0.0.orbis');
+    const kept = await fs.readFile(file);
+    await fs.writeFile(file, bytes);
+    await expect(takeIn(shop, null)).rejects.toThrow('themes/hills/hills-1.0.0.orbis was changed.');
+    await fs.rm(file);
+    await expect(takeIn(shop, storeKey)).rejects.toThrow('themes/hills/hills-1.0.0.orbis is missing.');
+    await fs.writeFile(file, kept);
+    const known = await readList();
+    await fs.writeFile(list(), sealCatalogue({ ...known, themes: [] }, other));
+    await expect(takeIn(shop, storeKey)).rejects.toThrow('was not signed with the key');
+  });
+
+  it('takes several at once in the right order, and one that is wrong stops no other', async () => {
+    const send = (version: string, signer = key) => {
+      const { bytes } = writePackage(theme(version));
+      return post(shop, writeLetter(statement(bytes, { version }), signer), bytes);
+    };
+    await send('1.10.0');
+    await send('1.9.0');
+    await send('2.0.0', other);
+    await post(shop, writeLetter({ action: 'withdraw', store: publicKeyText(storeKey), id: 'hills', versions: ['1.9.0'], reason: 'Too green' }, key));
+    expect((await takeIn(shop, storeKey)).map(({ about, refusal }) => [about, refusal === null])).toEqual([
+      ['hills 1.9.0', true],
+      ['hills 1.10.0', true],
+      ['hills 2.0.0', false],
+      ['hills without 1.9.0', true],
+    ]);
+    expect(await readList()).toMatchObject({
+      withdrawn: [{ versions: ['1.9.0'] }],
+      themes: [{ versions: [{ version: '1.9.0' }, { version: '1.10.0' }] }],
+    });
+
+    await stopTheme(shop, storeKey, 'hills', 'Copied from somebody');
+    await send('3.0.0');
+    expect((await takeIn(shop, null))[0]?.refusal).toBe('The store withdrew this theme: Copied from somebody');
   });
 
   it('is only written to when it can take themes, and nothing is lost when it fails', async () => {
     const one = server('one');
     await one.store.install(theme(), 'file');
     const { digest } = await one.publishing.prepare('hills', { version: 'installed' }, 'olivia');
-    vi.spyOn(ThemeDesk.prototype, 'receive').mockRejectedValueOnce(new Error('disk full'));
     const go = () => one.publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
-    await expect(go()).rejects.toThrow('Hills was not published. The theme store had a problem. Try again later.');
+    await fs.chmod(path.join(shop, 'inbox'), 0o500);
+    await expect(go()).rejects.toThrow('Hills was not sent. The theme store had a problem. Try again later.');
+    await fs.chmod(path.join(shop, 'inbox'), 0o700);
     await go();
 
-    await fs.rm(path.join(shop, KEY));
+    await fs.rm(path.join(shop, 'inbox'), { recursive: true });
     const closed = server('two');
     await closed.store.install(theme('3.0.0'), 'file');
     await expect(closed.publishing.prepare('hills', { version: 'installed' }, 'olivia')).rejects.toThrow('does not take themes from Orbis yet');
@@ -305,6 +388,71 @@ describe('the store', () => {
     vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
     expect(await server('two').publishing.list()).toMatchObject({ available: false, problem: 'This server has no theme store.', themes: [] });
   });
+});
+
+describe('the whole way', () => {
+  const backend = path.resolve(import.meta.dirname, '../../../..');
+  const script = (...words: string[]) => promisify(execFile)('bun', ['scripts/theme-store.ts', ...words], { cwd: backend });
+  const paper = (version: string, accent: string) =>
+    new Map(
+      Object.entries({
+        'theme.json': JSON.stringify({
+          api: 1,
+          id: 'paper-boat',
+          name: 'Paper boat',
+          version,
+          author: { name: 'Mira' },
+          licence: 'CC0-1.0',
+          description: 'Folded paper on still water.',
+          changes: [{ version, date: '2026-12-25', notes: `The water is ${accent}.` }],
+          tokens: { accent },
+        }),
+        'theme.css': '[part="wallpaper"] { background: var(--accent) }',
+      }).map(([name, text]) => [name, Buffer.from(text)]),
+    );
+
+  it('leads from the draft of an AI to another server, an update and a withdrawal, with the script of the store in between', async () => {
+    const folder = path.join(root, 'real');
+    const { stdout } = await script('create', folder);
+    for (const line of stdout.trim().split('\n')) vi.stubEnv(line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1));
+    const [maker, reader] = [server('one'), server('two')];
+    const look = () => reader.catalogue.latest({ afresh: true });
+
+    const makePublic = async (files: Map<string, Uint8Array>) => {
+      const draft = await maker.drafts.save(files, 'ai');
+      if (!draft.saved) throw new Error('not saved');
+      await expect(maker.publishing.ask('paper-boat', undefined, 'olivia', 'Claude')).rejects.toThrow();
+      await maker.drafts.approve('paper-boat', draft.digest);
+      await maker.publishing.ask('paper-boat', undefined, 'olivia', 'Claude');
+      expect((await maker.publishing.list()).sent).toEqual([]);
+      const { digest, notes } = await maker.publishing.asked('paper-boat', 'olivia');
+      await maker.publishing.publish('paper-boat', { version: 'installed', notes }, { digest }, 'olivia');
+    };
+
+    await makePublic(paper('1.0.0', '#3a7ca5'));
+    expect((await script('check', folder)).stdout).toBe('paper-boat 1.0.0: fine\n');
+    await look();
+    await expect(reader.catalogue.install('paper-boat')).rejects.toThrow('does not have this theme');
+    expect((await script('accept', folder)).stdout).toBe('paper-boat 1.0.0: now public\n');
+    await look();
+    await reader.catalogue.install('paper-boat');
+    expect((await reader.store.installed()).themes).toMatchObject([{ id: 'paper-boat', version: '1.0.0', source: 'catalogue' }]);
+
+    await makePublic(paper('1.1.0', '#81c3d7'));
+    await script('accept', folder);
+    await look();
+    expect(reader.catalogue.updateFor('paper-boat', '1.0.0')).toEqual({ version: '1.1.0', notes: 'The water is #81c3d7.' });
+    await reader.catalogue.install('paper-boat');
+
+    await maker.publishing.withdraw('paper-boat', 'The water is too bright.', ['1.1.0']);
+    await script('accept', folder);
+    await look();
+    expect((await reader.store.installed()).themes).toMatchObject([{ version: '1.1.0', withdrawn: { reason: 'The water is too bright.' } }]);
+    expect(await reader.catalogue.details('paper-boat')).toMatchObject({ newest: { version: '1.0.0' } });
+
+    await fs.writeFile(path.join(folder, 'themes/paper-boat/paper-boat-1.0.0.orbis'), 'other');
+    await expect(script('check', folder)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining('was changed.') });
+  }, 60_000);
 });
 
 describe('the page of a theme', () => {
@@ -344,7 +492,7 @@ describe('the page of a theme', () => {
     const [one, two] = [server('one'), server('two')];
     await publish(one);
     await publish(one, theme('1.1.0'));
-    const known = await readCatalogueFile(list());
+    const known = await readList();
     const [entry] = known.themes;
     if (!entry?.pictures?.[0] || !entry.versions[1]) throw new Error('no entry');
     entry.versions[1].orbis = '1.0.0';

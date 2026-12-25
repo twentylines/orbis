@@ -180,7 +180,7 @@ it('installs nothing when the package is not the announced one', async () => {
 
 it('works the same over the network, and never leads from there to the disk', async () => {
   const server = http.createServer((request, response) => {
-    void fs.readFile(path.join(shop, path.basename(request.url ?? ''))).then(
+    void fs.readFile(path.join(shop, request.url ?? '')).then(
       (bytes) => response.end(bytes),
       () => response.writeHead(404).end(),
     );
@@ -222,7 +222,7 @@ it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow do
     asked = resolve;
   });
   const server = http.createServer((request, response) => {
-    void fs.readFile(path.join(shop, path.basename(request.url ?? ''))).then((bytes) => {
+    void fs.readFile(path.join(shop, request.url ?? '')).then((bytes) => {
       if (!request.url?.endsWith(slow)) return void response.end(bytes);
       answer = () => void response.end(bytes);
       asked();

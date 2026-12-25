@@ -14,21 +14,12 @@ import {
 } from '@nestjs/common';
 import { compareVersions } from '@runtipi/common/schemas/theme/version';
 import { createSearchMatcher } from '@runtipi/common/search';
-import { type KeyObject, verify } from 'node:crypto';
+import type { KeyObject } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import {
-  type Catalogue,
-  catalogueSchema,
-  type Entry,
-  envelopeSchema,
-  reasonFor,
-  type Release,
-  signedAs,
-  type StorePicture,
-} from './theme-catalogue-schema';
+import { type Catalogue, type Entry, openCatalogue, reasonFor, type Release, type StorePicture } from './theme-catalogue-schema';
 import { fits, isUsable } from './theme-fits';
 import { PackageProblem, readPackage } from './theme-files';
 import { pictureOf } from './theme-pictures';
@@ -331,10 +322,9 @@ const pictureAddress = (id: string, { sha256 }: StorePicture) => `/api/themes/ca
 const newestFirst = ({ versions }: Entry) => [...versions].sort((left, right) => compareVersions(right.version, left.version));
 
 function readCatalogue(bytes: Buffer, key: KeyObject): Catalogue {
-  const { signed, signature } = envelopeSchema.assert(JSON.parse(bytes.toString()));
-  if (!verify(null, Buffer.from(signedAs + signed), key, Buffer.from(signature, 'base64')))
-    throw new StoreProblem('The theme store could not prove that it is genuine, so nothing of it is used.');
-  return catalogueSchema.assert(JSON.parse(signed));
+  const catalogue = openCatalogue(bytes, key);
+  if (!catalogue) throw new StoreProblem('The theme store could not prove that it is genuine, so nothing of it is used.');
+  return catalogue;
 }
 
 type Source = { url: URL; key: KeyObject; keyText: string };

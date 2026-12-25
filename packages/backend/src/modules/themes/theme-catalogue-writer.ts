@@ -29,7 +29,8 @@ export async function addVersion(
   const page = pageOf(files, checked);
   const { id, name, version, api, engine, contents } = page;
   const { bytes } = writePackage(files);
-  const url = `${id}-${version}.orbis`;
+  const url = `themes/${id}/${id}-${version}.orbis`;
+  await fs.mkdir(path.dirname(path.join(directory, url)), { recursive: true });
   await writePrivateFile(path.join(directory, url), bytes);
   const picture = async (file: string): Promise<StorePicture[]> => {
     const data = files.get(file);

@@ -51,7 +51,7 @@ export const themeTools: Record<string, Tool> = {
           pick(theme, ['id', 'name', 'version', 'author', 'description', 'licence', 'source', 'withdrawn', 'problem', 'update']),
         ),
         drafts: drafts.drafts,
-        publishing: pick(publishing, ['available', 'problem', 'waiting', 'themes']),
+        publishing: pick(publishing, ['available', 'problem', 'waiting', 'sent', 'themes']),
       };
     },
   },

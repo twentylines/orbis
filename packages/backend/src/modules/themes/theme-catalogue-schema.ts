@@ -1,6 +1,7 @@
 import { SHA256 } from '@/common/values';
 import { parseOrbisVersion } from '@runtipi/common/schemas/orbis-release-channel';
 import { type } from 'arktype';
+import { type KeyObject, verify } from 'node:crypto';
 import { maximumPackage } from './theme-files';
 import { maximumPicture } from './theme-pictures';
 import { notesSchema, publicKeySchema } from './theme-publication';
@@ -69,7 +70,14 @@ export type Catalogue = typeof catalogueSchema.infer;
 
 /** Signed in front of the text, so a signature for anything else is worthless here. */
 export const signedAs = 'orbis-theme-catalogue-v1\n';
-export const envelopeSchema = type({ signed: 'string', signature: 'string <= 200' });
+const envelopeSchema = type({ signed: 'string', signature: 'string <= 200' });
+
+/** Nothing if somebody else than the store wrote it. */
+export function openCatalogue(bytes: Buffer, key: KeyObject): Catalogue | null {
+  const { signed, signature } = envelopeSchema.assert(JSON.parse(bytes.toString()));
+  if (!verify(null, Buffer.from(signedAs + signed), key, Buffer.from(signature, 'base64'))) return null;
+  return catalogueSchema.assert(JSON.parse(signed));
+}
 
 export const reasonFor = ({ withdrawn }: Catalogue, id: string, version: string) =>
   withdrawn.find((entry) => entry.id === id && (entry.versions?.includes(version) ?? true))?.reason;
