@@ -52,7 +52,7 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
         </div>
       </section>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="md" className="appearance-reset-dialog" aria-describedby="appearance-reset-description">
+        <DialogContent kind="question" data-destructive size="md" className="appearance-reset-dialog" aria-describedby="appearance-reset-description">
           <DialogHeader>
             <DialogTitle>Reset customisation?</DialogTitle>
           </DialogHeader>

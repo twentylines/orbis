@@ -5,7 +5,7 @@ import { IconChevronDown } from '@tabler/icons-react';
 import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { nameChildren } from '../parts';
+import { nameChildren, nameInside } from '../parts';
 import { dropdownBoundaryOptions } from './dropdown-boundary';
 
 const MenuOpenContext = createContext(false);
@@ -119,7 +119,7 @@ const DropdownMenuItem = ({
     {...props}
   >
     {asChild
-      ? children
+      ? nameInside(children, { part: 'menu.item.icon' }, { part: 'menu.item.label' })
       : nameChildren(
           Children.map(children, (child) => (typeof child === 'string' || typeof child === 'number' ? <span>{child}</span> : child)),
           { part: 'menu.item.icon' },

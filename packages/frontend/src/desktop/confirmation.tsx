@@ -30,7 +30,7 @@ export function ConfirmationDialog() {
         if (!open) resolveConfirmation(false);
       }}
     >
-      <DialogContent kind="question" size="sm">
+      <DialogContent kind="question" data-destructive size="sm">
         <DialogHeader>
           <DialogTitle>Discard unsaved changes?</DialogTitle>
         </DialogHeader>

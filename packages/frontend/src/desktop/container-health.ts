@@ -25,17 +25,28 @@ export function appHealthSnapshot(telemetry: HealthView | undefined, urn: string
   return health.get(urn) ?? appDockerHealth([]);
 }
 
-export const containerStatus: Record<string, 'running' | 'busy' | 'stopped' | 'failed' | undefined> = {
+const healthStates: Record<string, 'running' | 'busy' | 'stopped' | 'failed' | undefined> = {
   healthy: 'running',
   running: 'running',
   starting: 'busy',
   stopped: 'stopped',
-  partial: 'failed',
   unhealthy: 'failed',
 };
+type Health = { state: string; paused?: boolean };
+/** The state a theme sees. An app that is only partly up is a warning. */
+export const healthMark = ({ state, paused }: Health) =>
+  state === 'partial' ? { 'data-level': 'warning' as const } : { 'data-status': paused ? ('paused' as const) : healthStates[state] };
+
+/** One state for the tile and for the words on it. */
+export const appMark = (shown: string, health: Health) =>
+  shown === 'running'
+    ? healthMark(['unhealthy', 'partial'].includes(health.state) ? health : { state: 'running' })
+    : shown === 'stopped'
+      ? healthMark({ state: 'stopped', paused: health.paused })
+      : { 'data-status': shown === 'missing' ? undefined : ('busy' as const) };
 
 export function sameAppHealth(a: ReturnType<typeof appDockerHealth>, b: ReturnType<typeof appDockerHealth>) {
-  return a.state === b.state && a.label === b.label && a.checked === b.checked && a.total === b.total;
+  return a.state === b.state && a.label === b.label && a.paused === b.paused && a.checked === b.checked && a.total === b.total;
 }
 
 export function displayedAppStatus<T extends string>(status: T, health: ReturnType<typeof appDockerHealth>): T | 'restarting' | 'stopped' {
@@ -44,7 +55,7 @@ export function displayedAppStatus<T extends string>(status: T, health: ReturnTy
   return health.state === 'stopped' || health.label === 'Container failed' ? 'stopped' : status;
 }
 
-export function appDockerHealth(containers: HealthReading[]) {
+export function appDockerHealth(containers: HealthReading[]): Health & { label: string; checked: number; total: number } {
   const coverage = {
     checked: containers.filter((item) => ['healthy', 'unhealthy', 'starting'].includes(item.health)).length,
     total: containers.length,
@@ -53,7 +64,8 @@ export function appDockerHealth(containers: HealthReading[]) {
   if (containers.some((item) => item.state === 'dead')) return { state: 'unhealthy', label: 'Container failed', ...coverage };
   if (containers.some((item) => item.state === 'restarting')) return { state: 'starting', label: 'Restarting', ...coverage };
   const running = containers.filter((item) => item.state === 'running');
-  if (!running.length) return { state: 'stopped', label: 'Stopped', ...coverage };
+  if (!running.length)
+    return { state: 'stopped', label: 'Stopped', ...(containers.every((item) => item.state === 'paused') && { paused: true }), ...coverage };
   if (running.length !== containers.length) return { state: 'partial', label: 'Partly stopped', ...coverage };
   if (running.some((item) => item.health === 'unhealthy')) return { state: 'unhealthy', label: 'Unhealthy', ...coverage };
   if (running.some((item) => item.health === 'starting')) return { state: 'starting', label: 'Readiness pending', ...coverage };

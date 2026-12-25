@@ -1,5 +1,5 @@
 import type { HealthView } from '@/desktop/container-health';
-import { appHealthSnapshot, containerStatus, sameAppHealth } from '@/desktop/container-health';
+import { appHealthSnapshot, healthMark, sameAppHealth } from '@/desktop/container-health';
 import { memo } from 'react';
 import './docker-health.css';
 
@@ -28,7 +28,7 @@ export const DockerHealth = memo(
     return (
       <span
         part="status"
-        data-status={containerStatus[normal ? 'running' : result.state]}
+        {...healthMark(normal ? { state: 'running' } : result)}
         className="docker-health"
         data-health={normal ? 'running' : result.state}
       >

@@ -213,6 +213,8 @@ it('status, status.icon and status.label of a container', () => {
   expectStates('status', part('status'), 'busy');
   view.rerender(health({ state: 'exited' }));
   expectStates('status', part('status'), 'stopped');
+  view.rerender(health({ state: 'paused' }));
+  expectStates('status', part('status'), 'paused');
   view.rerender(health({ health: 'unhealthy' }));
   expectStates('status', part('status'), 'failed');
 });
@@ -239,6 +241,26 @@ it('app, app.icon, app.label and app.detail', () => {
   expectStates('app', part('app'), 'stopped');
   view.rerender(tile('updating' as Status));
   expectStates('app', part('app'), 'busy');
+  view.rerender(<AppTile info={info} status="running" updateAvailable={false} selected />);
+  expectStates('app', part('app'), 'selected', 'running');
+});
+
+it('app and its status show the same state', () => {
+  const info = { urn: 'one:store', name: 'One', short_desc: 'An app', deprecated: false } as never;
+  const states = (...changes: Partial<ContainerReading>[]) => {
+    const data = { available: true, containers: changes.map(reading) } as never;
+    const view = render(<AppTile info={info} status="running" updateAvailable={false} docker={{ data, stale: false }} />);
+    const seen = [part('app'), part('status')].map((element) =>
+      (['running', 'stopped', 'paused', 'failed', 'warning'] as const).filter((state) => shows(element, state)).join(' '),
+    );
+    view.unmount();
+    return seen;
+  };
+  expect(states({})).toEqual(['running', 'running']);
+  expect(states({ health: 'unhealthy' })).toEqual(['failed', 'failed']);
+  expect(states({}, { state: 'exited' })).toEqual(['warning', 'warning']);
+  expect(states({ state: 'exited' })).toEqual(['stopped', 'stopped']);
+  expect(states({ state: 'paused' })).toEqual(['paused', 'paused']);
 });
 
 it('app of a link, whose menu can delete it', () => {

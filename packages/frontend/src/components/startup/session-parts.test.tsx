@@ -143,13 +143,14 @@ it('asks before unsaved changes are lost with a question', () => {
   act(() => void confirmDiscard('The changes are lost.'));
   expect(part('question.title').textContent).toBe('Discard unsaved changes?');
   expect(part('question.text').textContent).toBe('The changes are lost.');
+  expectStates('question', part('question'), 'danger');
   act(() => resolveConfirmation(false));
   expect(parts('question')).toHaveLength(0);
 });
 
 it('asks to confirm with a question', () => {
   render(
-    <ConfirmDialog title="Delete?" submitLabel="Delete" intent="danger" type="danger" isOpen onClose={nothing} onConfirm={nothing}>
+    <ConfirmDialog title="Delete?" submitLabel="Delete" intent="danger" isOpen onClose={nothing} onConfirm={nothing}>
       It is gone for good.
     </ConfirmDialog>,
   );

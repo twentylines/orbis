@@ -3,8 +3,13 @@ import './app-status.css';
 import clsx from 'clsx';
 import type React from 'react';
 import { useTranslation } from 'react-i18next';
+import { appMark } from '@/desktop/container-health';
 
-export const AppStatus: React.FC<{ lite?: boolean; status: AppStatusType }> = ({ status, lite }) => {
+export const AppStatus: React.FC<{ lite?: boolean; status: AppStatusType; mark?: ReturnType<typeof appMark> }> = ({
+  status,
+  lite,
+  mark = appMark(status, { state: 'unknown' }),
+}) => {
   const { t } = useTranslation();
 
   const formattedStatus = t(`APP_STATUS_${status.toUpperCase()}`);
@@ -17,7 +22,7 @@ export const AppStatus: React.FC<{ lite?: boolean; status: AppStatusType }> = ({
   if (status === 'missing') return null;
 
   return (
-    <div part="status" data-status={status === 'running' || status === 'stopped' ? status : 'busy'} className="appStatus">
+    <div part="status" {...mark} className="appStatus">
       <span part="status.icon" className={classes} aria-hidden="true" />
       <span part="status.label" className={lite ? 'visually-hidden' : 'orbis-control-label text-muted'}>
         {formattedStatus}

@@ -8,7 +8,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useContainerTelemetry } from '@/desktop/containers';
-import { appDockerHealth, containerHealthReason, containerStatus } from '@/desktop/container-health';
+import { appDockerHealth, containerHealthReason, healthMark } from '@/desktop/container-health';
 import { useAppContext } from '@/context/app-context';
 import { useServerPath } from '@/desktop/cluster-data';
 import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecycle-dialog';
@@ -302,7 +302,7 @@ export const ContainerResources = memo(function ContainerResources({ compact = f
                       <span part="list.item.detail" className="container-resource-meta">
                         {item.appUrn && label !== item.name ? <small>{item.name}</small> : null}
                         {compact ? null : (
-                          <span part="status" data-status={containerStatus[health.state]} className="docker-health" data-health={health.state}>
+                          <span part="status" {...healthMark(health)} className="docker-health" data-health={health.state}>
                             <i part="status.icon" aria-hidden="true" />
                             <span part="status.label">{health.label}</span>
                           </span>
@@ -325,12 +325,12 @@ export const ContainerResources = memo(function ContainerResources({ compact = f
                   </>
                 );
                 return compact ? (
-                  <li key={item.id} part="list.item" data-status={containerStatus[health.state]} data-container={item.name}>
+                  <li key={item.id} part="list.item" {...healthMark(health)} data-container={item.name}>
                     {reading}
                   </li>
                 ) : (
                   <Accordion.Item key={item.id} value={item.id} asChild>
-                    <li part="list.item" data-status={containerStatus[health.state]} className="container-resource-entry" data-container={item.name}>
+                    <li part="list.item" {...healthMark(health)} className="container-resource-entry" data-container={item.name}>
                       <Accordion.Header className="container-resource-row-heading" aria-label={label}>
                         <Accordion.Trigger className="container-resource-toggle">
                           {reading}

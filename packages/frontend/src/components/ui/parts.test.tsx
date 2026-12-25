@@ -349,7 +349,8 @@ const dialog = (props: Partial<ComponentProps<typeof DialogContent>>) => (
       </DialogHeader>
       <DialogDescription>Text</DialogDescription>
       <DialogDescription>
-        <b>Body</b>
+        <p>More text</p>
+        <Switch label="Remove backups" />
       </DialogDescription>
       <DialogFooter>
         <Button>Yes</Button>
@@ -363,8 +364,8 @@ it('dialog with its pieces, dialog.close and dialog.backdrop', () => {
   expect(view.container.contains(part('dialog'))).toBe(false);
   expectStates('dialog', part('dialog'));
   expect(part('dialog.title').textContent).toBe('Title');
-  expect(part('dialog.text').textContent).toBe('Text');
-  expect(part('dialog.body').textContent).toBe('Body');
+  expect(parts('dialog.text').map((text) => text.textContent)).toEqual(['Text', 'More text']);
+  expect(part('dialog.body').contains(part('switch'))).toBe(true);
   expect(part('dialog.actions').contains(part('button', part('dialog.actions')))).toBe(true);
   expect(part('dialog.close').getAttribute('aria-label')).toBe('Close dialog');
   expect(part('dialog').contains(part('dialog.backdrop'))).toBe(false);
@@ -381,11 +382,14 @@ it('question with its pieces', () => {
   expect(parts('dialog')).toHaveLength(0);
   expectStates('question', part('question'));
   expect(part('question.title').textContent).toBe('Title');
-  expect(part('question.text').textContent).toBe('Text');
+  expect(parts('question.text').map((text) => text.textContent)).toEqual(['Text', 'More text']);
+  for (const text of parts('question.text')) expect(text.contains(part('switch'))).toBe(false);
   expect(part('question.actions').textContent).toBe('Yes');
   view.rerender(dialog({ kind: 'question', type: 'danger' }));
   expectStates('question', part('question'), 'danger');
   view.rerender(dialog({ kind: 'question', closeDisabled: true }));
+  expectStates('question', part('question'), 'busy');
+  view.rerender(dialog({ kind: 'question', busy: true }));
   expectStates('question', part('question'), 'busy');
 });
 
@@ -404,4 +408,23 @@ it('asks with a question beside a button, and keeps a form there a dialog', () =
   expect(part('dialog.title').textContent).toBe('Restart?');
   view.rerender(beside({}));
   expect(parts('question')).toHaveLength(0);
+});
+
+it('menu.item that is a link names its icon and its label', () => {
+  render(
+    <DropdownMenu open>
+      <DropdownMenuTrigger>Open</DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem asChild>
+          <a href="/settings">
+            <svg aria-hidden="true" />
+            <span>Settings</span>
+          </a>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>,
+  );
+  expect(part('menu.item').tagName).toBe('A');
+  expect(part('menu.item.icon', part('menu.item')).tagName).toBe('svg');
+  expect(part('menu.item.label', part('menu.item')).textContent).toBe('Settings');
 });

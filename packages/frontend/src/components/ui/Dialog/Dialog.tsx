@@ -6,6 +6,7 @@ import type * as React from 'react';
 import { Children, createContext, Fragment, isValidElement, useContext, useRef, useState, useLayoutEffect } from 'react';
 import { IconX } from '@tabler/icons-react';
 import { Button } from '../Button';
+import { nameText, onlyText } from '../parts';
 import { InlineFeedback, type AlertProps } from '../Alert/Alert';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useReducedMotion } from '@/desktop/motion-preferences';
@@ -29,7 +30,7 @@ const names = {
     whole: { part: 'question' },
     title: { part: 'question.title' },
     text: { part: 'question.text' },
-    body: { part: 'question.text' },
+    body: undefined,
     actions: { part: 'question.actions' },
   },
   shutdown: { whole: { part: 'shutdown' }, title: { part: 'shutdown.title' }, text: { part: 'shutdown.text' }, body: undefined, actions: undefined },
@@ -38,6 +39,8 @@ export type DialogKind = keyof typeof names;
 
 type ModalProps = {
   kind?: DialogKind;
+  /** A question that waits for its answer to be carried out. */
+  busy?: boolean;
   size?: Sizes;
   type?: ModalType;
 };
@@ -165,6 +168,7 @@ const DialogContent = ({
   size = 'lg',
   presentation = 'dialog',
   kind = 'dialog',
+  busy = closeDisabled,
   type,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> &
@@ -204,7 +208,7 @@ const DialogContent = ({
         {...names[kind].whole}
         data-level={levels[type ?? 'default']}
         data-destructive={type === 'danger' || undefined}
-        data-status={kind === 'question' && closeDisabled ? 'busy' : undefined}
+        data-status={kind === 'question' && busy ? 'busy' : undefined}
         className={clsx('modal-content', 'orbis-dialog-content', 'orbis-modal-frame', className)}
         data-size={size}
         data-presentation={presentation}
@@ -323,11 +327,12 @@ const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typ
   </DialogPrimitive.Title>
 );
 
-const DialogDescription = ({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) => {
+const DialogDescription = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) => {
   const { text, body } = useNames();
+  const plain = onlyText(children);
   return (
-    <DialogPrimitive.Description asChild {...(typeof props.children === 'string' ? text : body)} {...props}>
-      <div className={clsx('modal-body', className)}>{props.children}</div>
+    <DialogPrimitive.Description asChild {...(plain ? text : body)} {...props}>
+      <div className={clsx('modal-body', className)}>{plain ? children : nameText(children, text)}</div>
     </DialogPrimitive.Description>
   );
 };

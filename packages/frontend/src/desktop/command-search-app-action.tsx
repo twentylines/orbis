@@ -34,7 +34,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
         if (!open && !mutation.isPending) onClose();
       }}
     >
-      <DialogContent kind="question" size="sm">
+      <DialogContent kind="question" busy={mutation.isPending} size="sm">
         <DialogHeader>
           <DialogTitle>
             {labels[request.action]} {request.name}?

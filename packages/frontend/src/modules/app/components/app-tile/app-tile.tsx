@@ -3,7 +3,7 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import type { AppInfo, AppStatus as AppStatusType } from '@/types/app.types';
 import { IconAlertCircle, IconDownload, IconRotateClockwise, IconSparkles } from '@tabler/icons-react';
 import { memo } from 'react';
-import { appHealthSnapshot, sameAppHealth, displayedAppStatus } from '@/desktop/container-health';
+import { appHealthSnapshot, sameAppHealth, displayedAppStatus, appMark } from '@/desktop/container-health';
 import { useTranslation } from 'react-i18next';
 import { AppStatus } from '../app-status/app-status';
 import './app-tile.css';
@@ -19,15 +19,17 @@ type AppTileProps = {
   pendingRestart?: boolean;
   recentlyInstalled?: boolean;
   opensInTab?: boolean;
+  selected?: boolean;
   docker?: { data?: ContainerTelemetry; stale: boolean };
 };
 
 export const AppTile = memo(
-  function AppTile({ info, status, updateAvailable, pendingRestart, recentlyInstalled, opensInTab, docker }: AppTileProps) {
+  function AppTile({ info, status, updateAvailable, pendingRestart, recentlyInstalled, opensInTab, selected, docker }: AppTileProps) {
     const { t } = useTranslation();
     const health = appHealthSnapshot(docker?.data, info.urn, docker?.stale);
 
     const shown = displayedAppStatus(status, health);
+    const mark = appMark(shown, health);
     const notice = pendingRestart
       ? { Icon: IconRotateClockwise, label: t('MY_APPS_PENDING_RESTART') }
       : updateAvailable
@@ -39,11 +41,7 @@ export const AppTile = memo(
             : null;
 
     return (
-      <div
-        part="card app"
-        data-status={shown === 'running' || shown === 'stopped' ? shown : shown === 'missing' ? undefined : 'busy'}
-        className="card card-sm card-link app-tile"
-      >
+      <div part="card app" {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
         <div className="card-body d-flex gap-3 align-items-start app-tile-body">
           <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} size={60} />
           <div className="d-flex flex-column app-tile-copy">
@@ -60,14 +58,14 @@ export const AppTile = memo(
             ) : null}
             <div className="app-tile-health">
               {status === 'running' && ['unhealthy', 'partial'].includes(health.state) ? (
-                <span part="status" data-status="failed" className="app-tile-health-warning">
+                <span part="status" {...mark} className="app-tile-health-warning">
                   <span part="status.icon" className="status-dot bg-danger" aria-hidden="true" />
                   <span part="status.label" className="orbis-control-label">
                     {health.label}
                   </span>
                 </span>
               ) : (
-                <AppStatus status={shown} />
+                <AppStatus status={shown} mark={mark} />
               )}
             </div>
             {notice ? (
@@ -90,6 +88,7 @@ export const AppTile = memo(
     a.pendingRestart === b.pendingRestart &&
     a.recentlyInstalled === b.recentlyInstalled &&
     a.opensInTab === b.opensInTab &&
+    a.selected === b.selected &&
     Boolean(a.docker) === Boolean(b.docker) &&
     sameAppHealth(appHealthSnapshot(a.docker?.data, a.info.urn, a.docker?.stale), appHealthSnapshot(b.docker?.data, b.info.urn, b.docker?.stale)),
 );
