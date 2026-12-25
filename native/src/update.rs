@@ -1,5 +1,6 @@
 //! From the name of a release to a running installer. The dashboard, automatic updates and the terminal all come here.
 
+use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use crate::install::{Product, fetch};
 use crate::launch::launch;
 use crate::package::{Package, Trust, unpack, unpacked};
 use crate::place::Place;
-use crate::releases::{Releases, compare, same, unpublished};
+use crate::releases::{Releases, same, unpublished};
 use crate::systemd::Units;
 use crate::web::Web;
 
@@ -159,26 +160,27 @@ impl Updater<'_> {
         Ok(package)
     }
 
-    /// Nothing may bring the newer release back by itself. Failing at that is no reason not to go back.
-    fn keep_older(&self, package: &Package) {
-        let installed = Package::open(&self.place.current()).map(|package| package.manifest.version);
-        let older = installed
-            .is_ok_and(|installed| compare(&package.manifest.version, &installed) == Some(std::cmp::Ordering::Less));
-        if let (true, Some(root)) = (older, files::setting(&self.place.settings, "ORBIS_ROOT"))
-            && let Err(error) = crate::schedules::pause(Path::new(&root))
-        {
-            eprintln!("Automatic updates could not be paused: {error}");
+    /// The newest request counts. Whoever is stuck with an older download is ended, but not while it hands its release
+    /// over.
+    fn claim(&self) -> io::Result<File> {
+        self.place.create()?;
+        let state = &self.place.state;
+        let held = files::lock_file(&state.join(LOCK))?;
+        if files::wait_lock(&held, Duration::from_secs(if cfg!(test) { 1 } else { 3 }))? {
+            return Ok(held);
         }
+        let _admission = hold::admit(state, hold::LONGEST)?;
+        if files::try_lock(&held)? || hold::end_holder(&held) {
+            return Ok(held);
+        }
+        Err(refuse(
+            "Another download is stuck and could not be ended. Restart the server.",
+        ))
     }
 
     /// Downloads a release, and installs it if that was asked for.
     pub fn run(&self, order: &Order, show: impl FnMut(&Job)) -> io::Result<()> {
-        self.place.create()?;
         let state = &self.place.state;
-        let held = files::lock_file(&state.join(LOCK))?;
-        if !files::wait_lock(&held, Duration::from_secs(3))? {
-            return Err(refuse("Another release is being downloaded."));
-        }
         let mut job = Job {
             id: order.id.to_owned(),
             tag: order.tag.to_owned(),
@@ -190,12 +192,16 @@ impl Updater<'_> {
             changed: 0,
             reason: None,
         };
-        job.save(state)?;
-        let result = self.download(&mut job, order.identity, show).and_then(|package| {
+        // Somebody may be waiting for this very job, so it always says how it went.
+        let held = self.claim().and_then(|held| job.save(state).map(|()| held));
+        let package = match &held {
+            Ok(_) => self.download(&mut job, order.identity, show),
+            Err(error) => Err(refuse(error.to_string())),
+        };
+        let result = package.and_then(|package| {
             if !order.install {
                 return Ok(());
             }
-            self.keep_older(&package);
             launch(self.place, self.docker, self.units, &package, order.id, order.extra).map(drop)
         });
         match &result {
@@ -287,5 +293,27 @@ mod tests {
             "nobody is told that it was installed: {error}"
         );
         assert_eq!(job(&place.state).unwrap().state, State::Failed);
+
+        // Whoever waits for this job hears how it went, whatever is in its way.
+        std::fs::remove_file(place.state.join(FILE)).unwrap();
+        let lock = place.state.join(LOCK);
+        let mut stuck = std::process::Command::new("flock")
+            .args(["--no-fork".as_ref(), lock.as_os_str(), "sleep".as_ref(), "60".as_ref()])
+            .spawn()
+            .unwrap();
+        let taken = || {
+            files::lock_file(&lock)
+                .and_then(|file| files::try_lock(&file))
+                .is_ok_and(|free| !free)
+        };
+        assert!(files::wait_for(Duration::from_secs(5), 10, taken));
+        run("http://127.0.0.1:9".into(), &keys, Some(&identity), false).expect("the stuck one is ended");
+        stuck.wait().unwrap();
+        assert_eq!(job(&place.state).unwrap().state, State::Ready);
+        std::fs::remove_file(&lock).unwrap();
+        std::fs::create_dir(&lock).unwrap();
+        let error = run("http://127.0.0.1:9".into(), &keys, Some(&identity), true).unwrap_err();
+        let job = job(&place.state).unwrap();
+        assert_eq!((job.state, job.reason), (State::Failed, Some(error.to_string())));
     }
 }

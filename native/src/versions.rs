@@ -3,6 +3,7 @@
 use std::cmp::Ordering;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -139,7 +140,7 @@ impl Versions<'_> {
     /// The changes made to the database so far, counted like in `scripts/release/migrations.sh`.
     fn migrations(&self) -> io::Result<String> {
         let sql = "SELECT created_at, hash FROM drizzle.__drizzle_migrations ORDER BY id";
-        let rows = crate::reset::ask(self.docker, self.root, sql)?;
+        let rows = crate::reset::ask(self.docker, self.root, sql, Duration::from_secs(20))?;
         let rows: Vec<String> = rows
             .lines()
             .filter_map(|row| row.split_once('|'))

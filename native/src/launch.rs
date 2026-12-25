@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::change::{self, Change, LAST, State, Turn, now};
+use crate::change::{self, Change, LAST, Record, State, Turn, now};
 use crate::docker::Docker;
 use crate::files;
 use crate::hold;
@@ -20,6 +20,8 @@ use crate::install::{describe_change, rescue};
 use crate::package::Package;
 use crate::place::Place;
 use crate::power::Orbis;
+use crate::releases::compare;
+use crate::schedules;
 use crate::systemd::{Units, run};
 use crate::units::{self, Ports};
 use crate::update;
@@ -155,12 +157,32 @@ pub fn start(
     let mut record = turn.begin(change)?;
     let started = watch_over(place, units, &id)
         .or_else(|_| watch_over(place, units, &id))
-        .and_then(|()| work(&unit));
+        .and_then(|()| {
+            if let Err(error) = keep_older(place, &mut record) {
+                eprintln!("Automatic updates could not be paused: {error}");
+            }
+            work(&unit)
+        });
     if let Err(error) = started {
         record.undo(docker, units, &format!("systemd could not start this: {error}"))?;
         return Err(error);
     }
     Ok(id)
+}
+
+/// Nothing may bring the newer release back by itself. This belongs to the change, so one that fails leaves them on, and
+/// the older release does not have to know about it. Failing at this is no reason not to go back.
+fn keep_older(place: &Place, record: &mut Record) -> io::Result<()> {
+    let change = &record.change;
+    let order = change.from.as_ref().and_then(|from| compare(&change.to, from));
+    let root = files::setting(&place.settings, "ORBIS_ROOT");
+    let (Some(std::cmp::Ordering::Less), Some(root)) = (order, root) else {
+        return Ok(());
+    };
+    for path in schedules::files(Path::new(&root)) {
+        record.keep(&path)?;
+    }
+    schedules::pause(Path::new(&root))
 }
 
 pub fn launch(
@@ -263,25 +285,45 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
         return Err(refuse("This is a restore, not an update. Cancel it from Backups."));
     }
     match change.state {
-        State::Changing => {
-            let _ = units.end(&Vec::from_iter(change.worker.clone()));
-            let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
-                Some(turn) => turn,
-                None => Turn::insist(&place.state)?,
-            };
-            let mut record = turn.record()?.ok_or_else(|| refuse("This update is over."))?;
-            if record.change.over() {
-                return Err(refuse("This update is over."));
-            }
-            // Should anything of the worker be left, it finds this and does not begin.
-            record.stop("The update was stopped.")?;
-        }
+        State::Changing if stopped(place, units, &change, "The update was stopped.")? => {}
+        State::Changing => return Err(refuse("This update is over.")),
         State::Undoing if at_work(units, &change)? => return Ok(()),
         State::Undoing => {}
         State::Complete | State::Undone => return Err(refuse("This update is over.")),
     }
     drop(admission);
     recover(place, units, Some(id)).map(drop)
+}
+
+/// Whether the work on it ended before it was done. Only under admission.
+fn stopped(place: &Place, units: &dyn Units, change: &Change, reason: &str) -> io::Result<bool> {
+    let _ = units.end(&Vec::from_iter(change.worker.clone()));
+    let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
+        Some(turn) => turn,
+        None => Turn::insist(&place.state)?,
+    };
+    let Some(mut record) = turn.record()?.filter(|record| !record.change.over()) else {
+        return Ok(false);
+    };
+    // Should anything of the worker be left, it finds this and does not begin.
+    record.stop(reason).map(|()| true)
+}
+
+/// Stops a restore for somebody who decided against its result. Whoever settles it puts back what was there before.
+pub fn give_up_restore(place: &Place, units: &dyn Units, reason: &str) -> io::Result<()> {
+    let restore = || change::read(&place.state).map(|change| change.filter(crate::restore::is_restore));
+    let admission = hold::admit(&place.state, hold::SOON)?;
+    if let Some(change) = restore()?.filter(|change| change.state == State::Changing) {
+        stopped(place, units, &change, reason)?;
+    }
+    drop(admission);
+    // One that is done or goes back already only needs a moment.
+    files::wait_for(
+        Duration::from_secs(60),
+        500,
+        || !matches!(restore(), Ok(Some(change)) if at_work(units, &change).unwrap_or(false)),
+    );
+    Ok(())
 }
 
 pub fn last(state: &Path) -> Option<Change> {

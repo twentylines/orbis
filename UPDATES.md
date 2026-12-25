@@ -22,7 +22,7 @@ Choose the channel in Settings or with `orbis channel`. To leave Preview while r
 
 Open Sentinel and choose **Switch version**. Settings > Updates links to it. On the server, use `orbis update VERSION --older`. Both also work while the dashboard is down.
 
-Releases are listed back to the first Orbis Preview. A release that may not read your current data says so first. Orbis saves your data before going back as well, and returns to the version you had if the older one does not start. Going back pauses automatic updates.
+Releases are listed back to the first Orbis Preview. A release that may not read your current data says so first. Orbis saves your data before going back as well, and returns to the version you had if the older one does not start. Going back pauses automatic updates, unless it fails.
 
 Without internet, Sentinel says so and offers the releases that are still on the server.
 

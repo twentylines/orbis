@@ -1,5 +1,5 @@
 import { SentinelSelect } from './sentinel-select';
-import { SentinelVersions } from './sentinel-versions';
+import { SentinelVersions, type Installation } from './sentinel-versions';
 import {
   IconAdjustmentsHorizontal,
   IconArrowLeft,
@@ -93,7 +93,7 @@ const resetSteps: Record<string, string | undefined> = {
   accounts: 'Updating accounts…',
   starting: 'Starting Orbis…',
 };
-type ResetReview = { databaseLost: boolean; reason: string | null; keep: string | null };
+type ResetReview = { databaseLost: boolean; reason: string | null; keep: string | null; stops: string | null; notes: string[] };
 
 const packagesActive = 'This server is installing system updates. Turning it off now can damage Linux.';
 
@@ -141,7 +141,9 @@ async function submit({ action, data, recoveryToken, onLock, force, review, onSt
       recoveryToken,
       confirmation: action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : action === 'uninstall' || action === 'reset' ? confirmation : undefined,
       force: force || undefined,
-      ...(review ? { accounts, databaseLost: review.databaseLost, ...(accounts === 'remove' ? resetCredentials(data) : {}) } : {}),
+      ...(review
+        ? { accounts, databaseLost: review.databaseLost, stops: review.stops ?? undefined, ...(accounts === 'remove' ? resetCredentials(data) : {}) }
+        : {}),
     });
   } catch (error) {
     const { status } = error as { status?: number };
@@ -178,14 +180,14 @@ export function SentinelControls({
   token,
   onLock,
   onWorking,
-  installing,
+  installation,
   onInstall,
   onShutdown,
 }: {
   /** Whether the dashboard can do its own part. Everything else works without it. */
   dashboard: boolean;
   onWorking: (working: boolean) => void;
-  installing: boolean;
+  installation: Installation;
   onInstall: (jobId: string) => void;
   onShutdown: (action: 'stop-orbis' | 'shutdown') => void;
   token: string;
@@ -484,7 +486,7 @@ export function SentinelControls({
               token={token}
               blocked={recoveryRequired}
               dashboard={dashboard}
-              starting={installing}
+              installation={installation}
               onSubmitting={setSending}
               onInstall={onInstall}
             />
@@ -533,6 +535,11 @@ export function SentinelControls({
                   ) : null}
                   {action === 'reset' && found ? (
                     <>
+                      {found.notes.map((note) => (
+                        <p key={note} role="alert">
+                          {note}
+                        </p>
+                      ))}
                       {found.keep ? <p>{found.keep}</p> : null}
                       <p>Erase data is only available while the dashboard works, because Sentinel does not know what belongs to each app.</p>
                     </>

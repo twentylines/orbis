@@ -4,7 +4,7 @@
 //! not fit together make it pause and ask, so nothing here can start an update, however far it came.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
@@ -44,6 +44,11 @@ fn change(root: &Path, time: Option<&str>, edit: impl FnOnce(&mut Value, &mut Va
         files::save(&folder.join("schedule-policy.json"), &policy)?;
     }
     Ok(())
+}
+
+/// Everything that is changed here.
+pub fn files(root: &Path) -> [PathBuf; 3] {
+    ["settings.json", "system.json", "schedule-policy.json"].map(|name| root.join(FOLDER).join(name))
 }
 
 /// Otherwise the release somebody left on purpose would come back by itself at night.

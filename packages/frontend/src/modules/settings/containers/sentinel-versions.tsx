@@ -11,22 +11,25 @@ type Choice = { tag: string; operation: CoreUpdateOperation };
 type Catalog = { installed: string; channel: OrbisReleaseChannel; complete: boolean; offline: string | null; versions: Choice[] };
 type Review = { currentTag: string; targetTag: string; operation: CoreUpdateOperation; identity: string; warnings: string[] };
 
+/** One that was requested here and has not appeared yet, or did not appear at all. */
+export type Installation = 'starting' | 'missing' | null;
+
 export const versionQueryKey = ['sentinel-versions'];
 
 type SentinelVersionsProps = {
   token: string;
   blocked: boolean;
   dashboard: boolean;
-  /** Whether an installation that was just requested has not appeared yet. */
-  starting: boolean;
+  installation: Installation;
   onSubmitting: (value: boolean) => void;
   onInstall: (jobId: string) => void;
 };
 
-export function SentinelVersions({ token, blocked, dashboard, starting, onSubmitting, onInstall }: SentinelVersionsProps) {
+export function SentinelVersions({ token, blocked, dashboard, installation, onSubmitting, onInstall }: SentinelVersionsProps) {
   const [tag, setTag] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
+  const starting = installation === 'starting';
   const control = <T,>(body: object, signal?: AbortSignal) => sentinelRequest<T>('control', { ...body, recoveryToken: token }, signal);
   const catalog = useQuery({
     queryKey: versionQueryKey,
@@ -85,6 +88,7 @@ export function SentinelVersions({ token, blocked, dashboard, starting, onSubmit
     <section className="control-review" aria-label="Switch Orbis version">
       <h2>Switch Orbis version</h2>
       {blocked ? <output>Wait for the update to finish, or stop it, before installing another version.</output> : null}
+      {installation === 'missing' ? <p role="alert">The installation did not start. Check the system status, then try again.</p> : null}
       {uncertain ? (
         <>
           <output>Check whether the installation started before trying again.</output>

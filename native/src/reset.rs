@@ -22,6 +22,9 @@ use crate::power::{CORE, DATABASE, Orbis};
 const JOURNAL: &str = "state/orbis-reset/active.json";
 const DATA: &str = "data/postgres";
 const LIMIT: u64 = 16 << 20;
+/// Sign-in details of nobody, as the dashboard writes them while there is no account.
+const NOBODY: &[u8] = br#"{"version":1,"operators":[]}"#;
+const MINUTE: Duration = Duration::from_secs(60);
 /// Files that carry the number of an account, and what follows it.
 const OWNED: [(&str, &[&str]); 5] = [
     ("desktop", &[".json"]),
@@ -63,7 +66,7 @@ pub enum Database {
 }
 
 /// What the database answers, one row in each line.
-pub fn ask(docker: &Docker, root: &Path, sql: &str) -> io::Result<String> {
+pub fn ask(docker: &Docker, root: &Path, sql: &str, limit: Duration) -> io::Result<String> {
     let value = |key: &str| setting(&root.join(".env"), key);
     let (user, name) = (value("POSTGRES_USERNAME"), value("POSTGRES_DBNAME"));
     let (user, name) = (user.as_deref().unwrap_or("tipi"), name.as_deref().unwrap_or("tipi"));
@@ -81,7 +84,7 @@ pub fn ask(docker: &Docker, root: &Path, sql: &str) -> io::Result<String> {
         "-c",
         sql,
     ];
-    docker.output(DATABASE, &words, &[password], Duration::from_secs(60))
+    docker.output(DATABASE, &words, &[password], limit)
 }
 
 pub struct Reset<'a> {
@@ -90,44 +93,53 @@ pub struct Reset<'a> {
 }
 
 impl Reset<'_> {
-    /// Fails only if Docker does not answer. That says nothing about the database.
-    pub fn look(&self, patience: Duration) -> io::Result<Database> {
+    /// Fails only if Docker does not answer. That says nothing about the database, and neither does one that is stopped:
+    /// it is only started with `wake`, for whoever has the power lock.
+    pub fn look(&self, patience: Duration, wake: bool) -> io::Result<Option<Database>> {
         let stack = self.orbis.stack()?;
         let Some(database) = stack.iter().find(|item| item.is(DATABASE)) else {
             let hint = "Its container is missing. Restart Orbis first, which puts it back with your data.";
-            return Ok(Database::Lost(hint.to_owned()));
+            return Ok(Some(Database::Lost(hint.to_owned())));
         };
         let docker = self.orbis.docker;
-        let asleep = database.stopped();
-        let started = if asleep { docker.start(&database.id) } else { Ok(()) };
+        let started = match (database.stopped(), wake) {
+            (true, false) => return Ok(None),
+            (true, true) => docker.start(&database.id),
+            (false, _) => Ok(()),
+        };
         let accounts = started
             .and_then(|()| docker.wait_healthy(DATABASE, patience))
-            .and_then(|()| ask(docker, self.root, r#"SELECT id FROM "user" ORDER BY id"#));
-        let found = match accounts {
+            .and_then(|()| ask(docker, self.root, r#"SELECT id FROM "user" ORDER BY id"#, patience));
+        Ok(Some(match accounts {
             Ok(rows) => Database::Open(rows.lines().filter_map(|row| row.trim().parse().ok()).collect()),
             Err(error) => {
                 self.orbis.stack()?;
                 Database::Lost(error.to_string())
             }
-        };
-        if asleep && self.orbis.suspended() {
-            let _ = docker.stop(&database.id, 30);
-        }
-        Ok(found)
+        }))
+    }
+
+    fn unfinished(&self) -> Option<Value> {
+        files::load(&self.root.join(JOURNAL), LIMIT).filter(|journal: &Value| journal["phase"] != "complete")
     }
 
     /// A reset that did not get to its end, by what it does with the accounts.
     pub fn pending(&self) -> Option<Accounts> {
-        let journal: Value = files::load(&self.root.join(JOURNAL), LIMIT)?;
-        Accounts::parse(journal["accounts"].as_str()?).filter(|_| journal["phase"] != "complete")
+        Accounts::parse(self.unfinished()?["accounts"].as_str()?)
+    }
+
+    /// Apps that somebody already decided to erase. Only the dashboard can do that.
+    pub fn erasing(&self) -> Option<Value> {
+        let apps = self.unfinished()?["eraseApps"].take();
+        apps.as_array().is_some_and(|apps| !apps.is_empty()).then_some(apps)
     }
 
     /// Why this choice is not there, if it is not.
-    pub fn refusal(&self, accounts: Accounts, database: &Database) -> Option<&'static str> {
+    pub fn refusal(&self, accounts: Accounts, database: Option<&Database>) -> Option<&'static str> {
         if accounts == Accounts::Remove {
             return None;
         }
-        if matches!(database, Database::Lost(_)) {
+        if matches!(database, Some(Database::Lost(_))) {
             return Some(
                 "The accounts cannot be kept, because they are in the database that cannot be opened. Restore a backup to get them back.",
             );
@@ -140,7 +152,7 @@ impl Reset<'_> {
     /// Orbis afterwards however this ends.
     pub fn run(&self, id: &str, accounts: Accounts, lost: bool, mut step: impl FnMut(&str)) -> io::Result<()> {
         step("checking");
-        let database = self.look(Duration::from_secs(60))?;
+        let database = self.look(MINUTE, true)?.ok_or(io::ErrorKind::NotConnected)?;
         if lost != matches!(database, Database::Lost(_)) {
             return Err(refuse(match database {
                 Database::Lost(reason) => {
@@ -151,25 +163,40 @@ impl Reset<'_> {
                 }
             }));
         }
-        if let Some(reason) = self.refusal(accounts, &database) {
+        if let Some(reason) = self.refusal(accounts, Some(&database)) {
             return Err(refuse(reason));
         }
         let docker = self.orbis.docker;
         for core in self.orbis.stack()?.iter().filter(|item| item.is(CORE)) {
             docker.halt(&core.id, self.orbis.grace)?;
         }
-        let users = match &database {
-            Database::Open(users) => users.clone(),
+        let mut users: BTreeSet<u64> = match database {
+            Database::Open(users) => users.into_iter().collect(),
             Database::Lost(_) => self.owners(),
         };
+        // Accounts that an unfinished reset removed already can still have files here.
+        let earlier = self.unfinished().unwrap_or_default();
+        users.extend(
+            earlier["users"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_u64),
+        );
+        let users = Vec::from_iter(users);
+        let erasing = self.erasing();
         let file = self.root.join(JOURNAL);
         files::directory(file.parent().unwrap_or(self.root), 0o700)?;
         let created = files::clock().as_millis() as u64;
-        let write = |phase: &str| {
-            let journal = json!({ "version": 1, "id": id, "accounts": accounts.name(), "users": users,
+        let note = |phase: &str, users: &[u64]| {
+            let mut journal = json!({ "version": 1, "id": id, "accounts": accounts.name(), "users": users,
                 "phase": phase, "createdAt": created });
+            if let Some(apps) = &erasing {
+                journal["eraseApps"] = apps.clone();
+            }
             files::save(&file, &journal)
         };
+        let write = |phase: &str| note(phase, &users);
         let before = fs::read(&file).ok();
         write("prepared")?;
         if lost && let Err(error) = self.renew(id) {
@@ -196,9 +223,31 @@ impl Reset<'_> {
                 }
             };
             let sql = format!("BEGIN; DELETE FROM link WHERE user_id IN ({these}); {accounts}; COMMIT;");
-            ask(docker, self.root, &sql)?;
+            ask(docker, self.root, &sql, MINUTE)?;
         }
-        write("complete")
+        if erasing.is_some() {
+            // The dashboard goes on with the apps. By then somebody new can have the number of an old account.
+            note("accounts", &[])?;
+        } else {
+            write("complete")?;
+        }
+        if accounts == Accounts::Remove {
+            self.forget_operators()?;
+        }
+        Ok(())
+    }
+
+    /// Last, so whoever is cut off before this can still open Sentinel. The dashboard does the same when it starts.
+    fn forget_operators(&self) -> io::Result<()> {
+        let path = self.state().join("auth/recovery.json");
+        if !path.exists() {
+            return Ok(());
+        }
+        files::replace(&path, NOBODY, 0o600).map_err(|error| {
+            refuse(format!(
+                "The accounts are removed, but Sentinel still knows them until Orbis starts. {error}"
+            ))
+        })
     }
 
     fn state(&self) -> PathBuf {
@@ -206,7 +255,7 @@ impl Reset<'_> {
     }
 
     /// Accounts that left files here. Without the database nobody else knows them.
-    fn owners(&self) -> Vec<u64> {
+    fn owners(&self) -> BTreeSet<u64> {
         let mut all = BTreeSet::new();
         for (folder, ends) in OWNED {
             for item in files::items(self.state().join(folder)) {
@@ -220,7 +269,8 @@ impl Reset<'_> {
         let keys: Value = files::load(&self.state().join("auth/passkeys.json"), LIMIT).unwrap_or_default();
         let named = keys["users"].as_object().into_iter().flatten();
         all.extend(named.filter_map(|(id, _)| id.parse::<u64>().ok()));
-        all.into_iter().filter(|id| *id > 0).collect()
+        all.remove(&0);
+        all
     }
 
     /// Changes what is there. What is missing or damaged says nothing that could be reset.
@@ -310,7 +360,7 @@ impl Reset<'_> {
             // While PostgreSQL sets itself up it restarts once more.
             .and_then(|()| {
                 let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
-                files::retry(limit, 500, || ask(docker, self.root, "SELECT 1"))
+                files::retry(limit, 500, || ask(docker, self.root, "SELECT 1", MINUTE))
             });
         let Err(error) = ready else { return Ok(()) };
         let back = docker.halt(&database, 60).and_then(|()| exchange(&data, &kept));

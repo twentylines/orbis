@@ -38,7 +38,7 @@ function renderVersions(blocked = false, failed = false) {
     });
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <SentinelVersions token="fixture" blocked={blocked} dashboard starting={false} onSubmitting={() => {}} onInstall={() => {}} />
+      <SentinelVersions token="fixture" blocked={blocked} dashboard installation={null} onSubmitting={() => {}} onInstall={() => {}} />
     </QueryClientProvider>,
   );
   expect(client.getMutationCache().getAll()).toHaveLength(0);

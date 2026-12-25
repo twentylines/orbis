@@ -60,6 +60,7 @@ function SessionTimer({ expires }: { expires: number }) {
 /** The change that is there now, when a request was refused because of it. */
 const refusedFor = (error: unknown) => (error as { job?: CoreUpdateStatus['job'] | null } | null)?.job;
 
+const installationPatience = 90_000;
 const outcomes: Record<string, string | undefined> = {
   complete: 'Installed',
   failed: 'Failed',
@@ -92,6 +93,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
   const [review, setReview] = useState<string>();
   const working = useRef(false);
   const [awaited, setAwaited] = useState<string>();
+  const [overdue, setOverdue] = useState(false);
   const lock = useCallback(() => {
     // A reset can remove the account this was unlocked with. How it went still has to be told.
     if (working.current) return;
@@ -159,8 +161,16 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     },
     enabled: active,
     retry: false,
-    refetchInterval: ({ state }) => (state.error || coreJobIsActive(state.data?.job) || (awaited && state.data?.job?.id !== awaited) ? 2000 : 10000),
+    refetchInterval: ({ state }) =>
+      state.error || coreJobIsActive(state.data?.job) || (awaited && !overdue && state.data?.job?.id !== awaited) ? 2000 : 10000,
   });
+  const appeared = !!awaited && host.data?.job?.id === awaited;
+  const waiting = !!awaited && !appeared && !overdue;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setOverdue(true), installationPatience);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const authorized = active && host.isSuccess && unlocked;
   const connected = authorized && host.data.dashboard === 'ready';
   const sentinel = useQuery(sentinelStatusOptions(connected));
@@ -275,9 +285,10 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         }}
         onInstall={(jobId) => {
           setAwaited(jobId);
+          setOverdue(false);
           void host.refetch();
         }}
-        installing={!!awaited && job?.id !== awaited}
+        installation={waiting ? 'starting' : awaited && !appeared ? 'missing' : null}
         dashboard={connected && current?.coreHealth === 'healthy'}
         suspendBlocked={powerBlocked}
         recoveryRequired={busy}

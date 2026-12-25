@@ -63,6 +63,8 @@ pub enum Refusal {
 struct Grant {
     until: Instant,
     binding: Vec<u8>,
+    /// Stays although the accounts change.
+    kept: bool,
 }
 
 pub struct Gate {
@@ -181,6 +183,7 @@ impl Gate {
             Grant {
                 until: now + LIFETIME,
                 binding,
+                kept: false,
             },
         );
         Ok(token)
@@ -217,15 +220,31 @@ impl Gate {
 
     /// A grant ends early when any account's password, two-factor code or role changes.
     pub fn granted(&mut self, token: &str) -> bool {
+        let now = Instant::now();
+        if self
+            .grants
+            .get(token)
+            .is_some_and(|grant| grant.kept && grant.until > now)
+        {
+            return true;
+        }
         let Ok((_, binding)) = self.load() else { return false };
         let valid = self
             .grants
             .get(token)
-            .is_some_and(|grant| grant.until > Instant::now() && grant.binding == binding);
+            .is_some_and(|grant| grant.until > now && grant.binding == binding);
         if !valid {
             self.grants.remove(token);
         }
         valid
+    }
+
+    /// Lets whoever removes all accounts see it through. Otherwise nobody could repair an Orbis that does not start after
+    /// it. It still ends when its time is over.
+    pub fn keep(&mut self, token: &str, kept: bool) {
+        if let Some(grant) = self.grants.get_mut(token) {
+            grant.kept = kept;
+        }
     }
 
     pub fn revoke(&mut self, token: &str) {

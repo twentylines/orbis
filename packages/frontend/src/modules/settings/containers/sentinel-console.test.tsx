@@ -377,7 +377,7 @@ function confirmWith(view: ReturnType<typeof render>, phrase: string) {
 }
 
 test.each([undefined, 401])('every recovery control works without the dashboard after status %s', async (status) => {
-  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null } });
+  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null, stops: null, notes: [] } });
   const { view, close } = await withoutDashboard(status);
   for (const name of ['Reset Orbis', 'Uninstall dashboard']) {
     fireEvent.click(view.getByRole('button', { name: new RegExp(name) }));
@@ -409,13 +409,22 @@ test.each([
 
 test('a lost database says what is lost before a reset can be confirmed', async () => {
   sentinelAnswers(
-    { 'review-reset': { databaseLost: true, reason: 'The database folder is missing.', keep: 'Accounts cannot be kept.' } },
+    {
+      'review-reset': {
+        databaseLost: true,
+        reason: 'The database folder is missing.',
+        keep: 'Accounts cannot be kept.',
+        stops: 'backup',
+        notes: ['A backup is being made.'],
+      },
+    },
     { state: 'failed', step: 'accounts', reason: 'The disk is full. Nothing was changed.' },
   );
   const { view, close } = await withoutDashboard();
   fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
-  expect((await view.findByRole('alert')).textContent).toContain('You will lose all accounts, links, added app stores');
+  expect((await view.findAllByRole('alert'))[0]?.textContent).toContain('You will lose all accounts, links, added app stores');
   expect(view.getByText('The database folder is missing.')).toBeTruthy();
+  expect(view.getByText('A backup is being made.')).toBeTruthy();
   fireEvent.keyDown(view.getByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
   expect((await view.findAllByRole('menuitemradio')).map((entry) => entry.textContent)).toEqual(['Remove all accounts']);
   fireEvent.click(view.getByRole('menuitemradio', { name: 'Remove all accounts' }));
@@ -423,7 +432,15 @@ test('a lost database says what is lost before a reset can be confirmed', async 
   confirmWith(view, 'REMOVE ACCOUNTS');
   expect(await view.findByText('The disk is full. Nothing was changed.')).toBeTruthy();
   expect(sent('reset')).toEqual([
-    { action: 'reset', recoveryToken: token, confirmation: 'REMOVE ACCOUNTS', accounts: 'remove', databaseLost: true, password: 'fixture' },
+    {
+      action: 'reset',
+      recoveryToken: token,
+      confirmation: 'REMOVE ACCOUNTS',
+      accounts: 'remove',
+      databaseLost: true,
+      stops: 'backup',
+      password: 'fixture',
+    },
   ]);
   expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => url === '/api/system-reset')).toBe(false);
   close();
@@ -456,10 +473,20 @@ test('versions stay available without internet and an installation goes through 
   fireEvent.click(view.getByRole('button', { name: 'Review version' }));
   expect(await view.findByText('This version cannot read the current database.')).toBeTruthy();
   expect(sent('install-version')).toEqual([]);
-  fireEvent.click(view.getByRole('button', { name: 'Downgrade' }));
-  expect(await view.findByText(/The installation has started/)).toBeTruthy();
-  expect(sent('install-version')).toEqual([{ action: 'install-version', tag: 'v0.9.16-beta.4', identity: 'sha256:fixture', recoveryToken: token }]);
-  close();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    fireEvent.click(view.getByRole('button', { name: 'Downgrade' }));
+    expect(await view.findByText(/The installation has started/)).toBeTruthy();
+    expect(sent('install-version')).toEqual([{ action: 'install-version', tag: 'v0.9.16-beta.4', identity: 'sha256:fixture', recoveryToken: token }]);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(view.getByText(/The installation has started/)).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(40_000));
+    expect(view.getByText(/The installation did not start/)).toBeTruthy();
+    expect(view.getByRole('button', { name: 'Review version' })).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    close();
+  }
 });
 
 test('the console separates power and dashboard actions, and cancel restores the selected control', async () => {
@@ -541,7 +568,10 @@ test('Return to Orbis shows the workspace loader while revoking the grant and st
 
 test('Sentinel covers a pending reset and takes over if the dashboard cannot do it', async () => {
   const { view, close } = await unlockedWith({ job: null });
-  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null } }, { state: 'failed', step: 'accounts', reason: 'Not done.' });
+  sentinelAnswers(
+    { 'review-reset': { databaseLost: false, reason: null, keep: null, stops: null, notes: [] } },
+    { state: 'failed', step: 'accounts', reason: 'Not done.' },
+  );
   fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
   await pick(view, 'Reset options', 'Keep all accounts');
   const request = Promise.withResolvers<Response>();
