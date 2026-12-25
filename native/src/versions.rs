@@ -196,3 +196,27 @@ impl Versions<'_> {
         ))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_address;
+
+    #[test]
+    fn a_name_is_only_an_address_if_older_releases_think_so() {
+        for name in ["me@example.org", "a.b+c@mail.example.co"] {
+            assert!(is_address(name), "{name}");
+        }
+        for name in [
+            "",
+            "me",
+            "me@",
+            "@example.org",
+            "me@host",
+            "a..b@example.org",
+            "me you@example.org",
+            "me@example.1",
+        ] {
+            assert!(!is_address(name), "{name}");
+        }
+    }
+}

@@ -370,6 +370,8 @@ async function pick(view: ReturnType<typeof render>, menu: string, option: strin
   fireEvent.keyDown(await view.findByRole('button', { name: menu }), { key: 'ArrowDown' });
   fireEvent.click(await view.findByRole('menuitemradio', { name: option }));
 }
+const checked = (view: ReturnType<typeof render>) =>
+  waitFor(() => expect(view.getByRole('dialog').querySelector<HTMLButtonElement>('[type="submit"]')?.disabled).toBe(false));
 function confirmWith(view: ReturnType<typeof render>, phrase: string) {
   const input = view.getByLabelText(`Type ${phrase} to confirm`) as HTMLInputElement;
   fireEvent.change(input, { target: { value: phrase } });
@@ -402,7 +404,7 @@ test.each([
   sentinelAnswers({ 'review-uninstall': nothing }, task);
   const { view, close } = await withoutDashboard();
   fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
-  await waitFor(() => expect((view.getByRole('button', { name: 'Uninstall dashboard' }) as HTMLButtonElement).disabled).toBe(false));
+  await checked(view);
   confirmWith(view, 'UNINSTALL ORBIS');
   expect(await view.findByText(result)).toBeTruthy();
   expect(sent('uninstall')).toEqual([{ action: 'uninstall', recoveryToken: token, confirmation: 'UNINSTALL ORBIS', stops: [] }]);
@@ -436,7 +438,7 @@ test('a result that Sentinel lost is no success', async () => {
   );
   const { view, close } = await withoutDashboard();
   fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
-  await waitFor(() => expect((view.getByRole('button', { name: 'Uninstall dashboard' }) as HTMLButtonElement).disabled).toBe(false));
+  await checked(view);
   confirmWith(view, 'UNINSTALL ORBIS');
   expect(await view.findByText(lost)).toBeTruthy();
   expect(view.queryByText(/The dashboard was removed/)).toBeNull();

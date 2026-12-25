@@ -1387,6 +1387,14 @@ mod tests {
         let (status, told, _) = review(&guard, "v1.0.0-beta.2");
         assert_eq!((status, &told["operation"]), (200, &json!("downgrade")), "{told}");
         assert!(told["warnings"][0].text().contains("newest changes to your database"));
+        assert_eq!(told["warnings"].as_array().unwrap().len(), 1, "nobody has another name");
+        for (names, told) in [("me@example.org\nsomebody", 2), ("me@example.org\n", 1)] {
+            let names = ("SELECT username".to_owned(), names.to_owned());
+            server.fake.answers.lock().unwrap().extend([names]);
+            let warnings = review(&guard, "v1.0.0-beta.2").1["warnings"].take();
+            assert_eq!(warnings.as_array().unwrap().len(), told, "{warnings}");
+            assert_eq!(warnings[1].text().contains("only accepts an email address"), told == 2);
+        }
         assert_eq!(review(&guard, "v1.0.0-beta.4").0, 409, "it has no package yet");
         assert_eq!(review(&guard, "v0.9.14").0, 409);
 
