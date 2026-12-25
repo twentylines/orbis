@@ -1005,6 +1005,20 @@ describe('a backup that was cut off', () => {
     await expect(world.jobs.admit(event('backup'), app)).resolves.toBeUndefined();
   });
 
+  it('reports a missing service even if another one resumes after a backup', async () => {
+    const job = event('backup');
+    await begin(job);
+    const saved = await record(job);
+    if (!saved) throw new Error();
+    await new AppJobStore(root).write({ ...saved, activeContainers: [id.old, id.new].map((id) => ({ id, paused: false })) }, saved);
+    for (const one of containers) one.running = false;
+    world = await boot();
+    await deliverAgain(job);
+    await expectFree();
+    expect(containers).toMatchObject([{ version: 'old', running: true }]);
+    expect((await task(job))?.error).toContain(id.new);
+  });
+
   it('frees the app even if it does not start, and says why', async () => {
     const job = event('backup');
     await begin(job);

@@ -180,7 +180,7 @@ export class CutOffOperation {
   }
 
   async restoreRequest() {
-    if (this.began?.command === 'backup') return;
+    if (this.began?.command === 'backup' || !(await this.isGuarded())) return;
     const staged = await this.staged();
     if (!staged) return;
     const plan = await readGoingBack(staged.staging);
@@ -202,6 +202,7 @@ export class CutOffOperation {
     const state = await this.read();
     if (!state?.context || state.context.purpose) throw new Error(HALF_CONVERTED);
     if (plan.phase === 'resuming' || (plan.automatic && !automatic && plan.phase === 'stopping')) {
+      if (!(await this.isLive(plan.live))) throw new Error(HALF_CONVERTED);
       const problem = await this.resume(plan);
       throw new Error(`The app could not go back.${problem}`);
     }
@@ -296,7 +297,7 @@ export class CutOffOperation {
       const staged = await this.staged();
       if (staged && plan.phase !== 'resuming') await noteGoingBack(staged.staging, { ...plan, phase: 'resuming' }).catch(() => undefined);
       for (const { id, restart } of containers) await this.setRestart(id, restart);
-      await this.resumeActive(containers.filter(({ active }) => active));
+      if ((await this.wanted()) !== 'stopped') await this.resumeActive(containers.filter(({ active }) => active));
       if (staged) await forgetGoingBack(staged.staging);
       return '';
     } catch (error) {

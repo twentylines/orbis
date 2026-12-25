@@ -40,7 +40,14 @@ export class RestoreAppCommand extends ReplaceAppDataCommand {
       () => false,
       () => true,
     );
-    if (!unfinished) return docker.composeApp(appUrn, 'stop').catch(() => stopAppContainers(this.docker, appUrn));
+    if (!unfinished)
+      return docker.composeApp(appUrn, 'stop').catch(async (error) => {
+        try {
+          await stopAppContainers(this.docker, appUrn);
+        } catch (stopError) {
+          throw new Error([error, stopError].map((cause) => (cause instanceof Error ? cause.message : String(cause))).join('. '));
+        }
+      });
     await stopAppContainers(this.docker, appUrn);
     await removeAppContainers(this.docker, appUrn);
   }

@@ -10,29 +10,31 @@ A failed task also keeps its reason, up to 600 characters, and the last lines of
 
 **Try again** is offered for install, start, stop, restart, update, backup and uninstall. It appears on the latest attempt only, and only while the app is in a state the action fits. Orbis checks the app again and sends a new request, which goes through the same checks as any other. An update that is tried again saves a backup first. Install and uninstall open their dialog.
 
-A failed install is undone completely. The values entered for it stay in the memory of Orbis until it restarts, so the install dialog can show them again to the operator who entered them. They are never written to disk. When they are gone, the dialog opens with its defaults.
+Orbis undoes a failed fresh install when it can verify that the app never ran and identify the storage allocated for the install. The values entered for it stay in the memory of Orbis until it restarts, so the install dialog can show them again to the operator who entered them. They are never written to disk. When they are gone, the dialog opens with its defaults.
 
 Backups, updates and the download of an install can be cancelled from their task until Orbis starts to change the app.
 
 ## Updates and backups that were cut off
 
-A power cut, a crash or an error can end an update or a backup in the middle. Orbis then settles the app by itself after the restart and tries again, at the latest every five minutes, until the app is free:
+After a power cut or crash, Orbis checks unfinished updates and backups again at least every five minutes. During a server restore these checks wait until the host accepts the restore.
 
-- A backup that was cut off is ended. The app and its data were not changed, and an app that ran before runs again.
-- An update that had not started the new version goes back to the version before. Conversions of the data that had begun are undone.
-- An update whose new version runs properly is finished.
-- An update whose new version ended, keeps restarting or was never started goes back to the version and the data from before, right after the attempt. This needs the backup made before the update and an app without Docker volumes. The state the new version left is saved as a backup first.
+- An interrupted backup ends. Orbis tries to resume each previously active container and reports any that failed to restart. A later Stop takes priority.
+- If the new version never started, Orbis can continue a verified update or return to the previous version. It must verify any conversion rollback before starting the previous version.
+- A new version that passes verification stays running. Rechecking an uncertain start never replaces the running containers.
+- Only an immediate start failure can trigger automatic recovery of the previous version and data. Orbis requires a current pre-update backup and evidence that neither version uses Docker volumes. It saves the data left by the new version first. A running app that reports unhealthy stays up for the operator to decide.
 
-Its task ends as failed or completed with that reason, and can be tried again. Every step can be repeated, so another cut only means that it is done again.
+After another power cut Orbis checks the restore receipt before resuming recovery. It removes the failed deployment before starting the exact previous images. If it cannot verify the images, the restored app stays stopped.
 
-In all other cases, such as a new version that runs but is not healthy, only a person can decide. The app page and the task then offer the choices:
+When a decision is needed, the app page and task show the available choices. The confirmation applies only to that update and the backup and volume warning shown when it opened.
 
 - **Go back to the version before** saves the present state as a backup and then restores the version and the data from the backup made before the update. Without such a backup only the version goes back and the data stays as it is, or, if the update had already converted the data, the choice is not offered. Data in Docker volumes is not part of backups and always stays as it is.
 - **Keep what is there** ends the update and leaves the app and its data as they are.
 
-The task and the app page keep the reason why the update failed. A choice that fails says why and can be made again. If the new version starts working in the meantime, Orbis finishes the update by itself. Until then, stop and uninstall work, and other actions of this app say that the update is not finished.
+The task keeps the original failure and log. If the new version starts working, Orbis can finish the update itself. Stop, Restore and Uninstall remain available once the worker has exited. If an update or conversion cannot be verified, Restore can replace it from a known backup. On paired servers make the choice on the member that runs the app.
 
-An install that was cut off before the app started is undone after the restart, and can be made again. If the app may have started, its files stay, and its task says to uninstall the app and install it again.
+Resolve pending choices before downgrading Core. If an older Core cannot show a choice, return to a version with update recovery and resolve it there. Deleting the update guard can start the wrong image on restored data.
+
+If an interrupted install may have started, its files stay. Uninstalling that unfinished install preserves the app data directory for reinstallation.
 
 ## Limits
 
