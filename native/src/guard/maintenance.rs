@@ -1225,7 +1225,7 @@ mod tests {
             live_in(&server);
             server.fake.refuse("psql", "invalid page in block 7");
             let guard = usual(&server);
-            let decided = decide(&guard);
+            let decided = guard.gate().accounts(None).unwrap();
             let fault = Some((at, Fault::Fail(1)));
             let run = || guard.reset("12345678-1", Accounts::Remove, true, &[], &decided);
             let (passed, result) = faulty(fault, run);
@@ -1270,7 +1270,14 @@ mod tests {
                 *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| breaks.lock().unwrap()(call)));
             }
             let guard = usual(&server);
-            let decided = decide(&guard);
+            // Whoever these accounts belong to can always open Sentinel.
+            let open = |guard: &Guard| {
+                guard
+                    .gate()
+                    .accounts(None)
+                    .unwrap_or_else(|error| panic!("{fault:?} {error}"))
+            };
+            let decided = open(&guard);
             let run = |guard: &Guard, id: &str, lost, decided: &Binding| guard.reset(id, accounts, lost, &[], decided);
             let (passed, result) = faulty(fault, || run(&guard, "12345678-1", lost, &decided));
             // Whoever comes next only has what is on the disk.
@@ -1294,13 +1301,8 @@ mod tests {
                 let over = journal(&server)["phase"] == "complete" && server.fake.runs(CORE);
                 if !over || guard.gate().accounts(None).is_ok() {
                     let again = reset.look(LOOK, true).unwrap().unwrap();
-                    run(
-                        &guard,
-                        "87654321-1",
-                        matches!(again, Database::Lost(_)),
-                        &decide(&guard),
-                    )
-                    .unwrap_or_else(|error| panic!("{fault:?} {error}"));
+                    run(&guard, "87654321-1", matches!(again, Database::Lost(_)), &open(&guard))
+                        .unwrap_or_else(|error| panic!("{fault:?} {error}"));
                 }
             }
             assert_eq!(journal(&server)["phase"], "complete", "{fault:?}");
@@ -1313,7 +1315,7 @@ mod tests {
         assert!(places > 20, "{places}");
         let next = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|scope| {
-            for _ in 0..8 {
+            for _ in 0..4 {
                 scope.spawn(|| {
                     loop {
                         let number = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
