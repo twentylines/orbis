@@ -860,11 +860,10 @@ fn recovery_can_be_cut_before_or_after_each_container_operation() {
         boot(&server, &AtomicUsize::new(0));
         assert!(!look().unwrap());
         fs::rename(&away, &new).unwrap();
-        let (passed, result) = faulty(fault, look);
-        if fault.is_none() {
-            assert!(result.unwrap().unwrap());
-        }
-        assert!(look().unwrap(), "{fault:?}");
+        let finish = || files::wait_for(Duration::from_secs(2), 10, || look().unwrap());
+        let (passed, result) = faulty(fault, finish);
+        assert_eq!(result, fault.is_none().then_some(true), "{fault:?}");
+        assert!(finish(), "{fault:?}");
         assert!(disk.as_ref().unwrap().is_shown());
         assert!(server.fake.runs(CORE) && server.fake.runs("photos") && !server.fake.runs("notes"));
         assert_eq!(picture(&server), "before");
