@@ -123,7 +123,7 @@ test('only a suspended Orbis can be woken, and the button answers the click itse
   expect(screen.queryByLabelText('Wake Orbis')).toBeNull();
   await pass(1700);
   const button = screen.getByLabelText('Wake Orbis');
-  expect(button.getAttribute('part')).toBe('power.wake');
+  expect(button.getAttribute('part')).toBe('button power.wake');
   expect(document.activeElement).toBe(button);
   fireEvent.click(button);
   expect(wake).toHaveBeenCalledOnce();
