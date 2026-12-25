@@ -1,5 +1,23 @@
 /** Complete widgets with a source of their own, written only with blocks. The guide shows them and a test checks them. */
 export const widgetExamples = {
+  'disk-space': {
+    'widget.json': `{
+  "api": 1,
+  "id": "disk-space",
+  "name": "Disk space",
+  "version": "1.0.0",
+  "icon": "disk",
+  "sizes": ["bar", "small"],
+  "data": ["storage.percent", "storage.free", "storage.total"]
+}`,
+    'template.html': `<if data="widget.size" is="bar">Disk {storage.percent}</if>
+<if data="widget.size" is="small">
+  <part name="widget.header" icon="disk">Disk</part>
+  <part name="gauge" kind="fill" value="{storage.percent}" label="Used" warning="above 85" error="above 95"/>
+  <part name="widget.foot"><part name="value" value="{storage.free}" detail="free of {storage.total}"/></part>
+</if>
+`,
+  },
   'power-price': {
     'widget.json': `{
   "api": 1,

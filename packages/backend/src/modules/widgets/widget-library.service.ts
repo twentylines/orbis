@@ -285,8 +285,11 @@ export class WidgetLibraryService {
     return unpack(Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('assets/'))));
   }
 
-  /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
-  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', replaces?: string) {
+  /**
+   * An AI writes over a draft only when it names the version it knows: `continues` one an AI wrote, `replaces` one a person wrote.
+   * Nothing that somebody changed in between is lost that way, whoever it was.
+   */
+  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', { replaces, continues }: { replaces?: string; continues?: string } = {}) {
     const names = Object.keys(files);
     const bytes = names.reduce((sum, name) => sum + (files[name]?.byteLength ?? 0), 0);
     if (names.length > widgetFolderLimits.files) throw new BadRequestException(`A widget holds at most ${widgetFolderLimits.files} files.`);
@@ -320,10 +323,25 @@ export class WidgetLibraryService {
       );
     this.remember(digest, result);
     await this.change(id, (stored) => {
-      if (from === 'ai' && stored.draft?.from === 'person' && digestOf(stored.draft.files) !== replaces)
-        throw new ConflictException(
-          `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,
-        );
+      if (from === 'ai' && (stored.draft || replaces || continues)) {
+        const now = stored.draft && digestOf(stored.draft.files);
+        // The same files again, for example after an answer that got lost.
+        if (now === digest) return stored;
+        const byPerson = stored.draft?.from === 'person';
+        const known = byPerson ? replaces : (continues ?? replaces);
+        if (!now || (known && known !== now) || (byPerson && continues && !replaces))
+          throw new ConflictException(
+            now
+              ? `The draft of "${id}" was changed${byPerson ? ' by a person' : ''} after you read it, so nothing was saved. Read it with get_widget and build on it.`
+              : `The draft of "${id}" is no longer there: it was used or discarded. Nothing was saved. Look at list_widgets, then save without a digest.`,
+          );
+        if (!known)
+          throw new ConflictException(
+            byPerson
+              ? `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`
+              : `There already is a draft of "${id}" that an AI wrote. Read it with get_widget and send its digest as "continues", or use another id.`,
+          );
+      }
       return { ...stored, draft: { files: packed, digest, from, at: Date.now() } };
     });
     return { saved: true as const, id, name: result.manifest?.name ?? id, digest, ok: result.ok, messages: result.messages };

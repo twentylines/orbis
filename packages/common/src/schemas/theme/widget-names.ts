@@ -229,18 +229,27 @@ export function checkLook(
   const tiles = sizes.filter((size) => size !== 'bar');
   if (tiles.length && !icon)
     inManifest('"icon" is missing.', 'Add one that fits, for example "icon": "power". The list of icons is in the reference.');
-  for (const size of tiles) {
-    const shown = shownNodes(nodes, size);
+  // What themes the template does not name get is what a theme without a name gets.
+  const looks = [...new Set(['orbis', '', ...namedThemes(nodes)])];
+  const said = new Set<string>();
+  const note: (theme: string) => Note = (theme) => (message, fix) => {
+    if (said.has(message)) return;
+    said.add(message);
+    inTemplate(theme && theme !== 'orbis' ? `In the theme "${theme}": ${message}` : message, fix);
+  };
+  for (const [size, theme] of tiles.flatMap((size) => looks.map((theme) => [size, theme] as const))) {
+    const inTheme = note(theme);
+    const shown = shownNodes(nodes, size, theme);
     if (!partsOf(shown).some(({ name }) => heroes.includes(name)))
-      inTemplate(
+      inTheme(
         `The size ${size} shows only words.`,
         'Give it one large block: <part name="value"> for a number, <part name="gauge"> for how much of something, <part name="chart"> for numbers over time, <part name="icons"> for apps.',
       );
     for (const node of flat(shown)) {
       if (node.type === 'element' && (node.tag === 'h2' || node.tag === 'h3'))
-        inTemplate(`The size ${size} has a heading of its own.`, 'Write <part name="widget.header">Title</part>. Every theme gives it its own form.');
+        inTheme(`The size ${size} has a heading of its own.`, 'Write <part name="widget.header">Title</part>. Every theme gives it its own form.');
       if (node.type === 'repeat' && !partsOf(node.children).some(({ name }) => lively.includes(name)))
-        inTemplate(
+        inTheme(
           `The list "${node.items}" is only words in the size ${size}.`,
           'Give each entry an <part name="icon">, a <part name="gauge" kind="bar"> or a <part name="status">, or draw the whole list as <part name="chart"> or <part name="icons">.',
         );
