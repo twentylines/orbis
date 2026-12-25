@@ -1,0 +1,392 @@
+import { IconHistory, IconMessageCircle, IconTrash } from '@tabler/icons-react';
+import type {
+  AssistantAction,
+  AssistantChoice,
+  AssistantConversation,
+  AssistantConversationSummary,
+  AssistantFavourite,
+} from '@runtipi/common/schemas/assistant';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { useAppContext } from '@/context/app-context';
+import { useAppLauncher } from '@/desktop/app-launcher';
+import { ClusterContext } from '@/desktop/cluster-context';
+import { revealDockerCard } from '@/desktop/docker-inventory';
+import { copyText } from '@/lib/clipboard';
+import { readJson, requestJson } from '@/lib/dashboard-json';
+import { useRefusal } from '@/lib/use-refusal';
+import { useAppStoreState } from '@/stores/app-store';
+import { assistantKey, assistantStatus } from '../assistant/assistant-access';
+import { useConversation } from '../assistant/use-conversation';
+import { readyPrograms, saveChoice, savedChoice, usableChoice } from './ask-models';
+import type { AskAct, AskRow, KnownApp } from './ask-row';
+import type { Doable } from './use-ask-doing';
+import { useAskDoing } from './use-ask-doing';
+import { useAskRows, type AskScope } from './use-ask-rows';
+
+const listKey = [...assistantKey, 'conversations'];
+const suggestion = 'What is using my disk?';
+/** The letters fly into the mark and the light sets off before the question falls out of the bar. */
+const flight = 850;
+const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export type AskView = 'search' | 'chat' | 'earlier';
+
+/** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
+export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope: AskScope; reduced: boolean; onLeave: () => void }) {
+  const { user, assistantReady } = useAppContext();
+  const client = useQueryClient();
+  const refused = useRefusal();
+  const navigate = useNavigate();
+  const { pathname, search, hash } = useLocation();
+  const launch = useAppLauncher();
+  const cluster = useContext(ClusterContext);
+  const [text, setText] = useState('');
+  const [selected, setSelected] = useState(0);
+  const [view, setView] = useState<AskView>('search');
+  const [id, setId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ id: string; detail: string }>();
+  const [removing, setRemoving] = useState<KnownApp>();
+  const [deleting, setDeleting] = useState<string>();
+  const [local, setLocal] = useState<AssistantChoice | undefined>(() => savedChoice(user.id));
+  const [sent, setSent] = useState<{ text: string; from: number; flying: boolean }>();
+  const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
+  const ai = assistantReady === true && user.operator === true && scope === 'all';
+
+  const { rows: found, asks, pending } = useAskRows(text, scope, open && view === 'search');
+  const conversation = useConversation(ai ? id : null, open);
+  const { data, running, show } = conversation;
+  const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
+  const list = useQuery({
+    queryKey: listKey,
+    queryFn: async ({ signal }) =>
+      (
+        await readJson<{ conversations: AssistantConversationSummary[] }>(
+          '/api/assistant/conversations',
+          AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+          'Your conversations could not be read. Try again.',
+        )
+      ).conversations,
+    enabled: open && ai,
+    staleTime: 10_000,
+    retry: false,
+  });
+
+  const go = (path: string) => {
+    onLeave();
+    if (path === pathname + search + hash) revealDockerCard(hash);
+    else void navigate(path);
+  };
+  const doer = useAskDoing(go);
+
+  const programs = readyPrograms(status.data);
+  const choice = usableChoice(programs, [local, data?.choice, status.data?.choice]);
+  const missing = ai
+    ? status.isError
+      ? status.error.message
+      : (status.data?.unavailable ??
+        (status.data && !choice
+          ? (status.data.programs.find(({ chosen }) => chosen)?.hint ?? 'Choose in the settings which AI tool of this server answers.')
+          : undefined))
+    : undefined;
+
+  const messages = data?.messages ?? [];
+  const ask = useMutation({
+    meta: { invalidates: false },
+    mutationFn: async (question: string) => {
+      if (!choice) throw new Error(missing ?? 'The AI tools are still loading. Try again.');
+      const answered = requestJson('/api/assistant/messages', {
+        body: {
+          ...(view === 'chat' && id ? { conversation: id } : {}),
+          program: choice.program.id,
+          model: choice.model.id,
+          effort: choice.effort,
+          text: question,
+        },
+        timeout: 30_000,
+        refused,
+      }) as Promise<AssistantConversation>;
+      return answered;
+    },
+    onSuccess: (next) => {
+      show(next);
+      setId(next.id);
+      setSent((now) => now && { ...now, text: '' });
+      void client.invalidateQueries({ queryKey: listKey });
+    },
+    onError: (_error, question) => {
+      setSent(undefined);
+      setText((now) => now || question);
+      void client.invalidateQueries({ queryKey: assistantKey });
+    },
+  });
+  const stop = useMutation({
+    meta: { invalidates: false },
+    mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
+    onSuccess: () => void conversation.refetch(),
+  });
+  const decide = useMutation({
+    meta: { invalidates: false },
+    mutationFn: ({ action, confirm }: { action: AssistantAction; confirm: boolean }) =>
+      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
+        body: { confirm },
+        timeout: 150_000,
+        refused,
+      }) as Promise<AssistantConversation>,
+    onMutate: ({ action }) => setDeciding((now) => new Set(now).add(action.id)),
+    onSuccess: (next, { confirm }) => {
+      show(next);
+      if (confirm) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== assistantKey[0] });
+    },
+    onError: () => void conversation.refetch(),
+    onSettled: (_data, _error, { action }) =>
+      setDeciding((now) => {
+        const next = new Set(now);
+        next.delete(action.id);
+        return next;
+      }),
+  });
+  const remove = useMutation({
+    meta: { invalidates: false },
+    mutationFn: (gone: string) => requestJson(`/api/assistant/conversations/${gone}`, { method: 'DELETE', timeout: 20_000, refused }),
+    onSuccess: (_answer, gone) => {
+      client.removeQueries({ queryKey: [...assistantKey, 'conversation', gone] });
+      if (gone === id) setId(null);
+      setDeleting(undefined);
+      return client.invalidateQueries({ queryKey: listKey });
+    },
+  });
+  const favour = useMutation({
+    meta: { invalidates: false },
+    mutationFn: (body: AssistantFavourite & { favourite: boolean }) =>
+      requestJson('/api/assistant/favourites', { method: 'PUT', body, timeout: 20_000, refused }),
+    onMutate: ({ program, model, favourite }) =>
+      client.setQueryData(assistantStatus.queryKey, (old) => {
+        if (!old) return old;
+        const others = (old.favourites ?? []).filter((one) => one.program !== program || one.model !== model);
+        return { ...old, favourites: favourite ? [...others, { program, model }] : others };
+      }),
+    onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
+  });
+
+  const write = (next: string) => {
+    setText(next);
+    setNotice(undefined);
+    if (view === 'chat') return;
+    setView('search');
+    setSelected(0);
+    ask.reset();
+    doer.clear();
+  };
+  const fresh = () => {
+    setView('search');
+    setId(null);
+    setSent(undefined);
+    setSelected(0);
+    setDeleting(undefined);
+    ask.reset();
+    decide.reset();
+    stop.reset();
+  };
+  const busy = ask.isPending || running;
+  const send = (question = text.trim() || suggestion) => {
+    if (!ai || busy || (view === 'chat' && id !== null && !data)) return;
+    const follows = view === 'chat';
+    if (!follows) setId(null);
+    decide.reset();
+    stop.reset();
+    setText('');
+    setSent({ text: question, from: follows ? messages.length : 0, flying: !follows });
+    ask.mutate(question);
+    if (follows) return;
+    window.setTimeout(
+      () => {
+        setSent((now) => now && { ...now, flying: false });
+        setView('chat');
+      },
+      reduced ? 0 : flight,
+    );
+  };
+
+  const typed = text.trim();
+  const askRow: AskRow = {
+    id: 'ask',
+    label: typed ? 'Ask Orbis' : 'Ask about this server',
+    detail: `“${typed || suggestion}”`,
+    icon: <OrbisLogo size={21} plain />,
+    act: { kind: 'ask' },
+  };
+  const earlierRow: AskRow = {
+    id: 'earlier',
+    label: 'Earlier questions',
+    detail: list.data?.[0]?.title,
+    icon: <IconHistory size={20} aria-hidden="true" />,
+    act: { kind: 'earlier' },
+  };
+  const rows: AskRow[] =
+    view === 'earlier'
+      ? (list.data ?? []).map((one) => ({
+          id: one.id,
+          label: one.title,
+          detail: moment(one.updatedAt),
+          icon: <IconMessageCircle size={20} aria-hidden="true" />,
+          act: { kind: 'conversation', id: one.id },
+          side: { label: `Delete ${one.title}`, icon: <IconTrash size={20} aria-hidden="true" />, act: () => setDeleting(one.id) },
+        }))
+      : [
+          ...(ai && asks && typed ? [askRow] : []),
+          ...found,
+          ...(ai && !(asks && typed) ? [askRow] : []),
+          ...(ai && !typed && list.data?.length ? [earlierRow] : []),
+        ].map((row) => (row.id === notice?.id ? { ...row, detail: notice.detail } : row));
+  const at = Math.min(selected, Math.max(0, rows.length - 1));
+
+  const act = (row: AskRow) => {
+    const { act: todo } = row;
+    const acts: { [K in AskAct['kind']]: (one: Extract<AskAct, { kind: K }>) => void } = {
+      go: ({ path }) => go(path),
+      launch: ({ request, tab }) => {
+        if (launch(request, tab)) onLeave();
+      },
+      link: ({ url }) => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        onLeave();
+      },
+      server: ({ id: server }) => {
+        onLeave();
+        cluster?.select(server);
+      },
+      copy: ({ text: words }) =>
+        void copyText(words).then((copied) => setNotice({ id: row.id, detail: copied ? 'Copied' : 'It could not be copied here' })),
+      store: ({ query }) => {
+        useAppStoreState.getState().setSearch(query);
+        go('/app-store');
+      },
+      set: ({ set }) => set(),
+      do: ({ verb, app }) => {
+        if (verb !== 'uninstall') return doer.begin({ verb: verb as Doable, apps: [app] });
+        onLeave();
+        setRemoving(app);
+      },
+      'update-all': ({ apps }) => doer.begin({ verb: 'update', apps }),
+      ask: () => send(),
+      earlier: () => {
+        setView('earlier');
+        setSelected(0);
+      },
+      conversation: ({ id: next }) => {
+        fresh();
+        setId(next);
+        setView('chat');
+      },
+    };
+    (acts[todo.kind] as (one: AskAct) => void)(todo);
+  };
+
+  // What was done is shown for a moment, then the bar is ready for the next thing.
+  const over = doer.doing?.stage === 'done';
+  const finish = useRef<() => void>(undefined);
+  finish.current = () => {
+    doer.clear();
+    setText('');
+    setSelected(0);
+  };
+  useEffect(() => {
+    if (!over) return;
+    const timer = window.setTimeout(() => finish.current?.(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [over]);
+
+  const { doing } = doer;
+  const flying = sent?.flying === true;
+  return {
+    ai,
+    text,
+    write,
+    view,
+    rows,
+    selected: at,
+    move: (step: number) => rows.length && setSelected((at + step + rows.length) % rows.length),
+    /** The word below the rows when there are none. */
+    empty: pending ? 'Reading…' : view === 'earlier' ? (list.isError ? list.error.message : 'No questions yet') : 'Nothing found',
+    run: (index = at) => {
+      const row = rows[index];
+      if (!row) return;
+      setSelected(index);
+      act(row);
+    },
+    /** Enter: say yes to the question in the row, send, or do the marked row. */
+    enter() {
+      if (deleting) return remove.mutate(deleting);
+      if (doing?.stage === 'asking') return doer.confirm();
+      if (doing?.stage === 'working' || flying) return;
+      if (view === 'chat') return typed ? send() : undefined;
+      if (doing) doer.clear();
+      const row = rows[at];
+      if (row) act(row);
+    },
+    askNow: () => (typed || view === 'search') && send(),
+    /** One step back. Says whether there was one. */
+    back() {
+      if (deleting) setDeleting(undefined);
+      else if (doing && doing.stage !== 'working') doer.clear();
+      else if (view !== 'search') fresh();
+      else return false;
+      return true;
+    },
+    fresh,
+    earlier: () => {
+      setView('earlier');
+      setSelected(0);
+    },
+    hasEarlier: Boolean(list.data?.length),
+    /** What Enter does goes to an AI. */
+    usesAi: ai && (view === 'chat' || (rows[at]?.id === 'ask' && (typed !== '' || view === 'search'))) && !doing,
+    working: busy || flying,
+    lit: flying || busy,
+    flying,
+    sent: sent?.text ?? '',
+    from: sent?.from ?? Number.POSITIVE_INFINITY,
+    messages,
+    deciding,
+    decide: (action: AssistantAction, confirm: boolean) => decide.mutate({ action, confirm }),
+    stop: () => stop.mutate(),
+    stopping: stop.isPending,
+    problem: (ask.error ?? decide.error ?? stop.error ?? (id ? conversation.error : null))?.message,
+    loading: view === 'chat' && id !== null && !data && !conversation.isError,
+    missing,
+    openSettings: () => go('/settings?tab=integrations&setting=assistant'),
+    doing,
+    yes: doer.confirm,
+    no: doer.clear,
+    removing,
+    removed: () => setRemoving(undefined),
+    deleting: deleting ? list.data?.find((one) => one.id === deleting) : undefined,
+    deleteProblem: remove.error?.message,
+    deleteYes: () => deleting && remove.mutate(deleting),
+    deleteNo: () => {
+      setDeleting(undefined);
+      remove.reset();
+    },
+    programs,
+    choice,
+    choose: (next: AssistantChoice) => {
+      setLocal(next);
+      saveChoice(user.id, next);
+    },
+    favourites: status.data?.favourites ?? [],
+    favour: favour.mutate,
+    /** Closing leaves an answer running. What is over makes room for the next question. */
+    closed() {
+      setText('');
+      setNotice(undefined);
+      setSelected(0);
+      setDeleting(undefined);
+      if (doing?.stage !== 'working') doer.clear();
+      if (!busy) fresh();
+    },
+  };
+}
+export type Ask = ReturnType<typeof useAsk>;

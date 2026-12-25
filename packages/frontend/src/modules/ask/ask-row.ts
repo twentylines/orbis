@@ -22,6 +22,8 @@ export type AskAct =
   | { kind: 'link'; url: string }
   | { kind: 'server'; id: string }
   | { kind: 'copy'; text: string }
+  | { kind: 'store'; query: string }
+  | { kind: 'conversation'; id: string }
   | { kind: 'set'; set: () => void }
   | { kind: 'do'; verb: Verb; app: KnownApp }
   | { kind: 'update-all'; apps: KnownApp[] }
@@ -37,4 +39,6 @@ export type AskRow = {
   /** A switch, or one of several choices of which the current one is ticked. */
   control?: { kind: 'switch' | 'choice'; on: boolean; busy?: boolean };
   act: AskAct;
+  /** One more thing this row can do, on its right side. */
+  side?: { label: string; icon: ReactNode; act: () => void };
 };

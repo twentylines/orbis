@@ -303,7 +303,7 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
       label: searching ? 'Searching the Store…' : 'The Store could not be searched',
       detail: `“${wish.query}”`,
       icon: tile(IconShoppingBag),
-      act: { kind: 'go', path: `/app-store?q=${encodeURIComponent(wish.query)}` },
+      act: { kind: 'store', query: wish.query },
     });
   if (failed && query)
     rows.push({

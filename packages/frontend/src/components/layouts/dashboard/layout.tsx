@@ -9,7 +9,7 @@ import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
-import { CommandSearch } from '@/desktop/command-search';
+import { AskBar } from '@/desktop/ask-bar';
 import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
@@ -18,7 +18,6 @@ import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
 import { RouteSurface } from '@/desktop/route-surface';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
-import { Assistant } from '@/modules/assistant/assistant';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -320,7 +319,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                     ),
                     tasks: <DesktopTaskLink />,
                     battery: <HostBatteryIndicator />,
-                    search: <CommandSearch />,
+                    search: <AskBar />,
                     connection: (
                       <>
                         <ClusterConnection />
@@ -429,7 +428,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 <MinimizedApps />
                 <DockBack />
               </nav>
-              {loggingOff ? null : <Assistant />}
               {loggingOff ? null : <RestartUpdateCover />}
             </div>
           </AppLauncherProvider>

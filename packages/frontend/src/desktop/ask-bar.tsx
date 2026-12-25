@@ -1,0 +1,86 @@
+import { IconSearch } from '@tabler/icons-react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useAppContext } from '@/context/app-context';
+import { createLazy } from '@/lib/lazy-component';
+import { useIdlePreload } from '@/lib/idle-preload';
+import { assistantEvent, assistantQuestion } from '@/modules/assistant/assistant-access';
+import { commandSearchEvent, commandSearchScope } from './command-search-event';
+
+const layer = createLazy(
+  () => import('./ask-bar-layer'),
+  (module) => module.AskBarLayer,
+);
+
+/** What the bar was opened for. The number tells two equal wishes apart. */
+export type AskWish = { count: number; scope: 'all' | 'apps'; text: string };
+
+/** The small search field in the top bar. Everything it grows into is loaded on demand. */
+export function AskBar() {
+  const { user, assistantReady } = useAppContext();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [wish, setWish] = useState<AskWish>();
+  const [open, setOpen] = useState(false);
+  const early = useRef('');
+  useIdlePreload(layer.preload, !wish);
+
+  const show = useCallback((scope: AskWish['scope'], text = '') => {
+    setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text }));
+    setOpen(true);
+  }, []);
+  const close = useCallback(() => setOpen(false), []);
+  useEffect(() => {
+    const search = (event: Event) => show(commandSearchScope(event) === 'apps' ? 'apps' : 'all');
+    const ask = (event: Event) => show('all', assistantQuestion(event));
+    const shortcut = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (open) close();
+      else show('all');
+    };
+    window.addEventListener(commandSearchEvent, search);
+    window.addEventListener(assistantEvent, ask);
+    window.addEventListener('keydown', shortcut);
+    return () => {
+      window.removeEventListener(commandSearchEvent, search);
+      window.removeEventListener(assistantEvent, ask);
+      window.removeEventListener('keydown', shortcut);
+    };
+  }, [open, show, close]);
+
+  const Layer = layer.Component;
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className="desktop-search-trigger"
+        aria-label="Search Orbis"
+        aria-expanded={open}
+        onPointerEnter={layer.preload}
+        onFocus={layer.preload}
+        onClick={() => show('all')}
+      >
+        <IconSearch size={20} aria-hidden="true" />
+        <span>{assistantReady && user.operator ? 'Search or ask' : 'Search'}</span>
+        <kbd>⌘/Ctrl K</kbd>
+      </button>
+      {wish ? (
+        <Suspense
+          fallback={
+            // A phone only shows its keyboard for a field that got the focus inside the tap itself.
+            <input
+              ref={(field) => field?.focus({ preventScroll: true })}
+              className="visually-hidden"
+              aria-label="Search Orbis"
+              onChange={(event) => {
+                early.current = event.target.value;
+              }}
+            />
+          }
+        >
+          <Layer trigger={trigger} wish={wish} early={early} open={open} onClose={close} />
+        </Suspense>
+      ) : null}
+    </>
+  );
+}

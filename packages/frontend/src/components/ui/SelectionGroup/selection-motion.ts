@@ -173,7 +173,7 @@ export function createSelectionMotion(element: HTMLElement, pill: HTMLElement) {
 
   // Buttons with their own outlines have no track to slide along.
   const kindOf = (list: readonly Choice[], pressed: ReadonlySet<HTMLButtonElement>): Kind => {
-    if (bordered(element)) return 'framed';
+    if (element.hasAttribute('data-selection-joined') || bordered(element)) return 'framed';
     return list.some(({ button }) => !pressed.has(button) && bordered(button)) ? 'separate' : 'open';
   };
 

@@ -30,7 +30,9 @@ export type AssistantAction = {
 };
 /** Something the assistant made that does nothing until the person approves it where such things are approved. */
 export type AssistantDraft = { type: 'draft'; kind: 'widget' | 'theme'; id: string; name: string; digest: string; at: number };
-export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction | AssistantDraft;
+/** Something the assistant looked at. `read` is what it got, shortened. */
+export type AssistantLook = { type: 'tool'; title: string; tool?: string; subject?: { name: string; app?: string }; read?: string };
+export type AssistantPart = { type: 'text'; text: string } | AssistantLook | AssistantAction | AssistantDraft;
 export type AssistantMessage = {
   id: string;
   role: 'person' | 'assistant';
