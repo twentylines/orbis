@@ -16,6 +16,8 @@ import { ClusterContext } from '@/desktop/cluster-context';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { copyText } from '@/lib/clipboard';
+import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
+import { setIconOrder, useIconOrder } from '@/modules/themes/shell/icon-order';
 
 const pages: Record<string, string> = { home: '/dashboard', store: '/app-store' };
 
@@ -36,7 +38,8 @@ export type InstalledApp = MyAppsDto['installed'][number];
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
   | { kind: 'add-link'; app?: undefined }
-  | { kind: 'install'; urn: string; app?: undefined };
+  | { kind: 'install'; urn: string; app?: undefined }
+  | { kind: 'update-all'; app?: undefined };
 /** Set by a workspace that has a place for these questions, so that they outlive the menu they came from. */
 export const AskAppContext = createContext<((question: AppQuestion) => void) | null>(null);
 
@@ -50,6 +53,7 @@ const forOperators: ReadonlySet<string> = new Set([
   'update-app',
   'app-settings',
   'uninstall-app',
+  'update-all-apps',
   'add-app',
   'open-sentinel',
 ]);
@@ -62,6 +66,8 @@ export function useTemplateActions(given?: ShellActions): {
   press: (action: ViewAction) => (() => void) | undefined;
   /** Whether this account can do it at all, if not right now. */
   able: (action: string) => boolean;
+  /** Whether a line that switches something is on now. Undefined for everything else. */
+  ticked: (action: ViewAction) => boolean | undefined;
   question: ReactNode;
 } {
   const navigate = useNavigate();
@@ -77,6 +83,8 @@ export function useTemplateActions(given?: ShellActions): {
   const [asked, askHere] = useState<AppQuestion>();
   const { workspace } = preferences;
   const servers = useContext(ClusterContext)?.data?.servers;
+  const sounds = useThemeSoundPreferences(user.id);
+  const order = useIconOrder();
   const press = useMemo(() => {
     // An app may be written with its store or without it.
     const match = (target: string, installed?: InstalledApp[]) =>
@@ -103,7 +111,7 @@ export function useTemplateActions(given?: ShellActions): {
       const details = (tab = '') => navigate(`/apps/${place(info.urn)}${tab && `?tab=${tab}`}`);
       const launchUrl = address(found);
       const request = { ...info, ...(launchUrl && { launchUrl }) };
-      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link' | 'install'>) => {
+      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link' | 'install' | 'update-all'>) => {
         if (outer) outer({ kind, app: found });
         else if (kind === 'start' || kind === 'stop' || kind === 'restart') askHere({ kind, app: found });
         else if (kind === 'update') navigate(`/apps/${place(info.urn)}/update`);
@@ -182,7 +190,7 @@ export function useTemplateActions(given?: ShellActions): {
       if (link) window.open(link.url, '_blank', 'noopener,noreferrer');
     };
     return ({ action, target: written = '' }: ViewAction) => {
-      const target = written.replace(/^(?:app|link|page|category|server):/, '');
+      const target = written.replace(/^(?:app|link|page|category|server|task):/, '');
       if (isAppAction(action)) {
         // An entry of the store that is not installed has a page and nothing else.
         const stranger = written.startsWith('app:') && client.getQueryData(getInstalledAppsOptions().queryKey) && !known(target);
@@ -208,6 +216,17 @@ export function useTemplateActions(given?: ShellActions): {
           if (server?.local) return () => navigate(pageAddress('home'));
           return server?.url ? () => window.open(server.url, '_blank', 'noopener,noreferrer') : undefined;
         }
+        case 'update-all-apps': {
+          const installed = client.getQueryData<MyAppsDto>(getInstalledAppsOptions().queryKey)?.installed;
+          if (!user.operator || (installed && !installed.some(hasAppUpdate))) return undefined;
+          return outer ? () => outer({ kind: 'update-all' }) : () => navigate(pageAddress('updates.apps'));
+        }
+        case 'task-details':
+          return target ? () => navigate(`/tasks?task=${encodeURIComponent(target)}`) : undefined;
+        case 'toggle-sounds':
+          return () => sounds.save(!sounds.enabled, sounds.volume);
+        case 'sort-icons':
+          return () => setIconOrder(target);
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
@@ -220,11 +239,30 @@ export function useTemplateActions(given?: ShellActions): {
           return shell[action as ActionName];
       }
     };
-  }, [access, client, navigate, openApp, openAs, opened, outer, resolvedMode, shell, update, user.operator, userSettings, workspace, servers]);
+  }, [
+    access,
+    client,
+    navigate,
+    openApp,
+    openAs,
+    opened,
+    outer,
+    resolvedMode,
+    shell,
+    update,
+    user.operator,
+    userSettings,
+    workspace,
+    servers,
+    sounds.enabled,
+    sounds.volume,
+    sounds.save,
+  ]);
   const able = (action: string) => !(forOperators.has(action) && !user.operator) && (!shellOnly(action) || Object.hasOwn(shell, action));
   return {
     press,
     able,
+    ticked: ({ action, target }) => (action === 'toggle-sounds' ? sounds.enabled : action === 'sort-icons' ? target === order : undefined),
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (
         <SearchAppActionDialog

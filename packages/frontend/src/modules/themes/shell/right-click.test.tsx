@@ -19,6 +19,7 @@ vi.mock('../templates/theme-scope', () => ({
 vi.mock('@/modules/widgets/template-actions', () => ({
   useTemplateActions: () => ({
     question: null,
+    ticked: ({ action, target }: { action: string; target?: string }) => (action === 'sort-icons' ? target === 'name' : undefined),
     press: ({ action, target }: { action: string; target?: string }) =>
       world.cannot.includes(action) ? undefined : () => world.press(action, target),
   }),
@@ -83,4 +84,31 @@ test('a menu that breaks is replaced by the one of Orbis', () => {
 test('a field keeps the menu of the browser', () => {
   open();
   expect(fireEvent.contextMenu(screen.getByRole('textbox', { name: 'Name', hidden: true }))).toBe(true);
+});
+
+test('the desktop menu ticks the order of the icons', () => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}>
+      <div part="desktop" data-testid="desktop" />
+      <RightClick menus={{}} host={{ asset: () => undefined }} windowOf={() => undefined} />
+    </QueryClientProvider>,
+  );
+  fireEvent.contextMenu(screen.getByTestId('desktop'), { clientX: 5, clientY: 5 });
+  const ticks = screen.getAllByRole('menuitemcheckbox').map((entry) => [entry.textContent, entry.getAttribute('aria-checked')]);
+  expect(ticks).toEqual([
+    ['Sort icons by name', 'true'],
+    ['Sort icons by type', 'false'],
+    ['Order icons as pinned', 'false'],
+  ]);
+  fireEvent.click(screen.getByText('Sort icons by type'));
+  expect(world.press).toHaveBeenCalledWith('sort-icons', 'type');
+});
+
+test('letting go of the button that opened the menu chooses nothing', () => {
+  open();
+  const first = screen.getAllByRole('menuitem')[0] as HTMLElement;
+  fireEvent.pointerUp(first, { button: 2, clientX: 6, clientY: 6 });
+  expect(world.press).not.toHaveBeenCalled();
+  fireEvent.pointerUp(first, { button: 2, clientX: 40, clientY: 16 });
+  expect(world.press).toHaveBeenCalledTimes(1);
 });

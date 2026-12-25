@@ -65,6 +65,9 @@ export const defaultMenus: Record<MenuName, readonly TemplateNode[]> = {
   ],
   'menu.desktop': [
     item('refresh', 'Refresh'),
+    item('sort-icons', 'Sort icons by name', { target: ['name'] }),
+    item('sort-icons', 'Sort icons by type', { target: ['type'] }),
+    item('sort-icons', 'Order icons as pinned', { target: ['default'] }),
     line,
     item('add-link', 'Add external link'),
     item('add-app', 'Add custom app'),
@@ -181,7 +184,7 @@ function OpenMenu({
     ({ info }) => info.urn === urn,
   );
   const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps });
-  const { press } = useTemplateActions(about?.actions);
+  const { press, ticked } = useTemplateActions(about?.actions);
   const every = spot.name === 'menu.app' ? withEveryAction(nodes) : nodes;
   const openable = Boolean(urn && press({ action: 'open-app-tab', target: urn }));
   const scope = useThemeScope(every, {
@@ -218,7 +221,7 @@ function OpenMenu({
   const menuHost: TemplateHost = {
     ...host,
     press,
-    part: (node, children) => drawMenuPart(node, children, menuHost, (line) => ({ run: run(line) })),
+    part: (node, children) => drawMenuPart(node, children, menuHost, (line) => ({ run: run(line), ticked: line.press && ticked(line.press) })),
   };
   const lines: ReactNode = <TemplateView nodes={resolveTemplate(every, scope, format)} host={menuHost} />;
   return (
@@ -233,6 +236,10 @@ function OpenMenu({
         data-menu={spot.name}
         aria-label={spot.name === 'menu.app' ? String(row?.title ?? 'App') : (about?.title ?? 'Orbis')}
         onContextMenu={(event) => event.preventDefault()}
+        onPointerUpCapture={(event) => {
+          // Where the menu opens while the button is still down, letting go must not choose the line that appeared under it.
+          if (event.button === 2 && Math.hypot(event.clientX - spot.x, event.clientY - spot.y) < 6) event.stopPropagation();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           if (!ran.current && before.current?.isConnected) before.current.focus({ preventScroll: true });

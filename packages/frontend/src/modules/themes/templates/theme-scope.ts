@@ -11,6 +11,7 @@ import { useOpenedApps } from '@/desktop/app-launcher';
 import type { OpenedApps } from '@/desktop/app-library';
 import { desktopNavigation } from '@/desktop/navigation';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
@@ -86,6 +87,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   });
   const { t } = useTranslation();
   const opened = useOpenedApps();
+  const sounds = useThemeSoundPreferences(user.id).enabled;
   const wantsApps = appLists.some((name) => names.has(name));
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: wantsApps, staleTime: 15_000 }).data?.installed;
   const now = useMinute(visible && (names.has('clock.time') || names.has('clock.date')));
@@ -116,6 +118,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'server.name': preferences.serverName,
       'server.address': window.location.host,
       'server.version': version.current,
+      'sounds.on': sounds,
       ...known(given.values),
     },
     lists: {

@@ -70,6 +70,26 @@ describe('page templates', () => {
     expect(check('{cpu.cores}', 'widget').messages).toHaveLength(1);
   });
 
+  it('checks the actions that belong to one place', () => {
+    const button = (action: string, more = '') => `<part name="button" action="${action}" ${more}>Go</part>`;
+    expect(errors(button('check-updates'), 'page.updates')).toEqual([]);
+    expect(errors(button('check-updates'), 'page.updates.apps')).toEqual([]);
+    expect(errors(button('check-updates'))).toHaveLength(1);
+    expect(errors(button('update-all-apps') + button('toggle-sounds'))).toEqual([]);
+    expect(errors(button('sort-icons', 'target="name"'), 'menu.desktop')).toEqual([]);
+    expect(errors(button('sort-icons', 'target="size"'), 'menu.desktop')).toEqual(['Icons cannot be ordered by "size".']);
+    expect(errors(button('sort-icons', 'target="name"'))).toHaveLength(1);
+    expect(errors(`<repeat items="tasks">${button('task-details')}</repeat>`)).toEqual([]);
+    expect(errors(button('task-details'))).toEqual(['"task-details" needs target="...".']);
+    expect(errors(`<repeat items="tasks">${button('task-details', 'target="1"')}</repeat>`)).toHaveLength(1);
+    expect(errors('<part name="checkbox" action="toggle-sounds">Sounds</part>')).toEqual([]);
+  });
+
+  it('lets the lines of a table be chosen when they open something', () => {
+    const { nodes } = check('<table items="running" action="open-app"><column field="title" label="Task"/></table>');
+    expect(nodes[0]).toMatchObject({ selects: 'none', action: 'open-app' });
+  });
+
   it('knows a template for every category', () => {
     expect(errors('<module name="settings.customise"/>', 'page.settings.customise')).toEqual([]);
     expect(errors('<module name="store.media"/>', 'page.settings.customise')).toHaveLength(1);

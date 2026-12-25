@@ -147,7 +147,7 @@ export function createWindowFrame({
     const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
     const scope = useThemeScope(nodes, { values: { 'window.title': item.title, 'window.icon': icon, 'window.address': page.address } });
     const format = useFormat();
-    const { press, able, question } = useTemplateActions();
+    const { press, able, ticked, question } = useTemplateActions();
     const [typed, type] = useState<Typed>(null);
     const addresses = useAddresses(writes && active);
     const goTo = (target: { path: string } | { app: string }) =>
@@ -231,7 +231,7 @@ export function createWindowFrame({
               ({ press: action }) => {
                 if (!action) return null;
                 const run = action.action === 'go' ? go : press(action);
-                return run ? { run } : action.action === 'go' || able(action.action) ? { grey: true } : null;
+                return run ? { run, ticked: ticked(action) } : action.action === 'go' || able(action.action) ? { grey: true } : null;
               },
               () => topWindow() === stackId(item.key),
             );

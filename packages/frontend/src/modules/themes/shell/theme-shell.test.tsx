@@ -55,6 +55,7 @@ vi.mock('@/modules/widgets/template-actions', async () => {
       const around = useContext(ShellActionsContext);
       return {
         question: null,
+        ticked: () => undefined,
         press: ({ action, target }: { action: string; target?: string }) => (given ?? around)[action] ?? (() => world.press(action, target)),
       };
     },

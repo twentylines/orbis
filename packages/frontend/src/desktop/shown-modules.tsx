@@ -40,7 +40,9 @@ export function ShownModules({
   back,
   address,
   app,
-}: Pick<PageArrangementProps, 'address' | 'app'> & {
+  actions,
+  values,
+}: Pick<PageArrangementProps, 'address' | 'app' | 'actions' | 'values'> & {
   page: PageName;
   shown: Shown;
   modules: readonly PageModule[];
@@ -57,9 +59,10 @@ export function ShownModules({
   useEffect(() => {
     if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus();
   }, [alone, windowed]);
-  if (alone === null) return arrangement ? <arrangement.View modules={modules} current={current} open={open} {...{ address, app }} /> : null;
+  if (alone === null)
+    return arrangement ? <arrangement.View modules={modules} current={current} open={open} {...{ address, app, actions, values }} /> : null;
   const module = modules.find(({ id, available }) => available && id === alone);
-  if (drawn && module && !whole) return <drawn.View modules={modules} current={null} open={open} about={alone} />;
+  if (drawn && module && !whole) return <drawn.View modules={modules} current={null} open={open} about={alone} {...{ actions, values }} />;
   return (
     <>
       {windowed || docked ? null : (

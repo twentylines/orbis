@@ -1,4 +1,4 @@
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useLayoutEffect, useRef } from 'react';
 import { useTasks } from '@/desktop/tasks';
 import { useAppContext } from '@/context/app-context';
@@ -16,6 +16,8 @@ export default function Tasks() {
   const [params, setParams] = useSearchParams();
   const requestedApp = params.get('app');
   const appScope = requestedApp && requestedApp.length <= 180 && /^[^:]+:[^:]+$/.test(requestedApp) ? requestedApp : null;
+  const requestedTask = params.get('task');
+  const { key } = useLocation();
   const navigate = useNavigate();
   const page = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -61,7 +63,8 @@ export default function Tasks() {
       <OrbisMotionConfig>
         <DesktopTaskPanel
           visibilityOwner={String(user.id)}
-          key={appScope ?? 'all'}
+          key={`${appScope ?? 'all'}:${requestedTask ? key : ''}`}
+          initialTask={requestedTask && `app:${requestedTask}`}
           surface="page"
           initialSource={appScope ?? 'all'}
           section={params.get('section')}
@@ -69,6 +72,7 @@ export default function Tasks() {
             const next = new URLSearchParams(params);
             if (section) next.set('section', section);
             else next.delete('section');
+            next.delete('task');
             void navigate({ search: next.toString() });
           }}
           tasks={records}

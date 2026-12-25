@@ -71,7 +71,7 @@ export function createPageArrangement(
   const lively = inWholeBefore(namesIn(nodes));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
-  function View({ modules, current, open, about, address, app }: PageArrangementProps) {
+  function View({ modules, current, open, about, address, app, actions: here, values }: PageArrangementProps) {
     const root = useRef<HTMLDivElement>(null);
     const frame = usePageFrame();
     const place = frame?.place;
@@ -100,7 +100,11 @@ export function createPageArrangement(
           })),
       [modules],
     );
-    const base = useThemeScope(opened, { values: { ...app?.values, 'page.view': chosenView }, lists: { categories }, elsewhere: liveNames });
+    const base = useThemeScope(opened, {
+      values: { ...app?.values, ...values, 'page.view': chosenView },
+      lists: { categories },
+      elsewhere: liveNames,
+    });
     const live = usePageReadings(names, base.lists.apps ?? noRows);
     const scope: TemplateScope = {
       ...base,
@@ -110,9 +114,10 @@ export function createPageArrangement(
       page: state,
     };
     const format = useFormat();
-    const { press, able, question } = useTemplateActions();
+    const { press, able, ticked, question } = useTemplateActions();
     const pressHere = ({ action, target: named, waits }: ViewAction) => {
       if (waits && needsTarget(action)) return undefined;
+      if (here && Object.hasOwn(here, action)) return here[action];
       const target = named ?? (app && actions[action as ActionName]?.target === 'app' ? `app:${app.urn}` : undefined);
       const category = target?.replace(/^category:/, '');
       if (action === 'open-page' && address && category?.startsWith(`${page}.`)) return () => void navigate(addressOf(category));
@@ -127,7 +132,7 @@ export function createPageArrangement(
       if (!run) return able(action) ? { grey: true } : null;
       if (action === 'set-view')
         return { run: node.name === 'checkbox' && chosenView === target ? () => controls.setView('default') : run, ticked: chosenView === target };
-      return { run, ...(action === 'toggle-part' && target && { ticked: !hidden.includes(target) }) };
+      return { run, ticked: action === 'toggle-part' && target ? !hidden.includes(target) : ticked(node.press) };
     };
     const view = resolveTemplate(nodes, scope, format);
     const available = modules.filter((module) => module.available);

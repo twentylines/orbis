@@ -3,6 +3,7 @@ import {
   actions,
   appActions,
   appLists,
+  iconOrders,
   belongsTo,
   contractVersion,
   currentName,
@@ -181,6 +182,7 @@ const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if', 
 const togglable: readonly PartName[] = ['page.side'];
 const amounts: readonly ValueType[] = ['percent', 'number', 'bytes', 'rate', 'duration', 'temperature'];
 const moments: readonly ValueType[] = ['time', 'hour'];
+const ticks: readonly ActionName[] = ['set-view', 'toggle-part', 'toggle-sounds'];
 const openable = ['pages', ...appLists, 'results', 'links'];
 const replacements: Record<string, string> = {
   script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
@@ -661,8 +663,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         const to = given.get('target');
         const app = Boolean(kind && ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) || targetLists[kind]?.includes(inside ?? '')));
         if (chosen === 'open-page') opensPages = true;
-        if (part === 'checkbox' && chosen !== 'set-view' && chosen !== 'toggle-part') {
-          report(written ?? tag, `A tick box cannot do "${chosen}".`, 'It takes set-view or toggle-part. Use a button for the rest.');
+        if (part === 'checkbox' && !ticks.includes(chosen)) {
+          report(written ?? tag, `A tick box cannot do "${chosen}".`, `It takes ${ticks.join(', ')}. Use a button for the rest.`);
           return null;
         }
         if (kind && !to?.value && !app) {
@@ -671,18 +673,20 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             `"${chosen}" needs target="...".`,
             kind === 'app'
               ? 'Write the id of the app, or use it inside <repeat items="apps">.'
-              : kind === 'link' || kind === 'server'
+              : kind === 'link' || kind === 'server' || kind === 'task'
                 ? `Use it inside <repeat items="${targetLists[kind]?.[0]}">.`
-                : kind === 'view'
-                  ? 'Write a name of your own such as target="classic", or "default".'
-                  : kind === 'part'
-                    ? 'Write target="page.side".'
-                    : 'Write a page such as target="store".',
+                : kind === 'order'
+                  ? `Write target="${iconOrders.join('", "')}".`
+                  : kind === 'view'
+                    ? 'Write a name of your own such as target="classic", or "default".'
+                    : kind === 'part'
+                      ? 'Write target="page.side".'
+                      : 'Write a page such as target="store".',
           );
           return null;
         }
         if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
-        if ((kind === 'link' || kind === 'server') && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
+        if ((kind === 'link' || kind === 'server' || kind === 'task') && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
         else if (kind && to?.value) {
           if (kind === 'app') {
             if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {
@@ -693,6 +697,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           } else if (kind === 'view') {
             if (!/^[a-z][a-z0-9-]{0,39}$/.test(to.value)) {
               report(to, `"${to.value}" cannot be the name of a view.`, 'Use small letters, digits and hyphens, for example "classic".');
+              return null;
+            }
+            target = [to.value];
+          } else if (kind === 'order') {
+            if (!(iconOrders as readonly string[]).includes(to.value)) {
+              report(to, `Icons cannot be ordered by "${to.value}".`, `Use ${iconOrders.join(', ')}.`);
               return null;
             }
             target = [to.value];
@@ -992,7 +1002,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
                 columns,
                 ...(sort && { sort }),
                 ...(order === 'down' && { down: true as const }),
-                ...(selects && { selects }),
+                // A line that opens something has to be reached with the keyboard as well.
+                ...((selects ?? action) && { selects: selects ?? 'none' }),
                 ...(action && { action }),
                 ...common,
                 children: [],

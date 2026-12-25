@@ -9,6 +9,7 @@ import { AddLinkDialog } from '@/modules/app/components/dialogs/add-link/add-lin
 import { InstallDialog } from '@/modules/app/components/dialogs/install-dialog/install-dialog';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import { UpdateSettingsDialog } from '@/modules/app/components/dialogs/update-settings-dialog/update-settings-dialog';
+import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
 import type { AppQuestion } from '@/modules/widgets/template-actions';
 
@@ -18,6 +19,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   const { pathname, search } = useLocation();
   if (question.kind === 'install') return <InstallQuestion urn={question.urn} close={close} />;
   if (question.kind === 'add-link') return <AddLinkDialog anchor={none} isOpen onClose={close} />;
+  if (question.kind === 'update-all') return <UpdateAllDialog anchor={none} isOpen onClose={close} />;
   const { info, app, metadata } = question.app;
   switch (question.kind) {
     case 'uninstall':

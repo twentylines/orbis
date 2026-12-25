@@ -15,6 +15,7 @@ import { useTopWindow } from '@/desktop/window-stack';
 import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
+import { orderIcons, useIconOrder } from './icon-order';
 import { useThemeScope } from '../templates/theme-scope';
 import { useLook } from '../active-look';
 import { windowActionsOf } from '../workspace/workspace-actions';
@@ -151,6 +152,12 @@ function TrayControls({
 }
 
 /** Turns shell.html and start.html into the workspace around the windows. The windows themselves never stand inside it, so a template that breaks takes nothing with it. */
+/** The lists that a template shows as icons on the desktop. */
+const iconLists = (nodes: readonly TemplateNode[]): string[] =>
+  nodes.flatMap((node) =>
+    node.type === 'repeat' && usesPart(node.children, 'desktop.icon') ? [node.items] : 'children' in node ? iconLists(node.children) : [],
+  );
+
 export function createThemeShell({
   shell,
   start = defaultStart,
@@ -171,6 +178,7 @@ export function createThemeShell({
   menus?: Menus | undefined;
 }): ComponentType<ShellProps> {
   const picture = createPictures(icons, asset);
+  const onDesktop = iconLists(shell).filter((name) => name !== 'pages');
   const listsWindows = usesPart(shell, 'taskbar.task');
   const hasStart = usesPart(shell, 'taskbar.start');
   const hasSwitcher = usesPart(shell, 'taskbar.switcher');
@@ -192,7 +200,12 @@ export function createThemeShell({
     const given = {
       lists: { windows: tasks.map(({ id, title, icon }): WidgetRow => ({ id, title, icon })), results: search.rows },
     };
-    const scope = useThemeScope(shell, given);
+    const plain = useThemeScope(shell, given);
+    const order = useIconOrder();
+    const scope = {
+      ...plain,
+      lists: { ...plain.lists, ...Object.fromEntries(onDesktop.map((name) => [name, orderIcons(plain.lists[name] ?? [], order)])) },
+    };
     const format = useFormat();
     const { press, question } = useTemplateActions();
     const byId = new Map(tasks.map((task) => [task.id, task]));

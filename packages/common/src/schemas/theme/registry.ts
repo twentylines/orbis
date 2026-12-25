@@ -325,6 +325,8 @@ const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as con
 const anywhere = templateNames;
 const inPages = pageTemplates;
 const inWindows = [...frame, ...pageTemplates] as const;
+const inUpdates = pageTemplates.filter((name) => name.startsWith('page.updates'));
+const onDesktop = ['shell', 'menu.desktop'] as const;
 const withMenus = [...menus, ...inWindows] as const;
 const item = ['icon', 'label', 'detail'] as const;
 const status = ['running', 'stopped', 'busy', 'paused', 'failed'] as const;
@@ -802,6 +804,8 @@ export const data = {
   'session.progress': { type: 'percent', in: sequences, about: 'Real progress. Absent while it is not known.' },
   'session.problem': { type: 'text', in: sequences, about: 'Why an update was undone, or why it takes longer.' },
   'session.failed': { type: 'flag', in: sequences, about: 'Orbis has stopped trying. Without it Orbis still waits, also beside a problem.' },
+  'sounds.on': { type: 'flag', in: themeOnly, about: 'Sounds are on in this browser. toggle-sounds changes it.' },
+  'updates.checking': { type: 'flag', in: inUpdates, about: 'Orbis is looking for updates now.' },
   'page.view': { type: 'text', in: inPages, about: 'The view chosen with set-view, kept in this browser. "default" until somebody chooses.' },
   'cpu.live': { type: 'series', in: inPages, about: 'Processor use in percent, one number per second, up to the last 4 minutes.' },
   'memory.live': { type: 'series', in: inPages, about: 'Memory use in percent, the same way.' },
@@ -993,6 +997,7 @@ export const targetLists: Record<string, readonly string[]> = {
   app: [...appLists, 'catalogue'],
   link: ['links'],
   server: ['servers'],
+  task: ['tasks'],
   'page or module': ['pages', 'categories'],
 };
 
@@ -1045,9 +1050,21 @@ export const actions = {
     about: 'Shows this page another way. The target is a name of your own, <if data="page.view" is="..."> draws it. "default" goes back.',
   },
   'toggle-part': { target: 'part', in: inPages, about: 'Shows or hides a part of this page: page.side.' },
+  'check-updates': { target: null, in: inUpdates, about: 'Looks for updates of everything now. [disabled] while it looks.' },
+  'update-all-apps': { target: null, about: 'Updates every app that has an update, after a question.' },
+  'task-details': { target: 'task', about: 'Shows an operation with everything it wrote. Only inside <repeat items="tasks">.' },
+  'sort-icons': {
+    target: 'order',
+    in: onDesktop,
+    about: 'Orders the desktop icons of apps: name, type, or default for the order they were pinned in.',
+  },
+  'toggle-sounds': { target: null, about: 'Turns the sounds on or off for this browser.' },
   'open-server': { target: 'server', about: 'Opens a paired server. Only inside <repeat items="servers">.' },
 } as const satisfies Record<string, { target: string | null; in?: readonly TemplateName[]; about: string }>;
 export type ActionName = keyof typeof actions;
+/** The orders of sort-icons. */
+export const iconOrders = ['name', 'type', 'default'] as const;
+export type IconOrder = (typeof iconOrders)[number];
 /** What Orbis offers for an installed app. What a menu.app.html leaves out, Orbis adds at its end, so that no theme loses a function. */
 export const appActions = [
   'open-app',

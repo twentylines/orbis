@@ -1398,6 +1398,8 @@ function LocalUpdates() {
               modules={modules}
               current={requested}
               open={(id) => void navigate({ search: `section=${id}` })}
+              actions={{ 'check-updates': scanning || !visible ? undefined : () => void checkUpdates() }}
+              values={{ 'updates.checking': scanning }}
               back={{ label: 'All updates', run: () => void navigate({ search: '' }) }}
             />
           ) : (
