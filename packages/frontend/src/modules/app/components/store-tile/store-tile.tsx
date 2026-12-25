@@ -43,6 +43,9 @@ export function StoreTile({
   return (
     <div className="orbis-store-product">
       <Link
+        part="card app"
+        {...(pending ? { 'data-status': 'busy' } : undefined)}
+        data-state={preview?.split && preview.selectedUrn === app.urn ? 'active' : undefined}
         ref={visible ? preview?.onCardMount : undefined}
         aria-labelledby={`${id}-name`}
         aria-describedby={`${id}-description${catalogueInstallAllowed(app) ? '' : ` ${id}-notice`}${installed || pending ? ` ${id}-state` : ''}`}
@@ -68,7 +71,14 @@ export function StoreTile({
             </div>
           )}
           <Skeleton loading={isLoading}>
-            <AppLogo className="orbis-store-logo" urn={app.urn} size={72} placeholder={isLoading} loading={catalogueRow ? 'eager' : undefined} />
+            <AppLogo
+              part="app.icon"
+              className="orbis-store-logo"
+              urn={app.urn}
+              size={72}
+              placeholder={isLoading}
+              loading={catalogueRow ? 'eager' : undefined}
+            />
           </Skeleton>
           <span className="orbis-store-tile-categories">
             {app.categories.map((category, index) => (
@@ -81,31 +91,37 @@ export function StoreTile({
         </div>
         <div className="orbis-store-tile-copy">
           <div className="orbis-store-tile-title">
-            <h3 id={`${id}-name`}>
+            <h3 part="app.label" id={`${id}-name`}>
               <Skeleton loading={isLoading}>
                 <WrapWords text={app.name} />
               </Skeleton>
             </h3>
           </div>
-          <p id={`${id}-description`} className="orbis-store-tile-description">
+          <p id={`${id}-description`} part="app.detail" className="orbis-store-tile-description">
             <Skeleton loading={isLoading}>{app.short_desc}</Skeleton>
           </p>
           <div className="orbis-store-tile-footer">
             {catalogueInstallAllowed(app) ? (
               isNew ? (
-                <span className="orbis-store-tile-new">{t('APP_NEW')}</span>
+                <span part="status" className="orbis-store-tile-new">
+                  {t('APP_NEW')}
+                </span>
               ) : (
                 <span />
               )
             ) : (
-              <span id={`${id}-notice`} className="orbis-store-tile-notice">
+              <span part="status" data-level="warning" id={`${id}-notice`} className="orbis-store-tile-notice">
                 {app.deprecated ? 'Deprecated' : app.compatibility?.supported === false ? 'Not supported yet' : 'Unavailable'}
               </span>
             )}
             {showInstall ? (
               <span className="orbis-store-install-slot" aria-hidden="true" />
             ) : (
-              <span id={installed || pending ? `${id}-state` : undefined} className="orbis-store-tile-action">
+              <span
+                {...(installed || pending ? { part: 'status', 'data-status': pending ? 'busy' : undefined } : undefined)}
+                id={installed || pending ? `${id}-state` : undefined}
+                className="orbis-store-tile-action"
+              >
                 {installed ? 'Installed' : pending ? 'Pending' : 'Preview'}
               </span>
             )}

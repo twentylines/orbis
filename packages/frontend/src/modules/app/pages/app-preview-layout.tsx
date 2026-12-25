@@ -281,6 +281,7 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
   const previewClose =
     !docked && (split || editing || panelView) ? (
       <button
+        part="button"
         type="button"
         className={`store-preview-close${!split && editing ? ' store-preview-back' : ''}`}
         aria-label={panelView || editing ? 'Back to app details' : 'Close app preview'}
@@ -288,11 +289,11 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
       >
         {!split && editing ? (
           <>
-            <IconArrowLeft size={20} aria-hidden="true" />
-            <span>App details</span>
+            <IconArrowLeft part="button.icon" size={20} aria-hidden="true" />
+            <span part="button.label">App details</span>
           </>
         ) : (
-          <IconX size={20} aria-hidden="true" />
+          <IconX part="button.icon" size={20} aria-hidden="true" />
         )}
       </button>
     ) : null;
@@ -331,6 +332,7 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
       >
         <div
           ref={catalogue}
+          part="page.main"
           className="store-catalogue-pane"
           hidden={Boolean(selected && !split)}
           onScroll={() => {
@@ -354,6 +356,7 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
         <aside
           ref={pane}
           id={previewId}
+          part="page.detail"
           className="store-app-preview"
           aria-label="App preview"
           hidden={!split && !selected}
@@ -372,13 +375,13 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
                     resetKeys={[selected]}
                     onReset={reset}
                     fallbackRender={({ resetErrorBoundary }) => (
-                      <div className="store-preview-error" role="alert">
-                        <p>App details could not be loaded.</p>
-                        <button type="button" onClick={resetErrorBoundary}>
+                      <div part="notice" data-level="error" className="store-preview-error" role="alert">
+                        <p part="notice.text">App details could not be loaded.</p>
+                        <button part="button" type="button" onClick={resetErrorBoundary}>
                           Retry
                         </button>
                         {split ? null : (
-                          <button type="button" onClick={close}>
+                          <button part="button" type="button" onClick={close}>
                             Back to {installed ? 'Apps' : 'Store'}
                           </button>
                         )}
@@ -394,8 +397,10 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
                       <Suspense fallback={<DelayedRouteLoading label="Loading app…" />}>{selected ? outlet : retained}</Suspense>
                     </div>
                     {panelView ? (
-                      <section className="app-settings-preview store-preview-page">
-                        <h2 tabIndex={-1}>{panelView.title}</h2>
+                      <section part="section" className="app-settings-preview store-preview-page">
+                        <h2 part="section.title" tabIndex={-1}>
+                          {panelView.title}
+                        </h2>
                         {panelView.content}
                       </section>
                     ) : null}
