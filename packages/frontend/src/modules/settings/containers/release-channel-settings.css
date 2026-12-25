@@ -147,10 +147,6 @@
   line-height: 1.45;
 }
 
-.release-channel-settings .release-channel-note {
-  margin-top: 14px;
-}
-
 .modal-content.orbis-dialog-content .modal-footer.release-channel-dialog-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

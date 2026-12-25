@@ -28,9 +28,9 @@ export class ReleaseChannelRequestError extends Error {
   constructor(
     readonly status: number,
     canForce = false,
-    code?: string,
+    reason?: string,
   ) {
-    super(releaseChannelRequestMessage(status, code));
+    super(releaseChannelRequestMessage(status, reason));
     this.name = 'ReleaseChannelRequestError';
     this.canForce = canForce;
   }
@@ -43,14 +43,12 @@ export class ReleaseChannelsStatusError extends Error {
   }
 }
 
-function releaseChannelRequestMessage(status: number, code?: string): string {
-  if (code === 'host-channel-support-required') {
-    return 'Orbis Host did not answer. Check it in Sentinel, then try again.';
-  }
+function releaseChannelRequestMessage(status: number, reason?: string): string {
   if (status === 401 || status === 403) return 'Your session cannot change the release channel. Sign in with an operator account and try again.';
+  if (status === 429) return 'Too many release channel requests were sent. Wait a moment and try again.';
+  if (reason && status !== 500) return reason;
   if (status === 409) return 'Release channel status changed before this request completed. Refresh the status and try again.';
   if (status === 400) return 'The release channel change could not be completed. Refresh the status and try again.';
-  if (status === 429) return 'Too many release channel requests were sent. Wait a moment and try again.';
   if (status >= 500) return `The host could not complete the release channel request (HTTP ${status}). Try again.`;
   return `The release channel request could not be completed (HTTP ${status}). Refresh the status and try again.`;
 }
@@ -77,15 +75,15 @@ async function request<T>(path: string, method: 'POST' | 'PUT', body: object, si
   });
   if (!response.ok) {
     let canForce = false;
-    let code: string | undefined;
+    let reason: string | undefined;
     try {
       const payload: unknown = await response.json();
       canForce = Boolean(payload && typeof payload === 'object' && 'canForce' in payload && payload.canForce === true);
-      code = payload && typeof payload === 'object' && 'code' in payload && typeof payload.code === 'string' ? payload.code : undefined;
+      reason = payload && typeof payload === 'object' && 'message' in payload && typeof payload.message === 'string' ? payload.message : undefined;
     } catch {
       // The status code provides safe user-facing context when the body is absent or malformed.
     }
-    throw new ReleaseChannelRequestError(response.status, canForce, code);
+    throw new ReleaseChannelRequestError(response.status, canForce, reason);
   }
   return response.json();
 }

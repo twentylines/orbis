@@ -39,7 +39,7 @@ export function buildPreloadScript(shell: string[], apps: string[]) {
     'let lng=raw;if(lng.includes("-")){try{lng=Intl.getCanonicalLocales(lng)[0]||lng;}catch{}}',
     'if(/^[A-Za-z0-9_-]{2,16}$/.test(lng)&&lng!=="cimode"){add(`/api/i18n/locales/translation/${lng}.json`,"f");if(lng!=="en")add("/api/i18n/locales/translation/en.json","f");}',
     'const p=location.pathname;',
-    'if(/^\\/(?:login|register|reset-password|playground|recovery)(?:\\/|$)/.test(p))return;',
+    'if(/^\\/(?:login|register|reset-password|recovery)(?:\\/|$)/.test(p))return;',
     `${JSON.stringify(shell)}.forEach((f)=>add(f));`,
     `if(/^\\/apps\\/?$/.test(p))${JSON.stringify(apps)}.forEach((f)=>add(f));`,
     '})()',

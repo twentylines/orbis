@@ -16,7 +16,7 @@ On the server, `orbis update` does the same. If an update from the browser is no
 
 **Stable** receives finished releases. **Preview** also receives early builds, which can have unfinished parts. Every preview has a build number, made of its date and a letter when there is more than one that day: `261224`, `261224b`, `270108`. The higher build is the newer one, and a finished release comes after all of its previews.
 
-Choose the channel in Settings or with `orbis channel`. To leave Preview while running an early build, choose **Review stable install**. The channel changes once the stable release runs.
+Choose the channel in Settings or with `orbis channel`. To leave Preview while running an early build, choose **Stable** and confirm the install. This is possible once there is a stable release. The channel changes once the stable release runs.
 
 ### Going back
 
