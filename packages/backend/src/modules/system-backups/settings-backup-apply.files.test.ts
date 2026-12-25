@@ -24,6 +24,7 @@ import { SettingsBackupSourceService } from './settings-backup-source.service';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { SettingsBackupApplyService } from './settings-backup-apply.service';
 import { SettingsBackupTransaction } from './settings-backup-transaction';
+import { finishSettingsRestore } from './settings-restore-startup';
 import { SettingsBackupImportsController } from './settings-backup-imports.controller';
 import { SettingsBackupApplyController } from './settings-backup-apply.controller';
 import { stabilizeDarwinFixtureCreation, stabilizeExistingDarwinFixtures } from './darwin-files.fixture';
@@ -402,6 +403,40 @@ it('restores a list that got damaged meanwhile without losing the themes of this
   await fs.writeFile(path.join(root, 'state/themes/installed.json'), 'damaged');
   expect((await restoreThemes())?.notes).toBeUndefined();
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['hills', 'own']);
+});
+
+it('never replaces a theme that was worked on here, and says so', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  const own = folder('hills', '1.0.0', { 'theme.css': '[part="wallpaper"] { opacity: 0.5 }' });
+  await themes.install(own, 'file');
+  expect((await restoreThemes())?.notes).toEqual([
+    'Theme hills 1.0.0 was left out. Version 1.0.0, which was installed here from a file, stays. Remove it and restore again to get the one from the backup.',
+  ]);
+  await themes.install(folder('lake'), 'file');
+  const digest = sha256Hex(writePackage(own).bytes);
+  expect((await themes.installed()).themes[0]?.digest).toBe(digest);
+  expect((await themes.current(7)).look?.url).toContain(digest);
+});
+
+it('changes and clears no themes while a restore still has to be taken back', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  const state = path.join(root, 'state/themes');
+  const identity = { importId: '00000000-0000-4000-8000-000000000001', reviewId: '00000000-0000-4000-8000-000000000002' };
+  const transaction = await SettingsBackupTransaction.reserve({ dataDir: root, ownerId: 7, ...identity, archiveSha256: 'a'.repeat(64) });
+  await transaction.prepare([{ relative: 'themes/installed.json', data: Buffer.from('{"version":1,"themes":[]}') }], signal);
+  await transaction.applyFiles(signal);
+  const packs = await fs.readdir(path.join(state, 'packs'));
+  const started = new ThemeStoreService(config, { warn: vi.fn(), error: vi.fn() } as never);
+  await started.onApplicationBootstrap();
+  await expect(started.heed({ key: 'k', issue: 1, withdrawn: [] })).rejects.toThrow('still has to be taken back');
+  await expect(started.install(folder('lake'), 'file')).rejects.toThrow('choose Roll back');
+  expect(await fs.readdir(path.join(state, 'packs'))).toEqual(packs);
+  await finishSettingsRestore(root);
+  await started.heed({ key: 'k', issue: 1, withdrawn: [] });
+  expect((await started.current(7)).look?.id).toBe('hills');
 });
 
 it('restores no themes while it is unknown what was withdrawn, and says so', async () => {

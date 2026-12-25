@@ -57,6 +57,15 @@ describe('installed themes', () => {
       expect((await fs.stat(themes(file))).mode & 0o777).toBe(0o600);
   });
 
+  it('does not let the store replace a copy that was installed from a file', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await expect(store.install(folder('hills', '2.0.0'), 'catalogue')).rejects.toThrow('Your own copy of Theme hills is installed here.');
+    await store.remove('hills');
+    await store.install(folder('hills', '2.0.0'), 'catalogue');
+    expect(await list(store)).toEqual(['hills 2.0.0']);
+  });
+
   it('updates without changing who uses it, and forgets the old files', async () => {
     const store = start();
     await store.install(folder(), 'file');
@@ -207,6 +216,31 @@ describe('damaged files', () => {
       expect((await after.current(7)).look?.id).toBe('lake');
     },
   );
+
+  it('stays careful with themes that were removed before the record of withdrawals was lost', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.withdraw('hills', 'It hides a button.');
+    await store.remove('hills');
+    await store.install(folder('lake'), 'file');
+    await fs.writeFile(themes('withdrawals.json'), 'damaged');
+    const after = start();
+    await after.repair();
+    expect(await after.install(folder('hills'), 'file')).toMatchObject({ withdrawn: expect.stringContaining('Allow this theme again') });
+    await after.withdraw('hills', null);
+    await after.install(folder('hills', '2.0.0'), 'file');
+    expect((await after.choose(7, { theme: 'hills' })).look?.version).toBe('2.0.0');
+  });
+
+  it('does not use a package that is not what the list says', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'catalogue');
+    await store.choose(7, { theme: 'hills' });
+    await store.heed({ key: 'k', issue: 1, withdrawn: [{ id: 'hills', versions: ['1.0.0'], reason: 'Harmful.' }] });
+    const list = await fs.readFile(themes('installed.json'), 'utf8');
+    await fs.writeFile(themes('installed.json'), list.replace('"version":"1.0.0"', '"version":"1.0.1"'));
+    expect(await start().current(7)).toMatchObject({ look: null, problem: { reason: /damaged/ } });
+  });
 
   it('puts a package that cannot be read aside instead of deleting it', async () => {
     const store = start();

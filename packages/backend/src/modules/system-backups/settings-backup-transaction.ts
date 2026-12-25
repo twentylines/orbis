@@ -1,6 +1,6 @@
 import { sha256Hex, SHA256, UUID_V4 } from '@/common/values';
 import { createPrivateFile, writePrivateFile, allowExisting } from '@/common/write-private-file';
-import { absent, readPrivateFile, requirePrivateDirectory, isMissing } from '@/common/read-private-file';
+import { absent, exists, readPrivateFile, requirePrivateDirectory, isMissing } from '@/common/read-private-file';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -33,6 +33,8 @@ const stateSchema = type({
   phase: "'preparing' | 'prepared' | 'applying' | 'complete' | 'rolling-back' | 'rolled-back' | 'recovery'",
   files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(40),
   captures: capture.array().atMostLength(16),
+  /** The looks somebody had chosen when the restore began. */
+  'looks?': type('string').array().atMostLength(2),
   /** What was left out, in words for the person who asked for the restore. */
   'notes?': type('string <= 400').array().atMostLength(25),
   'runtimeBefore?': type({ bytes: '1 <= number.integer <= 1048576', sha256: hash }).onUndeclaredKey('reject'),
@@ -137,7 +139,10 @@ export class SettingsBackupTransaction {
     const { dataDir, ...selection } = options;
     const previous = await SettingsBackupTransaction.active(dataDir);
     if (previous && !terminal(previous.state.phase)) throw fail();
-    const state = validate({ version: 1, id: randomUUID(), ...selection, createdAt: Date.now(), phase: 'preparing', files: [], captures: [] });
+    const looks: string[] = [];
+    for (const name of ['themes/sign-in.json', `themes/accounts/${options.ownerId}.json`])
+      if (await exists(path.join(dataDir, 'state', name))) looks.push(name);
+    const state = validate({ version: 1, id: randomUUID(), ...selection, createdAt: Date.now(), phase: 'preparing', files: [], captures: [], looks });
     const store = storeOf(dataDir);
     await privateBackupDirectory(store);
     const directory = path.join(store, state.id);
@@ -174,6 +179,10 @@ export class SettingsBackupTransaction {
           if (before) {
             record.before = { ...describe(before.data), mode: before.mode };
             await capture(`before-${index}`, before.data, maximumFile);
+          } else if (this.current.looks?.includes(record.relative)) {
+            // Sentinel reset this look since the restore began, and that is newer.
+            record.after = null;
+            continue;
           }
           const after = files[index]?.data;
           if (after) await capture(`after-${index}`, after, maximumFile);
@@ -251,10 +260,13 @@ export class SettingsBackupTransaction {
       current.data.fill(0);
     }
   }
-  /** Sentinel can reset the look between a restore that was cut short and taking it back. The reset is newer than both. */
-  private async lookWasReset({ relative, before }: SettingsTransactionState['files'][number]) {
-    // A restore writes a choice and never removes one, so it was Sentinel.
-    return isLook(relative) && before !== null && (await this.readTarget(relative)) === null;
+  /**
+   * Sentinel can reset a look at any time, and somebody can choose another one while a restore waits to be taken back.
+   * Both are newer than what this restore knows.
+   */
+  private async lookIsNewer({ relative, before, after }: SettingsTransactionState['files'][number]) {
+    if (!isLook(relative) || (await this.holds(relative, after))) return false;
+    return !(await this.holds(relative, before));
   }
   private async restoreFile(index: number, direction: 'before' | 'after', signal: AbortSignal) {
     signal.throwIfAborted();
@@ -263,7 +275,7 @@ export class SettingsBackupTransaction {
     await this.clearTemporary(index);
     const other = entry[direction === 'after' ? 'before' : 'after'];
     if (await this.holds(entry.relative, entry[direction])) return;
-    if (direction === 'before' && (await this.lookWasReset(entry))) return;
+    if (await this.lookIsNewer(entry)) return;
     const assertUnchanged = async () => {
       if (!(await this.holds(entry.relative, other))) throw fail();
     };

@@ -27,6 +27,8 @@ type SourceOptions = {
   signal: AbortSignal;
   recheck: () => Promise<void>;
   progress?: (value: SettingsBackupSourceProgress) => void;
+  /** Told what could not be put into the backup. */
+  leftOut?: (notes: string[]) => void;
 };
 export type SettingsBackupSourceProgress = {
   stage: 'preparing' | 'encrypting' | 'packaging' | 'verifying' | 'complete';
@@ -139,20 +141,23 @@ export class SettingsBackupSourceService {
           );
         }
         if (selection.themes) {
-          const saved = await exportThemes(this.themes, options.ownerId);
-          parts.push(
-            await writeSettingsAssetPart({
-              kind: 'themes',
-              desktop: preferences.themes,
-              assets: saved?.assets ?? [],
-              state: saved?.state,
-              destination: path.join(work, 'themes.orbis'),
-              passphrase: options.passphrase,
-              signal: options.signal,
-              progress: (done, total) => progress('encrypting', done, total),
-            }),
-          );
+          const { left, saved, notes } = await exportThemes(this.themes, options.ownerId);
+          if (notes.length) options.leftOut?.(notes);
+          if (!left)
+            parts.push(
+              await writeSettingsAssetPart({
+                kind: 'themes',
+                desktop: preferences.themes,
+                assets: saved?.assets ?? [],
+                state: saved?.state,
+                destination: path.join(work, 'themes.orbis'),
+                passphrase: options.passphrase,
+                signal: options.signal,
+                progress: (done, total) => progress('encrypting', done, total),
+              }),
+            );
         }
+        if (!parts.length) throw fail();
         release?.();
         release = null;
       }

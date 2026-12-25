@@ -44,6 +44,8 @@ export const themeRecordSchema = type({
   version: '1',
   own: type({ id: themeIdSchema, 'version?': '0 < string <= 60', reason: type('0 < string <= 500').or('null') }).array(),
   stores: type({ key: 'string <= 200', issue: 'number.integer >= 0', withdrawn: storeWithdrawalSchema.array() }).array(),
+  /** Set once a record was lost. What it withdrew is not known any more, so every theme stays off until somebody allows it. */
+  'lost?': 'true',
   /** Packages that came from a store, so its withdrawals count for them. */
   fromStore: digest.array(),
 }).onUndeclaredKey('reject');

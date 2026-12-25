@@ -90,6 +90,35 @@ it('keeps an interrupted restore while the disk is full, and takes it back at a 
   expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('rolled-back');
 });
 
+it('goes on at a later start when taking a restore back takes too long', async () => {
+  await interrupted();
+  await finishSettingsRestore(root, 0);
+  expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('recovery');
+  await finishSettingsRestore(root);
+  expect(await fs.readFile(settings(), 'utf8')).toBe('before');
+  expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('rolled-back');
+});
+
+it.each(['prepared', 'applied'])('keeps a look that Sentinel resets before a restore is %s', async (step) => {
+  const look = path.join(root, 'state/themes/sign-in.json');
+  await fs.mkdir(path.dirname(look), { mode: 0o700 });
+  await fs.writeFile(look, '{"theme":"hills"}', { mode: 0o600 });
+  const { signal } = new AbortController();
+  const identity = { importId: randomUUID(), reviewId: randomUUID(), archiveSha256: 'a'.repeat(64) };
+  const transaction = await SettingsBackupTransaction.reserve({ dataDir: root, ownerId: 7, ...identity });
+  const files = [
+    { relative: 'themes/sign-in.json', data: Buffer.from('{"theme":"lake"}') },
+    { relative: 'settings.json', data: Buffer.from('after') },
+  ];
+  if (step === 'prepared') await fs.rm(look);
+  await transaction.prepare(files, signal);
+  if (step === 'applied') await fs.rm(look);
+  await transaction.applyFiles(signal);
+  await transaction.complete();
+  expect(await fs.readFile(settings(), 'utf8')).toBe('after');
+  await expect(fs.stat(look)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
 it('sets a damaged note aside, and does nothing on a first start', async () => {
   await finishSettingsRestore(root);
   await expect(fs.stat(path.join(root, 'backups'))).rejects.toMatchObject({ code: 'ENOENT' });

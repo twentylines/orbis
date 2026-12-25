@@ -412,6 +412,9 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
               <h3>{new Date(job.createdAt).toLocaleString()}</h3>
               <p>{job.status === 'ready' ? 'Ready to download' : `Backup ${job.status}`}</p>
               <Progress done={job.completedBytes} total={job.totalBytes} />
+              {job.notes?.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
               <div className="system-backups-actions">
                 {job.status === 'ready' ? (
                   <Button type="button" intent="primary" disabled={busy || !exportsFresh} onClick={() => void download(job.id)}>
