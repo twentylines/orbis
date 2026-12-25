@@ -3,25 +3,24 @@ import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { addVersion, publicKeyText, sealCatalogue } from '../src/modules/themes/theme-catalogue-writer';
-import type { Catalogue } from '../src/modules/themes/theme-catalogue.service';
+import { addVersion, sealCatalogue } from '../src/modules/themes/theme-catalogue-writer';
+import { KEY, LIST, readCatalogueFile } from '../src/modules/themes/theme-desk';
+import { publicKeyText } from '../src/modules/themes/theme-publication';
 
 const [target, ...rest] = process.argv.slice(2);
-if (!target || !rest.length) {
-  process.stderr.write('Makes a theme store in a folder of this computer, to test installing, updating and withdrawing.\n');
-  process.stderr.write('  bun scripts/theme-catalogue.ts STORE THEME_FOLDER... [--orbis 0.9.15]\n');
+if (!target) {
+  process.stderr.write('Makes a theme store in a folder of this computer, to test installing, updating, publishing and withdrawing.\n');
+  process.stderr.write('  bun scripts/theme-catalogue.ts STORE [THEME_FOLDER...] [--orbis 0.9.15]\n');
   process.stderr.write('  bun scripts/theme-catalogue.ts STORE --withdraw THEME_ID REASON\n');
   process.exit(1);
 }
 const store = path.resolve(target);
 await fs.mkdir(store, { recursive: true });
-const [keyFile, listFile] = ['test-key.pem', 'catalogue.json'].map((name) => path.join(store, name)) as [string, string];
+const [keyFile, listFile] = [KEY, LIST].map((name) => path.join(store, name)) as [string, string];
 if (!existsSync(keyFile))
   await fs.writeFile(keyFile, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
 const key = createPrivateKey(await fs.readFile(keyFile));
-const catalogue: Catalogue = existsSync(listFile)
-  ? JSON.parse(JSON.parse(await fs.readFile(listFile, 'utf8')).signed)
-  : { version: 1, issue: 0, themes: [], withdrawn: [] };
+const catalogue = await readCatalogueFile(listFile);
 
 async function readFolder(folder: string) {
   const files = new Map<string, Uint8Array>();

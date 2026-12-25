@@ -1,6 +1,6 @@
 import { SHA256 } from '@/common/values';
 import { type } from 'arktype';
-import { createPublicKey, type KeyObject, sign, verify } from 'node:crypto';
+import { createPrivateKey, createPublicKey, type KeyObject, sign, verify } from 'node:crypto';
 import { maximumPackage } from './theme-files';
 import { themeIdSchema, versionSchema } from './theme-schemas';
 
@@ -15,6 +15,12 @@ export function readPublicKey(text: string): KeyObject | null {
   const raw = Buffer.from(text, 'base64');
   return raw.length === 32 ? createPublicKey({ key: Buffer.concat([ed25519, raw]), format: 'der', type: 'spki' }) : null;
 }
+
+/** The private key of whoever publishes from this server, as it is kept on the disk. */
+export const PUBLISHER = 'publisher.json';
+const publisherSchema = type({ version: '1', key: 'string <= 200' }).onUndeclaredKey('reject');
+export const readPublisher = (text: string) =>
+  createPrivateKey({ key: Buffer.from(publisherSchema.assert(JSON.parse(text)).key, 'base64'), format: 'der', type: 'pkcs8' });
 
 export const notesSchema = type('string <= 2000');
 export const reasonSchema = type('0 < string <= 500');

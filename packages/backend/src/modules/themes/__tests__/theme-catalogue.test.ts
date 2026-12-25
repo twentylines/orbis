@@ -145,6 +145,15 @@ it('uses nothing of a store that is forged, older than before or damaged', async
   expect(await start().service.list()).toMatchObject({ problem: 'The theme store cannot be reached. Try again later.' });
 });
 
+it('asks again right away after a store could not be reached', async () => {
+  await fs.rename(shop, `${shop}-away`);
+  const { service } = start();
+  await expect(service.install('hills')).rejects.toThrow('The theme store cannot be reached.');
+  await fs.rename(`${shop}-away`, shop);
+  expect(await service.list()).toMatchObject({ problem: null, themes: [{ id: 'hills' }] });
+  await service.install('hills');
+});
+
 it('installs nothing when the package is not the announced one', async () => {
   const { service, store } = start();
   await service.list();

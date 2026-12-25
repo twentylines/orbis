@@ -51,7 +51,7 @@ const unreachable = 'The theme store cannot be reached. Try again later.';
 export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDestroy {
   private known?: Catalogue;
   readonly source: Source | null = null;
-  private problem: string | null = null;
+  problem: string | null = null;
   private readAt = 0;
   private reading?: Promise<void>;
   private timer?: ReturnType<typeof setInterval>;
@@ -127,7 +127,6 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
           this.readAt = Date.now();
         },
         (error) => {
-          if (!(error instanceof Busy)) this.readAt = Date.now();
           this.problem = error instanceof StoreProblem ? error.message : unreachable;
           this.logger.warn('The theme catalogue could not be read. The last one stays.', error);
         },
@@ -297,8 +296,9 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   async install(id: string, confirm: () => Promise<unknown> = async () => undefined, version?: string) {
     const begun = backupMaintenanceCount();
     const { entry, source } = await this.entry(id);
-    const offer =
-      version === undefined ? this.offer(entry) : this.offer({ ...entry, versions: entry.versions.filter((one) => one.version === version) });
+    const versions = entry.versions.filter((release) => version === undefined || release.version === version);
+    if (!versions.length) throw new NotFoundException(`The theme store has no version ${version} of ${entry.name}.`);
+    const offer = this.offer({ ...entry, versions });
     if ('problem' in offer) throw new ConflictException(`${entry.name} cannot be installed. ${offer.problem}`);
     const { newest } = offer;
     let bytes: Buffer;

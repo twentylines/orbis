@@ -26,6 +26,8 @@ const stateSchema = type({
     .atMostLength(maximumThemes),
   account: choiceSchema,
   signIn: choiceSchema,
+  /** The key for themes that were published from this server. */
+  'publisher?': 'string <= 1000',
 }).onUndeclaredKey('reject');
 type ThemesState = typeof stateSchema.infer;
 type Asset = { id: string; data: Buffer };
@@ -56,7 +58,8 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
   }
   const usable = (choice: Choice) => (choice.theme === null || themes.some(({ id }) => id === choice.theme) ? choice : noChoice);
   const [account, signIn] = [usable(await store.choice(ownerId)), usable(await store.choice('sign-in'))];
-  if (!themes.length && isNothing(account) && isNothing(signIn)) return { left: false, saved: null, notes };
+  const publisher = await store.publisher();
+  if (!themes.length && isNothing(account) && isNothing(signIn) && !publisher) return { left: false, saved: null, notes };
   const all = Buffer.concat(packages);
   const pieces: string[] = [];
   const assets = new Map<string, Buffer>();
@@ -66,7 +69,7 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
     pieces.push(id);
     assets.set(id, data);
   }
-  const state = { formatVersion: 2 as const, pieces, themes, account, signIn };
+  const state = { formatVersion: 2 as const, pieces, themes, account, signIn, ...(publisher ? { publisher } : {}) };
   return { left: false, saved: { state, assets: [...assets].map(([id, data]) => ({ id, data })) }, notes };
 }
 
@@ -98,6 +101,8 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
   if (!saved) return { files: await choice(ownerId, noChoice), notes: [] };
   const known = await store.installed();
   if (known.state === 'unknown') return { files: [], notes: [`Themes were not restored. ${known.reason}`] };
+  // Otherwise a theme that comes back would be chosen for people who only had it before it was removed.
+  await store.forgetLeftovers();
   const { state } = saved;
   const pieces = new Map(saved.assets.map(({ id, data }) => [id, data]));
   const all = Buffer.concat(state.pieces.map((id) => pieces.get(id) ?? Buffer.alloc(0)));
@@ -145,11 +150,17 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
     themes.set(theme.id, here?.digest === theme.digest ? here : theme);
     files.push({ relative: `themes/packs/${theme.digest}.orbis`, data });
   }
+  const publisher = await store.publisher();
+  if (state.publisher && publisher && publisher !== state.publisher)
+    notes.push(
+      'This server has its own key for publishing themes, so the one in the backup was not used. Themes published with that one cannot be updated from here.',
+    );
   const list = [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ withdrawn: _withdrawn, ...theme }) => theme);
   const usable = (value: ThemesState['account']) => (value.theme !== null && !themes.has(value.theme) ? noChoice : { ...noChoice, ...value });
   return {
     files: [
       ...files,
+      ...(state.publisher && !publisher ? [{ relative: 'themes/publisher.json', data: Buffer.from(state.publisher) }] : []),
       { relative: 'themes/withdrawals.json', data: encode(mergeRecord(known.record, state.themes)) },
       { relative: 'themes/installed.json', data: encode({ version: 1, themes: list }) },
       ...(await choice(ownerId, usable(state.account))),

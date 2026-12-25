@@ -26,6 +26,7 @@ import path from 'node:path';
 import { settingsRestoreWaits } from '../system-backups/settings-restore-startup';
 import { type Place, maximumPackage, readPackage, writePackage } from './theme-files';
 import { checkTheme, themeOf } from './theme-check';
+import { PUBLISHER, readPublisher } from './theme-publication';
 import { type Known, type ListedTheme, type Readable, ThemeList, withdrawalOf } from './theme-list';
 import { type Choice, choiceSchema, type InstalledTheme, maximumStored, maximumThemes, noChoice, type ThemeRecord } from './theme-schemas';
 
@@ -191,7 +192,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       if (source === 'catalogue' && !record.fromStore.includes(digest))
         await this.list.writeRecord({ ...record, fromStore: [...record.fromStore, digest] });
       // Left over from a removal that a power cut interrupted. Nobody chose the theme that is installed now.
-      if (!known) await this.forgetChoices(id);
+      if (!known) await this.forgetChoices((chosen) => chosen === id);
       await this.list.writeList([...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)));
       this.loaded.delete(digest);
       return stopped;
@@ -203,7 +204,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     await this.change(async ({ themes }) => {
       if (!themes.some((entry) => entry.id === id)) throw new NotFoundException('This theme is not installed.');
       await this.list.writeList(themes.filter((entry) => entry.id !== id));
-      await this.forgetChoices(id);
+      await this.forgetChoices((chosen) => chosen === id);
     });
   }
 
@@ -233,14 +234,23 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     });
   }
 
-  private async forgetChoices(id: string) {
+  /** Choices of themes that are gone, left over from a removal that a power cut interrupted. */
+  async forgetLeftovers() {
+    const known = await this.installed();
+    if (known.state === 'unknown') return;
+    await this.writes.run('themes', () => this.forgetChoices((theme) => !known.themes.some(({ id }) => id === theme)));
+  }
+
+  private async forgetChoices(isGone: (theme: string) => boolean) {
     const names = await fs.readdir(this.place('accounts')).catch((error) => {
       if (isMissing(error)) return [];
       throw error;
     });
     const accounts = names.flatMap((name) => /^([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
-    for (const who of ['sign-in' as const, ...accounts])
-      if ((await this.choice(who)).theme === id) await fs.rm(this.choiceFile(who), { force: true });
+    for (const who of ['sign-in' as const, ...accounts]) {
+      const { theme } = await this.choice(who);
+      if (theme !== null && isGone(theme)) await fs.rm(this.choiceFile(who), { force: true });
+    }
   }
 
   /** A choice that cannot be read is the Orbis look. */
@@ -274,6 +284,17 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       }
       return this.resolve(choice, await this.list.settle());
     });
+  }
+
+  /** The key that proves which published themes come from this server, or nothing usable. */
+  async publisher(): Promise<string | null> {
+    try {
+      const found = await readPrivateFile(this.place(PUBLISHER), { maximum: 4096 }).catch(absent);
+      const text = found?.bytes.toString();
+      return text && readPublisher(text) ? text : null;
+    } catch {
+      return null;
+    }
   }
 
   async readPackageFile(digest: string) {

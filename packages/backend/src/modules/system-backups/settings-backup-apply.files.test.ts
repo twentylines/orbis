@@ -423,6 +423,20 @@ it('restores a list that got damaged meanwhile without losing the themes of this
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['hills', 'own']);
 });
 
+it('brings a theme back only for the people who chose it, not for those who had it before it was removed', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  // A removal that a power cut interrupted leaves this behind.
+  const left = path.join(root, 'state/themes/accounts/8.json');
+  await fs.writeFile(left, '{"theme":"hills","mode":null,"scheme":null}', { mode: 0o600 });
+  await restoreThemes();
+  expect((await themes.current(7)).look?.id).toBe('hills');
+  expect((await themes.current(8)).look).toBeNull();
+  await expect(fs.stat(left)).rejects.toThrow('ENOENT');
+});
+
 it('never replaces a theme that was worked on here, and says so', async () => {
   await themes.install(folder('hills'), 'file');
   await themes.choose(7, { theme: 'hills' });
