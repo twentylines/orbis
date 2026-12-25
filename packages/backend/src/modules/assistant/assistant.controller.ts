@@ -1,9 +1,9 @@
 import { UUID_V4 } from '@/common/values';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
 import { CacheService } from '@/core/cache/cache.service';
-import { prepareStreamResponse, requestStream } from '@/core/sse/session-stream';
+import { prepareTransport, requestStream } from '@/core/sse/session-stream';
 import { SSEService } from '@/core/sse/sse.service';
-import { Body, type CanActivate, Controller, Delete, Get, Header, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
@@ -26,13 +26,6 @@ class ChooseAssistantProgramDto extends createArkDto(type({ program: 'string <= 
 }) {}
 
 const person = (request: Request) => requirePerson(request, 'use the assistant');
-
-const prepareTransport: CanActivate = {
-  canActivate(context) {
-    prepareStreamResponse(context.switchToHttp().getResponse<Response>());
-    return true;
-  },
-};
 
 @Controller('assistant')
 @UseGuards(AuthGuard)

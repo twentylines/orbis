@@ -13,7 +13,7 @@ import { detailsFor } from '@/modules/tasks/task-failure';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { CacheService } from '../cache/cache.service';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
-import { prepareStreamResponse, requestStream } from './session-stream';
+import { prepareTransport, requestStream } from './session-stream';
 
 // Pipes run inside interceptor observables; SSE would commit HTTP 200 before their errors.
 const validateLogQuery = (validate: (query: unknown) => unknown): CanActivate => ({
@@ -23,13 +23,6 @@ const validateLogQuery = (validate: (query: unknown) => unknown): CanActivate =>
     return true;
   },
 });
-
-const prepareTransport: CanActivate = {
-  canActivate(context) {
-    prepareStreamResponse(context.switchToHttp().getResponse<Response>());
-    return true;
-  },
-};
 
 @UseGuards(AuthGuard, prepareTransport)
 @Controller('sse')
