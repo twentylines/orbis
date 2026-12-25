@@ -14,7 +14,7 @@
   gap: 12px;
   width: 100%;
   min-height: 52px;
-  padding: 0 12px 0 var(--ask-row-inset, 12px);
+  padding: 0 12px;
   border: 0;
   border-radius: 12px;
   background: none;
@@ -200,7 +200,7 @@ button.ask-row[data-side] {
   align-items: center;
   min-height: 52px;
   margin: 0;
-  padding: 0 12px 0 var(--ask-row-inset, 12px);
+  padding: 0 12px;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
 }
@@ -209,7 +209,7 @@ button.ask-row[data-side] {
   align-items: center;
   gap: 12px;
   min-height: 52px;
-  padding: 6px 12px 6px var(--ask-row-inset, 12px);
+  padding: 6px 12px;
 }
 .ask-missing p {
   flex: 1;

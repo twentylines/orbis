@@ -192,7 +192,7 @@ export function understand(text: string, world: AskWorld): Understood {
     heard.length > 1 ? heard.filter(([value]) => value !== 'disk' || rest.some((word) => !vague.has(word) && values.disk.includes(word))) : heard;
   const looking = state.test(wanted);
   for (const { app } of strong.slice(0, 8)) found.push({ kind: 'app', app, state: looking || asked });
-  const only = strong.length === 1 && rest.every((word) => filler.has(word) || doubtful) && !looking && !asked;
+  const only = strong.every(({ app }) => app.name === top?.app.name) && strong.length > 0 && rest.every((word) => filler.has(word) || doubtful) && !looking && !asked;
   if (only && top)
     for (const verb of ['start', 'restart', 'logs', 'manage', 'update'] as const)
       if (top.app.verbs.includes(verb)) found.push({ kind: 'do', verb, app: top.app });
@@ -200,7 +200,9 @@ export function understand(text: string, world: AskWorld): Understood {
   const free = rest.filter((word) => !filler.has(word) && !taken.has(word));
   const readings = measured.map(([value]): Meaning => ({ kind: 'value', value: value as ValueName }));
   const places = strong.length && (doable.length || top?.score === 100) ? [] : place.found;
-  const shown = places.slice(0, 6).map((one): Meaning => ({ kind: 'place', place: one }));
+  // A reading is the answer. Only the page about it is worth a row beside it.
+  const near = measured.length && !place.sure ? places.filter(({ kind }) => kind === 'page').slice(0, 1) : places;
+  const shown = near.slice(0, 6).map((one): Meaning => ({ kind: 'place', place: one }));
   // "Memory" is a reading and a page. A setting that carries every word is what was meant.
   if (place.sure && !doable.length && !measured.some(([value]) => place.sure !== value)) found.push(...shown, ...readings);
   else found.push(...readings, ...shown);

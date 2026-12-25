@@ -127,7 +127,9 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
     return {
       id: app.key,
       label: asked && state ? `${app.name} is ${state.toLowerCase()}` : app.name,
-      detail: asked && state ? `${running ? healthOf(app.urn) : ''}${outcome}` : (app.reason ?? [state, app.detail].filter(Boolean).join('. ')),
+      detail:
+        asked && state
+          ? `${app.key.includes('/') ? `${app.detail}. ` : running ? healthOf(app.urn) : ''}${outcome}` : (app.reason ?? [state, app.detail].filter(Boolean).join('. ')),
       icon: app.icon,
       act: openApp(app),
     };

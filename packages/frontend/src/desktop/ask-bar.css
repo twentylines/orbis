@@ -4,13 +4,10 @@
   opacity: calc(1 - var(--ask-left, 0) * 2.6);
   translate: calc(var(--ask-left, 0) * -46px);
 }
-.desktop-system-bar[data-ask] .desktop-system-actions > * {
+.desktop-system-bar[data-ask] .desktop-system-actions > :not(.desktop-toolbar-action),
+.desktop-system-bar[data-ask] .desktop-toolbar-content > * {
   opacity: calc(1 - var(--ask-right, 0) * 2.6);
   translate: calc(var(--ask-right, 0) * 46px);
-}
-.desktop-system-bar[data-ask] .desktop-system-actions > .desktop-toolbar-action:has(.desktop-search-trigger) {
-  opacity: 1;
-  translate: none;
 }
 .desktop-system-bar[data-ask] :is(.desktop-search-trigger, .desktop-brand > .orbis-logo) {
   visibility: hidden;
@@ -60,8 +57,7 @@
     1
   );
   /* The text of the field and of the rows starts in one column. */
-  --ask-text: calc(var(--mark-left) + var(--mark-size) + 14px);
-  --ask-row-inset: calc(var(--ask-text) - 52px);
+  --ask-text: 64px;
   position: fixed;
   inset: 0;
   z-index: 101;
