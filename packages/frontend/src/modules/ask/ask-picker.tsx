@@ -159,6 +159,9 @@ export function AskModels({
   useEffect(() => {
     if (open && byKey) field.current?.focus({ preventScroll: true });
   }, [open, byKey]);
+  useEffect(() => {
+    if (open) body.current?.querySelector('.ask-model[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [open]);
 
   const loved = ({ program, model }: Listed) => favourites.some((one) => one.program === program.id && one.model === model.id);
   const all = programs.flatMap((program) => modelsOf(program).map((model): Listed => ({ program, model })));

@@ -228,7 +228,10 @@
   width: 40px;
   padding: 0;
   background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
-  color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
+  color: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
+}
+.ask-layer[data-working] .ask-go {
+  color: var(--desktop-chrome-ink);
 }
 .ask-go[data-on] {
   background: var(--desktop-action);

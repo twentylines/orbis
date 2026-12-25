@@ -542,7 +542,7 @@ button.ask-row[data-side] {
 }
 .ask-models-top {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
+  grid-template: minmax(0, 1fr) / 52px minmax(0, 1fr);
   height: 262px;
 }
 .ask-rail.orbis-selection-group {
