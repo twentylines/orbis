@@ -126,6 +126,7 @@ enum Mode {
 
 struct Door {
     mode: Mutex<Mode>,
+    private_cookies: Mutex<Vec<Vec<u8>>>,
     target: Target,
     port: u16,
     tls: Option<Arc<rustls::ServerConfig>>,
@@ -158,6 +159,21 @@ impl Door {
             }
         }
         Ok(status)
+    }
+    fn learn_sessions(&self, head: &Head) {
+        let names = head
+            .lines
+            .iter()
+            .filter(|line| is(line, "set-cookie"))
+            .filter_map(|line| {
+                let mut parts = value(line).split(|b| *b == b';');
+                let pair = parts.next()?;
+                let end = pair.iter().position(|b| *b == b'=')?;
+                parts
+                    .any(|part| part.trim_ascii().eq_ignore_ascii_case(b"httponly"))
+                    .then(|| pair[..end].trim_ascii().to_vec())
+            });
+        *locked(&self.private_cookies) = names.take(64).collect();
     }
     fn issue(&self, key: String) -> io::Result<Value> {
         let ticket = secret()?;
@@ -308,6 +324,7 @@ impl Windows {
             tls,
             permits: Mutex::default(),
             mode: Mutex::default(),
+            private_cookies: Mutex::default(),
         });
         let result = door.issue(key.to_owned())?;
         let own = self.clone();
@@ -530,17 +547,34 @@ impl Windows {
                         first: head.first.clone(),
                         lines: head.lines.clone(),
                     };
+                    if mode != Mode::Window {
+                        trial.drop(&["cookie"]);
+                    }
                     local.request(&mut trial, mode);
                     let mut app = App::connect(&way, &self.tls)?;
                     app.write_all(&trial.bytes())?;
                     let (answer, _) = read_head(&mut app)?;
-                    Ok(local.status(&answer))
+                    let status = local.status(&answer);
+                    if mode != Mode::Window && status == "204 No Content" {
+                        door.learn_sessions(&answer);
+                    }
+                    Ok(status)
                 })
                 .unwrap_or("502 Bad Gateway");
             reply(browser, status, &cors)?;
             return Ok(true);
         }
-        local.request(&mut head, *locked(&door.mode));
+        let mode = *locked(&door.mode);
+        if mode != Mode::Window && !asked.cookies.shared.is_empty() {
+            // A tab on the same hostname sends its session too. Never pair its keys with the window's.
+            let private = locked(&door.private_cookies);
+            asked.cookies.shared.retain(|(name, _)| !private.contains(name));
+            head.drop(&["cookie"]);
+            if let Some(cookies) = asked.cookies.line(false) {
+                head.add("Cookie", &cookies);
+            }
+        }
+        local.request(&mut head, mode);
         asked.local = Some(local);
         let mut app = App::connect(&way, &self.tls)?;
         watch(app.socket());
@@ -879,7 +913,12 @@ mod tests {
                 );
                 if index == 0 {
                     assert!(head.first.starts_with(b"HEAD / "));
-                    write!(stream, "HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                    assert_eq!(head.find("cookie"), None);
+                    write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nSet-Cookie: sid=probe; HttpOnly; Path=/\r\nSet-Cookie: colour=blue\r\n\r\n"
+                    )
+                    .unwrap();
                 } else {
                     assert_eq!(head.find("origin"), Some(format!("http://127.0.0.1:{port}").as_bytes()));
                     assert_eq!(
@@ -888,6 +927,7 @@ mod tests {
                     );
                     if index == 1 {
                         assert!(head.first.starts_with(b"POST /login "));
+                        assert_eq!(head.find("cookie"), Some(&b"colour=gold"[..]));
                         write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/home\r\nSet-Cookie: sid=yes; Domain=outside.test; HttpOnly; SameSite=Strict\r\n\r\n").unwrap();
                     } else {
                         assert!(head.upgrades());
@@ -910,11 +950,13 @@ mod tests {
             text
         };
         assert!(
-            call("HEAD /.well-known/orbis-window HTTP/1.1\r\nOrigin: http://127.0.0.1:35557")
+            call("HEAD /.well-known/orbis-window HTTP/1.1\r\nCookie: sid=direct\r\nOrigin: http://127.0.0.1:35557")
                 .starts_with("HTTP/1.1 204")
         );
         let headers = format!("Origin: http://{at}\r\nReferer: http://{at}/app?q=1");
-        let response = call(&format!("POST /login HTTP/1.1\r\n{headers}\r\nContent-Length: 0"));
+        let response = call(&format!(
+            "POST /login HTTP/1.1\r\n{headers}\r\nCookie: sid=direct; colour=gold\r\nContent-Length: 0"
+        ));
         assert!(response.contains(&format!("Location: http://{at}/home")));
         assert!(response.contains(&format!("sid~{}=yes; HttpOnly; SameSite=Strict", at.port())));
         assert!(!response.contains("outside.test"));
@@ -936,6 +978,7 @@ mod tests {
             tls: None,
             permits: Mutex::default(),
             mode: Mutex::default(),
+            private_cookies: Mutex::default(),
             target: Target {
                 container: "a".repeat(64),
                 ip: Ipv4Addr::LOCALHOST,
