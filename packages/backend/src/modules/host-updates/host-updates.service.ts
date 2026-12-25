@@ -35,14 +35,14 @@ const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/packages') return 90_000;
   if (/^\/v1\/(?:packages\/(?:apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
   if (endpoint === '/v1/drives/test') return 35_000;
-  if (endpoint.startsWith('/v1/backups/')) return 120_000;
+  if (endpoint.startsWith('/v1/backups/') || endpoint.startsWith('/v1/history')) return 120_000;
   if (endpoint === '/v1/backups') return 30_000;
   if (endpoint.startsWith('/v1/packages/changelog')) return 25_000;
   return 10_000;
 };
 
 const responseLimit = (endpoint: string) => {
-  if (endpoint.startsWith('/v1/backups')) return 8 * 1024 * 1024;
+  if (endpoint.startsWith('/v1/backups') || endpoint.startsWith('/v1/history')) return 8 * 1024 * 1024;
   // A job answers with the end of up to two logs.
   return ['/v1/packages', '/v1/packages/plan', '/v1/packages/job'].includes(endpoint) ? 1024 * 1024 : MAX_RESPONSE_BYTES;
 };
@@ -227,6 +227,7 @@ export class HostUpdatesService {
       | '/v1/drives/test'
       | '/v1/tailscale/setup'
       | `/v1/backups${string}`
+      | `/v1/history${string}`
       | '/v1/drives/tools/plan'
       | '/v1/drives/tools/apply'
       | `/v1/packages/changelog?name=${string}`,
@@ -325,6 +326,10 @@ export class HostUpdatesService {
 
   backups<T>(action: string, body?: object): Promise<T> {
     return this.call<T>(`/v1/backups${action}`, body);
+  }
+
+  history<T>(action: string, body?: object): Promise<T> {
+    return this.call<T>(`/v1/history${action}`, body);
   }
 
   packages(): Promise<HostPackageInventory> {
