@@ -430,8 +430,8 @@ impl Restorer<'_> {
         Ok(())
     }
 
-    fn open_moment(&self, record: &mut Record, id: &str, near: &Path, apps: &Path, data: &Path) -> io::Result<Summary> {
-        let moment = Moment::open(&self.root, &self.place.state, id)?;
+    /// Whether the whole server can go back to this moment, and how much that unpacks.
+    fn fits(&self, moment: &Moment, data: &Path) -> io::Result<(Summary, u64)> {
         let summary = moment.summary()?;
         let newer = crate::releases::compare(&summary.orbis, &crate::cli::installed(&self.root));
         if newer == Some(std::cmp::Ordering::Greater) {
@@ -441,12 +441,72 @@ impl Restorer<'_> {
             )));
         }
         for app in &summary.apps {
-            has_app(&moment, data, &app.urn)?;
+            has_app(moment, data, &app.urn)?;
         }
-        let (orbis_bytes, app_bytes) = moment.sizes(None)?;
-        require_spaces(&[(&self.root, orbis_bytes), (data, app_bytes)])?;
+        let (orbis, apps) = moment.sizes(None)?;
+        require_spaces(&[(&self.root, orbis), (data, apps)])?;
+        Ok((summary, orbis + apps))
+    }
+
+    /// The same for the data of one app.
+    fn fits_app(&self, worker: &Worker, moment: &Moment, data: &Path, app: &str) -> io::Result<u64> {
+        let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
+        has_app(moment, data, app)?;
+        let home = data.join(folder);
+        if [Some(&*home), home.parent()]
+            .into_iter()
+            .flatten()
+            .any(|path| path.is_symlink() && !path.exists())
+        {
+            return Err(backup::lost(&[app], data));
+        }
+        let (_, total) = moment.sizes(Some(app))?;
+        require_spaces(&[(data, total)])?;
+        self.owns_volumes(worker, app, data, &moment.volumes(app)?)?;
+        Ok(total)
+    }
+
+    /// Tells what going back would replace, or why it cannot be done. Nothing is changed.
+    pub fn look(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        let data = backup::app_data(self.docker, &self.root)?;
+        let worker = self.worker();
+        let moment = Moment::open(&self.root, &self.place.state, moment)?;
+        let (version, bytes) = match app {
+            Some(app) => (moment.version(app)?, self.fits_app(&worker, &moment, &data, app)?),
+            None => {
+                let (summary, bytes) = self.fits(&moment, &data)?;
+                (summary.orbis, bytes)
+            }
+        };
+        let mut now = worker.present(&data)?;
+        let mut apps = moment.apps(app)?;
+        for (urn, about) in &mut apps {
+            about["replaces"] = now.remove(*urn).into();
+        }
+        now.retain(|_| app.is_none());
+        Ok(json!({
+            "orbis": version,
+            "installed": crate::cli::installed(&self.root),
+            "bytes": bytes,
+            "apps": Vec::from_iter(apps.into_iter().map(|(_, about)| about)),
+            // They were added later, so they and their data would be gone.
+            "gone": now,
+            "notes": moment.notes(app)?,
+        }))
+    }
+
+    fn worker(&self) -> Worker<'_> {
+        Worker {
+            root: self.root.clone(),
+            state: self.place.state.clone(),
+            docker: self.docker,
+        }
+    }
+
+    fn open_moment(&self, record: &mut Record, id: &str, near: &Path, apps: &Path, data: &Path) -> io::Result<Summary> {
+        let moment = Moment::open(&self.root, &self.place.state, id)?;
+        let (summary, total) = self.fits(&moment, data)?;
         self.make_room(record, &[near, apps])?;
-        let total = orbis_bytes + app_bytes;
         moment.unpack(near, apps, &mut |done| self.show(record, done, total))?;
         let (dump, database) = (near.join(DUMP), Database::of(self.docker, &self.root)?);
         record.write(|change| change.copies.push(database.outside.join(TRIAL_FILE)))?;
@@ -460,27 +520,12 @@ impl Restorer<'_> {
         let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
         let id = record.change.id.clone();
         let near = data.join(format!(".orbis-restore-{id}"));
-        let worker = Worker {
-            root: self.root.clone(),
-            state: self.place.state.clone(),
-            docker: self.docker,
-        };
+        let worker = self.worker();
         let open = |record: &mut Record| {
             record.step("open", Duration::from_secs(3600))?;
             let moment = Moment::open(&self.root, &self.place.state, moment)?;
-            has_app(&moment, &data, app)?;
-            let home = data.join(&folder);
-            if [Some(&*home), home.parent()]
-                .into_iter()
-                .flatten()
-                .any(|path| path.is_symlink() && !path.exists())
-            {
-                return Err(backup::lost(&[app], &data));
-            }
-            let (_, total) = moment.sizes(Some(app))?;
-            require_spaces(&[(&data, total)])?;
+            let total = self.fits_app(&worker, &moment, &data, app)?;
             self.make_room(record, &[&near])?;
-            self.owns_volumes(&worker, app, &data, &moment.volumes(app)?)?;
             let volumes = moment.unpack_app(app, &near, &mut |done| self.show(record, done, total))?;
             Ok((volumes, read_app(&worker, app, &id)?))
         };

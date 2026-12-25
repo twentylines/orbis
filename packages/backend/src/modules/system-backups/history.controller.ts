@@ -18,6 +18,8 @@ const schedule = type({
 });
 const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
 const back = type({ '+': 'reject', moment: uuid, 'app?': app, confirmation: "'replace'", 'credentials?': 'object' });
+const look = type({ '+': 'reject', moment: uuid, 'app?': app });
+const saved = type({ '+': 'reject', end: '1 <= string <= 20' });
 const unlock = type({ '+': 'reject', key: '1 <= string <= 100', credentials: 'object' });
 const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', credentials: 'object' });
 const one = type({ '+': 'reject', moment: uuid, 'credentials?': 'object' });
@@ -56,6 +58,14 @@ export class HistoryController {
     return this.history.choose(asked(schedule, body));
   }
 
+  @Post('check')
+  @HttpCode(200)
+  check(@Req() request: Request, @Body() body: unknown) {
+    backupOperator(request);
+    const { moment, app } = asked(look, body);
+    return this.history.check(moment, urn(app));
+  }
+
   @Post('back')
   @HttpCode(202)
   @Throttle(few)
@@ -78,6 +88,14 @@ export class HistoryController {
   key(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
     response.setHeader('Cache-Control', 'no-store');
     return this.history.key(backupOperator(request), backupCredentials(body));
+  }
+
+  @Post('key/saved')
+  @HttpCode(200)
+  @Throttle(few)
+  keySaved(@Req() request: Request, @Body() body: unknown) {
+    backupOperator(request);
+    return this.history.keySaved(asked(saved, body).end);
   }
 
   @Post('unlock')

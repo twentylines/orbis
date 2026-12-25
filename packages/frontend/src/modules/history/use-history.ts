@@ -4,7 +4,9 @@ import {
   addMoment,
   beginNewHistory,
   cancelHistoryWork,
+  checkMoment,
   chooseSchedule,
+  confirmRecoveryKey,
   forgetMoment,
   goBack,
   moveHistory,
@@ -48,6 +50,7 @@ export function useHistoryActions() {
       mutationFn: ({ moment, credentials }: { moment: string; credentials?: BackupCredentials }) => forgetMoment(moment, credentials),
       ...settled,
     }),
+    keySaved: useMutation({ mutationFn: (end: string) => confirmRecoveryKey(end), ...settled }),
     unlock: useMutation({
       mutationFn: ({ recoveryKey, credentials }: { recoveryKey: string; credentials: BackupCredentials }) => unlockHistory(recoveryKey, credentials),
       ...settled,
@@ -57,6 +60,8 @@ export function useHistoryActions() {
       ...settled,
     }),
     beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),
+    /** Its answer says what `goBack` would replace, and until when that may be used. */
+    check: useMutation({ mutationFn: ({ moment, app }: { moment: string; app?: string }) => checkMoment(moment, app) }),
     goBack: useMutation({
       mutationFn: ({ moment, app, credentials }: { moment: string; app?: string; credentials?: BackupCredentials }) =>
         goBack(moment, app, credentials),

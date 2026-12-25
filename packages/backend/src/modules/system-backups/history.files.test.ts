@@ -41,6 +41,7 @@ const history: HostHistory = {
       at: 4000,
       why: 'hand',
       whole: true,
+      added: 12,
       parts: [
         { app: null, at: 4000, complete: true, empty: false },
         { app: 'photos:store', at: 4000, complete: false, empty: false },
@@ -50,7 +51,8 @@ const history: HostHistory = {
   ],
   problem: null,
   locked: false,
-  place: { folder: null, sameDisk: true, free: 7 },
+  place: { folder: null, state: 'full', sameDisk: true, free: 7 },
+  keySaved: false,
   restore: null,
 };
 
@@ -106,7 +108,8 @@ it('says what there is and what is going on', async () => {
     available: true,
     next: 9000,
     run: { status: 'running', percent: 25, message: 'Reading what changed. Your apps keep running.' },
-    moments: [{ id: moment, whole: true, apps: [{ urn: 'photos:store', complete: false }] }],
+    keySaved: false,
+    moments: [{ id: moment, whole: true, addedBytes: 12, apps: [{ urn: 'photos:store', complete: false }] }],
     restore: null,
   });
   host.status.mockResolvedValue({ capabilities: [] });
@@ -167,8 +170,48 @@ it('puts nothing back without the password, and never takes half a request', asy
   ]);
 });
 
+it('tells what going back would replace without changing anything', async () => {
+  const part = { at: 4000, bytes: 9, complete: true, empty: false, replaces: true };
+  const look = {
+    until: 99,
+    orbis: '1.0.0',
+    installed: '1.0.1',
+    bytes: 9,
+    apps: [{ app: 'photos:store', ...part }],
+    gone: [],
+    notes: ['Not included: x'],
+  };
+  host.history.mockResolvedValue(look);
+  const { body } = await post('/check', { moment, app: 'photos:store' }).expect(200);
+  expect(body).toEqual({
+    moment,
+    app: 'photos:store',
+    until: 99,
+    version: '1.0.0',
+    installedVersion: '1.0.1',
+    bytes: 9,
+    apps: [{ urn: 'photos:store', ...part }],
+    gone: [],
+    notes: ['Not included: x'],
+  });
+  expect((await post('/check', { moment }).expect(200)).body.app).toBeNull();
+  await post('/check', { moment, app: '../etc' }).expect(400);
+  owner = 3;
+  await post('/check', { moment }).expect(403);
+  expect(asked()).toEqual([
+    ['/check', { id: moment, app: 'photos:store' }],
+    ['/check', { id: moment }],
+  ]);
+});
+
+it('hears that the recovery key was written down', async () => {
+  await post('/key/saved', { end: 'ABCD' }).expect(200);
+  await post('/key/saved', { end: '' }).expect(400);
+  expect(asked()).toEqual([['/key/saved', { end: 'ABCD' }]]);
+});
+
 it('moves the history only with the password', async () => {
-  expect((await get()).body.place).toEqual({ folder: null, sameDisk: true, freeBytes: 7 });
+  expect((await get()).body.place).toEqual({ folder: null, state: 'full', sameDisk: true, freeBytes: 7 });
   await post('/place', { folder: '/mnt/usb' }).expect(400);
   await post('/place', { credentials: { password: 'right' } }).expect(400);
   expect(asked()).toEqual([]);

@@ -24,14 +24,29 @@ export type HostHistory = {
     at: number;
     why: string;
     whole: boolean;
+    /** How much this moment needed. Unknown for one from an older Orbis. */
+    added?: number | null;
     parts: { app: string | null; at: number; complete: boolean; empty: boolean }[];
   }[];
   problem: string | null;
   /** There is a history, and this server has lost its recovery key. */
   locked: boolean;
   /** `folder` is one on another disk that was chosen, or none for the usual place next to Orbis. */
-  place: { folder: string | null; sameDisk: boolean; free: number | null };
+  place: { folder: string | null; state: 'ready' | 'away' | 'wrong' | 'full' | null; sameDisk: boolean; free: number | null };
+  /** Whether somebody wrote the recovery key down, or null while there is none. */
+  keySaved: boolean | null;
   restore: HostRestore | null;
+};
+
+/** What going back would replace. It has to be seen before anybody goes back, and counts until `until`. */
+type HostLook = {
+  until: number;
+  orbis: string;
+  installed: string;
+  bytes: number;
+  apps: { app: string; at: number; bytes: number; complete: boolean; empty: boolean; replaces: boolean }[];
+  gone: string[];
+  notes: string[];
 };
 
 const statuses = { waiting: 'running', working: 'running', ready: 'succeeded', failed: 'failed', cancelled: 'cancelled' } as const;
@@ -82,22 +97,24 @@ export class HistoryService {
   }
 
   private describe(history: HostHistory) {
-    const { run, schedule, next, moments, problem, locked, place, restore } = history;
+    const { run, schedule, next, moments, problem, locked, place, keySaved, restore } = history;
     // A restore of a backup file has a page of its own.
     const back = restore && (restore.app || moments.some(({ id }) => id === restore.backup)) ? restore : null;
     return {
       available: true as const,
       problem,
       locked,
-      place: { folder: place.folder, sameDisk: place.sameDisk, freeBytes: place.free },
+      keySaved,
+      place: { folder: place.folder, state: place.state, sameDisk: place.sameDisk, freeBytes: place.free },
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
       next,
       run: run && { ...running(run), addedBytes: run.size },
-      moments: moments.map(({ id, at, why, whole, parts }) => ({
+      moments: moments.map(({ id, at, why, whole, added, parts }) => ({
         id,
         at,
         why,
         whole,
+        addedBytes: added ?? null,
         apps: parts.flatMap(({ app, complete, empty }) => (app && !empty ? [{ urn: app, complete }] : [])),
       })),
       restore: back && {
@@ -140,6 +157,21 @@ export class HistoryService {
     return this.describe(await this.host.history<HostHistory>('/schedule', schedule));
   }
 
+  async check(moment: string, app?: AppUrn) {
+    const { until, orbis, installed, bytes, apps, gone, notes } = await this.host.history<HostLook>('/check', { id: moment, app });
+    return {
+      moment,
+      app: app ?? null,
+      until,
+      version: orbis,
+      installedVersion: installed,
+      bytes,
+      apps: apps.map(({ app: urn, ...part }) => ({ urn, ...part })),
+      gone,
+      notes,
+    };
+  }
+
   async goBack(owner: number, request: Request, moment: string, app: AppUrn | undefined, credentials?: Credentials) {
     await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
     await this.host.history('/back', { id: moment, app });
@@ -155,6 +187,10 @@ export class HistoryService {
   async key(owner: number, { password, totpCode }: Credentials) {
     await this.auth.verifySensitiveAction(owner, password, totpCode);
     return this.host.history<{ key: string }>('/key', {});
+  }
+
+  async keySaved(end: string) {
+    return this.describe(await this.host.history<HostHistory>('/key/saved', { end }));
   }
 
   async unlock(owner: number, { password, totpCode }: Credentials, key: string) {

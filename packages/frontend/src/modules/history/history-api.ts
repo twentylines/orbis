@@ -29,6 +29,8 @@ const momentSchema = type({
   why: "'hand' | 'schedule' | 'update' | 'before' | string",
   /** It holds Orbis and every app, so the whole server can go back to it. */
   whole: 'boolean',
+  /** How much space it needed. Moments share everything that did not change. */
+  addedBytes: type(count).or('null'),
   apps: type({ urn, complete: 'boolean' }).array(),
 });
 export const historySchema = type({ available: 'false' }).or({
@@ -37,7 +39,9 @@ export const historySchema = type({ available: 'false' }).or({
   /** There is a history, and this server has lost its recovery key. */
   locked: 'boolean',
   /** Without a folder it is next to Orbis. On the same disk it does not survive that disk. */
-  place: { folder: 'string | null', sameDisk: 'boolean', freeBytes: type(count).or('null') },
+  place: { folder: 'string | null', state: "'ready' | 'away' | 'wrong' | 'full' | null", sameDisk: 'boolean', freeBytes: type(count).or('null') },
+  /** Whether somebody wrote the recovery key down, or null while there is none. */
+  keySaved: 'boolean | null',
   schedule: scheduleSchema,
   next: type(time).or('null'),
   run: type({ ...work, addedBytes: count }).or('null'),
@@ -58,11 +62,27 @@ const folderSchema = type({
   items: type({ name: 'string', kind: "'folder' | 'file' | 'link'", size: count, changed: 'number.integer' }).array(),
   more: 'boolean',
 });
+const checkSchema = type({
+  moment: uuid,
+  app: type(urn).or('null'),
+  /** After this it has to be checked again. */
+  until: time,
+  version: 'string',
+  installedVersion: 'string',
+  bytes: count,
+  /** `replaces` is false for an app that is not here now, which gets its data back. */
+  apps: type({ urn, at: time, bytes: count, complete: 'boolean', empty: 'boolean', replaces: 'boolean' }).array(),
+  /** Apps that were added later. They and their data would be gone. */
+  gone: type(urn).array(),
+  /** What the moment does not include. */
+  notes: 'string[]',
+});
 const keySchema = type({ key: 'string > 0' });
 
 export type HistorySnapshot = typeof historySchema.infer;
 export type HistoryMoment = typeof momentSchema.infer;
 export type HistorySchedule = typeof scheduleSchema.infer;
+export type HistoryCheck = typeof checkSchema.infer;
 export type HistoryFolder = typeof folderSchema.infer;
 export type TakenFile = typeof takenSchema.infer;
 /** A place in a moment. Without an app it belongs to Orbis itself, where only media can be opened. */
@@ -84,10 +104,14 @@ export const addMoment = () => ask(historySchema, '', {});
 export const cancelHistoryWork = (id: string) => ask(historySchema, `/${id}/cancel`, {});
 export const chooseSchedule = (schedule: HistorySchedule) => ask(historySchema, '/schedule', schedule);
 export const forgetMoment = (moment: string, credentials?: BackupCredentials) => ask(historySchema, '/forget', { moment, credentials });
+/** What going back would replace, or why it is refused. The server only goes back after this. */
+export const checkMoment = (moment: string, app?: string) => ask(checkSchema, '/check', { moment, app });
 /** The whole server, or only the data of one app. */
 export const goBack = (moment: string, app?: string, credentials?: BackupCredentials) =>
   ask(historySchema, '/back', { moment, app, confirmation: 'replace', credentials });
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
+/** `end` is the last group of the key, which shows that it was really written down. */
+export const confirmRecoveryKey = (end: string) => ask(historySchema, '/key/saved', { end });
 export const unlockHistory = (key: string, credentials: BackupCredentials) => ask(historySchema, '/unlock', { key, credentials });
 /** Keeps the history in this folder from now on, or next to Orbis with `null`. The one from before stays where it is. */
 export const moveHistory = (folder: string | null, credentials: BackupCredentials) => ask(historySchema, '/place', { folder, credentials });

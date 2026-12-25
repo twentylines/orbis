@@ -801,6 +801,8 @@ pub struct Backups {
     /// Keys of checked backups, so nobody has to type a password twice.
     keys: Mutex<HashMap<String, (Key, Instant)>>,
     moments: Mutex<Option<(SystemTime, Value)>>,
+    /// Moments that were checked, and for which app.
+    looks: Mutex<HashMap<(String, Option<String>), Instant>>,
 }
 
 impl Backups {
@@ -813,6 +815,7 @@ impl Backups {
             program,
             keys: Mutex::default(),
             moments: Mutex::default(),
+            looks: Mutex::default(),
         }
     }
 
@@ -1042,6 +1045,7 @@ impl Backups {
             "locked": problem.is_some() && keeper::is_locked(&self.store.root, &self.state).unwrap_or_default(),
             "problem": problem,
             "place": self.history_place(),
+            "keySaved": keeper::is_saved(&self.state).unwrap_or_default(),
             "restore": crate::restore::status(&self.state),
         })
     }
@@ -1096,6 +1100,12 @@ impl Backups {
     }
 
     /// A copy on the disk that Orbis is on does not survive that disk.
+    /// Somebody wrote the recovery key down and shows its end.
+    pub fn history_key_saved(&self, end: &str) -> io::Result<Value> {
+        keeper::confirm(&self.state, end)?;
+        Ok(self.history())
+    }
+
     fn history_place(&self) -> Value {
         let folder = keeper::chosen(&self.store.root).ok().flatten();
         let at = folder.clone().unwrap_or_else(|| self.store.root.clone());
@@ -1106,6 +1116,7 @@ impl Backups {
         };
         json!({
             "folder": folder,
+            "state": keeper::condition(&self.store.root).ok(),
             "sameDisk": disk(&at) == disk(&self.store.root),
             "free": crate::package::free_space(&at).ok(),
         })
@@ -1122,8 +1133,26 @@ impl Backups {
 
     /// What a moment holds. The lists of a large history need a lot of memory, so another program reads them.
     pub fn browse(&self, spot: &Spot) -> io::Result<Value> {
+        self.ask("browse", spot)
+    }
+
+    /// What going back to this moment would replace. Only after this it can be done.
+    pub fn look_at(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        self.reviewed(self.ask("look", &json!({ "moment": moment, "app": app }))?, moment, app)
+    }
+
+    pub(crate) fn reviewed(&self, mut found: Value, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        found["until"] = json!(now() + REVIEWED.as_millis() as u64);
+        let mut looks = files::locked(&self.looks);
+        looks.retain(|_, at| at.elapsed() < REVIEWED);
+        looks.insert((moment.to_owned(), app.map(str::to_owned)), Instant::now());
+        Ok(found)
+    }
+
+    /// Reads in the history in a program of its own, which gives its memory back when it is done.
+    fn ask(&self, action: &str, question: &impl Serialize) -> io::Result<Value> {
         let mut child = Command::new(&self.program)
-            .args(["backup-work", "browse", "-"])
+            .args(["backup-work", action, "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1132,7 +1161,7 @@ impl Backups {
             .stdin
             .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
-            .write_all(&serde_json::to_vec(spot)?)?;
+            .write_all(&serde_json::to_vec(question)?)?;
         let answer = child.wait_with_output()?;
         if !answer.status.success() {
             return Err(refuse(String::from_utf8_lossy(&answer.stderr).trim()));
@@ -1280,6 +1309,12 @@ impl Backups {
         let found = found.ok_or_else(|| refuse("This moment is no longer in the history."))?;
         if !found["parts"].each().any(|part| part["app"].as_str() == app) {
             return Err(refuse("This moment does not hold that. Choose another one."));
+        }
+        let seen = files::locked(&self.looks)
+            .get(&(moment.to_owned(), app.map(str::to_owned)))
+            .is_some_and(|at| at.elapsed() < REVIEWED);
+        if !seen {
+            return Err(refuse("Check again what would be replaced."));
         }
         self.finish_tidying()?;
         let place = Place {
@@ -1458,6 +1493,16 @@ impl Worker<'_> {
     }
 
     /// Without the database every app that left something counts as installed. That is enough to look at a single one.
+    /// Every app that is here now, or has left something.
+    pub fn present(&self, data: &Path) -> io::Result<BTreeSet<String>> {
+        let mut present = BTreeSet::from_iter(apps(self.docker)?.into_keys());
+        for place in [&self.root.join("apps"), data] {
+            present.extend(folders(place)?);
+        }
+        present.retain(|urn| !urn.starts_with("metadata:"));
+        Ok(present)
+    }
+
     pub fn plan(&self, backup: &Backup, data: &Path, database: Option<&Database>) -> io::Result<Plan> {
         let text = |key: &str| setting(&self.root.join(".env"), key);
         let mut plan = Plan {

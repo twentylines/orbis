@@ -356,14 +356,17 @@ impl Server {
         }
         let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
         drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
-        let restorer = Restorer {
+        self.restorer().run(source)
+    }
+
+    fn restorer(&self) -> Restorer<'_> {
+        Restorer {
             place: &self.place,
             docker: &self.docker,
             units: &self.units,
             root: self.root.clone(),
             patience: Duration::from_millis(300),
-        };
-        restorer.run(source)
+        }
     }
 
     pub fn rescue(&self) -> io::Result<Option<String>> {
@@ -753,11 +756,69 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
             .to_string();
         assert!(error.contains(reason), "{error}");
         same(&before, &server.see(), reason);
+        let error = server.restorer().look(&run.id, app).unwrap_err().to_string();
+        assert!(error.contains(reason), "{error}");
     };
     refused(None, "does not hold the whole server");
     refused(Some("photos:store"), "nothing of photos:store");
     assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
     assert!(server.backups().go_back("somewhere", None).is_err());
+}
+
+#[test]
+fn what_going_back_would_replace_is_told_before() {
+    let server = Server::new("back-look");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.fill("after");
+    server.write("app-data/store/later/file", "after");
+    fs::remove_dir_all(server.root.join("app-data/store/notes")).unwrap();
+    let before = server.see();
+    let look = |app: Option<&str>| server.restorer().look(&run.id, app).unwrap();
+    let whole = look(None);
+    let app = |found: &Value, urn: &str| found["apps"].each().find(|app| app["app"] == urn).cloned();
+    assert_eq!(whole["gone"], json!(["later:store"]), "{whole}");
+    let photos = app(&whole, "photos:store").unwrap();
+    assert_eq!((&photos["replaces"], &photos["complete"]), (&json!(true), &json!(true)));
+    assert!(app(&whole, "notes:store").is_some());
+    assert!(whole["bytes"].as_u64() > photos["bytes"].as_u64());
+
+    let alone = look(Some("photos:store"));
+    assert_eq!(alone["apps"], json!([photos]));
+    assert_eq!((&alone["gone"], &alone["orbis"]), (&json!([]), &whole["orbis"]));
+    let own = crate::history::keeper::Moment::open(&server.root, &server.place.state, &run.id).unwrap();
+    let tree = own.tree(Some("photos:store")).unwrap();
+    let size = crate::history::tree::size(&own.repository, tree).unwrap();
+    assert!(
+        size.abs_diff(photos["bytes"].as_u64().unwrap()) < 4096,
+        "{size} {photos}"
+    );
+    same(&before, &server.see(), "looking changes nothing");
+
+    // Nobody goes back without having seen this.
+    let backups = server.backups();
+    let back = |app| backups.go_back(&run.id, app).map_err(|error| error.to_string());
+    assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
+    let seen = backups.reviewed(alone, &run.id, Some("photos:store")).unwrap();
+    assert!(seen["until"].as_u64().unwrap() > crate::backup::now());
+    assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
+    // Only root can really begin.
+    let begun = back(Some("photos:store")).err();
+    assert_ne!(begun.as_deref(), Some("Check again what would be replaced."));
+}
+
+#[test]
+fn a_moment_remembers_what_it_lacks() {
+    let server = Server::new("back-notes");
+    let elsewhere = server.folder.join("films");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let link = server.root.join("app-data/store/photos/films");
+    std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let notes = |app: Option<&str>| server.restorer().look(&run.id, app).unwrap()["notes"].clone();
+    let lacks = json!([format!("Not included: {}, which a link leads to.", elsewhere.display())]);
+    assert_eq!(notes(Some("photos:store")), lacks);
+    assert_eq!(notes(None), lacks);
+    assert_eq!(notes(Some("notes:store")), json!([]));
 }
 
 #[test]
@@ -1281,6 +1342,8 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
             .each()
             .all(|moment| moment["whole"] == true && moment["parts"].each().count() == 3)
     );
+    let added = Vec::from_iter(moments.each().map(|moment| moment["added"].as_u64()));
+    assert_eq!(added, [Some(second.size), Some(first.size)]);
     assert!(repository.check(0, 1).unwrap().is_empty());
     let list = server.backups().list();
     assert_eq!(list["backups"].each().count(), 0, "a run is no backup file");
@@ -1339,6 +1402,15 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
     let key = backups.history_key().unwrap()["key"].text().to_owned();
     assert_eq!(key.len(), 34);
 
+    // Somebody who wrote it down can tell its end.
+    assert_eq!(backups.history()["keySaved"], false);
+    assert!(backups.history_key_saved("").is_err() && backups.history_key_saved(&key).is_err());
+    let end = key[30..].to_lowercase();
+    assert_eq!(
+        backups.history_key_saved(&format!(" {end} ")).unwrap()["keySaved"],
+        true
+    );
+
     // Without its key it does not look empty, and whoever has the key gets everything back.
     let file = server.place.state.join("history.key");
     fs::remove_file(&file).unwrap();
@@ -1353,16 +1425,19 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
         (&opened["locked"], opened["moments"].each().count()),
         (&json!(false), 1)
     );
+    assert_eq!(opened["keySaved"], true);
     assert!(server.backups().begin_new_history().is_err(), "it can be opened");
     fs::write(&file, "WRONG").unwrap();
     assert_eq!(server.backups().history()["locked"], true);
     let new = server.backups().begin_new_history().unwrap();
     assert_eq!((&new["locked"], new["moments"].each().count()), (&json!(false), 0));
+    assert_eq!(new["keySaved"], Value::Null, "there is no key yet");
     let aside = files::items(server.root.join("backups"))
         .find(|item| item.file_name().to_string_lossy().starts_with("history-locked-"));
     assert!(crate::history::Repository::open(&aside.unwrap().path(), &key).is_ok());
     let run = remember(&server, |id| server.worker().run("history", id));
     assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
+    assert_eq!(server.backups().history()["keySaved"], false, "this is another key");
 }
 
 #[test]
@@ -1537,8 +1612,11 @@ fn the_history_can_live_on_another_disk() {
     }
     assert_eq!(count(), 1);
 
+    let state = || backups.history()["place"]["state"].text().to_owned();
+    assert_eq!(state(), "ready");
     let moved = backups.move_history(Some(chosen)).unwrap();
     assert_eq!(moved["place"]["folder"], chosen);
+    assert_eq!(moved["place"]["state"], "ready");
     assert_eq!(count(), 0);
     let second = remember(&server, run);
     assert_eq!((second.state, second.reason), (crate::backup::State::Ready, None));
@@ -1554,13 +1632,22 @@ fn the_history_can_live_on_another_disk() {
     let told = backups.history();
     assert!(told["problem"].text().starts_with("The history is not in"), "{told}");
     assert_eq!(told["locked"], false);
+    assert_eq!(told["place"]["state"], "away");
     assert_eq!(
         fs::read_dir(&disk).unwrap().count(),
         0,
         "no second history begins there"
     );
-    fs::remove_dir(&disk).unwrap();
+    // Another disk with a history of its own, even one that the same key opens.
+    let key = backups.history_key().unwrap()["key"].text().to_owned();
+    crate::history::Repository::create(&disk.join("orbis-history"), &key).unwrap();
+    let refused = remember(&server, run);
+    assert!(refused.reason.unwrap().contains("holds another history"));
+    assert_eq!((state(), count()), ("wrong".to_owned(), 0));
+    assert_eq!(backups.history()["locked"], false);
+    fs::remove_dir_all(&disk).unwrap();
     fs::rename(&away, &disk).unwrap();
+    assert_eq!((state(), count()), ("ready".to_owned(), 1));
     server.fill("after");
     server
         .put(&second.id, Some("photos:store"), &Source::Moment(&second.id))
@@ -1573,7 +1660,6 @@ fn the_history_can_live_on_another_disk() {
     assert!(backups.move_history(Some(chosen)).unwrap()["moments"].each().count() >= 1);
 
     // Another server only takes it over with the key.
-    let key = backups.history_key().unwrap()["key"].text().to_owned();
     let other = Server::new("history-place-other");
     let theirs = other.backups();
     let found = theirs.move_history(Some(chosen)).unwrap();

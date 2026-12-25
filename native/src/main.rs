@@ -84,12 +84,8 @@ fn run_backup(arguments: &[String]) -> Outcome {
         let found = orbis::history::browse::list(&root, &config.state, &spot)?;
         return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
     }
-    if action != "restore" && action != "go-back" {
-        return Ok(worker.run(action, id)?);
-    }
-    let key = worker.key(id)?;
     let place = Place {
-        state: config.state,
+        state: config.state.clone(),
         ..Place::default()
     };
     let restorer = Restorer {
@@ -99,6 +95,15 @@ fn run_backup(arguments: &[String]) -> Outcome {
         root: root.clone(),
         patience: Duration::from_secs(300),
     };
+    if action == "look" {
+        let wanted: serde_json::Value = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = restorer.look(wanted["moment"].as_str().unwrap_or_default(), wanted["app"].as_str())?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
+    if action != "restore" && action != "go-back" {
+        return Ok(worker.run(action, id)?);
+    }
+    let key = worker.key(id)?;
     if action == "go-back" {
         return Ok(restorer.run(&Source::Moment(id))?);
     }

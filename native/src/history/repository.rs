@@ -46,7 +46,7 @@ const POLYNOMIAL: &str = "3da3358b4dc173";
 /// Locks older than this belong to programs that are gone.
 const STALE: u64 = 1800;
 /// A history must not fill the disk that everything else runs on.
-const ROOM: u64 = if cfg!(test) { 0 } else { 768 << 20 };
+pub const ROOM: u64 = if cfg!(test) { 0 } else { 768 << 20 };
 /// Until a pack that nobody needs is deleted.
 const DELAY: Duration = Duration::from_secs(24 * 3600);
 const REFRESH: Duration = Duration::from_secs(300);
@@ -214,6 +214,10 @@ impl Snapshot {
         self.tags.iter().find_map(|tag| tag.strip_prefix(start))
     }
 
+    pub fn number(&self, start: &str) -> Option<u64> {
+        self.tag(start)?.parse().ok()
+    }
+
     pub fn seconds(&self) -> i64 {
         moment::read(&self.time).unwrap_or_default().0
     }
@@ -290,7 +294,7 @@ fn write(at: &Path, place: &str, name: &str, data: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn read_small(path: &Path) -> io::Result<Vec<u8>> {
+pub fn read_small(path: &Path) -> io::Result<Vec<u8>> {
     if fs::metadata(path)?.len() > LIMIT {
         return Err(invalid(DAMAGED));
     }
