@@ -1142,7 +1142,7 @@ pub fn rescue(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -
     match record.change.state {
         State::Changing | State::Undoing => {
             record.undo(docker, units, reason)?;
-            crate::network::taken_back(docker, &record.change);
+            crate::network::taken_back(docker, &place.state, &record.change);
             // It may have started in between, with the settings that are gone again.
             if crate::network::is_network(&record.change)
                 && docker.inspect(CORE).is_ok_and(|core| core["State"]["Running"] == true)

@@ -351,7 +351,7 @@ impl Guard {
                 }
             }
             "suspend" => {
-                let mut outcome = launch::end_network_change(&self.setup.place, &*self.setup.units)
+                let mut outcome = launch::end_network_change(&self.setup.place, &self.setup.docker, &*self.setup.units)
                     .and_then(|()| self.orbis().can_suspend());
                 if outcome.is_ok() {
                     self.exclusive(|orbis| outcome = orbis.suspend(|_| ()));
@@ -386,7 +386,7 @@ impl Guard {
         let mut work = Some(work);
         let mut result = Ok(());
         while result.is_ok() && work.is_some() {
-            result = launch::end_network_change(&setup.place, &*setup.units);
+            result = launch::end_network_change(&setup.place, &setup.docker, &*setup.units);
             // Data that is only half back must not be started on.
             if result.is_ok() && reviewed.is_none() {
                 result = launch::recovered(&setup.place, &*setup.units);

@@ -187,7 +187,10 @@ impl Host {
     fn change_network(&self, order: Value) -> io::Result<Value> {
         let order = serde_json::from_value(order).map_err(|_| refuse("These network settings are not complete."))?;
         let program = std::env::current_exe()?;
-        self.network(|network| Ok(json!({ "id": network.start(&order, &program)? })))
+        self.network(|network| {
+            let (id, tailnet) = network.start(&order, &program)?;
+            Ok(json!({ "id": id, "tailnet": tailnet }))
+        })
     }
 
     fn network(&self, work: impl FnOnce(&Network) -> io::Result<Value>) -> io::Result<Value> {

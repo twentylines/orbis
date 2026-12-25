@@ -36,8 +36,8 @@ use crate::units::{self, Ports};
 const SENTINEL: &str = "orbis-sentinel.service";
 /// Names of the dashboard that its owner replaced. Whatever else leads to it was never given up.
 pub const FORMER: &str = "ORBIS_FORMER_NAMES";
-/// A port that Tailscale passes on only since this change.
-const FORWARD: &str = "forward";
+/// Where devices of the tailnet open Orbis afterwards.
+const TAILNET: &str = "tailnet";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -329,8 +329,10 @@ impl Network<'_> {
     }
 
     /// Refuses what cannot work while nothing has changed yet, and hands the rest to a unit of its own.
-    pub fn start(&self, order: &Order, program: &Path) -> io::Result<String> {
+    pub fn start(&self, order: &Order, program: &Path) -> io::Result<(String, Option<String>)> {
         let old = self.old()?;
+        // Before the proxy moves, it is certain what of Tailscale leads to it.
+        let _ = tailscale::recognise(self.docker, &self.place.state, &self.root);
         let before = Settings::now(&self.root, Some(&old));
         let wanted = order.wanted(&before)?;
         wanted.check(&before)?;
@@ -344,13 +346,17 @@ impl Network<'_> {
             return Err(refuse("Wait for the current backup to finish."));
         }
         let version = crate::cli::installed(Path::new("/"));
-        let extra = json!({ "kind": "network", "order": order, "root": self.root });
+        let to = ports(&self.root, Some(&new.body));
+        // Whoever came through Tailscale could not ask for it any more once it is different.
+        let tailnet = tailscale::opens_at(&self.place.state, &self.root, &to);
+        let extra = json!({ "kind": "network", "order": order, "root": self.root, TAILNET: tailnet });
         let change = Change::new(&identifier(), Some(version.clone()), &version, extra);
         let id = change.id.clone();
         launch::start(self.place, self.docker, self.units, change, |unit| {
             let words = [&*program.to_string_lossy(), "network-work", &id].map(str::to_owned);
             self.units.detach(unit, &words)
         })
+        .map(|id| (id, tailnet))
     }
 
     pub fn run(&self, id: &str) -> io::Result<()> {
@@ -367,7 +373,7 @@ impl Network<'_> {
             ];
             record.complete(&changed.each_ref().map(PathBuf::as_path))
         });
-        let (_, _held) = done.inspect_err(|_| taken_back(self.docker, &record.change))?;
+        let (_, _held) = done.inspect_err(|_| taken_back(self.docker, &self.place.state, &record.change))?;
         for id in &record.change.retired {
             let _ = files::retry(Duration::from_secs(5), 500, || self.docker.force_remove(id));
         }
@@ -394,7 +400,7 @@ impl Network<'_> {
             names: names.map(|(_, new)| new.clone()).collect(),
             dashboard: answers(&from, Page::Dashboard),
             sentinel: answers(&from, Page::Sentinel),
-            tailnet: tailscale::leads_here(self.docker, &self.root),
+            tailnet: tailscale::open_at(self.docker, &self.root).is_some(),
             before,
             wanted,
             old,
@@ -456,19 +462,17 @@ impl Network<'_> {
             return Ok(());
         }
         record.keep(&self.root.join(tailnet::FILE))?;
-        let begins = |port: u16| {
-            record.write(|change| {
-                change.extra.insert(FORWARD.to_owned(), port.into());
-            })
-        };
-        let result = tailscale::follow_proxy(self.docker, &self.root, begins);
-        if plan.tailnet && !tailscale::leads_here(self.docker, &self.root) {
+        let result = tailscale::follow_proxy(self.docker, &self.place.state, &self.root);
+        let tailnet = tailscale::open_at(self.docker, &self.root);
+        if plan.tailnet && tailnet.is_none() {
             let why = result.err().map(|error| format!(" {error}")).unwrap_or_default();
             return Err(refuse(format!(
                 "Orbis could no longer be opened through Tailscale with these settings.{why}"
             )));
         }
-        Ok(())
+        record.write(|change| {
+            change.extra.insert(TAILNET.to_owned(), tailnet.into());
+        })
     }
 
     fn write_units(&self, record: &mut Record, ports: &Ports) -> io::Result<()> {
@@ -541,17 +545,13 @@ fn former(settings: &Path, before: &Settings, wanted: &Settings) -> Option<Strin
     (names != known).then_some(names)
 }
 
-/// Once the old proxy is back, Tailscale leads to it again.
-pub fn taken_back(docker: &Docker, change: &Change) {
-    if change.state != State::Undone {
-        return;
-    }
-    let Some(root) = change.extra.get("root").and_then(Value::as_str) else {
+/// Once the old proxy is back, Tailscale leads to it again. If it does not answer now, Host does this later.
+pub fn taken_back(docker: &Docker, state: &Path, change: &Change) {
+    let root = change.extra.get("root").and_then(Value::as_str);
+    let Some(root) = root.filter(|_| change.state == State::Undone) else {
         return;
     };
-    let added = change.extra.get(FORWARD).and_then(Value::as_u64);
-    let added = added.and_then(|port| u16::try_from(port).ok());
-    if let Err(error) = tailscale::follow_back(docker, Path::new(root), added) {
+    if let Err(error) = tailscale::follow_proxy(docker, state, Path::new(root)) {
         eprintln!("Tailscale does not lead to Orbis yet: {error}");
     }
 }
@@ -559,9 +559,12 @@ pub fn taken_back(docker: &Docker, change: &Change) {
 /// How a change goes or went, for whoever asked for it.
 pub fn status(state: &Path, id: &str) -> io::Result<Value> {
     let change = match change::read(state)?.filter(|change| change.id == id) {
-        Some(change) => change,
-        None => change::result(state, id).ok_or_else(|| refuse("This change is no longer known."))?,
+        Some(change) => Some(change),
+        None => change::result(state, id),
     };
+    let change = change
+        .filter(is_network)
+        .ok_or_else(|| refuse("This change is no longer known."))?;
     let reason = if change.problems.is_empty() {
         change.reason
     } else {
@@ -573,7 +576,7 @@ pub fn status(state: &Path, id: &str) -> io::Result<Value> {
         State::Changing | State::Undoing if change.problems.is_empty() => "running",
         State::Changing | State::Undoing => "undone",
     };
-    Ok(json!({ "id": change.id, "state": shown, "reason": reason }))
+    Ok(json!({ "id": change.id, "state": shown, "reason": reason, "tailnet": change.extra.get(TAILNET) }))
 }
 
 #[cfg(test)]
@@ -759,11 +762,18 @@ mod tests {
         stale = order.clone();
         stale.changes = Map::from_iter([("gateway".to_owned(), json!(1))]);
         assert!(network.start(&stale, program).is_err());
-        let id = network.start(&order, program).unwrap();
+        let (id, _) = network.start(&order, program).unwrap();
         assert_eq!(status(&server.place.state, &id).unwrap()["state"], "running");
         assert!(launch::job(&server.place.state, &server.units, u64::MAX).is_none());
         let said = network.start(&order, program).unwrap_err().to_string();
         assert_eq!(said, launch::BUSY);
         assert!(server.fake.runs(CORE) && server.fake.runs(PROXY));
+        let mut update = change::read(&server.place.state).unwrap().unwrap();
+        update.extra.insert("kind".to_owned(), "update".into());
+        files::save(&server.place.state.join(change::FILE), &update).unwrap();
+        assert!(
+            status(&server.place.state, &id).is_err(),
+            "it only tells about the network"
+        );
     }
 }

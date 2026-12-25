@@ -199,7 +199,7 @@ fn network(words: &[String], config: &Config) -> io::Result<i32> {
             changes,
             proxy_file: None,
         };
-        let id = network.start(&order, &std::env::current_exe()?)?;
+        let (id, _) = network.start(&order, &std::env::current_exe()?)?;
         let change = follow(&place, &docker, &Systemd, &id)?;
         if change.state != State::Complete {
             explain("The network settings were not changed.", &change, true);
@@ -294,7 +294,7 @@ fn run(command: &str, config: &Config) -> io::Result<i32> {
             return ready(result, &orbis);
         }
         "suspend" => {
-            end_network_change(&Place::default(), &Systemd)?;
+            end_network_change(&Place::default(), &docker, &Systemd)?;
             orbis.can_suspend()?;
             let _held = hold::wait(&config.state, waiting)?;
             orbis.suspend(progress)?;
