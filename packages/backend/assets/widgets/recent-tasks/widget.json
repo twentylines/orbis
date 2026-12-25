@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "recent-tasks",
+  "name": "Tasks",
+  "version": "1.0.0",
+  "description": "What Orbis is doing and did last.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["tasks.running", "tasks.failed", "tasks"]
+}

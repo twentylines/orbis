@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "available-updates",
+  "name": "Updates",
+  "version": "1.0.0",
+  "description": "What can be updated.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["updates.available", "updates.system", "updates"]
+}

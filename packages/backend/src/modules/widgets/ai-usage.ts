@@ -44,7 +44,7 @@ export function aiUsageContents({ counting, tools: found }: ReturnType<typeof pa
   // A window that has started again since it was measured says nothing about the new one.
   const open = (windows: Window[]) => windows.filter(({ resetsAt }) => resetsAt * 1000 > now);
   const resets = ({ resetsAt }: Window) => Math.round(resetsAt - now / 1000);
-  const tightest = (windows: Window[]) => windows.toSorted((left, right) => left.left - right.left)[0];
+  const tightest = (windows: Window[]) => [...windows].sort((left, right) => left.left - right.left)[0];
   const next = tightest(found.flatMap(({ windows }) => open(windows)));
   return {
     values: {

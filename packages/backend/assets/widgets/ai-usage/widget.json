@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "ai-usage",
+  "name": "AI usage",
+  "version": "1.0.0",
+  "description": "What Claude Code and Codex used on this server, and what is left of their limits.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["ai.today", "ai.week", "ai.left", "ai.resets", "ai-tools"]
+}

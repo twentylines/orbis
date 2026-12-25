@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "disks",
+  "name": "Disks",
+  "version": "1.0.0",
+  "description": "How full the disks of the server are.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["storage.percent", "storage.free", "storage.total", "disks"]
+}

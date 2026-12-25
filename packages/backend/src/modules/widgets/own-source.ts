@@ -89,8 +89,8 @@ export async function fetchOwnSource(
         },
         (response) => {
           const refuse = (reason: string) => {
-            response.destroy();
             fail(new PlainFailure(reason));
+            response.destroy();
           };
           const status = response.statusCode ?? 0;
           if (status >= 300 && status < 400)
