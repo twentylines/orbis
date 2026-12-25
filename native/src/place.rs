@@ -74,6 +74,18 @@ impl Place {
     }
 }
 
+/// Where `.env` says that the data of the apps is.
+pub fn app_data(root: &Path) -> PathBuf {
+    let named = files::setting(&root.join(".env"), "RUNTIPI_APP_DATA_PATH").map(PathBuf::from);
+    let mut base = named
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| root.to_owned());
+    while base.ends_with("app-data") {
+        base.pop();
+    }
+    base.join("app-data")
+}
+
 /// Points a link somewhere else in one step.
 pub fn link(path: &Path, target: &Path) -> io::Result<()> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();

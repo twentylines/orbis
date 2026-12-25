@@ -32,6 +32,7 @@ fn image(docker: &Docker, core: &io::Result<Option<Value>>, reference: Option<&s
 
 pub fn describe(docker: &Docker, units: &dyn Units, root: Option<PathBuf>, state: &Path, recent: u64) -> Value {
     let settings = root.as_ref().map(|root| root.join(".env"));
+    let missing = crate::disk::told(state);
     let orbis = Orbis::new(docker, units, root, state, 30);
     let core = orbis.stack().and_then(|stack| {
         let core = stack.into_iter().find(|item| item.is(CORE));
@@ -58,6 +59,7 @@ pub fn describe(docker: &Docker, units: &dyn Units, root: Option<PathBuf>, state
         "coreState": running["Status"].as_str().unwrap_or("missing"),
         "coreHealth": running["Health"]["Status"].as_str().unwrap_or("unknown"),
         "suspended": orbis.suspended(),
+        "problem": missing,
         "job": crate::launch::job(state, units, recent),
     })
 }

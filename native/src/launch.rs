@@ -27,7 +27,7 @@ use crate::update;
 /// How long a change may look abandoned before whoever waits for it takes it back.
 const UNATTENDED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
-pub const BUSY: &str = "Wait for the current update or restore to finish.";
+pub const BUSY: &str = "Wait for the current update, restore or move of the app data to finish.";
 
 /// A stable copy of this program, so it survives whatever happens to the installed versions.
 pub fn stand_by(place: &Place, units: &dyn Units) -> io::Result<()> {
@@ -96,9 +96,15 @@ fn leave_starts(place: &Place) -> io::Result<bool> {
 pub fn finish(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<()> {
     match settled(place, docker, units, reason)? {
         None => Ok(()),
-        Some(_) => Err(refuse(
-            "Orbis is updating. It starts by itself when the update is done.",
-        )),
+        Some(_) => {
+            let change = change::read(&place.state).ok().flatten();
+            let moving = change.is_some_and(|change| crate::relocate::is_move(&change));
+            Err(refuse(if moving {
+                "The app data is being moved. Orbis starts by itself when that is done."
+            } else {
+                "Orbis is updating. It starts by itself when the update is done."
+            }))
+        }
     }
 }
 
@@ -223,6 +229,40 @@ pub fn recover(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io::
     Ok(Some(change.id))
 }
 
+/// How long a power action gives a move of the app data to end in good order.
+pub const WAY: Duration = Duration::from_secs(20);
+
+/// Whoever wants to restart, suspend or shut down does not wait for a move of the app data, which can take hours. It is
+/// stopped, and either everything runs as before or the new folder is in use. What takes longer than `limit` is cut and
+/// goes on at the next start. Only suspending passes `cut: false`, because apps that the move stopped would stay down.
+pub fn make_way(place: &Place, units: &dyn Units, limit: Duration, cut: bool) -> io::Result<()> {
+    let moving = || Ok::<_, io::Error>(change::read(&place.state)?.filter(crate::relocate::is_move));
+    let Some(change) = moving()? else { return Ok(()) };
+    let deadline = Instant::now() + limit;
+    // Not politely, because a disk that does not answer would hold it.
+    let _ = units.kill(&Vec::from_iter(change.worker.clone()));
+    let mut result = interrupt(place, units, &change.id);
+    while result.is_ok()
+        && let Some(change) = moving()?
+    {
+        if Instant::now() > deadline {
+            if !cut {
+                return Err(refuse(
+                    "The move of the app data is still being stopped. Suspend Orbis after that.",
+                ));
+            }
+            let _ = units.kill(&[watcher(&change.id), change.worker.unwrap_or_default()]);
+            return Err(refuse("The move of the app data goes on at the next start."));
+        }
+        if at_work(units, &change)? || active(units, &watcher(&change.id))? {
+            std::thread::sleep(Duration::from_millis(300));
+        } else {
+            result = recover(place, units, None).map(drop);
+        }
+    }
+    result
+}
+
 /// Waits until an abandoned change is taken back. Whoever asks may be replaced by that, so it never happens here.
 pub fn recovered(place: &Place, units: &dyn Units) -> io::Result<()> {
     if recover(place, units, None)?.is_none() {
@@ -274,7 +314,7 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
                 return Err(refuse("This update is over."));
             }
             // Should anything of the worker be left, it finds this and does not begin.
-            record.stop("The update was stopped.")?;
+            record.stop(&format!("The {} was stopped.", record.change.kind()))?;
         }
         State::Undoing if at_work(units, &change)? => return Ok(()),
         State::Undoing => {}
@@ -294,7 +334,7 @@ pub fn job(state: &Path, units: &dyn Units, recent: u64) -> Option<Value> {
         Ok(Some(change)) => Some(change),
         _ => last(state).filter(|change| change.until.saturating_add(recent) > now()),
     }
-    .filter(|change| !crate::restore::is_restore(change));
+    .filter(|change| !crate::restore::is_restore(change) && !crate::relocate::is_move(change));
     let download = crate::update::job(state)
         .filter(|job| job.install && job.state != update::State::Ready && job.changed.saturating_add(recent) > now());
     match (change, download) {

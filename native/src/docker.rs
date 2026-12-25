@@ -399,7 +399,7 @@ impl Docker {
     }
 
     /// The newest lines a container wrote, to say why it does not work.
-    fn last_words(&self, id: &str) -> String {
+    pub fn last_words(&self, id: &str) -> String {
         let target = format!("/containers/{id}/logs?stdout=1&stderr=1&tail=60");
         let body = self
             .send("GET", &target, None, Duration::from_secs(5))

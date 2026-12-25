@@ -363,7 +363,10 @@ impl Fake {
             ("json", _) => {
                 let running = self.running.lock().unwrap().contains(&id);
                 let mut value = details;
-                value["State"] = json!({ "Running": running, "StartedAt": "x", "Health": { "Status": "healthy" } });
+                let error = value["Failure"].take();
+                value["State"] = json!({
+                    "Running": running, "StartedAt": "x", "Error": error, "Health": { "Status": "healthy" },
+                });
                 return ok(&value);
             }
             ("exec", _) => {
@@ -404,7 +407,22 @@ pub struct FakeUnits {
     pub refused: Arc<Mutex<Vec<&'static str>>>,
     /// Units can be started and stopped, but not changed.
     pub fixed: bool,
+    /// Where the script is that shows the app data from another disk.
+    pub disk: Arc<Mutex<Option<PathBuf>>>,
 }
+
+/// What a disk that is shown at this place hides. Here a link stands for the mount.
+pub fn below(place: &Path) -> PathBuf {
+    place.with_extension("below")
+}
+
+/// Tools that only root can use, as far as the script needs them.
+const TOOLS: [(&str, &str); 4] = [
+    ("mount", "mv \"$3\" \"$3.below\" && ln -s \"$2\" \"$3\""),
+    ("umount", "rm \"$1\" && mv \"$1.below\" \"$1\""),
+    ("chattr", ""),
+    ("findmnt", "[ \"$2\" != -M ] || [ -e \"$3.below\" ]"),
+];
 
 impl FakeUnits {
     pub fn runs(&self, unit: &str) -> bool {
@@ -413,6 +431,33 @@ impl FakeUnits {
 
     pub fn took(&self) -> Vec<String> {
         std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+
+    /// Runs the real script that shows the app data from another disk, or lets go of it.
+    fn show(&self, units: &[String], action: &str) -> io::Result<()> {
+        let state = self.disk.lock().unwrap().clone();
+        let Some(state) = state.filter(|_| units.iter().any(|unit| unit == crate::units::DISK)) else {
+            return Ok(());
+        };
+        let tools = state.with_file_name("tools");
+        if !tools.exists() {
+            fs::create_dir_all(&tools).unwrap();
+            for (name, text) in TOOLS {
+                fs::write(tools.join(name), format!("#!/bin/sh\n{text}\n")).unwrap();
+                fs::set_permissions(tools.join(name), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            }
+        }
+        let path = format!("{}:{}", tools.display(), std::env::var("PATH").unwrap());
+        let script = state.join(crate::disk::SCRIPT);
+        let output = std::process::Command::new("/bin/sh")
+            .arg(script)
+            .arg(action)
+            .env("PATH", path)
+            .output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        Err(refuse(String::from_utf8_lossy(&output.stderr).trim().to_owned()))
     }
 
     fn note(&self, verb: &str, units: &[String]) -> io::Result<()> {
@@ -430,6 +475,7 @@ impl Units for FakeUnits {
     }
     fn stop(&self, units: &[String]) -> io::Result<()> {
         self.active.lock().unwrap().retain(|unit| !units.contains(unit));
+        self.show(units, "stop")?;
         self.note("stop", units)
     }
     fn kill(&self, units: &[String]) -> io::Result<()> {
@@ -451,6 +497,8 @@ impl Units for FakeUnits {
             return Err(refuse("systemd is broken"));
         }
         if verb == "restart" {
+            self.show(units, "stop")?;
+            self.show(units, "start")?;
             self.active.lock().unwrap().extend(units.iter().cloned());
         }
         self.note(verb, units)

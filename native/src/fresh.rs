@@ -166,7 +166,7 @@ pub fn definition(service: &str, image: &str, root: &Path, state: &Path, socket:
                 .collect();
             binds.extend([
                 format!("{}:/data/orbis-reset", reset_directory(state, root).display()),
-                bind("app-data", "/app-data"),
+                format!("{}:/app-data", crate::place::app_data(root).display()),
                 bind("cache", "/cache"),
                 bind(".env", "/data/.env"),
                 bind("docker-compose.yml", "/data/docker-compose.yml:ro"),
