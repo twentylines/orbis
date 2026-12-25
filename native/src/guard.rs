@@ -401,7 +401,7 @@ impl Guard {
             result = launch::end_network_change(&setup.place, &setup.docker, &*setup.units);
             // Data that is only half back must not be started on.
             if result.is_ok() && reviewed.is_none() {
-                result = launch::recovered(&setup.place, &*setup.units);
+                result = launch::recovered(&setup.place, &*setup.units, None);
             }
             if result.is_ok() {
                 self.exclusive(|orbis| {

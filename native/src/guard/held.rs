@@ -84,6 +84,7 @@ impl Guard {
     pub(super) fn hold(&self, shown: &[String], reason: &str, anyway: bool) -> io::Result<Held<'_>> {
         let (place, units) = (&self.setup.place, &*self.setup.units);
         let working = files::locked(&self.working);
+        let mut attempted = None;
         loop {
             let admission = hold::admit(&place.state, hold::SOON)?;
             let change = change::read(&place.state)?;
@@ -109,6 +110,21 @@ impl Guard {
                 let left = Ok(turn.ok_or_else(|| refuse("Another Orbis command is just beginning. Try again."))?);
                 return self.held(left, working, admission);
             };
+            if let Some(id) = &attempted {
+                if !anyway || change.id != *id || change.over() || launch::at_work(units, &change)? {
+                    return Err(refuse("The change to Orbis has moved on. Choose again."));
+                }
+                let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
+                    Some(turn) => turn,
+                    None => Turn::insist(&place.state)?,
+                };
+                let Some(record) = turn.record()? else { continue };
+                if record.change.id != *id || record.change.over() {
+                    return Err(refuse("The change to Orbis has moved on. Choose again."));
+                }
+                self.end(&doing)?;
+                return self.held(Err(record.into()), working, admission);
+            }
             if is_restore(&change) {
                 if change.state == State::Changing {
                     launch::stopped(place, units, &change, reason)?;
@@ -120,21 +136,12 @@ impl Guard {
             // One that goes back already does that by itself.
             let busy = || launch::at_work(units, &change).unwrap_or(false);
             files::wait_for(Duration::from_secs(60), 500, || !busy());
-            let Err(error) = launch::recovered(place, units) else {
-                continue;
-            };
-            if !anyway {
+            if let Err(error) = launch::recovered(place, units, Some(&change.id))
+                && !anyway
+            {
                 return Err(error);
             }
-            let admission = hold::admit(&place.state, hold::SOON)?;
-            let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
-                Some(turn) => turn,
-                None => Turn::insist(&place.state)?,
-            };
-            if let Some(record) = turn.record()?.filter(|record| record.change.id == change.id) {
-                self.end(&doing)?;
-                return self.held(Err(record.into()), working, admission);
-            }
+            attempted = Some(change.id);
         }
     }
 

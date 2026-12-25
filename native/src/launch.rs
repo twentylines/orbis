@@ -77,7 +77,7 @@ pub fn at_work(units: &dyn Units, change: &Change) -> io::Result<bool> {
 /// Takes back a change nobody works on any more, or whose worker is stuck. The identifier of one that goes on is
 /// returned instead.
 fn settled(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<Option<String>> {
-    rescue(place, docker, units, reason).or_else(|error| match leave_starts(place) {
+    rescue(place, docker, units, reason).or_else(|error| match leave_starts(place, None) {
         Ok(true) => Ok(None),
         _ => Err(error),
     })
@@ -85,11 +85,13 @@ fn settled(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> i
 
 /// A container that does not start is what starting Orbis or installing it again may be meant to repair, so it does not
 /// stand in the way of either. Everything else has to be back first.
-fn leave_starts(place: &Place) -> io::Result<bool> {
+fn leave_starts(place: &Place, id: Option<&str>) -> io::Result<bool> {
     let _admission = hold::admit(&place.state, hold::LONGEST)?;
     let turn = Turn::take(&place.state, Duration::from_secs(2))?;
     match turn.map(Turn::record).transpose()?.flatten() {
-        Some(mut record) if record.change.only_starts() => record.leave_starts().map(|()| true),
+        Some(mut record) if id.is_none_or(|id| id == record.change.id) && record.change.only_starts() => {
+            record.leave_starts().map(|()| true)
+        }
         _ => Ok(false),
     }
 }
@@ -108,7 +110,7 @@ pub fn end_network_change(place: &Place, docker: &Docker, units: &dyn Units) -> 
                     names.iter().for_each(|name| drop(docker.revive(name)));
                 }
             }
-            leave_starts(place).map(drop)
+            leave_starts(place, Some(&change.id)).map(drop)
         } else if at_work(units, &change)? {
             match change.state {
                 State::Changing => interrupt(place, units, &change.id),
@@ -292,14 +294,17 @@ pub fn recover(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io::
 }
 
 /// Waits until an abandoned change is taken back. Whoever asks may be replaced by that, so it never happens here.
-pub fn recovered(place: &Place, units: &dyn Units) -> io::Result<()> {
-    if recover(place, units, None)?.is_none() {
+pub fn recovered(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io::Result<()> {
+    let Some(id) = recover(place, units, reviewed)? else {
         return Ok(());
-    }
+    };
     while let Some(change) = change::read(&place.state)? {
+        if change.id != id {
+            return Err(refuse("The change to Orbis has moved on. Choose again."));
+        }
         if stranded(units, &change)
             && let Some(change) = change::read(&place.state)?
-            && !leave_starts(place)?
+            && !leave_starts(place, Some(&id))?
         {
             return Err(io::Error::other(format!(
                 "The last change could not be taken back. {}",

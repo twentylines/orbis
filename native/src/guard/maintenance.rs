@@ -1155,6 +1155,48 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_rechecks_the_change_and_jobs_before_taking_over() {
+        for successor in [true, false] {
+            let server = Server::new("successor");
+            live_in(&server);
+            let guard = usual(&server);
+            let state = &server.place.state;
+            let turn = || Turn::take(state, LOOK).unwrap().unwrap();
+            let begin = |id| turn().begin(Change::new(id, None, "1.0.0", json!({}))).unwrap();
+            drop(begin("old"));
+            std::thread::scope(|scope| {
+                let work = scope.spawn(|| done(&guard, uninstall()));
+                let watcher = "orbis-watch-old.service";
+                assert!(files::wait_for(LOOK, 5, || server.units.runs(watcher)));
+                let admission = hold::admit(state, LOOK).unwrap();
+                if successor {
+                    let mut record = turn().record().unwrap().unwrap();
+                    record.complete(&[]).unwrap();
+                    record.settle().unwrap();
+                    drop(record);
+                    drop(begin("new"));
+                } else {
+                    server.units.start(&["orbis-backup-new.service".into()]).unwrap();
+                }
+                let mut child = successor.then(|| stuck(&server, "change.lock"));
+                server.units.stop(&[watcher.into()]).unwrap();
+                drop(admission);
+                let (result, reason) = work.join().unwrap();
+                if let Some(worker) = &mut child {
+                    assert!(worker.try_wait().unwrap().is_none());
+                    worker.kill().unwrap();
+                    worker.wait().unwrap();
+                    assert_eq!(crate::change::read(state).unwrap().unwrap().id, "new");
+                } else {
+                    assert!(server.units.runs("orbis-backup-new.service"));
+                }
+                assert_eq!(result, "failed", "{reason}");
+                assert!(server.fake.runs(CORE));
+            });
+        }
+    }
+
+    #[test]
     fn the_dashboard_stays_gone_although_an_update_cannot_be_taken_back() {
         for at in 0.. {
             let server = Server::new("gone");
