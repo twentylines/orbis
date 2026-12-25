@@ -1,6 +1,7 @@
 import { hostCount, hostName, hostRecord } from '@/modules/system/host-readings';
 import { readHostSocket } from '@/modules/system/host-socket';
-import { type WidgetRow, widgetSources } from '@runtipi/common/schemas/widgets';
+import { lists } from '@runtipi/common/schemas/theme/registry';
+import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
 
 const tools: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };
@@ -33,7 +34,7 @@ export function parseAiUsage(input: unknown): { counting: boolean; tools: Tool[]
   if (!Array.isArray(value.tools)) throw new Error('Invalid AI usage');
   return {
     counting: value.counting === true,
-    tools: value.tools.slice(0, widgetSources['ai-usage'].lists['ai.tools'].limit).map(readTool),
+    tools: value.tools.slice(0, lists['ai-tools'].limit).map(readTool),
   };
 }
 
@@ -52,7 +53,7 @@ export function aiUsageContents({ counting, tools: found }: ReturnType<typeof pa
       ...(next ? { 'ai.left': next.left, 'ai.resets': resets(next) } : {}),
     },
     lists: {
-      'ai.tools': found.map(({ title, today, week, windows, note }): WidgetRow => {
+      'ai-tools': found.map(({ title, today, week, windows, note }): WidgetRow => {
         const session = tightest(open(windows).filter(({ minutes }) => minutes <= shortWindow));
         const weekly = tightest(open(windows).filter(({ minutes }) => minutes > shortWindow));
         return {

@@ -1,10 +1,13 @@
-import { maximumPlacements, widgetId, widgetSizes } from '@runtipi/common/schemas/widgets';
+import { widgetSizes } from '@runtipi/common/schemas/theme/registry';
+import { maximumPlacements } from '@runtipi/common/schemas/widgets';
 import { type } from 'arktype';
 
+/** As in widget.json. It is also the name of a folder. */
+export const widgetIdSchema = type('string <= 60 & /^[a-z0-9]+(?:-[a-z0-9]+)*$/');
 const placementKey = type(/^[a-z0-9]{8,32}$/);
 export const widgetPlacementSchema = type({
   key: placementKey,
-  widget: type('string <= 48').narrow((id) => widgetId.test(id)),
+  widget: widgetIdSchema,
   size: type.enumerated(...widgetSizes),
 }).onUndeclaredKey('reject');
 export const widgetPlaceSchema = type({

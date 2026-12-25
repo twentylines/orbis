@@ -4,7 +4,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 import { isRecord } from '@/common/values';
-import { type OwnSource, ownSourceLimits, ownSourceName, readPath, type WidgetRow, type WidgetValue } from '@runtipi/common/schemas/widgets';
+import { ownPrefix, sourceLimits, sourceSteps, type WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
+import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
 import { isPublicAddress } from './public-address';
 import { type Contents, PlainFailure } from './shared-reading';
 
@@ -58,7 +59,7 @@ async function publicTarget(hostname: string, resolve: Resolve, signal: AbortSig
 export async function fetchOwnSource(
   { url, address }: Destination,
   secret?: Secret,
-  { timeout, bytes }: Limits = { timeout: ownSourceLimits.timeout * 1000, bytes: ownSourceLimits.bytes },
+  { timeout, bytes }: Limits = { timeout: sourceLimits.seconds * 1000, bytes: sourceLimits.bytes },
   resolve: Resolve = (hostname) => lookup(hostname, { all: true }),
 ): Promise<unknown> {
   const signal = AbortSignal.timeout(timeout);
@@ -134,7 +135,7 @@ export async function fetchOwnSource(
 
 function follow(answer: unknown, from: string): unknown {
   let current = answer;
-  for (const step of readPath(from)) {
+  for (const step of sourceSteps(from)) {
     if (Array.isArray(current)) current = /^\d{1,6}$/.test(step) ? current[Number(step)] : undefined;
     else current = isRecord(current) && Object.hasOwn(current, step) ? current[step] : undefined;
   }
@@ -151,7 +152,7 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
       return String(value)
         .replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\s]+/gu, ' ')
         .trim()
-        .slice(0, ownSourceLimits.text);
+        .slice(0, sourceLimits.text);
     case 'flag':
       return typeof value === 'boolean' ? value : undefined;
     case 'level':
@@ -171,7 +172,7 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
 }
 
 /** Keeps the named values and drops everything else, so no other part of an answer can reach a browser or an AI. */
-export function pickValues(source: Pick<OwnSource, 'values' | 'lists'>, answer: unknown): Contents {
+export function pickValues(source: Pick<WidgetSource, 'values' | 'lists'>, answer: unknown): Contents {
   const read = (from: unknown, fields: Record<string, { type: string; from: string }>, prefix = '') => {
     const row: WidgetRow = {};
     for (const [name, field] of Object.entries(fields)) {
@@ -181,11 +182,11 @@ export function pickValues(source: Pick<OwnSource, 'values' | 'lists'>, answer: 
     return row;
   };
   const lists: Record<string, WidgetRow[]> = {};
-  for (const [name, { from, limit, fields }] of Object.entries(source.lists ?? {})) {
+  for (const [name, { from, limit, fields }] of Object.entries(source.lists)) {
     const found = follow(answer, from);
-    lists[`${ownSourceName}.${name}`] = Array.isArray(found) ? found.slice(0, limit ?? ownSourceLimits.rows).map((entry) => read(entry, fields)) : [];
+    lists[ownPrefix + name] = Array.isArray(found) ? found.slice(0, limit).map((entry) => read(entry, fields)) : [];
   }
-  const values = read(answer, source.values ?? {}, `${ownSourceName}.`);
+  const values = read(answer, source.values, ownPrefix);
   if (!Object.keys(values).length && !Object.values(lists).some((rows) => rows.length))
     throw new PlainFailure('The answer holds nothing under the names this widget looks for. Compare "from" in widget.json with the real answer.');
   return { values, lists };

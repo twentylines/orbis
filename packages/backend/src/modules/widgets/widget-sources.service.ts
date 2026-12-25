@@ -10,6 +10,7 @@ import { SystemService } from '@/modules/system/system.service';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { HttpException, Injectable, Optional } from '@nestjs/common';
 import { taskIsActive, taskLabels, taskStates } from '@runtipi/common/schemas/task-labels';
+import { lists as listShapes } from '@runtipi/common/schemas/theme/registry';
 import { type WidgetReading, type WidgetRow, type WidgetSourceName, type WidgetValue, widgetSources } from '@runtipi/common/schemas/widgets';
 import { gt, valid } from 'semver';
 import { readAiUsage } from './ai-usage';
@@ -24,13 +25,16 @@ const known = (values: Record<string, WidgetValue | null | undefined>) =>
 const share = (part: number | null | undefined, whole: number | null | undefined) =>
   typeof part === 'number' && typeof whole === 'number' && whole > 0 && part >= 0 ? Math.min(100, (part / whole) * 100) : null;
 
+/** The browser reads the clock and the account by itself. */
+export type ServerSource = Exclude<WidgetSourceName, 'viewer'>;
+
 type Installed = Awaited<ReturnType<AppsService['getInstalledApps']>>[number];
 const hasUpdate = ({ app, metadata }: Installed) =>
   Number(app.version) < Number(metadata.latestVersion) && String(app.ignoredVersion) !== String(metadata.latestVersion);
 
 @Injectable()
 export class WidgetSourcesService {
-  private readonly readings: Record<Exclude<WidgetSourceName, 'clock' | 'updates'>, SharedReading>;
+  private readonly readings: Record<Exclude<ServerSource, 'updates'>, SharedReading>;
   private readonly updates: Record<'operator' | 'everyone', SharedReading>;
 
   constructor(
@@ -45,7 +49,7 @@ export class WidgetSourcesService {
     @Optional() private readonly hostUpdates?: HostUpdatesService,
     @Optional() private readonly preferences?: DesktopPreferencesService,
   ) {
-    const shared = (name: WidgetSourceName, load: () => Promise<Contents>) =>
+    const shared = (name: ServerSource, load: () => Promise<Contents>) =>
       new SharedReading(widgetSources[name].every, load, (error) => this.explain(name, error));
     this.readings = {
       system: shared('system', () => this.readSystem()),
@@ -60,18 +64,14 @@ export class WidgetSourcesService {
     };
   }
 
-  private explain(name: WidgetSourceName, error: unknown) {
+  private explain(name: ServerSource, error: unknown) {
     if (error instanceof PlainFailure || error instanceof HttpException) return error.message;
     this.logger.error(`The widget source ${name} could not be read`, error);
     return `${widgetSources[name].label} could not be read. Orbis tries again by itself.`;
   }
 
   /** The caller has checked that this person may see the source. */
-  async read(name: WidgetSourceName, person: { id: number; operator: boolean }): Promise<WidgetReading> {
-    if (name === 'clock') {
-      const now = Date.now();
-      return { state: 'ready', at: now, every: widgetSources.clock.every, values: { 'clock.time': now, 'clock.date': now }, lists: {} };
-    }
+  async read(name: ServerSource, person: { id: number; operator: boolean }): Promise<WidgetReading> {
     if (name === 'updates') return this.updates[person.operator ? 'operator' : 'everyone'].read();
     const reading = await this.readings[name].read();
     if (name !== 'system' || !this.preferences || !Object.keys(reading.values).length) return reading;
@@ -114,9 +114,7 @@ export class WidgetSourcesService {
     return {
       values: known({ 'storage.percent': main.percent, 'storage.used': main.used, 'storage.free': main.free, 'storage.total': main.total }),
       lists: {
-        disks: disks
-          .slice(0, widgetSources.disks.lists.disks.limit)
-          .map(({ mount, ...disk }) => known({ title: mount === '/' ? 'System' : mount, ...disk })),
+        disks: disks.slice(0, listShapes.disks.limit).map(({ mount, ...disk }) => known({ title: mount === '/' ? 'System' : mount, ...disk })),
       },
     };
   }
@@ -138,7 +136,6 @@ export class WidgetSourcesService {
         entry.app.status === 'stopped' ? 'Stopped' : unhealthy.has(entry.info.urn) ? 'Not healthy' : hasUpdate(entry) ? 'Update available' : null;
       return reason ? [{ ...row(entry), reason }] : [];
     });
-    const { lists } = widgetSources.apps;
     return {
       values: {
         'apps.installed': apps.length,
@@ -146,8 +143,8 @@ export class WidgetSourcesService {
         'apps.attention': attention.length,
       },
       lists: {
-        apps: apps.slice(0, lists.apps.limit).map((entry) => ({ ...row(entry), status: entry.app.status })),
-        attention: attention.slice(0, lists.attention.limit),
+        apps: apps.slice(0, listShapes.apps.limit).map((entry) => ({ ...row(entry), status: entry.app.status })),
+        attention: attention.slice(0, listShapes.attention.limit),
       },
     };
   }
@@ -174,11 +171,10 @@ export class WidgetSourcesService {
     return {
       values: known({
         'updates.available': updates.length + Number(orbis) + (system ?? 0),
-        'updates.apps': updates.length,
         'updates.orbis': release === undefined ? null : orbis,
         'updates.system': system,
       }),
-      lists: { updates: rows.slice(0, widgetSources.updates.lists.updates.limit) },
+      lists: { updates: rows.slice(0, listShapes.updates.limit) },
     };
   }
 
@@ -191,7 +187,7 @@ export class WidgetSourcesService {
         'tasks.failed': tasks.filter(({ status, updatedAt }) => failed(status) && Date.now() - Date.parse(updatedAt) < day).length,
       },
       lists: {
-        tasks: tasks.slice(0, widgetSources.tasks.lists.tasks.limit).map((task) => ({
+        tasks: tasks.slice(0, listShapes.tasks.limit).map((task) => ({
           title: `${taskLabels[task.action]} ${task.displayName ?? task.appUrn.split(':')[0]}`,
           status: taskStates[task.status],
           level: failed(task.status) ? 'error' : task.status === 'succeeded' ? 'success' : 'warning',
