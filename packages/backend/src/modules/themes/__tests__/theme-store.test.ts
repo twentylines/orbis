@@ -146,16 +146,44 @@ describe('damaged files', () => {
     expect((await start().current(7)).look).toBeNull();
   });
 
-  it('makes a damaged list again from the packages', async () => {
+  it('repairs a damaged list without forgetting where themes came from and what was withdrawn', async () => {
     const store = start();
-    await store.install(folder('hills'), 'file');
+    await store.install(folder('hills'), 'catalogue');
     await store.install(folder('lake', '2.0.0'), 'file');
     await store.choose(7, { theme: 'lake' });
+    await store.withdraw('hills', 'It hides a button.');
+    const { themes: before } = await store.installed();
     await fs.writeFile(themes('installed.json'), '{"version":');
     const after = start();
     expect((await after.current(7)).look).toBeNull();
     await after.onApplicationBootstrap();
     expect((await list(after)).sort()).toEqual(['hills 1.0.0', 'lake 2.0.0']);
     expect((await after.current(7)).look?.version).toBe('2.0.0');
+    expect((await after.installed()).themes).toEqual(before);
+  });
+
+  it('uses no theme before an operator allows it when both copies of the list are lost', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.choose(7, { theme: 'hills' });
+    for (const name of ['installed.json', 'installed.saved.json']) await fs.writeFile(themes(name), 'damaged');
+    const after = start();
+    await after.onApplicationBootstrap();
+    expect(await after.current(7)).toMatchObject({
+      theme: 'hills',
+      look: null,
+      problem: { reason: expect.stringContaining('Allow this theme again') },
+    });
+    await after.withdraw('hills', null);
+    expect((await after.current(7)).look?.id).toBe('hills');
+  });
+
+  it('keeps the working version when the new package cannot be read back', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.choose(7, { theme: 'hills' });
+    vi.spyOn(store, 'readPackageFile').mockRejectedValueOnce(new Error('The disk lies.'));
+    await expect(store.install(folder('hills', '2.0.0'), 'file')).rejects.toThrow('could not be stored correctly. Nothing was changed.');
+    expect((await start().current(7)).look?.version).toBe('1.0.0');
   });
 });

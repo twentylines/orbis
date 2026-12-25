@@ -14,7 +14,9 @@ import { backupMaintenanceActive, setResetRecoveryRequired, setSettingsRestoreRe
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
+import { sha256Hex } from '@/common/values';
 import { folder } from '../themes/__tests__/theme-package.fixture';
+import { writePackage } from '../themes/theme-files';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { exportSettingsBundle } from './settings-backup-format';
 import { writeSettingsJsonPart } from './settings-backup-json-parts';
@@ -361,6 +363,47 @@ it('restores installed themes with the choices of this account and the sign-in s
   expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
   expect((await themes.current(9)).theme).toBe('sea');
   expect((await themes.current('sign-in')).look?.id).toBe('hills');
+});
+
+async function restoreThemes() {
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('succeeded');
+}
+
+it('keeps a theme withdrawn that was withdrawn after the backup', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.withdraw('hills', 'It hides a button.');
+  await restoreThemes();
+  expect(await themes.current(7)).toMatchObject({ look: null, problem: { reason: 'It was withdrawn: It hides a button.' } });
+});
+
+it('leaves out a theme that this Orbis would not install, and restores the rest', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.install(folder('lake'), 'file');
+  await themes.choose(7, { theme: 'lake' });
+  await themes.choose('sign-in', { theme: 'hills' });
+  const [hills] = (await themes.installed()).themes;
+  const refused = writePackage(folder('hills', '1.0.0', { 'theme.css': '@import "https://example.com/a.css";' })).bytes;
+  const digest = sha256Hex(refused);
+  const list = path.join(root, 'state/themes/installed.json');
+  await fs.writeFile(path.join(root, `state/themes/packs/${digest}.orbis`), refused, { mode: 0o600 });
+  await fs.writeFile(
+    list,
+    (await fs.readFile(list, 'utf8')).replace(String(hills?.digest), digest).replace(`"bytes":${hills?.bytes}`, `"bytes":${refused.length}`),
+  );
+  expect(await themes.current('sign-in')).toMatchObject({ look: null, problem: { reason: expect.stringContaining('does not pass the check') } });
+  await backup();
+  await themes.remove('hills');
+  await themes.remove('lake');
+  await restoreThemes();
+  expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['lake']);
+  expect((await themes.current(7)).look?.id).toBe('lake');
+  expect(await themes.current('sign-in')).toMatchObject({ theme: null, look: null });
 });
 
 it('takes the themes back together with everything else when a restore cannot finish', async () => {

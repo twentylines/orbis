@@ -61,8 +61,10 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
   for (const { id, digest, bytes } of state.themes) {
     const data = all.subarray(at, at + bytes);
     at += bytes;
-    if (sha256Hex(data) !== digest || (await store.describe(data)).id !== id) throw new Error('A theme in this backup is damaged.');
-    packages.set(digest, data);
+    if (sha256Hex(data) !== digest) throw new Error('A theme in this backup is damaged.');
+    // What this Orbis would not install is left out, and does not keep the other settings back.
+    const found = await store.describe(data).catch(() => null);
+    if (found?.ok && found.id === id) packages.set(digest, data);
   }
   if (at !== all.length) throw new Error('The themes in this backup are not complete.');
 
@@ -72,20 +74,25 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
   const used = [state.account.theme, state.signIn.theme];
   // Whatever does not fit beside the themes of this server is left out, and what somebody uses comes first.
   for (const theme of [...state.themes].sort((a, b) => Number(used.includes(b.id)) - Number(used.includes(a.id)))) {
+    const data = packages.get(theme.digest);
+    if (!data) continue;
     const here = themes.get(theme.id);
     if (here && compareVersions(here.version, theme.version) > 0) continue;
     const total = [...themes.values()].reduce((sum, { bytes }) => sum + bytes, theme.bytes - (here?.bytes ?? 0));
     if (total > maximumStored || (!here && themes.size >= maximumThemes)) continue;
-    themes.set(theme.id, theme);
-    files.push({ relative: `themes/packs/${theme.digest}.orbis`, data: packages.get(theme.digest) ?? null });
+    const withdrawn = here?.withdrawn ?? theme.withdrawn;
+    themes.set(theme.id, { ...(here?.digest === theme.digest ? here : theme), ...(withdrawn ? { withdrawn } : {}) });
+    files.push({ relative: `themes/packs/${theme.digest}.orbis`, data });
   }
   const choice = (value: ThemesState['account']) => {
     const next = value.theme !== null && !themes.has(value.theme) ? noChoice : { ...noChoice, ...value };
     return isNothing(next) ? null : encode(next);
   };
+  const list = { ...installed, themes: [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) };
   return [
     ...files,
-    { relative: 'themes/installed.json', data: encode({ ...installed, themes: [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) }) },
+    { relative: 'themes/installed.json', data: encode(list) },
+    { relative: 'themes/installed.saved.json', data: encode(list) },
     { relative: account, data: choice(state.account) },
     { relative: 'themes/sign-in.json', data: choice(state.signIn) },
   ];

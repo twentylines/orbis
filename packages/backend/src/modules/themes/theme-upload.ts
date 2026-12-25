@@ -52,15 +52,18 @@ export const ThemeUpload = AnyFilesInterceptor({
 
 const textFiles = type({ files: type({ '[string]': 'string' }) }).onUndeclaredKey('reject');
 
+/** The list of a package says nothing about files that somebody changed since. */
+function ownFiles(sent: Parameters<typeof collectFiles>[0]) {
+  const files = collectFiles(sent);
+  files.delete(LIST);
+  return files;
+}
+
 export async function sentFiles(body: unknown, uploads: Upload[] = []): Promise<Map<string, Uint8Array>> {
   const [first] = uploads;
   if (first?.fieldname === 'package' && uploads.length === 1) return readPackage(first.buffer);
-  if (first) {
-    const files = collectFiles(uploads.map(({ fieldname, buffer }) => [fieldname, buffer] as const));
-    files.delete(LIST);
-    return files;
-  }
+  if (first) return ownFiles(uploads.map(({ fieldname, buffer }) => [fieldname, buffer] as const));
   const given = textFiles(isRecord(body) ? body : {});
   if (given instanceof type.errors) throw new BadRequestException('Choose an .orbis file, a .zip file or the folder of a theme.');
-  return collectFiles(Object.entries(given.files).map(([path, text]) => [path, Buffer.from(text)] as const));
+  return ownFiles(Object.entries(given.files).map(([path, text]) => [path, Buffer.from(text)] as const));
 }

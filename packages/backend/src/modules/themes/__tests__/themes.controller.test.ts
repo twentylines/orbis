@@ -122,6 +122,24 @@ describe('checking', () => {
   });
 });
 
+it('installs sent text that still has the list of an older package', async () => {
+  const text = (version: string) => ({
+    'theme.json': Buffer.from(folder('hills', version).get('theme.json') ?? '').toString(),
+    'theme.css': '',
+    'files.json': '{"version":1,"files":{}}',
+  });
+  await call('post', '/api/themes', 'operator')
+    .send({ files: text('1.0.0') })
+    .expect(201);
+  await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
+  await call('post', '/api/themes', 'operator')
+    .send({ files: text('1.1.0') })
+    .expect(201);
+  const { body } = await call('get', '/api/themes/mine', 'operator').expect(200);
+  expect(body).toMatchObject({ look: { version: '1.1.0' } });
+  await call('get', body.look.url, 'operator').expect(200);
+});
+
 describe('without signing in', () => {
   it('shows the theme of the sign-in screen and nothing else', async () => {
     await install('hills');

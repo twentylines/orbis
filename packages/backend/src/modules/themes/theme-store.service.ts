@@ -10,6 +10,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
   type OnApplicationBootstrap,
   UnprocessableEntityException,
@@ -42,7 +43,11 @@ export const filesUrl = (digest: string, file: string) => `/api/themes/files/${d
 const lookName = (hash: string) => `look.${hash}.json`;
 const nothing = (): Installed => ({ version: 1, themes: [] });
 const damaged = 'Its files are damaged. An operator has to install it again.';
+const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
+const listLost = 'Orbis lost its list of installed themes. Allow this theme again if you trust it.';
 const retryAfter = 30_000;
+const savedList = 'installed.saved.json';
+const encodeList = (list: Installed) => `${JSON.stringify(installedSchema.assert(list))}\n`;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
 
 export const themeOf = ({ kind, manifest }: CheckedFolder) => (kind === 'theme' ? (manifest as ThemeManifest | null) : null);
@@ -82,49 +87,68 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return who === 'sign-in' ? this.place('sign-in.json') : this.place('accounts', `${who}.json`);
   }
 
-  private async readList(): Promise<Installed> {
-    const found = await readPrivateFile(this.place('installed.json'), { maximum: 1024 * 1024 }).catch(absent);
-    return found ? installedSchema.assert(JSON.parse(found.bytes.toString())) : nothing();
+  private async readList(name = 'installed.json'): Promise<Installed | null> {
+    const found = await readPrivateFile(this.place(name), { maximum: 1024 * 1024 }).catch(absent);
+    return found && installedSchema.assert(JSON.parse(found.bytes.toString()));
   }
 
   async installed(): Promise<Installed> {
     try {
-      return await this.readList();
+      return (await this.readList()) ?? nothing();
     } catch (error) {
       this.logger.error('The list of installed themes cannot be read, so the Orbis look is shown', error);
       return nothing();
     }
   }
 
-  /** Every package describes itself, so a damaged list is made again from them. */
-  private async rebuildList(): Promise<Installed> {
-    const themes = new Map<string, InstalledTheme>();
-    for (const name of await fs.readdir(this.place('packs'))) {
-      const digest = /^([a-f0-9]{64})\.orbis$/.exec(name)?.[1];
-      if (!digest) continue;
-      const { size, mtimeMs } = await fs.lstat(this.place('packs', name));
-      const found = await this.read(digest).catch(() => null);
-      if (!found) continue;
-      const { id, name: title, version, api } = found.manifest;
-      const before = themes.get(id);
-      if (!before || before.addedAt < mtimeMs)
-        themes.set(id, { id, name: title, version, api, digest, bytes: size, addedAt: Math.floor(mtimeMs), source: 'file' });
-    }
-    const list: Installed = { version: 1, themes: [...themes.values()].slice(0, maximumThemes) };
-    await fs.rename(this.place('installed.json'), this.place('installed.json.damaged'));
+  /** The second copy knows where each theme came from and what was withdrawn. */
+  private async repairList(): Promise<Installed> {
+    const list = (await this.readList(savedList).catch(() => null)) ?? (await this.rebuildList());
+    await fs.copyFile(this.place('installed.json'), this.place('installed.json.damaged')).catch(() => undefined);
     await this.writeList(list);
     return list;
   }
 
-  private writeList(list: Installed) {
-    return writePrivateFile(this.place('installed.json'), `${JSON.stringify(installedSchema.assert(list))}\n`);
+  /** Every package describes itself, but not whether it was withdrawn. So none of them is used before an operator allows it. */
+  private async rebuildList(): Promise<Installed> {
+    const themes = new Map<string, InstalledTheme>();
+    const withdrawn = { reason: listLost, by: 'operator' as const };
+    for (const name of await fs.readdir(this.place('packs'))) {
+      const digest = /^([a-f0-9]{64})\.orbis$/.exec(name)?.[1];
+      if (!digest) continue;
+      const { size, mtimeMs } = await fs.lstat(this.place('packs', name));
+      const found = await this.readPackageFile(digest)
+        .then((bytes) => this.open(bytes))
+        .catch(() => null);
+      if (!found) continue;
+      const { id, name: title, version, api } = found.manifest;
+      const before = themes.get(id);
+      if (!before || before.addedAt < mtimeMs)
+        themes.set(id, { id, name: title, version, api, digest, bytes: size, addedAt: Math.floor(mtimeMs), source: 'file', withdrawn });
+    }
+    return { version: 1, themes: [...themes.values()].slice(0, maximumThemes) };
+  }
+
+  private async writeList(list: Installed) {
+    await writePrivateFile(this.place('installed.json'), encodeList(list));
+    await this.saveList(list);
+  }
+
+  private async saveList(list: Installed) {
+    try {
+      const found = await readPrivateFile(this.place(savedList), { maximum: 1024 * 1024 }).catch(() => null);
+      if (found?.bytes.toString() !== encodeList(list)) await writePrivateFile(this.place(savedList), encodeList(list));
+    } catch (error) {
+      this.logger.warn('The second copy of the list of themes is written at the next change.', error);
+    }
   }
 
   async onApplicationBootstrap() {
     const release = enterBackupMutation('installed themes');
     if (!release) return;
     try {
-      await this.readList().catch(() => this.change(async () => undefined));
+      const list = await this.readList().catch(() => this.change(async (state) => state));
+      if (list) await this.saveList(list);
     } catch (error) {
       this.logger.error('The list of installed themes could not be repaired', error);
     } finally {
@@ -144,10 +168,11 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   change<T>(work: (state: Installed, commit: (next: Installed) => Promise<void>) => Promise<T>): Promise<T> {
     return this.writes.run('themes', async () => {
       await this.directory('packs');
-      const state = await this.readList().catch((error) => {
-        if (error instanceof SyntaxError || error instanceof type.errors || error instanceof TraversalError) return this.rebuildList();
+      const found = await this.readList().catch((error) => {
+        if (error instanceof SyntaxError || error instanceof type.errors || error instanceof TraversalError) return this.repairList();
         throw error;
       });
+      const state = found ?? nothing();
       const result = await work(state, (next) => this.writeList(next));
       await this.sweep().catch((error) => this.logger.warn('Old theme files stay until the next change.', error));
       return result;
@@ -155,7 +180,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   }
 
   private async sweep() {
-    const kept = new Set((await this.readList()).themes.map(({ digest }) => digest));
+    const kept = new Set(((await this.readList()) ?? nothing()).themes.map(({ digest }) => digest));
     for (const name of await fs.readdir(this.place('packs'))) {
       const digest = /^([a-f0-9]{64})\.orbis(?:\.[a-f0-9-]{36}\.tmp)?$/.exec(name)?.[1];
       if (digest && !(name.endsWith('.orbis') && kept.has(digest))) await fs.rm(this.place('packs', name), { force: true });
@@ -183,6 +208,11 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       if (others.reduce((sum, entry) => sum + entry.bytes, bytes.length) > maximumStored)
         throw new ConflictException(`All themes together may take ${maximumStored / 1024 / 1024} MB. Remove one, then try again.`);
       await writePrivateFile(this.packageFile(digest), bytes);
+      // Nothing gives way before its successor is known to work from the disk.
+      await this.read(digest).catch((error) => {
+        this.logger.error(`The stored package of ${id} cannot be used`, error);
+        throw new InternalServerErrorException(`${name} could not be stored correctly. Nothing was changed. Try again.`);
+      });
       // Left over from a removal that a power cut interrupted. Nobody chose the theme that is installed now.
       if (!known) await this.forgetChoices(id);
       await commit({ ...state, themes: [...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)) });
@@ -272,11 +302,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   }
 
   async describe(bytes: Buffer) {
-    return (await this.open(bytes)).manifest;
+    const { manifest, checked } = await this.open(bytes);
+    return { id: manifest.id, ok: checked.ok };
   }
 
   private async read(digest: string): Promise<LoadedTheme> {
     const { files, checked, manifest } = await this.open(await this.readPackageFile(digest));
+    if (!checked.ok) throw new RefusedTheme(checked.messages);
     const { places } = writePackage(files);
     const assets = new Map<string, Asset>();
     for (const name of checked.assets) {
@@ -303,7 +335,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (result && (!('until' in result) || result.until > Date.now())) return result;
     const loading = this.read(theme.digest).catch((error) => {
       this.logger.error(`The theme ${theme.id} cannot be used`, error);
-      return { reason: damaged, until: Date.now() + retryAfter };
+      return { reason: error instanceof RefusedTheme ? unaccepted : damaged, until: Date.now() + retryAfter };
     });
     this.loaded.set(theme.digest, loading);
     return loading;
