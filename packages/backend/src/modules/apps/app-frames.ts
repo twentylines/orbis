@@ -4,6 +4,7 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:
 import { request } from 'node:https';
 import path from 'node:path';
 import { pipeline } from 'node:stream';
+import { isExternalForwardAuth } from '../auth/external-forward-auth';
 import type { AppUrn } from '@runtipi/common/types';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { AppsRepository } from './apps.repository';
@@ -15,21 +16,31 @@ const marker = 'x-orbis-frame';
 const loop = 'x-orbis-frame-return';
 const label = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
-function localHost(app: App, urn: AppUrn, settings: Settings) {
+function entrance(app: App, urn: AppUrn, settings: Settings, target: URL) {
+  if (app.status !== 'running' || (app.enableAuth && isExternalForwardAuth(settings.forwardAuthUrl))) return;
+  if (target.origin !== new URL(`https://${target.hostname}:${settings.sslPort}`).origin) return;
+  const dashboard = settings.domain?.toLowerCase();
+  const hostname = target.hostname;
+  if (
+    hostname.length > 253 ||
+    !hostname.split('.').every((part) => label.test(part)) ||
+    hostname === dashboard ||
+    hostname === settings.localDomain?.toLowerCase()
+  )
+    return;
+  if (app.exposed && app.domain?.toLowerCase() === hostname && dashboard && hostname.endsWith(`.${dashboard}`)) {
+    return { local: false, parents: [new URL(`https://${dashboard}:${settings.sslPort}`).origin] };
+  }
   const name = app.localSubdomain || urn.replace(':', '-');
   const domain = settings.localDomain;
-  if (!app.exposedLocal || app.status !== 'running' || !label.test(name) || !domain || !domain.split('.').every((part) => label.test(part))) return;
+  if (!app.exposedLocal || !label.test(name) || !domain) return;
   const host = `${name}.${domain}`.toLowerCase();
-  if (host === settings.domain?.toLowerCase() || host.length > 253) return;
-  return host;
-}
-
-function parents(settings: Settings) {
+  if (host !== hostname) return;
   const urls = [`https://${settings.localDomain}:${settings.sslPort}`];
   if (/^\d+\.\d+\.\d+\.\d+$/.test(settings.internalIp)) {
     urls.push(`http://${settings.internalIp}:${settings.port}`, `https://${settings.internalIp}:${settings.sslPort}`);
   }
-  return urls.map((value) => new URL(value).origin);
+  return { local: true, parents: urls.map((value) => new URL(value).origin) };
 }
 
 export function frameHeaders(headers: IncomingHttpHeaders, origins: string[]) {
@@ -59,7 +70,7 @@ export function carryDocument(
   incoming: IncomingMessage,
   response: ServerResponse,
   route: Route,
-  proxy: { hostname: string; port: number; ca: Buffer },
+  proxy: { hostname: string; port: number; ca?: Buffer },
   probe: boolean,
 ) {
   const { target, parents } = route;
@@ -84,6 +95,12 @@ export function carryDocument(
     agent: false,
   });
   const timer = setTimeout(() => upstream.destroy(new Error('No reply')), probe ? 4000 : 15_000);
+  incoming.on('data', () => {
+    if (!response.headersSent) timer.refresh();
+  });
+  upstream.once('finish', () => {
+    if (!response.headersSent) timer.refresh();
+  });
   upstream.once('close', () => clearTimeout(timer));
   upstream.once('error', fail);
   response.once('close', () => upstream.destroy());
@@ -131,10 +148,10 @@ export class AppFrames {
 
   async prepare(urn: AppUrn, app: App, target: URL, parent: URL) {
     const { userSettings, directories } = this.config.getConfig();
-    const hostname = localHost(app, urn, userSettings);
-    if (!hostname || !directories || target.origin !== new URL(`https://${hostname}:${userSettings.sslPort}`).origin) return;
-    const allowed = parents(userSettings);
-    if (!allowed.includes(parent.origin)) return;
+    const { hostname } = target;
+    if (!directories) return;
+    const allowed = entrance(app, urn, userSettings, target)?.parents;
+    if (!allowed?.includes(parent.origin)) return;
     const save = this.writing.then(async () => {
       if (!this.routes.has(hostname)) {
         const hosts = [...this.routes.keys(), hostname];
@@ -177,14 +194,10 @@ export class AppFrames {
     try {
       const { userSettings, directories } = this.config.getConfig();
       const app = await this.repository.getAppByUrn(route.urn);
-      if (
-        !app ||
-        localHost(app, route.urn, userSettings) !== route.target.hostname ||
-        new URL(`https://${route.target.hostname}:${userSettings.sslPort}`).host !== host
-      )
-        return res.writeHead(404).end();
-      const ca = await readFile(path.join(directories.dataDir, 'traefik', 'tls', 'ca.pem'));
-      carryDocument(req, res, { ...route, parents: parents(userSettings) }, { hostname: 'runtipi-reverse-proxy', port: 443, ca }, probe);
+      const access = app && entrance(app, route.urn, userSettings, route.target);
+      if (!access || (probe && !access.parents.includes(req.headers.origin ?? ''))) return res.writeHead(404).end();
+      const ca = access.local ? await readFile(path.join(directories.dataDir, 'traefik', 'tls', 'ca.pem')) : undefined;
+      carryDocument(req, res, { ...route, parents: access.parents }, { hostname: 'runtipi-reverse-proxy', port: 443, ca }, probe);
     } catch {
       res.writeHead(503).end();
     }

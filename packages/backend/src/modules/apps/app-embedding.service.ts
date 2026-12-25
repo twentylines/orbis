@@ -208,7 +208,7 @@ export class AppEmbeddingService {
       if (url) allowed.push(url.href);
     };
     const suffix = info.url_suffix || '';
-    if (app.openPort || !info.dynamic_config) {
+    if (!app.enableAuth && (app.openPort || !info.dynamic_config)) {
       const domain = userSettings.domain ? embeddingUrl(`https://${userSettings.domain}`, true)?.hostname : undefined;
       for (const hostname of [internalIp, domain].filter((host): host is string => !!host)) {
         const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname;

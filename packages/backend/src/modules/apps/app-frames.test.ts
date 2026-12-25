@@ -29,7 +29,7 @@ beforeEach(async () => {
   config.getConfig.mockReturnValue(
     fromPartial({
       directories: { dataDir: folder },
-      userSettings: { localDomain: 'home.lan', sslPort: 8443, internalIp: '10.0.0.2', port: 8080 },
+      userSettings: { domain: 'office.example.org', localDomain: 'home.lan', sslPort: 8443, internalIp: '10.0.0.2', port: 8080 },
     }),
   );
   repository.getAppByUrn.mockResolvedValue(app);
@@ -152,4 +152,14 @@ it('keeps app credentials, redirects, report-only and body intact through a TLS 
   } finally {
     upstream.close();
   }
+});
+
+it('requires an enabled matching subdomain for a managed public entrance', async () => {
+  const url = new URL('https://photos.office.example.org:8443/');
+  const dashboard = new URL('https://office.example.org:8443');
+  const shared = { ...app, exposed: true, domain: url.hostname };
+  expect(await frames.prepare(urn, shared, url, parent)).toBeUndefined();
+  expect(await frames.prepare(urn, { ...shared, exposed: false }, url, dashboard)).toBeUndefined();
+  expect(await frames.prepare(urn, { ...shared, domain: 'news.example.org' }, new URL('https://news.example.org:8443/'), dashboard)).toBeUndefined();
+  expect(await frames.prepare(urn, shared, url, dashboard)).toContain('/.well-known/orbis-frame-');
 });
