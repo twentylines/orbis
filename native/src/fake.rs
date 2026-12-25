@@ -106,6 +106,7 @@ pub struct Fake {
     /// Only containers with details exist. Otherwise every name stands for one.
     whole: bool,
     made: Arc<AtomicUsize>,
+    closed: Arc<AtomicBool>,
     /// Told about every call before it counts.
     pub hook: Arc<Mutex<Option<Hook>>>,
 }
@@ -135,12 +136,16 @@ impl Fake {
             sentinel: Arc::new(AtomicBool::new(true)),
             whole,
             made: Arc::default(),
+            closed: Arc::default(),
             hook: Arc::default(),
         };
         let listener = std::os::unix::net::UnixListener::bind(&fake.socket).unwrap();
         let own = fake.clone();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
+                if own.closed.load(Ordering::SeqCst) {
+                    return;
+                }
                 let deadline = Instant::now() + Duration::from_secs(5);
                 let Ok(request) = Request::read(&mut stream, 1 << 20, deadline) else {
                     continue;
@@ -149,6 +154,13 @@ impl Fake {
             }
         });
         fake
+    }
+
+    /// Ends what answers here, or a test with many servers would keep all of them.
+    pub fn close(&self, port: u16) {
+        self.closed.store(true, Ordering::SeqCst);
+        let _ = std::os::unix::net::UnixStream::connect(&self.socket);
+        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
     }
 
     pub fn docker(&self) -> Docker {
@@ -221,6 +233,9 @@ impl Fake {
         let own = self.clone();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
+                if own.closed.load(Ordering::SeqCst) {
+                    return;
+                }
                 let deadline = Instant::now() + Duration::from_secs(5);
                 let Ok(request) = Request::read(&mut stream, 0, deadline) else {
                     continue;

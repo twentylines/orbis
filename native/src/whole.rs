@@ -36,6 +36,12 @@ pub struct Server {
     pub folder: Folder,
 }
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.fake.close(self.port);
+    }
+}
+
 /// Everything that counts: files, containers and services.
 type Sight = (
     BTreeMap<PathBuf, String>,
