@@ -634,3 +634,19 @@ it('does not count modules or slots hidden inside a progress bar', () => {
     expect(messages.map(({ message }) => message)).toEqual(['A progress bar cannot show a module or slot.']);
   }
 });
+
+it('a control that does nothing is an error, with an action or something to open it is not', () => {
+  const errors = (source: string, name: 'start' | 'menu.desktop') => checkTemplate(source, name).messages.filter(({ level }) => level === 'error');
+  expect(errors('<part name="menu.item">Dummy</part>', 'menu.desktop')[0]?.message).toContain('Nothing happens here');
+  expect(errors('<part name="start.folder">Dummy</part>', 'start')[0]?.message).toContain('Nothing happens here');
+  const inside = '<part name="menu"><part name="menu.item" action="refresh">Again</part></part>';
+  expect(errors(`<part name="menu.item">More${inside}</part><part name="menu.separator"/>`, 'menu.desktop')).toEqual([]);
+  expect(errors('<part name="start.folder">Programs<part name="start.flyout"><slot name="programs"/></part></part>', 'start')).toEqual([]);
+});
+
+it('the menu of an app names what it leaves out', () => {
+  const { messages } = checkTemplate('<part name="menu.item" action="open-app">Open</part>', 'menu.app');
+  expect(messages.map(({ level }) => level)).toEqual(['warning']);
+  expect(messages[0]?.message).toContain('open-app-tab');
+  expect(messages[0]?.message).not.toContain('open-app,');
+});

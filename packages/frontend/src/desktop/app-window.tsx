@@ -50,6 +50,7 @@ import {
 } from './app-opening';
 import { useWindowVisible } from './window-visibility';
 import { discardThen } from './open-pages';
+import { reloadAppEvent } from './app-launch-event';
 import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
@@ -789,6 +790,13 @@ const AppFrame = memo(function AppFrame({
     return () => window.clearTimeout(timer);
   }, [enabled, visible, boundary, awaitingLoad, loadKey]);
   const reload = () => setAttempt((value) => value + 1);
+  useEffect(() => {
+    const again = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === request.urn) setAttempt((value) => value + 1);
+    };
+    window.addEventListener(reloadAppEvent, again);
+    return () => window.removeEventListener(reloadAppEvent, again);
+  }, [request.urn]);
   const leaveHelp = () => (help ? onHelpClose() : helpTrigger?.focus({ preventScroll: true }));
   const warning = warningMode ? (
     <section

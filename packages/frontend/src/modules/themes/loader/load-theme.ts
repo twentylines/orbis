@@ -1,5 +1,5 @@
 import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
-import type { PageName, TemplateName } from '@runtipi/common/schemas/theme/registry';
+import { menuTemplates, type PageName, type TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
@@ -149,11 +149,12 @@ export async function loadTheme(
       );
   }
   const { shell, start, window: frame, question } = templates;
+  const menus = Object.fromEntries(menuTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]]] : [])));
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
   const corner = presentation.notifications === 'balloon';
   let chrome: Chrome = {
-    text: JSON.stringify([windows && [shell, start, frame, manifest.icons, twice, corner], question, asks, question && manifest.icons]),
+    text: JSON.stringify([windows && [shell, start, frame, menus, manifest.icons, twice, corner], question, asks, question && manifest.icons]),
     source: { asset },
   };
   if (before?.chrome.text === chrome.text) chrome = before.chrome;
@@ -167,7 +168,7 @@ export async function loadTheme(
       (question || asks) && import('../shell/question'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
-    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner });
+    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, menus });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
   const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
@@ -224,7 +225,7 @@ export async function loadTheme(
     chrome,
     session,
     placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
-    shape: JSON.stringify([windows, presentation.categories ?? null, text, templates.login ?? null]),
+    shape: JSON.stringify([windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
       windows,
@@ -247,6 +248,7 @@ export async function loadTheme(
         pages: arrangement.pages,
         ...(chrome.shell && { shell: chrome.shell }),
         ...(chrome.window && { window: chrome.window }),
+        ...(windows && { windows: manifest.windows }),
         ...(chrome.questions && { questions: chrome.questions }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),

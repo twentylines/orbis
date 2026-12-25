@@ -1,4 +1,5 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -15,6 +16,7 @@ vi.mock('@/desktop/window-stack', () => ({
   useTopWindow: () => 'page:settings.security',
   useWindowDepth: () => 0,
 }));
+vi.mock('@/desktop/app-launcher', () => ({ useOpenApps: () => ({ apps: [] }) }));
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
 vi.mock('../templates/theme-scope', () => ({
   useThemeScope: (_: unknown, { values }: { values: Record<string, string> }) => {
@@ -36,6 +38,7 @@ const useTheme = (source: string) => {
   const window = createWindowFrame({ nodes, asset: () => undefined, icons: {} });
   setLook({ id: 'hills', windows: true, categories: 'windows', theme: { identity: 'hills@1', pages: {}, window } as unknown as ThemeOfLook });
 };
+const client = new QueryClient();
 const open = (more: Partial<WindowState> = {}, keys: string[] = ['here']) => {
   const router = createMemoryRouter([{ path: '/settings', element: <input aria-label="Name of the server" /> }], {
     initialEntries: ['/settings?tab=security'],
@@ -56,12 +59,14 @@ const open = (more: Partial<WindowState> = {}, keys: string[] = ['here']) => {
     ...more,
   } as unknown as WindowState;
   const draw = (next: Partial<WindowState> = {}) => (
-    <PageWindow
-      window={{ ...item, ...next }}
-      workspace={workspace as unknown as PageWorkspace}
-      area={{ x: 0, y: 0, width: 1280, height: 700 }}
-      categories="windows"
-    />
+    <QueryClientProvider client={client}>
+      <PageWindow
+        window={{ ...item, ...next }}
+        workspace={workspace as unknown as PageWorkspace}
+        area={{ x: 0, y: 0, width: 1280, height: 700 }}
+        categories="windows"
+      />
+    </QueryClientProvider>
   );
   return { ...render(draw()), draw, navigate };
 };

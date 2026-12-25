@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type HTMLAttributes } from 'react';
 import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconX } from '@tabler/icons-react';
+import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
 import type { PageWindow, PageWorkspace } from './page-workspace';
 
 /** What a frame needs to know about its window. */
@@ -11,6 +12,8 @@ export type FrameProps = {
   active: boolean;
   small: boolean;
   maximised: boolean;
+  /** What the theme says about windows such as this one. */
+  look?: WindowLook | undefined;
   /** Makes an element move the window. */
   handle: HTMLAttributes<HTMLElement>;
   /** The page itself. It is drawn outside of the frame, so that no frame can take what somebody typed with it. */
@@ -45,6 +48,7 @@ export function WindowButtons({
   active,
   small,
   maximised,
+  look,
 }: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question'>) {
   return (
     <>
@@ -57,7 +61,7 @@ export function WindowButtons({
       >
         <IconMinus size={16} aria-hidden="true" />
       </button>
-      {small ? null : (
+      {small || look?.fixed ? null : (
         <button
           type="button"
           part="window.button.maximise"

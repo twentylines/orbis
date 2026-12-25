@@ -1,17 +1,20 @@
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
+import { appActions, type ActionName, type AppActionName } from '@runtipi/common/schemas/theme/registry';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router';
-import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import type { MyAppsDto } from '@/api-client';
+import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import { appDestinations } from '@/desktop/app-destinations';
-import { useAppLauncher } from '@/desktop/app-launcher';
+import { useAppLauncher, useOpenApps } from '@/desktop/app-launcher';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import { openCommandSearch } from '@/desktop/command-search-event';
-import SearchAppActionDialog, { type SearchAppAction } from '@/desktop/command-search-app-action';
+import SearchAppActionDialog from '@/desktop/command-search-app-action';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { copyText } from '@/lib/clipboard';
 
 const pages: Record<string, string> = { home: '/dashboard', store: '/app-store' };
 
@@ -23,51 +26,155 @@ export function pageAddress(target: string) {
   return `${path}?${page === 'settings' ? 'tab' : 'section'}=${encodeURIComponent(category)}`;
 }
 
-/** What only a shell can do. Without one these buttons are left out. */
-export type ShellActions = Partial<Record<'log-out' | 'power' | 'show-desktop', () => void>>;
+/** What only a shell or the window around a template can do. Without one these buttons are left out. */
+export type ShellActions = Partial<Record<ActionName, () => void>>;
 export const ShellActionsContext = createContext<ShellActions>({});
+
+export type InstalledApp = MyAppsDto['installed'][number];
+/** Something Orbis asks or shows before it does it. */
+export type AppQuestion =
+  | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
+  | { kind: 'add-link'; app?: undefined };
+/** Set by a workspace that has a place for these questions, so that they outlive the menu they came from. */
+export const AskAppContext = createContext<((question: AppQuestion) => void) | null>(null);
+
+export const hasAppUpdate = ({ app, metadata }: InstalledApp) =>
+  Number(app.version ?? 0) < Number(metadata?.latestVersion || 0) && app.ignoredVersion !== metadata.latestVersion;
+const isAppAction = (action: string): action is AppActionName => (appActions as readonly string[]).includes(action);
+const settled = (status: string) => status === 'running' || status === 'stopped';
 
 /** What the buttons of a template do. `question` has to stand on the page, because apps are only started and stopped after asking. */
 export function useTemplateActions(given?: ShellActions): { press: (action: ViewAction) => (() => void) | undefined; question: ReactNode } {
   const navigate = useNavigate();
   const client = useQueryClient();
   const openApp = useAppLauncher();
+  const { apps: opened, openAs } = useOpenApps();
   const access = usePlatformAccess();
   const { user, userSettings } = useAppContext();
-  const { update, resolvedMode } = useDesktopPreferences();
+  const { preferences, update, resolvedMode } = useDesktopPreferences();
   const around = useContext(ShellActionsContext);
   const shell = given ?? around;
-  const [asked, ask] = useState<SearchAppAction>();
+  const outer = useContext(AskAppContext);
+  const [asked, askHere] = useState<AppQuestion>();
+  const { workspace } = preferences;
   const press = useMemo(() => {
     // An app may be written with its store or without it.
-    const find = async (target: string) => {
-      const { installed } = await client.ensureQueryData(getInstalledAppsOptions());
-      const found = installed.find(({ info }) => info.urn === target || info.urn.split(':')[0] === target);
-      if (!found) toast.error(`${target.split(':')[0]} is not installed.`);
-      return found;
-    };
+    const match = (target: string, installed?: InstalledApp[]) =>
+      installed?.find(({ info }) => info.urn === target || info.urn.split(':')[0] === target);
+    const known = (target: string) => match(target, client.getQueryData<MyAppsDto>(getInstalledAppsOptions().queryKey)?.installed);
+    const address = (found: InstalledApp) =>
+      primaryAppAddress(appDestinations(found, userSettings, window.location.hostname, access), window.location.origin);
     const failed = () => toast.error('The installed apps could not be read. Try again.');
-    const open = async (target: string) => {
-      const found = await find(target);
-      if (!found) return;
+    const place = (urn: string) => urn.split(':').reverse().map(encodeURIComponent).join('/');
+    const pin = (urn: string, pinned: boolean) => {
+      const others = workspace.pinnedApps.filter((entry) => entry !== urn);
+      update({ workspace: { ...workspace, pinnedApps: pinned ? [...others, urn] : others } });
+    };
+
+    const run = async (action: AppActionName, target: string) => {
+      const { installed } = await client.ensureQueryData(getInstalledAppsOptions());
+      const found = match(target, installed);
+      if (!found) {
+        if (action === 'app-details' && target.includes(':')) return navigate(`/app-store/${place(target)}`);
+        toast.error(`${target.split(':')[0]} is not installed.`);
+        return;
+      }
       const { info } = found;
-      const launchUrl = primaryAppAddress(appDestinations(found, userSettings, window.location.hostname, access), window.location.origin);
-      if (!launchUrl) navigate(`/apps/${info.urn.split(':').reverse().join('/')}`);
-      else if (!openApp({ ...info, launchUrl })) window.open(launchUrl, '_blank', 'noopener,noreferrer');
+      const details = (tab = '') => navigate(`/apps/${place(info.urn)}${tab && `?tab=${tab}`}`);
+      const launchUrl = address(found);
+      const request = { ...info, ...(launchUrl && { launchUrl }) };
+      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link'>) => {
+        if (outer) outer({ kind, app: found });
+        else if (kind === 'start' || kind === 'stop' || kind === 'restart') askHere({ kind, app: found });
+        else if (kind === 'update') navigate(`/apps/${place(info.urn)}/update`);
+        else details();
+      };
+      const inTab = () => launchUrl && window.open(launchUrl, '_blank', 'noopener,noreferrer');
+      switch (action) {
+        case 'open-app':
+          if (!launchUrl) details();
+          else if (!openApp(request)) inTab();
+          return;
+        case 'open-app-tab':
+          if (launchUrl && !openApp(request, true)) inTab();
+          return;
+        case 'open-app-beside':
+        case 'open-app-full':
+          if (launchUrl && !openAs(request, action === 'open-app-full' ? 'full' : 'beside') && !openApp(request)) inTab();
+          return;
+        case 'reload-app':
+          return opened.find(({ urn }) => urn === info.urn)?.reload();
+        case 'copy-app-address':
+          if (!launchUrl) return;
+          if (await copyText(launchUrl)) toast.success('Address copied.');
+          else toast.error('The address could not be copied.');
+          return;
+        case 'app-details':
+          return details();
+        case 'app-logs':
+          return details('logs');
+        case 'app-backups':
+          return details('backups');
+        case 'pin-app':
+        case 'unpin-app':
+          return pin(info.urn, action === 'pin-app');
+        default:
+          return ask(action === 'app-settings' ? 'settings' : (action.slice(0, -'-app'.length) as 'start'));
+      }
     };
-    const change = async (action: 'start' | 'stop', target: string) => {
-      const found = await find(target);
-      if (found) ask({ action, urn: found.info.urn, name: found.info.name });
+    /** Only what makes sense for this app right now. What is not known yet stays offered. */
+    const possible = (action: AppActionName, target: string) => {
+      const found = known(target);
+      if (!found) return true;
+      const { status } = found.app;
+      const pinned = workspace.pinnedApps.includes(found.info.urn);
+      switch (action) {
+        case 'open-app':
+          return true;
+        case 'open-app-tab':
+        case 'open-app-beside':
+        case 'open-app-full':
+        case 'copy-app-address':
+          return Boolean(address(found));
+        case 'reload-app':
+          return opened.some(({ urn }) => urn === found.info.urn);
+        case 'start-app':
+          return user.operator && status === 'stopped';
+        case 'stop-app':
+        case 'restart-app':
+          return user.operator && status === 'running';
+        case 'update-app':
+          return user.operator && settled(status) && hasAppUpdate(found);
+        case 'app-settings':
+        case 'uninstall-app':
+          return user.operator && settled(status);
+        case 'pin-app':
+          return !pinned;
+        case 'unpin-app':
+          return pinned;
+        default:
+          return true;
+      }
     };
-    return ({ action, target = '' }: ViewAction) => {
+    const openLink = async (target: string) => {
+      const { links } = await client.ensureQueryData(getLinksOptions());
+      const link = links.find(({ id }) => String(id) === target);
+      if (link) window.open(link.url, '_blank', 'noopener,noreferrer');
+    };
+    return ({ action, target: written = '' }: ViewAction) => {
+      const target = written.replace(/^(?:app|link):/, '');
+      if (isAppAction(action)) return possible(action, target) ? () => void run(action, target).catch(failed) : undefined;
       switch (action) {
         case 'open-page':
           return () => navigate(pageAddress(target));
-        case 'open-app':
-          return () => void open(target).catch(failed);
-        case 'start-app':
-        case 'stop-app':
-          return user.operator ? () => void change(action === 'start-app' ? 'start' : 'stop', target).catch(failed) : undefined;
+        case 'install-app':
+          return known(target) ? undefined : () => navigate(`/app-store/${place(target)}`);
+        case 'open-link':
+          return () => void openLink(target).catch(() => toast.error('The links could not be read. Try again.'));
+        case 'add-app':
+          return user.operator ? () => navigate('/apps/create') : undefined;
+        case 'add-link':
+          return outer ? () => outer({ kind: 'add-link' }) : () => navigate('/apps');
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
@@ -76,14 +183,19 @@ export function useTemplateActions(given?: ShellActions): { press: (action: View
           return () => void import('@/modules/themes/loader/theme-loader').then(({ returnToOrbis }) => returnToOrbis());
         case 'open-sentinel':
           return user.operator ? () => window.location.assign('/recovery/') : undefined;
-        case 'log-out':
-        case 'power':
-        case 'show-desktop':
-          return shell[action];
         default:
-          return undefined;
+          return shell[action as ActionName];
       }
     };
-  }, [access, client, navigate, openApp, resolvedMode, shell, update, user.operator, userSettings]);
-  return { press, question: asked ? <SearchAppActionDialog request={asked} onClose={() => ask(undefined)} /> : null };
+  }, [access, client, navigate, openApp, openAs, opened, outer, resolvedMode, shell, update, user.operator, userSettings, workspace]);
+  return {
+    press,
+    question:
+      asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (
+        <SearchAppActionDialog
+          request={{ action: asked.kind, urn: asked.app.info.urn, name: asked.app.info.name }}
+          onClose={() => askHere(undefined)}
+        />
+      ) : null,
+  };
 }

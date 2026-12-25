@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { useMinute } from '@/modules/widgets/widget-data';
 import { own, TemplateView, type Scene, type TemplateHost } from '@/modules/widgets/template-view';
-import { namesIn, themeTypes } from '../templates/theme-scope';
+import { namesIn, themeTypes } from '../templates/template-names';
 import { closeCover, coverPerson, coverPlayed, type Cover, type SessionTemplate } from './session-cover';
 import './session-screen.css';
 

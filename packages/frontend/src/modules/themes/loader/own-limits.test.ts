@@ -9,11 +9,18 @@ test('limits corners, gaps, controls and text, and only repeats the rest', () =>
     `:not(#o).a{border-radius:${max('14px', 'corner')} 0;padding:0 ${max('1rem', 'gap')};min-height:${max('44px', 'control')}}`,
   );
   expect(limitSheet('.a h2{font:600 20px/1.2 Arial}.a p{font-size:15px}')).toBe(
-    `:not(#o).a h2{font-size:${max('20px', 'heading')}}:not(#o).a p{font-size:${max('15px', 'text')}}`,
+    `:not(#o).a h2{font-weight:var(--limit-bold,600);font-size:${max('20px', 'heading')}}:not(#o).a p{font-size:${max('15px', 'text')}}`,
   );
   expect(limitSheet('.a{border-radius:50%;margin:0 auto;height:100%;width:44px}')).toBe(
     ':not(#o).a{border-radius:50%;margin:0 auto;height:100%;width:44px}',
   );
+});
+
+test('writes plain letters where a theme asks for them', () => {
+  expect(limitSheet('.a{font-weight:720;letter-spacing:-.55px}.b{font:540 1em/1 Arial}.c{font-weight:inherit}')).toBe(
+    `:not(#o).a{font-weight:var(--limit-bold,720);letter-spacing:var(--limit-letters,-.55px)}:not(#o).b{font-weight:var(--limit-plain,540);font-size:${max('1em', 'text')}}:not(#o).c{font-weight:inherit}`,
+  );
+  expect(limitValues({ letters: false })).toBe(':root{--limit-letters:normal;--limit-bold:700;--limit-plain:400}');
 });
 
 test('keeps the order between rules: what is not changed is repeated with the same priority', () => {

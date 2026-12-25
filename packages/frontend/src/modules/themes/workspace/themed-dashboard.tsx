@@ -1,6 +1,8 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RestartUpdateCover, useLogout } from '@/components/layouts/dashboard/session';
 import { useStartupComplete } from '@/components/startup/startup-boundary';
@@ -19,17 +21,18 @@ import { useTabFocus } from '@/desktop/use-tab-focus';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
 import { ErrorBoundary } from 'react-error-boundary';
-import { ShellActionsContext, type ShellActions } from '@/modules/widgets/template-actions';
+import { AskAppContext, ShellActionsContext, type AppQuestion, type ShellActions } from '@/modules/widgets/template-actions';
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { Assistant } from '@/modules/assistant/assistant';
 import type { Look } from '../active-look';
-import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
+import { appTitle, pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
 import { PowerQuestion } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
+import { useWorkspaceActions } from './workspace-actions';
 import { soundOfChange } from './window-sounds';
 import { followSheets } from './responsive-windows';
 import { takeFirst } from '../first-address';
@@ -38,6 +41,8 @@ import '@/desktop/category-styles.css';
 import '@/components/layouts/dashboard/layout.css';
 import '@/desktop/density.css';
 import './workspace.css';
+
+const AppQuestions = lazy(() => import('../shell/app-questions'));
 
 const categoriesOf = (look: Look, page: PageId): CategoryView =>
   typeof look.categories === 'string' ? look.categories : (look.categories[page] ?? 'cards');
@@ -68,8 +73,9 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 data-desktop-wallpaper={preferences.wallpaper}
               >
                 <DesktopWallpaper />
-                <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut} />
-                <Windows look={look} workspace={workspace} windows={windows} />
+                <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut}>
+                  <Windows look={look} workspace={workspace} windows={windows} />
+                </Around>
                 {loggingOff ? null : <Assistant />}
                 {loggingOff ? null : <RestartUpdateCover />}
               </div>
@@ -93,6 +99,7 @@ function usePageWorkspace(look: Look) {
     createPageWorkspace({
       routes: pageRoutes,
       opensInWindows: (page) => categoriesOf(now.current, page) === 'windows',
+      names: () => now.current.theme?.windows ?? {},
       ask: (titles) => confirmDiscard(unsavedMessage(titles)),
       store,
     }),
@@ -122,7 +129,22 @@ function usePageWorkspace(look: Look) {
     return () => document.removeEventListener('click', follow);
   }, [workspace]);
   const windows = useSyncExternalStore(workspace.subscribe, workspace.read, workspace.read);
+  useAppNames(workspace, windows);
   return { workspace, windows };
+}
+
+/** The window of one app carries its name as soon as it is known. */
+function useAppNames(workspace: PageWorkspace, windows: readonly PageWindowState[]) {
+  const unnamed = windows.filter(({ app, title }) => app && title.includes(appTitle));
+  const installed = useQuery({ ...getInstalledAppsOptions(), enabled: unnamed.length > 0, staleTime: 15_000 }).data?.installed;
+  useEffect(() => {
+    if (!installed) return;
+    for (const { key, app = '', title } of unnamed) {
+      const id = app.split('/').map(decodeURIComponent).reverse().join(':');
+      const name = installed.find(({ info }) => info.urn === id || info.urn === `${id}:_user`)?.info.name;
+      workspace.named(key, title.replace(appTitle, name ?? id.split(':')[0] ?? id));
+    }
+  });
 }
 
 /** An ordinary link to an Orbis page would load the document again and end every window. */
@@ -176,40 +198,52 @@ export function Around({
   windows,
   ending,
   logOut,
+  children,
 }: {
   look: Look;
   workspace: PageWorkspace;
   windows: readonly PageWindowState[];
   ending: boolean;
   logOut: () => Promise<void>;
+  children?: ReactNode;
 }) {
+  const [question, askApp] = useState<AppQuestion>();
+  const shared = useWorkspaceActions(workspace, windows);
   const [asked, ask] = useState(false);
   const [broken, setBroken] = useState<unknown>();
   const leave = useRef(logOut);
   leave.current = logOut;
-  const actions = useMemo<ShellActions>(() => ({ 'log-out': () => void leave.current(), power: () => ask(true) }), []);
+  const actions = useMemo<ShellActions>(() => ({ ...shared, 'log-out': () => void leave.current(), power: () => ask(true) }), [shared]);
   const Shell = look.theme?.shell;
   return (
-    <ShellActionsContext value={actions}>
-      {Shell && broken !== Shell ? (
-        <ErrorBoundary
-          key={look.theme?.identity}
-          fallback={null}
-          onError={(error) => {
-            console.error('The bars of this theme broke, so Orbis draws its own.', error);
-            setBroken(() => Shell);
-          }}
-        >
-          <Shell workspace={workspace} windows={windows} ending={ending} />
-        </ErrorBoundary>
-      ) : (
-        <>
-          <div className="page-window-area" data-window-area id="desktop-content" />
-          <Taskbar workspace={workspace} disabled={ending} onLogout={() => void logOut()} />
-        </>
-      )}
-      {asked ? <PowerQuestion close={() => ask(false)} logOut={() => void logOut()} /> : null}
-    </ShellActionsContext>
+    <AskAppContext value={askApp}>
+      <ShellActionsContext value={actions}>
+        {Shell && broken !== Shell ? (
+          <ErrorBoundary
+            key={look.theme?.identity}
+            fallback={null}
+            onError={(error) => {
+              console.error('The bars of this theme broke, so Orbis draws its own.', error);
+              setBroken(() => Shell);
+            }}
+          >
+            <Shell workspace={workspace} windows={windows} ending={ending} />
+          </ErrorBoundary>
+        ) : (
+          <>
+            <div className="page-window-area" data-window-area id="desktop-content" />
+            <Taskbar workspace={workspace} disabled={ending} onLogout={() => void logOut()} />
+          </>
+        )}
+        {children}
+        {asked ? <PowerQuestion close={() => ask(false)} logOut={() => void logOut()} /> : null}
+        {question ? (
+          <Suspense fallback={null}>
+            <AppQuestions question={question} close={() => askApp(undefined)} />
+          </Suspense>
+        ) : null}
+      </ShellActionsContext>
+    </AskAppContext>
   );
 }
 

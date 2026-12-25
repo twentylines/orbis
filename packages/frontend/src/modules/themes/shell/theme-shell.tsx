@@ -1,8 +1,9 @@
 import { resolveTemplate } from '@runtipi/common/schemas/template-view';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
+import { useQueryClient } from '@tanstack/react-query';
 import { IconLogout } from '@tabler/icons-react';
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { MinimizedApps, useOpenApps, type OpenApp } from '@/desktop/app-launcher';
 import { useAppWindowArea } from '@/desktop/app-window-area';
@@ -15,10 +16,13 @@ import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/templ
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
-import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
+import { useLook } from '../active-look';
+import { windowActionsOf } from '../workspace/workspace-actions';
+import { stackId, windowName, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
 import { pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
+import { RightClick, type Menus, type MenuWindow } from './right-click';
 import { SearchField, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
 import { useMessagePlace } from './use-message-place';
@@ -57,23 +61,6 @@ function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Tas
     seen.current = known;
     return tasks.sort((left, right) => (known.get(left.id) ?? 0) - (known.get(right.id) ?? 0));
   }, [windows, apps, top, workspace]);
-}
-
-/** Minimises everything, and the next time brings back what it took away. */
-function useShowDesktop(tasks: readonly Task[], workspace: PageWorkspace) {
-  const taken = useRef<string[]>([]);
-  const now = useRef(tasks);
-  now.current = tasks;
-  return useCallback(() => {
-    const open = now.current.filter(({ minimised }) => !minimised);
-    const back = now.current.filter(({ id }) => taken.current.includes(id));
-    taken.current = open.map(({ id }) => id);
-    for (const { id, app } of open.length ? open : back) {
-      const key = id.slice('window:page:'.length);
-      if (open.length) app ? app.minimise() : workspace.minimise(key);
-      else app ? app.show() : workspace.focus(key);
-    }
-  }, [workspace]);
 }
 
 function DesktopIcon({ node, twice, open, children }: { node: Part; twice: boolean; open: () => void; children: ReactNode }) {
@@ -171,6 +158,7 @@ export function createThemeShell({
   icons,
   twice,
   corner = false,
+  menus = {},
 }: {
   shell: readonly TemplateNode[];
   start?: readonly TemplateNode[] | undefined;
@@ -180,6 +168,7 @@ export function createThemeShell({
   twice: boolean;
   /** Messages come up at the tray. */
   corner?: boolean;
+  menus?: Menus | undefined;
 }): ComponentType<ShellProps> {
   const picture = createPictures(icons, asset);
   const listsWindows = usesPart(shell, 'taskbar.task');
@@ -197,20 +186,45 @@ export function createThemeShell({
     const messages = useRef<HTMLDivElement>(null);
     useMessagePlace(messages, corner, area);
     const outer = useContext(ShellActionsContext);
-    const showDesktop = useShowDesktop(tasks, workspace);
-    const actions = useMemo(() => ({ ...outer, 'show-desktop': showDesktop }), [outer, showDesktop]);
+    const looks = useLook()?.theme?.windows ?? {};
+    const client = useQueryClient();
     const search = useSearchRows();
     const given = {
       lists: { windows: tasks.map(({ id, title, icon }): WidgetRow => ({ id, title, icon })), results: search.rows },
     };
     const scope = useThemeScope(shell, given);
     const format = useFormat();
-    const { press, question } = useTemplateActions(actions);
+    const { press, question } = useTemplateActions();
     const byId = new Map(tasks.map((task) => [task.id, task]));
     // The windows stand elsewhere now.
     useLayoutEffect(() => {
       window.dispatchEvent(new Event('resize'));
     }, []);
+
+    const windowOf = (id: string): MenuWindow | undefined => {
+      const task = byId.get(`window:${id}`);
+      if (!task) return undefined;
+      const { title, minimised, app } = task;
+      if (app)
+        return {
+          title,
+          minimised,
+          maximised: app.maximised,
+          app: app.urn,
+          actions: {
+            ...outer,
+            ...(!minimised && { 'minimise-window': app.minimise }),
+            ...(!minimised && !app.maximised && { 'maximise-window': () => app.maximise(true) }),
+            ...((minimised || app.maximised) && { 'restore-window': () => (minimised ? app.show() : app.maximise(false)) }),
+            'close-window': app.close,
+            refresh: app.reload,
+          },
+        };
+      const item = windows.find(({ key }) => stackId(key) === id);
+      if (!item) return undefined;
+      const fixed = Boolean(looks[windowName(item)]?.fixed);
+      return { title, minimised, maximised: item.maximised, actions: { ...outer, ...windowActionsOf(item, workspace, { small, fixed, client }) } };
+    };
 
     const host: TemplateHost = {
       asset,
@@ -263,6 +277,7 @@ export function createThemeShell({
             return (
               <button
                 {...shared}
+                data-task={task.id.slice('window:'.length)}
                 data-active={task.active}
                 data-minimised={task.minimised || undefined}
                 data-minimized-app={task.app && task.minimised ? task.app.urn : undefined}
@@ -295,7 +310,7 @@ export function createThemeShell({
       },
     };
     return (
-      <ShellActionsContext value={actions}>
+      <>
         <div
           ref={listsWindows ? place : undefined}
           className="theme-shell"
@@ -315,8 +330,9 @@ export function createThemeShell({
         <div className="shell-search-place" data-search-place inert>
           <CommandSearch />
         </div>
+        <RightClick menus={menus} host={host} windowOf={windowOf} />
         {question}
-      </ShellActionsContext>
+      </>
     );
   };
 }

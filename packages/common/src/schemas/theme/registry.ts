@@ -45,7 +45,15 @@ type Part = {
   /** What browsers or libraries draw themselves. Each gets a rule of its own, because one unknown name drops the whole rule. */
   selectors?: readonly string[];
   /** Orbis gives it its behaviour in a template. Without it the part is for theme.css only. */
-  template?: { in: readonly TemplateName[]; within?: ListName; once?: true; control?: true; attributes?: readonly PartAttribute[] };
+  template?: {
+    in: readonly TemplateName[];
+    within?: ListName;
+    once?: true;
+    control?: true;
+    attributes?: readonly PartAttribute[];
+    /** It only works with this part inside it, or with an action of its own. */
+    opens?: 'menu' | 'start.flyout';
+  };
   /** What kind="..." can say. Each is a state too. The first one counts when nothing is written, unless the part also exists without a kind. */
   kinds?: readonly StateName[];
   plain?: true;
@@ -67,6 +75,10 @@ export const templateNames = [
   'startup',
   'shutdown',
   'question',
+  'menu.app',
+  'menu.desktop',
+  'menu.taskbar',
+  'menu.window',
   'page.home',
   'page.apps',
   'page.store',
@@ -89,6 +101,7 @@ export const blockAttributes = [
   'warning',
   'error',
   'off',
+  'checked',
   'full',
   'items',
   'marked',
@@ -103,6 +116,7 @@ export const templatesToCome: readonly TemplateName[] = ['page.home', 'page.apps
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
 const themeOnly = signedIn.filter((name) => name !== 'widget');
+export const menuTemplates = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as const satisfies readonly TemplateName[];
 
 export const pieces = {
   icon: 'Its picture.',
@@ -197,6 +211,10 @@ export const states = {
   servers: ':is([data-tray="servers"])',
   apps: ':is([data-tray="apps"])',
   leave: ':is([data-tray="leave"])',
+  link: ':is([data-source="link"])',
+  new: ':is([data-new="true"])',
+  update: ':is([data-update="true"])',
+  default: ':is([data-kind="default"])',
   'add-link': ':is([data-dialog="add-link"])',
   install: ':is([data-dialog="install"])',
   uninstall: ':is([data-dialog="uninstall"])',
@@ -206,6 +224,7 @@ const shell = ['shell'] as const;
 const start = ['start'] as const;
 const bars = ['shell', 'start'] as const;
 const frame = ['window'] as const;
+const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as const;
 const anywhere = templateNames;
 const item = ['icon', 'label', 'detail'] as const;
 const status = ['running', 'stopped', 'busy', 'paused', 'failed'] as const;
@@ -220,7 +239,7 @@ const named = {
   'desktop.icons': { about: 'The area that holds the icons of the desktop.', template: { in: shell } },
   'desktop.icon': {
     about: 'One icon on the desktop.',
-    states: ['selected', 'dragging', ...status],
+    states: ['selected', 'dragging', 'app', 'link', ...status],
     pieces: ['icon', 'label'],
     template: { in: shell, control: true, attributes: ['action', 'target'] },
   },
@@ -266,10 +285,22 @@ const named = {
   'start.footer': { about: 'The bottom of the start menu.', template: { in: start } },
   'start.item': {
     about: 'One entry of the start menu.',
-    states: ['highlighted', ...status],
+    states: ['highlighted', 'warning', 'new', 'update', ...status],
     pieces: item,
     essential: true,
     template: { in: bars, control: true, attributes: ['action', 'target'] },
+  },
+  'start.folder': {
+    about: 'An entry of the start menu that opens a start.flyout to its side.',
+    states: ['open', 'highlighted'],
+    pieces: ['icon', 'label'],
+    essential: true,
+    template: { in: start, control: true, opens: 'start.flyout' },
+  },
+  'start.flyout': {
+    about: 'What a start.folder opens. It can hold folders too. A long one goes on in a second column.',
+    essential: true,
+    template: { in: start },
   },
   'start.all': {
     about: 'Opens the list of all apps.',
@@ -303,14 +334,17 @@ const named = {
   'toolbar.separator': { about: 'A line between tools.' },
   'status.cell': { about: 'One fact in the status bar.' },
 
-  menu: { about: 'A drop-down or context menu.', essential: true },
+  menu: { about: 'A drop-down or context menu. Inside a menu.item it is a submenu.', essential: true, template: { in: menus } },
   'menu.item': {
-    about: 'One line of a menu.',
-    states: ['highlighted', 'checked', 'disabled', 'danger'],
+    about: 'One line of a menu, with an action or a menu inside it. off greys it, checked ticks it, [default] is the bold one a double click does.',
+    states: ['highlighted', 'checked', 'disabled', 'danger', 'open', 'default'],
+    kinds: ['default'],
+    plain: true,
     pieces: ['icon', 'label', 'shortcut'],
     essential: true,
+    template: { in: menus, control: true, attributes: ['action', 'target', 'off', 'checked'], opens: 'menu' },
   },
-  'menu.separator': { about: 'A line between the entries of a menu.' },
+  'menu.separator': { about: 'A line between the entries of a menu.', template: { in: menus } },
   tooltip: {
     about: 'The values at the pointer in a chart, and the help behind a question mark. Nothing else has one.',
     selectors: [':is([part~="tooltip"],.react-tooltip)'],
@@ -625,6 +659,8 @@ export type ModuleName = keyof typeof modules;
 
 const sequences = ['startup', 'shutdown'] as const;
 const ask = ['question'] as const;
+const ofApp = ['menu.app'] as const;
+const ofWindow = ['menu.window'] as const;
 
 type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; values?: readonly string[] };
 /** Values for {braces}, if and progress. A theme gets the ones marked for its template, a widget asks for them in widget.json. */
@@ -635,8 +671,20 @@ export const data = {
   'user.name': { type: 'text', in: templateNames.filter((name) => name !== 'login'), about: 'The signed-in account.' },
   'clock.time': { type: 'time', in: templateNames, about: 'The time, in the format of the viewer.' },
   'clock.date': { type: 'date', in: templateNames, about: 'The date, in the format of the viewer.' },
-  'window.title': { type: 'text', in: frame, about: 'The name of the page or app in the window.' },
+  'window.title': { type: 'text', in: ['window', 'menu.window'], about: 'The name of the page or app in the window.' },
   'window.icon': { type: 'image', in: frame, about: 'Its icon.' },
+  'window.minimised': { type: 'flag', in: ofWindow, about: 'The window is minimised.' },
+  'window.maximised': { type: 'flag', in: ofWindow, about: 'The window fills the space.' },
+  'app.title': { type: 'text', in: ofApp, about: 'The name of the app this is about.' },
+  'app.icon': { type: 'image', in: ofApp, about: 'Its logo.' },
+  'app.status': { type: 'text', in: ofApp, about: 'What it is doing, such as running or stopped.' },
+  'app.category': { type: 'text', in: ofApp, about: 'Its first category.' },
+  'app.version': { type: 'text', in: ofApp, about: 'The version that is installed.' },
+  'app.running': { type: 'flag', in: ofApp, about: 'It runs.' },
+  'app.stopped': { type: 'flag', in: ofApp, about: 'It is stopped.' },
+  'app.update': { type: 'flag', in: ofApp, about: 'It has an update.' },
+  'app.pinned': { type: 'flag', in: ofApp, about: 'The account has pinned it.' },
+  'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
   'window.address': { type: 'text', in: frame, about: 'Where the page is, for example Settings › Security.' },
   'question.title': { type: 'text', in: ask, about: 'What is asked.' },
   'question.text': { type: 'text', in: ask, about: 'The explanation. Can be absent.' },
@@ -700,6 +748,18 @@ export const belongsTo = (entry: object, template: TemplateName) =>
 /** What a widget may ask for. */
 export const widgetData = (Object.keys(data) as DataName[]).filter((name) => belongsTo(data[name], 'widget'));
 
+const appFields = {
+  title: 'text',
+  icon: 'image',
+  status: 'text',
+  detail: 'text',
+  category: 'text',
+  version: 'text',
+  new: 'flag',
+  update: 'flag',
+  pinned: 'flag',
+  running: 'flag',
+} as const;
 /** Lists for <repeat>. Inside one, its fields are used by their short name: {title}. */
 export const lists = {
   windows: { about: 'Open windows, in the order they were opened.', limit: 40, fields: { title: 'text', icon: 'image' } },
@@ -707,10 +767,13 @@ export const lists = {
   apps: {
     about: 'Installed apps that can be opened.',
     limit: 60,
-    fields: { title: 'text', icon: 'image', status: 'text', detail: 'text', level: 'level', off: 'flag' },
+    fields: { ...appFields, level: 'level', off: 'flag' },
   },
   results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
-  pinned: { about: 'Apps the account has pinned.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
+  pinned: { about: 'Apps the account has pinned.', limit: 60, fields: appFields },
+  frequent: { about: 'Apps opened in this browser, the latest first.', limit: 20, fields: appFields },
+  categories: { about: 'Categories that have an installed app.', limit: 20, fields: { title: 'text', icon: 'image', count: 'number' } },
+  links: { about: 'External links.', limit: 60, fields: { title: 'text', icon: 'image', detail: 'text' } },
   attention: { about: 'Apps that need attention, and why.', limit: 20, fields: { title: 'text', icon: 'image', reason: 'text' } },
   updates: { about: 'What can be updated.', limit: 30, fields: { title: 'text', icon: 'image', version: 'text' } },
   tasks: {
@@ -748,14 +811,34 @@ export const lists = {
 export type ListName = keyof typeof lists;
 
 /** Lists only a theme can show. A widget can stand where there are no windows and no search. */
-export const shellLists: readonly ListName[] = ['windows', 'pages', 'results', 'pinned'];
+export const shellLists: readonly ListName[] = ['windows', 'pages', 'results', 'pinned', 'frequent', 'categories', 'links'];
+/** Lists whose entries are apps. An action for an app needs no target inside them. */
+export const appLists: readonly string[] = ['apps', 'pinned', 'frequent'];
 
 /** Everything a click may do. Orbis asks for confirmation wherever a person would be asked too. */
 export const actions = {
   'open-page': { target: 'page or module', about: 'Opens a page, or one of its categories.' },
-  'open-app': { target: 'app', about: 'Opens an installed app.' },
+  'open-app': { target: 'app', about: 'Opens an installed app the way the account chose.' },
+  'open-app-tab': { target: 'app', about: 'Opens it in a new tab of the browser.' },
+  'open-app-beside': { target: 'app', about: 'Opens it in one half of the screen, beside another app.' },
+  'open-app-full': { target: 'app', about: 'Opens it in a window that fills the space.' },
+  'reload-app': { target: 'app', about: 'Loads an open app again.' },
+  'copy-app-address': { target: 'app', about: 'Copies the address of an app.' },
+  'app-details': { target: 'app', about: 'Shows everything about an app.' },
+  'app-settings': { target: 'app', about: 'Opens the settings of an app.' },
+  'app-logs': { target: 'app', about: 'Shows the logs of an app.' },
+  'app-backups': { target: 'app', about: 'Shows the backups of an app.' },
   'start-app': { target: 'app', about: 'Starts an installed app.' },
   'stop-app': { target: 'app', about: 'Stops an installed app after a question.' },
+  'restart-app': { target: 'app', about: 'Restarts an app after a question.' },
+  'update-app': { target: 'app', about: 'Updates an app after showing what changes.' },
+  'uninstall-app': { target: 'app', about: 'Removes an app after a question.' },
+  'pin-app': { target: 'app', about: 'Pins an app.' },
+  'unpin-app': { target: 'app', about: 'Takes the pin away.' },
+  'install-app': { target: 'app', about: 'Shows an app of the store, ready to install.' },
+  'add-app': { target: null, about: 'Adds an app that is in no store.' },
+  'add-link': { target: null, about: 'Adds an external link.' },
+  'open-link': { target: 'link', about: 'Opens an external link in a new tab. Only inside <repeat items="links">.' },
   search: { target: null, about: 'Opens the search.' },
   'log-out': { target: null, about: 'Ends the session.' },
   'switch-mode': { target: null, about: 'Changes between light and dark.' },
@@ -763,8 +846,39 @@ export const actions = {
   'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
   'open-sentinel': { target: null, about: 'Opens Sentinel. Always reachable, also when no template places it.' },
   'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
+  'cascade-windows': { target: null, about: 'Lays the open windows on top of each other, each a little further down.' },
+  'tile-windows-down': { target: null, about: 'Puts the open windows below each other.' },
+  'tile-windows-across': { target: null, about: 'Puts the open windows beside each other.' },
+  'minimise-window': { target: null, about: 'Minimises this window.' },
+  'maximise-window': { target: null, about: 'Lets this window fill the space.' },
+  'restore-window': { target: null, about: 'Gives this window its size back, or brings it back.' },
+  'close-window': { target: null, about: 'Closes this window.' },
+  refresh: { target: null, about: 'Reads everything on this page again. On the desktop, everywhere.' },
 } as const satisfies Record<string, { target: string | null; about: string }>;
 export type ActionName = keyof typeof actions;
+/** What Orbis offers for an installed app. What a menu.app.html leaves out, Orbis adds at its end, so that no theme loses a function. */
+export const appActions = [
+  'open-app',
+  'open-app-tab',
+  'open-app-beside',
+  'open-app-full',
+  'reload-app',
+  'copy-app-address',
+  'app-details',
+  'app-settings',
+  'app-logs',
+  'app-backups',
+  'start-app',
+  'stop-app',
+  'restart-app',
+  'update-app',
+  'pin-app',
+  'unpin-app',
+  'uninstall-app',
+] as const satisfies readonly ActionName[];
+export type AppActionName = (typeof appActions)[number];
+/** They only work where there is a window around them. */
+export const windowActions: readonly ActionName[] = ['minimise-window', 'maximise-window', 'restore-window', 'close-window'];
 /** Orbis itself is not there while these templates show, so nothing else would work. */
 export const sessionActions: readonly ActionName[] = ['open-sentinel'];
 
@@ -772,6 +886,7 @@ export const slots = {
   windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
   tray: { in: ['shell'], required: false, about: 'Status controls Orbis adds by itself.' },
   apps: { in: ['start'], required: false, about: 'The searchable list of apps.' },
+  programs: { in: ['start'], required: false, about: 'A start.folder for every category of installed apps. It can stand inside a start.flyout.' },
   questions: { in: ['window'], required: false, about: 'Where a question in a bar stands. Without it that is above the page.' },
   messages: {
     in: ['shell'],
@@ -965,8 +1080,10 @@ export const ownLimits = {
   text: { minimum: 10, maximum: 24, about: 'Size of text.' },
   heading: { minimum: 10, maximum: 40, about: 'Size of headings.' },
   shadow: { about: 'false takes the soft shadows away.' },
+  letters: { about: 'false writes with normal letter spacing, and only in weight 400 or 700.' },
 } as const;
-export type OwnLimits = { [Name in Exclude<keyof typeof ownLimits, 'shadow'>]?: number } & { shadow?: boolean };
+type LimitFlag = 'shadow' | 'letters';
+export type OwnLimits = { [Name in Exclude<keyof typeof ownLimits, LimitFlag>]?: number } & { [Name in LimitFlag]?: boolean };
 
 export const windowBars = ['menubar', 'toolbar', 'address', 'status'] as const;
 export type WindowBar = (typeof windowBars)[number];

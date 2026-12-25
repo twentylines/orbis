@@ -42,6 +42,7 @@
   cursor: pointer;
 }
 .shell-control[part~="start.item"],
+.shell-control[part~="start.folder"],
 .shell-control[part~="start.all"] {
   display: flex;
   align-items: center;
@@ -77,6 +78,22 @@
   max-height: inherit;
   overflow-y: auto;
   overscroll-behavior: contain;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+.start-flyouts {
+  display: contents;
+}
+.start-flyout {
+  position: fixed;
+  z-index: 1;
+  display: grid;
+  grid-auto-flow: column;
+  align-content: start;
+  box-sizing: border-box;
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: auto;
   color: var(--desktop-ink);
   background: var(--desktop-surface-solid, var(--desktop-surface));
 }
@@ -209,6 +226,21 @@ body:has(.theme-shell) .desktop-search-query {
 [part~="window.address.icon"] {
   width: 16px;
   height: 16px;
+}
+.right-click-spot {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
+[part~="menu.item"][data-kind="default"] {
+  font-weight: 700;
+}
+.right-click-menu [part~="menu.separator"]:is(:first-child, :last-child),
+.right-click-menu [part~="menu.separator"] + [part~="menu.separator"] {
+  display: none;
+}
+[part~="tray.item.count"] {
+  font-size: 11px;
 }
 .shell-messages {
   display: none;

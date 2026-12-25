@@ -1,6 +1,8 @@
 import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
   actions,
+  appActions,
+  appLists,
   belongsTo,
   contractVersion,
   currentName,
@@ -53,6 +55,7 @@ export type Block = {
   /** The most serious one that holds counts. */
   tones?: { tone: Tone; test: 'above' | 'below'; than: number }[];
   off?: { value: string };
+  checked?: { value: string };
   /** The number that counts as full. */
   full?: Known<number>;
   /** The list a chart draws. Its value and label are fields of it. */
@@ -93,6 +96,10 @@ type Open = {
   children: TemplateNode[];
   finish: (children: TemplateNode[]) => TemplateNode | null;
   control: boolean;
+  /** Without an action it does nothing unless this stands inside it. */
+  opens?: PartName;
+  /** Buttons may stand in it although it stands in one. */
+  panel?: boolean;
   progress?: boolean;
   named?: boolean;
   /** The one reason a session template stands for here. */
@@ -127,7 +134,7 @@ const allowedAttributes: Record<string, readonly string[]> = {
 const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if'];
 const amounts: readonly ValueType[] = ['percent', 'number', 'bytes', 'rate', 'duration', 'temperature'];
 const moments: readonly ValueType[] = ['time', 'hour'];
-const openable = ['pages', 'apps', 'pinned', 'results'];
+const openable = ['pages', ...appLists, 'results', 'links'];
 const replacements: Record<string, string> = {
   script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
   style: 'Put the rules into the css file.',
@@ -250,6 +257,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   }
 
   const around = () => stack.findLast(({ repeat }) => repeat)?.repeat;
+  /** A flyout or menu inside a button is a place of its own again. */
+  const inButton = () => {
+    const holder = stack.findLastIndex(({ control }) => control);
+    return holder >= 0 && !stack.slice(holder).some(({ panel }) => panel);
+  };
   const fields = (list = around()) => (list ? (lists[list]?.fields ?? {}) : {});
   const typeOf = (value: string, list?: string) => own(fields(list), value) ?? own(values, value)?.type;
   const checkValue = (value: string, place: Place, within?: string): string | null => {
@@ -417,9 +429,10 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           else refuse(entry, `${name} needs above or below and a number.`, `Write for example ${name}="above 90".`);
           break;
         }
-        case 'off': {
+        case 'off':
+        case 'checked': {
           const found = field(entry, value ?? written, ['flag'], 'yes or no');
-          if (found) block.off = { value: found };
+          if (found) block[name] = { value: found };
           break;
         }
         case 'full': {
@@ -534,7 +547,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(place, `"${part}" can only be there once.`, 'Remove the others.');
         return null;
       }
-      if (partRules.control && stack.some(({ control }) => control)) {
+      if (partRules.control && inButton()) {
         report(place, 'A button cannot stand inside another button.', 'Move it next to the other one.');
         return null;
       }
@@ -555,7 +568,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(given.get('action') ?? given.get('target') ?? tag, `Here "${part}" opens its entry of the list.`, 'Remove action and target.');
         return null;
       }
-      if (partRules.attributes?.includes('action') && !entry) {
+      const opens = partRules.opens;
+      if (partRules.attributes?.includes('action') && !entry && !(opens && !given.has('action') && !given.has('target'))) {
         const written = given.get('action');
         if (written?.value) written.value = currentName('action', written.value, api);
         const chosen = choice('action', sequence ? sessionActions : (Object.keys(actions) as ActionName[]));
@@ -563,18 +577,23 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        const app = kind === 'app' && (inside === 'apps' || inside === 'pinned');
+        const app = (kind === 'app' && (name === 'menu.app' || appLists.includes(inside ?? ''))) || (kind === 'link' && inside === 'links');
         if (chosen === 'open-page') opensPages = true;
         if (kind && !to?.value && !app) {
           report(
             written ?? tag,
             `"${chosen}" needs target="...".`,
-            kind === 'app' ? 'Write the id of the app, or use it inside <repeat items="apps">.' : 'Write a page such as target="store".',
+            kind === 'app'
+              ? 'Write the id of the app, or use it inside <repeat items="apps">.'
+              : kind === 'link'
+                ? 'Use it inside <repeat items="links">.'
+                : 'Write a page such as target="store".',
           );
           return null;
         }
         if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
-        if (kind && to?.value) {
+        if (kind === 'link' && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
+        else if (kind && to?.value) {
           if (kind === 'app') {
             if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {
               report(to, `"${to.value}" is not the id of an app.`, 'Write it as the store shows it in the address, for example "jellyfin:runtipi".');
@@ -621,6 +640,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       value ??= shown;
       return {
         control: Boolean(partRules.control),
+        ...(opens && !action && { opens }),
+        panel: part === 'menu' || part === 'start.flyout',
         progress: part === 'progress',
         named: part === 'power.wake',
         finish: (children) => ({
@@ -706,7 +727,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       }
       const slot = choice('name', available);
       if (!slot) return null;
-      if (usedSlots.has(slot) || stack.some(({ repeat, control }) => repeat || control)) {
+      if (usedSlots.has(slot) || inButton() || stack.some(({ repeat }) => repeat)) {
         report(tag, `The slot "${slot}" can only be there once, outside of lists and buttons.`, 'Remove the others.');
         return null;
       }
@@ -838,6 +859,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const finish = (open: Open) => {
     const node = open.finish(open.children);
     if (node) (stack.at(-1)?.children ?? top).push(node);
+    if (open.opens && node && !holdsPart(open.children, open.opens))
+      report(open.tag, 'Nothing happens here when somebody presses it.', `Give it action="...", or put <part name="${open.opens}"> inside it.`);
     if (open.repeat && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
     if (open.control && !open.named && node?.type === 'part' && !node.block?.label && !hasText(node.children))
@@ -916,6 +939,17 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       ['window.controls', 'Add <part name="window.controls"/>. Orbis puts the buttons there.'],
     ] as const)
       if (!usedParts.has(part)) report(end, `This window has no "${part}".`, fix);
+  if (name === 'menu.app') {
+    const offered = new Set(actionsIn(top));
+    const missing = appActions.filter((action) => !offered.has(action));
+    if (missing.length)
+      report(
+        end,
+        `This menu does not offer ${missing.join(', ')}.`,
+        'Orbis adds them at the end of it, so that nothing is lost. Add them where they fit best.',
+        'warning',
+      );
+  }
   if (name === 'shutdown' && !usedParts.has('power.wake'))
     report(
       end,
@@ -940,6 +974,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   }
   return result();
 }
+
+const actionsIn = (nodes: readonly TemplateNode[]): string[] =>
+  nodes.flatMap((node) => ('children' in node ? [...(node.type === 'part' && node.action ? [node.action] : []), ...actionsIn(node.children)] : []));
+
+const holdsPart = (nodes: readonly TemplateNode[], name: PartName): boolean =>
+  nodes.some((node) => (node.type === 'part' && node.name === name) || (node.type === 'if' && holdsPart(node.children, name)));
 
 function hasText(nodes: readonly TemplateNode[]): boolean {
   return nodes.some((node) => {

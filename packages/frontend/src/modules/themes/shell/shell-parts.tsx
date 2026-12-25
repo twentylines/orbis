@@ -12,10 +12,23 @@ export function pressOf({ press, row }: Pick<Part, 'press' | 'row'>, host: Pick<
   const id = typeof row?.id === 'string' ? row.id : '';
   const target = id.slice(id.indexOf(':') + 1);
   if (id.startsWith('page:')) return host.press({ action: 'open-page', target });
+  if (id.startsWith('link:')) return host.press({ action: 'open-link', target });
   return id.startsWith('app:') ? host.press({ action: 'open-app', target }) : undefined;
 }
 
-export const statusOf = (row?: WidgetRow) => (typeof row?.status === 'string' ? { 'data-status': row.status } : {});
+const steady = ['running', 'stopped', 'missing', 'failed', 'paused'];
+/** What an entry stands for and how that is doing, as the states of its part. */
+export function statusOf(row?: WidgetRow) {
+  const id = typeof row?.id === 'string' ? row.id : '';
+  const status = typeof row?.status === 'string' ? (steady.includes(row.status) ? row.status : 'busy') : undefined;
+  return {
+    ...(status && { 'data-status': status }),
+    ...(id.startsWith('app:') && { 'data-app': id.slice(4), 'data-source': 'app' }),
+    ...(id.startsWith('link:') && { 'data-source': 'link' }),
+    ...(row?.new === true && { 'data-new': true }),
+    ...(row?.update === true && { 'data-update': true }),
+  };
+}
 
 /** An entry that cannot be used here is left out. */
 export function StartItem({ node, open, children }: { node: Part; open: (() => void) | undefined; children: ReactNode }) {

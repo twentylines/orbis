@@ -1,4 +1,5 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Look } from '../active-look';
@@ -18,10 +19,11 @@ const world = vi.hoisted(() => ({
 vi.mock('@/desktop/app-launcher', () => ({
   AppLauncherProvider: () => null,
   MinimizedApps: () => <i>minimised apps</i>,
+  useOpenedApps: () => ({}),
   useOpenApps: () => ({ apps: world.apps, place: () => undefined }),
 }));
 vi.mock('@/desktop/app-window-area', () => ({ useAppWindowArea: () => ({ x: 0, y: 0, width: world.width, height: 700 }) }));
-vi.mock('@/desktop/window-stack', () => ({ useTopWindow: () => world.top, startWindowStack: () => undefined }));
+vi.mock('@/desktop/window-stack', () => ({ useTopWindow: () => world.top, startWindowStack: () => undefined, windowOrder: () => [] }));
 vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, ClusterSwitcher: () => null, ClusterProvider: () => null }));
 vi.mock('@/desktop/command-search', () => ({ CommandSearch: () => null }));
 vi.mock('@/desktop/desktop-task-link', () => ({ DesktopTaskLink: () => null }));
@@ -48,6 +50,7 @@ vi.mock('@/modules/widgets/template-actions', async () => {
   const ShellActionsContext = createContext<Record<string, () => void>>({});
   return {
     ShellActionsContext,
+    AskAppContext: createContext(null),
     useTemplateActions: (given?: Record<string, () => void>) => {
       const around = useContext(ShellActionsContext);
       return {
@@ -76,14 +79,17 @@ const shellOf = (shell = bar, start?: string, corner = false) => {
     corner,
   });
 };
+const client = new QueryClient();
 const around = (Shell: ReturnType<typeof shellOf> | undefined, windows: PageWindow[] = none, logOut = vi.fn(async () => undefined)) => (
-  <Around
-    look={{ id: 'hills', theme: { identity: 'hills@1', shell: Shell } } as unknown as Look}
-    workspace={workspace as unknown as PageWorkspace}
-    windows={windows}
-    ending={false}
-    logOut={logOut}
-  />
+  <QueryClientProvider client={client}>
+    <Around
+      look={{ id: 'hills', theme: { identity: 'hills@1', shell: Shell } } as unknown as Look}
+      workspace={workspace as unknown as PageWorkspace}
+      windows={windows}
+      ending={false}
+      logOut={logOut}
+    />
+  </QueryClientProvider>
 );
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 

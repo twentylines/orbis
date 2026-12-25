@@ -32,6 +32,7 @@ export type DrawnBlock = {
   tint?: string;
   tone?: Tone;
   off?: true;
+  checked?: boolean;
   label?: string;
   detail?: string;
   number?: string;
@@ -200,6 +201,7 @@ function drawBlock(
     ...(tint && { tint }),
     ...(tone && { tone }),
     ...(block.off && find(block.off.value) === true && { off: true as const }),
+    ...(block.checked && { checked: find(block.checked.value) === true }),
     ...(label && { label }),
     ...(block.detail && { detail: write(block.detail) }),
   };

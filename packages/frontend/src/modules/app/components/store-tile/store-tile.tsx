@@ -51,6 +51,7 @@ export function StoreTile({
     <div className="orbis-store-product">
       <Link
         part="card app"
+        data-app={app.urn}
         {...(pending ? { 'data-status': 'busy' } : undefined)}
         data-state={preview?.split && selected ? 'active' : undefined}
         ref={visible ? preview?.onCardMount : undefined}

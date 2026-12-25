@@ -1,17 +1,21 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { UNSAFE_LocationContext, UNSAFE_RouteContext } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
+import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
 import { useAppWindowGeometry } from '@/desktop/app-window-geometry';
 import type { ResizeEdge } from '@/desktop/app-window-layout';
 import { DraftsContext, PageFrameContext, type CategoryView, type PageFrame } from '@/desktop/page-frame';
 import type { WindowArea } from '@/desktop/window-geometry';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { ShellActionsContext } from '@/modules/widgets/template-actions';
 import { useLook } from '../active-look';
 import { pageDetails } from './page-registry';
-import { stackId, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
+import { stackId, windowName, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
+import { windowActionsOf } from './workspace-actions';
 import { WindowTitleContext } from './window-title';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from './window-parts';
 import { firstWindowDepth, topWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
@@ -21,9 +25,17 @@ const noRoute = { outlet: null, matches: [], isDataRoute: false };
 const step = 32;
 
 /** New windows start a little further down and right, and begin again at the top after a few. */
-export function firstBounds(area: WindowArea, order: number, narrow: boolean): DesktopWindowBounds {
-  const width = Math.min(area.width, narrow ? 760 : 1180, Math.max(420, Math.round(area.width * (narrow ? 0.55 : 0.74))));
-  const height = Math.min(area.height, narrow ? 640 : 820, Math.max(300, Math.round(area.height * (narrow ? 0.72 : 0.84))));
+export function firstBounds(
+  area: WindowArea,
+  order: number,
+  narrow: boolean,
+  wanted: Pick<WindowLook, 'width' | 'height'> = {},
+): DesktopWindowBounds {
+  const width = Math.min(area.width, wanted.width ?? Math.min(narrow ? 760 : 1180, Math.max(420, Math.round(area.width * (narrow ? 0.55 : 0.74)))));
+  const height = Math.min(
+    area.height,
+    wanted.height ?? Math.min(narrow ? 640 : 820, Math.max(300, Math.round(area.height * (narrow ? 0.72 : 0.84)))),
+  );
   const steps = Math.max(1, Math.min(8, Math.floor((area.height - height) / step) + 1, Math.floor((area.width - width) / step) + 1));
   const shift = (order % steps) * step;
   return { x: area.x + Math.min(area.width - width, 24 + shift), y: area.y + Math.min(area.height - height, shift), width, height };
@@ -56,7 +68,7 @@ function PlainFrame(props: FrameProps) {
         data-active={active}
         {...(small ? {} : handle)}
         onDoubleClick={(event) => {
-          if (!small && !(event.target as HTMLElement).closest('button')) workspace.maximise(item.key, !maximised);
+          if (!small && !props.look?.fixed && !(event.target as HTMLElement).closest('button')) workspace.maximise(item.key, !maximised);
         }}
       >
         <span part="window.icon" className="page-window-icon" aria-hidden="true">
@@ -82,7 +94,9 @@ export const PageWindow = memo(function PageWindow({
   area: WindowArea;
   categories: CategoryView;
 }) {
-  const { key: id, page, category, title, handle, minimised } = item;
+  const { key: id, page, category, title, handle, minimised, arranged } = item;
+  const look = useLook();
+  const own = look?.theme?.windows?.[windowName(item)];
   const active = useTopWindow() === stackId(id);
   const depth = useWindowDepth(stackId(id));
   const titleId = useId();
@@ -91,22 +105,31 @@ export const PageWindow = memo(function PageWindow({
   const [question] = useState(newQuestion);
   const lastFocus = useRef<HTMLElement | null>(null);
   const [wide, setWide] = useState(true);
-  const [saved, setSaved] = useState(() => item.bounds ?? firstBounds(area, item.order, category !== undefined));
+  const [saved, setSaved] = useState(() => {
+    const first = firstBounds(area, item.order, category !== undefined, own);
+    return item.bounds ? { ...item.bounds, ...(own?.fixed && { width: first.width, height: first.height }) } : first;
+  });
   useEffect(() => workspace.placed(id, saved), [workspace, id, saved]);
   const small = area.width < 760;
-  const maximised = item.maximised || small;
+  const maximised = (item.maximised && !own?.fixed) || small;
   const geometry = useAppWindowGeometry({
     area,
     mode: maximised ? 'maximized' : 'floating',
     ratio: 0.5,
     saved,
     canSnap: false,
+    minimum: own && { width: Math.min(420, own.width ?? 420), height: Math.min(300, own.height ?? 300) },
     moveTarget: frame,
     save: setSaved,
     place: (mode) => workspace.maximise(id, mode === 'maximized'),
     onDetachChange: () => undefined,
   });
   const { x, y, width, height } = geometry.bounds;
+  const put = useRef(geometry.put);
+  put.current = geometry.put;
+  useEffect(() => {
+    if (arranged) put.current(arranged);
+  }, [arranged]);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -129,70 +152,81 @@ export const PageWindow = memo(function PageWindow({
   const drafts = useMemo(() => workspace.drafts(id, title), [workspace, id]);
   const inUse = useCallback(() => topWindow() === stackId(id), [id]);
   const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse }), [wide, categories, category, inUse]);
-  const look = useLook();
   const Frame = look?.theme?.window ?? PlainFrame;
-  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, handle: geometry.move, body, question };
+  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question };
+
+  const client = useQueryClient();
+  const outer = useContext(ShellActionsContext);
+  const { maximised: filled } = item;
+  const fixed = Boolean(own?.fixed);
+  const actions = useMemo(
+    () => ({ ...outer, ...windowActionsOf({ key: id, minimised, maximised: filled }, workspace, { small, fixed, client }) }),
+    [outer, id, minimised, filled, workspace, small, fixed, client],
+  );
 
   return (
-    <section
-      ref={frame}
-      part="window"
-      className="page-window"
-      aria-labelledby={titleId}
-      tabIndex={-1}
-      data-focus-surface="parent"
-      data-page={category ? `${page}.${category}` : page}
-      data-active={active}
-      data-maximised={maximised || undefined}
-      data-dragging={geometry.gestureKind !== null || undefined}
-      hidden={minimised}
-      style={{ left: x, top: y, width, height, zIndex: firstWindowDepth + Math.max(0, depth ?? 0) }}
-      onPointerDownCapture={() => workspace.used(id)}
-      onFocusCapture={(event) => {
-        // A menu of this window stands elsewhere. When it closes, the keyboard passes through it once more.
-        if (event.target instanceof Element && event.target.closest('[part~="menu"]') && !event.currentTarget.contains(event.target)) return;
-        if (event.target instanceof HTMLElement && body.contains(event.target)) lastFocus.current = event.target;
-        workspace.used(id);
-      }}
-      onKeyDown={(event) => {
-        if (geometry.gestureKind) geometry.keyboard(event);
-      }}
-    >
-      <ErrorBoundary
-        key={look?.theme?.identity}
-        fallback={<PlainFrame {...frameProps} />}
-        onError={(error) => console.error('The window frame of this theme broke, so Orbis draws its own.', error)}
+    <ShellActionsContext value={actions}>
+      <section
+        ref={frame}
+        part="window"
+        className="page-window"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-focus-surface="parent"
+        data-page={category ? `${page}.${category}` : page}
+        data-window={stackId(id)}
+        data-active={active}
+        data-maximised={maximised || undefined}
+        data-dragging={geometry.gestureKind !== null || undefined}
+        hidden={minimised}
+        style={{ left: x, top: y, width, height, zIndex: firstWindowDepth + Math.max(0, depth ?? 0) }}
+        onPointerDownCapture={() => workspace.used(id)}
+        onFocusCapture={(event) => {
+          // A menu of this window stands elsewhere. When it closes, the keyboard passes through it once more.
+          if (event.target instanceof Element && event.target.closest('[part~="menu"]') && !event.currentTarget.contains(event.target)) return;
+          if (event.target instanceof HTMLElement && body.contains(event.target)) lastFocus.current = event.target;
+          workspace.used(id);
+        }}
+        onKeyDown={(event) => {
+          if (geometry.gestureKind) geometry.keyboard(event);
+        }}
       >
-        <Frame {...frameProps} />
-      </ErrorBoundary>
-      {createPortal(
-        // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the label is the control.
-        <div
-          part="page"
-          className="desktop-main"
-          data-page={category ? `${page}.${category}` : page}
-          onClick={(event) => clickOwnField(event, event.currentTarget)}
+        <ErrorBoundary
+          key={look?.theme?.identity}
+          fallback={<PlainFrame {...frameProps} />}
+          onError={(error) => console.error('The window frame of this theme broke, so Orbis draws its own.', error)}
         >
-          <PageFrameContext.Provider value={pageFrame}>
-            <DraftsContext.Provider value={drafts}>
-              <WindowVisibilityContext.Provider value={!minimised}>
-                <WindowTitleContext.Provider value={title}>
-                  <UNSAFE_RouteContext.Provider value={noRoute}>
-                    <UNSAFE_LocationContext.Provider value={null as never}>
-                      <RouterProvider router={handle.router} />
-                    </UNSAFE_LocationContext.Provider>
-                  </UNSAFE_RouteContext.Provider>
-                </WindowTitleContext.Provider>
-              </WindowVisibilityContext.Provider>
-            </DraftsContext.Provider>
-          </PageFrameContext.Provider>
-        </div>,
-        body,
-      )}
-      {maximised
-        ? null
-        : edges.map((edge) => <div key={edge} className="page-window-resize" data-edge={edge} aria-hidden="true" {...geometry.resize(edge)} />)}
-    </section>
+          <Frame {...frameProps} />
+        </ErrorBoundary>
+        {createPortal(
+          // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the label is the control.
+          <div
+            part="page"
+            className="desktop-main"
+            data-page={category ? `${page}.${category}` : page}
+            onClick={(event) => clickOwnField(event, event.currentTarget)}
+          >
+            <PageFrameContext.Provider value={pageFrame}>
+              <DraftsContext.Provider value={drafts}>
+                <WindowVisibilityContext.Provider value={!minimised}>
+                  <WindowTitleContext.Provider value={title}>
+                    <UNSAFE_RouteContext.Provider value={noRoute}>
+                      <UNSAFE_LocationContext.Provider value={null as never}>
+                        <RouterProvider router={handle.router} />
+                      </UNSAFE_LocationContext.Provider>
+                    </UNSAFE_RouteContext.Provider>
+                  </WindowTitleContext.Provider>
+                </WindowVisibilityContext.Provider>
+              </DraftsContext.Provider>
+            </PageFrameContext.Provider>
+          </div>,
+          body,
+        )}
+        {maximised || own?.fixed
+          ? null
+          : edges.map((edge) => <div key={edge} className="page-window-resize" data-edge={edge} aria-hidden="true" {...geometry.resize(edge)} />)}
+      </section>
+    </ShellActionsContext>
   );
 });
 

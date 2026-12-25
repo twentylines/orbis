@@ -34,7 +34,7 @@ import { appWindowReducer, appWorkspace, minimizedAppGroups, type AppLaunchReque
 import { useAppWindowArea } from './app-window-area';
 import { desktopNavigation } from './navigation';
 import { AppEmbeddingProvider } from './app-embedding';
-import { appLaunchEvent } from './app-launch-event';
+import { appLaunchEvent, reloadAppEvent } from './app-launch-event';
 import { usePlatformAccess } from './platform-access-context';
 import { allowsAppAddress, privateAppAccessMessage } from './platform-access';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
@@ -55,11 +55,22 @@ const OpenedAppsContext = createContext<OpenedApps>({});
 export const useOpenedApps = () => useContext(OpenedAppsContext);
 export const useAppLauncher = () => useContext(AppLauncherContext);
 export const MinimizedApps = () => useContext(AppTrayContext);
-export type OpenApp = { urn: string; name: string; logoUrl?: string | undefined; visible: boolean; show: () => void; minimise: () => void };
+export type OpenApp = { urn: string; name: string; logoUrl?: string | undefined; visible: boolean; show: () => void; minimise: () => void } & {
+  maximised: boolean;
+  maximise: (maximised: boolean) => void;
+  reload: () => void;
+  close: () => void;
+};
 /** For a theme that lists windows itself. `place` holds the buttons that minimised windows go to, marked with data-minimized-app. */
-const OpenAppsContext = createContext<{ apps: readonly OpenApp[]; place: (element: HTMLElement | null) => void }>({
+const OpenAppsContext = createContext<{
+  apps: readonly OpenApp[];
+  place: (element: HTMLElement | null) => void;
+  /** Opens an app beside another one or over the whole space. False where it cannot open in a window. */
+  openAs: (request: AppLaunchRequest, how: 'beside' | 'full') => boolean;
+}>({
   apps: [],
   place: () => undefined,
+  openAs: () => false,
 });
 export const useOpenApps = () => useContext(OpenAppsContext);
 
@@ -330,7 +341,7 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
       place: setTray,
       apps: launchableWindows
         .filter(({ status }) => status !== 'closing')
-        .map(({ request, status }): OpenApp => {
+        .map(({ request, status, mode }): OpenApp => {
           const visible = status === 'visible';
           return {
             urn: request.urn,
@@ -347,10 +358,32 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
               publishThemeSound('window.minimise');
               dispatch({ type: 'minimize', urn: request.urn });
             },
+            maximised: mode === 'maximized',
+            maximise: (maximised) => {
+              publishThemeSound(maximised ? 'window.maximise' : 'window.restore');
+              dispatch({ type: 'place', urn: request.urn, mode: maximised ? 'maximized' : 'floating' });
+            },
+            reload: () => window.dispatchEvent(new CustomEvent(reloadAppEvent, { detail: request.urn })),
+            close: () =>
+              discardThen([request], () => {
+                publishThemeSound('window.close');
+                dispatch({ type: 'close', urn: request.urn });
+              }),
           };
         }),
+      openAs: (request: AppLaunchRequest, how: 'beside' | 'full') => {
+        if (planRestore(request, [])?.mode !== 'window' || !openApp(request)) return false;
+        const partner = [...launchableWindows].reverse().find(({ request: { urn }, status }) => urn !== request.urn && status === 'visible');
+        dispatch({
+          type: 'place',
+          urn: request.urn,
+          mode: how === 'full' ? 'maximized' : 'right',
+          ...(how === 'beside' && partner && { partner: partner.request.urn }),
+        });
+        return true;
+      },
     }),
-    [launchableWindows, openApp],
+    [launchableWindows, openApp, planRestore],
   );
   return (
     <AppEmbeddingProvider>

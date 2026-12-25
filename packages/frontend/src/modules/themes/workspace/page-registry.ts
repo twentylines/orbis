@@ -7,7 +7,10 @@ import { taskSections } from '@/desktop/task-sections';
 
 export type PageLocation = { pathname: string; search: string; hash: string };
 export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks';
-export type WindowTarget = { key: string; page: PageId; category?: string; title: string };
+/** `app` is the address of the one app this window is about, "store/id". */
+export type WindowTarget = { key: string; page: PageId; category?: string; app?: string; title: string };
+/** What a theme says about the window of a page, of "settings.security", or of one app as "app". */
+export type WindowNames = Record<string, { title?: string } | undefined>;
 
 const pagePaths: Record<PageId, string> = {
   home: '/dashboard',
@@ -58,12 +61,20 @@ export const pageCategories: Partial<Record<PageId, Categories>> = {
   tasks: namedSection(taskSections),
 };
 
-export function windowTarget(location: PageLocation, opensInWindows: (page: PageId) => boolean): WindowTarget | null {
+/** An app whose window is its own. Its name takes the place of {app.title}. */
+export const appTitle = '{app.title}';
+const appAt = (pathname: string) => /^\/apps\/((?!servers\/)[^/]+(?:\/[^/]+)?)$/.exec(pathname)?.[1];
+
+export function windowTarget(location: PageLocation, opensInWindows: (page: PageId) => boolean, names: WindowNames = {}): WindowTarget | null {
   const page = pageAt(location.pathname);
   if (!page) return null;
-  const title = pageDetails(page)?.label ?? page;
+  const app = names.app && appAt(location.pathname);
+  if (app && app !== 'create') return { key: `app.${app}`, page, app, title: names.app?.title ?? appTitle };
+  const title = names[page]?.title ?? pageDetails(page)?.label ?? page;
   const categories = pageCategories[page];
   const current = categories && opensInWindows(page) ? categories.current(location) : null;
   const category = current && categories?.list.find(({ id }) => id === current);
-  return category ? { key: `${page}.${category.id}`, page, category: category.id, title: category.label } : { key: page, page, title };
+  return category
+    ? { key: `${page}.${category.id}`, page, category: category.id, title: names[`${page}.${category.id}`]?.title ?? category.label }
+    : { key: page, page, title };
 }

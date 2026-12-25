@@ -26,6 +26,7 @@ const isControl = (prop: string, value: string) => {
   // What only has to be so high at least still grows with its content.
   return size !== undefined && size >= 28 && size <= (prop.startsWith('min-') ? 120 : 64);
 };
+const weight = (value: string) => (/^\d+$/.test(value) ? `var(--limit-${Number(value) >= 550 ? 'bold' : 'plain'},${value})` : value);
 const heading = /(?:^|[\s>+~])h[1-4]\b[^\s>+~]*$|(?:title|heading|headline)[^\s>+~]*$/;
 const corners = /^border(?:-[a-z]+)*-radius$/;
 const spaces = /^(?:padding|margin)(?:-[a-z]+)*$|^(?:row-|column-)?gap$/;
@@ -44,7 +45,8 @@ const blurred = (value: string) =>
     return Number.parseFloat(blur) > 1;
   });
 
-function change({ prop, value }: Declaration, rule: Rule): { prop: string; value: string } | null {
+type Change = { prop: string; value: string };
+function change({ prop, value }: Declaration, rule: Rule): Change | Change[] | null {
   const selector = rule.selector;
   if (corners.test(prop)) return { prop, value: sizes(value, 'corner') };
   if (spaces.test(prop)) {
@@ -61,8 +63,14 @@ function change({ prop, value }: Declaration, rule: Rule): { prop: string; value
   if (prop === 'font') {
     if (keyword.test(value)) return { prop: 'font-size', value };
     const size = list.space(value).find((part) => /^(?:[\d.]+(?:px|rem|em|%)|(?:calc|min|max|clamp)\(.*\))(?:\/|$)/.test(part));
-    return size ? { prop: 'font-size', value: sizes(size.replace(/\/[^()]*$/, ''), written) } : null;
+    const heavy = list.space(value).find((part) => /^[1-9]\d\d$/.test(part));
+    return [
+      ...(heavy ? [{ prop: 'font-weight', value: weight(heavy) }] : []),
+      ...(size ? [{ prop: 'font-size', value: sizes(size.replace(/\/[^()]*$/, ''), written) }] : []),
+    ];
   }
+  if (prop === 'letter-spacing') return { prop, value: `var(--limit-letters,${value})` };
+  if (prop === 'font-weight') return { prop, value: weight(value) };
   if (prop === 'box-shadow' || prop === 'text-shadow') return { prop, value: blurred(value) ? `var(--limit-shadow,${value})` : value };
   return null;
 }
@@ -84,8 +92,7 @@ function limit(container: Container): ChildNode[] {
     if (!selectors.length) return [];
     const declarations = rule.nodes.flatMap((inner) => {
       if (inner.type !== 'decl') return [];
-      const changed = change(inner, rule);
-      return changed ? [postcss.decl({ ...changed, important: inner.important })] : [];
+      return [change(inner, rule) ?? []].flat().map((changed) => postcss.decl({ ...changed, important: inner.important }));
     });
     return declarations.length ? [postcss.rule({ selectors: selectors.map(raise), nodes: declarations })] : [];
   });

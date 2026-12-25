@@ -1,3 +1,4 @@
+import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
 import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
@@ -29,6 +30,8 @@ export type ThemeOfLook = {
   shell?: ComponentType<ShellProps>;
   /** The title bar and everything else between the edge of a page window and its page. */
   window?: ComponentType<FrameProps>;
+  /** Name, size and bars of its windows, by page, by category or as "app". */
+  windows?: Record<string, WindowLook>;
   /** How Orbis asks. Without it questions open from the button that asked. */
   questions?: QuestionForm;
   /** What stands around the sign-in form. */

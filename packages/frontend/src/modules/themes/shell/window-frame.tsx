@@ -1,4 +1,5 @@
 import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import type { WindowBar } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { IconArrowLeft, IconArrowRight, IconRefresh, type Icon as Drawing } from '@tabler/icons-react';
 import { useCallback, useContext, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
@@ -73,7 +74,7 @@ function Menu({ name, lines, inFront }: { name: string; lines: Line[]; inFront: 
   );
 }
 
-function Menus({ item, workspace, maximised, small, page }: FrameProps & { page: Page }) {
+function Menus({ item, workspace, maximised, small, look, page }: FrameProps & { page: Page }) {
   const desktop = useContext(ShellActionsContext)['show-desktop'];
   const line = (label: string, run: (() => void) | undefined): Line => ({ label, run });
   const inFront = () => topWindow() === stackId(item.key);
@@ -95,7 +96,7 @@ function Menus({ item, workspace, maximised, small, page }: FrameProps & { page:
         inFront={inFront}
         lines={[
           line('Minimise', () => workspace.minimise(item.key)),
-          ...(small ? [] : [line(maximised ? 'Restore' : 'Maximise', () => workspace.maximise(item.key, !maximised))]),
+          ...(small || look?.fixed ? [] : [line(maximised ? 'Restore' : 'Maximise', () => workspace.maximise(item.key, !maximised))]),
           ...(desktop ? [null, line('Show the desktop', desktop)] : []),
         ]}
       />
@@ -139,7 +140,8 @@ export function createWindowFrame({
   };
 
   return function WindowFrame(props) {
-    const { item, workspace, titleId, active, small, maximised, handle, body, question: asking } = props;
+    const { item, workspace, titleId, active, small, maximised, look, handle, body, question: asking } = props;
+    const shows = (bar: WindowBar) => !look?.bars || look.bars.includes(bar);
     const page = useWindowPage(item);
     const { serverName } = useDesktopPreferences().preferences;
     const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
@@ -173,7 +175,7 @@ export function createWindowFrame({
                 data-active={active}
                 {...(small ? {} : handle)}
                 onDoubleClick={({ target }) => {
-                  if (!small && !(target as HTMLElement).closest('button')) workspace.maximise(item.key, !maximised);
+                  if (!small && !look?.fixed && !(target as HTMLElement).closest('button')) workspace.maximise(item.key, !maximised);
                 }}
               >
                 {named ? null : <WindowName item={item} titleId={titleId} hidden />}
@@ -193,22 +195,22 @@ export function createWindowFrame({
               </div>
             );
           case 'window.menubar':
-            return small ? null : (
+            return small || !shows('menubar') ? null : (
               <div {...bar}>
                 <Menus {...props} page={page} />
               </div>
             );
           case 'window.toolbar':
-            return (
+            return shows('toolbar') ? (
               <div {...bar} role="toolbar" aria-label={`${item.title} tools`}>
                 <Tool label="Back" worded icon={drawing('window.back', IconArrowLeft)} press={page.back} />
                 <Tool label="Forward" icon={drawing('window.forward', IconArrowRight)} press={page.forward} />
                 <span part="toolbar.separator" />
                 <Tool label="Refresh" icon={<IconRefresh stroke={1.75} aria-hidden="true" />} press={page.refresh} />
               </div>
-            );
+            ) : null;
           case 'window.address':
-            return small ? null : (
+            return small || !shows('address') ? null : (
               <div {...bar}>
                 <span part="window.address.icon" aria-hidden="true">
                   {picture(page.icon, '', [])}
@@ -217,7 +219,7 @@ export function createWindowFrame({
               </div>
             );
           case 'window.status':
-            return small ? null : (
+            return small || !shows('status') ? null : (
               <div {...bar}>
                 <span part="status.cell">{page.loading ? 'Loading' : item.unsaved ? 'Changes not saved' : 'Ready'}</span>
                 <span part="status.cell">{serverName}</span>

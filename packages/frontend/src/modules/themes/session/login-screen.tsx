@@ -4,7 +4,7 @@ import { useState, type ComponentType, type PropsWithChildren } from 'react';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { useMinute } from '@/modules/widgets/widget-data';
 import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
-import { namesIn, themeTypes } from '../templates/theme-scope';
+import { namesIn, themeTypes } from '../templates/template-names';
 
 export type LoginScreenProps = PropsWithChildren<{ server: string }>;
 
