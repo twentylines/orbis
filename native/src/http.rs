@@ -155,6 +155,16 @@ impl Request {
     }
 }
 
+/// Where a tunnel should lead. Nothing of what goes through it may come before the answer.
+pub fn tunnel(stream: &mut impl Deadline, deadline: Instant) -> io::Result<String> {
+    let mut source = BufReader::new(Timed { stream, deadline });
+    let (first, _) = read_head(&mut source, MAX_HEAD)?;
+    match first.split(' ').collect::<Vec<_>>()[..] {
+        ["CONNECT", target, "HTTP/1.1" | "HTTP/1.0"] if source.buffer().is_empty() => Ok(target.to_owned()),
+        _ => Err(invalid("Malformed request")),
+    }
+}
+
 pub struct Response {
     pub status: u16,
     pub headers: Vec<(&'static str, String)>,

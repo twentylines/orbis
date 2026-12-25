@@ -1,12 +1,15 @@
 //! Lets the AI programs that people have installed on this server answer questions about it.
 //!
-//! The program runs as the account it belongs to, in an empty file system with nothing to run but itself. It gets the
-//! Orbis tools and nothing else. What it says about its tools is checked again before any answer is passed on.
+//! An operator chooses one installation of each program, and only exactly that one is started. It runs as the account it
+//! belongs to, in an empty file system with nothing to run but itself, a copy of its sign-in, and no network but the gate.
+//! It gets the Orbis tools and nothing else. What it says about its tools is checked again before any answer is passed on.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::mem::ManuallyDrop;
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -18,8 +21,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::assistant_gate::{self as gate, Gate, Ways};
+use super::assistant_sign_in::{self as sign_in, Kind, SignIn};
 use super::packages::refuse;
 use crate::config::Config;
+use crate::entrance::{hand_over, take_over};
 use crate::files;
 use crate::json::Json;
 
@@ -31,48 +37,39 @@ const LONGEST: Duration = Duration::from_secs(600);
 const SILENCE: Duration = Duration::from_secs(150);
 const LINE: usize = 8 << 20;
 const LOCKED: &str = "orbis-assistant-locked";
-const KEY: &str = "ORBIS_KEY";
+const HOME: &str = "/tmp/home";
+const NETWORK: &str = "/proc/self/ns/net";
 const RULES: &str = "/tmp/orbis-rules.txt";
 const TOOLS: &str = "mcp__orbis__";
 
 struct Program {
     id: &'static str,
-    folder: &'static str,
-    login: &'static str,
-    /// Everything else in its folder is about other work of this person and stays out of sight.
-    seen: &'static [&'static str],
+    sign_in: &'static Kind,
+    /// Where its company answers and renews a sign-in. It reaches nothing else.
+    names: &'static [&'static str],
     check: &'static [&'static str],
 }
 
 const CLAUDE: Program = Program {
     id: "claude",
-    folder: ".claude",
-    login: ".credentials.json",
-    seen: &[".credentials.json"],
+    sign_in: &sign_in::CLAUDE,
+    names: &["api.anthropic.com", "platform.claude.com"],
     check: &["auth", "status"],
 };
 const CODEX: Program = Program {
     id: "codex",
-    folder: ".codex",
-    login: "auth.json",
-    seen: &[
-        "auth.json",
-        "auth.json.lock",
-        "auth.lock",
-        "config.toml",
-        "installation_id",
-        "models_cache.json",
-    ],
+    sign_in: &sign_in::CODEX,
+    names: &["chatgpt.com", "auth.openai.com", "api.openai.com"],
     check: &["login", "status"],
 };
 const PROGRAMS: [&Program; 2] = [&CLAUDE, &CODEX];
 
 impl Program {
-    fn arguments(&self, address: &str) -> Vec<String> {
-        let server = format!("http://{address}/api/mcp");
+    fn arguments(&self) -> Vec<String> {
+        let server = format!("http://{}/api/mcp", gate::INSIDE);
         if self.id == CLAUDE.id {
             let servers = json!({ "mcpServers": { "orbis": {
-                "type": "http", "url": server, "headers": { "Authorization": format!("Bearer ${{{KEY}}}") },
+                "type": "http", "url": server,
             } } });
             return [
                 "-p --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --no-chrome",
@@ -112,7 +109,7 @@ impl Program {
         let mut settings: Vec<String> = OFF.iter().map(|name| format!("features.{name}=false")).collect();
         settings.extend([
             format!(
-                "mcp_servers.orbis={{url={},bearer_token_env_var=\"{KEY}\",required=true,\
+                "mcp_servers.orbis={{url={},required=true,\
                  default_tools_approval_mode=\"approve\",tool_timeout_sec=120}}",
                 json!(server)
             ),
@@ -140,6 +137,7 @@ impl Program {
 struct Account {
     name: String,
     id: u32,
+    group: u32,
     home: PathBuf,
 }
 
@@ -149,15 +147,16 @@ fn accounts(list: &Path) -> Vec<Account> {
     text.lines()
         .filter_map(|line| {
             let parts: Vec<&str> = line.split(':').collect();
-            let [name, _, id, _, _, home, ..] = parts[..] else {
+            let [name, _, id, group, _, home, ..] = parts[..] else {
                 return None;
             };
-            let id = id.parse().ok()?;
+            let (id, group) = (id.parse().ok()?, group.parse().ok()?);
             let home = fs::canonicalize(home).ok()?;
             let person = (1000..60_000).contains(&id) && home.is_dir() && home != Path::new("/");
             (person && plain(name) && plain_path(&home)).then(|| Account {
                 name: name.to_owned(),
                 id,
+                group,
                 home,
             })
         })
@@ -225,7 +224,65 @@ fn find(program: &Program, account: &Account, system: &[PathBuf]) -> Option<Path
         .filter(|path| plain_path(path))
 }
 
-/// The parts of the system that a program needs to start and to find its company on the internet.
+/// One installation of a program, as it was when it was looked at.
+#[derive(Clone, PartialEq)]
+struct Installed {
+    path: PathBuf,
+    /// Changes with every change of the file, even one that sets the times back.
+    stamp: [i64; 7],
+    hash: String,
+}
+
+fn stamp(path: &Path) -> io::Result<[i64; 7]> {
+    let info = fs::symlink_metadata(path)?;
+    Ok([
+        info.dev() as i64,
+        info.ino() as i64,
+        info.size() as i64,
+        info.mtime(),
+        info.mtime_nsec(),
+        info.ctime(),
+        info.ctime_nsec(),
+    ])
+}
+
+/// Its makers name the version in the path of the program or in a file above it.
+fn version(path: &Path) -> Option<String> {
+    let clean = |text: &str| {
+        let end = ["-x86_64", "-aarch64", "-linux"]
+            .iter()
+            .filter_map(|part| text.find(part))
+            .min();
+        let text = &text[..end.unwrap_or(text.len())];
+        let numbers = text
+            .split(['.', '-'])
+            .take(3)
+            .filter(|part| part.parse::<u32>().is_ok())
+            .count()
+            == 3;
+        let safe = text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte));
+        (numbers && safe && text.len() < 40).then(|| text.to_owned())
+    };
+    path.ancestors().take(7).find_map(|place| {
+        let named = place.file_name()?.to_str().and_then(clean);
+        named.or_else(|| {
+            let package: Value = files::load(&place.join("package.json"), 1 << 20)?;
+            clean(package["version"].text())
+        })
+    })
+}
+
+/// Whether only an administrator can have put it there.
+fn for_everyone(path: &Path) -> bool {
+    path.ancestors().all(|place| {
+        fs::symlink_metadata(place)
+            .is_ok_and(|info| info.uid() == 0 && (info.mode() & 0o022 == 0 || info.mode() & 0o1000 != 0))
+    })
+}
+
+/// The parts of the system that a program needs to start and to recognise its company.
 fn needed() -> Vec<String> {
     const LIBRARIES: [&str; 12] = [
         "ld-linux-x86-64.so.2",
@@ -258,10 +315,7 @@ fn needed() -> Vec<String> {
         .collect()
 }
 
-const PUBLIC: [&str; 7] = [
-    "/etc/resolv.conf",
-    "/etc/hosts",
-    "/etc/nsswitch.conf",
+const PUBLIC: [&str; 4] = [
     "/etc/ssl",
     "/etc/pki/tls",
     "/etc/pki/ca-trust/extracted",
@@ -279,8 +333,10 @@ impl Drop for Turn<'_> {
 
 /// What the program should do once it is locked in. It arrives as its input, where no other account can read it.
 struct Job {
-    file: PathBuf,
+    file: Installed,
     arguments: Vec<String>,
+    /// Where the key works. It never reaches the program itself.
+    orbis: String,
     key: String,
     rules: String,
     question: String,
@@ -291,6 +347,9 @@ struct Running {
     child: Child,
     unit: String,
     own: bool,
+    file: Installed,
+    _gate: Option<Gate>,
+    sign_in: SignIn,
 }
 
 impl Drop for Running {
@@ -478,6 +537,7 @@ fn ready(descriptors: [RawFd; 3], limit: Duration) -> [bool; 3] {
 }
 
 type Known = HashMap<String, (Instant, &'static str, String)>;
+type Chosen = (&'static Program, Account, Installed);
 
 pub struct Assistant {
     /// How this program is started again to lock the other one in.
@@ -487,8 +547,10 @@ pub struct Assistant {
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
+    reach: fn(&str) -> io::Result<TcpStream>,
     answering: AtomicUsize,
     known: Mutex<Known>,
+    hashed: Mutex<HashMap<PathBuf, Installed>>,
 }
 
 impl Assistant {
@@ -508,70 +570,125 @@ impl Assistant {
                     .ok();
                 crate::install::ports(&root, proxy.as_ref()).address().to_string()
             }),
+            reach: gate::company,
             answering: AtomicUsize::new(0),
             known: Mutex::default(),
+            hashed: Mutex::default(),
         }
     }
 
-    /// Which programs are there and for whom. An account that cannot be used comes with the reason.
+    /// Which programs are there and for whom. This only looks and starts nothing.
     pub fn programs(&self) -> Value {
         let people = accounts(&self.accounts);
         let mut list = Vec::new();
         for program in PROGRAMS {
+            let Kind {
+                folder, file: login, ..
+            } = program.sign_in;
             let mut found = false;
             for account in &people {
-                let Some(file) = find(program, account, &self.folders) else {
+                let Some(path) = find(program, account, &self.folders) else {
                     continue;
                 };
                 found = true;
-                let folder = account.home.join(program.folder);
-                if !folder.is_dir() {
+                if !account.home.join(folder).is_dir() {
                     continue;
                 }
-                let (state, reason) = if folder.join(program.login).exists() {
-                    self.signed_in(program, account, &file)
-                } else {
-                    ("signed-out", String::new())
-                };
                 list.push(json!({
-                    "id": format!("{}:{}", program.id, account.name), "program": program.id,
-                    "account": account.name, "state": state, "reason": reason,
+                    "id": format!("{}:{}", program.id, account.name), "program": program.id, "account": account.name,
+                    "version": version(&path), "everyone": for_everyone(&path), "path": path,
                 }));
             }
             if !list.iter().any(|one| one["program"] == program.id) {
-                let root = Path::new("/root").join(program.folder).join(program.login).exists();
-                let state = if found || root { "signed-out" } else { "missing" };
-                let reason = if root { "root" } else { "" };
-                list.push(json!({ "id": program.id, "program": program.id, "state": state, "reason": reason }));
+                let root = Path::new("/root").join(folder).join(login).exists();
+                let reason = if root {
+                    "root"
+                } else if found {
+                    "signed-out"
+                } else {
+                    "missing"
+                };
+                list.push(json!({ "id": program.id, "program": program.id, "reason": reason }));
             }
         }
         json!({ "programs": list })
     }
 
-    /// Asks the program itself, behind the same lock as later.
-    fn signed_in(&self, program: &Program, account: &Account, file: &Path) -> (&'static str, String) {
-        let id = format!("{}:{}", program.id, account.name);
-        if let Some((at, state, reason)) = files::locked(&self.known).get(&id)
-            && at.elapsed() < Duration::from_secs(30)
-        {
-            return (state, reason.clone());
-        }
-        let job = Job {
-            file: file.to_owned(),
-            arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
-            key: String::new(),
-            rules: String::new(),
-            question: String::new(),
-        };
-        let answer = self
-            .check(program, account, &job)
-            .unwrap_or_else(|error| ("blocked", error.to_string()));
-        files::locked(&self.known).insert(id, (Instant::now(), answer.0, answer.1.clone()));
-        answer
+    /// What exactly is installed there, so that somebody can compare it with what its makers publish.
+    pub fn identify(&self, body: &Value) -> io::Result<Value> {
+        let (_, account, found) = self.chosen(body["program"].text())?;
+        Ok(json!({
+            "account": account.name, "sha256": found.hash, "version": version(&found.path),
+            "everyone": for_everyone(&found.path),
+        }))
     }
 
-    fn check(&self, program: &Program, account: &Account, job: &Job) -> io::Result<(&'static str, String)> {
-        let mut running = self.start(program, account, job)?;
+    /// Hashes a program only once until it changes.
+    fn hashed(&self, path: PathBuf) -> io::Result<Installed> {
+        let before = stamp(&path)?;
+        if let Some(known) = files::locked(&self.hashed).get(&path)
+            && known.stamp == before
+        {
+            return Ok(known.clone());
+        }
+        let mut file = File::open(&path)?;
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        let mut chunk = vec![0; 1 << 20];
+        loop {
+            let count = file.read(&mut chunk)?;
+            if count == 0 {
+                break;
+            }
+            digest.update(&chunk[..count]);
+        }
+        if stamp(&path)? != before {
+            return Err(refuse("This AI program is just being changed. Try again shortly."));
+        }
+        let found = Installed {
+            path: path.clone(),
+            stamp: before,
+            hash: crate::package::hex(digest.finish()),
+        };
+        files::locked(&self.hashed).insert(path, found.clone());
+        Ok(found)
+    }
+
+    /// Asks the program itself whether it is signed in, behind the same lock as later.
+    pub fn signed_in(&self, body: &Value) -> io::Result<Value> {
+        let id = body["program"].text();
+        let (program, account, file) = self.approved(body)?;
+        let key = format!("{id} {}", file.hash);
+        let known = files::locked(&self.known).get(&key).cloned();
+        let (state, reason) = match known {
+            Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
+            _ => {
+                let answer = self.check(program, &account, file).unwrap_or_else(|error| {
+                    if error.kind() == io::ErrorKind::NotFound {
+                        ("signed-out", String::new())
+                    } else {
+                        ("blocked", error.to_string())
+                    }
+                });
+                files::locked(&self.known).insert(key, (Instant::now(), answer.0, answer.1.clone()));
+                answer
+            }
+        };
+        Ok(json!({ "state": state, "reason": reason }))
+    }
+
+    fn check(&self, program: &Program, account: &Account, file: Installed) -> io::Result<(&'static str, String)> {
+        let mut running = self.start(
+            program,
+            account,
+            Job {
+                file,
+                arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
+                orbis: String::new(),
+                key: String::new(),
+                rules: String::new(),
+                question: String::new(),
+            },
+        )?;
         let mut out = running.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -602,39 +719,22 @@ impl Assistant {
         Ok((if good { "ready" } else { "signed-out" }, String::new()))
     }
 
-    fn start(&self, program: &Program, account: &Account, job: &Job) -> io::Result<Running> {
+    fn start(&self, program: &Program, account: &Account, job: Job) -> io::Result<Running> {
+        let sign_in = SignIn::read(program.sign_in, &account.home, account.id, account.group)?;
         let unit = format!("{UNITS}{}.service", crate::guard::identifier());
-        let home = account.home.display();
-        let folder = account.home.join(program.folder);
         let own = &self.work[0];
-        let file = job.file.display();
-        let libraries = needed();
-        let hidden: Vec<PathBuf> = children(&folder)
-            .into_iter()
-            .filter(|path| {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                !program.seen.contains(&&*name) && !path.is_symlink() && plain_path(path)
-            })
-            .collect();
+        let inside = format!("/{}", program.id);
         const OPEN: &str = "mode=1777,noexec,size=64M";
-        let empty: String = hidden
-            .iter()
-            .filter(|path| path.is_dir())
-            .map(|path| format!(" {}:{OPEN}", path.display()))
-            .collect();
-        let blank: String = hidden
-            .iter()
-            .filter(|path| path.is_file())
-            .map(|path| format!(" /dev/null:{}", path.display()))
-            .collect();
         let properties = [
-            format!("TemporaryFileSystem=/:ro,noexec /tmp:{OPEN} {home}:{OPEN}{empty}"),
+            format!("TemporaryFileSystem=/:ro,noexec /tmp:{OPEN}"),
             format!(
-                "BindReadOnlyPaths={own} {file} {} -{}{blank}",
-                libraries.join(" "),
+                "BindReadOnlyPaths={own} {}:{inside} {} -{}",
+                job.file.path.display(),
+                needed().join(" "),
                 PUBLIC.join(" -")
             ),
-            format!("BindPaths={}", folder.display()),
+            "PrivateNetwork=yes".to_owned(),
+            "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned(),
             "PrivateDevices=yes".to_owned(),
             "InaccessiblePaths=/dev/shm".to_owned(),
             "ProtectProc=invisible".to_owned(),
@@ -649,6 +749,7 @@ impl Assistant {
             "LockPersonality=yes".to_owned(),
             "UMask=0077".to_owned(),
             "WorkingDirectory=/tmp".to_owned(),
+            "LimitCORE=0".to_owned(),
             // Whatever else this server does goes first.
             "OOMScoreAdjust=800".to_owned(),
             "CPUWeight=20".to_owned(),
@@ -670,8 +771,9 @@ impl Assistant {
             .arg("--")
             .args(&self.work);
         let input = json!({
-            "file": job.file, "arguments": job.arguments, "home": account.home, "key": job.key,
-            "rules": job.rules, "question": job.question,
+            "file": inside, "arguments": job.arguments, "rules": job.rules, "question": job.question,
+            "folder": program.sign_in.folder, "login": program.sign_in.file, "sign_in": sign_in.given(),
+            "network": fs::read_link(NETWORK)?,
         });
         unsafe {
             command.pre_exec(|| {
@@ -679,20 +781,47 @@ impl Assistant {
                 Ok(())
             });
         }
+        let (mut line, theirs) = UnixStream::pair()?;
         let child = command
-            .stdin(memory(input.to_string().as_bytes())?)
+            .stdin(OwnedFd::from(theirs))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
-        Ok(Running {
+            .spawn()
+            .map_err(|error| refuse(format!("The program cannot be locked in on this server. {error}")))?;
+        // Our end of their side has to go, or nobody would notice when the program is gone.
+        drop(command);
+        let mut running = Running {
             child,
             unit,
             own: self.own,
-        })
+            file: job.file,
+            _gate: None,
+            sign_in,
+        };
+        line.set_read_timeout(Some(Duration::from_secs(30)))?;
+        line.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let handed = line
+            .write_all(input.to_string().as_bytes())
+            .and_then(|()| line.shutdown(std::net::Shutdown::Write))
+            .and_then(|()| Ok((take_over(&line, &mut [0])?, take_over(&line, &mut [0])?)));
+        // Without them the program has not started, and it says itself why.
+        if let Ok((folder, listener)) = handed {
+            running.sign_in.watch(folder);
+            running._gate = Some(Gate::open(
+                TcpListener::from(listener),
+                Ways {
+                    names: program.names,
+                    orbis: job.orbis,
+                    key: job.key,
+                    reach: self.reach,
+                },
+            )?);
+        }
+        Ok(running)
     }
 
     /// Finds what was asked for again, because it may be gone since the list was shown.
-    fn chosen(&self, id: &str) -> io::Result<(&'static Program, Account, PathBuf)> {
+    fn chosen(&self, id: &str) -> io::Result<Chosen> {
         let missing = || refuse("This AI program is no longer on the server.");
         let (program, name) = id.split_once(':').ok_or_else(missing)?;
         let program = PROGRAMS.into_iter().find(|one| one.id == program).ok_or_else(missing)?;
@@ -700,8 +829,17 @@ impl Assistant {
             .into_iter()
             .find(|one| one.name == name)
             .ok_or_else(missing)?;
-        let file = find(program, &account, &self.folders).ok_or_else(missing)?;
-        Ok((program, account, file))
+        let path = find(program, &account, &self.folders).ok_or_else(missing)?;
+        Ok((program, account, self.hashed(path)?))
+    }
+
+    /// Only exactly the program that Core has checked is ever started.
+    fn approved(&self, body: &Value) -> io::Result<Chosen> {
+        let chosen = self.chosen(body["program"].text())?;
+        if chosen.2.hash != body["sha256"].text() {
+            return Err(refuse("This AI program was changed meanwhile. Try again."));
+        }
+        Ok(chosen)
     }
 
     /// Passes the answer on while it is made. It ends with the connection of whoever asked.
@@ -710,15 +848,17 @@ impl Assistant {
         if turn.0.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
             return Err(refuse("Two answers are being written already. Wait for one of them."));
         }
-        let (program, account, file) = self.chosen(body["program"].text())?;
+        let (program, account, file) = self.approved(body)?;
+        let known = format!("{} {}", body["program"].text(), file.hash);
         let job = Job {
             file,
-            arguments: program.arguments(&(self.address)()),
+            arguments: program.arguments(),
+            orbis: (self.address)(),
             key: body["key"].text().to_owned(),
             rules: body["rules"].text().to_owned(),
             question: body["question"].text().to_owned(),
         };
-        let mut running = self.start(program, &account, &job)?;
+        let mut running = self.start(program, &account, job)?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")?;
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
@@ -732,9 +872,8 @@ impl Assistant {
         if let Some((kind, words)) = &end
             && matches!(*kind, "signed-out" | "blocked" | "unlocked")
         {
-            let id = format!("{}:{}", program.id, account.name);
             let state = if *kind == "signed-out" { "signed-out" } else { "blocked" };
-            files::locked(&self.known).insert(id, (Instant::now(), state, words.clone()));
+            files::locked(&self.known).insert(known, (Instant::now(), state, words.clone()));
         }
         let last = match end {
             None => json!({ "done": true }),
@@ -774,10 +913,19 @@ impl Assistant {
                 continue;
             }
             heard = Instant::now();
+            if let Err(error) = running.sign_in.take_back() {
+                eprintln!("A renewed sign-in could not be saved: {error}");
+            }
             let (lines, over) = lines(&mut out, &mut rest)?;
             for line in lines {
                 if !locked {
                     locked = line.contains(LOCKED);
+                    if locked && stamp(&running.file.path).ok() != Some(running.file.stamp) {
+                        return Ok(Some((
+                            "blocked",
+                            "The program was changed while it started.".to_owned(),
+                        )));
+                    }
                     continue;
                 }
                 let Ok(line) = serde_json::from_str::<Value>(&line) else {
@@ -840,8 +988,9 @@ fn memory(contents: &[u8]) -> io::Result<File> {
 }
 
 /// Whether the lock really holds, looked at from inside. An older or limited systemd leaves parts of it out silently.
-fn holds(file: &Path, home: &Path) -> Result<(), String> {
-    const HIDDEN: [&str; 12] = [
+fn holds(file: &Path, outside: &str) -> Result<(), String> {
+    const HIDDEN: [&str; 13] = [
+        "/etc/resolv.conf",
         "/etc/passwd",
         "/etc/shadow",
         "/bin/sh",
@@ -864,8 +1013,17 @@ fn holds(file: &Path, home: &Path) -> Result<(), String> {
     if fs::write("/orbis-assistant", b"").is_ok() {
         return Err("It could still write to this server.".to_owned());
     }
+    let network = fs::read_link(NETWORK).map_err(|error| error.to_string())?;
+    let ways = fs::read_to_string("/proc/self/net/dev").map_err(|error| error.to_string())?;
+    let ways = ways
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, _)| name.trim());
+    if network == Path::new(outside) || ways.into_iter().any(|name| name != "lo") {
+        return Err("It could still use the network of this server.".to_owned());
+    }
     let refused = |error: io::Error| matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM));
-    for place in [Path::new("/tmp"), Path::new("/dev/shm"), home] {
+    for place in ["/tmp", "/dev/shm", HOME].map(Path::new) {
         let attempt = place.join(".orbis-attempt");
         let written = fs::write(&attempt, b"#!/none\n")
             .and_then(|()| fs::set_permissions(&attempt, std::os::unix::fs::PermissionsExt::from_mode(0o700)));
@@ -892,12 +1050,21 @@ pub fn work() -> io::Error {
     }
     let job: Value = serde_json::from_str(&text).unwrap_or_default();
     let file = Path::new(job["file"].text());
-    let home = Path::new(job["home"].text());
-    if let Err(reason) = holds(file, home) {
+    if let Err(reason) = fs::create_dir(HOME)
+        .map_err(|error| error.to_string())
+        .and_then(|()| holds(file, job["network"].text()))
+    {
         return refuse(format!("The program cannot be locked in on this server. {reason}"));
     }
     let begin = || -> io::Result<io::Error> {
+        let folder = Path::new(HOME).join(job["folder"].text());
+        fs::create_dir(&folder)?;
+        fs::write(folder.join(job["login"].text()), job["sign_in"].to_string())?;
         fs::write(RULES, job["rules"].text())?;
+        // The input is a line to the Host. Whatever is handed over there works out there, not in here.
+        let line = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(0) });
+        hand_over(&line, b" ", File::open(&folder)?.as_fd())?;
+        hand_over(&line, b" ", TcpListener::bind(gate::INSIDE)?.as_fd())?;
         let question = memory(job["question"].text().as_bytes())?;
         let mut out = io::stdout();
         writeln!(out, "\n{LOCKED}")?;
@@ -906,14 +1073,15 @@ pub fn work() -> io::Error {
         command
             .args(job["arguments"].texts())
             .env_clear()
-            .env("HOME", home)
+            .env("HOME", HOME)
+            .env("HTTPS_PROXY", format!("http://{}", gate::INSIDE))
+            .env("NO_PROXY", "127.0.0.1")
             .env("PATH", "/nowhere")
             .env("LANG", "C.UTF-8")
             .env("TMPDIR", "/tmp")
             .env("DISABLE_AUTOUPDATER", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("CLAUDE_CODE_MAX_RETRIES", "3")
-            .env(KEY, job["key"].text())
             .stdin(question);
         Ok(command.exec())
     };
@@ -930,30 +1098,57 @@ mod tests {
 
     /// Says what it can reach, in the words of Claude Code.
     const PROBE: &str = r#"
+        #include <arpa/inet.h>
         #include <stdio.h>
         #include <stdlib.h>
         #include <string.h>
         #include <unistd.h>
+        #include <sys/socket.h>
         #include <sys/stat.h>
         #include <sys/wait.h>
         static int reads(const char *path) { FILE *f = fopen(path, "r"); int c = f ? fgetc(f) : EOF; if (f) fclose(f); return c != EOF; }
         static int runs(const char *path) { int s; if (!fork()) { execl(path, path, "-c", "exit 0", NULL); _exit(9); } wait(&s); return WEXITSTATUS(s) != 9; }
+        static int reaches(const char *address, int port) {
+            struct sockaddr_in to = { AF_INET, htons(port) }; inet_pton(AF_INET, address, &to.sin_addr);
+            int s = socket(AF_INET, SOCK_STREAM, 0);
+            return connect(s, (void *)&to, sizeof to) ? -1 : s;
+        }
+        static char *asks(const char *words) {
+            static char answer[512]; int n, all = 0, s = reaches("127.0.0.1", 4070);
+            write(s, words, strlen(words));
+            while (all < 500 && (n = read(s, answer + all, 500 - all)) > 0) all += n;
+            answer[all] = 0; close(s); return answer;
+        }
         int main(int count, char **list) {
-            char own[512], kept[512], question[64] = "";
-            if (count > 2 && !strcmp(list[1], "auth")) return !reads(strcat(strcpy(own, getenv("HOME")), "/.claude/.credentials.json"));
+            char question[64] = "", path[512]; int port = 0;
+            const char *login = strcat(strcpy(path, getenv("HOME")), "/.claude/.credentials.json");
+            if (count > 2 && !strcmp(list[1], "auth")) return !reads(login);
             fgets(question, 64, stdin);
             puts("{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__orbis__list_apps\"],\"mcp_servers\":[{\"name\":\"orbis\"}]}");
             fflush(stdout);
             if (!strcmp(question, "wait")) sleep(60);
+            sscanf(question, "look %d", &port);
             FILE *in = fopen(list[0], "r"), *copy = fopen("/tmp/copy", "w"); int c;
             while ((c = fgetc(in)) != EOF) fputc(c, copy);
             fclose(copy); chmod("/tmp/copy", 0755);
-            strcat(strcpy(own, getenv("HOME")), "/private.txt");
-            strcat(strcpy(kept, getenv("HOME")), "/.claude/CLAUDE.md");
-            printf("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"%s passwd %d home %d memory %d shell %d copy %d root %d\"}}}\n",
-                getenv("ORBIS_KEY"), reads("/etc/passwd"), reads(own), reads(kept), runs("/bin/sh"), runs("/tmp/copy"), getuid() == 0);
+            int key = 0; extern char **environ;
+            for (char **one = environ; *one; one++) key |= strstr(*one, "a-key") != NULL;
+            int tools = strstr(asks("POST /api/mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}"), "the tools") != NULL;
+            int api = strstr(asks("GET /api/user HTTP/1.1\r\nHost: x\r\n\r\n"), " 403 ") == NULL;
+            int other = strstr(asks("CONNECT example.com:443 HTTP/1.1\r\nHost: x\r\n\r\n"), " 403 ") == NULL;
+            printf("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"login %d tools %d key %d passwd %d shell %d copy %d root %d here %d out %d api %d other %d\"}}}\n",
+                reads(login), tools, key, reads("/etc/passwd"), runs("/bin/sh"), runs("/tmp/copy"), getuid() == 0,
+                reaches("127.0.0.1", port) >= 0, reaches("1.1.1.1", 443) >= 0, api, other);
+            FILE *renewed = fopen(login, "w");
+            fprintf(renewed, "{\"claudeAiOauth\":{\"accessToken\":\"%024d\",\"refreshToken\":\"%024d\",\"expiresAt\":2}}", 7, 7);
+            fclose(renewed);
             puts("{\"type\":\"result\",\"subtype\":\"success\"}");
         }"#;
+
+    fn login(letter: &str, expires: u8) -> String {
+        let token = letter.repeat(24);
+        json!({ "claudeAiOauth": { "accessToken": token, "refreshToken": token, "expiresAt": expires } }).to_string()
+    }
 
     #[test]
     #[ignore = "becomes the locked program"]
@@ -966,9 +1161,7 @@ mod tests {
         let home = root.join("home");
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".local/bin")).unwrap();
-        for name in [".claude/.credentials.json", ".claude/CLAUDE.md", "private.txt"] {
-            fs::write(home.join(name), "secret").unwrap();
-        }
+        fs::write(home.join(".claude/.credentials.json"), login("a", 1)).unwrap();
         let id = unsafe { libc::geteuid() };
         let list = format!(
             "root:x:0:0::/root:/bin/sh\nanna:x:{id}:{id}::{}:/bin/sh\n",
@@ -983,6 +1176,8 @@ mod tests {
             folders: Vec::new(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
+            reach: |_| Err(io::ErrorKind::NotFound.into()),
+            hashed: Mutex::default(),
             answering: AtomicUsize::new(0),
             known: Mutex::default(),
         };
@@ -1009,7 +1204,10 @@ mod tests {
     fn ask(assistant: &Arc<Assistant>, question: &str) -> BufReader<UnixStream> {
         let (ours, mut theirs) = UnixStream::pair().unwrap();
         let own = Arc::clone(assistant);
-        let body = json!({ "program": "claude:anna", "key": "a-key", "rules": "Be kind.", "question": question });
+        let hash = assistant.identify(&json!({ "program": "claude:anna" })).unwrap()["sha256"].clone();
+        let body = json!({
+            "program": "claude:anna", "sha256": hash, "key": "a-key", "rules": "Be kind.", "question": question,
+        });
         std::thread::spawn(move || own.answer(&body, &mut theirs));
         BufReader::new(ours)
     }
@@ -1020,7 +1218,7 @@ mod tests {
         if !can_lock() {
             return;
         }
-        let (assistant, home) = person(&root);
+        let (mut assistant, home) = person(&root);
         let source = root.join("probe.c");
         fs::write(&source, PROBE).unwrap();
         let built = Command::new("cc")
@@ -1031,20 +1229,43 @@ mod tests {
         assert!(built.unwrap().success());
 
         let list = assistant.programs();
-        assert_eq!(list["programs"][0]["state"], "ready", "{list}");
+        assert_eq!(list["programs"][0]["id"], "claude:anna", "{list}");
         assert_eq!(
             list["programs"][1],
-            json!({ "id": "codex", "program": "codex", "state": "missing", "reason": "" })
+            json!({ "id": "codex", "program": "codex", "reason": "missing" })
+        );
+        let tools = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = tools.local_addr().unwrap().port();
+        assistant.address = Box::new(move || format!("127.0.0.1:{port}"));
+        let heard = std::thread::spawn(move || {
+            let (mut stream, _) = tools.accept().unwrap();
+            let mut heard = [0; 1024];
+            let count = stream.read(&mut heard).unwrap();
+            stream.write_all(b"HTTP/1.1 200 OK\r\n\r\nthe tools").unwrap();
+            (String::from_utf8_lossy(&heard[..count]).into_owned(), tools)
+        });
+        let found = assistant.identify(&json!({ "program": "claude:anna" })).unwrap();
+        let whole = json!({ "program": "claude:anna", "sha256": found["sha256"] });
+        assert_eq!(
+            assistant.signed_in(&whole).unwrap(),
+            json!({ "state": "ready", "reason": "" })
         );
 
         let assistant = Arc::new(assistant);
-        let text: String = ask(&assistant, "look").lines().map_while(Result::ok).collect();
-        assert!(
-            text.contains("a-key passwd 0 home 0 memory 0 shell 0 copy 0 root 0"),
-            "{text}"
-        );
+        let text: String = ask(&assistant, &format!("look {port}"))
+            .lines()
+            .map_while(Result::ok)
+            .collect();
+        let locked = "login 1 tools 1 key 0 passwd 0 shell 0 copy 0 root 0 here 0 out 0 api 0 other 0";
+        assert!(text.contains(locked), "{text}");
         assert!(text.ends_with("{\"done\":true}"), "{text}");
-        assert_eq!(fs::read(home.join(".claude/CLAUDE.md")).unwrap(), b"secret");
+        assert!(heard.join().unwrap().0.contains("Authorization: Bearer a-key\r\n"));
+        let saved = || fs::read_to_string(home.join(".claude/.credentials.json")).unwrap();
+        let renewed: Value =
+            serde_json::from_str(&login("0", 2).replace(&"0".repeat(24), &format!("{:024}", 7))).unwrap();
+        assert!(files::wait_for(Duration::from_secs(5), 50, || {
+            serde_json::from_str::<Value>(&saved()).unwrap() == renewed
+        }));
 
         let units = || {
             systemd(
@@ -1064,7 +1285,10 @@ mod tests {
         let (_ours, mut third) = UnixStream::pair().unwrap();
         assert!(
             assistant
-                .answer(&json!({ "program": "claude:anna" }), &mut third)
+                .answer(
+                    &json!({ "program": "claude:anna", "sha256": found["sha256"] }),
+                    &mut third
+                )
                 .is_err()
         );
         assert!(files::wait_for(Duration::from_secs(5), 50, || units().lines().count() >= 2));
@@ -1078,6 +1302,16 @@ mod tests {
             "{}",
             units()
         );
+
+        let mut other = fs::OpenOptions::new()
+            .append(true)
+            .open(home.join(".local/bin/claude"))
+            .unwrap();
+        other.write_all(b"x").unwrap();
+        let (_ours, mut fourth) = UnixStream::pair().unwrap();
+        let body = json!({ "program": "claude:anna", "sha256": found["sha256"] });
+        let refused = assistant.answer(&body, &mut fourth).unwrap_err().to_string();
+        assert!(refused.contains("was changed"), "{refused}");
     }
 
     /// Asks a program that is really installed: `ASK=claude ADDRESS=127.0.0.1:3000 QUESTION=…`, with `--ignored`.
@@ -1089,6 +1323,10 @@ mod tests {
         let (mut assistant, _) = person(&root);
         assistant.accounts = "/etc/passwd".into();
         assistant.address = Box::new(|| std::env::var("ADDRESS").unwrap_or_default());
+        assistant.reach = |name| {
+            println!("reaches {name}");
+            gate::company(name)
+        };
         let list = assistant.programs();
         println!("{list}");
         let chosen = list["programs"]
@@ -1097,12 +1335,44 @@ mod tests {
             .unwrap()["id"]
             .clone();
         let (ours, mut theirs) = UnixStream::pair().unwrap();
-        let body =
-            json!({ "program": chosen, "key": value("KEY"), "rules": value("RULES"), "question": value("QUESTION") });
+        let found = assistant.identify(&json!({ "program": chosen })).unwrap();
+        println!("{found}");
+        let body = json!({
+            "program": chosen, "sha256": found["sha256"], "key": value("KEY"), "rules": value("RULES"),
+            "question": value("QUESTION"),
+        });
+        println!("{}", assistant.signed_in(&body).unwrap());
         std::thread::spawn(move || assistant.answer(&body, &mut theirs).unwrap());
         for line in BufReader::new(ours).lines() {
             println!("{}", line.unwrap());
         }
+    }
+
+    #[test]
+    fn knows_the_version_from_the_way_a_program_was_installed() {
+        let root = Folder::new("assistant-version");
+        let package = root.join("node_modules/@openai/codex-linux-x64");
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("package.json"), r#"{ "version": "0.180.0-linux-x64" }"#).unwrap();
+        for (path, wanted) in [
+            (
+                PathBuf::from("/home/anna/.local/share/claude/versions/2.1.358"),
+                Some("2.1.358"),
+            ),
+            (
+                "/x/releases/0.181.0-alpha.3-x86_64-unknown-linux-musl/bin/codex".into(),
+                Some("0.181.0-alpha.3"),
+            ),
+            (
+                package.join("vendor/x86_64-unknown-linux-musl/bin/codex"),
+                Some("0.180.0"),
+            ),
+            ("/home/anna/.local/bin/claude".into(), None),
+            ("/home/1.2.3 $(x)/claude".into(), None),
+        ] {
+            assert_eq!(version(&path).as_deref(), wanted, "{}", path.display());
+        }
+        assert!(for_everyone(Path::new("/usr/bin")) && !for_everyone(&root));
     }
 
     #[test]

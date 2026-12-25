@@ -1,6 +1,8 @@
 //! What the dashboard may ask of the server itself.
 
 pub mod assistant;
+mod assistant_gate;
+mod assistant_sign_in;
 mod battery;
 pub mod counters;
 mod dbus;
@@ -165,6 +167,8 @@ impl Host {
             ("POST", "/v1/apply") => answered(202, self.updates.apply(field("planId"))),
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
+            ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
+            ("POST", "/v1/assistant/check") => answered(200, self.assistant.signed_in(&body)),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
             ("POST", "/v1/restart/apply") => answered(202, self.restart.apply(field("planId"))),
