@@ -6,6 +6,8 @@ import { ClusterService } from './cluster.service';
 
 type Dependencies = ConstructorParameters<typeof ClusterService>;
 
+const authority = { pairing: 'pairing', context: { memberId: 'member', adminId: 'admin', nonce: 'n', secret: 's' } };
+
 const peerFixture = () => {
   const state = mock<Dependencies[0]>();
   const activity = mock<Dependencies[14]>();
@@ -40,7 +42,7 @@ const peerFixture = () => {
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {
   const { state, lifecycle, service } = peerFixture();
-  state.authorize.mockResolvedValue('pairing');
+  state.authorize.mockResolvedValue(authority);
   const info = createMockAppInfo({ id: 'ready' });
   lifecycle.getAppsWithAvailableUpdates.mockResolvedValue([
     { app: createMockApp({ status: 'stopped' }), info, metadata: { latestVersion: 2, latestDockerVersion: '2', localSubdomain: 'ready' } },
@@ -58,7 +60,7 @@ it('renews remote sampling only after peer authentication and valid monitoring p
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'telemetry' })).rejects.toThrow('Invalid signature');
   expect(activity.touchPeer).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue('pairing');
+  state.authorize.mockResolvedValue(authority);
   for (const body of [
     { action: 'read', resource: 'unknown' },
     { action: 'read', resource: 'history', params: { range: 'forever' } },
@@ -77,6 +79,7 @@ it('renews remote sampling only after peer authentication and valid monitoring p
 it('does not keep collectors alive for release checks or local reads with their own browser stream', async () => {
   const { state, activity, service } = peerFixture();
   state.read.mockResolvedValue(fromAny({ id: 'local-server' }));
+  state.authorize.mockResolvedValue(authority);
   await service.read('local-server', 'telemetry');
   await service.peer({}, { action: 'read', resource: 'build' });
   expect(activity.touchPeer).not.toHaveBeenCalled();
@@ -87,7 +90,7 @@ it('reads drive health through authenticated peers without starting unrelated te
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'drives' })).rejects.toThrow('Invalid signature');
   expect(drives.read).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue('pairing');
+  state.authorize.mockResolvedValue(authority);
   const sample = { available: false as const, reason: 'Drive is sleeping.' };
   drives.read.mockResolvedValue(sample);
   expect(await service.peer({}, { action: 'read', resource: 'drives' })).toEqual(sample);
@@ -101,7 +104,7 @@ it('dispatches a signed drive self-test and rejects additional or missing parame
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload })).rejects.toThrow('Invalid signature');
   expect(updates.driveTest).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue('pairing');
+  state.authorize.mockResolvedValue(authority);
   for (const invalid of [{}, { id: payload.id }, { ...payload, force: true }, { ...payload, path: '/dev/sda' }]) {
     await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload: invalid })).rejects.toThrow(
       'Choose one drive and a supported self-test.',

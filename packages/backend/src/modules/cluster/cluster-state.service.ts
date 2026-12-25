@@ -1,11 +1,28 @@
 import { isMissing } from '@/common/read-private-file';
+import { isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { clusterOrigin, clusterRequest, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
+import {
+  ANSWER_PROTOCOL,
+  accountPairingCodeHash,
+  clusterOrigin,
+  clusterRequest,
+  equalSecret,
+  signedHeaders,
+  verifyAnswer,
+} from './cluster-transport';
 import { clusterCertificateTrustSchema, pairedClusterCertificate, pairingId } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
 
@@ -90,19 +107,36 @@ export class ClusterStateService {
 
   /** Sends one signed request to a paired server. Only the admin server may do that. With a pairing, only as long as that one lasts. */
   async send<T>(id: string, body: object, pairing?: string): Promise<T> {
+    return (await this.request<T>(id, body, pairing)).answer;
+  }
+
+  /** Like `send`, but asks the paired server to sign its answer. An older Orbis answers without a signature. */
+  async ask(id: string, body: object, pairing: string): Promise<{ answer: unknown; signed: boolean }> {
+    const signedBody = { ...body, signed: true };
+    const { answer, envelope, context } = await this.request<unknown>(id, signedBody, pairing);
+    if (!isRecord(answer) || answer.protocol !== ANSWER_PROTOCOL) return { answer, signed: false };
+    const verified = verifyAnswer(ANSWER_PROTOCOL, answer, context, envelope);
+    if (verified === null)
+      throw new BadGatewayException('The answer of the paired server could not be verified. Check the connection, then try again.');
+    return { answer: verified, signed: true };
+  }
+
+  private async request<T>(id: string, body: object, pairing?: string) {
     const state = await this.read();
     if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const peer = state.peers.find((entry) => entry.id === id);
     if (!peer || (pairing && pairing !== pairingId(state.id, id, peer.secret))) throw new NotFoundException('Paired server not found.');
     const envelope = { ...body, clusterName: state.name, adminName: state.serverName };
-    return clusterRequest<T>(
+    const headers = signedHeaders(state.id, peer.secret, JSON.stringify(envelope));
+    const answer = await clusterRequest<T>(
       peer.url,
       '/api/cluster/peer',
       envelope,
-      signedHeaders(state.id, peer.secret, JSON.stringify(envelope)),
+      headers,
       peer.insecureLan,
       pairedClusterCertificate(state.id, peer),
     );
+    return { answer, envelope, context: { adminId: state.id, memberId: id, nonce: headers['x-orbis-nonce'], secret: peer.secret } };
   }
 
   async describe() {
@@ -149,10 +183,10 @@ export class ClusterStateService {
     });
   }
 
-  /** Answers with the pairing that the request belongs to. */
+  /** Tells to which pairing the request belongs, and what an answer to it is signed with. */
   async authorize(headers: Record<string, unknown>, body: object) {
-    const { adminId, memberId, secret } = await this.authorizeMembership(headers, body);
-    return pairingId(adminId, memberId, secret);
+    const context = await this.authorizeMembership(headers, body);
+    return { pairing: pairingId(context.adminId, context.memberId, context.secret), context };
   }
 
   authorizeMembership(headers: Record<string, unknown>, body: object) {

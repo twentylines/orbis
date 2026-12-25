@@ -38,8 +38,8 @@ export class ClusterController {
 
   @Get()
   @UseGuards(AuthGuard)
-  describe() {
-    return this.cluster.describe();
+  describe(@Req() request: Request) {
+    return this.cluster.describe(request.user);
   }
 
   @Post('create')
@@ -82,8 +82,8 @@ export class ClusterController {
 
   @Get('servers/:id/read/:resource')
   @UseGuards(AuthGuard)
-  read(@Param('id') id: string, @Param('resource') resource: string, @Query() params: Record<string, unknown>) {
-    return this.cluster.read(id, resource, params);
+  read(@Req() request: Request, @Param('id') id: string, @Param('resource') resource: string, @Query() params: Record<string, unknown>) {
+    return this.cluster.read(id, resource, params, request.user);
   }
 
   @Get('servers/:id/icon')

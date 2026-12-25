@@ -16,13 +16,14 @@ import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
 import { joinCluster } from './cluster.fixture';
-import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
+import { ClusterNotCarriedOutException, clusterRequest, signedHeaders } from './cluster-transport';
 
 vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
 
 type Body = Record<string, unknown>;
 const secret = '1'.repeat(64);
 const minute = 60_000;
+const boss = { operator: true };
 const apps = mock<AppsService>();
 const access = mock<PlatformAccessService>();
 const logger = mock<LoggerService>();
@@ -52,7 +53,15 @@ function server(dataDir: string) {
   const service = new ClusterService(...(dependencies as ConstructorParameters<typeof ClusterService>));
   return { state, shared, service };
 }
-const sent = () => vi.mocked(clusterRequest).mock.calls.map(([, , body]) => body as Body);
+const requests = (action: string) =>
+  vi
+    .mocked(clusterRequest)
+    .mock.calls.flatMap(([, , body, headers]) => ((body as Body).action === action ? [{ body: body as Body, headers: headers as Body }] : []));
+const sent = () => requests('share-apps').map(({ body }) => body);
+const change = (url: string) =>
+  admin.state.transaction((state) => {
+    for (const entry of state.peers) entry.url = url;
+  });
 const away = () => new ClusterNotCarriedOutException('Cannot reach the paired server.', 'unreachable');
 
 beforeEach(async () => {
@@ -78,11 +87,11 @@ afterEach(async () => {
 });
 
 it('lets a member open the apps of its admin server, and never tells a setting of an app', async () => {
-  expect(await member.service.describe()).not.toHaveProperty('admin.apps');
-  await expect(member.service.read(adminId, 'apps')).rejects.toThrow('Hades has not sent its apps yet');
+  expect(await member.service.describe(boss)).not.toHaveProperty('admin.apps');
+  await expect(member.service.read(adminId, 'apps', {}, boss)).rejects.toThrow('Hades has not sent its apps yet');
   await admin.shared.share();
-  expect(await member.service.describe()).toMatchObject({ admin: { id: adminId, apps: true } });
-  const inventory = await member.service.read(adminId, 'apps');
+  expect(await member.service.describe(boss)).toMatchObject({ admin: { id: adminId, apps: true } });
+  const inventory = await member.service.read(adminId, 'apps', {}, boss);
   expect(inventory).toMatchObject({
     installed: [{ app: { status: 'running', domain: '' }, info: { urn: 'photos:store', name: 'photos', categories: ['utilities'] } }],
     addresses: { internalIp: '192.168.1.10', port: 80, localDomain: 'home.local', sslPort: 443 },
@@ -91,21 +100,60 @@ it('lets a member open the apps of its admin server, and never tells a setting o
   expect(inventory).not.toHaveProperty('offline');
   const file = await fs.readFile(path.join(roots[1] as string, 'state', 'cluster-shared-apps.json'), 'utf8');
   expect(JSON.stringify([sent(), inventory, file])).not.toContain('saved-private-value');
-  await expect(member.service.read(adminId, 'telemetry')).rejects.toThrow('Only the cluster admin server');
+  await expect(member.service.read(adminId, 'telemetry', {}, boss)).rejects.toThrow('Only the cluster admin server');
 });
 
-it('sends the list again only when it changed, or to say that this server is still there', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
+it('shows them to administrators only', async () => {
+  await admin.shared.share();
+  for (const viewer of [undefined, {}, { operator: false }]) {
+    expect(await member.service.describe(viewer)).not.toHaveProperty('admin.apps');
+    await expect(member.service.read(adminId, 'apps', {}, viewer)).rejects.toThrow('Only an administrator');
+  }
+  access.status.mockResolvedValue(fromAny({ mode: 'tailscale', dashboardUrl: 'https://attic.fixture-tailnet.ts.net/' }));
+  const paired = new ClusterPlatformAccessService(member.state, access, member.shared);
+  const list = vi.spyOn(member.shared, 'privateAccess');
+  expect(await paired.paired(undefined, { operator: false })).toEqual({ version: 1, servers: {} });
+  expect(list).not.toHaveBeenCalled();
+});
+
+it('sends the list again only when it changed or was lost', async () => {
   await admin.shared.share();
   await admin.shared.share();
   expect(sent()).toHaveLength(1);
+  expect(requests('offer-apps')).toHaveLength(2);
   apps.getInstalledApps.mockResolvedValue([installed('photos', { status: 'stopped' })]);
   await admin.shared.share();
   expect(sent()).toHaveLength(2);
-  expect(await member.service.read(adminId, 'apps')).toMatchObject({ installed: [{ app: { status: 'stopped' } }] });
-  vi.setSystemTime(Date.now() + 6 * minute);
+  expect(await member.service.read(adminId, 'apps', {}, boss)).toMatchObject({ installed: [{ app: { status: 'stopped' } }] });
+  await fs.rm(path.join(roots[1] as string, 'state', 'cluster-shared-apps.json'));
+  member = server(roots[1] as string);
   await admin.shared.share();
   expect(sent()).toHaveLength(3);
+});
+
+it('never sends the list to a server that does not prove its pairing, nor over plain HTTP', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const real = peer;
+  const answers = [
+    async () => Promise.reject(new ClusterNotCarriedOutException('Refused', 'refused', 'Unsupported cluster request.')),
+    async () => ({ wanted: true }),
+    async (body: Body, headers: Body) => ({ ...((await real(body, headers)) as Body), payload: '{"wanted":true}', signature: '0'.repeat(64) }),
+  ];
+  for (const answer of answers) {
+    vi.setSystemTime(Date.now() + 11 * minute);
+    peer = answer;
+    await admin.shared.share();
+  }
+  await member.state.leave();
+  peer = real;
+  vi.setSystemTime(Date.now() + 11 * minute);
+  await admin.shared.share();
+  expect(requests('offer-apps')).toHaveLength(4);
+  await change('http://192.168.1.2');
+  vi.setSystemTime(Date.now() + 11 * minute);
+  await admin.shared.share();
+  expect(requests('offer-apps')).toHaveLength(4);
+  expect(sent()).toHaveLength(0);
 });
 
 it('leaves an older Orbis alone for a while, and tries a server that is away again soon', async () => {
@@ -113,32 +161,41 @@ it('leaves an older Orbis alone for a while, and tries a server that is away aga
   peer = async () => Promise.reject(new ClusterNotCarriedOutException('Refused', 'refused', 'Unsupported cluster request.'));
   await admin.shared.share();
   await admin.shared.share();
-  expect(sent()).toHaveLength(1);
+  expect(requests('offer-apps')).toHaveLength(1);
   vi.setSystemTime(Date.now() + 11 * minute);
   peer = async () => Promise.reject(away());
   await admin.shared.share();
   await admin.shared.share();
-  expect(sent()).toHaveLength(3);
+  expect(requests('offer-apps')).toHaveLength(3);
+});
+
+it('forgets the list of an admin server once the pairing has ended', async () => {
+  const file = path.join(roots[1] as string, 'state', 'cluster-shared-apps.json');
+  await admin.shared.share();
+  await member.shared.share();
+  await expect(fs.access(file)).resolves.toBeUndefined();
+  await member.state.leave();
+  await member.shared.share();
+  await expect(fs.access(file)).rejects.toThrow('ENOENT');
 });
 
 it('keeps the list after a restart, but not after the pairing has ended or was renewed', async () => {
   await admin.shared.share();
   member = server(roots[1] as string);
-  expect(await member.service.read(adminId, 'apps')).toMatchObject({ installed: [{ info: { name: 'photos' } }] });
+  expect(await member.service.read(adminId, 'apps', {}, boss)).toMatchObject({ installed: [{ info: { name: 'photos' } }] });
   await joinCluster(member.state, { id: adminId, name: 'Hades', secret: '2'.repeat(64) });
-  await expect(member.service.read(adminId, 'apps')).rejects.toThrow('has not sent its apps yet');
-  expect(await member.service.describe()).not.toHaveProperty('admin.apps');
+  await expect(member.service.read(adminId, 'apps', {}, boss)).rejects.toThrow('has not sent its apps yet');
+  expect(await member.service.describe(boss)).not.toHaveProperty('admin.apps');
   await member.state.leave();
-  await expect(member.service.read(adminId, 'apps')).rejects.toThrow('Only the cluster admin server');
+  await expect(member.service.read(adminId, 'apps', {}, boss)).rejects.toThrow('Only the cluster admin server');
 });
 
 it('only accepts a list from its own admin server', async () => {
   await admin.shared.share();
-  const [body] = sent();
-  const headers = vi.mocked(clusterRequest).mock.calls[0]?.[3] as Body;
-  await expect(member.service.peer(headers, body as Body)).rejects.toThrow('already been used');
-  await expect(member.service.peer({ ...headers, 'x-orbis-signature': '0'.repeat(64) }, body as Body)).rejects.toThrow('Invalid cluster signature');
-  await expect(admin.service.peer(headers, body as Body)).rejects.toThrow('Invalid cluster signature');
+  const { body, headers } = requests('share-apps')[0] as { body: Body; headers: Body };
+  await expect(member.service.peer(headers, body)).rejects.toThrow('already been used');
+  await expect(member.service.peer({ ...headers, 'x-orbis-signature': '0'.repeat(64) }, body)).rejects.toThrow('Invalid cluster signature');
+  await expect(admin.service.peer(headers, body)).rejects.toThrow('Invalid cluster signature');
 });
 
 it('drops what could lead a browser somewhere else, and refuses a list that is not one', async () => {
@@ -150,21 +207,23 @@ it('drops what could lead a browser somewhere else, and refuses a list that is n
     entry({ domain: 'evil.test/@x' }),
     entry({ port: 70_000 }),
     entry({}, { url_suffix: '@evil.test' }),
+    entry({}, { url_suffix: '//evil.test/x' }),
     entry({}, { urn: '../../etc:store' }),
     'x',
   ];
   await member.shared.receive(share({ installed: [...bad, entry({ config: { TOKEN: 'extra' } })] }), pairing);
-  const { installed: kept } = await member.shared.read(adminId);
+  const { installed: kept, omitted } = await member.shared.read(adminId, boss);
   expect(kept).toHaveLength(1);
+  expect(omitted).toBe(bad.length);
   expect(JSON.stringify(kept)).not.toContain('extra');
-  for (const wrong of [
-    undefined,
-    'x',
-    { ...share({}), version: 2 },
-    share({ addresses: { internalIp: 'evil.test' } }),
-    share({ addresses: { localDomain: 'a/b' } }),
-    share({ omitted: -1 }),
-  ])
+  const elsewhere = { internalIp: '203.0.113.7', port: 0, localDomain: 'a/b', domain: 'x@evil.test', sslPort: 443 };
+  for (const internalIp of ['203.0.113.7', '127.0.0.1', 'evil.test']) {
+    await member.shared.receive(share({ addresses: { ...elsewhere, internalIp } }), pairing);
+    expect((await member.shared.read(adminId, boss)).addresses).toEqual({ sslPort: 443 });
+  }
+  await member.shared.receive(share({ installed: [{ ...entries[0], metadata: { latestVersion: 1, localSubdomain: 'evil.test/x' } }] }), pairing);
+  expect(await member.shared.read(adminId, boss)).toMatchObject({ installed: [], omitted: 1 });
+  for (const wrong of [undefined, 'x', { ...share({}), version: 2 }, share({ addresses: null }), share({ omitted: -1 })])
     await expect(member.shared.receive(wrong, pairing)).rejects.toThrow('Check the shared app list.');
 });
 
@@ -172,30 +231,97 @@ it('leaves out what does not fit into one request, and says how much that is', a
   apps.getInstalledApps.mockResolvedValue(Array.from({ length: 400 }, (_, index) => installed(`app-${index}`)));
   await admin.shared.share();
   expect(Buffer.byteLength(JSON.stringify(sent()[0]))).toBeLessThan(100_000);
-  const { installed: kept, omitted } = await member.shared.read(adminId);
+  const { installed: kept, omitted } = await member.shared.read(adminId, boss);
   expect(kept.length).toBeGreaterThan(100);
   expect(kept.length + (omitted ?? 0)).toBe(400);
 });
 
-it('says since when the other server is away, in both directions, without offering anything', async () => {
+it('says since when the other server is away, in both directions and after a restart, without offering anything', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const now = Date.now();
   await admin.shared.share();
   expect(await admin.service.read(memberId, 'apps')).toMatchObject({ actions: expect.arrayContaining(['start']) });
-  vi.setSystemTime(now + 12 * minute);
-  expect(await member.service.read(adminId, 'apps')).toMatchObject({ installed: [{}], offline: { since: now } });
+  member = server(roots[1] as string);
+  expect(await member.service.read(adminId, 'apps', {}, boss)).not.toHaveProperty('offline');
+  vi.setSystemTime(now + 3 * minute);
+  await admin.shared.share();
+  vi.setSystemTime(now + 5 * minute);
+  member = server(roots[1] as string);
+  expect(await member.service.read(adminId, 'apps', {}, boss)).not.toHaveProperty('offline');
+  vi.setSystemTime(now + 7 * 24 * 60 * minute);
+  member = server(roots[1] as string);
+  expect(await member.service.read(adminId, 'apps', {}, boss)).toMatchObject({ installed: [{}], offline: { since: now + 3 * minute } });
+
   peer = async () => Promise.reject(away());
   expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}], actions: [], offline: { since: now } });
-
-  member = server(roots[1] as string);
-  expect(await member.service.read(adminId, 'apps')).not.toHaveProperty('offline');
-  vi.setSystemTime(now + 30 * minute);
-  expect(await member.service.read(adminId, 'apps')).toMatchObject({ offline: {} });
-  expect(await member.service.read(adminId, 'apps')).not.toHaveProperty('offline.since');
   const restarted = server(roots[0] as string);
   expect(await restarted.service.read(memberId, 'apps')).toEqual({ installed: [], addresses: {}, actions: [], offline: {} });
   peer = async () => Promise.reject(new ClusterNotCarriedOutException('Pair the servers again.', 'signature'));
   await expect(restarted.service.read(memberId, 'apps')).rejects.toThrow('Pair the servers again.');
+});
+
+it('keeps nothing of an ended pairing, not even from an answer that comes late', async () => {
+  await admin.service.read(memberId, 'apps');
+  const again = '2'.repeat(64);
+  const renew = () =>
+    admin.state.transaction((state) => {
+      for (const entry of state.peers) entry.secret = again;
+    });
+  const real = peer;
+  peer = async (body, headers) => {
+    const answer = await real(body, headers);
+    await renew();
+    return answer;
+  };
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('changed');
+  peer = async () => Promise.reject(away());
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [], offline: {} });
+});
+
+it('checks what a member answers before anybody sees it', async () => {
+  const answer = (value: unknown) => {
+    peer = async () => value;
+    return admin.service.read(memberId, 'apps');
+  };
+  const good = JSON.parse(JSON.stringify(await member.shared.inventory()));
+  for (const wrong of [null, [], {}, { installed: {} }, { installed: [] }, { ...good, omitted: -1 }])
+    await expect(answer(wrong)).rejects.toThrow('cannot be read');
+  expect(await answer({ ...good, installed: [...good.installed, { app: {} }], actions: ['start', 7], offline: { since: 1 } })).toEqual({
+    ...good,
+    actions: ['start'],
+    omitted: 1,
+  });
+});
+
+it('accepts no changed answer, and no unsigned one over plain HTTP from a server that signs', async () => {
+  const real = peer;
+  peer = async (body, headers) => ({ ...((await real(body, headers)) as Body), payload: '{"installed":[],"addresses":{}}' });
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
+  await change('http://192.168.1.2');
+  const unsigned = async (body: Body, headers: Body) => {
+    const { signed: _, ...rest } = body;
+    return real(rest, { ...headers, ...signedHeaders(adminId, secret, JSON.stringify(rest)) });
+  };
+  peer = unsigned;
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}] });
+  peer = real;
+  await admin.service.read(memberId, 'apps');
+  peer = unsigned;
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('not signed any more');
+});
+
+it('asks a member once for a reading that several browsers want at the same moment', async () => {
+  peer = async () => ({ sampledAt: 'now' });
+  await Promise.all([admin.service.read(memberId, 'telemetry'), admin.service.read(memberId, 'telemetry')]);
+  await admin.service.read(memberId, 'telemetry');
+  expect(requests('read')).toHaveLength(1);
+  await admin.service.read(memberId, 'containers');
+  await Promise.all([admin.service.read(memberId, 'install-port'), admin.service.read(memberId, 'install-port')]);
+  expect(requests('read')).toHaveLength(4);
+  peer = async () => Promise.reject(away());
+  await expect(admin.service.read(memberId, 'host-sensors')).rejects.toThrow();
+  peer = async () => ({ available: true });
+  expect(await admin.service.read(memberId, 'host-sensors')).toEqual({ available: true });
 });
 
 it('gives a member the private addresses of the admin server on the same tailnet only', async () => {
@@ -207,10 +333,10 @@ it('gives a member the private addresses of the admin server on the same tailnet
   await admin.shared.share();
   const paired = new ClusterPlatformAccessService(member.state, access, member.shared);
   access.status.mockResolvedValue(status('attic'));
-  expect(await paired.paired(undefined)).toEqual({
+  expect(await paired.paired(undefined, boss)).toEqual({
     version: 1,
     servers: { [adminId]: { dashboardUrl: 'https://hades.fixture-tailnet.ts.net/', apps: { 'photos:store': photos } } },
   });
   access.status.mockResolvedValue(status('attic', 'other-tailnet'));
-  expect(await paired.paired(undefined)).toEqual({ version: 1, servers: {} });
+  expect(await paired.paired(undefined, boss)).toEqual({ version: 1, servers: {} });
 });

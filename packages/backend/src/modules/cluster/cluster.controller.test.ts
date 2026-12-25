@@ -58,7 +58,7 @@ describe('cluster installation authorization', () => {
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(response.body).toEqual(expected);
-    expect(platform.paired).toHaveBeenCalledWith('http://dashboard.fixture-tailnet.ts.net');
+    expect(platform.paired).toHaveBeenCalledWith('http://dashboard.fixture-tailnet.ts.net', expect.objectContaining({ operator: false }));
   });
 
   it('protects new trust with operator session, same origin and exact actor forwarding', async () => {
