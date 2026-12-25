@@ -33,8 +33,20 @@ const answers = (origin: string, signal: AbortSignal) =>
     () => false,
   );
 
+let following = 0;
+export const networkIsChanging = () => following > 0;
+
 /** Waits until the change is over. Returns the address to open now, or nothing if this one still works. */
-export async function followNetworkChange(id: string, next: string | null, signal: AbortSignal, pause = 1000): Promise<string | null> {
+export async function followNetworkChange(id: string, next: string | null, signal: AbortSignal, pause = 1000) {
+  following++;
+  try {
+    return await follow(id, next, signal, pause);
+  } finally {
+    following--;
+  }
+}
+
+async function follow(id: string, next: string | null, signal: AbortSignal, pause: number): Promise<string | null> {
   const end = Date.now() + PATIENCE;
   let arrived = 0;
   let complete = 0;
