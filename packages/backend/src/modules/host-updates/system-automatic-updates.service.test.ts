@@ -128,6 +128,24 @@ describe('opt-in scheduled system updates', () => {
     expect(releases.latest).not.toHaveBeenCalled();
     expect(lifecycle.updateApp).not.toHaveBeenCalled();
   });
+  it('installs what is ready when other packages are held back, and rests when nothing is', async () => {
+    const held = { ...candidate, name: 'held-back', ready: false };
+    host.packages.mockResolvedValue({ ...inventory, packageCount: 2, packages: [{ ...candidate, ready: true }, held] });
+    await ready();
+    await automatic.tick();
+    await automatic.tick();
+    expect(host.packagePlan).toHaveBeenCalledExactlyOnceWith([candidate.name]);
+    expect(host.packageApply).toHaveBeenCalledExactlyOnceWith(installId);
+  });
+  it('does not wait for a failed Orbis update, and a held package alone is no failure', async () => {
+    host.status.mockResolvedValue({ ...healthy, job: { state: 'failed' } });
+    host.packages.mockResolvedValue({ ...inventory, packages: [{ ...candidate, ready: false }] });
+    await ready();
+    await automatic.tick();
+    await automatic.tick();
+    expect(host.packagePlan).not.toHaveBeenCalled();
+    expect(await automatic.readSystem()).toMatchObject({ settings: { enabled: true }, lastAttempt: { state: 'no-update' } });
+  });
   it('uses its independent configured time while browsers are active, rather than the apps time or Orbis-only idle scheduling', async () => {
     await automatic.update({ ...globalSettings, schedule: { time: '05:00', timezone: 'UTC' } });
     await ready('04:00');

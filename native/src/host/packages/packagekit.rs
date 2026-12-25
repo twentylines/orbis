@@ -61,6 +61,37 @@ fn known_name(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.+-:".contains(&byte))
 }
 
+fn is_kernel(one: &Package) -> bool {
+    one.part(0) == "kernel" || one.part(0).starts_with("kernel-")
+}
+
+/// These systems keep a few kernels. A new one takes the place of the oldest, with every driver built for that one.
+fn makes_room(one: &Package, planned: &[Package], running: &str) -> bool {
+    planned.iter().any(|old| {
+        let version = old.part(1);
+        let belongs = if is_kernel(one) {
+            one.part(1) == version
+        } else {
+            one.part(0).contains(version)
+        };
+        let replaced = |new: &Package| new.info == INSTALLING && new.name() == old.name() && new.part(1) != version;
+        belongs
+            && old.info == REMOVING
+            && is_kernel(old)
+            && !version.is_empty()
+            && !running.starts_with(version)
+            && planned.iter().any(replaced)
+    })
+}
+
+/// Orders versions the way people read them, so 7.3.10 is newer than 7.3.9.
+fn age(version: &str) -> Vec<(u64, &str)> {
+    version
+        .split(|one: char| !one.is_ascii_alphanumeric())
+        .map(|part| (part.parse().unwrap_or(0), part))
+        .collect()
+}
+
 /// What a package is, without the repository address that can follow.
 fn label(id: &str) -> Option<String> {
     let parts: Vec<&str> = id.splitn(4, ';').collect();
@@ -189,7 +220,14 @@ impl<'a> PackageKit<'a> {
         let mut names: Vec<String> = updates.packages.iter().map(|one| one.part(0).to_owned()).collect();
         names.sort_unstable();
         names.dedup();
-        let installed: HashMap<String, String> = self.installed(&names)?.collect();
+        let mut installed: HashMap<String, String> = HashMap::new();
+        for (name, version) in self.installed(&names)? {
+            // Several kernels are installed at once.
+            let newest = installed.entry(name).or_default();
+            if age(&version) > age(newest) {
+                *newest = version;
+            }
+        }
         let mut rows = BTreeMap::new();
         for one in &updates.packages {
             let name = one.name();
@@ -246,24 +284,17 @@ impl<'a> PackageKit<'a> {
                         "action": if upgrade { "upgrade" } else { "install" },
                     }));
                 }
-                REMOVING => {
-                    // Making room for a new kernel is normal. Removing the one in use, or anything else, is not.
-                    let kernel = one.part(0) == "kernel" || one.part(0).starts_with("kernel-");
-                    let replaced = planned
-                        .iter()
-                        .any(|new| new.info == INSTALLING && new.name() == one.name() && new.part(1) != one.part(1));
-                    if !kernel || !replaced || running.trim().starts_with(one.part(1)) {
-                        return Err(refuse(format!(
-                            "This would remove {}. Review it on the server.",
-                            one.part(0)
-                        )));
-                    }
+                REMOVING if !makes_room(one, &planned, running.trim()) => {
+                    return Err(refuse(format!(
+                        "This would remove {}. Review it on the server.",
+                        one.part(0)
+                    )));
                 }
                 _ => {}
             }
         }
         if !missing.is_empty() || operations.is_empty() {
-            return Err(refuse("The selected packages changed. Check for updates again."));
+            return Err(refuse("The selected packages changed. Try again."));
         }
         operations.sort_by_cached_key(|row| row["packageId"].text().to_owned());
         Ok(Checked { selected, operations })
@@ -323,4 +354,65 @@ impl<'a> PackageKit<'a> {
 
 pub fn present() -> bool {
     std::path::Path::new("/usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service").is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(rows: &[(u32, &str)]) -> Vec<Package> {
+        let package = |(info, id): &(u32, &str)| Package {
+            info: *info,
+            id: (*id).to_owned(),
+        };
+        rows.iter().map(package).collect()
+    }
+
+    fn refused(planned: &[Package], running: &str) -> Vec<String> {
+        let removed = planned.iter().filter(|one| one.info == REMOVING);
+        removed
+            .filter(|one| !makes_room(one, planned, running))
+            .map(Package::name)
+            .collect()
+    }
+
+    #[test]
+    fn a_new_kernel_may_replace_the_oldest_one_and_its_drivers() {
+        let planned = plan(&[
+            (INSTALLING, "kernel-core;7.3.11-300.fc45;x86_64;updates"),
+            (UPDATING, "kernel-tools;7.3.11-300.fc45;x86_64;updates"),
+            (REMOVING, "kernel;7.3.8-300.fc45;x86_64;installed"),
+            (REMOVING, "kernel-core;7.3.8-300.fc45;x86_64;installed"),
+            (REMOVING, "kernel-modules-extra;7.3.8-300.fc45;x86_64;installed"),
+            (
+                REMOVING,
+                "kmod-nvidia-7.3.8-300.fc45.x86_64;3:620.85.02-1.fc45;x86_64;installed",
+            ),
+        ]);
+        assert!(refused(&planned, "7.3.10-300.fc45.x86_64").is_empty());
+        assert_eq!(refused(&planned, "7.3.8-300.fc45.x86_64").len(), 4);
+    }
+
+    #[test]
+    fn nothing_else_may_be_removed() {
+        let planned = plan(&[
+            (INSTALLING, "kernel-core;7.3.11-300.fc45;x86_64;updates"),
+            (REMOVING, "kernel-core;7.3.8-300.fc45;x86_64;installed"),
+            (REMOVING, "kernel-modules;7.3.9-300.fc45;x86_64;installed"),
+            (REMOVING, "kmod-nvidia-7.3.9-300.fc45.x86_64;1;x86_64;installed"),
+            (REMOVING, "moby-engine;29.1-1.fc45;x86_64;installed"),
+        ]);
+        assert_eq!(refused(&planned, "7.3.10-300.fc45.x86_64").len(), 3);
+        let planned = plan(&[
+            (UPDATING, "kernel-tools;7.3.11-300.fc45;x86_64;updates"),
+            (REMOVING, "kernel-core;7.3.8-300.fc45;x86_64;installed"),
+        ]);
+        assert_eq!(refused(&planned, "7.3.10-300.fc45.x86_64").len(), 1);
+    }
+
+    #[test]
+    fn a_later_kernel_is_newer() {
+        assert!(age("7.3.10-300.fc45") > age("7.3.9-300.fc45"));
+        assert!(age("7.3.9-300.fc45") > age(""));
+    }
 }

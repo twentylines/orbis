@@ -94,7 +94,7 @@ test('a delayed plan is checked at acceptance time and an ambiguous apply is nev
     now += 901_000;
     return plan() as T;
   };
-  await expect(startPackageUpdate(selected, delayed, undefined, () => now)).rejects.toThrow('could not be verified');
+  await expect(startPackageUpdate(selected, delayed, undefined, () => now)).rejects.toThrow('list changed');
   const calls: string[] = [];
   const uncertain: PackageUpdateRequest = async <T>(path: string) => {
     calls.push(path);

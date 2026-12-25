@@ -303,7 +303,7 @@ function LocalUpdates() {
       const requested = new Set(names);
       const selected = inventory.filter((item) => requested.has(item.name));
       if (systemPackages.data?.readiness !== 'available' || selected.length !== names.length || selected.some((item) => item.ready !== true))
-        throw new Error('The package list changed. Check for updates before trying again.');
+        throw new Error('The package list changed and was refreshed. Try again.');
       return startPackageUpdate(selected, hostRequest, setPackageRequestStage);
     },
     retry: false,
@@ -316,6 +316,7 @@ function LocalUpdates() {
       });
       setSelectedPackages(null);
     },
+    onError: () => void systemPackages.refetch(),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['orbis-host-package-job'] }),
   });
   const packageReview = installPackages.data && 'extras' in installPackages.data ? installPackages.data : null;

@@ -347,7 +347,9 @@ fn sentinel_works_without_the_dashboard(lab: &Lab, app: String) {
         call("POST", "/control", Some(body)).0
     };
     let (status, body) = call("POST", "/status", Some(json!({ "recoveryToken": token })));
-    assert_eq!((status, &body["currentTag"]), (200, &json!("v0.9.15")));
+    // The machine that runs this may have an Orbis of its own.
+    let installed = format!("v{}", orbis::cli::installed(&lab.root));
+    assert_eq!((status, &body["currentTag"]), (200, &json!(installed)));
     assert_eq!(press("format-disk", None), 400);
     assert_eq!(press("stop-orbis", None), 400, "needs the confirmation");
 

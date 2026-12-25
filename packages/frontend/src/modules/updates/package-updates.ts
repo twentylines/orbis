@@ -65,7 +65,7 @@ export async function startPackageUpdate(
       ),
     )
   )
-    throw new Error('The package candidates changed or could not be verified. Check for updates before trying again.');
+    throw new Error('The package list changed and was refreshed. Try again.');
   const extras = plan.operations.filter((item) => item.action === 'install' || !wanted.has(item.name));
   if (extras.length) return { planId: plan.planId, expiresAt: plan.expiresAt, extras, selectedCount: wanted.size };
   stage('starting');

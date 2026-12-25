@@ -77,6 +77,8 @@ fn answered(good: u16, result: io::Result<Value>) -> Response {
 impl Host {
     pub fn new(config: Config, program: PathBuf) -> Arc<Self> {
         let state = &config.state.join("state");
+        // Only servers that had an earlier Orbis have it already.
+        let _ = crate::files::directory(state, 0o700);
         let backups = config.root.as_deref().map(|root| {
             let docker = Docker::context(&config.context);
             Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())

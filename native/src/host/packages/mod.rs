@@ -193,7 +193,7 @@ fn review(system: &System, names: &[&str]) -> io::Result<Checked> {
         .collect();
     let partial = manager == Manager::PackageKit && system.whole() && selected.len() != count;
     if names.is_empty() || names.len() > MOST || selected.len() != names.len() || partial {
-        return Err(refuse("The available updates changed. Check for updates again."));
+        return Err(refuse("The available updates changed. Try again."));
     }
     match manager {
         Manager::Apt => apt::review(selected, false),

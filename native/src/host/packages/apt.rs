@@ -118,8 +118,8 @@ pub fn list() -> io::Result<Vec<Value>> {
     }
     rows.sort_unstable();
     rows.dedup_by(|one, other| one.0.0 == other.0.0);
-    // The plain upgrade leaves out what the distribution or the owner holds back.
-    let ready: HashSet<Change> = simulate(&["upgrade"], &own)?.into_iter().collect();
+    // This leaves out what the distribution or the owner holds back. Every new kernel is a new package.
+    let ready: HashSet<Change> = simulate(&["--with-new-pkgs", "upgrade"], &own)?.into_iter().collect();
     let places = origins(&read("apt-cache", &["policy"], 1 << 20).unwrap_or_default());
     let wanted: Vec<String> = rows.iter().map(|((name, _, new), _)| format!("{name}={new}")).collect();
     let mut arguments = vec!["show", "--"];
@@ -187,7 +187,7 @@ pub fn review(selected: Vec<Value>, new: bool) -> io::Result<Checked> {
             .any(|(name, _, version)| row["name"] == name.as_str() && row["candidateVersion"] == version.as_str())
     };
     if changes.is_empty() || !selected.iter().all(included) {
-        return Err(refuse("The selected packages changed. Check for updates again."));
+        return Err(refuse("The selected packages changed. Try again."));
     }
     let operations = changes
         .into_iter()

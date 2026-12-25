@@ -852,8 +852,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         inventory.packages.length > 250
       )
         throw new Error('Inventory requires manual review');
-      if (!inventory.packages.length) return settle('no-update', 'System package lists refreshed. No updates are available.');
-      const names = inventory.packages.map((item) => item.name);
+      const names = inventory.packages.filter((item) => item.ready !== false).map((item) => item.name);
+      if (!names.length) return settle('no-update', 'System package lists refreshed. No updates are available.');
       if (
         new Set(names).size !== names.length ||
         inventory.packages.some(
@@ -911,8 +911,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       status.coreState === 'running' &&
       status.coreHealth === 'healthy' &&
       status.currentTag === process.env.ORBIS_VERSION &&
-      !busyHost.has(status.job?.state ?? '') &&
-      status.job?.state !== 'failed'
+      !busyHost.has(status.job?.state ?? '')
     );
   }
   private quiet(revision: number) {
@@ -1018,7 +1017,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     if (!dueCore && !dueSystem && !dueApps.length) return;
     const status = await this.host.status();
     if (this.state.revision !== state.revision || this.stopped) return;
-    if (dueCore && this.healthy(status) && (await this.appsStable())) {
+    if (dueCore && this.healthy(status) && status.job?.state !== 'failed' && (await this.appsStable())) {
       await this.runCore(slot.key, state.revision);
       return;
     }
