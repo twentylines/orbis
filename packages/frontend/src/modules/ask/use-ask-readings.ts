@@ -51,7 +51,7 @@ export function useAskReadings(wanted: readonly ValueName[], open: boolean): Par
       if (!disk || !known(disk.sizeBytes) || disk.sizeBytes <= 0) return missing('disk', host.isPending);
       return {
         label: `${formatBytes(disk.availableBytes)} free`,
-        detail: `System disk, ${formatBytes(disk.sizeBytes)} in total`,
+        detail: `System disk, ${formatBytes(disk.sizeBytes)}`,
         meter: share(disk.usedBytes, disk.usedBytes + disk.availableBytes),
       };
     },
@@ -61,7 +61,7 @@ export function useAskReadings(wanted: readonly ValueName[], open: boolean): Par
         return missing('memory', telemetry.isPending);
       return {
         label: `${formatBytes(memory.availableBytes)} free`,
-        detail: `Memory, ${formatBytes(memory.totalBytes)} in total`,
+        detail: `Memory, ${formatBytes(memory.totalBytes)}`,
         meter: share(memory.totalBytes - memory.availableBytes, memory.totalBytes),
       };
     },

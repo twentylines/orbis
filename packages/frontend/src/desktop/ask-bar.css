@@ -169,7 +169,7 @@
   font: inherit;
 }
 .ask-query > input::placeholder {
-  color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
+  color: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
   font-weight: 500;
   opacity: 1;
 }

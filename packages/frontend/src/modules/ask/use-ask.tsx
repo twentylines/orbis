@@ -28,6 +28,7 @@ import { useAskRows, type AskScope } from './use-ask-rows';
 
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
+const earlierWords = /^(?:(?:my )?(?:earlier|previous|past|old|last) (?:questions?|chats?|conversations?|answers?)|conversations?|chats?)$/i;
 /** The letters fly into the mark and the light sets off before the question falls out of the bar. */
 const flight = 850;
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -55,7 +56,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
-  const { rows: found, asks, pending } = useAskRows(text, scope, open && view === 'search');
+  const { rows: found, asks, pending, nameOf } = useAskRows(text, scope, open && view === 'search');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
   const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
@@ -225,6 +226,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
     icon: <IconHistory size={20} aria-hidden="true" />,
     act: { kind: 'earlier' },
   };
+  const wantsEarlier = ai && Boolean(list.data?.length) && earlierWords.test(typed);
   const rows: AskRow[] =
     view === 'earlier'
       ? (list.data ?? []).map((one) => ({
@@ -236,6 +238,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
           side: { label: `Delete ${one.title}`, icon: <IconTrash size={20} aria-hidden="true" />, act: () => setDeleting(one.id) },
         }))
       : [
+          ...(wantsEarlier ? [earlierRow] : []),
           ...(ai && asks && typed ? [askRow] : []),
           ...found,
           ...(ai && !(asks && typed) ? [askRow] : []),
@@ -303,6 +306,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
   const flying = sent?.flying === true;
   return {
     ai,
+    nameOf,
     text,
     write,
     view,

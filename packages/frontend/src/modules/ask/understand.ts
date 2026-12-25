@@ -191,11 +191,18 @@ export function understand(text: string, world: AskWorld): Understood {
   const measured =
     heard.length > 1 ? heard.filter(([value]) => value !== 'disk' || rest.some((word) => !vague.has(word) && values.disk.includes(word))) : heard;
   const looking = state.test(wanted);
-  for (const { app } of strong.slice(0, 8)) found.push({ kind: 'app', app, state: looking || asked });
-  const only = strong.every(({ app }) => app.name === top?.app.name) && strong.length > 0 && rest.every((word) => filler.has(word) || doubtful) && !looking && !asked;
-  if (only && top)
-    for (const verb of ['start', 'restart', 'logs', 'manage', 'update'] as const)
-      if (top.app.verbs.includes(verb)) found.push({ kind: 'do', verb, app: top.app });
+  const only =
+    strong.length > 0 &&
+    strong.every(({ app }) => app.name === top?.app.name) &&
+    rest.every((word) => filler.has(word) || doubtful) &&
+    !looking &&
+    !asked;
+  // What the app can do comes before apps of the same name on other servers.
+  const handy = (['start', 'restart', 'logs', 'manage', 'update'] as const).flatMap((verb): Meaning[] =>
+    only && top?.app.verbs.includes(verb) ? [{ kind: 'do', verb, app: top.app }] : [],
+  );
+  const matching = strong.slice(0, 8).map(({ app }): Meaning => ({ kind: 'app', app, state: looking || asked }));
+  found.push(...matching.slice(0, 1), ...handy, ...matching.slice(1));
 
   const free = rest.filter((word) => !filler.has(word) && !taken.has(word));
   const readings = measured.map(([value]): Meaning => ({ kind: 'value', value: value as ValueName }));

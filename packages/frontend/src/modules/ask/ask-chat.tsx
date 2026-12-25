@@ -22,7 +22,8 @@ import { Markdown } from '@/components/markdown/markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { AskSpinner } from './ask-doing';
 
-export type Decide = (action: AssistantAction, confirm: boolean) => void;
+export type NameOf = (app: string) => string | undefined;
+type Decide = (action: AssistantAction, confirm: boolean) => void;
 
 const glyphs: [RegExp, Icon][] = [
   [/log/, IconFileText],
@@ -39,7 +40,7 @@ const glyphs: [RegExp, Icon][] = [
 const glyphOf = (words: string) => glyphs.find(([about]) => about.test(words))?.[1] ?? IconApps;
 
 /** What was looked at, as small tiles. A press shows what was read there. */
-function Looks({ looks, busy }: { looks: readonly AssistantLook[]; busy: boolean }) {
+function Looks({ looks, busy, nameOf }: { looks: readonly AssistantLook[]; busy: boolean; nameOf: NameOf }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
   const read = shown === undefined ? undefined : looks[shown]?.read;
@@ -48,7 +49,8 @@ function Looks({ looks, busy }: { looks: readonly AssistantLook[]; busy: boolean
       <div>
         {looks.map(({ title, tool = '', subject, read: text }, index) => {
           const reading = busy && index === looks.length - 1;
-          const name = subject ? (/log/i.test(title) ? `${subject.name} log` : subject.name) : title;
+          const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
+          const name = about ? (/log/i.test(title) ? `${about} log` : about) : title;
           const Glyph = glyphOf(`${tool} ${title}`.toLowerCase());
           return (
             <button
@@ -221,7 +223,17 @@ const blocksOf = (parts: readonly AssistantPart[]) =>
     return blocks;
   }, []);
 
-function Answer({ message, deciding, onDecide }: { message: AssistantMessage; deciding: ReadonlySet<string>; onDecide: Decide }) {
+function Answer({
+  message,
+  deciding,
+  nameOf,
+  onDecide,
+}: {
+  message: AssistantMessage;
+  deciding: ReadonlySet<string>;
+  nameOf: NameOf;
+  onDecide: Decide;
+}) {
   const { parts, state, problem } = message;
   const running = state === 'running';
   // Only words that arrive while somebody looks appear one by one.
@@ -232,7 +244,7 @@ function Answer({ message, deciding, onDecide }: { message: AssistantMessage; de
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} />
+          <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} nameOf={nameOf} />
         ) : block.type === 'action' ? (
           <Permission key={block.id} action={block} pending={deciding.has(block.id)} onDecide={onDecide} />
         ) : block.type === 'draft' ? (
@@ -265,6 +277,7 @@ export function AskChat({
   from,
   deciding,
   problem,
+  nameOf,
   onDecide,
 }: {
   messages: readonly AssistantMessage[];
@@ -274,6 +287,7 @@ export function AskChat({
   sent?: string;
   deciding: ReadonlySet<string>;
   problem?: string;
+  nameOf: NameOf;
   onDecide: Decide;
 }) {
   return (
@@ -286,7 +300,7 @@ export function AskChat({
             {typeof message === 'string' ? message : message.parts.map((part) => (part.type === 'text' ? part.text : ''))}
           </p>
         ) : (
-          <Answer key={message.id} message={message} deciding={deciding} onDecide={onDecide} />
+          <Answer key={message.id} message={message} deciding={deciding} nameOf={nameOf} onDecide={onDecide} />
         ),
       )}
       {problem ? (

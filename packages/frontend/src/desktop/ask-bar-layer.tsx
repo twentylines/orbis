@@ -418,9 +418,10 @@ export function AskBarLayer({
               aria-expanded={listed && ask.rows.length > 0}
               aria-controls={`${id}-rows`}
               aria-autocomplete="list"
+              data-focus-surface="parent"
               aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
               placeholder={
-                ask.flying
+                ask.working
                   ? ''
                   : ask.view === 'chat'
                     ? 'Ask something else'
@@ -454,7 +455,14 @@ export function AskBarLayer({
           ) : null}
           {ask.ai ? (
             ask.working && !ask.flying ? (
-              <button type="button" className="ask-go" aria-label="Stop" disabled={ask.stopping} onClick={ask.stop}>
+              <button
+                type="button"
+                className="ask-go"
+                aria-label="Stop"
+                disabled={ask.stopping}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={ask.stop}
+              >
                 <IconPlayerStopFilled size={20} aria-hidden="true" />
               </button>
             ) : (
@@ -464,7 +472,7 @@ export function AskBarLayer({
                 aria-label="Ask Orbis"
                 data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
                 disabled={ask.flying}
-                onPointerDown={(event) => event.preventDefault()}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={ask.askNow}
               >
                 <IconArrowUp size={20} stroke={2.4} aria-hidden="true" />
@@ -484,11 +492,11 @@ export function AskBarLayer({
           <div ref={content} className="ask-content">
             {ask.view === 'chat' ? (
               <div className="ask-tools">
-                <button type="button" aria-label="New question" onPointerDown={(event) => event.preventDefault()} onClick={ask.fresh}>
+                <button type="button" aria-label="New question" onMouseDown={(event) => event.preventDefault()} onClick={ask.fresh}>
                   <IconMessagePlus size={18} aria-hidden="true" />
                 </button>
                 {ask.hasEarlier ? (
-                  <button type="button" aria-label="Earlier questions" onPointerDown={(event) => event.preventDefault()} onClick={ask.earlier}>
+                  <button type="button" aria-label="Earlier questions" onMouseDown={(event) => event.preventDefault()} onClick={ask.earlier}>
                     <IconHistory size={18} aria-hidden="true" />
                   </button>
                 ) : null}
@@ -515,6 +523,7 @@ export function AskBarLayer({
                 from={ask.from}
                 deciding={ask.deciding}
                 problem={ask.problem}
+                nameOf={ask.nameOf}
                 onDecide={ask.decide}
               />
             ) : ask.rows.length ? (

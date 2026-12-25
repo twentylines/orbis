@@ -428,6 +428,27 @@ it('gives a conversation only to what the maker published, also after a change',
   expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'done' });
 });
 
+it('shows once per app what was read, short and without secrets', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    for (const app of ['photos:store', 'photos:store', 'music:store']) await use(key, 'get_app_logs', { app });
+    say({ text: 'Fine.' });
+    say({ done: true });
+  };
+  docker.getLogsSnapshot.mockResolvedValue({ text: `${'old line\n'.repeat(900)}password=hunter2\nlast line`, truncated: false });
+  const { parts } = await ended((await ask('What do the logs say?')).id);
+  const looks = parts.flatMap((part) => (part.type === 'tool' ? [part] : []));
+  expect(looks.map((look) => look.subject)).toEqual([
+    { name: 'photos', app: 'photos:store' },
+    { name: 'music', app: 'music:store' },
+  ]);
+  for (const { read = '' } of looks) {
+    expect(read.length).toBeLessThan(4100);
+    expect(read).toMatch(/^…[^]*last line$/);
+    expect(read).not.toContain('hunter2');
+  }
+});
+
 it('streams the answer, remembers it and sends the conversation along', async () => {
   await enable();
   program = async ({ key }, say) => {
@@ -441,7 +462,7 @@ it('streams the answer, remembers it and sends the conversation along', async ()
   expect(await ended(id)).toMatchObject({
     state: 'done',
     parts: [
-      { type: 'tool', title: 'App logs' },
+      { type: 'tool', title: 'App logs', tool: 'get_app_logs', read: 'all fine' },
       { type: 'text', text: 'All good.\n\nBye.' },
     ],
   });
@@ -534,7 +555,11 @@ it('saves a widget only as a draft, and asks before it replaces the draft of a p
   };
   const { id } = await ask('Make me a widget that says hello');
   const card = { type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', digest: expect.stringMatching(/^[a-f0-9]{64}$/), at: expect.any(Number) };
-  expect((await ended(id)).parts).toEqual([{ type: 'tool', title: 'Widget guide' }, card, { type: 'text', text: 'It is ready to review.' }]);
+  expect((await ended(id)).parts).toEqual([
+    expect.objectContaining({ type: 'tool', title: 'Widget guide' }),
+    card,
+    { type: 'text', text: 'It is ready to review.' },
+  ]);
   expect(tried).toEqual([false, false, 401]);
   expect((await widgets('GET', '/own/hello')).status).toBe(404);
 

@@ -770,3 +770,8 @@ button.ask-row[data-side] {
   animation: none;
   transition: none;
 }
+@media (hover: none) and (pointer: coarse) {
+  .ask-row kbd {
+    display: none;
+  }
+}

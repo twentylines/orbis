@@ -228,6 +228,7 @@ export function AskModels({
                 aria-label="Search models"
                 aria-expanded="true"
                 aria-controls="ask-model-list"
+                data-focus-surface="parent"
                 aria-activedescendant={marked >= 0 ? `ask-model-${marked}` : undefined}
                 placeholder="Search models"
                 autoComplete="off"

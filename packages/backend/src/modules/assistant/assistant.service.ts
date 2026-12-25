@@ -52,11 +52,12 @@ import {
   maximumConversation,
   maximumConversations,
 } from './assistant-store';
-import { describeReview, draftOf, programHint, programProblem, programs, question, rules } from './assistant-text';
+import { describeReview, draftOf, lookOf, programHint, programProblem, programs, question, rules } from './assistant-text';
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
 const maximumSuggestions = 5;
+const maximumLooks = 24;
 const suggestionLife = 60 * 60_000;
 const saveEvery = 2_000;
 
@@ -679,8 +680,10 @@ export class AssistantService implements OnModuleDestroy {
           changed.next();
           return;
         }
-        const title = agentTools[tool]?.title ?? tool;
-        if (!message.parts.some((part) => part.type === 'tool' && part.title === title)) message.parts.push({ type: 'tool', title });
+        const look = lookOf(tool, input, value);
+        const seen = message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
+        if (seen >= 0) message.parts[seen] = look;
+        else if (message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
         changed.next();

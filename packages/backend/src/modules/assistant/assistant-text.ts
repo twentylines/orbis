@@ -1,11 +1,13 @@
-import type { AssistantAction, AssistantDraft, AssistantProgram } from '@runtipi/common/schemas/assistant';
+import { stringify } from 'yaml';
+import type { AssistantAction, AssistantDraft, AssistantLook, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { isRecord } from '@/common/values';
 import { shown } from '../agent-access/agent-effects';
-import { hidePaths } from '../agent-access/agent-secrets';
+import { hidePaths, hideSecretsDeep } from '../agent-access/agent-secrets';
 import { agentTools } from '../agent-access/agent-tools';
 import type { SavedConversation } from './assistant-store';
 
 const maximumHistory = 60_000;
+const maximumRead = 4000;
 
 export const rules = `You are the assistant inside Orbis, the dashboard of the user's home server. Orbis runs the apps on it.
 Use only the Orbis tools. You have no shell, no files and no web access, and you cannot get them.
@@ -94,6 +96,24 @@ export function draftOf(tool: string, value: unknown): AssistantDraft | undefine
     name: String(value.name ?? value.id).slice(0, 60),
     digest: value.digest,
     at: Date.now(),
+  };
+}
+
+/** What the person sees of one thing that was looked at. */
+export function lookOf(tool: string, input: Record<string, unknown>, value: unknown): AssistantLook {
+  const safe = hideSecretsDeep(value);
+  const app = typeof input.app === 'string' ? input.app : undefined;
+  const name = isRecord(safe) && typeof safe.name === 'string' ? safe.name : app?.split(':')[0];
+  const log = isRecord(safe) && typeof safe.log === 'string' ? safe.log.trim() : undefined;
+  const text = log ?? (safe === undefined || safe === null ? '' : stringify(safe, { lineWidth: 0 }).trim());
+  const cut = text.length > maximumRead;
+  const read = cut ? (log === undefined ? `${text.slice(0, maximumRead)}\n…` : `…\n${text.slice(-maximumRead)}`) : text;
+  return {
+    type: 'tool',
+    title: agentTools[tool]?.title ?? tool,
+    tool,
+    ...(app && name ? { subject: { name, app } } : {}),
+    ...(read ? { read } : {}),
   };
 }
 

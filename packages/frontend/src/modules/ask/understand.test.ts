@@ -194,6 +194,21 @@ describe('what a sentence means to Orbis', () => {
     expect(understand('restart paperless', world).found.map(name)).toEqual(['Paperless-ngx']);
   });
 
+  it('puts what an app can do before its copies on other servers', () => {
+    const copy = { ...app('Jellyfin'), key: 'other/jellyfin', verbs: [] };
+    expect(understand('jellyfin', { ...world, apps: [...world.apps, copy] }).found.map(name)).toEqual([
+      'Jellyfin',
+      'restart Jellyfin',
+      'logs Jellyfin',
+      'manage Jellyfin',
+      'Jellyfin',
+    ]);
+  });
+
+  it('answers with a reading and at most the page about it', () => {
+    expect(understand('how much space is left', world).found.length).toBeLessThanOrEqual(2);
+  });
+
   it('keeps what else was meant within reach', () => {
     expect(understand('uptime', world).found.map(name)).toContain('value uptime');
     expect(understand('updates', world).found.map(name)).toContain('place /updates');

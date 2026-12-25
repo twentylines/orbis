@@ -129,7 +129,8 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
       label: asked && state ? `${app.name} is ${state.toLowerCase()}` : app.name,
       detail:
         asked && state
-          ? `${app.key.includes('/') ? `${app.detail}. ` : running ? healthOf(app.urn) : ''}${outcome}` : (app.reason ?? [state, app.detail].filter(Boolean).join('. ')),
+          ? `${app.key.includes('/') ? `${app.detail}. ` : running ? healthOf(app.urn) : ''}${outcome}`
+          : (app.reason ?? [state, app.detail].filter(Boolean).join('. ')),
       icon: app.icon,
       act: openApp(app),
     };
@@ -327,5 +328,6 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
     rows: rows.filter(({ id }) => !seen.has(id) && seen.add(id)),
     asks: !sum && (said.asks || !rows.length),
     pending: pending || searching,
+    nameOf: (app: string) => known.get(app)?.name,
   };
 }
