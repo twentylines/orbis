@@ -105,6 +105,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     attempt: null,
     pauseReason: null,
   };
+  private systemJobLostAt: number | null = null;
   private readonly startedAt = Date.now();
 
   constructor(
@@ -835,13 +836,27 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       return true;
     };
     if (!previous.jobId || !this.system.phase) return settle('interrupted', 'The system update job could not be verified. Review Updates.', true);
+    const refreshing = this.system.phase === 'refresh';
     let job: Awaited<ReturnType<HostUpdatesService['packageJob']>>['job'];
     try {
       job = (await this.host.packageJob()).job;
-    } catch {
-      return true;
+      this.systemJobLostAt = null;
+    } catch (error) {
+      this.systemJobLostAt ??= Date.now();
+      if (Date.now() - this.systemJobLostAt < SYSTEM_WAIT_MS) return true;
+      this.systemJobLostAt = null;
+      const reason = error instanceof HttpException ? ` ${spoken(error.message)}` : '';
+      if (refreshing)
+        return settle(
+          'failed',
+          `Nothing was installed. The refresh of the package lists could not be followed for an hour.${reason} Orbis tries again tomorrow.`,
+        );
+      return settle(
+        'interrupted',
+        `The scheduled system update could not be followed for an hour.${reason} Check Updates, then turn this on again.`,
+        true,
+      );
     }
-    const refreshing = this.system.phase === 'refresh';
     const own = job?.id === previous.jobId && (job.kind === 'refresh') === refreshing;
     if (!job || !own || !['queued', 'running', 'complete'].includes(job.state)) {
       const reason = own && job?.message ? ` ${spoken(job.message)}` : '';

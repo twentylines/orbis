@@ -83,6 +83,7 @@ impl Host {
             let docker = Docker::context(&config.context);
             Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
+        let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
@@ -90,8 +91,8 @@ impl Host {
             drives: Drives::new(state),
             nearby: Nearby::new(state),
             updates: Updates::new(&config, program.clone(), Box::new(Systemd)),
-            packages: Packages::new(state, program, Box::new(Systemd)),
-            restart: Restart::new(state, Box::new(Systemd)),
+            packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
+            restart,
             backups,
             tailscale: Tailscale::new(&config, Box::new(Systemd)),
             config,
@@ -147,12 +148,6 @@ impl Host {
             ("GET", "/v1/packages/changelog") => {
                 let name = request.query.strip_prefix("name=").unwrap_or_default();
                 answered(200, self.packages.changelog(&decoded(name)))
-            }
-            ("POST", "/v1/packages/setup" | "/v1/packages/refresh" | "/v1/packages/apply") if self.restart.soon() => {
-                answered(
-                    202,
-                    Err(packages::refuse("The server is restarting. Try again when it is back.")),
-                )
             }
             ("POST", "/v1/packages/setup") => answered(202, self.packages.set_up()),
             ("POST", "/v1/packages/refresh") => answered(202, self.packages.refresh()),

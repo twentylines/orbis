@@ -43,7 +43,8 @@ const requestTimeout = (endpoint: string) => {
 
 const responseLimit = (endpoint: string) => {
   if (endpoint.startsWith('/v1/backups')) return 8 * 1024 * 1024;
-  return endpoint === '/v1/packages' || endpoint === '/v1/packages/plan' ? 1024 * 1024 : MAX_RESPONSE_BYTES;
+  // A job answers with the end of up to two logs.
+  return ['/v1/packages', '/v1/packages/plan', '/v1/packages/job'].includes(endpoint) ? 1024 * 1024 : MAX_RESPONSE_BYTES;
 };
 
 class HostFailure extends Error {}

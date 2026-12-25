@@ -19,6 +19,7 @@ const ANSWER: Duration = Duration::from_secs(5);
 /// How long Intel graphics are watched to see how much of the time they work.
 const WATCH: Duration = Duration::from_millis(500);
 const MIB: f64 = 1_048_576.0;
+const ASLEEP: &str = "Asleep to save power.";
 const SILENT: &str = "The NVIDIA driver did not answer. If this stays, restart the server.";
 
 pub struct Sensors {
@@ -40,7 +41,6 @@ struct Graphics {
     found: Found,
     /// Rows of the cards that only their own tool can read, with their place on the PCI bus.
     nvidia: Vec<(usize, String)>,
-    asleep: bool,
     idle: Vec<Idle>,
 }
 
@@ -200,8 +200,8 @@ impl Scan<'_> {
 
     /// Some drivers wake a card up to answer, which costs a laptop hours of battery.
     fn asleep(&self, device: &Path) -> bool {
-        let state = self.text(&device.join("power/runtime_status"));
-        matches!(state.as_deref(), Some("suspended" | "suspending"))
+        self.text(&device.join("power/runtime_status"))
+            .is_some_and(|state| suspended(&state))
     }
 
     fn idle(&self, card: &Path, device: &Path, driver: &str) -> Vec<(PathBuf, f64)> {
@@ -260,8 +260,7 @@ impl Scan<'_> {
         let index = all.found.rows.len();
         match driver.as_deref() {
             Some("amdgpu" | "nvidia" | "i915" | "xe") if self.asleep(device) => {
-                row["note"] = "Asleep to save power.".into();
-                all.asleep |= driver.as_deref() == Some("nvidia");
+                row["note"] = ASLEEP.into();
             }
             Some("amdgpu") => {
                 let read = |file: &str, low: i64, high: i64| self.number(&device.join(file), low, high);
@@ -304,6 +303,10 @@ impl Scan<'_> {
         }
         Ok(())
     }
+}
+
+fn suspended(state: &str) -> bool {
+    matches!(state, "suspended" | "suspending")
 }
 
 /// The share of time in which the busiest part of the card was not idle.
@@ -382,13 +385,28 @@ impl Sensors {
         })
     }
 
+    /// Places of the NVIDIA cards that sleep at this moment.
+    fn sleeping(&self) -> Vec<String> {
+        let driver = self.sys.join("bus/pci/drivers/nvidia");
+        let names = std::fs::read_dir(&driver).into_iter().flatten().flatten();
+        names
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| {
+                name.contains(':')
+                    && sample::small(&driver.join(name).join("power/runtime_status"))
+                        .is_some_and(|state| suspended(&state))
+            })
+            .collect()
+    }
+
     /// Never more than one question at a time. A driver that hangs cannot be ended, and must not hold up the rest.
     fn ask_nvidia(&self, cards: &mut Graphics) {
         if cards.nvidia.is_empty() {
             return;
         }
-        // The tool opens every card, whichever one it is asked about.
-        let answer = if cards.asleep {
+        // The tool opens every card, whichever one it is asked about. One may have gone to sleep since the scan.
+        let sleeping = self.sleeping();
+        let answer = if !sleeping.is_empty() {
             Arc::new("Not read, so that another NVIDIA card can stay asleep.".into())
         } else {
             let places: Vec<&str> = cards.nvidia.iter().map(|(_, place)| place.as_str()).collect();
@@ -406,6 +424,10 @@ impl Sensors {
         };
         for (index, place) in &cards.nvidia {
             let row = &mut cards.found.rows[*index];
+            if sleeping.contains(place) {
+                row["note"] = ASLEEP.into();
+                continue;
+            }
             let known = answer.get(place.to_ascii_lowercase());
             match (known, answer.as_str()) {
                 (Some(known), _) => *row = sample::with(row, known.clone()),
@@ -578,6 +600,27 @@ mod tests {
         assert!(notes[1].contains("another NVIDIA card"));
         assert_eq!(value["gpus"][2]["utilizationPercent"], Value::Null);
         assert_eq!(value["temperatures"], json!([]));
+    }
+
+    #[test]
+    fn a_card_that_falls_asleep_during_the_scan_is_left_alone() {
+        let machine = Machine::new();
+        machine.card("card1", "nvidia", "active");
+        machine.card("card2", "nvidia", "active");
+        machine.card("card3", "i915", "active");
+        machine.write("class/drm/card3/gt/gt0/rc6_residency_ms", "1000");
+        let sensors = machine.tool("touch \"$0.asked\"");
+        let power = machine.0.join("sys/devices/0000:01:00.0/power/runtime_status");
+        let falling = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            std::fs::write(power, "suspended").unwrap();
+        });
+        let value = sensors.collect();
+        falling.join().unwrap();
+        assert!(!machine.0.join("nvidia-smi.asked").exists());
+        assert_eq!(value["gpus"][0]["note"], ASLEEP);
+        assert!(value["gpus"][1]["note"].text().contains("another NVIDIA card"));
+        assert_eq!(value["gpus"][2]["utilizationPercent"], 100.0);
     }
 
     #[test]

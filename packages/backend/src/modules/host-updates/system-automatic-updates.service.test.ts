@@ -175,6 +175,40 @@ describe('opt-in scheduled system updates', () => {
     expect((await automatic.readSystem()).lastAttempt?.slot).toBe('2026-10-26/05:00/Asia/Singapore');
     expect((await automatic.read()).settings.orbis.enabled).toBe(false);
   });
+  it.each([
+    { phase: 'refresh', state: 'failed', enabled: true },
+    { phase: 'install', state: 'interrupted', enabled: false },
+  ])('gives up a $phase that cannot be read for an hour, so that app updates go on', async ({ phase, state, enabled }) => {
+    lifecycle.updateApp.mockResolvedValue({ requestId: 'app-job' });
+    apps.getApps.mockResolvedValue([{ appName: 'media', appStoreSlug: 'store', status: 'running', version: 1 }]);
+    await automatic.update({ orbis: { enabled: false, mode: 'idle' }, apps: { enabled: true }, schedule: { time: '03:00' } });
+    await ready();
+    await automatic.tick();
+    if (phase === 'install') await automatic.tick();
+    const lost = new HttpException('The Orbis host service sent more than Orbis accepts.', 503);
+    const running = { job: { id: phase === 'refresh' ? refreshId : installId, ...(phase === 'refresh' ? { kind: phase } : {}), state: 'running' } };
+    const attemptIn = async (minutes: number) => {
+      vi.setSystemTime(Date.now() + minutes * 60_000);
+      await automatic.tick();
+      return (await automatic.readSystem()).lastAttempt?.state;
+    };
+    host.packageJob.mockRejectedValue(lost);
+    expect(await attemptIn(1)).toBe('accepted');
+    expect(await attemptIn(50)).toBe('accepted');
+    host.packageJob.mockResolvedValue(running);
+    expect(await attemptIn(20)).toBe('accepted');
+    host.packageJob.mockRejectedValue(lost);
+    expect(await attemptIn(1)).toBe('accepted');
+    expect(await attemptIn(59)).toBe('accepted');
+    expect(await attemptIn(1)).toBe(state);
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled },
+      lastAttempt: { message: expect.stringContaining('for an hour. The Orbis host service sent more than Orbis accepts.') },
+    });
+    expect(lifecycle.updateApp).not.toHaveBeenCalled();
+    await automatic.tick();
+    expect(lifecycle.updateApp).toHaveBeenCalledTimes(1);
+  });
   it.each(['queued', 'running'])('waits for the exact refresh job while it is %s', async (state) => {
     await ready();
     await automatic.tick();

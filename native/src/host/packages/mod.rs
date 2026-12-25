@@ -10,12 +10,12 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::restart::now;
+use super::restart::{Restart, now};
 use super::sample;
 use crate::guard::is_identifier;
 use crate::json::Json;
@@ -348,6 +348,7 @@ pub struct Packages {
     state: PathBuf,
     program: PathBuf,
     units: Box<dyn Units>,
+    restart: Arc<Restart>,
     lock: Mutex<()>,
 }
 
@@ -360,11 +361,12 @@ fn unfinished(job: &Value) -> bool {
 }
 
 impl Packages {
-    pub fn new(state: &Path, program: PathBuf, units: Box<dyn Units>) -> Self {
+    pub fn new(state: &Path, program: PathBuf, units: Box<dyn Units>, restart: Arc<Restart>) -> Self {
         Self {
             state: state.to_owned(),
             program,
             units,
+            restart,
             lock: Mutex::default(),
         }
     }
@@ -583,21 +585,23 @@ impl Packages {
 
     fn start(&self, mut job: Value) -> io::Result<Value> {
         let id = job["id"].text().to_owned();
-        job["state"] = "queued".into();
-        job["createdAt"] = now().into();
-        self.write("package-job.json", &job)?;
-        let program = [
-            self.program.display().to_string(),
-            "system-packages".to_owned(),
-            id.clone(),
-        ];
-        if let Err(error) = self.units.detach(&unit(&id), &program)
-            && !self.alive(&id)
-        {
-            end(&mut job, "failed", format!("Installing could not start: {error}"));
+        self.restart.before(|| {
+            job["state"] = "queued".into();
+            job["createdAt"] = now().into();
             self.write("package-job.json", &job)?;
-        }
-        Ok(json!({ "jobId": id, "state": job["state"] }))
+            let program = [
+                self.program.display().to_string(),
+                "system-packages".to_owned(),
+                id.clone(),
+            ];
+            if let Err(error) = self.units.detach(&unit(&id), &program)
+                && !self.alive(&id)
+            {
+                end(&mut job, "failed", format!("Installing could not start: {error}"));
+                self.write("package-job.json", &job)?;
+            }
+            Ok(json!({ "jobId": id, "state": job["state"] }))
+        })
     }
 
     pub fn apply(&self, id: &str, kind: Option<&str>) -> io::Result<Value> {
@@ -787,6 +791,12 @@ impl Packages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::FakeUnits;
+
+    fn packages(root: &Path, units: &FakeUnits) -> Packages {
+        let restart = Restart::new(root, Box::new(units.clone()));
+        Packages::new(root, "/bin/true".into(), Box::new(units.clone()), restart)
+    }
 
     /// `cargo test --lib updates_of_this_machine -- --ignored --nocapture`. Only asks what is available.
     #[test]
@@ -825,10 +835,41 @@ mod tests {
     }
 
     #[test]
+    fn packages_and_a_restart_never_start_together() {
+        for turn in 0..40 {
+            let root = crate::fake::Folder::new("entrance");
+            fs::create_dir_all(&*root).unwrap();
+            let units = FakeUnits::default();
+            let packages = packages(&root, &units);
+            let id = crate::guard::identifier();
+            let plan = json!({ "id": id, "kind": "smart-tools", "createdAt": now(), "operations": [{}] });
+            packages.write(&format!("package-plan-{id}.json"), &plan).unwrap();
+            let review = packages.restart.review().unwrap();
+            let together = std::sync::Barrier::new(2);
+            let (install, restart) = std::thread::scope(|scope| {
+                let install = scope.spawn(|| {
+                    together.wait();
+                    std::thread::sleep(Duration::from_micros(turn % 4 * 50));
+                    packages.apply(&id, Some("smart-tools"))
+                });
+                together.wait();
+                let restart = packages.restart.apply(review["planId"].text());
+                (install.join().unwrap(), restart)
+            });
+            assert!(install.is_ok() != restart.is_ok(), "{install:?} {restart:?}");
+            assert_eq!(units.runs(&unit(&id)), install.is_ok());
+            if let Err(error) = install {
+                assert!(error.to_string().contains("restarting"), "{error}");
+                assert!(packages.job().is_null());
+            }
+        }
+    }
+
+    #[test]
     fn a_failure_on_record_stops_nothing() {
         let root = crate::fake::Folder::new("record");
         fs::create_dir_all(&*root).unwrap();
-        let packages = Packages::new(&root, "/bin/true".into(), Box::new(crate::systemd::Systemd));
+        let packages = packages(&root, &FakeUnits::default());
         let job =
             json!({ "id": crate::guard::identifier(), "state": "failed", "createdAt": 1.0, "message": "Locked." });
         packages.write("package-job.json", &job).unwrap();
