@@ -394,7 +394,11 @@ impl Guard {
             self.step("starting");
         }
         let incomplete = orbis.incomplete();
-        let started = if incomplete { Ok(()) } else { orbis.start(|_| ()) };
+        let started = if incomplete || (result.is_err() && !reset.initialized()) {
+            Ok(())
+        } else {
+            orbis.start(|_| ())
+        };
         match (result, started) {
             (Ok(gone), Ok(())) => {
                 if gone && !incomplete {
@@ -750,6 +754,30 @@ mod tests {
             assert!(!server.root.join(gone).exists(), "{gone}");
         }
         assert_eq!(server.read("data/postgres/table"), "before");
+        apps_untouched(&server);
+    }
+
+    #[test]
+    fn reviewing_a_reset_never_initializes_an_empty_database() {
+        let server = Server::new("empty");
+        live_in(&server);
+        let guard = usual(&server);
+        server.docker.halt(&server.fake.id(DATABASE).unwrap(), 1).unwrap();
+        let data = server.root.join("data/postgres");
+        std::fs::rename(&data, server.root.join("away")).unwrap();
+        std::fs::create_dir(&data).unwrap();
+        let seen = review(&guard);
+        assert!(!server.fake.runs(DATABASE));
+        assert_eq!(seen["databaseLost"], true);
+        assert!(seen["keep"].text().contains("cannot be kept"));
+        assert_eq!(files::items(&data).count(), 0);
+        let decided = decide(&guard);
+        let run = |lost| guard.reset("12345678-1", Accounts::Remove, lost, &[], &decided);
+        assert!(run(false).unwrap_err().to_string().contains("nothing was changed"));
+        assert!(!server.fake.runs(DATABASE));
+        run(true).unwrap();
+        assert!(server.fake.runs(DATABASE));
+        assert!(server.fake.runs(CORE));
         apps_untouched(&server);
     }
 
