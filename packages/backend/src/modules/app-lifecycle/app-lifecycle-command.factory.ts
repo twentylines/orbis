@@ -104,7 +104,10 @@ export class AppLifecycleCommandFactory {
     );
     if (stopped.success) return stopped;
     return stopAppContainers(this.docker, appUrn).then(
-      () => ({ success: true, message: `App ${appUrn} stopped successfully` }),
+      async () => {
+        await this.cutOff(appUrn, null).rememberStopped();
+        return { success: true, message: `App ${appUrn} stopped successfully` };
+      },
       () => stopped,
     );
   }

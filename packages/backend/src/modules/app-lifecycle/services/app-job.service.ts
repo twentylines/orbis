@@ -17,6 +17,7 @@ export type AppJobContext = {
   check: () => void;
   seal: () => Promise<void>;
   recover: () => Promise<void>;
+  rememberActive?: (active: NonNullable<AppJobRecord['activeContainers']>) => Promise<void>;
   progress: (phase: TaskPhase) => Promise<void>;
 };
 type LiveJob = { context: AppJobContext; controller: AbortController; cancellable: boolean; done: Promise<void>; resolve: () => void };
@@ -202,6 +203,11 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         signal: controller.signal,
         check,
         progress: (phase) => this.tasks.progress(event, phase),
+        rememberActive: (activeContainers) =>
+          this.writes.run(event.requestId, async () => {
+            check();
+            await this.save(await this.recorded(event), { activeContainers });
+          }),
         recover: () =>
           close(async () => {
             const current = await this.recorded(event);
@@ -236,7 +242,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         if (context.signal.aborted && result.success) result = interrupted();
         const cancelled = context.signal.aborted && !result.success && result.statePreserved === true;
         const state = result.success ? 'succeeded' : cancelled ? 'cancelled' : result.statePreserved === true ? 'failed' : 'interrupted';
-        await this.save(record, { state });
+        await this.save(record, { state, ...(state === 'interrupted' && !record.reason && failure?.error && { reason: failure.error }) });
         if (cancelled) await this.tasks.cancelled(event);
         else if (state === 'interrupted') await this.tasks.interrupt(event, failure);
         else await this.tasks.finish(event, result.success, failure);
@@ -350,8 +356,10 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     return this.changeCutOff(cutOff, { state: success ? 'succeeded' : 'failed' }, (event) => this.tasks.finish(event, success, failure));
   }
 
-  hold(cutOff: AppJobRecord, failure: TaskFailure) {
-    return this.changeCutOff(cutOff, { state: 'interrupted' }, (event) => this.tasks.interrupt(event, failure));
+  hold(cutOff: AppJobRecord, failure: TaskFailure, reason?: string) {
+    return this.changeCutOff(cutOff, { state: 'interrupted', ...(reason && { reason: reason.slice(0, 600) }) }, (event) =>
+      this.tasks.interrupt(event, failure),
+    );
   }
 
   /** The user stopped the app meanwhile, so it is not started once its operation is settled. */

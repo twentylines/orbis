@@ -65,6 +65,9 @@ export async function backupAppWithRuntime({
       const container = docker.getContainer(info.Id);
       snapshots.push({ container, state: (await container.inspect()).State });
     }
+    await job?.rememberActive?.(
+      snapshots.filter(({ state }) => isActiveAppContainer(state)).map(({ container, state }) => ({ id: container.id, paused: state.Paused })),
+    );
     await reportProgress?.('stopping');
     job?.check();
     stopAttempted = true;

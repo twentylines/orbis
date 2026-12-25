@@ -188,7 +188,7 @@ it.each([true, false])('verifies the target after the first resumed activation l
   expect(update).toHaveBeenCalledTimes(healthy ? 1 : 0);
 });
 it.each(['missing', 'old-container', 'wrong-image', 'wrong-stage', 'extra-service', 'unhealthy', 'paused', 'restarting', 'dead', 'pid-zero'])(
-  'starts the saved containers of an uncertain %s target once more, and leaves it undecided if that does not help',
+  'verifies an uncertain %s target without replacing any deployment',
   async (change) => {
     await marker();
     const target = container(true);
@@ -207,7 +207,7 @@ it.each(['missing', 'old-container', 'wrong-image', 'wrong-stage', 'extra-servic
     }
     activate.mockImplementation(async () => {});
     expect((await factory.resumeUpdate(event())).success).toBe(false);
-    expect(activate).toHaveBeenCalledOnce();
+    expect(activate).toHaveBeenCalledTimes(change === 'old-container' ? 1 : 0);
     expect(update).not.toHaveBeenCalled();
     const retained = await AppUpdateStage.open(input);
     expect((await retained.read()).phase).toBe('activation-attempted');
@@ -312,7 +312,7 @@ it('requires every saved service to be healthy rather than accepting a surviving
   await marker();
   values = [container(true)];
   expect((await factory.resumeUpdate(event())).success).toBe(false);
-  expect(activate).toHaveBeenCalledOnce();
+  expect(activate).not.toHaveBeenCalled();
   expect(update).not.toHaveBeenCalled();
 });
 

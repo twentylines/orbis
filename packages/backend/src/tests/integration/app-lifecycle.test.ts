@@ -138,6 +138,7 @@ describe('Retained-storage app lifecycle', () => {
   });
   configurationService.get.calledWith('userSettings').mockReturnValue(fromPartial({ eventsTimeout: 10, maxBackups: 1 }));
   configurationService.get.calledWith('demoMode').mockReturnValue(false);
+  dockerService.requireAppImagePinUpdate.mockResolvedValue(null);
   dockerService.composeApp.mockResolvedValue({ success: true, stdout: '', stderr: '' });
 
   let queueFactory: QueueFactory;

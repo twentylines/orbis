@@ -29,7 +29,7 @@ import { neverStarted, TasksService } from '../tasks/tasks.service';
 import { failureReason, type TaskFailure } from '../tasks/task-failure';
 import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
-import { sameJson } from '@/common/values';
+import { canonicalJson } from '@/common/values';
 import { AppJobService, interrupted, type AppJobContext, type JobEvent } from './services/app-job.service';
 import type { AppJobRecord } from './services/app-job.store';
 import type { BackOption, CutOffOperation, UpdateChoice } from './commands/settle-app-update';
@@ -87,6 +87,7 @@ export class AppLifecycleService {
   private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
   private readonly publishing = new Set<string>();
   private pairingRefusal: (pairing: string) => Promise<string | undefined> = async () => 'This server cannot check its pairing.';
+  private deferred = false;
   private settling = false;
   /** Asked for again while the settling is at work. */
   private unsettled = false;
@@ -212,15 +213,15 @@ export class AppLifecycleService {
         this.logger.warn('An app install receipt could not be verified. Its files were preserved.');
       }
       if (!install) {
-        const completed = await this.reconcileInstall(data);
-        if (completed) {
-          await this.tasks.finish(data, true);
-          return completed;
-        }
         if (await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE)) {
           this.keepForm(data, refused(INSTALL_UNDONE));
           await this.tasks.finish(data, false, { error: INSTALL_UNDONE });
           return refused(INSTALL_UNDONE, { statePreserved: true });
+        }
+        const completed = await this.reconcileInstall(data);
+        if (completed) {
+          await this.tasks.finish(data, true);
+          return completed;
         }
         await this.tasks.interrupt(data, { error: NOT_INSTALLED });
         return refused(NOT_INSTALLED);
@@ -480,11 +481,20 @@ export class AppLifecycleService {
 
   /** Commands that were still waiting when Orbis ended begin now. What the queue lost meanwhile is given back. Returns the apps that a command still waits for. */
   async resumeUnfinished() {
+    if ((await readRestoredApps())?.ready === false) {
+      this.deferred = true;
+      return;
+    }
     try {
       const queued = await this.appEventsQueue.unfinishedRequests();
       await this.jobs.release(queued);
       await this.tasks.settleInherited(queued);
       await this.installAppHandler.settleUnclaimed(queued);
+      await this.installAppHandler.settleSpent(queued, async (appUrn, requestId) => {
+        const event = { appUrn, requestId, command: 'install' as const };
+        if (await this.installAppHandler.takeBack(appUrn, requestId, () => this.undoInstall(event), INSTALL_UNDONE))
+          await this.tasks.finish(event, false, { error: INSTALL_UNDONE });
+      });
       // A restore that is still queued needs its journal to tell how far it got.
       const waiting = (await this.tasks.read()).tasks.filter(({ id }) => queued.has(id));
       const resumed = new Set(waiting.filter(({ action }) => action === 'restore').map(({ appUrn }) => appUrn));
@@ -499,6 +509,10 @@ export class AppLifecycleService {
 
   /** What a restore of this server or a takeover from Runtipi left to do for the apps. Nothing else waits for it. */
   async finishAppsAfterStart() {
+    if (this.deferred) {
+      while ((await readRestoredApps())?.ready === false) await pause(2000);
+      await this.resumeUnfinished();
+    }
     const report = (error: unknown) => this.logger.error('Unfinished app work could not be resumed.', error);
     await Promise.all([this.startRestoredApps().catch(report), this.finishRuntipiRestores().catch(report), this.keepSettling()]);
   }
@@ -532,8 +546,8 @@ export class AppLifecycleService {
         if (!found) continue;
         // What the queue still has is continued by its worker.
         const requestId = await found.operation.requestId();
-        if (requestId && (await this.appEventsQueue.unfinishedRequests()).has(requestId)) continue;
         left = true;
+        if (requestId && (await this.appEventsQueue.unfinishedRequests()).has(requestId)) continue;
         const leave = await enterAppChange(appUrn, 'update');
         const release = await this.mutex.acquire(appUrn);
         try {
@@ -587,10 +601,10 @@ export class AppLifecycleService {
     const found = await this.findCutOff(appUrn);
     if (!found) return;
     const { began, operation } = found;
-    await this.recoverInterruptedRestore(appUrn);
-    let reason = sentence(failure?.error);
+    await this.recoverInterruptedRestore(appUrn, undefined, await operation.restoreRequest());
+    let reason = sentence(began?.reason ?? failure?.error);
     let outcome = decided
-      ? await operation.choose(decided.choice, decided.back)
+      ? await operation.choose(decided.choice, decided.back, reason)
       : began === undefined && !(await operation.isUpdate())
         ? { success: false, message: '', updateStatus: await operation.status() }
         : await operation.settle(reason);
@@ -602,14 +616,13 @@ export class AppLifecycleService {
     }
     if (began === undefined && outcome) await this.jobs.setAside(appUrn);
     if (!outcome) {
-      reason ??= await this.undecidedReason(appUrn);
-      if (began) await this.jobs.hold(began, { error: reason ? reason + CHOOSE : UNDECIDED, log: failure?.log });
+      if (began) await this.jobs.hold(began, { error: reason ? reason + CHOOSE : UNDECIDED, log: failure?.log }, reason);
       await this.appState.show(appUrn, await operation.status());
       return;
     }
     const settled = await this.withoutSecrets({ appUrn }, outcome);
     await this.appState.show(appUrn, outcome.updateStatus);
-    if (began) await this.jobs.settle(began, settled.success, { error: settled.message, log: failure?.log });
+    if (began) await this.jobs.settle(began, settled.success, { error: settled.success ? reason : settled.message, log: failure?.log });
     return settled;
   }
 
@@ -623,8 +636,6 @@ export class AppLifecycleService {
   /** The outcome, or why it could not go back. */
   private async goBack(began: AppJobRecord, operation: CutOffOperation, reason?: string) {
     if (!(await operation.mustGoBack().catch(() => false))) return;
-    await this.tasks.start(began);
-    await this.tasks.progress(began, 'recovering');
     return operation.returnByItself(reason).catch((error) => this.failedChoice(began.appUrn, error));
   }
 
@@ -633,33 +644,35 @@ export class AppLifecycleService {
     return sentence(message);
   }
 
-  /** Why the update waits for the user, as its newest task tells it. */
-  private async undecidedReason(appUrn: AppUrn) {
-    const { tasks } = await this.tasks.read();
-    const error = tasks.find((task) => task.appUrn === appUrn && task.action === 'update')?.error;
-    return error !== UNDECIDED && error?.endsWith(CHOOSE) ? error.slice(0, -CHOOSE.length) : undefined;
-  }
-
   private async findUndecided(appUrn: AppUrn) {
     const app = await this.appRepository.getAppByUrn(appUrn);
     if (app?.status !== 'running' && app?.status !== 'stopped') return;
+    if ((await readRestoredApps())?.ready === false) return;
     const found = await this.findCutOff(appUrn);
-    if (found?.began?.command !== 'backup' && (!found?.began || found.began.state === 'interrupted')) return found;
+    if (!found || (found.began && (found.began.command !== 'update' || found.began.state !== 'interrupted'))) return;
+    const id = await found.operation.requestId();
+    if (id && (await this.isUnfinished(id))) return;
+    if (await found.operation.isUpdate()) return found;
   }
 
   /** What the user can choose for an update that Orbis could not settle by itself. */
   async unfinishedUpdate(appUrn: AppUrn) {
-    const found = await this.findUndecided(appUrn);
-    if (!found) return null;
-    const requestId = await found.operation.requestId();
-    const { back, keep } = await found.operation.options();
-    const error = await this.undecidedReason(appUrn);
-    return {
-      requestId: requestId ?? null,
-      ...(error && { error }),
-      back,
-      keep,
-    };
+    const release = await this.mutex.acquire(appUrn);
+    try {
+      const found = await this.findUndecided(appUrn);
+      if (!found) return null;
+      const requestId = await found.operation.requestId();
+      const { back, keep } = await found.operation.options();
+      const error = found.began?.reason;
+      return {
+        requestId: requestId ?? null,
+        ...(error && { error }),
+        back,
+        keep,
+      };
+    } finally {
+      release();
+    }
   }
 
   /** Answers once the choice is accepted. Its task tells how it goes on. `back` is what the user was told about going back. */
@@ -668,9 +681,10 @@ export class AppLifecycleService {
       const release = await this.mutex.acquire(appUrn);
       try {
         const found = await this.findUndecided(appUrn);
-        if (!found || ((await found.operation.requestId()) ?? null) !== requestId) throw new ConflictException(SETTLED);
-        if (choice === 'back' && !sameJson((await found.operation.options()).back, back ?? null)) throw new ConflictException(SETTLED);
-        const task = { requestId: requestId ?? randomUUID(), appUrn, command: 'update' as const };
+        if (!found || !requestId || (await found.operation.requestId()) !== requestId) throw new ConflictException(SETTLED);
+        const options = await found.operation.options();
+        if (choice === 'back' ? !back || canonicalJson(options.back) !== canonicalJson(back) : !options.keep) throw new ConflictException(SETTLED);
+        const task = { requestId, appUrn, command: 'update' as const };
         return { requestId: task.requestId, finished: this.carryOut(task, { choice, back }, found.began).finally(release) };
       } catch (error) {
         release();
@@ -693,8 +707,11 @@ export class AppLifecycleService {
       const settled = await this.settleCutOff(appUrn, { decided });
       if (!began) await this.tasks.finish(task, settled?.success === true, { error: settled?.message ?? SETTLED });
     } catch (error) {
-      const reason = await this.failedChoice(appUrn, error);
-      await this.tasks.interrupt(task, { error: reason ? reason + CHOOSE : UNDECIDED });
+      const reason = [began?.reason, await this.failedChoice(appUrn, error)].filter(Boolean).join(' ');
+      const failure = { error: reason ? reason + CHOOSE : UNDECIDED };
+      if (began) await this.jobs.hold(began, failure, failureReason(reason));
+      else await this.tasks.interrupt(task, failure);
+      void this.keepSettling(settleDelays[0]);
       await this.appState.show(appUrn, await this.commandFactory.cutOff(appUrn, null).status());
     }
   }
@@ -715,7 +732,7 @@ export class AppLifecycleService {
       const leave = await enter(appUrn, 'restore');
       const release = await this.mutex.acquire(appUrn);
       try {
-        await this.recoverInterruptedRestore(appUrn);
+        await this.recoverInterruptedRestore(appUrn, undefined, await this.commandFactory.cutOff(appUrn, null)?.restoreRequest());
         return;
       } finally {
         release();

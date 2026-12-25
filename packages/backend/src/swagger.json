@@ -9350,6 +9350,9 @@
                           "keepsVolumes": {
                             "type": "boolean"
                           },
+                          "snapshot": {
+                            "type": "string"
+                          },
                           "withData": {
                             "type": "boolean"
                           }
@@ -9420,6 +9423,9 @@
                 "properties": {
                   "keepsVolumes": {
                     "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "string"
                   },
                   "withData": {
                     "type": "boolean"

@@ -102,9 +102,10 @@ export class TasksService implements OnModuleInit {
 
   private prune() {
     const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
-    const unfinished = this.tasks.filter((task) => active.has(task.status));
+    const open = (task: TaskRecord) => active.has(task.status) || (task.server && !task.finishedAt);
+    const unfinished = this.tasks.filter(open);
     const newest = (tasks: TaskRecord[]) => tasks.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
-    const finished = newest(this.tasks.filter((task) => !active.has(task.status) && Date.parse(task.updatedAt) >= cutoff));
+    const finished = newest(this.tasks.filter((task) => !open(task) && Date.parse(task.updatedAt) >= cutoff));
     this.tasks = newest([...unfinished, ...finished.slice(0, Math.max(0, limit - unfinished.length))]);
     let remaining = detailBudget;
     for (const detail of ['error', 'log'] as const) {
@@ -191,8 +192,10 @@ export class TasksService implements OnModuleInit {
     return this.change(event, (task) => {
       this.transition(task, 'running');
       delete task.phase;
-      delete task.error;
-      delete task.log;
+      if (task.action !== 'update') {
+        delete task.error;
+        delete task.log;
+      }
       task.startedAt = new Date().toISOString();
       task.updatedAt = task.startedAt;
       task.finishedAt = null;
@@ -216,7 +219,7 @@ export class TasksService implements OnModuleInit {
 
   finish(event: TaskEvent, success: boolean, failure?: TaskFailure) {
     return this.change(event, (task) => {
-      this.explain(task, success ? undefined : failure);
+      this.explain(task, success && task.action !== 'update' ? undefined : failure);
       this.transition(task, success ? 'succeeded' : 'failed');
       task.finishedAt = new Date().toISOString();
       task.updatedAt = task.finishedAt;
@@ -230,7 +233,7 @@ export class TasksService implements OnModuleInit {
     if (error) task.error = error;
     else delete task.error;
     if (failure?.log) task.log = failure.log;
-    else delete task.log;
+    else if (task.action !== 'update') delete task.log;
   }
 
   /** What a paired server reports about an operation that it carries out for this one. A settled operation stays as it is. */

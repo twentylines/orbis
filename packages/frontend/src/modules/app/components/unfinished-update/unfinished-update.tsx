@@ -26,15 +26,16 @@ const keepText = (name: string, { back }: Unfinished) =>
 function UpdateChoices({ appUrn, name, unfinished, inTask }: Props & { unfinished: Unfinished; inTask?: boolean }) {
   const showError = useErrorToast();
   const [choice, setChoice] = useState<'back' | 'keep'>('keep');
-  const [isOpen, setOpen] = useState(false);
+  const [shown, setShown] = useState<Unfinished | null>(null);
   const finish = useMutation({
     meta: { invalidates: appMutationInvalidation(appUrn, true) },
-    mutationFn: () => appLifecycleFinishUpdate({ path: { urn: appUrn }, body: { choice, requestId: unfinished.requestId }, throwOnError: true }),
+    mutationFn: ({ requestId, back }: Unfinished) =>
+      appLifecycleFinishUpdate({ path: { urn: appUrn }, body: { choice, requestId, ...(choice === 'back' && { back }) }, throwOnError: true }),
     onError: showError,
   });
   const ask = (wanted: typeof choice) => {
     setChoice(wanted);
-    setOpen(true);
+    setShown(unfinished);
   };
   const back = unfinished.back;
   const button = (wanted: typeof choice, label: string) => {
@@ -52,20 +53,20 @@ function UpdateChoices({ appUrn, name, unfinished, inTask }: Props & { unfinishe
   return (
     <>
       {back ? button('back', 'Go back to the version before') : null}
-      {button('keep', 'Keep what is there')}
+      {unfinished.keep ? button('keep', 'Keep what is there') : null}
       <ConfirmDialog
         size="sm"
         title={choice === 'back' ? 'Go back to the version before?' : 'Keep what is there?'}
         submitLabel={choice === 'back' ? 'Go back' : 'Keep'}
         intent={choice === 'back' ? 'warning' : 'success'}
-        isOpen={isOpen}
-        onClose={() => setOpen(false)}
+        isOpen={!!shown}
+        onClose={() => setShown(null)}
         onConfirm={() => {
-          setOpen(false);
-          finish.mutate();
+          setShown(null);
+          if (shown) finish.mutate(shown);
         }}
       >
-        <span className="text-muted">{choice === 'back' && back ? backText(name, back) : keepText(name, unfinished)}</span>
+        <span className="text-muted">{choice === 'back' && shown?.back ? backText(name, shown.back) : keepText(name, shown ?? unfinished)}</span>
       </ConfirmDialog>
     </>
   );
@@ -86,11 +87,17 @@ export function UnfinishedUpdate(props: Props) {
         <strong>This update did not finish</strong>
         {unfinished.error ? <span>{unfinished.error}</span> : null}
         <span>
-          Orbis cannot tell whether the new version works.{' '}
-          {unfinished.back
-            ? 'Go back to the version before, or keep what is there now.'
-            : 'There is no backup from before the update to go back to, but you can keep what is there now.'}{' '}
-          If the new version starts working, Orbis finishes the update by itself.
+          {unfinished.keep ? (
+            <>
+              Orbis cannot tell whether the new version works.{' '}
+              {unfinished.back ? 'Go back to the version before, or keep what is there now.' : 'You can keep what is there now or restore a backup.'}{' '}
+              If the new version starts working, Orbis finishes the update by itself.
+            </>
+          ) : unfinished.back ? (
+            'Orbis could not verify the app data. Go back to the version before or restore a backup.'
+          ) : (
+            'Orbis could not verify the app data. Restore a backup of this app.'
+          )}
         </span>
       </div>
       <div className="app-job-control">

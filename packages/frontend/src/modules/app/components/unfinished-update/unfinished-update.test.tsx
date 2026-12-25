@@ -18,7 +18,8 @@ vi.mock('@/lib/hooks/use-error-toast', () => ({ useErrorToast: () => api.error }
 const requestId = '00000000-0000-4000-8000-000000000001';
 const show = (children: ReactNode) => render(<QueryClientProvider client={createAppQueryClient()}>{children}</QueryClientProvider>);
 const notice = <UnfinishedUpdate appUrn="photos:main" name="Photos" />;
-const offer = (back: { withData: boolean; keepsVolumes: boolean } | null) => api.get.mockResolvedValue({ unfinished: { requestId, back } });
+const offer = (back: { withData: boolean; keepsVolumes: boolean } | null) =>
+  api.get.mockResolvedValue({ unfinished: { requestId, back, keep: true } });
 
 afterEach(() => {
   cleanup();
@@ -35,7 +36,11 @@ it('says what each choice does, and sends it only once it is confirmed', async (
   api.get.mockResolvedValue({ unfinished: null });
   fireEvent.click(view.getByRole('button', { name: 'Go back' }));
   await waitFor(() => expect(view.queryByText('This update did not finish')).toBeNull());
-  expect(api.finish).toHaveBeenCalledExactlyOnceWith({ path: { urn: 'photos:main' }, body: { choice: 'back', requestId }, throwOnError: true });
+  expect(api.finish).toHaveBeenCalledExactlyOnceWith({
+    path: { urn: 'photos:main' },
+    body: { choice: 'back', requestId, back: { withData: true, keepsVolumes: true } },
+    throwOnError: true,
+  });
 });
 
 it('does not promise the data from before without a backup', async () => {
@@ -71,4 +76,24 @@ it.each([
   const view = show(<UnfinishedUpdateActions appUrn="photos:main" name="Photos" requestId={id} />);
   await waitFor(() => expect(api.get).toHaveBeenCalled());
   await waitFor(() => expect(view.queryAllByRole('button')).toHaveLength(count));
+});
+
+it('does not offer Keep without proof that the data is usable', async () => {
+  api.get.mockResolvedValue({ unfinished: { requestId, back: null, keep: false } });
+  const view = show(notice);
+  await view.findByText(/Restore a backup of this app/);
+  expect(view.queryAllByRole('button')).toHaveLength(0);
+});
+
+it('submits the backup shown when the dialog opened after a refresh', async () => {
+  const client = createAppQueryClient();
+  const back = { withData: true, keepsVolumes: false, snapshot: 'first' };
+  api.get.mockResolvedValue({ unfinished: { requestId, back, keep: true } });
+  const view = render(<QueryClientProvider client={client}>{notice}</QueryClientProvider>);
+  fireEvent.click(await view.findByText('Go back to the version before'));
+  api.get.mockResolvedValue({ unfinished: { requestId: 'next', back: null, keep: true } });
+  await client.invalidateQueries();
+  await waitFor(() => expect(view.queryByText('Go back to the version before')).toBeNull());
+  fireEvent.click(view.getByRole('button', { name: 'Go back' }));
+  await waitFor(() => expect(api.finish.mock.calls[0]?.[0].body).toEqual({ choice: 'back', requestId, back }));
 });

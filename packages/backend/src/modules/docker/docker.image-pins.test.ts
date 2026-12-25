@@ -254,6 +254,12 @@ describe('a start that fails', () => {
     expect(service.takeFailureLog(urn)).toBeUndefined();
   });
 
+  it('filters unlabelled values before shortening a daemon refusal', async () => {
+    files.getAppEnv.mockResolvedValue({ path: '/app.env', content: 'DIRECTORY=generated-private-path' });
+    fail(`Error response from daemon: mount kept/${'x'.repeat(381)}/generated-private-path refused`);
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow(/mount \[hidden\]\/x+\/\[hidden\] refused/);
+  });
+
   it('still says why when the app log cannot be read, and reads none for a stop', async () => {
     fail('Error response from daemon: driver failed: Bind for 0.0.0.0:8096 failed: port is already allocated');
     readFailedContainers.mockRejectedValue(new Error('Docker is busy'));

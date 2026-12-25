@@ -30,6 +30,8 @@ import {
   withOverrideSnapshot,
   noteUpdateBackup,
   readBackupNote,
+  readGoingBack,
+  stagedUpdate,
 } from './app-image-pins';
 
 const failed = () => new Error('This app update needs recovery. Its saved files and operation records were kept.');
@@ -80,6 +82,7 @@ const contextSchema = type({
     .atMostLength(300)
     .narrow((ids) => new Set(ids).size === ids.length),
   updateStatus: "'running' | 'stopped'",
+  'hasVolumes?': 'boolean',
   originalContainers: type({
     id: hash,
     imageId: type(IMAGE_ID),
@@ -571,12 +574,19 @@ export class AppUpdateStage {
   }
 
   /** What the journal of an update says that nobody continues, whatever became of its files. */
-  static async peek({ directory, appUrn, metadata }: Pick<AppUpdateStageInput, 'directory' | 'appUrn' | 'metadata'>) {
-    const guard = await files.updateGuard(directory, appUrn);
-    if (guard?.version !== 2) return null;
-    const { staging } = files.stagedPaths(directory, guard.id);
+  static async peek({ directory, appUrn, metadata }: Pick<AppUpdateStageInput, 'directory' | 'appUrn' | 'metadata'>, requestId?: string) {
+    const guard = await files.updateGuard(directory, appUrn).catch(() => undefined);
+    const stage = await stagedUpdate(directory, appUrn, requestId);
+    if (!stage) return null;
+    const { staging } = stage;
     const state = validate(JSON.parse((await files.readOwned(path.join(staging, 'journal.json'), 4 * 1024 * 1024, 0o077)).toString()));
-    if (state.id !== guard.id || state.requestId !== guard.requestId || state.appUrn !== appUrn || state.metadata !== metadata) throw failed();
+    if (
+      state.id !== stage.id ||
+      state.requestId !== (guard?.version === 2 ? guard.requestId : requestId) ||
+      state.appUrn !== appUrn ||
+      state.metadata !== metadata
+    )
+      throw failed();
     return state;
   }
 
@@ -877,6 +887,9 @@ export class AppUpdateStage {
   }
   async recordBackup(filename: string) {
     return this.step(() => noteUpdateBackup(this.paths.staging, filename));
+  }
+  goingBack() {
+    return readGoingBack(this.paths.staging);
   }
   readBackup() {
     return readBackupNote(this.paths.staging);

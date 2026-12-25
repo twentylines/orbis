@@ -111,20 +111,29 @@ export async function verifyAppUpdateRuntime(
 }
 
 export const usedSince = (docker: Dockerode, appUrn: AppUrn) => async (time: number) =>
-  (await currentContainers(docker, appUrn)).some(({ State }) => State.Running || Date.parse(State.StartedAt) > time);
-
-/** Whether no container of the target ever ran, so starting it again cannot take anything away. */
-export async function targetNeverStarted(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
-  const originals = new Set(context.originalContainers.map(({ id }) => id));
-  return (await currentContainers(docker, appUrn)).every((value) =>
-    originals.has(value.Id) ? stopped(value) : !busy(value) && String(value.State.StartedAt).startsWith('0001-01-01T00:00:00'),
+  (await currentContainers(docker, appUrn)).some(
+    ({ State }) => State.Running || !Number.isFinite(Date.parse(State.StartedAt)) || Date.parse(State.StartedAt) >= time,
   );
+
+export async function targetNeverStarted(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
+  if (!context.originalContainers.length) return false;
+  originalStopped(await currentContainers(docker, appUrn), context);
+  return true;
 }
 
 /** Whether a part of the target ended, keeps restarting or was never started. One that runs but is not healthy may only need more time. */
-export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext, images: Record<string, string>) {
+export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext, images: Record<string, string>, stage: string) {
   const current = await currentContainers(docker, appUrn);
   const targets = current.filter(({ Id }) => !context.originalContainers.some(({ id }) => id === Id));
+  if (
+    targets.some(
+      ({ Config, Image, State }) =>
+        Config.Labels?.['io.orbis.app-update.stage'] !== stage ||
+        images[Config.Labels?.['com.docker.compose.service'] ?? ''] !== Image ||
+        (State.Running && !State.Restarting && State.Health?.Status !== undefined && State.Health.Status !== 'healthy'),
+    )
+  )
+    return false;
   const services = new Set(targets.map(({ Config }) => Config.Labels?.['com.docker.compose.service']));
   return (
     Object.keys(images).some((service) => !services.has(service)) ||

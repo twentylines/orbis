@@ -1,3 +1,4 @@
+import { AppStateHandler } from '@/modules/app-lifecycle/handlers/app-state.handler';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -738,10 +739,13 @@ it.each([
     await fs.unlink(retained);
     return { success: true, message: 'Removed fixture' };
   });
+  const stateHandler = mock<AppStateHandler>();
+  stateHandler.restore.mockResolvedValue({ requestId: randomUUID(), finished: Promise.resolve() });
   const factory = mock<AppLifecycleCommandFactory>();
   factory.createCommand.mockReturnValue({ execute } as never);
   const module = await Test.createTestingModule({ providers: [AppLifecycleService] })
     .useMocker((token) => {
+      if (token === AppStateHandler) return stateHandler;
       if (token === AppJobService) return restarted;
       if (token === AppLifecycleCommandFactory) return factory;
       if (token === APP_ASYNC_MUTEX) return new AsyncMutex();
@@ -758,11 +762,15 @@ it.each([
     () => service.restartApp({ appUrn: urn }),
     () => service.resetApp({ appUrn: urn }),
     ...(state === 'queued' ? [() => service.stopApp({ appUrn: urn }), () => service.uninstallApp({ appUrn: urn, removeBackups: true })] : []),
-    () => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' }),
+    ...(state === 'queued' ? [() => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' })] : []),
     () => service.updateApp({ appUrn: urn, performBackup: false }),
     () => service.backupApp({ appUrn: urn }),
   ])
     await expect(request()).rejects.toThrow('is not finished');
+  if (state === 'interrupted') {
+    await service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' });
+    expect(stateHandler.restore).toHaveBeenCalledWith(urn, 'retained-backup.tar.gz');
+  }
   const delayed = appEventSchema.assert({
     command: state === 'queued' ? 'uninstall' : 'start',
     appUrn: urn,

@@ -40,6 +40,7 @@ export async function resumeAppUpdate(input: {
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
   let refusal: string | undefined;
   let activated = false;
+  let canReturn = false;
   const activate = async (selected: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>>) => {
     activated = true;
     await selected.activate().catch((error: unknown) => {
@@ -51,6 +52,7 @@ export async function resumeAppUpdate(input: {
   let plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>> | undefined;
   try {
     stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId);
+    if (await stage.goingBack()) throw recovery();
     let state = await stage.read();
     if (!state.context && state.existingBaseline) {
       await resumeExistingAppBaseline({ ...input, stage });
@@ -58,6 +60,7 @@ export async function resumeAppUpdate(input: {
     }
     const context = state.context;
     const stageId = state.id;
+    canReturn = state.phase === 'target-ready';
     if (
       !context ||
       context.purpose !== undefined ||
@@ -145,7 +148,7 @@ export async function resumeAppUpdate(input: {
       (await reconcileAppUpdateCommit(input)) ?? {
         success: false,
         message: refusal ? `${refusal} The new version did not start properly.` : recovery().message,
-        ...(activated ? { startFailed: true } : {}),
+        ...(activated && canReturn ? { startFailed: true } : {}),
       }
     );
   } finally {

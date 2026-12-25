@@ -189,7 +189,8 @@ const isDirectory = async (directory: string) => (await fs.lstat(directory).catc
 /** The staged updates of an app. An unreadable guard names none, but every staging folder says for which request it was made. */
 async function stagedUpdateIds(directory: string, appUrn: string, requestId?: string) {
   const guard = await updateGuard(directory, appUrn).catch(() => undefined);
-  if (guard !== undefined) return guard ? [guard.id] : [];
+  if (guard !== undefined) return guard && (!requestId || (guard.version === 2 && guard.requestId === requestId)) ? [guard.id] : [];
+  if (!requestId) return [];
   const found: string[] = [];
   for (const name of await fs.readdir(directory)) {
     const id = /^update-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(name)?.[1];
@@ -198,9 +199,9 @@ async function stagedUpdateIds(directory: string, appUrn: string, requestId?: st
     const owner = await readOwned(journal, 4 * 1024 * 1024, 0o077)
       .then((bytes): unknown => JSON.parse(bytes.toString()))
       .catch(() => null);
-    if (isRecord(owner) && owner.appUrn === appUrn && (!requestId || owner.requestId === requestId)) found.push(id);
+    if (isRecord(owner) && owner.appUrn === appUrn && owner.id === id && owner.requestId === requestId) found.push(id);
   }
-  return found;
+  return found.length === 1 ? found : [];
 }
 
 /** The folder of the one update that waits for a decision. Leftovers of another update must never pass for it. */
@@ -255,11 +256,12 @@ export async function readBackupNote(staging: string) {
 export type GoingBack = {
   backup: string | null;
   wanted: 'running' | 'stopped';
-  /** The app folder before the backup is put back. Another one there means that this has happened. */
+  snapshot?: string;
+  phase: 'stopping' | 'restored' | 'starting' | 'resuming';
   live: { dev: number; ino: number } | null;
   /** The images from before the update, by service. */
   images: Record<string, string> | null;
-  containers: { id: string; active: boolean; restart: { Name: string; MaximumRetryCount?: number } }[];
+  containers: { id: string; active: boolean; paused: boolean; restart: { Name: string; MaximumRetryCount?: number } }[];
 };
 const goingBackNote = 'going-back.json';
 export const noteGoingBack = (staging: string, value: GoingBack) => writePrivateJson(path.join(staging, goingBackNote), value);
@@ -277,6 +279,7 @@ export async function forgetGoingBack(staging: string) {
 export async function discardStagedUpdate(directory: string, appUrn: string, metadata: string, requestId?: string) {
   if (!(await directorySafe(directory, false))) return;
   const ids = await stagedUpdateIds(directory, appUrn, requestId);
+  if (requestId && !ids.length && (await updateGuard(directory, appUrn))) throw recovery();
   await fs.rm(updatePath(directory, appUrn), { force: true });
   await syncDirectory(directory);
   for (const id of ids) {

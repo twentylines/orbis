@@ -17,6 +17,7 @@ import { AppLifecycleService } from '@/modules/app-lifecycle/app-lifecycle.servi
 import { captureStoppedAppBackup } from '@/modules/app-lifecycle/commands/capture-stopped-app-backup';
 import { StartAppCommand, StopAppCommand } from '@/modules/app-lifecycle/commands/power-app-commands';
 import { requestInputHash } from '@/modules/app-lifecycle/commands/update-app-command';
+import { InstallAppHandler } from '@/modules/app-lifecycle/handlers/install-app.handler';
 import { AppStateHandler } from '@/modules/app-lifecycle/handlers/app-state.handler';
 import { AppJobService, type JobEvent } from '@/modules/app-lifecycle/services/app-job.service';
 import { AppJobStore } from '@/modules/app-lifecycle/services/app-job.store';
@@ -44,7 +45,14 @@ let root: string;
 const limits = { maxBackups: 1 };
 let app: ReturnType<typeof createMockApp>;
 let ledger: { baselined: boolean; migrationIds: string[] };
-let containers: { version: Version; running: boolean; healthy: boolean; stage: string }[];
+let containers: {
+  version: Version;
+  running: boolean;
+  healthy: boolean;
+  stage: string;
+  restart?: string;
+  mounts?: { Type: string; Name: string }[];
+}[];
 let world: Awaited<ReturnType<typeof boot>>;
 let start: ReturnType<typeof vi.spyOn>;
 const at = (...names: string[]) => path.join(root, ...names);
@@ -73,9 +81,17 @@ async function writeApp(directory: string, tipi: number, migrationIds: string[] 
   await fs.writeFile(path.join(directory, 'docker-compose.yml'), 'services: {}');
 }
 
+let step: (name: string) => Promise<void>;
+let runs: string[];
+async function ran(one: (typeof containers)[number]) {
+  one.running = true;
+  runs.push(`${one.version}:${await read('app-data/store/demo/record')}`);
+}
 const inspect = (one: (typeof containers)[number]) => ({
   Id: id[one.version],
   Image: image[one.version],
+  Mounts: one.mounts ?? [],
+  HostConfig: { RestartPolicy: { Name: one.restart ?? 'always' } },
   Config: {
     Labels: {
       'com.docker.compose.project': 'demo_store',
@@ -98,10 +114,25 @@ const engine = {
   listContainers: async () =>
     containers.map((one) => ({ Id: id[one.version], State: one.running ? 'running' : 'exited', Labels: inspect(one).Config.Labels })),
   listVolumes: vi.fn(async () => ({ Volumes: [] as unknown[] })),
+  getImage: (name: string) => ({ inspect: async () => ({ Id: name }) }),
   getContainer: (wanted: string) => ({
+    id: wanted,
+    start: async () => {
+      for (const one of containers) if (id[one.version] === wanted) await ran(one);
+      await step('start');
+    },
+    update: async ({ RestartPolicy }: { RestartPolicy: { Name: string } }) => {
+      for (const one of containers) if (id[one.version] === wanted) one.restart = RestartPolicy.Name;
+      await step('restart policy');
+    },
+    remove: async () => {
+      containers = containers.filter((one) => id[one.version] !== wanted);
+      await step('remove');
+    },
     inspect: async () => inspect(containers.find((one) => id[one.version] === wanted) as never),
     stop: async () => {
       for (const one of containers) if (id[one.version] === wanted) one.running = false;
+      await step('stop');
     },
   }),
   modem: {
@@ -144,9 +175,24 @@ async function boot() {
   const config_ = (directory: string) => fs.readFile(path.join(directory, 'config.json'), 'utf8').then(JSON.parse);
   files.getInstalledAppInfo.mockImplementation(async (_urn, directory) => config_(directory ?? live()).catch(() => null));
   files.getAppMigrationIds.mockImplementation(async () => (await config_(live())).migrationIds);
-  const docker = new DockerService(logger, config, files, mock<AppsService>());
-  vi.spyOn(docker, 'composeApp').mockImplementation(async (_urn, command) => {
-    if (command === 'start') for (const one of containers) one.running = true;
+  const apps = mock<AppsService>();
+  apps.getApp.mockResolvedValue({ app } as never);
+  const compose = { path: '', content: 'services: {web: {image: demo:latest}}' };
+  files.getGeneratedDockerComposeYaml.mockResolvedValue(compose);
+  files.getSourceDockerComposeYaml.mockResolvedValue({ path: '', content: { services: { web: { image: 'demo:latest' } } } as never });
+  files.getUserComposeFile.mockResolvedValue({ path: '', content: null });
+  const docker = new DockerService(logger, config, files, apps);
+  vi.spyOn(docker, 'composeApp').mockImplementation(async (_urn, command, options) => {
+    await docker.requireAppImagePinUpdate(urn, options?.imagePinUpdate);
+    if (command === 'start') for (const one of containers) await ran(one);
+    if (command.startsWith('up')) {
+      const retained = await docker.readAppImagePins(urn, options?.imagePinUpdate);
+      const selected = retained?.pins.services.web === image.old ? 'old' : 'new';
+      if (!containers.length) containers = [{ version: selected, running: false, healthy: true, stage: '' }];
+      await step('create');
+      for (const one of containers) await ran(one);
+      await step('up');
+    }
     return { success: true, stdout: '', stderr: '' };
   });
   vi.spyOn(docker, 'prepareResumedAppUpdate').mockRejectedValue(new Error('The saved images are gone'));
@@ -158,6 +204,7 @@ async function boot() {
   const status = new StatusManagerService(repository, mock<SSEService>(), logger);
   const module = await Test.createTestingModule({
     providers: [
+      { provide: InstallAppHandler, useValue: { requireNoInstallHold: async () => undefined } },
       AppLifecycleService,
       AppLifecycleCommandFactory,
       { provide: AppStateHandler, useValue: new AppStateHandler(repository, queue, status) },
@@ -235,6 +282,7 @@ async function cutAt(phase: Phase, { migrates, stopped, backup, moves }: Cut = {
       previousLedger: ledger,
       targetMigrationIds: migrationIds,
       updateStatus: stopped ? 'stopped' : 'running',
+      hasVolumes: false,
       originalContainers: [{ id: id.old, imageId: image.old, service: 'web', running: !stopped, paused: false, restarting: false }],
     });
     if (phase === 'target-ready') return job;
@@ -285,7 +333,8 @@ const deliverAgain = async (job: JobEvent) => {
 const task = async (job: JobEvent) => (await world.tasks.read()).tasks.find((one) => one.id === job.requestId);
 const record = (job: JobEvent) => new AppJobStore(root).read(job.requestId);
 const choose = async (job: JobEvent | null, choice: 'back' | 'keep') => {
-  await world.service.finishUpdate(urn, choice, job?.requestId ?? null);
+  const offered = await world.service.unfinishedUpdate(urn);
+  await world.service.finishUpdate(urn, { choice, requestId: job?.requestId ?? null, back: offered?.back });
   await vi.waitFor(() => expect(Reflect.get(world.service, 'publishing').size).toBe(0), 20_000);
 };
 
@@ -304,6 +353,8 @@ async function expectBefore(job: JobEvent, status?: 'running' | 'stopped') {
 }
 
 beforeEach(async () => {
+  runs = [];
+  step = async () => undefined;
   limits.maxBackups = 1;
   root = await fs.mkdtemp(path.join(await fs.realpath(os.tmpdir()), 'cut-'));
   app = createMockApp({ id: 7, createdAt: 123, appName: 'demo', appStoreSlug: 'store', version: 1, status: 'running', config: { VALUE: 'kept' } });
@@ -316,6 +367,7 @@ beforeEach(async () => {
   world = await boot();
   start = vi.spyOn(StartAppCommand.prototype, 'execute').mockImplementation(async () => {
     containers = [{ version: (await version()) === 1 ? 'old' : 'new', running: true, healthy: true, stage: '' }];
+    for (const one of containers) await ran(one);
     return { success: true, message: 'started' };
   });
 });
@@ -391,7 +443,7 @@ describe('an update that was cut off', () => {
   it('is left to its worker while the queue still has it', async () => {
     const job = await cutAt('prepared');
     world.queue.unfinishedRequests.mockResolvedValue(new Set([job.requestId]));
-    expect(await world.settle()).toBe(false);
+    expect(await world.settle()).toBe(true);
     expect((await record(job))?.state).toBe('running');
     expect(await version()).toBe(2);
   });
@@ -459,9 +511,15 @@ describe('the reason why the new version did not start', () => {
     } as never);
 
   it('stays visible while the user has to choose, also after a restart', async () => {
-    const job = await cutAt('activation-attempted');
-    for (const one of containers) one.healthy = false;
-    refuse();
+    const job = await cutAt('prepared');
+    refuse().mockResolvedValue({
+      isCurrent: async () => true,
+      release: async () => undefined,
+      activate: async () => {
+        containers = [{ version: 'new', running: true, healthy: false, stage: '' }];
+        throw new Error('Port 8123 is already in use.');
+      },
+    } as never);
     await deliverAgain(job);
     for (const restart of [false, true]) {
       if (restart) world = await boot();
@@ -471,8 +529,8 @@ describe('the reason why the new version did not start', () => {
     }
   });
 
-  it.each(['prepared', 'activation-attempted'] as const)('is told once the app went back from %s', async (phase) => {
-    const job = await cutAt(phase, { backup: true });
+  it('is told once the app went back', async () => {
+    const job = await cutAt('prepared', { backup: true });
     for (const one of containers) one.running = false;
     refuse();
     await deliverAgain(job);
@@ -489,14 +547,16 @@ describe('an update whose new version does not run', () => {
     return job;
   };
 
-  it.each([false, true])('goes back with the data from before (converted: %s)', async (migrates) => {
+  it.each([false, true])('only goes back on a start it just issued (converted: %s)', async (migrates) => {
     const job = await crashed({ backup: true, migrates });
-    expect(await deliverAgain(job)).toMatchObject({ success: false, statePreserved: true, updateStatus: 'running' });
-    await expectBefore(job);
-    expect((await task(job))?.error).toMatch(/^The update was cut off.*saved as a backup/);
+    const op = world.module.get(AppLifecycleCommandFactory, { strict: false }).cutOff(urn, await world.jobs.cutOff(urn));
+    const result = await op.returnByItself('Port 8123 is already in use.');
+    expect(result).toMatchObject({ success: false, updateStatus: 'running', message: expect.stringContaining('Port 8123') });
+    expect(containers).toMatchObject([{ version: 'old', running: true }]);
     expect(await read('app-data/store/demo/record')).toBe('before');
     expect(ledger.migrationIds).toEqual([]);
     expect(await world.backups.listBackupsByAppId(urn)).toHaveLength(2);
+    expect(job).toBeDefined();
   });
 
   it.each(['no backup', 'volumes', 'only unhealthy', 'stopped by the user'])('is left to the user with %s', async (why) => {
@@ -517,33 +577,37 @@ describe('an update whose new version does not run', () => {
     expect(await version()).toBe(2);
   });
 
-  it.each(['backupApp', 'restoreApp'] as const)('asks and says why if %s fails, without trying again by itself', async (step) => {
-    const job = await crashed();
-    const failing = vi.spyOn(world.backups, step).mockRejectedValue(new Error('No space left on the disk'));
-    await deliverAgain(job);
-    await world.settle();
-    expect(failing).toHaveBeenCalledOnce();
-    expect(await task(job)).toMatchObject({ status: 'interrupted', error: expect.stringContaining('No space left on the disk') });
-    expect(await version()).toBe(2);
-    failing.mockRestore();
-    await choose(job, 'back');
-    await expectBefore(job);
-  });
-
-  it.each(['backupApp', 'restoreApp', 'discard'] as const)('goes back after a cut at %s', async (step) => {
-    const job = await crashed();
-    const cut = () => new Promise<never>(() => undefined);
-    const spy =
-      step === 'discard'
-        ? vi.spyOn(world.docker, 'discardFailedAppUpdate').mockImplementation(cut)
-        : vi.spyOn(world.backups, step).mockImplementation(cut);
-    void deliverAgain(job);
-    await vi.waitFor(() => expect(spy).toHaveBeenCalled(), 20_000);
-    world = await boot();
-    await deliverAgain(job);
-    await expectBefore(job);
-    expect(await read('app-data/store/demo/record')).toBe('before');
-  });
+  it.each(['unhealthy', 'exited', 'missing', 'inspection failed', 'partial'])(
+    'never recreates or rolls back a used deployment on redelivery (%s)',
+    async (why) => {
+      const job = await crashed();
+      const activate = vi.fn();
+      const one = containers[0];
+      if (!one) throw new Error();
+      one.running = why !== 'exited';
+      if (why === 'missing') containers = [];
+      if (why === 'partial') containers.push({ version: 'old', running: false, healthy: true, stage: '' });
+      const before = structuredClone(containers);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (why === 'inspection failed') vi.spyOn(engine.modem, 'dial').mockImplementationOnce((_, reply) => reply(new Error('busy')));
+        vi.mocked(world.docker.prepareResumedAppUpdate).mockResolvedValue({
+          isCurrent: async () => true,
+          activate,
+          release: async () => undefined,
+        } as never);
+        await deliverAgain(job);
+        await world.settle();
+        expect(containers).toEqual(before);
+        expect(await read('app-data/store/demo/record')).toBe('written by the new version');
+        expect(await version()).toBe(2);
+        expect(activate).not.toHaveBeenCalled();
+        expect(world.docker.composeApp).not.toHaveBeenCalled();
+        expect(start).not.toHaveBeenCalled();
+        expect((await task(job))?.status).toBe('interrupted');
+        world = await boot();
+      }
+    },
+  );
 });
 
 describe('an update that Orbis cannot decide', () => {
@@ -556,17 +620,101 @@ describe('an update that Orbis cannot decide', () => {
     return job;
   };
 
+  it.each([
+    'stopping',
+    'restart policy',
+    'stop',
+    'safety copy',
+    'preparing',
+    'swapping',
+    'old data',
+    'new data',
+    'old files',
+    'new files',
+    'committed',
+    'SQL',
+    'settled',
+    'restored',
+    'remove',
+    'starting',
+    'pins',
+    'create',
+    'up',
+    'guard',
+    'cleanup',
+  ])('boots only the exact old image on restored data after another cut at %s', async (point) => {
+    const job = await undecided({ backup: true, migrates: true });
+    const op = world.module.get(AppLifecycleCommandFactory, { strict: false }).cutOff(urn, await world.jobs.cutOff(urn));
+    const { back } = await op.options();
+    const cut = Promise.withResolvers<void>();
+    step = async (name) => {
+      if (name !== point) return;
+      cut.resolve();
+      await new Promise<never>(() => undefined);
+    };
+    const rename = fs.rename.bind(fs);
+    const move = vi.spyOn(fs, 'rename').mockImplementation(async (from, to) => {
+      await rename(from, to);
+      const file = String(to);
+      if (file.endsWith('going-back.json') || file.endsWith('journal.json')) {
+        const { phase, settled } = JSON.parse(await fs.readFile(file, 'utf8'));
+        await step(settled ? 'settled' : phase);
+      } else if (file.endsWith('.tar.gz')) await step('safety copy');
+      else if (String(from) === data()) await step('old data');
+      else if (file === data()) await step('new data');
+      else if (String(from) === live()) await step('old files');
+      else if (file === live()) await step('new files');
+      else if (path.dirname(file) === pins() && file.endsWith('.json')) await step('pins');
+    });
+    const rm = fs.rm.bind(fs);
+    const remove = vi.spyOn(fs, 'rm').mockImplementation(async (file, options) => {
+      await rm(file, options);
+      if (String(file).endsWith('.update.json')) await step('guard');
+      if (path.basename(String(file)).startsWith('update-')) await step('cleanup');
+    });
+    const replace = world.repository.replaceMigrationLedger.getMockImplementation();
+    world.repository.replaceMigrationLedger.mockImplementation(async (...args) => {
+      if (!replace) throw new Error();
+      const result = await replace(...args);
+      await step('SQL');
+      return result;
+    });
+    await Promise.race([
+      cut.promise,
+      op.choose('back', back).then(() => {
+        throw new Error(`Did not cut at ${point}`);
+      }),
+    ]);
+    move.mockRestore();
+    remove.mockRestore();
+    step = async () => undefined;
+    for (const one of containers) {
+      one.running = false;
+      if ((one.restart ?? 'always') === 'always') await ran(one);
+    }
+    world = await boot();
+    await deliverAgain(job);
+    await world.settle();
+    expect(runs).not.toContain('new:before');
+    expect(runs.at(-1)).toBe('old:before');
+    expect(containers).toMatchObject([{ version: 'old', running: true }]);
+    expect([app.version, await version(), ledger.migrationIds]).toEqual([1, 1, []]);
+    expect(await isGuarded()).toBe(false);
+    expect(await world.jobs.hasUnsettledJob(urn)).toBe(false);
+  });
+
   it('offers both ways, and goes back with the data from before', async () => {
     const job = await undecided({ backup: true });
     expect(await world.service.unfinishedUpdate(urn)).toEqual({
       requestId: job.requestId,
       error: 'The update was cut off, and Orbis could not continue it.',
-      back: { withData: true, keepsVolumes: false },
+      back: { withData: true, keepsVolumes: false, snapshot: expect.any(String) },
+      keep: true,
     });
     await choose(job, 'back');
     await expectBefore(job);
     expect(await read('app-data/store/demo/record')).toBe('before');
-    expect(start).toHaveBeenCalledOnce();
+    expect(runs).toEqual(['old:before']);
     // The state that the new version left can still be restored.
     const saved = await world.backups.listBackupsByAppId(urn);
     expect(saved).toHaveLength(2);
@@ -611,8 +759,7 @@ describe('an update that Orbis cannot decide', () => {
   it('does not offer to go back when the data was converted and there is no backup', async () => {
     const job = await undecided({ migrates: true });
     expect((await world.service.unfinishedUpdate(urn))?.back).toBeNull();
-    await choose(job, 'back');
-    expect(await task(job)).toMatchObject({ status: 'interrupted', error: expect.stringContaining('no backup') });
+    await expect(choose(job, 'back')).rejects.toThrow('changed in the meantime');
     expect(containers).toMatchObject([{ version: 'new', running: true }]);
     await choose(job, 'keep');
     await expectFree();
@@ -662,16 +809,56 @@ describe('an update that Orbis cannot decide', () => {
     world = await boot();
     await world.settle();
     const offered = await world.service.unfinishedUpdate(urn);
+    if (part === 'journal') {
+      expect(offered).toMatchObject({ back: null, keep: false });
+      return;
+    }
     expect(offered?.back?.withData).toBe(true);
     await choose(offered?.requestId ? job : null, 'back');
-    await expectFree();
+    await expectFree(part === 'guard' ? 'stopped' : 'running');
+    if (part === 'guard') expect(runs).toEqual([]);
     expect([await version(), await read('app-data/store/demo/record')]).toEqual([1, 'before']);
+  });
+
+  it.each(['snapshot', 'volumes', 'queue', 'null id'])('refuses a stale confirmation after a change of %s', async (change) => {
+    const job = await undecided({ backup: true });
+    const shown = await world.service.unfinishedUpdate(urn);
+    if (change === 'snapshot') {
+      const [backup] = await world.backups.listBackupsByAppId(urn);
+      if (!backup) throw new Error();
+      await fs.appendFile(await world.backups.getBackupPath(urn, backup.id), 'changed');
+    }
+    if (change === 'volumes' && containers[0]) containers[0].mounts = [{ Type: 'volume', Name: 'a'.repeat(64) }];
+    if (change === 'queue') world.queue.unfinishedRequests.mockResolvedValue(new Set([job.requestId]));
+    await expect(
+      world.service.finishUpdate(urn, { choice: 'back', requestId: change === 'null id' ? null : job.requestId, back: shown?.back }),
+    ).rejects.toThrow('changed in the meantime');
+    expect(containers).toMatchObject([{ version: 'new', running: true }]);
+    expect(await version()).toBe(2);
+  });
+
+  it('preserves Stop after the job pointer was lost', async () => {
+    const job = await undecided();
+    await world.jobs.setAside(urn);
+    await world.service.invokeCommand({ command: 'stop', appUrn: urn, requestId: randomUUID(), form: {} }, async () => undefined);
+    await choose(job, 'keep');
+    expect(containers).toMatchObject([{ version: 'new', running: false }]);
+    expect(runs).toEqual([]);
+  });
+
+  it('keeps a converted app stopped if the migration journal was lost', async () => {
+    const job = await cutAt('prepared', { migrates: true });
+    await deliverAgain(job);
+    expect(await world.service.unfinishedUpdate(urn)).toMatchObject({ back: null, keep: false });
+    await expect(choose(job, 'keep')).rejects.toThrow('changed in the meantime');
+    expect(containers).toMatchObject([{ running: false }]);
+    expect(ledger.migrationIds).toEqual([]);
   });
 
   it('refuses a choice for something that was settled meanwhile', async () => {
     const job = await undecided({ backup: true });
     await choose(job, 'keep');
-    await expect(world.service.finishUpdate(urn, 'back', job.requestId)).rejects.toThrow('settled in the meantime');
+    await expect(world.service.finishUpdate(urn, { choice: 'back', requestId: job.requestId })).rejects.toThrow('changed in the meantime');
     expect(await version()).toBe(2);
   });
 

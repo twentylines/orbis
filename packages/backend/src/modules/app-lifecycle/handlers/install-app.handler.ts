@@ -23,6 +23,7 @@ import {
   hasInstallRequestHold,
   installRequestDirectory,
   onlySpentInstallRequests,
+  readInstallHold,
   readUnclaimedInstallRequests,
   reopenSpentInstallRequest,
   reserveInstallRequest,
@@ -166,6 +167,22 @@ export class InstallAppHandler {
         this.logger.warn('An app install that never began could not be given back. Its records were kept.', error);
       } finally {
         release?.();
+      }
+    }
+  }
+
+  async settleSpent(queued: ReadonlySet<string>, settle: (urn: AppUrn, requestId: string) => Promise<void>) {
+    for (const app of await this.appRepository.getApps()) {
+      if (app.status !== 'installing') continue;
+      const urn = createAppUrn(app.appName, app.appStoreSlug);
+      const release = await this.mutex.acquire(urn);
+      try {
+        const hold = await readInstallHold(this.config.get('directories').dataDir, urn);
+        if (hold?.phase === 'spent' && !queued.has(hold.requestId)) await settle(urn, hold.requestId);
+      } catch (error) {
+        this.logger.warn('An interrupted install could not be undone. Its files were kept.', error);
+      } finally {
+        release();
       }
     }
   }

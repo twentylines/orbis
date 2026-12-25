@@ -33,10 +33,12 @@ export const requestInputHash = appUpdateInputHash;
 async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
   const project = appUrn.replace(':', '_');
   const listed = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`] } });
+  let hasVolumes = false;
   const entries: (AppContainerSnapshot & { service?: string; image: string })[] = [];
   for (const item of listed) {
     const container = docker.getContainer(item.Id);
     const inspected = await container.inspect();
+    if (!Array.isArray(inspected.Mounts) || inspected.Mounts.some(({ Type }) => Type === 'volume')) hasVolumes = true;
     const labels = inspected.Config.Labels;
     if (
       inspected.Id !== item.Id ||
@@ -51,7 +53,7 @@ async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
   const ids = listed.map(({ Id }) => Id).sort();
   if (new Set(ids).size !== ids.length) throw inspectionError();
   const status: RuntimeStatus = entries.some(({ state }) => isActiveAppContainer(state)) ? 'running' : 'stopped';
-  return { entries, ids, status };
+  return { entries, ids, status, hasVolumes };
 }
 
 export class UpdateAppCommand extends AppLifecycleCommand {
@@ -179,6 +181,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         previousLedger,
         targetMigrationIds,
         updateStatus,
+        hasVolumes: previous.hasVolumes || plan.hasVolumes !== false,
         originalContainers,
       });
       if (targetMigrationIds.some((id) => !previousLedger.migrationIds.includes(id))) {
@@ -274,7 +277,9 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           if (runtimeTouched && previous) await resumeAppContainers(previous.entries);
         }
       } catch (rollbackError) {
-        return this.handleAppError(rollbackError);
+        const failure = await this.handleAppError(error);
+        const rollback = await this.handleAppError(rollbackError);
+        return { ...failure, message: `${failure.message} ${rollback.message}` };
       }
       const failure = await this.handleAppError(error);
       return { ...failure, statePreserved: true, updateStatus: previous?.status };

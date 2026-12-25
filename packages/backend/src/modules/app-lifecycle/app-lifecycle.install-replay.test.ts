@@ -369,6 +369,7 @@ describe('install reservation through queue delivery', () => {
       }
       expect(f.current()?.status).toBe('installing');
       await f.restart();
+      expect(f.factory.reconcileInstall).not.toHaveBeenCalled();
       expect(f.current()).toBeUndefined();
       expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
       await expect(f.service.installApp({ appUrn, form: {} })).resolves.toHaveProperty('requestId');
@@ -550,9 +551,11 @@ describe('install reservation through queue delivery', () => {
     it('undoes it if the app never started, and lets it be installed again', async () => {
       const { f, data } = await cut();
       f.factory.undoInstall.mockResolvedValue(true);
+      f.factory.reconcileInstall.mockResolvedValue({ success: true, alreadyCompleted: true, message: 'Started' });
       const reply = vi.fn(async () => undefined);
       await f.deliver(data, reply, true);
       expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, statePreserved: true }));
+      expect(f.factory.reconcileInstall).not.toHaveBeenCalled();
       expect(f.current()).toBeUndefined();
       expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
       expect((await f.tasks.read()).tasks[0]).toMatchObject({
@@ -560,6 +563,17 @@ describe('install reservation through queue delivery', () => {
         error: expect.stringContaining('it was undone. Install the app again'),
       });
       await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+    });
+
+    it('undoes a spent install even when its queue entry was lost', async () => {
+      const { f } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      const handler = f.newHandler();
+      await handler.settleSpent(new Set(), async (urn, requestId) => {
+        await handler.takeBack(urn, requestId, () => f.factory.undoInstall({ appUrn: urn, requestId }), 'Interrupted');
+      });
+      expect(f.current()).toBeUndefined();
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
     });
 
     it('finishes undoing it after another cut', async () => {

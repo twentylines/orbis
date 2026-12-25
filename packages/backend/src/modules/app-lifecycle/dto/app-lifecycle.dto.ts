@@ -27,7 +27,7 @@ const updateAppBodySchema = type({
   performBackup: 'boolean',
 });
 
-const backSchema = type({ withData: 'boolean', keepsVolumes: 'boolean' }).or('null');
+const backSchema = type({ withData: 'boolean', keepsVolumes: 'boolean', 'snapshot?': 'string' }).or('null');
 const unfinishedUpdateSchema = type({
   unfinished: type({
     requestId: 'string.uuid | null',
