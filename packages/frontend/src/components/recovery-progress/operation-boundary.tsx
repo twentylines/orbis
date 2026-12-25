@@ -800,7 +800,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const undone = core?.phase === 'recovering' || core?.phase === 'returned';
   useSessionCover(
     // Whenever somebody has to read or decide something, the screen of Orbis stands alone.
-    sceneOpen && !resetting && !refused && !interrupted && !hostRecovery && kind !== 'restore' && (core || pendingPreparation)
+    sceneOpen &&
+      !resetting &&
+      !refused &&
+      !interrupted &&
+      !hostRecovery &&
+      kind !== 'restore' &&
+      (core || pendingPreparation || ['updating', 'downgrading'].includes(server.state))
       ? {
           template: 'shutdown',
           reason: undone ? 'update-undone' : 'update',

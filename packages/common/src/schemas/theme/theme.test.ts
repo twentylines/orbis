@@ -73,6 +73,7 @@ describe('theme css', () => {
     ['[part="button"] { display: none }', '"button" cannot be hidden, because people need it.'],
     ['[part="login.form"] { opacity: 0 }', '"login.form" cannot be hidden, because people need it.'],
     ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops.'],
+    ['[part="power.wake"] { animation: spin 1s infinite }', 'This light breathes too quickly.'],
     ['[part="window"] { animation: spin 5s 100 }', 'This animation runs longer than 10 seconds.'],
     ['[part="window"] { animation: spin calc(1s * 9999) }', 'The length of an animation has to be a plain number.'],
     ['[part="window"] { animation-duration: 4s }', '"animation-duration" is not allowed.'],

@@ -49,8 +49,7 @@ export const drawsCover = ({ template, look }: Pick<Cover, 'template' | 'look'>)
 };
 
 function changed() {
-  const goodbye = entries.some(({ cover }) => cover.template === 'shutdown' && !cover.played && drawsCover(cover));
-  if (!goodbye) for (const done of waiting.splice(0)) done();
+  if (!saysGoodbye()) for (const done of waiting.splice(0)) done();
   if (!entries.length) {
     const run = afterwards;
     afterwards = undefined;
@@ -92,9 +91,10 @@ export function coverPlayed(id: number) {
   if (entries.some(({ cover }) => cover.id === id && !cover.played)) set(id, { played: true });
 }
 
+const saysGoodbye = () => entries.some(({ cover }) => cover.template === 'shutdown' && !cover.played && drawsCover(cover));
 /** Undefined when nothing is playing, so that an ordinary start loses no time. A goodbye that hangs holds nobody up. */
 export function goodbyePlayed(): Promise<void> | undefined {
-  if (!entries.some(({ cover }) => cover.template === 'shutdown' && !cover.played && drawsCover(cover))) return undefined;
+  if (!saysGoodbye()) return undefined;
   return new Promise((done) => {
     waiting.push(done);
     window.setTimeout(done, 5000);

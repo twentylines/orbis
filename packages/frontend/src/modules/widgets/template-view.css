@@ -1,0 +1,14 @@
+.template-progress {
+  position: relative;
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
+}
+.template-progress > span {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: inherit;
+  background: var(--desktop-accent);
+}

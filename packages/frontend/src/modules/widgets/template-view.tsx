@@ -2,6 +2,7 @@ import type { ViewAction, ViewNode } from '@runtipi/common/schemas/template-view
 import { createElement, Fragment, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
+import './template-view.css';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
 export type Scene = Extract<ViewNode, { type: 'scene' }>;

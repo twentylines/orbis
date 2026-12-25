@@ -32,8 +32,14 @@ export function ThemeHost({ children }: PropsWithChildren) {
   const startedNow = useRef(started);
   startedNow.current = started;
   const [settled, setSettled] = useState<object | null>(null);
-  const [expected, setExpected] = useState({ session: sessionEpoch, value: expectsTheme(who) || knowsTheme(who) });
-  if (expected.session !== sessionEpoch) setExpected({ session: sessionEpoch, value: expectsTheme(who) });
+  // After a logout the look before stays until the one of the sign-in page is known, so neither shows the look of Orbis in between.
+  const isExpected = () => ({
+    session: sessionEpoch,
+    who,
+    value: expectsTheme(who) || knowsTheme(who) || (who === 'sign-in' && Boolean(look?.theme)),
+  });
+  const [expected, setExpected] = useState(isExpected);
+  if (expected.session !== sessionEpoch || expected.who !== who) setExpected(isExpected());
   const held = (expected.value || (staysPlain(who) && look?.theme !== undefined)) && settled !== sessionEpoch;
   useStartupAppearanceReady(!held);
 
@@ -60,13 +66,14 @@ export function ThemeHost({ children }: PropsWithChildren) {
         });
       timer = window.setTimeout(() => {
         late = true;
+        if (expected.value && currentLook()?.theme) void loader().then(({ hideTheme }) => !signal.aborted && hideTheme());
         settle();
       }, patience);
       try {
         const choice = await firstChoice(who, signal);
         if (choice.look || choice.problem || currentLook()?.theme) {
           const { startTheme } = await loader();
-          await startTheme(choice, { who, signal, late: () => late || startedNow.current });
+          await startTheme(choice, { who, signal, late: () => late || (!expected.value && startedNow.current) });
         }
       } catch (error) {
         if (!signal.aborted && expected.value) (await loader().catch(() => null))?.reportFailedStart(error);

@@ -26,7 +26,7 @@
   isolation: isolate;
 }
 .session-scene {
-  min-block-size: 100%;
+  block-size: 100%;
 }
 .session-screen-words {
   position: absolute;

@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, stayPlain, type ThemeOfLook } from './active-look';
+import { openCover } from './session/session-cover';
 import { ThemeHost } from './theme-host';
 
 const { loader, state, session } = vi.hoisted(() => ({
@@ -38,8 +39,9 @@ beforeEach(() => {
   state.asked = [];
   state.ready = [];
 });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await pass();
   setLook(null);
   stayPlain(false);
   localStorage.clear();
@@ -110,4 +112,42 @@ test('a bypassed sign-in clears the personal theme before showing the page', asy
   expect(loader.hideTheme).toHaveBeenCalledOnce();
   expect(screen.getByText('Sign in')).toBeTruthy();
   expect(state.asked).toEqual(['/api/themes/mine']);
+});
+
+const wearing = () => setLook({ id: 'hills', windows: false, categories: 'cards', theme: {} as ThemeOfLook });
+const logOut = async () => {
+  const view = show();
+  await pass();
+  act(wearing);
+  loader.hideTheme.mockImplementationOnce(() => setLook(null));
+  session.isLoggedIn = false;
+  session.sessionEpoch = {};
+  return view;
+};
+
+test.each([false, true])('after a logout the sign-in page waits for its own theme, also when the page is new: %s', async (remounted) => {
+  state.answer = async () => Response.json(themed);
+  const view = await logOut();
+  loader.startTheme.mockClear();
+  const cover = openCover({ template: 'shutdown', reason: 'logout', step: 'Logging out' });
+  if (remounted) view.unmount();
+  localStorage.clear();
+  if (remounted) render(<ThemeHost>Sign in</ThemeHost>);
+  else view.rerender(<ThemeHost>Sign in</ThemeHost>);
+  expect(screen.queryByText('Sign in')).toBeNull();
+  await pass();
+  expect(screen.getByText('Sign in')).toBeTruthy();
+  const [, { who, late }] = loader.startTheme.mock.calls[0] as unknown as [unknown, { who: string; late: () => boolean }];
+  expect([who, late()]).toEqual(['sign-in', false]);
+  cover.end();
+});
+
+test('a sign-in page that gets no answer does not keep the look of the account', async () => {
+  state.answer = async () => Response.json(themed);
+  const view = await logOut();
+  state.answer = () => new Promise(() => undefined);
+  view.rerender(<ThemeHost>Sign in</ThemeHost>);
+  await pass(2600);
+  expect(loader.hideTheme).toHaveBeenCalledOnce();
+  expect(screen.getByText('Sign in')).toBeTruthy();
 });
