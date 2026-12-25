@@ -1,7 +1,7 @@
 import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
-import { hidesSetting } from './agent-secrets';
+import { hidesSetting, onlyPlace } from './agent-secrets';
 import { hasAvailableUpdate } from '../app-lifecycle/app-lifecycle.service';
 import {
   type AppField,
@@ -240,11 +240,12 @@ export const agentEffects: Record<string, Effects> = {
     if (!saved) return rows.map(([label, , value]) => row(label, label === 'On the guest dashboard' ? value === true : value));
     const changed = rows.filter(([, before, after]) => after !== undefined && shown(before) !== shown(after));
     if (!changed.length) throw new ToolError('This link is already like this.');
-    return [...changed.map(([label, before, after]) => change(label, before, after)), row('Everything else', 'Stays as it is')];
+    const saw = (label: string, before: unknown) => (label === 'Address' || label === 'Picture' ? onlyPlace(before) : before);
+    return [...changed.map(([label, before, after]) => change(label, saw(label, before), after)), row('Everything else', 'Stays as it is')];
   },
   remove_link: async (input, api) => {
     const { title, url } = await readLink(input.id, api);
-    return [row('Title', title), row('Address', url)];
+    return [row('Title', title), row('Address', onlyPlace(url))];
   },
   set_automatic_updates: async (input, api) => {
     const [{ settings }, system] = (await Promise.all([api.get('/host-updates/automatic'), api.get('/host-updates/automatic/system')])) as [

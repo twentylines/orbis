@@ -1,7 +1,7 @@
 import type { AssistantAction, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { isRecord } from '@/common/values';
 import { shown } from '../agent-access/agent-effects';
-import { hideCredentials } from '../agent-access/agent-secrets';
+import { hidePaths } from '../agent-access/agent-secrets';
 import { agentTools } from '../agent-access/agent-tools';
 import type { SavedConversation } from './assistant-store';
 
@@ -119,7 +119,7 @@ export function question(conversation: Pick<SavedConversation, 'messages'>) {
         if (part.type === 'tool') return [];
         const details = part.details.map((detail) => `${detail.label}: ${detail.value}`).join('; ');
         const result = part.result ? `: ${part.result.slice(0, 2000)}` : '';
-        return [hideCredentials(`[Suggested: ${part.title}. ${details}. Outcome: ${outcomes[part.state]}${result}]`)];
+        return [hidePaths(`[Suggested: ${part.title}. ${details}. Outcome: ${outcomes[part.state]}${result}]`)];
       })
       .join('\n\n');
     return { from: role === 'person' ? 'user' : 'you', text };

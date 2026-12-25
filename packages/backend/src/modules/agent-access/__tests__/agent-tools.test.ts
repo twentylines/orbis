@@ -105,7 +105,7 @@ const answers: Record<string, unknown> = {
       { app: { id: 10, createdAt: 6, status: 'stopped', version: 2 }, info: { urn: 'quiet:store', name: 'Quiet' }, metadata: { latestVersion: 2 } },
     ],
   },
-  '/links': { links: [{ id: 1, title: 'Old', url: 'https://a.test', isVisibleOnGuestDashboard: false }] },
+  '/links': { links: [{ id: 1, title: 'Old', url: 'https://a.test/s/abc', isVisibleOnGuestDashboard: false }] },
   '/host-updates/automatic': { settings: { orbis: { enabled: true }, apps: { enabled: false }, schedule: { time: '03:00' } } },
   '/host-updates/automatic/system': { settings: { enabled: false } },
   '/host-updates/automatic/apps/:urn': { rule: { mode: 'disabled' }, shared: { time: '03:00' }, available: true },
@@ -147,6 +147,8 @@ it.each([
   ],
   ['control_all_apps', { action: 'stop' }, ['Apps: Demo (demo:store)\nDemo (demo:other)\nSkipped (skipped:store)']],
   ['control_all_apps', { action: 'start' }, ['Apps: Quiet (quiet:store)']],
+  ['remove_link', { id: 1 }, ['Title: Old', 'Address: https://a.test/[hidden]']],
+  ['save_link', { id: 1, url: 'https://b.test/mine' }, ['Address: https://a.test/[hidden] → https://b.test/mine', 'Everything else: Stays as it is']],
   ['save_link', { id: 1, title: 'New' }, ['Title: Old → New', 'Everything else: Stays as it is']],
   [
     'save_link',

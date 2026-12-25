@@ -7,7 +7,7 @@ import type { AgentApi } from './agent-api';
 import type { AppInstallation } from '../app-lifecycle/app-lifecycle.service';
 import { INSTALLATION_HEADER } from '../app-lifecycle/app-installation.decorator';
 import { type ToolInput, ToolError } from './agent-input';
-import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
+import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
 export type AgentAccess = (typeof AGENT_ACCESS)[number];
@@ -284,11 +284,11 @@ export const agentTools: Record<string, Tool> = {
   get_app_logs: {
     access: 'view',
     title: 'App logs',
-    description: 'The last log lines of an app, or of Orbis itself when no app is given. Lines that look secret are hidden.',
+    description: 'The last log lines of an app, or of Orbis itself when no app is given. What Orbis recognises as secret is hidden.',
     input: { app, lines: { type: 'integer', minimum: 1, maximum: 1000 } },
     run: async (input, { logs }) => {
       const { text, truncated } = await logs(Number(input.lines ?? 100), input.app as AppUrn | undefined);
-      return { log: hideSensitiveLines(stripVTControlCharacters(text)), truncated };
+      return { log: hidePaths(hideSensitiveLines(stripVTControlCharacters(text))), truncated };
     },
   },
   search_apps: {
@@ -393,7 +393,7 @@ export const agentTools: Record<string, Tool> = {
   get_docker_app_logs: {
     access: 'view',
     title: 'Docker app logs',
-    description: 'The last log lines of one container of a Docker app. Lines that look secret are hidden.',
+    description: 'The last log lines of one container of a Docker app. What Orbis recognises as secret is hidden.',
     input: { id: dockerApp, container: { type: 'string', maxLength: 256, description: 'Container name, if the app has several' } },
     required: ['id'],
     run: async (input, { api }) => {
@@ -406,8 +406,13 @@ export const agentTools: Record<string, Tool> = {
   list_links: {
     access: 'view',
     title: 'Links',
-    description: 'The custom links on the dashboard.',
-    run: async (_input, { api }) => ((await api.get('/links')) as { links: unknown[] }).links,
+    description: 'The custom links on the dashboard. Of their addresses only the place is given, because the rest can be private.',
+    run: async (_input, { api }) =>
+      ((await api.get('/links')) as { links: SavedLink[] }).links.map(({ url, iconUrl, ...link }) => ({
+        ...link,
+        url: onlyPlace(url),
+        iconUrl: onlyPlace(iconUrl),
+      })),
   },
 
   get_settings: {
@@ -593,7 +598,8 @@ export const agentTools: Record<string, Tool> = {
     },
     run: async (input, { api }) => {
       const { next } = await changedLink(input, api);
-      return input.id === undefined ? api.post('/links', {}, next) : api.patch('/links/:id', { id: input.id }, next);
+      await (input.id === undefined ? api.post('/links', {}, next) : api.patch('/links/:id', { id: input.id }, next));
+      return { saved: true };
     },
   },
   remove_link: {

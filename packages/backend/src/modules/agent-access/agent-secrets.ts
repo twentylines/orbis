@@ -40,6 +40,35 @@ function hideInAddress(scheme: string, rest: string) {
 export const hideCredentials = (text: string) =>
   text.replace(address, (_match, scheme: string, rest: string) => hideInAddress(scheme, rest)).replace(secretOption, `$1${HIDDEN}`);
 
+const word = /^(?:[A-Z]?[a-z]+(?:[-_.][A-Za-z]?[a-z]+)*|v?\d{1,4}|\[hidden\]|)$/;
+const beforeSecret = /^(?:s|sh|p|i|d|f|r|shares?|shared|public|invites?|join|web-?hooks?|hooks?|tokens?|keys?|links?|drop|reset|verify)$/i;
+const requested = /(\b(?:GET|POST|PUT|PATCH|DELETE|HEAD) )(\/[^\s"'<>`\\]*)/g;
+const hideParts = (path: string) =>
+  path
+    .split('/')
+    .map((part, index, parts) => (word.test(part) && !(part && beforeSecret.test(parts[index - 1] ?? '')) ? part : HIDDEN))
+    .join('/');
+
+/** For text that nobody chose word by word, such as logs: of a path only plain words stay. A secret without a sign of being one still passes. */
+export const hidePaths = (text: string) =>
+  hideCredentials(text)
+    .replace(address, (_match, scheme: string, rest: string) => {
+      const [, place = '', path = '', end = ''] = /^([^/?#]*)([^?#]*)(.*)$/.exec(rest) ?? [];
+      return scheme + place + hideParts(path) + end;
+    })
+    .replace(requested, (_match, method: string, target: string) => {
+      const [, path = '', end = ''] = /^([^?#]*)(.*)$/.exec(target) ?? [];
+      return method + hideParts(path) + end;
+    });
+
+/** Only where it leads. The rest of an address that a person saved can be what lets somebody in. */
+export function onlyPlace(saved: unknown) {
+  if (!saved) return saved;
+  const url = URL.parse(String(saved));
+  if (!url?.host) return HIDDEN;
+  return `${url.protocol}//${url.host}${url.pathname.length > 1 || url.search || url.hash || url.username || url.password ? `/${HIDDEN}` : ''}`;
+}
+
 export const hideSecretLines = (text: string) =>
   text
     .split('\n')

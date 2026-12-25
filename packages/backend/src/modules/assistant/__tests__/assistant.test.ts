@@ -524,11 +524,11 @@ it('sends no secret from an address to the AI company', async () => {
   };
   const { id } = await ask('Remove the camera');
   const [action] = actions(await ended(id));
-  expect(links).toContain('https://[hidden]@cam.test/hook/[hidden]?[hidden]#[hidden]');
-  expect(action?.details[1]?.value).toContain('me:hunter2@cam.test');
+  expect(links).toContain('https://cam.test/[hidden]');
+  expect(action?.details[1]?.value).toBe('https://cam.test/[hidden]');
   await ask('And now?', id);
   await ended(id);
-  expect(questions[1]?.question).toContain('[hidden]@cam.test');
+  expect(questions[1]?.question).toContain('https://cam.test/[hidden]');
   expect(questions[1]?.question).not.toMatch(/hunter2|Ab3dEf6|token=abc/);
 });
 

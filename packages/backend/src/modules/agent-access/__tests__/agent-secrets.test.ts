@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { apiPath } from '../agent-api';
 import { checkInput } from '../agent-input';
-import { hideCredentials, hideSecretLines, hideSecretsDeep, hideSecretSettings, restoreSecretLines } from '../agent-secrets';
+import { hideCredentials, hidePaths, hideSecretLines, hideSecretsDeep, hideSecretSettings, onlyPlace, restoreSecretLines } from '../agent-secrets';
 
 it('hides settings by declared type and by name, and leaves the rest readable', () => {
   expect(
@@ -26,6 +26,28 @@ it.each([
   expect(hideCredentials(text)).toBe(hidden);
   expect(hideCredentials(hidden)).toBe(hidden);
   expect(hideSecretsDeep([{ url: text }])).toEqual([{ url: hidden }]);
+});
+
+it.each([
+  ['GET https://nas.test/s/Ab3x 200', 'GET https://nas.test/s/[hidden] 200'],
+  ['"GET /s/secretword HTTP/1.1" 200', '"GET /s/[hidden] HTTP/1.1" 200'],
+  ['"POST /api/v2/items/42?x=1 HTTP/1.1"', '"POST /api/v2/items/42?x=1 HTTP/1.1"'],
+  ['Listening on http://0.0.0.0:8096/web/index.html', 'Listening on http://0.0.0.0:8096/web/index.html'],
+  ['see https://cloud.test/public/holiday/x9Kq and /data/x9Kq', 'see https://cloud.test/public/[hidden]/[hidden] and /data/x9Kq'],
+])('leaves of a path only plain words in %s', (text, hidden) => {
+  expect(hidePaths(text)).toBe(hidden);
+  expect(hidePaths(hidden)).toBe(hidden);
+});
+
+it.each([
+  ['https://cam.test:8443/short', 'https://cam.test:8443/[hidden]'],
+  ['https://me:pw@cam.test', 'https://cam.test/[hidden]'],
+  ['https://cam.test/?a=b', 'https://cam.test/[hidden]'],
+  ['https://cam.test', 'https://cam.test'],
+  ['/icons/x9Kq.png', '[hidden]'],
+  [null, null],
+])('says of the saved address %s only where it leads', (saved, place) => {
+  expect(onlyPlace(saved)).toBe(place);
 });
 
 it('hides secret lines and puts them back after an edit', () => {
