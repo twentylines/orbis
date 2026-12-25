@@ -1140,7 +1140,16 @@ pub fn rescue(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -
     };
     let _held = hold::wait(&place.state, || {}).ok();
     match record.change.state {
-        State::Changing | State::Undoing => record.undo(docker, units, reason),
+        State::Changing | State::Undoing => {
+            record.undo(docker, units, reason)?;
+            // It may have started in between, with the settings that are gone again.
+            if crate::network::is_network(&record.change)
+                && docker.inspect(CORE).is_ok_and(|core| core["State"]["Running"] == true)
+            {
+                docker.restart(CORE, 30)?;
+            }
+            Ok(())
+        }
         // What it brought back has the names of what it wanted to replace.
         State::Undone => record.settle(),
         State::Complete => {
