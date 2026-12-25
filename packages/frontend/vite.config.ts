@@ -43,7 +43,9 @@ export default defineConfig(({ isSsrBuild }) => ({
               ) {
                 return 'arktype-runtime';
               }
-              return undefined;
+              // Merging small chunks would otherwise move these into the first load.
+              const [, shared] = /[\\/]node_modules[\\/]@(floating-ui(?=[\\/](?:core|dom|utils)[\\/])|simplewebauthn)[\\/]/.exec(id) ?? [];
+              return shared;
             },
           },
         },
