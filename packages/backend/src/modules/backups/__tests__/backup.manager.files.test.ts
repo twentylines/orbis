@@ -33,6 +33,16 @@ describe('BackupManager real files and archives', () => {
   let apps: AppFilesManager;
   let repository: AppsRepository;
 
+  const appConfig = {
+    id: 'demo',
+    available: true,
+    name: 'Demo',
+    tipi_version: 1,
+    short_desc: 'Test app',
+    author: 'Orbis',
+    source: 'https://example.test',
+  };
+
   const write = async (file: string, content: string | Buffer) => {
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
     await fs.promises.writeFile(file, content);
@@ -75,6 +85,7 @@ describe('BackupManager real files and archives', () => {
     await write(path.join(appDataDir, 'data', 'record'), 'original data\n');
     await write(path.join(appInstalledDir, 'docker-compose.yml'), 'services: {}\n');
     await write(path.join(appInstalledDir, 'version'), '1');
+    await write(path.join(appInstalledDir, 'config.json'), JSON.stringify(appConfig));
     await write(path.join(userConfigDir, 'app.env'), 'SETTING=original\n');
   });
 
@@ -111,8 +122,10 @@ describe('BackupManager real files and archives', () => {
       expect(state.Running).toBe(true);
       expect(await fs.promises.readFile(path.join(source, 'app-data/data/record'), 'utf8')).toBe('original data\n');
       expect(await fs.promises.readFile(path.join(source, 'user-config/app.env'), 'utf8')).toBe('SETTING=original\n');
-      const savedLedger = JSON.parse(await fs.promises.readFile(path.join(source, 'orbis-app-migrations.json'), 'utf8'));
-      expect(savedLedger).toMatchObject({ ledger });
+      // Runtipi 4.12 and later refuse an archive with anything else in it.
+      expect((await fs.promises.readdir(source)).sort()).toEqual(['app', 'app-data', 'runtipi-migrations.json', 'user-config']);
+      const savedLedger = JSON.parse(await fs.promises.readFile(path.join(source, 'runtipi-migrations.json'), 'utf8'));
+      expect(savedLedger).toEqual({ version: 1, initialized: true, migrationIds: ledger.migrationIds });
       return compress(source, destination);
     });
     expect(await new BackupAppCommand(ref, docker).execute(appUrn)).toMatchObject({ success: true, statePreserved: true });
