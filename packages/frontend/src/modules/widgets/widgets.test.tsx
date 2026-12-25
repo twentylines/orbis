@@ -176,13 +176,13 @@ test('the styles the checker writes meet the classes the renderer writes', () =>
 });
 
 test('text stays text, and a button that cannot do anything is not drawn', () => {
-  const text = [{ type: 'text' as const, text: '<b>bold</b>' }];
+  const text = [{ key: '0', type: 'text' as const, text: '<b>bold</b>' }];
   const { container } = render(
     <TemplateView
       nodes={[
-        { type: 'element', tag: 'p', classes: [], children: text },
-        { type: 'part', name: 'button', classes: [], children: text, press: { action: 'open-page', target: 'store' } },
-        { type: 'part', name: 'button', classes: [], children: text, press: { action: 'move-window' } },
+        { key: '0', type: 'element', tag: 'p', classes: [], children: text },
+        { key: '1', type: 'part', name: 'button', classes: [], children: text, press: { action: 'open-page', target: 'store' } },
+        { key: '2', type: 'part', name: 'button', classes: [], children: text, press: { action: 'move-window' } },
       ]}
       host={{ asset: () => undefined, press: ({ action }) => (action === 'open-page' ? () => undefined : undefined) }}
     />,
