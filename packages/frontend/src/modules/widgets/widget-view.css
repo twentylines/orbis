@@ -267,6 +267,9 @@ section h2:where([part="widget.title"]) {
 :where([part="widget.body"] [part="widget.foot"] > [part="group"][data-kind="apart"]) {
   align-items: end;
 }
+section button:where([part="widget.body"] [part="group"][data-kind="apart"] > :last-child) {
+  margin-inline-start: auto;
+}
 /* Entries of a list: a picture, two lines of text and what stands at the other edge. */
 :where([part="widget.body"] li > [part="group"]) {
   gap: calc(12 * var(--orbis-u));
@@ -288,7 +291,7 @@ section h2:where([part="widget.title"]) {
   font-size: max(0.875rem, calc(15 * var(--orbis-u)));
   letter-spacing: -0.01em;
 }
-:where(.widget-view [part="button"][data-kind="round"]) {
+section button:where(.widget-view [part="button"][data-kind="round"]) {
   display: grid;
   place-items: center;
   inline-size: calc(40 * var(--orbis-u));
@@ -370,7 +373,7 @@ section p:where(.widget-view p) {
   color: var(--desktop-muted);
   font-size: inherit;
 }
-:where(.widget-view) :where(ul) {
+section ul:where(.widget-view ul) {
   display: grid;
   flex: 1;
   align-content: space-between;
@@ -383,7 +386,7 @@ section p:where(.widget-view p) {
   padding-block-start: calc(12 * var(--orbis-u));
 }
 /* A few entries stay together instead of spreading over a large tile. */
-:where(.widget-card[data-size="large"] ul:not(:has(> li:nth-child(5)))) {
+section ul:where(.widget-card[data-size="large"] ul:not(:has(> li:nth-child(5)))) {
   flex: none;
   gap: calc(22 * var(--orbis-u));
 }

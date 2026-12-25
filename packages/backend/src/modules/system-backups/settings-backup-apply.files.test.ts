@@ -564,7 +564,8 @@ it('takes the themes back together with everything else when a restore cannot fi
   expect((await themes.current(7)).look?.id).toBe('sea');
 });
 
-const widgetFiles = (id: string, template = '<p>{own.price}</p>', change: object = {}) =>
+const price = '<part name="value" value="{own.price}"/>';
+const widgetFiles = (id: string, template = price, change: object = {}) =>
   Object.fromEntries(
     Object.entries({
       'widget.json': JSON.stringify({
@@ -572,6 +573,7 @@ const widgetFiles = (id: string, template = '<p>{own.price}</p>', change: object
         id,
         name: id,
         version: '1.0.0',
+        icon: 'power',
         sizes: ['small'],
         source: {
           address: 'https://api.example.com/rate',
@@ -605,7 +607,7 @@ async function restoreDashboard() {
 it('brings widgets and places back, and leaves the approval of an address to a person', async () => {
   await addWidget('rate', 'sk-very-secret');
   await widgets.saveDraft(widgetFiles('idea'), 'ai');
-  const plain = await widgets.saveDraft(widgetFiles('plain', '<p>Hello</p>', { source: undefined }), 'person');
+  const plain = await widgets.saveDraft(widgetFiles('plain', '<part name="clock"/>', { source: undefined }), 'person');
   await widgets.approve('plain', plain.saved ? plain.digest : '', {}, async () => []);
   await put(7, place('rate', 'clock'));
   await put(8, place('clock'));
@@ -654,14 +656,14 @@ it('keeps the secret of a widget that is still the one in the backup', async () 
 it('never lets a backup approve an address, and loses neither the version in use nor the draft of a widget', async () => {
   await addWidget('rate', 'sk-very-secret');
   const approved = JSON.parse(await fs.readFile(ownFile('rate'), 'utf8'));
-  await widgets.saveDraft(widgetFiles('rate', '<p>Next {own.price}</p>'), 'person');
+  await widgets.saveDraft(widgetFiles('rate', `<p>Next</p>${price}`), 'person');
   await backup();
   await widgets.remove('rate');
   expect((await restoreDashboard()).notes).toEqual([expect.stringContaining('approve them again under Add widget: rate')]);
   await expect(widgets.source('rate')).rejects.toThrow('was not approved on this server yet');
   await expect(widgets.content('rate')).rejects.toThrow('was not approved on this server yet');
   expect((await widgets.files('rate', 'active')).digest).toBe(approved.active.digest);
-  expect((await widgets.files('rate', 'draft')).files['template.html']?.toString()).toBe('<p>Next {own.price}</p>');
+  expect((await widgets.files('rate', 'draft')).files['template.html']?.toString()).toBe(`<p>Next</p>${price}`);
 });
 
 it('leaves out one broken widget, and makes one that does not pass any more a draft', async () => {
@@ -671,7 +673,7 @@ it('leaves out one broken widget, and makes one that does not pass any more a dr
   await widgets.saveDraft(widgetFiles('forged'), 'person');
   await put(7, place('good'));
   const packed = Object.fromEntries(
-    Object.entries(widgetFiles('old', '<p>{own.price}</p><script>alert(1)</script>')).map(([name, bytes]) => [name, bytes.toString('base64')]),
+    Object.entries(widgetFiles('old', `${price}<script>alert(1)</script>`)).map(([name, bytes]) => [name, bytes.toString('base64')]),
   );
   await fs.writeFile(ownFile('old'), JSON.stringify({ version: 1, active: { files: packed, digest: sha256Hex(canonicalJson(packed)), at: 5 } }));
   await fs.writeFile(
@@ -709,7 +711,7 @@ it('leaves the widgets of this server alone when the backup has none', async () 
 it('takes widgets back together with everything else when a restore cannot finish', async () => {
   await addWidget('rate', 'sk-very-secret');
   await backup();
-  await addWidget('rate', 'sk-other-one', '<p>Now {own.price}</p>');
+  await addWidget('rate', 'sk-other-one', `<p>Now</p>${price}`);
   await put(7, place('rate', 'clock'));
   const changed = await fs.readFile(ownFile('rate'));
   vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockRejectedValue(new Error('The power is gone.'));

@@ -318,25 +318,26 @@ export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (()
           <span part="fact.label">{block.label}</span> <span part="fact.value">{children}</span>
         </div>
       );
-    case 'button':
-      return press ? (
-        <Button
-          type="button"
-          part="button"
-          data-action={node.press?.action}
-          {...shared}
-          {...(block.kind === 'round' && { 'aria-label': block.label })}
-          onClick={press}
-        >
-          {block.icon ? (
-            <span part="button.icon" aria-hidden="true">
-              <WidgetPicture name={block.icon} small />
-            </span>
-          ) : null}
-          {block.kind === 'round' ? null : block.label}
+    case 'button': {
+      if (!press) return null;
+      const icon = block.icon ? (
+        <span part="button.icon" aria-hidden="true">
+          <WidgetPicture name={block.icon} small />
+        </span>
+      ) : null;
+      const pressed = { type: 'button', part: 'button', 'data-action': node.press?.action, ...shared, onClick: press } as const;
+      return block.kind === 'round' ? (
+        <button {...pressed} aria-label={block.label}>
+          {icon}
+        </button>
+      ) : (
+        <Button {...pressed}>
+          {icon}
+          {block.label}
           {children}
         </Button>
-      ) : null;
+      );
+    }
     default:
       return (
         <div part={name} {...shared}>

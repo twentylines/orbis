@@ -360,7 +360,9 @@
 :where([part="icon"][data-source="app"] > img) {
   border-radius: 27%;
 }
-:where([part="icon"][data-status="stopped"] > :is(svg, img)) {
+/* Logos have a shadow by their class, which counts more than a rule without weight. */
+[data-status="stopped"] > .app-logo,
+:where([part="icon"][data-status="stopped"] > :first-child) {
   filter: grayscale(1) brightness(0.62);
 }
 :where([part="icon.mark"]) {
