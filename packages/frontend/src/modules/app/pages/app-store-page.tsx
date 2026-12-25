@@ -285,7 +285,7 @@ function LocalStore({ module }: { module?: StoreSection }) {
       data-reduced-motion={reduced ? 'true' : undefined}
       aria-label="Store catalogue"
     >
-      <div part="page.actions" className="orbis-store-toolbar">
+      <div part="page.actions" className="orbis-store-toolbar" data-alone={module ? 'true' : undefined}>
         <div className="orbis-store-search">
           <IconSearch size={20} aria-hidden="true" />
           <Input
