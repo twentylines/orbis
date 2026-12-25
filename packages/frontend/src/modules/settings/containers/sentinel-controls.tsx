@@ -93,7 +93,16 @@ const resetSteps: Record<string, string | undefined> = {
   accounts: 'Updating accounts…',
   starting: 'Starting Orbis…',
 };
-type ResetReview = { databaseLost: boolean; reason: string | null; keep: string | null; stops: string | null; notes: string[] };
+type Review = {
+  /** What was going on, which is all that a confirmation may end. */
+  stops: string[];
+  notes: string[];
+  /** Sentinel was opened with another account than the one that is left afterwards. */
+  password: boolean;
+  databaseLost?: boolean;
+  reason?: string | null;
+  keep?: string | null;
+};
 
 const packagesActive = 'This server is installing system updates. Turning it off now can damage Linux.';
 
@@ -103,8 +112,8 @@ type Submission = {
   recoveryToken: string;
   onLock: () => void;
   force: boolean;
-  /** What Sentinel found, if it resets Orbis itself. */
-  review?: ResetReview;
+  /** What Sentinel found, if it does this itself. */
+  review?: Review;
   onStep: (step: string) => void;
   onWorking: (working: boolean) => void;
 };
@@ -116,7 +125,7 @@ function openSetup(receipt: { id: string; state: 'resetting' }) {
   window.location.assign('/');
 }
 
-const resetCredentials = (data: FormData) => ({
+const credentials = (data: FormData) => ({
   password: String(data.get('password') ?? ''),
   totpCode: String(data.get('totpCode') ?? '') || undefined,
 });
@@ -129,7 +138,7 @@ async function submit({ action, data, recoveryToken, onLock, force, review, onSt
   if (action === 'reset') {
     if (accounts !== 'remove' && accounts !== 'keep' && accounts !== 'erase') return 'Choose what to erase.';
     if (!review) {
-      const proof = accounts === 'keep' ? { method: 'sentinel' as const, recoveryToken } : { method: 'password' as const, ...resetCredentials(data) };
+      const proof = accounts === 'keep' ? { method: 'sentinel' as const, recoveryToken } : { method: 'password' as const, ...credentials(data) };
       openSetup(await submitReset(accounts, confirmation, proof, AbortSignal.timeout(70_000)));
       return;
     }
@@ -141,9 +150,9 @@ async function submit({ action, data, recoveryToken, onLock, force, review, onSt
       recoveryToken,
       confirmation: action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : action === 'uninstall' || action === 'reset' ? confirmation : undefined,
       force: force || undefined,
-      ...(review
-        ? { accounts, databaseLost: review.databaseLost, stops: review.stops ?? undefined, ...(accounts === 'remove' ? resetCredentials(data) : {}) }
-        : {}),
+      ...(review && { stops: review.stops }),
+      ...(review && action === 'reset' && { accounts, databaseLost: review.databaseLost }),
+      ...((review?.password || accounts === 'remove') && credentials(data)),
     });
   } catch (error) {
     const { status } = error as { status?: number };
@@ -153,7 +162,8 @@ async function submit({ action, data, recoveryToken, onLock, force, review, onSt
       onLock();
       return 'Unlock Sentinel again.';
     }
-    if (status === 400 && review) return 'Reset was not confirmed. Check your password and authentication code, then try again.';
+    if (status === 400 && review)
+      return `${action === 'reset' ? 'Reset' : 'Uninstall'} was not confirmed. Check your password and authentication code, then try again.`;
     return (
       sentinelReason(error) ??
       (status === 409 || status === 503
@@ -224,15 +234,16 @@ export function SentinelControls({
   const [step, setStep] = useState('');
   const [refused, setRefused] = useState(false);
   const ownReset = !dashboard || refused;
-  const resetReview = useQuery({
-    queryKey: ['sentinel-reset-review'],
-    enabled: action === 'reset' && ownReset && !actionBlocked && !sending,
+  const reviewed = action === 'uninstall' || (action === 'reset' && ownReset);
+  const review = useQuery({
+    queryKey: ['sentinel-review', action],
+    enabled: reviewed && !actionBlocked && !sending,
     retry: false,
     staleTime: Number.POSITIVE_INFINITY,
     gcTime: 0,
-    queryFn: ({ signal }) => sentinelRequest<ResetReview>('control', { action: 'review-reset', recoveryToken: token }, signal),
+    queryFn: ({ signal }) => sentinelRequest<Review>('control', { action: `review-${action}`, recoveryToken: token }, signal),
   });
-  const found = ownReset ? resetReview.data : undefined;
+  const found = reviewed ? review.data : undefined;
   const page = action ? 'overview' : selected;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -245,6 +256,7 @@ export function SentinelControls({
   }, [action]);
   const nav = useRef<HTMLElement>(null);
   const [resetScope, setResetScope] = useState<'keep' | 'remove' | 'erase' | null>(null);
+  const erases = action === 'reset' && (resetScope === 'erase' || resetScope === 'remove');
   const phrase = action === 'uninstall' ? 'UNINSTALL ORBIS' : action === 'reset' && resetScope ? resetPhrase(resetScope) : null;
   function choose(next: Selection) {
     if (submitted.current || sending) return;
@@ -284,7 +296,7 @@ export function SentinelControls({
   }, [accepted]);
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || delay || actionBlocked || submitted.current) return;
+    if (!action || delay || actionBlocked || (reviewed && !found) || submitted.current) return;
     submitted.current = true;
     setFeedback('');
     setSending(true);
@@ -295,7 +307,6 @@ export function SentinelControls({
       const field = event.currentTarget.elements.namedItem(name);
       if (field instanceof HTMLInputElement) field.value = '';
     }
-    const own = action === 'reset' && ownReset;
     try {
       const problem = await submit({
         action,
@@ -303,7 +314,7 @@ export function SentinelControls({
         recoveryToken: token,
         onLock,
         force,
-        review: own ? found : undefined,
+        review: found,
         onStep: setStep,
         onWorking,
       });
@@ -320,7 +331,7 @@ export function SentinelControls({
       setFeedback(problem);
     } catch (error) {
       const { status, message } = error as { status?: number; message?: string };
-      if (action !== 'reset' || own) setFeedback('Could not confirm the request. Check the server before trying again.');
+      if (action !== 'reset' || found) setFeedback('Could not confirm the request. Check the server before trying again.');
       else if (status === 400 || status === 429) setFeedback(message ?? '');
       else if (data.get('accounts') === 'erase') setFeedback(message ?? 'The dashboard does not answer. Restart Orbis, then try again.');
       else {
@@ -331,7 +342,7 @@ export function SentinelControls({
     } finally {
       onWorking(false);
     }
-    if (own) void resetReview.refetch();
+    if (found) void review.refetch();
     setStep('');
     submitted.current = false;
     setSending(false);
@@ -511,16 +522,19 @@ export function SentinelControls({
                 (overview ?? <output>Wait until the status of Orbis is known.</output>)
               ) : (
                 <>
-                  {action === 'reset' && ownReset && !found ? (
-                    resetReview.isError && !resetReview.isFetching ? (
+                  {reviewed && !found ? (
+                    review.isError && !review.isFetching ? (
                       <>
-                        <output>{sentinelReason(resetReview.error) ?? 'Sentinel could not check what can be reset.'}</output>
-                        <button type="button" onClick={() => void resetReview.refetch()}>
+                        <output>
+                          {sentinelReason(review.error) ??
+                            (action === 'reset' ? 'Sentinel could not check what can be reset.' : 'Sentinel could not check what is running.')}
+                        </output>
+                        <button type="button" onClick={() => void review.refetch()}>
                           Retry
                         </button>
                       </>
                     ) : (
-                      <output>Checking what can be reset…</output>
+                      <output>{action === 'reset' ? 'Checking what can be reset…' : 'Checking what is running…'}</output>
                     )
                   ) : null}
                   {action === 'reset' && found?.databaseLost ? (
@@ -533,13 +547,13 @@ export function SentinelControls({
                       {found.reason ? <p>{found.reason}</p> : null}
                     </>
                   ) : null}
+                  {found?.notes.map((note) => (
+                    <p key={note} role="alert">
+                      {note}
+                    </p>
+                  ))}
                   {action === 'reset' && found ? (
                     <>
-                      {found.notes.map((note) => (
-                        <p key={note} role="alert">
-                          {note}
-                        </p>
-                      ))}
                       {found.keep ? <p>{found.keep}</p> : null}
                       <p>Erase data is only available while the dashboard works, because Sentinel does not know what belongs to each app.</p>
                     </>
@@ -565,10 +579,10 @@ export function SentinelControls({
                       cannot be undone.
                     </p>
                   ) : null}
-                  {action === 'reset' && (resetScope === 'erase' || resetScope === 'remove') ? (
+                  {erases || found?.password ? (
                     <>
                       <label>
-                        Current account password
+                        {found?.password ? 'Account password from before the restore' : 'Current account password'}
                         <input type="password" name="password" autoComplete="current-password" required maxLength={1024} />
                       </label>
                       <label>
@@ -594,7 +608,7 @@ export function SentinelControls({
                 <button
                   type="submit"
                   className={action === 'shutdown' || action === 'stop-orbis' ? 'power-off' : undefined}
-                  disabled={delay > 0 || actionBlocked || sending || (action === 'reset' && !resetScope)}
+                  disabled={delay > 0 || actionBlocked || sending || (reviewed && !found) || (action === 'reset' && !resetScope)}
                 >
                   {sending
                     ? 'Confirming…'

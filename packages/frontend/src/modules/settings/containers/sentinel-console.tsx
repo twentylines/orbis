@@ -209,48 +209,40 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     },
   });
   if (returning) return <StartupSurface overlay appearance={null} />;
-  if (host.isPending) {
-    return (
-      <div className="unlock-stage">
-        <section className="unlock-panel" aria-busy="true">
-          <h1>Unlock Sentinel</h1>
-          <p>Enter your Orbis password to access recovery.</p>
-          <div className="pending-password" aria-hidden="true" />
-          <button type="button" disabled>
-            Connecting…
-          </button>
-        </section>
-      </div>
-    );
-  }
-  if (!host.data || host.isError) {
+  if (!grant || !unlocked) {
     const update = host.data?.job;
     const failedUpdate = update?.state === 'failed' || update?.state === 'interrupted';
     return (
-      <section className="sign-in">
-        <h2>{failedUpdate ? 'Recovery required' : 'Orbis recovery'}</h2>
-        {!failedUpdate && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
-        {update ? (
-          <p>
-            {orbisRelease(update.targetTag)} ·{' '}
-            {outcomes[update.state] ? `Update ${outcomes[update.state]?.toLowerCase()}` : coreUpdatePhaseMessage(update.phase) || update.state}
-          </p>
-        ) : null}
-        <p>
-          On the server, run <code>orbis</code> to repair and start Orbis. To stop it, run <code>orbis shutdown</code>.
-        </p>
-        {failedUpdate ? null : (
-          <a className="btn" href="/updates">
-            View update progress
-          </a>
-        )}
-      </section>
+      <SentinelUnlock
+        onUnlock={setGrant}
+        unreachable={
+          host.isError ? (
+            <section className="sign-in">
+              <h2>{failedUpdate ? 'Recovery required' : 'Orbis recovery'}</h2>
+              {!failedUpdate && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
+              {update ? (
+                <p>
+                  {orbisRelease(update.targetTag)} ·{' '}
+                  {outcomes[update.state] ? `Update ${outcomes[update.state]?.toLowerCase()}` : coreUpdatePhaseMessage(update.phase) || update.state}
+                </p>
+              ) : null}
+              <p>
+                On the server, run <code>orbis</code> to repair and start Orbis. To stop it, run <code>orbis shutdown</code>.
+              </p>
+              {failedUpdate ? null : (
+                <a className="btn" href="/updates">
+                  View update progress
+                </a>
+              )}
+            </section>
+          ) : null
+        }
+      />
     );
   }
-  if (!grant || !unlocked) return <SentinelUnlock onUnlock={setGrant} />;
   const slot = document.getElementById('lock-slot');
   const hostSlot = document.getElementById('host-slot');
-  const current = host.data.available ? host.data : undefined;
+  const current = host.isSuccess && host.data.available ? host.data : undefined;
   const job = current?.job;
   const busy = coreJobIsActive(job);
   const updateDetail = coreUpdatePhaseMessage(job?.phase) ?? 'Following the update on your server…';
@@ -311,7 +303,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
             />
             <ComponentStatus
               name="Sentinel"
-              version={companion?.installedVersion ?? host.data.sentinelVersion}
+              version={companion?.installedVersion ?? current?.sentinelVersion}
               state={connected ? (sentinel.isPending ? 'Checking…' : sentinelStatusLabel(companion)) : 'Running'}
             />
           </div>

@@ -920,8 +920,9 @@ mod tests {
             let guard = usual(&server);
             let opens = || guard.gate().accounts(None).is_ok();
             let session = || {
-                let text = "GET /unlock HTTP/1.1\r\nHost: x\r\n\r\n";
-                let request = crate::http::Request::read(&mut text.as_bytes(), 0, std::time::Instant::now() + LOOK);
+                let (mut here, mut there) = std::os::unix::net::UnixStream::pair().unwrap();
+                std::io::Write::write_all(&mut there, b"GET /unlock HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+                let request = crate::http::Request::read(&mut here, 0, std::time::Instant::now() + LOOK);
                 guard.respond(&request.unwrap()).0.status
             };
             assert_eq!(opens(), broken);

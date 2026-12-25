@@ -332,6 +332,7 @@ test.each([
 });
 
 type Answers = Record<string, object | undefined>;
+const nothing = { stops: [], notes: [], password: false };
 const down = { available: true, coreState: 'exited', coreHealth: 'unknown', job: null };
 /** Answers for each action of Sentinel, and for the task that an action started. */
 function sentinelAnswers(answers: Answers, task: object = { state: 'done', step: 'removing', reason: null }) {
@@ -377,7 +378,7 @@ function confirmWith(view: ReturnType<typeof render>, phrase: string) {
 }
 
 test.each([undefined, 401])('every recovery control works without the dashboard after status %s', async (status) => {
-  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null, stops: null, notes: [] } });
+  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null, stops: [], notes: [], password: false } });
   const { view, close } = await withoutDashboard(status);
   for (const name of ['Reset Orbis', 'Uninstall dashboard']) {
     fireEvent.click(view.getByRole('button', { name: new RegExp(name) }));
@@ -398,13 +399,85 @@ test.each([
     'Docker does not answer. Restart the server.',
   ],
 ])('an uninstall without the dashboard tells when it %s', async (_, task, result) => {
-  sentinelAnswers({}, task);
+  sentinelAnswers({ 'review-uninstall': nothing }, task);
   const { view, close } = await withoutDashboard();
   fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
+  await waitFor(() => expect((view.getByRole('button', { name: 'Uninstall dashboard' }) as HTMLButtonElement).disabled).toBe(false));
   confirmWith(view, 'UNINSTALL ORBIS');
   expect(await view.findByText(result)).toBeTruthy();
-  expect(sent('uninstall')).toEqual([{ action: 'uninstall', recoveryToken: token, confirmation: 'UNINSTALL ORBIS' }]);
+  expect(sent('uninstall')).toEqual([{ action: 'uninstall', recoveryToken: token, confirmation: 'UNINSTALL ORBIS', stops: [] }]);
   close();
+});
+
+test('an uninstall during a restore says what it ends and asks for the password from before', async () => {
+  const note = 'A backup is being restored right now.';
+  sentinelAnswers({ 'review-uninstall': { stops: ['restore'], notes: [note], password: true } });
+  const { view, close } = await withoutDashboard();
+  fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
+  expect(await view.findByText(note)).toBeTruthy();
+  fireEvent.change(view.getByLabelText('Account password from before the restore'), { target: { value: 'earlier' } });
+  sentinelAnswers({ 'review-uninstall': { stops: ['restore'], notes: [note], password: true }, uninstall: new Response(null, { status: 400 }) });
+  confirmWith(view, 'UNINSTALL ORBIS');
+  expect(await view.findByText(/Uninstall was not confirmed. Check your password/)).toBeTruthy();
+  expect(sent('uninstall')).toEqual([
+    { action: 'uninstall', recoveryToken: token, confirmation: 'UNINSTALL ORBIS', stops: ['restore'], password: 'earlier' },
+  ]);
+  close();
+});
+
+test('a result that Sentinel lost is no success', async () => {
+  const lost = 'Nobody knows any more how this went. Check the system status.';
+  sentinelAnswers({ 'review-uninstall': nothing });
+  const answer = vi.mocked(dashboardFetch).getMockImplementation();
+  vi.mocked(dashboardFetch).mockImplementation(async (url, init) =>
+    String(url).endsWith('/status') && String(init?.body).includes('taskId')
+      ? Response.json({ message: lost }, { status: 404 })
+      : (answer as typeof dashboardFetch)(url, init),
+  );
+  const { view, close } = await withoutDashboard();
+  fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
+  await waitFor(() => expect((view.getByRole('button', { name: 'Uninstall dashboard' }) as HTMLButtonElement).disabled).toBe(false));
+  confirmWith(view, 'UNINSTALL ORBIS');
+  expect(await view.findByText(lost)).toBeTruthy();
+  expect(view.queryByText(/The dashboard was removed/)).toBeNull();
+  close();
+});
+
+test('unlock and power do not wait for a status that never comes', async () => {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockReturnValue(new Promise(() => undefined));
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(view.getByRole('button', { name: /Restart host/ }));
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'restarting', jobId: 'test' }));
+    await act(async () => fireEvent.click(view.getByRole('button', { name: 'Restart host' })));
+    expect(view.getByText(/Restart requested/)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+    view.unmount();
+    client.clear();
+  }
+});
+
+test('only a Sentinel that does not answer either is waited for', async () => {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockRejectedValue(new Error('down'));
+  vi.mocked(dashboardFetch).mockImplementation(async () => new Response(null, { status: 502 }));
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  expect(await view.findByText(/Waiting for the Orbis controller/)).toBeTruthy();
+  view.unmount();
+  client.clear();
 });
 
 test('a lost database says what is lost before a reset can be confirmed', async () => {
@@ -414,8 +487,9 @@ test('a lost database says what is lost before a reset can be confirmed', async 
         databaseLost: true,
         reason: 'The database folder is missing.',
         keep: 'Accounts cannot be kept.',
-        stops: 'backup',
+        stops: ['orbis-backup-1.service'],
         notes: ['A backup is being made.'],
+        password: false,
       },
     },
     { state: 'failed', step: 'accounts', reason: 'The disk is full. Nothing was changed.' },
@@ -438,7 +512,7 @@ test('a lost database says what is lost before a reset can be confirmed', async 
       confirmation: 'REMOVE ACCOUNTS',
       accounts: 'remove',
       databaseLost: true,
-      stops: 'backup',
+      stops: ['orbis-backup-1.service'],
       password: 'fixture',
     },
   ]);
@@ -569,7 +643,7 @@ test('Return to Orbis shows the workspace loader while revoking the grant and st
 test('Sentinel covers a pending reset and takes over if the dashboard cannot do it', async () => {
   const { view, close } = await unlockedWith({ job: null });
   sentinelAnswers(
-    { 'review-reset': { databaseLost: false, reason: null, keep: null, stops: null, notes: [] } },
+    { 'review-reset': { databaseLost: false, reason: null, keep: null, stops: [], notes: [], password: false } },
     { state: 'failed', step: 'accounts', reason: 'Not done.' },
   );
   fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
@@ -585,7 +659,9 @@ test('Sentinel covers a pending reset and takes over if the dashboard cannot do 
   await pick(view, 'Reset options', 'Keep all accounts');
   confirmWith(view, 'RESET ORBIS');
   expect(await view.findByText('Not done.')).toBeTruthy();
-  expect(sent('reset')).toEqual([{ action: 'reset', recoveryToken: token, confirmation: 'RESET ORBIS', accounts: 'keep', databaseLost: false }]);
+  expect(sent('reset')).toEqual([
+    { action: 'reset', recoveryToken: token, confirmation: 'RESET ORBIS', accounts: 'keep', databaseLost: false, stops: [] },
+  ]);
   close();
 });
 
