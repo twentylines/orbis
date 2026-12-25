@@ -259,6 +259,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
           <AppLauncherProvider>
             <div
               ref={desktop}
+              part="desktop"
               className="desktop orbis-theme"
               data-page-scroll={isTool ? undefined : ''}
               data-session-state={loggingOff ? 'logging-out' : undefined}
@@ -350,6 +351,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 navigation={
                   <nav
                     ref={dock}
+                    part="taskbar"
                     className="desktop-dock"
                     aria-label="Main navigation"
                     data-dock-mode={mode}

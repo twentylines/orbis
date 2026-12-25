@@ -64,11 +64,15 @@ export function RecoveryScene({
   const reduced = useReducedMotion();
   const updating = variant === 'update' || variant === 'downgrade';
   const percentage = formationProgress(progress);
-  const explanation = detail ? <p className="recovery-scene-detail">{detail}</p> : null;
+  const explanation = detail ? (
+    <p part="shutdown.text" className="recovery-scene-detail">
+      {detail}
+    </p>
+  ) : null;
   const readout = (
     <>
       {status ? (
-        <output aria-live="polite">
+        <output part="shutdown.text" aria-live="polite">
           <span key={status}>{status}</span>
         </output>
       ) : null}
@@ -83,6 +87,7 @@ export function RecoveryScene({
     <Dialog open={open} onOpenChange={() => undefined}>
       <DialogContent
         presentation="scene"
+        kind="shutdown"
         className="recovery-scene"
         data-solid={solid || undefined}
         data-visible={visible}
@@ -98,9 +103,11 @@ export function RecoveryScene({
       >
         <RecoverySpace />
         <div className="recovery-scene-content">
-          <OrbisLogo size={84} plain />
+          <OrbisLogo part="shutdown.icon" size={84} plain />
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className="visually-hidden">Recovery status</DialogDescription>
+          <DialogDescription part={undefined} className="visually-hidden">
+            Recovery status
+          </DialogDescription>
           {updating && !progressContent ? <div className="recovery-update-readout">{readout}</div> : readout}
           {progressContent}
           {actions ? <div className="recovery-scene-actions">{actions}</div> : null}

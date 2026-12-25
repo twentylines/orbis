@@ -14,7 +14,7 @@ type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'class
 
 export const ConfirmDialog = ({ title, submitLabel, intent, isOpen, onClose, onConfirm, children, ...content }: Props) => (
   <Dialog open={isOpen} onOpenChange={onClose}>
-    <DialogContent {...content}>
+    <DialogContent kind="question" {...content}>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
