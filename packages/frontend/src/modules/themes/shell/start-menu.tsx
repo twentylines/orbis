@@ -2,7 +2,7 @@ import { resolveTemplate } from '@runtipi/common/schemas/template-view';
 import type { ActionName, PartName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode, Text } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
@@ -10,6 +10,7 @@ import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
 import { pressOf, StartItem } from './shell-parts';
 import { SearchField, useSearchRows } from './shell-search';
+import { useBarMenu } from './use-bar-menu';
 
 const part = (name: PartName, children: TemplateNode[] = [], more: { action?: ActionName } = {}): TemplateNode => ({
   type: 'part',
@@ -37,6 +38,7 @@ export const defaultStart: readonly TemplateNode[] = [
 ];
 
 const controls = 'button:not(:disabled), input, a[href]';
+const first = `input, ${controls}`;
 /** Arrow keys walk through the entries, as in every other menu. */
 function walk(event: KeyboardEvent<HTMLElement>) {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
@@ -46,21 +48,6 @@ function walk(event: KeyboardEvent<HTMLElement>) {
   const next = step ? (at + step + all.length) % all.length : event.key === 'Home' ? 0 : all.length - 1;
   event.preventDefault();
   all[next]?.focus();
-}
-
-const gap = 4;
-/** Above a bar at the bottom, below one at the top, and always inside the screen. */
-export function menuPlace(
-  trigger: Pick<DOMRect, 'left' | 'right' | 'top' | 'bottom'>,
-  menu: { width: number },
-  view: { width: number; height: number },
-) {
-  const above = trigger.top > view.height / 2;
-  return {
-    left: Math.max(0, Math.min(trigger.left, view.width - menu.width)),
-    ...(above ? { bottom: view.height - trigger.top } : { top: trigger.bottom }),
-    maxHeight: (above ? trigger.top : view.height - trigger.bottom) - gap,
-  };
 }
 
 export function StartMenu({
@@ -78,41 +65,12 @@ export function StartMenu({
 }) {
   const menu = useRef<HTMLDivElement>(null);
   const all = useRef<HTMLButtonElement>(null);
-  const [place, setPlace] = useState<ReturnType<typeof menuPlace>>();
   const [everything, setEverything] = useState(false);
   const search = useSearchRows();
   const scope = useThemeScope(nodes, { lists: { results: search.rows } });
   const format = useFormat();
   const { press, question } = useTemplateActions();
-  const leave = useRef(close);
-  leave.current = close;
-
-  useLayoutEffect(() => {
-    const element = menu.current;
-    const bar = trigger.current;
-    if (!element || !bar) return;
-    const put = () => {
-      const { left, right } = bar.getBoundingClientRect();
-      const { top, bottom } = (bar.closest('[part~="taskbar"]') ?? bar).getBoundingClientRect();
-      setPlace(menuPlace({ left, right, top, bottom }, { width: element.offsetWidth }, { width: window.innerWidth, height: window.innerHeight }));
-    };
-    put();
-    const observer = new ResizeObserver(put);
-    observer.observe(element);
-    window.addEventListener('resize', put);
-    return () => {
-      observer.disconnect();
-      window.removeEventListener('resize', put);
-    };
-  }, [trigger]);
-  useEffect(() => {
-    menu.current?.querySelector<HTMLElement>(`input, ${controls}`)?.focus({ preventScroll: true });
-    const outside = ({ target }: PointerEvent) => {
-      if (target instanceof Node && !menu.current?.contains(target) && !trigger.current?.contains(target)) leave.current();
-    };
-    document.addEventListener('pointerdown', outside, true);
-    return () => document.removeEventListener('pointerdown', outside, true);
-  }, [trigger]);
+  const place = useBarMenu(menu, trigger, first, close);
 
   const done = (run: (() => void) | undefined) =>
     run &&
@@ -156,7 +114,7 @@ export function StartMenu({
       <div
         ref={menu}
         className="start-menu-place"
-        style={place ?? { opacity: 0 }}
+        style={place}
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.stopPropagation();

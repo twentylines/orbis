@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Look } from '../active-look';
 import type { PageWindow, PageWorkspace } from '../workspace/page-workspace';
 import { Around } from '../workspace/themed-dashboard';
-import { menuPlace } from './start-menu';
+import { monthWeeks } from './clock-calendar';
 import { createThemeShell } from './theme-shell';
+import { menuPlace } from './use-bar-menu';
 
 const world = vi.hoisted(() => ({
   top: null as string | null,
@@ -36,8 +37,8 @@ vi.mock('../templates/theme-scope', () => ({
       apps: { title: 'text' },
     };
     return {
-      types: { values: { 'user.name': 'text' }, lists: names },
-      values: { 'user.name': 'Ada' },
+      types: { values: { 'user.name': 'text', 'clock.time': 'text' }, lists: names },
+      values: { 'user.name': 'Ada', 'clock.time': '10:42' },
       lists: { pages: [{ id: 'page:store', title: 'Store', icon: 'page.store' }], apps: [], ...lists },
     };
   },
@@ -63,7 +64,7 @@ const bar = `<slot name="windows"/><part name="taskbar"><part name="taskbar.star
 const page = (key: string, title: string, minimised = false) => ({ key, title, page: 'monitor', minimised, instance: 1 }) as unknown as PageWindow;
 const workspace = { toggle: vi.fn(), minimise: vi.fn(), focus: vi.fn(), subscribe: () => () => undefined, read: () => none, openPage: vi.fn() };
 const none: PageWindow[] = [];
-const shellOf = (shell = bar, start?: string) => {
+const shellOf = (shell = bar, start?: string, corner = false) => {
   const parsed = checkTemplate(shell, 'shell');
   expect(parsed.messages.filter(({ level }) => level === 'error')).toEqual([]);
   return createThemeShell({
@@ -72,6 +73,7 @@ const shellOf = (shell = bar, start?: string) => {
     asset: () => undefined,
     icons: {},
     twice: false,
+    corner,
   });
 };
 const around = (Shell: ReturnType<typeof shellOf> | undefined, windows: PageWindow[] = none, logOut = vi.fn(async () => undefined)) => (
@@ -181,4 +183,47 @@ test('the menu stays inside the screen, above a bar at the bottom and below one 
   const view = { width: 1000, height: 800 };
   expect(menuPlace({ left: 900, right: 950, top: 760, bottom: 800 }, { width: 300 }, view)).toEqual({ left: 700, bottom: 40, maxHeight: 756 });
   expect(menuPlace({ left: 0, right: 50, top: 0, bottom: 30 }, { width: 1200 }, view)).toEqual({ left: 0, top: 30, maxHeight: 766 });
+});
+
+const clock =
+  '<slot name="windows"/><part name="taskbar"><part name="taskbar.start">Go</part><part name="tray"><slot name="tray"/><part name="tray.clock">{clock.time}</part></part></part>';
+test('the clock opens a calendar with today in it, and another month on request', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date(2026, 11, 26, 12) });
+  render(around(shellOf(clock)));
+  press('10:42');
+  const days = () => [...document.querySelectorAll('[part="calendar.day"]')];
+  expect(document.querySelectorAll('[part="calendar.weekday"]')).toHaveLength(7);
+  expect(days()).toHaveLength(42);
+  expect(days().filter((day) => !day.hasAttribute('data-outside'))).toHaveLength(31);
+  expect(days().filter((day) => day.getAttribute('data-today') === 'true')).toEqual([document.querySelector('[aria-current="date"]')]);
+  expect(document.querySelector('[data-today]')?.textContent).toBe('26');
+  press('Next month');
+  expect(document.querySelector('[part="popover.title"]')?.textContent).toContain('2027');
+  expect(document.querySelector('[data-today]')).toBeNull();
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Next month' }), { key: 'Escape' });
+  expect(document.querySelector('[part="calendar"]')).toBeNull();
+  expect(document.activeElement?.textContent).toBe('10:42');
+  vi.useRealTimers();
+});
+
+test('a month begins on the first day of the week', () => {
+  expect(monthWeeks(2026, 11, 1)[0]?.map((day) => day.getDate())).toEqual([30, 1, 2, 3, 4, 5, 6]);
+  expect(monthWeeks(2026, 11, 7)[0]?.map((day) => day.getDate())).toEqual([29, 30, 1, 2, 3, 4, 5]);
+  expect(monthWeeks(2026, 1, 7)[0]?.[0]?.getDate()).toBe(1);
+});
+
+test('messages come up at the tray or in the box of the theme, and go back to their place without it', () => {
+  const { dataset, style } = document.documentElement;
+  const view = render(around(shellOf(clock)));
+  expect(dataset.notices).toBeUndefined();
+  view.rerender(around(shellOf(clock, undefined, true)));
+  expect(dataset.notices).toBe('corner');
+  expect(style.getPropertyValue('--notices-width')).toBe('1280px');
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 10, top: 20, width: 300, height: 90 } as DOMRect);
+  view.rerender(around(shellOf(`<div class="log"><slot name="messages"/></div>${clock}`)));
+  expect(dataset.notices).toBe('box');
+  expect(style.getPropertyValue('--notices-inset')).toBe(`20px ${window.innerWidth - 310}px auto auto`);
+  view.rerender(around(undefined));
+  expect(dataset.notices).toBeUndefined();
+  expect(style.getPropertyValue('--notices-inset')).toBe('');
 });

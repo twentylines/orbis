@@ -15,10 +15,12 @@ import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template
 import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
 import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
+import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
 import { pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
 import { SearchField, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
+import { useMessagePlace } from './use-message-place';
 import './shell.css';
 
 export type ShellProps = { workspace: PageWorkspace; windows: readonly PageWindow[]; ending: boolean };
@@ -150,6 +152,7 @@ export function createThemeShell({
   asset,
   icons,
   twice,
+  corner = false,
 }: {
   shell: readonly TemplateNode[];
   start?: readonly TemplateNode[] | undefined;
@@ -157,6 +160,8 @@ export function createThemeShell({
   icons: Icons;
   /** Icons on the desktop open with two clicks. */
   twice: boolean;
+  /** Messages come up at the tray. */
+  corner?: boolean;
 }): ComponentType<ShellProps> {
   const picture = createPictures(icons, asset);
   const listsWindows = usesPart(shell, 'taskbar.task');
@@ -171,6 +176,8 @@ export function createThemeShell({
     const small = area.width < 760;
     const [open, setOpen] = useState(false);
     const starter = useRef<HTMLButtonElement>(null);
+    const messages = useRef<HTMLDivElement>(null);
+    useMessagePlace(messages, corner, area);
     const outer = useContext(ShellActionsContext);
     const showDesktop = useShowDesktop(tasks, workspace);
     const actions = useMemo(() => ({ ...outer, 'show-desktop': showDesktop }), [outer, showDesktop]);
@@ -193,6 +200,7 @@ export function createThemeShell({
       press,
       slot: ({ name }) => {
         if (name === 'windows') return <div className="page-window-area shell-windows" data-window-area id="desktop-content" />;
+        if (name === 'messages') return <div ref={messages} className="shell-messages" />;
         if (name === 'tray') return <TrayControls listed={listsWindows} logOut={endsSession ? undefined : outer['log-out']} />;
         return null;
       },
@@ -226,6 +234,8 @@ export function createThemeShell({
                 {children}
               </button>
             );
+          case 'tray.clock':
+            return <ClockButton {...own(node.classes)}>{children}</ClockButton>;
           case 'taskbar.tasks':
             return small && hasSwitcher ? null : undefined;
           case 'taskbar.task': {

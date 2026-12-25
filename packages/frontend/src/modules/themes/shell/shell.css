@@ -178,3 +178,42 @@ body:has(.theme-shell) .desktop-search-query {
   width: 16px;
   height: 16px;
 }
+.shell-messages {
+  display: none;
+}
+:root[data-notices] .orbis-notifications {
+  --notice-room: var(--notices-height);
+  inset: var(--notices-inset);
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  place-content: start stretch;
+  width: var(--notices-width);
+  height: auto;
+  max-height: var(--notices-height);
+  margin: 0;
+  padding: 12px;
+}
+:root[data-notices="corner"] .orbis-notifications {
+  width: min(344px, var(--notices-width));
+  place-content: end stretch;
+}
+.clock-calendar {
+  box-sizing: border-box;
+  max-width: 100vw;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+.clock-calendar-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.clock-calendar [part~="calendar"] {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.clock-calendar :is(th, td) {
+  min-width: 32px;
+  text-align: center;
+}
