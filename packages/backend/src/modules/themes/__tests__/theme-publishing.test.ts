@@ -69,7 +69,7 @@ type Server = ReturnType<typeof server>;
 async function publish({ store, publishing }: Server, files = theme()) {
   await store.install(files, 'file');
   const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
-  return publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia', 'person');
+  return publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
 }
 
 beforeEach(async () => {
@@ -110,7 +110,7 @@ describe('before a theme goes public', () => {
     expect((await readCatalogueFile(list())).themes).toEqual([]);
     await expect(fs.stat(path.join(one.dataDir, 'state/themes/publisher.json'))).rejects.toThrow('ENOENT');
 
-    await one.publishing.publish('hills', { version: 'installed' }, { digest: seen.digest }, 'olivia', 'person');
+    await one.publishing.publish('hills', { version: 'installed' }, { digest: seen.digest }, 'olivia');
     const files = await readPackage(await fs.readFile(path.join(shop, 'hills-1.0.0.orbis')));
     expect([...files.keys()].sort()).toEqual(seen.files.map(({ name }) => name));
     for (const name of await fs.readdir(shop, { recursive: true }))
@@ -122,18 +122,16 @@ describe('before a theme goes public', () => {
     await store.install(folder(), 'file');
     const bare = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
     expect(bare.problems).toEqual([expect.stringContaining('Say who made it.'), expect.stringContaining('Say what others may do with it.')]);
-    const go = (digest: string) => publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia', 'person');
+    const go = (digest: string) => publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
     await expect(go(bare.digest)).rejects.toThrow('Theme hills cannot be published yet. Say who made it.');
     await store.install(theme(), 'file');
     await expect(go(bare.digest)).rejects.toThrow('changed meanwhile');
     const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
-    await expect(publishing.publish('hills', { version: 'installed', notes: 'Other' }, { digest }, 'olivia', 'person')).rejects.toThrow(
-      'changed meanwhile',
-    );
+    await expect(publishing.publish('hills', { version: 'installed', notes: 'Other' }, { digest }, 'olivia')).rejects.toThrow('changed meanwhile');
     expect((await readCatalogueFile(list())).themes).toEqual([]);
   });
 
-  it('finds names and addresses of the person, which an AI cannot wave through', async () => {
+  it('finds names and addresses of the person, who has to confirm them', async () => {
     const { store, publishing } = server('one');
     const readme = 'Made by Anna.\nSee http://192.168.0.30 or olivia.example.org, or write to anna@example.org.';
     await store.install(theme('1.0.0', {}, { 'README.md': readme }), 'file');
@@ -145,11 +143,38 @@ describe('before a theme goes public', () => {
       'README.md 2 the name of your account: anna',
       'README.md 2 the address of your server: olivia.example.org',
     ]);
-    const go = (personal: boolean, author: 'person' | 'ai') =>
-      publishing.publish('hills', { version: 'installed' }, { digest, personal }, 'anna', author);
-    await expect(go(true, 'ai')).rejects.toThrow('let a person publish it in Orbis');
-    await expect(go(false, 'person')).rejects.toThrow('confirm that it may be public');
-    expect(await go(true, 'person')).toMatchObject({ published: true });
+    const go = (personal: boolean) => publishing.publish('hills', { version: 'installed' }, { digest, personal }, 'anna');
+    await expect(go(false)).rejects.toThrow('confirm that it may be public');
+    expect(await go(true)).toMatchObject({ published: true });
+  });
+});
+
+describe('an AI app that asks', () => {
+  it('sends nothing: a person sees the theme as it is now and says yes or no', async () => {
+    const { store, drafts, publishing } = server('one');
+    await drafts.save(theme(), 'ai');
+    await expect(publishing.ask('hills', undefined, 'olivia', 'Claude')).rejects.toThrow('This theme is not installed.');
+    await store.install(folder(), 'file');
+    await expect(publishing.ask('hills', undefined, 'olivia', 'Claude')).rejects.toThrow('cannot be published yet. Say who made it.');
+    await store.install(theme(), 'file');
+    expect(await publishing.ask('hills', 'First one', 'olivia', 'Claude')).toMatchObject({ waiting: true, version: '1.0.0', notes: 'First one' });
+    expect((await readCatalogueFile(list())).themes).toEqual([]);
+    expect((await publishing.list()).waiting).toEqual([
+      { id: 'hills', name: 'Hills', version: '1.0.0', notes: 'First one', by: 'Claude', at: expect.any(Number) },
+    ]);
+    expect(await publishing.asked('hills', 'olivia')).toMatchObject({ by: 'Claude', changed: false, notes: 'First one', files: expect.any(Array) });
+
+    await store.install(theme('1.0.1'), 'file');
+    const now = await publishing.asked('hills', 'olivia');
+    expect(now).toMatchObject({ changed: true, version: '1.0.1' });
+    await publishing.publish('hills', { version: 'installed', notes: now.notes }, { digest: now.digest }, 'olivia');
+    expect((await publishing.list()).waiting).toEqual([]);
+    expect((await readCatalogueFile(list())).themes[0]?.versions).toMatchObject([{ version: '1.0.1', notes: 'First one' }]);
+
+    await store.install(theme('1.1.0'), 'file');
+    await publishing.ask('hills', undefined, 'olivia', 'Claude');
+    await publishing.decline('hills');
+    await expect(publishing.asked('hills', 'olivia')).rejects.toThrow('Nobody asks to publish this theme any more.');
   });
 });
 
@@ -205,7 +230,7 @@ describe('a published theme', () => {
     await fs.mkdir(path.join(third.dataDir, 'state'), { recursive: true });
     await third.store.install(folder('lake', '1.0.0', about('1.0.0', { id: 'lake' })), 'file');
     const { digest } = await third.publishing.prepare('lake', { version: 'installed' }, 'olivia');
-    await third.publishing.publish('lake', { version: 'installed' }, { digest }, 'olivia', 'person');
+    await third.publishing.publish('lake', { version: 'installed' }, { digest }, 'olivia');
     const kept = await importThemes(third.store, 7, saved);
     expect(kept.files.some(({ relative }) => relative.endsWith('publisher.json'))).toBe(false);
     expect(kept.notes).toEqual([expect.stringContaining('has its own key for publishing')]);
@@ -268,7 +293,7 @@ describe('the store', () => {
     await one.store.install(theme(), 'file');
     const { digest } = await one.publishing.prepare('hills', { version: 'installed' }, 'olivia');
     vi.spyOn(ThemeDesk.prototype, 'receive').mockRejectedValueOnce(new Error('disk full'));
-    const go = () => one.publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia', 'person');
+    const go = () => one.publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
     await expect(go()).rejects.toThrow('Hills was not published. The theme store had a problem. Try again later.');
     await go();
 

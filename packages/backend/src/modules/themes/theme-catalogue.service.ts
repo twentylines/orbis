@@ -181,6 +181,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     return {
       id,
       name,
+      author: publisher?.name ?? null,
       publisher: publisher ? { name: publisher.name, url: publisher.url ?? null } : null,
       licence: licence ?? null,
       description: description ?? '',

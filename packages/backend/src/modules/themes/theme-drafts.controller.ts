@@ -26,10 +26,19 @@ import { ThemeDraftsService, type Version } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
 import { RefusedTheme } from './theme-store.service';
 import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
+import { themeIdSchema } from './theme-schemas';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
 const digest = type(SHA256);
 const approval = type({ digest }).onUndeclaredKey('reject');
+const base = type({ id: themeIdSchema, version: "'draft' | 'installed'" }).onUndeclaredKey('reject');
+/** The theme that a few changed files belong to. */
+export function baseOf(onto: unknown) {
+  if (onto === undefined) return undefined;
+  const given = base(onto);
+  if (given instanceof type.errors) throw new BadRequestException('Say which theme these files belong to: its id, and "draft" or "installed".');
+  return given;
+}
 const author = (request: Request) => (request.dashboardSessionId ? ('person' as const) : ('ai' as const));
 function versionOf(version = 'installed'): Version {
   if (version !== 'draft' && version !== 'installed') throw new BadRequestException('Ask for the version "draft" or "installed".');
@@ -52,13 +61,14 @@ export class ThemeDraftsController {
   @HttpCode(200)
   @UseInterceptors(ThemeUpload)
   async save(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    const { replaces, ...sent } = isRecord(body) ? body : {};
+    const { replaces, onto, ...sent } = isRecord(body) ? body : {};
     if (replaces !== undefined && !digest.allows(replaces)) throw new BadRequestException('"replaces" is the digest of the draft you have read.');
     const files = await sentFiles(sent, uploads).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
-    const complete = uploads?.length ? files : new Map([...(await this.drafts.assetsLike(files)), ...files]);
-    return this.drafts.save(complete, author(request), replaces);
+    if (uploads?.length) return this.drafts.save(files, author(request), replaces);
+    const { files: complete, gone } = await this.drafts.completed(files, baseOf(onto));
+    return { ...(await this.drafts.save(complete, author(request), replaces)), ...(gone.length ? { gone } : {}) };
   }
 
   /** The way out when the list of drafts cannot be read. */

@@ -1,4 +1,4 @@
-import { sameJson } from '@/common/values';
+import { isRecord, sameJson } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthService } from '@/modules/auth/auth.service';
 import {
@@ -30,9 +30,11 @@ import type { Request, Response } from 'express';
 import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { harmless } from './harmless';
+import { baseOf } from './theme-drafts.controller';
 import { ThemeDraftsService } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
 import { versionSchema, withdrawnSchema } from './theme-schemas';
+import { themeGuide } from './theme-guide';
 import { filesUrl, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
@@ -96,6 +98,12 @@ export class ThemesController {
     return { manage: request.user?.operator === true, problem: known.state === 'unknown' ? known.reason : null, themes };
   }
 
+  @Get('reference')
+  @UseGuards(AuthGuard)
+  reference() {
+    return themeGuide();
+  }
+
   @Get('mine')
   @UseGuards(AuthGuard)
   @Header('Cache-Control', 'private, no-store')
@@ -139,7 +147,9 @@ export class ThemesController {
   @UseInterceptors(ThemeUpload)
   async check(@Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     try {
-      const { ok, kind, manifest, messages } = checkTheme(await sentFiles(body, uploads));
+      const { onto, ...sent } = isRecord(body) ? body : {};
+      const files = await sentFiles(sent, uploads);
+      const { ok, kind, manifest, messages } = checkTheme(uploads?.length ? files : (await this.drafts.completed(files, baseOf(onto))).files);
       return { ok, kind, manifest, messages, text: verdict(messages, ok) };
     } catch (error) {
       if (!(error instanceof PackageProblem)) throw error;

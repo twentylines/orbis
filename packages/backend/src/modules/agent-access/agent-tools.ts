@@ -4,6 +4,8 @@ import { isRecord } from '@/common/values';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
+import type { AgentRight } from './agent-tickets';
+import { themeTools } from './theme-tools';
 import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
@@ -15,8 +17,10 @@ type Context = {
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
-type Tool = {
+export type Tool = {
   access: AgentAccess;
+  /** What a person has to allow for one app besides its access. */
+  right?: AgentRight;
   title: string;
   description: string;
   input?: ToolInput;
@@ -366,6 +370,7 @@ export const agentTools: Record<string, Tool> = {
       return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
     },
   },
+  ...themeTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',

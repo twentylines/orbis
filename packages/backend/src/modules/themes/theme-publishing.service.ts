@@ -1,11 +1,12 @@
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { syncDirectory } from '@/common/sync-directory';
-import { canonicalJson, sha256Hex } from '@/common/values';
+import { canonicalJson, SHA256, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { type } from 'arktype';
 import { generateKeyPairSync, type KeyObject } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -18,14 +19,28 @@ import { DeskRefusal, LIST, refusalFor, ThemeDesk } from './theme-desk';
 import { ThemeDraftsService, type Version } from './theme-drafts.service';
 import { readPackage, writePackage } from './theme-files';
 import { pageOf } from './theme-page';
-import { PUBLISHER, publicKeyText, readPublisher, writeLetter } from './theme-publication';
+import { maximumThemes, themeIdSchema } from './theme-schemas';
+import { notesSchema, PUBLISHER, publicKeyText, readPublisher, writeLetter } from './theme-publication';
 import { filesUrl, RefusedTheme } from './theme-store.service';
 
 const stays = 'Sounds and pictures you chose for yourself are never part of a theme. They stay on this server.';
 const lostKey =
   'Orbis cannot read the key that proves your published themes are yours. Restore it from a settings backup, or start with a new key. With a new key you cannot update what is already public.';
 
-type Author = 'person' | 'ai';
+const REQUESTS = 'requests.json';
+const requestSchema = type({
+  id: themeIdSchema,
+  name: 'string <= 60',
+  version: 'string <= 60',
+  notes: notesSchema,
+  digest: SHA256,
+  /** The AI app that asked. */
+  by: 'string <= 60',
+  at: 'number.integer > 0',
+}).onUndeclaredKey('reject');
+type AskedFor = typeof requestSchema.infer;
+const requestsSchema = type({ version: '1', requests: requestSchema.array().atMostLength(maximumThemes) }).onUndeclaredKey('reject');
+
 type Wish = { version: Version; notes?: string | undefined };
 export type Consent = { digest: string; personal?: boolean | undefined };
 
@@ -107,6 +122,7 @@ export class ThemePublishingService {
       available: Boolean(desk),
       problem: key === 'damaged' ? lostKey : reason,
       damagedKey: key === 'damaged',
+      waiting: (await this.requests()).map(({ digest: _digest, ...request }) => request),
       themes: (known?.themes ?? [])
         .filter((entry) => own !== null && entry.publisher?.key === own)
         .map((entry) => ({ id: entry.id, name: entry.name, versions: known ? historyOf(known, entry) : [] })),
@@ -178,7 +194,7 @@ export class ThemePublishingService {
   }
 
   /** Sends exactly what `digest` names, so nothing goes public that nobody has seen. */
-  async publish(id: string, wish: Wish, { digest, personal }: Consent, username: string, author: Author) {
+  async publish(id: string, wish: Wish, { digest, personal }: Consent, username: string) {
     return this.queue.run('publishing', async () => {
       const { desk, known } = await this.open();
       const { bytes, ...prepared } = await this.pack(id, wish, username, known);
@@ -186,17 +202,16 @@ export class ThemePublishingService {
       const [problem] = prepared.problems;
       if (problem) throw new ConflictException(`${prepared.name} cannot be published yet. ${problem}`);
       const [first] = prepared.found;
-      if (first && (author === 'ai' || !personal))
+      if (first && !personal)
         throw new ConflictException(
-          `${prepared.name} holds ${first.what} in ${first.file}, line ${first.line}. ${
-            author === 'ai' ? 'Take it out, or let a person publish it in Orbis.' : 'Take it out, or confirm that it may be public.'
-          }`,
+          `${prepared.name} holds ${first.what} in ${first.file}, line ${first.line}. Take it out, or confirm that it may be public.`,
         );
       const existing = await this.key();
       const key = existing ?? (await this.createKey());
       const { version, notes } = prepared;
       const statement = { action: 'publish' as const, store: desk.keyText, id, version, sha256: sha256Hex(bytes), bytes: bytes.length, notes };
       await this.send(() => desk.receive(writeLetter(statement, key), bytes), `${prepared.name} was not published.`);
+      await this.forget(id).catch((error) => this.logger.warn('A finished request to publish a theme stays in the list', error));
       return {
         published: true,
         id,
@@ -206,6 +221,58 @@ export class ThemePublishingService {
         next: existing ? null : 'Make a settings backup now. It holds the key you need to update this theme from another server.',
       };
     });
+  }
+
+  /** An AI app only ever asks. The theme has to be one that a person installed, and nothing is sent. */
+  async ask(id: string, notes: string | undefined, username: string, by: string) {
+    return this.queue.run('publishing', async () => {
+      const { known } = await this.open();
+      const { bytes: _bytes, ...prepared } = await this.pack(id, { version: 'installed', notes }, username, known);
+      const [problem] = prepared.problems;
+      if (problem) throw new ConflictException(`${prepared.name} cannot be published yet. ${problem}`);
+      const { name, version, digest, found, hints, left, cleaned } = prepared;
+      const others = (await this.requests()).filter((entry) => entry.id !== id);
+      if (others.length >= maximumThemes)
+        throw new ConflictException('Too many themes wait for a yes already. A person has to decide about them first.');
+      await this.writeRequests([...others, { id, name, version, notes: prepared.notes, digest, by: by.slice(0, 60), at: Date.now() }]);
+      return { waiting: true, id, name, version, notes: prepared.notes, found, hints, left, cleaned };
+    });
+  }
+
+  /** What a person looks at before the yes: the theme as it is now, not as it was when the app asked. */
+  async asked(id: string, username: string) {
+    const request = (await this.requests()).find((entry) => entry.id === id);
+    if (!request) throw new NotFoundException('Nobody asks to publish this theme any more.');
+    const prepared = await this.prepare(id, { version: 'installed', notes: request.notes }, username);
+    return { ...prepared, by: request.by, at: request.at, changed: prepared.digest !== request.digest };
+  }
+
+  async decline(id: string) {
+    await this.queue.run('publishing', () => this.forget(id));
+  }
+
+  private get requestsFile() {
+    return path.join(path.dirname(this.file), REQUESTS);
+  }
+
+  /** They are only questions, so a list that cannot be read is an empty one. */
+  private async requests(): Promise<AskedFor[]> {
+    try {
+      const found = await readPrivateFile(this.requestsFile, { maximum: 256 * 1024 }).catch(absent);
+      return found ? requestsSchema.assert(JSON.parse(found.bytes.toString())).requests : [];
+    } catch (error) {
+      this.logger.warn('The requests to publish themes cannot be read, so they are gone', error);
+      return [];
+    }
+  }
+
+  private writeRequests(requests: AskedFor[]) {
+    return writePrivateFile(this.requestsFile, `${JSON.stringify({ version: 1, requests })}\n`);
+  }
+
+  private async forget(id: string) {
+    const requests = await this.requests();
+    if (requests.some((entry) => entry.id === id)) await this.writeRequests(requests.filter((entry) => entry.id !== id));
   }
 
   /** Without versions all of them. A later version with a higher number can still be published. */

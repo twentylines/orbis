@@ -206,14 +206,23 @@ export class ThemeDraftsService {
     };
   }
 
-  /** The pictures, fonts and sounds of the theme these files belong to, for whoever can only send text. */
-  async assetsLike(files: Map<string, Uint8Array>) {
-    const id = themeOf(checkTheme(files))?.id;
-    if (!id || !themeIdSchema.allows(id)) return new Map<string, Uint8Array>();
-    const before = await this.package(id, 'draft')
-      .catch(() => this.package(id, 'installed'))
-      .catch(() => null);
-    const kept = before ? await readPackage(before.bytes) : new Map<string, Uint8Array>();
-    return new Map([...kept].filter(([name]) => name.startsWith('assets/')));
+  /**
+   * Text cannot carry pictures, fonts and sounds, so those of the theme stay. With `onto` its other files stay too, and only
+   * what was sent is new. `gone` names the texts of the theme that were not sent and do not stay.
+   */
+  async completed(sent: Map<string, Uint8Array>, onto?: { id: string; version: Version }) {
+    const id = onto?.id ?? themeOf(checkTheme(sent))?.id;
+    if (!id || !themeIdSchema.allows(id)) return { files: sent, gone: [] };
+    const before = onto
+      ? await this.package(onto.id, onto.version)
+      : await this.package(id, 'draft')
+          .catch(() => this.package(id, 'installed'))
+          .catch(() => null);
+    const kept = [...(before ? await readPackage(before.bytes) : [])].filter(([name]) => !sent.has(name));
+    const stays = (name: string) => onto !== undefined || name.startsWith('assets/');
+    return {
+      files: new Map([...kept.filter(([name]) => stays(name)), ...sent]),
+      gone: kept.flatMap(([name]) => (stays(name) ? [] : [name])),
+    };
   }
 }

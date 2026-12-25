@@ -6,6 +6,8 @@ declare global {
       user?: UserDto;
       authMethod?: 'session' | 'forward-auth' | 'cli';
       dashboardSessionId?: string;
+      /** Set when an AI app asks, with what a person allowed it. */
+      agent?: import('@/modules/agent-access/agent-tickets').TicketAgent;
       nativeDownloadAuthorized?: true;
     }
   }

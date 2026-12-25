@@ -22,3 +22,14 @@ export class ThemeManagerGuard implements CanActivate {
     return true;
   }
 }
+
+/** Only an AI app that a person allowed to publish asks. A person decides and publishes without asking anybody. */
+@Injectable()
+export class ThemeRequestGuard implements CanActivate {
+  canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<Request>();
+    if (request.authMethod !== 'session' || request.user?.operator !== true || !request.agent?.rights.includes('publish-themes'))
+      throw new ForbiddenException('A person has to allow this AI app to publish themes first.');
+    return true;
+  }
+}

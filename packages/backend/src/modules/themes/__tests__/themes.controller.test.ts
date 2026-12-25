@@ -21,7 +21,8 @@ vi.unmock('node:fs/promises');
 const people = {
   operator: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', dashboardSessionId: 'one' },
   member: { user: { id: 2, username: 'mallory', operator: false }, authMethod: 'session', dashboardSessionId: 'two' },
-  agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session' },
+  agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: [] } },
+  publisher: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: ['publish-themes'] } },
   proxied: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'forward-auth' },
 };
 type Person = keyof typeof people;
@@ -370,5 +371,52 @@ describe('drafts', () => {
     await call('delete', '/api/themes/drafts', 'operator').expect(200);
     await send('/api/themes/drafts', 'operator', folder()).expect(200);
     expect((await call('get', '/api/themes', 'operator')).body.themes).toHaveLength(1);
+  });
+
+  it('can be changed one file at a time, and say which texts a complete version leaves behind', async () => {
+    const page = { 'templates/startup.html': '<scene seconds="1"><p>Hello</p></scene>' };
+    await send('/api/themes', 'operator', folder('hills', '1.0.0', page)).expect(201);
+    const css = '[part="wallpaper"] { opacity: 0.5 }';
+    const onto = { id: 'hills', version: 'installed' };
+    const change = { files: { 'theme.css': css }, onto };
+    expect((await call('post', '/api/themes/check', 'agent').send(change).expect(200)).body.kind).toBe('theme');
+    const { body } = await call('post', '/api/themes/drafts', 'agent').send(change).expect(200);
+    expect(body).toMatchObject({ saved: true, id: 'hills' });
+    expect(body.gone).toBeUndefined();
+    const read = (await call('get', '/api/themes/packages/hills/files?version=draft', 'agent').expect(200)).body;
+    expect(read.files).toMatchObject({ ...page, 'theme.css': css });
+    expect(read.others).toHaveLength(1);
+
+    expect((await save('agent', texts('hills', '1.0.1')).expect(200)).body.gone).toEqual(['templates/startup.html']);
+    await call('post', '/api/themes/drafts', 'agent')
+      .send({ ...change, onto: { id: 'lake', version: 'installed' } })
+      .expect(404);
+    await call('post', '/api/themes/drafts', 'agent')
+      .send({ ...change, onto: { id: '../x', version: 'installed' } })
+      .expect(400);
+  });
+});
+
+describe('publishing', () => {
+  it('is never done by an AI app, which may only ask, and only when a person allowed it', async () => {
+    await install('hills');
+    const digest = 'a'.repeat(64);
+    for (const person of ['agent', 'publisher', 'member'] as const) {
+      await call('post', '/api/themes/publishing/hills', person).send({ digest }).expect(403);
+      await call('post', '/api/themes/publishing/hills/prepare', person).expect(403);
+      await call('post', '/api/themes/publishing/hills/withdraw', person).send({ reason: 'x' }).expect(403);
+      await call('get', '/api/themes/publishing/hills/request', person).expect(403);
+      await call('delete', '/api/themes/publishing/hills/request', person).expect(403);
+    }
+    for (const person of ['agent', 'member', 'operator'] as const) await call('post', '/api/themes/publishing/hills/request', person).expect(403);
+    const refused = await call('post', '/api/themes/publishing/hills/request', 'publisher').expect(409);
+    expect(refused.body.message).toBe('This server has no theme store.');
+    expect((await call('get', '/api/themes/publishing', 'agent').expect(200)).body).toMatchObject({ available: false, waiting: [] });
+  });
+
+  it('has a guide with the names and limits this Orbis knows', async () => {
+    const { body } = await call('get', '/api/themes/reference', 'agent').expect(200);
+    expect(body.reference).toContain('theme.json');
+    expect(body.limits).toMatchObject({ files: 256, oneTextFile: '256 KB' });
   });
 });
