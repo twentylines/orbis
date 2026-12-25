@@ -3,7 +3,8 @@ use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -74,6 +75,12 @@ pub fn replace(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     certain(path)
 }
 
+/// This run of the program. In a container every run can have the same process number.
+fn writer() -> &'static str {
+    static WRITER: OnceLock<String> = OnceLock::new();
+    WRITER.get_or_init(|| format!("{}-{}", std::process::id(), clock().as_nanos()))
+}
+
 /// The same without knowing which of them it would be. After a failure it is still the old one.
 pub fn swap(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| invalid("The path has no directory"))?;
@@ -81,7 +88,9 @@ pub fn swap(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| invalid("The path has no name"))?
         .to_string_lossy();
-    let temporary = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    let number = WRITES.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".{name}.{}-{number}.tmp", writer()));
     clear_leftovers(path);
     let result = (|| {
         point()?;
@@ -108,10 +117,15 @@ pub fn clear_leftovers(path: &Path) {
     let prefix = format!(".{}.", name.to_string_lossy());
     for entry in items(parent) {
         let name = entry.file_name();
-        let writer = name
+        let Some(from) = name
             .to_str()
-            .and_then(|name| name.strip_prefix(&*prefix)?.strip_suffix(".tmp")?.parse::<u32>().ok());
-        if writer.is_some_and(|pid| pid == std::process::id() || !Path::new(&format!("/proc/{pid}")).exists()) {
+            .and_then(|name| name.strip_prefix(&*prefix)?.strip_suffix(".tmp"))
+            .filter(|from| !from.starts_with(writer()))
+        else {
+            continue;
+        };
+        let pid = from.split('-').next().and_then(|pid| pid.parse::<u32>().ok());
+        if pid.is_some_and(|pid| pid == std::process::id() || !Path::new(&format!("/proc/{pid}")).exists()) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -268,6 +282,13 @@ mod tests {
         fs::write(root.join(".value.4194999.tmp"), "half").unwrap();
         replace(&path, b"two", 0o600).unwrap();
         assert_eq!(read_trusted(&path, 3).unwrap(), b"two");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::write(root.join(format!(".value.{}-1-0.tmp", std::process::id())), "half").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| (0..5).for_each(|_| replace(&path, b"two", 0o600).unwrap()));
+            }
+        });
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         assert!(read_trusted(&path, 2).is_err());
         symlink(&path, root.join("link")).unwrap();

@@ -89,7 +89,7 @@ impl System {
 
     /// Updating only part of these systems breaks them.
     fn whole(&self) -> bool {
-        self.is(&ARCH) || self.id == "opensuse-tumbleweed"
+        self.is(&ARCH) || matches!(&*self.id, "opensuse-tumbleweed" | "opensuse-slowroll")
     }
 
     /// Why the packages here cannot be updated on a schedule, with nobody looking.
@@ -858,6 +858,7 @@ mod tests {
             ("arch", ""),
             ("manjaro", "arch"),
             ("opensuse-tumbleweed", "opensuse suse"),
+            ("opensuse-slowroll", "opensuse suse opensuse-tumbleweed"),
         ] {
             assert!(ask(id, like, kit()).unwrap().contains("as a whole"), "{id}");
         }

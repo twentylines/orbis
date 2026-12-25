@@ -1,5 +1,5 @@
 export type PackageCandidate = { name: string; installedVersion: string; candidateVersion: string; ready?: boolean };
-export const packageUpdateLimit = 250;
+export const packageUpdateLimit = 1000;
 const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 type PackagePlan = {
@@ -35,7 +35,7 @@ export async function startPackageUpdate(
 ): Promise<StartedPackageUpdate | PackageReview> {
   const wanted = new Map(selected.map((item) => [item.name, { ...item }]));
   if (!wanted.size || wanted.size > packageUpdateLimit || wanted.size !== selected.length)
-    throw new Error('Choose between 1 and 250 distinct package updates.');
+    throw new Error(`Choose between 1 and ${packageUpdateLimit} distinct package updates.`);
   stage('checking');
   const plan = await request<PackagePlan>('packages/plan', { names: [...wanted.keys()] });
   if (

@@ -330,6 +330,7 @@ async function fixture(
   };
   const service = {
     prepareAppUninstallCleanup: async () => async () => {},
+    takeFailureLog: () => undefined,
     discardFailedAppUpdate: () => discardAppImagePinUpdate(pins, urn, metadata, null),
     composeApp: async () => {
       throw new Error('No Compose file');

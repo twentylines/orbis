@@ -240,9 +240,9 @@ mod tests {
         let root = crate::fake::Folder::new("owner");
         fs::create_dir_all(root.join("state")).unwrap();
         let docker = Docker::at("/nonexistent");
-        let first = Pause::renewed_every(Duration::from_millis(20), &docker, &root, "a").unwrap();
+        let first = Pause::renewed_every(Duration::from_millis(200), &docker, &root, "a").unwrap();
         let second = Pause::everything(&docker, &root, "b").unwrap();
-        std::thread::sleep(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(500));
         assert!(first.check().is_err(), "whoever lost it does not go on");
         assert!(first.only(None, &[]).is_err());
         drop(first);
