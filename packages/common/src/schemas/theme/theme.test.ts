@@ -359,7 +359,7 @@ describe('a whole folder', () => {
     const checked = folder({
       'theme.json': minimal,
       'theme.css': '.logo { background: url(assets/logo.png) } .lgo { color: red }',
-      'templates/page.home.html': '<div class="logo">x</div>',
+      'templates/page.monitor.html': '<div class="logo">x</div>',
       'assets/logo.png': png(),
       'assets/spare.png': png(),
     });
@@ -368,6 +368,12 @@ describe('a whole folder', () => {
       'assets/spare.png Nothing uses this file.',
       'theme.css No template in this folder uses class="lgo".',
     ]);
+  });
+
+  it('says which templates are not shown yet', () => {
+    const { ok, messages } = folder({ 'theme.json': minimal, 'templates/page.home.html': '<p>x</p>', 'templates/page.tasks.html': '<p>x</p>' });
+    expect(ok).toBe(true);
+    expect(messages).toMatchObject([{ level: 'warning', file: 'templates/page.home.html', message: 'This Orbis does not show this template yet.' }]);
   });
 
   it.each([

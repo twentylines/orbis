@@ -43,6 +43,20 @@ export const templateNames = [
   'widget',
 ] as const;
 
+/** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
+export const templatesToCome: readonly TemplateName[] = [
+  'shell',
+  'start',
+  'window',
+  'login',
+  'startup',
+  'shutdown',
+  'question',
+  'page.home',
+  'page.apps',
+  'page.store',
+];
+
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
 const themeOnly = signedIn.filter((name) => name !== 'widget');
