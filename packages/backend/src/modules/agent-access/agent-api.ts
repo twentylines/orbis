@@ -1,5 +1,5 @@
 import { isRecord } from '@/common/values';
-import { agentTickets } from './agent-tickets';
+import { agentTickets, type TicketAgent } from './agent-tickets';
 import { ToolError } from './agent-input';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -21,6 +21,7 @@ export class AgentApi {
   constructor(
     private readonly port: number,
     private readonly userId: number,
+    private readonly agent: TicketAgent,
     private readonly translate: (message: string, values?: Record<string, string>) => string,
   ) {}
 
@@ -30,7 +31,7 @@ export class AgentApi {
     const response = await fetch(origin + path, {
       method,
       headers: {
-        authorization: agentTickets.issue(this.userId, method, path),
+        authorization: agentTickets.issue(this.userId, method, path, this.agent),
         origin,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },

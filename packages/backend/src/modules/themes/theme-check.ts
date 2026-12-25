@@ -4,7 +4,7 @@ import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 export const themeOf = ({ kind, manifest }: CheckedFolder) => (kind === 'theme' ? (manifest as ThemeManifest | null) : null);
 
 /** Addresses below /api/themes that a theme with the same id would share. */
-const reserved = ['catalogue', 'check', 'files', 'mine', 'repair', 'sign-in', 'sounds'];
+const reserved = ['catalogue', 'check', 'drafts', 'files', 'mine', 'packages', 'publishing', 'reference', 'repair', 'sign-in', 'sounds'];
 
 export function checkTheme(files: Files): CheckedFolder {
   const checked = checkFolder(files);

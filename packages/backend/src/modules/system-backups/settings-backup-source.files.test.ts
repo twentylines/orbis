@@ -11,6 +11,8 @@ import { wav } from '../themes/__tests__/sound.fixture';
 import { folder } from '../themes/__tests__/theme-package.fixture';
 import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
+import { WidgetLibraryService } from '../widgets/widget-library.service';
+import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { SettingsBackupSourceService, type SettingsBackupSourceProgress } from './settings-backup-source.service';
 import { openSettingsBackupReview } from './settings-backup-review';
 import { readSettingsAssetPart } from './settings-backup-assets';
@@ -56,7 +58,8 @@ beforeEach(async () => {
   wallpaper = new DesktopWallpaperService(config, desktop);
   themes = new ThemeStoreService(config, { warn: () => undefined, error: () => undefined } as never);
   sounds = new ThemeSoundsService(config, { error: () => undefined } as never);
-  source = new SettingsBackupSourceService(config, desktop, wallpaper, themes, sounds);
+  const widgets = new WidgetLibraryService(config, {} as never, {} as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpaper, themes, sounds, widgets, new WidgetPlacesService(config, {} as never));
 });
 afterEach(async () => {
   expect(backupDiskActive()).toBe(false);

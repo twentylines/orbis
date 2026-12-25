@@ -12,7 +12,12 @@ const time = type('0 < number.integer <= 9007199254740991');
 export const withdrawnSchema = type({ reason: '0 < string <= 500', by: "'operator' | 'catalogue'" }).onUndeclaredKey('reject');
 export type Withdrawn = typeof withdrawnSchema.infer;
 
-export const installedThemeSchema = type({
+export const publicKeySchema = type(/^[A-Za-z0-9+/]{43}=$/);
+const originSchema = type({ store: publicKeySchema, publisher: publicKeySchema.or('null') }).onUndeclaredKey('reject');
+export type Origin = typeof originSchema.infer;
+export const sameOrigin = (a?: Origin, b?: Origin) => !!a && a.store === b?.store && a.publisher === b.publisher;
+const installedFields = {
+  'origin?': originSchema,
   id: themeIdSchema,
   name: '0 < string <= 60',
   version: '0 < string <= 60',
@@ -21,7 +26,9 @@ export const installedThemeSchema = type({
   bytes: '0 < number.integer <= 33554432',
   addedAt: time,
   source: "'file' | 'catalogue'",
-}).onUndeclaredKey('reject');
+} as const;
+export const installedThemeSchema = type(installedFields).onUndeclaredKey('reject');
+export const savedThemeSchema = type({ ...installedFields, 'withdrawn?': withdrawnSchema }).onUndeclaredKey('reject');
 export type InstalledTheme = typeof installedThemeSchema.infer;
 
 export const installedSchema = type({
@@ -47,10 +54,17 @@ export const themeRecordSchema = type({
   /** Set once a record was lost. What it withdrew is not known any more, so every theme stays off until somebody allows it. */
   'lost?': 'true',
   /** Packages that came from a store, so its withdrawals count for them. */
-  fromStore: digest.array(),
+  fromStore: digest.or(type({ digest, origin: originSchema })).array(),
 }).onUndeclaredKey('reject');
 export type ThemeRecord = typeof themeRecordSchema.infer;
 export const emptyRecord: ThemeRecord = { version: 1, own: [], stores: [], fromStore: [] };
+
+export function rememberOrigins(record: ThemeRecord, themes: InstalledTheme[]): ThemeRecord {
+  const digests = new Set(themes.map(({ digest }) => digest));
+  const fromStore = record.fromStore.filter((entry) => !digests.has(typeof entry === 'string' ? entry : entry.digest));
+  for (const { digest, source, origin } of themes) if (source === 'catalogue') fromStore.push(origin ? { digest, origin } : digest);
+  return { ...record, fromStore };
+}
 
 export const choiceSchema = type({
   theme: themeIdSchema.or('null'),

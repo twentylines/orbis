@@ -4,6 +4,8 @@ import { isRecord } from '@/common/values';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
+import type { AgentRight } from './agent-tickets';
+import { themeTools } from './theme-tools';
 import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
@@ -15,8 +17,10 @@ type Context = {
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
-type Tool = {
+export type Tool = {
   access: AgentAccess;
+  /** What a person has to allow for one app besides its access. */
+  right?: AgentRight;
   title: string;
   description: string;
   input?: ToolInput;
@@ -34,6 +38,15 @@ const app = {
 const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id from list_docker_apps' } as const;
 const plan = { type: 'string', maxLength: 128, description: 'planId from the review' } as const;
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Daily time as HH:MM in the server time zone' } as const;
+
+const widgetId = { type: 'string', maxLength: 64, description: 'id from list_widgets' } as const;
+const widgetText = { type: 'string', maxLength: 262_144 } as const;
+const widgetFiles = {
+  type: 'object',
+  description: 'The complete text of each file. Pictures the widget already has are kept.',
+  properties: { 'widget.json': widgetText, 'template.html': widgetText, 'widget.css': widgetText },
+  required: ['widget.json', 'template.html'],
+} as const;
 
 const settingNames = [
   'port',
@@ -307,6 +320,65 @@ export const agentTools: Record<string, Tool> = {
     run: async (_input, { api }) => ((await api.get('/links')) as { links: unknown[] }).links,
   },
 
+  list_widgets: {
+    access: 'view',
+    title: 'Widgets',
+    description: 'The widgets of Orbis and those people added, with drafts that wait for approval.',
+    run: async (_input, { api }) => ((await api.get('/widgets')) as { widgets: Input[] }).widgets,
+  },
+  get_widget_guide: {
+    access: 'view',
+    title: 'How to write a widget',
+    description: 'Everything needed to write a widget: the files, the template and style rules, and every source with its values. Read it first.',
+    run: async (_input, { api }) => {
+      const [described, reference] = await Promise.all([api.get('/widgets/sources'), api.get('/widgets/reference')]);
+      return { ...(described as Input), reference };
+    },
+  },
+  get_widget: {
+    access: 'view',
+    title: 'Files of a widget',
+    description: 'The text files of one widget, in use or as a draft, and the digest of this version.',
+    input: { id: widgetId, version: { type: 'string', enum: ['draft', 'active'] } },
+    required: ['id'],
+    run: async ({ id, version }, { api }) => {
+      const { digest, files } = (await api.get('/widgets/own/:id/files', { id }, { version: String(version ?? 'active') })) as {
+        digest: string;
+        files: Record<string, string>;
+      };
+      const isText = (name: string) => Object.hasOwn(widgetFiles.properties, name);
+      return {
+        digest,
+        files: Object.fromEntries(
+          Object.entries(files)
+            .filter(([name]) => isText(name))
+            .map(([name, text]) => [name, Buffer.from(text, 'base64').toString()]),
+        ),
+        pictures: Object.keys(files).filter((name) => !isText(name)),
+      };
+    },
+  },
+  check_widget: {
+    access: 'view',
+    title: 'Check a widget',
+    description: 'Finds the mistakes in a widget and shows as text what each size would say with made-up values. Saves nothing.',
+    input: { files: widgetFiles },
+    required: ['files'],
+    run: async ({ files }, { api }) => pick(await api.post('/widgets/check', {}, { files }), ['ok', 'messages', 'preview']),
+  },
+  save_widget_draft: {
+    access: 'manage',
+    title: 'Save a widget as a draft',
+    description:
+      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. To change a draft a person saved, read it with get_widget and pass its digest as replaces.',
+    input: { files: widgetFiles, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_widget' } },
+    required: ['files'],
+    run: async ({ files, replaces }, { api }) => {
+      const saved = await api.post('/widgets/drafts', {}, { files, replaces });
+      return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
+    },
+  },
+  ...themeTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',

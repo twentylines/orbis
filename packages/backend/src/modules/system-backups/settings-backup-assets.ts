@@ -10,8 +10,9 @@ import { backupCipherOverhead, decryptBackup, encryptBackupStream } from './back
 import { validateSettingsPreferencePatch } from './settings-backup-preferences';
 import { isThemesState } from '../themes/theme-export';
 import { isSoundsState } from '../themes/sounds-export';
+import { isWidgetsState } from '../widgets/widget-export';
 
-type Kind = 'wallpapers' | 'themes' | 'sounds';
+type Kind = 'wallpapers' | 'themes' | 'sounds' | 'widgets';
 type Asset = { id: string; data: Buffer };
 const magic = Buffer.from('ORBISSA1');
 const headerLimit = 256 * 1024;
@@ -24,9 +25,10 @@ const headerKeys: Record<Kind, string[]> = {
   wallpapers: ['version', 'kind', 'desktop', 'assets'],
   themes: ['version', 'kind', 'desktop', 'state', 'themeSettings', 'assets'],
   sounds: ['version', 'kind', 'desktop', 'state', 'assets'],
+  widgets: ['version', 'kind', 'desktop', 'state', 'assets'],
 };
-const maximumAssets: Record<Kind, number> = { wallpapers: 1, themes: 24, sounds: 24 };
-const maximumAsset: Record<Kind, number> = { wallpapers: 32 * 1024 ** 2, themes: 4 * 1024 ** 2, sounds: 5 * 1024 ** 2 };
+const maximumAssets: Record<Kind, number> = { wallpapers: 1, themes: 24, sounds: 24, widgets: 24 };
+const maximumAsset: Record<Kind, number> = { wallpapers: 32 * 1024 ** 2, themes: 4 * 1024 ** 2, sounds: 5 * 1024 ** 2, widgets: 4 * 1024 ** 2 };
 const maxPlain = headerLimit + 12 + 24 * 4 * 1024 ** 2 + 32 * 1024 ** 2;
 const fail = () => new Error('The settings backup contents could not be verified. No settings were restored.');
 const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
@@ -38,9 +40,10 @@ const hashId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-
 
 function validate(kind: Kind, desktop: unknown, assets: Asset[]) {
   if (!Object.hasOwn(headerKeys, kind)) throw fail();
-  // Sounds have no settings of their own in the desktop preferences.
-  if (kind === 'sounds' && !exact(desktop, [])) throw fail();
-  const patch = kind === 'sounds' ? {} : validateSettingsPreferencePatch(kind, desktop);
+  // Sounds and widgets have no settings of their own in the desktop preferences.
+  const plain = kind === 'sounds' || kind === 'widgets';
+  if (plain && !exact(desktop, [])) throw fail();
+  const patch = plain ? {} : validateSettingsPreferencePatch(kind, desktop);
   if (!Array.isArray(assets) || assets.length > maximumAssets[kind]) throw fail();
   const ids = new Set<string>();
   for (const asset of assets) {
@@ -79,7 +82,7 @@ export async function writeSettingsAssetPart(options: {
   kind: Kind;
   desktop: unknown;
   assets: Asset[];
-  /** What the themes or the sounds need to put their assets back. */
+  /** What the themes, the sounds or the widgets need to put their assets back. */
   state?: unknown;
   destination: string;
   passphrase: string;
@@ -99,7 +102,7 @@ export async function writeSettingsAssetPart(options: {
       kind: options.kind,
       desktop: payload.desktop,
       ...(options.kind === 'themes' ? { ...retiredThemes, state: options.state ?? retiredThemes.state } : {}),
-      ...(options.kind === 'sounds' ? { state: options.state } : {}),
+      ...(options.kind === 'sounds' || options.kind === 'widgets' ? { state: options.state } : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
   );
@@ -255,8 +258,17 @@ export async function readSettingsAssetPart(options: {
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
       const payload = validate(options.kind, header.desktop, assets);
-      if (options.kind === 'themes' && isThemesState(header.state)) return { ...payload, state: header.state };
+      if (options.kind === 'themes') {
+        if (isThemesState(header.state)) return { ...payload, state: header.state };
+        if (header.state && typeof header.state === 'object' && 'formatVersion' in header.state && header.state.formatVersion === 2)
+          return {
+            ...payload,
+            assets: [],
+            themeProblem: 'The theme list in this backup is damaged. Themes and the publishing key stayed unchanged. Try another backup.',
+          };
+      }
       if (options.kind === 'sounds' && isSoundsState(header.state)) return { ...payload, sounds: header.state };
+      if (options.kind === 'widgets' && isWidgetsState(header.state)) return { ...payload, widgets: header.state };
       return options.kind === 'wallpapers' ? payload : { ...payload, assets: [] };
     } finally {
       await input.close();

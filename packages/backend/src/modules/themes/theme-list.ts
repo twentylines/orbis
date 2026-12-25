@@ -10,6 +10,7 @@ import {
   installedSchema,
   maximumRecord,
   maximumThemes,
+  rememberOrigins,
   type ThemeRecord,
   themeRecordSchema,
   type Withdrawn,
@@ -34,13 +35,16 @@ const isDiskError = (error: unknown) => typeof (error as NodeJS.ErrnoException |
 const encode = (value: unknown) => `${JSON.stringify(value)}\n`;
 const plain = ({ withdrawn: _withdrawn, ...theme }: ListedTheme): InstalledTheme => theme;
 
-export function withdrawalOf(record: ThemeRecord, { id, version, source }: Pick<InstalledTheme, 'id' | 'version' | 'source'>): Withdrawn | undefined {
+export function withdrawalOf(
+  record: ThemeRecord,
+  { id, version, source, origin }: Pick<InstalledTheme, 'id' | 'version' | 'source' | 'origin'>,
+): Withdrawn | undefined {
   const own = record.own.find((entry) => entry.id === id && entry.reason !== null && (entry.version ?? version) === version);
   if (own?.reason) return { reason: own.reason, by: 'operator' };
   const decided = record.own.some((entry) => entry.id === id && entry.version === undefined);
   if (record.lost && !decided) return { reason: recordLost, by: 'operator' };
   if (source !== 'catalogue') return undefined;
-  const entries = record.stores.flatMap((store) => store.withdrawn);
+  const entries = record.stores.flatMap((store) => (!origin || store.key === origin.store ? store.withdrawn : []));
   const found = entries.find((entry) => entry.id === id && (entry.versions?.includes(version) ?? true));
   return found && { reason: found.reason, by: 'catalogue' };
 }
@@ -150,14 +154,7 @@ export class ThemeList {
       const { record, list } = await this.contents();
       const known = typeof record === 'object' ? record.value : emptyRecord;
       const themes = typeof list === 'object' ? list.value.themes : await this.rebuild(known);
-      const next: ThemeRecord =
-        typeof record === 'object'
-          ? known
-          : {
-              ...known,
-              lost: true,
-              fromStore: themes.flatMap(({ source, digest }) => (source === 'catalogue' ? [digest] : [])),
-            };
+      const next: ThemeRecord = typeof record === 'object' ? known : rememberOrigins({ ...known, lost: true }, themes);
       await fs.mkdir(this.place(), { recursive: true, mode: 0o700 });
       await this.keepAside(RECORD);
       await this.writeRecord(next);
@@ -186,8 +183,16 @@ export class ThemeList {
         const { bytes } = await readPrivateFile(file, { maximum: maximumPackage });
         if (sha256Hex(bytes) !== digest) throw new Error('The package changed on the disk.');
         const about = await this.describe(bytes);
-        const source = fromStore.includes(digest) ? 'catalogue' : 'file';
-        found.push({ ...about, digest, bytes: bytes.length, addedAt: Math.max(1, Math.floor(mtimeMs)), source });
+        const saved = fromStore.find((entry) => (typeof entry === 'string' ? entry : entry.digest) === digest);
+        const source = saved ? 'catalogue' : 'file';
+        found.push({
+          ...about,
+          ...(typeof saved === 'object' ? { origin: saved.origin } : {}),
+          digest,
+          bytes: bytes.length,
+          addedAt: Math.max(1, Math.floor(mtimeMs)),
+          source,
+        });
       } catch (error) {
         if (isDiskError(error)) throw error;
         this.logger.error(`The theme package ${digest} cannot be used and is put aside`, error);

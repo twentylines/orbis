@@ -1,5 +1,6 @@
 import type { PartName, ValueType } from './theme/registry.js';
 import type { PlainTag, TemplateNode, Text } from './theme/template.js';
+import type { AttentionLevel, AttentionRule } from './theme/widget-names.js';
 import type { WidgetRow, WidgetValue } from './widgets.js';
 
 /** What a template can name right now. A value that is not known is missing here. */
@@ -24,18 +25,27 @@ export const missingValue = '–';
 
 const own = <Value>(record: Record<string, Value> | undefined, name: string) => (record && Object.hasOwn(record, name) ? record[name] : undefined);
 
+type Row = { values: WidgetRow; types: Record<string, ValueType> };
+/** Finds and writes values as they stand at one place, which can be inside an entry of a list. */
+function reader(scope: TemplateScope, format: FormatValue, row?: Row) {
+  const find = (name: string) => own(row?.values, name) ?? (own(row?.types, name) ? undefined : own(scope.values, name));
+  const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? 'text';
+  const write = (text: Text) =>
+    text
+      .map((piece) => {
+        if (typeof piece === 'string') return piece;
+        const value = find(piece.value);
+        return value === undefined ? missingValue : format(value, kindOf(piece.value));
+      })
+      .join('');
+  return { find, write };
+}
+const rowsOf = (scope: TemplateScope, name: string): Row[] =>
+  (own(scope.lists, name) ?? []).map((values) => ({ values, types: own(scope.types.lists, name) ?? {} }));
+
 export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateScope, format: FormatValue): ViewNode[] {
-  const walk = (list: readonly TemplateNode[], row?: { values: WidgetRow; types: Record<string, ValueType> }): ViewNode[] => {
-    const find = (name: string) => own(row?.values, name) ?? (own(row?.types, name) ? undefined : own(scope.values, name));
-    const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? 'text';
-    const write = (text: Text) =>
-      text
-        .map((piece) => {
-          if (typeof piece === 'string') return piece;
-          const value = find(piece.value);
-          return value === undefined ? missingValue : format(value, kindOf(piece.value));
-        })
-        .join('');
+  const walk = (list: readonly TemplateNode[], row?: Row): ViewNode[] => {
+    const { find, write } = reader(scope, format, row);
     return list.flatMap((node): ViewNode[] => {
       switch (node.type) {
         case 'text':
@@ -63,8 +73,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           ];
         }
         case 'repeat': {
-          const types = own(scope.types.lists, node.items) ?? {};
-          const entries = (own(scope.lists, node.items) ?? []).flatMap((values) => walk(node.children, { values, types }));
+          const entries = rowsOf(scope, node.items).flatMap((entry) => walk(node.children, entry));
           return node.classes ? [{ type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
         }
         case 'if': {
@@ -82,11 +91,24 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
 }
 
 /** Without a comparison it asks whether there is something to show. An unknown value and a flag that is off are nothing, zero is something. */
-function holds({ test, than }: Extract<TemplateNode, { type: 'if' }>, value: WidgetValue | undefined): boolean {
+function holds({ test, than }: Pick<Extract<TemplateNode, { type: 'if' }>, 'test' | 'than'>, value: WidgetValue | undefined): boolean {
   if (test === 'exists') return value !== undefined && value !== '' && value !== false;
   if (value === undefined) return false;
   if (test === 'is') return String(value) === (than ?? '');
   return typeof value === 'number' && (test === 'above' ? value > Number(than) : value < Number(than));
+}
+
+/** Whether a widget needs somebody, and why in a few words. */
+export type Attention = { level: 'none' } | { level: AttentionLevel; text: string };
+/** The first rule that holds decides. A value that is not known never raises an alarm, whatever the rule says about it. */
+export function attentionOf(rules: readonly AttentionRule[], scope: TemplateScope, format: FormatValue): Attention {
+  for (const rule of rules)
+    for (const row of rule.items === undefined ? [undefined] : rowsOf(scope, rule.items)) {
+      const { find, write } = reader(scope, format, row);
+      const value = find(rule.data);
+      if (value !== undefined && holds(rule, value) !== rule.not) return { level: rule.level, text: write(rule.text) };
+    }
+  return { level: 'none' };
 }
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];

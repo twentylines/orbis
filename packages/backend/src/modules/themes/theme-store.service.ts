@@ -26,8 +26,20 @@ import path from 'node:path';
 import { settingsRestoreWaits } from '../system-backups/settings-restore-startup';
 import { type Place, maximumPackage, readPackage, writePackage } from './theme-files';
 import { checkTheme, themeOf } from './theme-check';
+import { PUBLISHER, readPublisher } from './theme-publication';
 import { type Known, type ListedTheme, type Readable, ThemeList, withdrawalOf } from './theme-list';
-import { type Choice, choiceSchema, type InstalledTheme, maximumStored, maximumThemes, noChoice, type ThemeRecord } from './theme-schemas';
+import {
+  type Choice,
+  choiceSchema,
+  type InstalledTheme,
+  maximumStored,
+  maximumThemes,
+  noChoice,
+  type ThemeRecord,
+  type Origin,
+  rememberOrigins,
+  sameOrigin,
+} from './theme-schemas';
 
 type Asset = Place & { type: string };
 export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
@@ -47,6 +59,21 @@ const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
+
+/** The look, or one picture, font or sound, read out of its package. */
+export async function readPart(file: string, loaded: LoadedTheme, name: string): Promise<{ bytes: Buffer; type: string } | null> {
+  if (name === lookName(loaded.lookHash)) return { bytes: loaded.look, type: 'application/json; charset=utf-8' };
+  const asset = loaded.assets.get(name);
+  if (!asset) return null;
+  const handle = await fs.open(file);
+  try {
+    const bytes = Buffer.alloc(asset.bytes);
+    const { bytesRead } = await handle.read(bytes, 0, asset.bytes, asset.at);
+    return bytesRead === asset.bytes ? { bytes, type: asset.type } : null;
+  } finally {
+    await handle.close();
+  }
+}
 
 /** The colour variants a theme offers, if this contract version knows them. */
 const schemesOf = (manifest: ThemeManifest) =>
@@ -144,11 +171,16 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (kept) for (const digest of this.loaded.keys()) if (!kept.has(digest)) this.loaded.delete(digest);
   }
 
-  async install(files: Map<string, Uint8Array>, source: InstalledTheme['source'], expected?: { id: string; version: string }) {
+  async install(
+    files: Map<string, Uint8Array>,
+    source: InstalledTheme['source'],
+    options: { replace?: string | undefined; expected?: { id: string; version: string; origin: Origin } } = {},
+  ) {
     const checked = checkTheme(files);
     if (checked.kind === 'widget') throw new RefusedTheme([{ ...start, file: 'widget.json', message: 'This is a widget.', fix: 'Add it on Home.' }]);
     const manifest = themeOf(checked);
     if (!checked.ok || !manifest) throw new RefusedTheme(checked.messages);
+    const { expected, replace } = options;
     if (expected && (manifest.id !== expected.id || manifest.version !== expected.version))
       throw new ConflictException('The store offered another theme than it announced. Nothing was installed.');
     const { bytes } = writePackage(files);
@@ -156,14 +188,37 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       throw new RefusedTheme([{ ...start, message: 'The packed theme is larger than 32 MB.', fix: 'Save pictures smaller, for example as webp.' }]);
     const digest = sha256Hex(bytes);
     const { id, name, version, api } = manifest;
-    const theme: InstalledTheme = { id, name, version, api, digest, bytes: bytes.length, addedAt: Date.now(), source };
+    const theme: InstalledTheme = {
+      id,
+      name,
+      version,
+      api,
+      digest,
+      bytes: bytes.length,
+      addedAt: Date.now(),
+      source,
+      ...(expected ? { origin: expected.origin } : {}),
+    };
     const withdrawn = await this.change(async ({ themes, record }) => {
+      const current = themes.find((entry) => entry.id === id);
+      if (source === 'file' && current?.digest !== replace) {
+        if (!current) throw new ConflictException('The installed theme was removed. Add this theme again.');
+        throw new ConflictException({
+          statusCode: 409,
+          message: `${current.name} ${current.version} is installed. Review it before replacing it with ${name} ${version}.`,
+          installed: { id, name: current.name, version: current.version, source: current.source, digest: current.digest },
+        });
+      }
       const stopped = withdrawalOf(record, theme);
       if (stopped?.by === 'catalogue') throw new ConflictException(`${name} cannot be installed. It was withdrawn: ${stopped.reason}`);
-      if (source === 'catalogue' && themes.some((entry) => entry.id === id && entry.source === 'file' && entry.digest !== digest))
+      if (source === 'catalogue' && current?.source === 'file')
         throw new ConflictException(`Your own copy of ${name} is installed here. Remove it first, then install the one from the store.`);
+      if (source === 'catalogue' && current && !sameOrigin(current.origin, theme.origin))
+        throw new ConflictException(
+          'This store or publisher differs from the installed copy. Remove the installed theme first if you want to switch.',
+        );
       const others = themes.filter((entry) => entry.id !== id);
-      const known = others.length !== themes.length;
+
       if (others.length >= maximumThemes) throw new ConflictException(`This server already has ${maximumThemes} themes. Remove one, then try again.`);
       if (others.reduce((sum, entry) => sum + entry.bytes, bytes.length) > maximumStored)
         throw new ConflictException(`All themes together may take ${maximumStored / 1024 / 1024} MB. Remove one, then try again.`);
@@ -173,10 +228,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
         this.logger.error(`The stored package of ${id} cannot be used`, error);
         throw new InternalServerErrorException(`${name} could not be stored correctly. Nothing was changed. Try again.`);
       });
-      if (source === 'catalogue' && !record.fromStore.includes(digest))
-        await this.list.writeRecord({ ...record, fromStore: [...record.fromStore, digest] });
+      const next = rememberOrigins(record, [theme]);
+      if (!sameJson(record.fromStore, next.fromStore)) await this.list.writeRecord(next);
       // Left over from a removal that a power cut interrupted. Nobody chose the theme that is installed now.
-      if (!known) await this.forgetChoices(id);
+      if (!current) await this.forgetChoices((chosen) => chosen === id);
       await this.list.writeList([...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)));
       this.loaded.delete(digest);
       return stopped;
@@ -188,7 +243,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     await this.change(async ({ themes }) => {
       if (!themes.some((entry) => entry.id === id)) throw new NotFoundException('This theme is not installed.');
       await this.list.writeList(themes.filter((entry) => entry.id !== id));
-      await this.forgetChoices(id);
+      await this.forgetChoices((chosen) => chosen === id);
     });
   }
 
@@ -218,14 +273,23 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     });
   }
 
-  private async forgetChoices(id: string) {
+  /** Choices of themes that are gone, left over from a removal that a power cut interrupted. */
+  async forgetLeftovers() {
+    const known = await this.installed();
+    if (known.state === 'unknown') return;
+    await this.writes.run('themes', () => this.forgetChoices((theme) => !known.themes.some(({ id }) => id === theme)));
+  }
+
+  private async forgetChoices(isGone: (theme: string) => boolean) {
     const names = await fs.readdir(this.place('accounts')).catch((error) => {
       if (isMissing(error)) return [];
       throw error;
     });
     const accounts = names.flatMap((name) => /^([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
-    for (const who of ['sign-in' as const, ...accounts])
-      if ((await this.choice(who)).theme === id) await fs.rm(this.choiceFile(who), { force: true });
+    for (const who of ['sign-in' as const, ...accounts]) {
+      const { theme } = await this.choice(who);
+      if (theme !== null && isGone(theme)) await fs.rm(this.choiceFile(who), { force: true });
+    }
   }
 
   /** A choice that cannot be read is the Orbis look. */
@@ -261,6 +325,17 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     });
   }
 
+  /** The key that proves which published themes come from this server, or nothing usable. */
+  async publisher(): Promise<string | null> {
+    try {
+      const found = await readPrivateFile(this.place(PUBLISHER), { maximum: 4096 }).catch(absent);
+      const text = found?.bytes.toString();
+      return text && readPublisher(text) ? text : null;
+    } catch {
+      return null;
+    }
+  }
+
   async readPackageFile(digest: string) {
     const { bytes } = await readPrivateFile(this.packageFile(digest), { maximum: maximumPackage });
     if (sha256Hex(bytes) !== digest) throw new Error('The package changed on the disk.');
@@ -286,8 +361,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     };
   }
 
-  private async read(digest: string): Promise<LoadedTheme> {
-    const { files, checked, manifest } = await this.open(await this.readPackageFile(digest));
+  private async read(digest: string) {
+    return this.assemble(digest, await this.readPackageFile(digest));
+  }
+
+  /** What a browser gets of a package that is kept under this digest. */
+  async assemble(digest: string, bytes: Buffer): Promise<LoadedTheme> {
+    const { files, checked, manifest } = await this.open(bytes);
     if (!checked.ok) throw new RefusedTheme(checked.messages);
     const { places } = writePackage(files);
     const assets = new Map<string, Asset>();
@@ -360,17 +440,6 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     const theme = (await this.installed()).themes.find((entry) => entry.digest === digest);
     if (!theme || (!signedIn && (await this.choice('sign-in')).theme !== theme.id)) return null;
     const loaded = await this.load(theme);
-    if ('reason' in loaded) return null;
-    if (name === lookName(loaded.lookHash)) return { bytes: loaded.look, type: 'application/json; charset=utf-8' };
-    const asset = loaded.assets.get(name);
-    if (!asset) return null;
-    const handle = await fs.open(this.packageFile(digest));
-    try {
-      const bytes = Buffer.alloc(asset.bytes);
-      const { bytesRead } = await handle.read(bytes, 0, asset.bytes, asset.at);
-      return bytesRead === asset.bytes ? { bytes, type: asset.type } : null;
-    } finally {
-      await handle.close();
-    }
+    return 'reason' in loaded ? null : readPart(this.packageFile(digest), loaded, name);
   }
 }

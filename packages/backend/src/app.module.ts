@@ -49,6 +49,7 @@ import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './com
 import { ResetModule } from './modules/system-reset/reset.module';
 import { ThemesModule } from './modules/themes/themes.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
+import { WidgetsModule } from './modules/widgets/widgets.module';
 import { AgentAccessModule } from './modules/agent-access/agent-access.module';
 
 const DEFAULT_THROTTLE_TTL = 60_000;
@@ -96,6 +97,7 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   ResetModule,
   SettingsBackupsModule,
   AgentAccessModule,
+  WidgetsModule,
 ];
 
 if (process.env.NODE_ENV === 'production') {

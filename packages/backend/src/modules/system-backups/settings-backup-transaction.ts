@@ -56,9 +56,12 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === 'themes/installed.json' ||
     relative === 'themes/withdrawals.json' ||
     relative === 'themes/sign-in.json' ||
+    relative === 'themes/publisher.json' ||
     relative === `themes/accounts/${ownerId}.json` ||
     /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
     new RegExp(`^themes/sounds/${ownerId}/(?:list\\.json|[a-f0-9]{64})$`).test(relative) ||
+    relative === `widgets/places/${ownerId}.json` ||
+    /^widgets\/own\/[a-z0-9]+(?:-[a-z0-9]+)*\.json$/.test(relative) ||
     new RegExp(`^theme-packs/${ownerId}/[a-z][a-z0-9-]{2,47}/(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})/[a-f0-9]{64}$`).test(
       relative,
     )

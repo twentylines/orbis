@@ -1,11 +1,19 @@
 import { isRecord } from '@/common/values';
-import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
+import { type ArgumentsHost, BadRequestException, Catch, ConflictException, PayloadTooLargeException } from '@nestjs/common';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { limits } from '@runtipi/common/schemas/theme/registry';
 import { type } from 'arktype';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type { Readable } from 'node:stream';
 import { collectFiles, LIST, maximumUpload, maximumParts, readPackage } from './theme-files';
+import { RefusedTheme } from './theme-store.service';
+
+@Catch(ConflictException, RefusedTheme)
+export class ThemeUploadProblems {
+  catch(error: ConflictException | RefusedTheme, host: ArgumentsHost) {
+    host.switchToHttp().getResponse<Response>().status(error.getStatus()).json(error.getResponse());
+  }
+}
 
 type Incoming = { fieldname: string; stream: Readable };
 export type Upload = { fieldname: string; buffer: Buffer };

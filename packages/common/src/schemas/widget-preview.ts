@@ -33,6 +33,7 @@ const known: Record<string, WidgetValue> = {
   'apps.running': 7,
   'apps.installed': 9,
   'apps.attention': 2,
+  'apps.failing': 0,
   'updates.available': 3,
   'updates.orbis': true,
   'updates.system': 0,
