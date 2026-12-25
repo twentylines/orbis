@@ -270,7 +270,7 @@ export function widgetLooks(content: WidgetContent, looks: readonly WidgetLook[]
         continue;
       }
       const over = tooTall(nodes, size, look.text);
-      if (over > 8)
+      if (over > 4)
         note(
           'template.html',
           `The size ${size} is about ${over} pixels too tall for its tile.`,

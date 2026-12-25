@@ -28,13 +28,15 @@ export type LoadedTheme = {
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
+  /** Puts its styles into a document, after what is there. */
+  dress: (document: Document) => HTMLStyleElement[];
   show: () => void;
   hide: () => void;
   dispose: () => void;
 };
 
 const missingPicture = 'data:,';
-const mark = 'data-orbis-theme-style';
+export const themeStyleMark = 'data-orbis-theme-style';
 
 export const screenClass = (): 'phone' | 'tablet' | 'desktop' => {
   const fits = (width: number) => typeof matchMedia === 'function' && matchMedia(`(max-width: ${width}px)`).matches;
@@ -138,7 +140,19 @@ export async function loadTheme(
   );
   const sheets: HTMLStyleElement[] = [];
   const { theme, mode, scheme } = choice;
+  const dress = (target: Document) => {
+    if (scheme) target.documentElement.dataset.themeScheme = scheme;
+    else delete target.documentElement.dataset.themeScheme;
+    return css.map((text) => {
+      const sheet = target.createElement('style');
+      sheet.setAttribute(themeStyleMark, manifest.id);
+      sheet.textContent = text;
+      target.head.append(sheet);
+      return sheet;
+    });
+  };
   return {
+    dress,
     address: choice.look,
     choice: { theme, mode, scheme },
     arrangement,
@@ -169,20 +183,11 @@ export async function loadTheme(
     },
     show() {
       arrangement.source.asset = asset;
-      if (sheets.length) return;
-      for (const text of css) {
-        const sheet = document.createElement('style');
-        sheet.setAttribute(mark, manifest.id);
-        sheet.textContent = text;
-        document.head.append(sheet);
-        sheets.push(sheet);
-      }
-      if (scheme) document.documentElement.dataset.themeScheme = scheme;
-      else delete document.documentElement.dataset.themeScheme;
+      if (!sheets.length) sheets.push(...dress(document));
     },
     hide() {
       for (const sheet of sheets.splice(0)) sheet.remove();
-      if (document.querySelector(`style[${mark}]`)) return;
+      if (document.querySelector(`style[${themeStyleMark}]`)) return;
       delete document.documentElement.dataset.themeScheme;
     },
     dispose,

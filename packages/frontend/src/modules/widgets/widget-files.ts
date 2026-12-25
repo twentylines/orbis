@@ -23,6 +23,7 @@ export const starter = (): WidgetFiles =>
   "id": "my-widget",
   "name": "My widget",
   "version": "1.0.0",
+  "icon": "processor",
   "sizes": ["small"],
   "data": ["cpu.percent"]
 }
@@ -30,12 +31,12 @@ export const starter = (): WidgetFiles =>
     ],
     [
       'template.html',
-      encode(`<h2>My widget</h2>
-<p class="figure">{cpu.percent}</p>
-<part name="progress" value="{cpu.percent}"></part>
+      encode(`<part name="widget.header">My widget</part>
+<part name="gauge" kind="ring" value="{cpu.percent}" icon="processor" label="Processor"/>
+<part name="widget.foot"><part name="value" value="{cpu.percent}" detail="Processor"/></part>
 `),
     ],
-    ['widget.css', encode('.figure {\n  font-size: 1.5rem;\n  font-weight: 650;\n}\n')],
+    ['widget.css', encode('')],
   ]);
 
 const isPicture = (name: string) => Object.hasOwn(assetTypes, name.split('.').at(-1)?.toLowerCase() ?? '');
