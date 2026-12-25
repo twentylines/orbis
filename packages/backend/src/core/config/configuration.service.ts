@@ -6,12 +6,12 @@ import { type UserSettingsBody, settingsSchema } from '@/app.dto';
 import { APP_DATA_DIR, APP_DIR, ARCHITECTURES, DATA_DIR } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { EnvUtils } from '@/modules/env/env.utils';
-import { Injectable, InternalServerErrorException } from '@nestjs/common';
+import { HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { type } from 'arktype';
 import dotenv from 'dotenv';
 import validator from 'validator';
 import { validationDiagnostic } from '@/common/helpers/validation-diagnostics';
-import { backupBeforeAppUpdateAtStartup, hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
+import { appDataBase, backupBeforeAppUpdateAtStartup, hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
 import { readCliSecret } from '@/common/helpers/permissions-helpers';
 import { LOG_LEVEL_ENUM, type LogLevel, LoggerService } from '../logger/logger.service';
 
@@ -209,6 +209,12 @@ export class ConfigurationService {
         throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
       }
 
+      const { appDataPath } = this.config.userSettings;
+      // Apps would start with an empty folder while Orbis and its backups keep using the old one.
+      if (settings.appDataPath !== undefined && appDataBase(settings.appDataPath) !== appDataBase(appDataPath)) {
+        throw new TranslatableError('SETTINGS_GENERAL_APP_DATA_PATH_KEPT', { path: appDataPath }, HttpStatus.CONFLICT);
+      }
+
       try {
         const settingsPath = path.join(DATA_DIR, 'state', 'settings.json');
 
@@ -221,6 +227,9 @@ export class ConfigurationService {
           throw currentSettingsResult.summary;
         }
         const currentSettings = currentSettingsResult;
+
+        delete updatedSettings.appDataPath;
+        if (currentSettings.appDataPath !== undefined) currentSettings.appDataPath = appDataPath;
 
         await replaceFile(settingsPath, JSON.stringify({ ...currentSettings, ...updatedSettings }, null, 2));
         this.config.userSettings = { ...this.config.userSettings, ...updatedSettings };
@@ -238,6 +247,8 @@ export class ConfigurationService {
       const parsed = runtimeUserSettingsSchema.assert(restored);
       this.config.userSettings = {
         ...parsed,
+        // Settings from another server do not move the apps' data of this one.
+        appDataPath: this.config.userSettings.appDataPath,
         backupBeforeAppUpdate: parsed.backupBeforeAppUpdate !== false,
         themeBase: parsed.themeBase ?? 'light',
         themeColor: parsed.themeColor ?? 'blue',

@@ -395,6 +395,7 @@
   "SETTINGS_GENERAL_LOCAL_DOMAIN_HINT": "Domain name used for accessing apps in your local network. Your apps will be accessible at app-name.local-domain.",
   "SETTINGS_GENERAL_APP_DATA_PATH": "App data path",
   "SETTINGS_GENERAL_APP_DATA_PATH_HINT": "The location in which app data are stored.",
+  "SETTINGS_GENERAL_APP_DATA_PATH_KEPT": "The app data stays in {{path}}. Saving another path would not move the data, and your apps would start empty. Nothing was changed.",
   "SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG": "Persist Traefik config",
   "SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG_HINT": "Persist the Traefik configuration folder throughout restarts. This will allow you to customize the Traefik configuration.",
   "SETTINGS_GENERAL_DOMAIN": "Domain name",
