@@ -12,6 +12,20 @@ import { LoggerService } from '../logger/logger.service';
 const execute = promisify(execFile);
 const openssl = (file: string, args: string[]) => execute(file, args, { timeout: 30_000, maxBuffer: 1024 * 1024 });
 const DAY = 86_400_000;
+const MATERIAL = ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'];
+const STAGE = '.local-tls-';
+/** Complete, and only waiting to be put in place. Once it has this name, nothing else counts any more. */
+const READY = `${STAGE}ready`;
+
+/** What was written survives a power cut from here on. */
+async function certain(file: string) {
+  const handle = await fs.open(file);
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
 
 const isTlsName = (name: string) =>
   name.length <= 253 &&
@@ -53,10 +67,9 @@ export class LocalTlsService {
       if (!details.isDirectory() || details.isSymbolicLink()) throw new Error('Local TLS storage must use real directories');
     }
 
-    await this.checkRecoveryMaterial(folder);
+    await this.repair(folder);
 
-    const stage = await fs.mkdtemp(path.join(folder, '.local-tls-'));
-    let preserveStage = false;
+    const stage = await fs.mkdtemp(path.join(folder, STAGE));
 
     try {
       await fs.chmod(stage, 0o700);
@@ -154,29 +167,37 @@ export class LocalTlsService {
         this.logger.info('Preserved the existing trusted local TLS CA while migrating to a separate server certificate.');
       }
       this.logger.info(`Local TLS certificate ready for ${localDomain}`);
-    } catch (error) {
-      preserveStage = error instanceof AggregateError;
-      throw error;
     } finally {
-      if (!preserveStage) await fs.rm(stage, { recursive: true, force: true });
+      await fs.rm(stage, { recursive: true, force: true });
     }
   }
 
-  private async checkRecoveryMaterial(folder: string) {
-    const entries = await fs.readdir(folder, { withFileTypes: true });
-
-    for (const entry of entries) {
-      if (!entry.name.startsWith('.local-tls-')) continue;
+  /** Finishes or takes back what a power cut or a full disk interrupted. */
+  private async repair(folder: string) {
+    await this.putInPlace(folder);
+    for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+      if (!entry.name.startsWith(STAGE)) continue;
       if (!entry.isDirectory() || entry.isSymbolicLink()) throw new Error('Unresolved local TLS recovery storage');
       const stage = path.join(folder, entry.name);
-      const files = await fs.readdir(stage);
-
-      if (files.some((name) => name.endsWith('.backup'))) {
-        throw new Error(
-          `Unresolved local TLS recovery material in ${stage}. Recover the original certificate/key pairs using its .backup files before removing this directory and restarting.`,
-        );
-      }
+      // Earlier versions kept the originals like this while they replaced one file after the other.
+      const originals = (await fs.readdir(stage)).filter((name) => name.endsWith('.backup'));
+      if (originals.length) await this.restore(folder, stage, originals);
+      else await fs.rm(stage, { recursive: true, force: true });
     }
+  }
+
+  private async restore(folder: string, stage: string, originals: string[]) {
+    const complete = async (cert: string, key: string) =>
+      !originals.some((name) => name === cert || name === key) || Boolean(await this.readPair(stage, cert, key));
+    if (!(await complete('ca.pem.backup', 'ca-key.pem.backup')) || !(await complete('cert.pem.backup', 'key.pem.backup'))) {
+      // They were still being copied, so nothing had been replaced yet.
+      await fs.rename(stage, path.join(folder, `kept${path.basename(stage)}`));
+      return;
+    }
+    const again = await fs.mkdtemp(path.join(folder, STAGE));
+    for (const name of originals) await fs.copyFile(path.join(stage, name), path.join(again, name.slice(0, -'.backup'.length)));
+    await this.install(folder, again);
+    await fs.rm(stage, { recursive: true, force: true });
   }
 
   private async readPair(folder: string, certName: string, keyName: string) {
@@ -258,42 +279,37 @@ export class LocalTlsService {
   }
 
   private async install(folder: string, stage: string) {
-    const names = ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'];
-    const originals = new Set<string>();
-
-    for (const name of names) {
-      try {
-        await fs.copyFile(path.join(folder, name), path.join(stage, `${name}.backup`));
-        originals.add(name);
-      } catch (error) {
-        if (!isMissing(error)) throw error;
-      }
+    for (const name of await fs.readdir(stage)) {
+      if (MATERIAL.includes(name)) await certain(path.join(stage, name));
+      else await fs.rm(path.join(stage, name));
     }
+    await certain(stage);
+    await fs.rename(stage, path.join(folder, READY));
+    await certain(folder);
+    await this.putInPlace(folder);
+  }
 
-    const installed: string[] = [];
-    try {
-      for (const name of names) {
-        await fs.rename(path.join(stage, name), path.join(folder, name));
-        installed.push(name);
-      }
-    } catch (error) {
-      const recoveryErrors: unknown[] = [];
-      for (const name of installed.reverse()) {
-        try {
-          if (originals.has(name)) {
-            await fs.rename(path.join(stage, `${name}.backup`), path.join(folder, name));
-          } else {
-            await fs.unlink(path.join(folder, name));
-          }
-        } catch (recoveryError) {
-          recoveryErrors.push(recoveryError);
-        }
-      }
-
-      if (recoveryErrors.length) {
-        throw new AggregateError([error, ...recoveryErrors], `Local TLS rollback failed; recovery material retained in ${stage}`);
-      }
+  /** Can be repeated until all of it worked. What is missing in the finished set does not belong there. */
+  private async putInPlace(folder: string) {
+    const ready = path.join(folder, READY);
+    const set = await fs.readdir(ready).catch((error) => {
+      if (isMissing(error)) return null;
       throw error;
+    });
+    if (!set) return;
+    for (const name of MATERIAL) {
+      const file = path.join(folder, name);
+      if (!set.includes(name)) {
+        await fs.rm(file, { force: true });
+        continue;
+      }
+      await fs.copyFile(path.join(ready, name), `${file}.new`);
+      await certain(`${file}.new`);
+      await fs.rename(`${file}.new`, file);
     }
+    await certain(folder);
+    const done = path.join(folder, `${STAGE}done`);
+    await fs.rename(ready, done);
+    await fs.rm(done, { recursive: true, force: true });
   }
 }
