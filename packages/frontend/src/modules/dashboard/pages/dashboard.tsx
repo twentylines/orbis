@@ -148,7 +148,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const tasks = useTasks();
 
   const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
-  const pairedLists = useClusterApps(usePairedServers(), pairedPins || editing);
+  const pairedLists = useClusterApps(usePairedServers(), { needed: pairedPins || editing });
   const pairedApps = new Map(pairedLists.flatMap(({ apps }) => apps).map((app) => [app.key, app]));
 
   const { installed, running, attentionApps } = useMemo(() => {

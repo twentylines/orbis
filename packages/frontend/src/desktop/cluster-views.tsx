@@ -254,6 +254,8 @@ function ClusterAppTile({ app, paired, opensInTab }: { app: ClusterApp; paired: 
         <AppTile
           info={info}
           logoUrl={logoUrl}
+          selected={preview?.split === true && preview.selectedUrn === key}
+          docker={app.docker}
           status={(stale ? 'missing' : entry.app.status) as AppStatus}
           updateAvailable={app.updateAvailable}
           opensInTab={opensInTab}
@@ -398,12 +400,11 @@ function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps;
 }
 
 /** The apps of paired servers, one section per server, below the own apps or on their own. */
-export function PairedServerApps({ servers, filters }: { servers: ClusterServer[]; filters: LibraryFilters }) {
+export function PairedServerApps({ lists, filters }: { lists: ClusterServerApps[]; filters: LibraryFilters }) {
   const visible = useWindowVisible();
   const admin = useCluster().data?.role === 'admin';
-  const lists = useClusterApps(servers);
   const docker = useQueries({
-    queries: servers.map((server) => ({
+    queries: lists.map(({ server }) => ({
       queryKey: ['cluster-server', server.id, 'docker-apps', server.pairing],
       queryFn: () => clusterRequest<DockerApps>(`/servers/${encodeURIComponent(server.id)}/read/docker-apps`),
       enabled: visible && admin,
@@ -420,12 +421,13 @@ export function PairedServerApps({ servers, filters }: { servers: ClusterServer[
 export function ClusterApps() {
   const { cluster, servers } = useScopedServers();
   const { filters, change } = useLibraryFilters();
-  const categories = useClusterApps(servers).flatMap(({ apps }) => apps.flatMap(({ entry }) => entry.info.categories ?? []));
+  const lists = useClusterApps(servers);
+  const categories = lists.flatMap(({ apps }) => apps.flatMap(({ entry }) => entry.info.categories ?? []));
   if (cluster.isError) return <ClusterUnavailable retry={cluster.refetch} />;
   return (
     <div className="orbis-app-library">
       <AppLibraryControls filters={filters} change={change} categories={categories} />
-      <PairedServerApps servers={servers} filters={filters} />
+      <PairedServerApps lists={lists} filters={filters} />
     </div>
   );
 }

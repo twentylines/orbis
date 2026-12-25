@@ -1,8 +1,13 @@
+import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import ClusterAppPreview from '@/modules/app/pages/cluster-app-preview';
+import MyApps from '@/modules/app/pages/my-apps-page';
+import { ClusterContext } from './cluster-context';
+import { useCluster } from './cluster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { PairedServerApps } from './cluster-views';
+import { ClusterApps } from './cluster-views';
 import { ClusterUpdates } from './cluster-updates';
 
 const { server, request } = vi.hoisted(() => ({
@@ -11,9 +16,10 @@ const { server, request } = vi.hoisted(() => ({
 }));
 vi.mock('./cluster', () => ({
   clusterRequest: request,
-  useCluster: () => ({ data: { role: 'admin', servers: [server] }, selectedId: server.id }),
+  useCluster: vi.fn(() => ({ data: { role: 'admin', servers: [server] }, selectedId: server.id, selectedServer: server })),
 }));
-vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: {} }) }));
+vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Library' } }) }));
+vi.mock('@/modules/app/components/docker-apps/docker-apps', () => ({ DockerAppsSection: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('@/modules/updates/pages/orbis-release-notes', () => ({ OrbisReleaseNotes: () => null }));
 vi.mock('@/components/app-logo/app-logo', () => ({ AppLogo: () => null }));
@@ -40,18 +46,19 @@ afterEach(() => {
   cleanup();
   client.clear();
   request.mockReset();
+  vi.mocked(useCluster).mockReset();
 });
-const view = (page: React.ReactNode) =>
+const view = (page: React.ReactNode, path = '/') =>
   render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{page}</MemoryRouter>
+      <MemoryRouter initialEntries={[path]}>{page}</MemoryRouter>
     </QueryClientProvider>,
   );
 
 it('waits for Docker, retries its failure alone and never shows an old state as current', async () => {
   const docker = Promise.withResolvers<unknown>();
   answers['docker-apps'] = docker.promise;
-  const page = view(<PairedServerApps servers={[server]} filters={{ search: '', category: '', sort: 'az' }} />);
+  const page = view(<ClusterApps />);
   await waitFor(() => expect(client.getQueryData(key('apps'))).toBeDefined());
   expect(page.queryByText('No apps installed.')).toBeNull();
   docker.reject(new Error('Unavailable'));
@@ -66,6 +73,86 @@ it('waits for Docker, retries its failure alone and never shows an old state as 
   await page.findByText('Docker apps on Attic: Unavailable');
   expect(page.queryByText('Running')).toBeNull();
   expect(page.getByText('Photos')).toBeVisible();
+});
+
+it('shares a member reading across its apps and shows partial failures', async () => {
+  const apps = ['Photos', 'Music'].map((name) => ({
+    app: { status: 'running', version: 1 },
+    info: { name, urn: `${name}:store`, available: true, no_gui: true, categories: ['photography'] },
+    metadata: { latestVersion: 1 },
+  }));
+  const container = { appUrn: 'Photos:store', state: 'running', health: 'unhealthy', statsAvailable: true, cpuPercent: 12, memoryBytes: 512 };
+  answers.apps = { installed: apps, addresses: {} };
+  answers['docker-apps'] = { apps: [] };
+  answers.containers = { available: true, containers: [container, { ...container, health: 'healthy' }] };
+  const cluster = {
+    data: { id: 'pair', name: 'Pair', localId: 'local', role: 'admin' as const, servers: [server] },
+    selectedId: server.id,
+    selectedServer: server,
+    merged: false,
+    isPending: false,
+    isError: false,
+    select: vi.fn(),
+    refetch: vi.fn(),
+  };
+  const page = view(
+    <ClusterContext.Provider value={cluster}>
+      <ClusterApps />
+      <Routes>
+        <Route path="/apps/servers/:serverId/:storeId/:appId" element={<ClusterAppPreview />} />
+      </Routes>
+    </ClusterContext.Provider>,
+    '/apps/servers/attic/store/Photos',
+  );
+  await page.findByText('CPU 24%');
+  expect(page.getByText('Memory 1.0 KB')).toBeVisible();
+  expect(page.getAllByText('Unhealthy')).toHaveLength(2);
+  client.setQueryData(key('containers'), { available: true, containers: [container, { ...container, state: 'exited', statsAvailable: false }] });
+  await waitFor(() => expect(page.getAllByText('Partly stopped')).toHaveLength(2));
+  expect(page.queryByText('CPU 24%')).toBeNull();
+  expect(request.mock.calls.filter(([path]) => path.endsWith('/containers'))).toHaveLength(1);
+  answers.containers = new Error('Unavailable');
+  await client.invalidateQueries({ queryKey: key('containers') });
+  await page.findByText('Docker unavailable');
+  expect(page.queryByText('Partly stopped')).toBeNull();
+});
+
+it('includes the main server categories in an empty member library without requesting container data', async () => {
+  const cluster = {
+    data: { id: 'pair', name: 'Pair', localId: 'local', role: 'member' as const, servers: [], admin: { ...server, apps: true } },
+    selectedId: 'local',
+    selectedServer: undefined,
+    merged: false,
+    isPending: false,
+    isError: false,
+    select: vi.fn(),
+    refetch: vi.fn(),
+  };
+  vi.mocked(useCluster).mockReturnValue(cluster);
+  client.setQueryData(getInstalledAppsQueryKey(), { installed: [] });
+  client.setQueryData(getLinksQueryKey(), { links: [] });
+  client.setQueryData(['container-telemetry', '/api/system/containers?view=health'], { available: true, containers: [] });
+  answers.apps = {
+    installed: [
+      {
+        app: { status: 'running', version: 1 },
+        info: { name: 'Photos', urn: 'photos:store', available: true, no_gui: true, categories: ['photography'] },
+        metadata: { latestVersion: 1 },
+      },
+    ],
+    addresses: {},
+  };
+  const page = view(
+    <ClusterContext.Provider value={cluster}>
+      <MyApps />
+    </ClusterContext.Provider>,
+  );
+  await page.findByText('Photos');
+  expect(page.getByText('0 of 0 apps on Library')).toBeVisible();
+  expect(page.queryByText('No apps in the Orbis library')).toBeNull();
+  fireEvent.keyDown(page.getByLabelText('Category'), { key: 'Enter' });
+  await page.findByText(/photography/i);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/servers/attic/read/apps']);
 });
 
 it('uses the same live reading for the heading, progress and update eligibility', async () => {

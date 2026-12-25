@@ -1,17 +1,28 @@
+import { DockerHealth } from '@/components/docker-health/docker-health';
+import { appCpuPercent } from '@/desktop/whole-host-cpu';
+import { formatBytes } from '@/lib/format-bytes';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import { useAppLauncher } from '@/desktop/app-launcher';
 import { useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useDockBack } from '@/desktop/dock-back';
-import { clusterApp, openFromLink, pairedDashboard, serverAppsQuery, useBrowser, usePairedServers } from '@/desktop/paired-apps';
+import {
+  clusterApp,
+  openFromLink,
+  pairedContainersQuery,
+  pairedDashboard,
+  serverAppsQuery,
+  useBrowser,
+  usePairedServers,
+} from '@/desktop/paired-apps';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { ServerStateLabel, useServerStates } from '@/desktop/server-state';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import type { AppStatus as AppStatusType } from '@/types/app.types';
 import { IconArrowLeft } from '@tabler/icons-react';
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { AppClientConnection } from '../components/app-client-connection/app-client-connection';
@@ -56,6 +67,9 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
     retry: false,
   });
   const entry = inventory.data.installed.find((app) => app.info.urn === urn);
+  const containers = useQuery(
+    pairedContainersQuery(server, visible && !inventory.isError && !inventory.data.offline && entry?.app.status === 'running'),
+  );
   const navigate = useNavigate();
   const docked = useDockBack(entry && !preview?.split ? 'Back to Apps' : null, () => (preview ? preview.close() : void navigate('/apps')));
   const dashboard = pairedDashboard(server, inventory.data.addresses, browser);
@@ -72,6 +86,12 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const tcpEndpoints = paired.tcpEndpoints.get(app.key);
   const udpEndpoints = paired.udpEndpoints.get(app.key);
   const running = !away && entry.info.available && entry.app.status === 'running';
+  const readings = !containers.isError && containers.data?.available ? containers.data.containers.filter((item) => item.appUrn === urn) : [];
+  const cpu = appCpuPercent(readings);
+  const memory =
+    readings.length && readings.every((item) => item.statsAvailable && item.memoryBytes !== null)
+      ? readings.reduce((total, item) => total + (item.memoryBytes ?? 0), 0)
+      : null;
   const offered = user.operator && !away ? (inventory.data.actions ?? []) : [];
   const logsOffered = offered.includes('logs') && running;
   const openControls = (
@@ -130,7 +150,17 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
           <h2>{entry.info.name}</h2>
           <p>On {server.name}</p>
           <div className="app-workspace-state">
-            {state && state.kind !== 'online' ? <ServerStateLabel state={state} /> : <AppStatus status={entry.app.status as AppStatusType} />}
+            {state && state.kind !== 'online' ? (
+              <ServerStateLabel state={state} />
+            ) : running && server.role === 'member' ? (
+              <>
+                <DockerHealth appUrn={urn} telemetry={containers.data} stale={containers.isError} />
+                {cpu !== null ? <span>CPU {Math.round(cpu)}%</span> : null}
+                {memory !== null ? <span>Memory {formatBytes(memory)}</span> : null}
+              </>
+            ) : (
+              <AppStatus status={entry.app.status as AppStatusType} />
+            )}
           </div>
         </div>
         <div className="app-workspace-controls">

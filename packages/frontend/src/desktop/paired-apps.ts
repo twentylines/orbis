@@ -1,3 +1,4 @@
+import type { ContainerTelemetry } from '@runtipi/common/schemas';
 import { useContext, useMemo, type MouseEvent } from 'react';
 import { useQueries, type Query } from '@tanstack/react-query';
 import type { GetAppDto } from '@/api-client';
@@ -7,7 +8,7 @@ import { appOpeningMode, appUrl, primaryAppAddress } from './app-opening';
 import type { AppLaunchRequest } from './app-window-state';
 import { clusterRequest, type Cluster, type ClusterServer } from './cluster';
 import { ClusterContext } from './cluster-context';
-import { pairedServers, pairedIconUrl } from './cluster-data';
+import { pairedServers, pairedIconUrl, pairedContainersKey } from './cluster-data';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
 import { isTailscaleAddress, privateAppAccessMessage } from './platform-access';
 import { usePlatformAccess } from './platform-access-context';
@@ -39,6 +40,7 @@ export type ClusterApp = {
   server: ClusterServer;
   entry: ClusterManagedApp;
   logoUrl: string;
+  docker?: { data?: ContainerTelemetry; stale: boolean };
   path: string;
   stale: boolean;
   updateAvailable: boolean;
@@ -47,6 +49,16 @@ export type ClusterApp = {
   /** Why a running app cannot be opened from here. */
   reason?: string;
 };
+
+export const pairedContainersQuery = (server: ClusterServer, visible: boolean) => ({
+  queryKey: pairedContainersKey(server),
+  queryFn: () => clusterRequest<ContainerTelemetry>(`/servers/${encodeURIComponent(server.id)}/read/containers`),
+  enabled: visible && !server.local && server.role === 'member',
+  refetchInterval: 30_000,
+  refetchIntervalInBackground: false,
+  staleTime: 29_000,
+  retry: false,
+});
 
 export const serverAppsQuery = ({ id: serverId, pairing }: ClusterServer) => ({
   queryKey: ['cluster-server', serverId, 'apps', pairing],
@@ -199,7 +211,7 @@ export function pairedPinIsGone(
 }
 
 /** The apps of several servers, each with the way to open it from here. */
-export function useClusterApps(servers: ClusterServer[], needed = true) {
+export function useClusterApps(servers: ClusterServer[], { needed = true, health = true } = {}) {
   const visible = useWindowVisible();
   const enabled = visible && needed && servers.length > 0;
   const browser = useBrowser(enabled && servers.some((server) => !server.local));
@@ -212,8 +224,20 @@ export function useClusterApps(servers: ClusterServer[], needed = true) {
       retry: 1,
     })),
   });
+  const containers = useQueries({
+    queries: health
+      ? servers.map((server, index) => {
+          const query = queries[index];
+          return pairedContainersQuery(
+            server,
+            enabled && !query?.isError && !query?.data?.offline && !!query?.data?.installed.some(({ app }) => app.status === 'running'),
+          );
+        })
+      : [],
+  });
   return servers.map((server, index) => {
     const query = queries[index];
+    const reading = containers[index];
     const inventory = query?.data;
     const stale = Boolean(query?.isError || inventory?.offline);
     return {
@@ -223,7 +247,10 @@ export function useClusterApps(servers: ClusterServer[], needed = true) {
       stale,
       paired: browser.paired,
       dashboard: server.local ? undefined : pairedDashboard(server, inventory?.addresses, browser),
-      apps: (inventory?.installed ?? []).map((entry) => clusterApp(server, entry, inventory as ServerApps, stale, browser)),
+      apps: (inventory?.installed ?? []).map((entry) => ({
+        ...clusterApp(server, entry, inventory as ServerApps, stale, browser),
+        docker: reading && !server.local && server.role === 'member' ? { data: reading.data, stale: stale || reading.isError } : undefined,
+      })),
     };
   });
 }

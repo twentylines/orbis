@@ -45,7 +45,7 @@ import { selectLibraryApps } from '@/desktop/app-library';
 import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-controls';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCluster, type ClusterServer } from '@/desktop/cluster';
-import { usePairedServers } from '@/desktop/paired-apps';
+import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 import { useStorePreview } from './store-preview-context';
 import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
@@ -102,7 +102,12 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
 
+  const lists = useClusterApps(paired);
   const { installed } = apps;
+  const categories = [
+    ...installed.flatMap(({ info }) => info.categories ?? []),
+    ...lists.flatMap(({ apps }) => apps.flatMap(({ entry }) => entry.info.categories ?? [])),
+  ];
   const { links: customLinks = [] } = links;
   const matching = selectLibraryApps(
     installed.map((entry) => ({
@@ -183,9 +188,10 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
     );
   };
 
+  const empty = installed.length === 0 && customLinks.length === 0 && !paired.length;
   const library = (
     <div key="library" className="orbis-managed-apps">
-      {installed.length || customLinks.length ? (
+      {empty ? null : (
         <RouteHeaderToolbar>
           <section className="app-library-add-actions" aria-label="Add to your library">
             <button type="button" className="btn" onClick={() => navigate('/apps/create')}>
@@ -198,15 +204,16 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
             </button>
           </section>
         </RouteHeaderToolbar>
-      ) : null}
-      <AppLibraryControls filters={filters} change={change} categories={installed.flatMap(({ info }) => info.categories ?? [])} />
+      )}
+      <AppLibraryControls filters={filters} change={change} categories={categories} />
       <div className="app-library-meta">
         <output className="app-library-results orbis-control-label">
-          {matching.length} of {installed.length} apps{matchingLinks.length ? ` · ${matchingLinks.length} links` : ''}
+          {matching.length} of {installed.length} apps{paired.length ? ` on ${preferences.serverName}` : ''}
+          {matchingLinks.length ? ` · ${matchingLinks.length} links` : ''}
         </output>
         {installed.length > 1 ? <BatchActionsMenu /> : null}
       </div>
-      {installed.length === 0 && customLinks.length === 0 ? (
+      {empty ? (
         <EmptyPage
           title="No apps in the Orbis library"
           subtitle="Install an app or add a custom app. Other Docker apps are listed separately."
@@ -233,7 +240,7 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
         <>
           <div className="row row-cards desktop-installed-grid" data-testid="apps-list">
             {matching.map(({ entry }) => renderApp(entry))}
-            {matching.length === 0 ? (
+            {!paired.length && matching.length === 0 ? (
               <p className="app-library-empty">No apps match these filters. Clear the search or choose another category.</p>
             ) : null}
           </div>
@@ -250,11 +257,11 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   const dockerApps = <DockerAppsSection key="docker-apps" filters={filters} target={location.hash} />;
 
   return (
-    <div className={clsx('orbis-app-library', { 'is-empty': installed.length === 0 })}>
-      {installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
+    <div className={clsx('orbis-app-library', { 'is-empty': !paired.length && installed.length === 0 })}>
+      {!paired.length && installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
       {paired.length ? (
         <Suspense fallback={null}>
-          <PairedServerApps servers={paired} filters={filters} />
+          <PairedServerApps lists={lists} filters={filters} />
         </Suspense>
       ) : null}
       {addLinkOpened ? (

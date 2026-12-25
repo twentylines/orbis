@@ -14,6 +14,8 @@ export function pairedIconUrl(server: ClusterServer, urn: string) {
   return `/api/cluster/servers/${encodeURIComponent(server.id)}/icon?${pairing}urn=${encodeURIComponent(urn)}`;
 }
 
+export const pairedContainersKey = (server: ClusterServer) => ['cluster-server', server.id, 'containers', server.pairing];
+
 export function useServerPath() {
   const selectedServer = useContext(ClusterContext)?.selectedServer;
   return (path: string) => {

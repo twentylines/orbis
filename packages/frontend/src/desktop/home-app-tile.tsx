@@ -1,3 +1,4 @@
+import { appHealthSnapshot } from './container-health';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { IconSettings } from '@tabler/icons-react';
@@ -15,7 +16,10 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
   const { name, urn } = entry.info;
   const { t } = useTranslation();
   const launch = (event: React.MouseEvent<HTMLAnchorElement>) => (editing ? event.preventDefault() : openFromLink(event, openApp, request));
-  const status = stale ? 'Offline' : t(`APP_STATUS_${entry.app.status.toUpperCase()}`);
+  const running = !stale && entry.app.status === 'running';
+  const health = running && app.docker && appHealthSnapshot(app.docker.data, urn, app.docker.stale);
+  const warning = health && !['healthy', 'running', 'unknown'].includes(health.state) ? health : undefined;
+  const status = stale ? 'Offline' : (warning?.label ?? t(`APP_STATUS_${entry.app.status.toUpperCase()}`));
   return (
     <>
       <Link
@@ -43,7 +47,7 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
             </strong>
           </span>
           {updateAvailable ? <small>Update available</small> : null}
-          <span className="docker-health" data-health={stale || entry.app.status !== 'running' ? 'stopped' : 'running'}>
+          <span className="docker-health" data-health={warning?.state ?? (running ? 'running' : 'stopped')}>
             <i aria-hidden="true" />
             <span>{serverName ? `${status} · ${serverName}` : status}</span>
           </span>

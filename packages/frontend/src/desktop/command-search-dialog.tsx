@@ -216,7 +216,7 @@ export function CommandSearchDialog({
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open && !closing, staleTime: 15000 });
   const searchApps = scope === 'all' || scope === 'apps';
   const includeDocker = open && searchApps && !utilityQuery;
-  const pairedLists = useClusterApps(usePairedServers(), open && !closing && searchApps && !utilityQuery);
+  const pairedLists = useClusterApps(usePairedServers(), { needed: open && !closing && searchApps && !utilityQuery, health: false });
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
