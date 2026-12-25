@@ -310,6 +310,16 @@ describe('Umbrel package translation', () => {
     const lost = { ...definition.services, migrate: { ...base, restart: 'no' } };
     expect(reasons(translate({ services: lost }))).toEqual(['Starts a helper without saying what it is for.']);
   });
+  it.each([
+    [
+      ['CMD', 'wget', 'http://localhost:3000/health'],
+      ['CMD', 'wget', 'http://127.0.0.1:3000/health'],
+    ],
+    ['curl https://localhost/ || pg_isready -h localhost', 'curl https://127.0.0.1/ || pg_isready -h localhost'],
+  ])('asks an app over IPv4 whether it is ready: %j', (test, asked) => {
+    const { compose } = translate(web({ healthcheck: { test, interval: '30s' } }));
+    expect(compose?.services.web?.healthcheck).toEqual({ test: asked, interval: '30s' });
+  });
   it('keeps the extra names of a container on the network of the app only', () => {
     const result = translate(web({ container_name: 'recipe-web', networks: { default: { aliases: ['recipes'] } } }));
     if (!result.compose) throw new Error('Expected supported Compose');
