@@ -93,7 +93,6 @@
 :where(.block-figure) {
   --size: 44;
   --room: 186;
-  font-size: max(1.75rem, calc(var(--size) * var(--orbis-u)));
   font-size: min(max(1.75rem, calc(var(--size) * var(--orbis-u))), calc(var(--room) * 2.05 / var(--orbis-length, 1) * var(--orbis-u)));
   font-weight: 640;
   line-height: 1;

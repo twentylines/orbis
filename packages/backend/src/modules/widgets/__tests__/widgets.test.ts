@@ -106,7 +106,7 @@ afterEach(async () => {
 });
 
 const files = (manifest: object = {}, template = '<p>{own.price}</p>') => ({
-  'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['small'], ...manifest }),
+  'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['bar'], ...manifest }),
   'template.html': template,
 });
 const source = (change: object = {}) => ({
@@ -479,7 +479,7 @@ it('offers the widgets of Orbis, all without a mistake, in every size', async ()
     expect({ id, ok: active?.ok, builtin }).toEqual({ id, ok: true, builtin: true });
     const read = async (name: string) => fs.readFile(path.resolve(import.meta.dirname, '../../../../assets/widgets', id, name), 'utf8');
     const checked = await call<{ messages: unknown[]; preview: Record<string, string> }>('ai', 'POST', '/check', {
-      files: { 'widget.json': await read('widget.json'), 'template.html': await read('template.html'), 'widget.css': await read('widget.css') },
+      files: { 'widget.json': await read('widget.json'), 'template.html': await read('template.html') },
     });
     expect(checked.body.messages).toEqual([]);
     expect(Object.keys(checked.body.preview)).toEqual(active?.manifest?.sizes);
@@ -560,7 +560,7 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
   };
   const text = files({ data: ['cpu.percent'] }, '<p>Processor {cpu.percent}</p>');
   expect(await use('get_widget_guide')).toMatchObject({ sources: expect.any(Array), reference: expect.stringContaining('widget.json') });
-  expect(await use('check_widget', { files: text })).toEqual({ ok: true, messages: [], preview: { small: 'Processor 23%' } });
+  expect(await use('check_widget', { files: text })).toEqual({ ok: true, messages: [], preview: { bar: 'Processor 23%' } });
   expect(await fs.readdir(path.join(folder, 'state')).catch(() => [])).toEqual([]);
 
   const own = await draft('person', {});

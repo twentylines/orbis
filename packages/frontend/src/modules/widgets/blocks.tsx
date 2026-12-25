@@ -3,7 +3,7 @@ import { markPrefix } from '@runtipi/common/schemas/theme/registry';
 import { createContext, type CSSProperties, type ReactNode, use, useId } from 'react';
 import { Button } from '@/components/ui/Button';
 import { BlockIcon, iconSource, WidgetPicture } from './widget-icons';
-import './blocks.css';
+import './widget-view.css';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
 type Own = Record<string, string>;

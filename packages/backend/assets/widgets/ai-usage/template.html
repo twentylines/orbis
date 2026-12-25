@@ -107,7 +107,7 @@
     <if data="ai-tools" is="1">
       <part name="column">
         <part name="value" value="{ai.week}" detail="tokens in 7 days" />
-        <part name="chart" kind="bars" value="{ai.days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" />
+        <if data="ai.days"><part name="chart" kind="bars" value="{ai.days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" /></if>
       </part>
     </if>
   </part>

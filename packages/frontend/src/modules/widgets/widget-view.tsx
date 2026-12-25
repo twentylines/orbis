@@ -9,7 +9,6 @@ import { useTemplateActions } from './template-actions';
 import { TemplateView } from './template-view';
 import { useWidgetContent, useWidgetFormat, useWidgetScope, type WidgetState } from './widget-data';
 import { iconSource, WidgetPicture } from './widget-icons';
-import './widget-view.css';
 
 /** Files of a widget by their path. The server and the editor keep them in different places. */
 type Assets = (path: string) => string | undefined;

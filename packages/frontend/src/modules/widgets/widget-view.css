@@ -1,3 +1,5 @@
+/* The layout of a tile changes some blocks, so it has to come after them. */
+@import "./blocks.css";
 /* A theme may set these for everything. Without one they are the shape of Orbis. */
 :where(:root) {
   --theme-radius: 14px;
@@ -82,7 +84,8 @@
   inline-size: calc(20 * var(--orbis-u));
   block-size: calc(20 * var(--orbis-u));
 }
-:where([part="widget.title"]) {
+/* The page's own style for headings and paragraphs is one tag strong, a theme's part at least one attribute. This stays between. */
+section h2:where([part="widget.title"]) {
   margin: 0;
   min-width: 0;
   font: inherit;
@@ -297,7 +300,7 @@
   color: var(--desktop-muted);
 }
 /* What plain text in a widget looks like. */
-:where(.widget-view) :where(p) {
+section p:where(.widget-view p) {
   margin: 0;
 }
 :where(.widget-view) :where(small) {
