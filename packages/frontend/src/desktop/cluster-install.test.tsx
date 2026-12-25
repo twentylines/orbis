@@ -1,3 +1,5 @@
+import { MemoryRouter } from 'react-router';
+import { ConfirmationDialog } from './confirmation';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -30,7 +32,17 @@ vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { ser
 vi.mock('@/modules/app/helpers/use-app-status', () => ({ useAppStatus: () => ({ setOptimisticStatus: () => undefined }) }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('@/modules/app/components/install-form/install-form', () => ({
-  InstallForm: ({ formId, info, onSubmit }: { formId: string; info: { urn: string }; onSubmit: (values: object) => void }) => (
+  InstallForm: ({
+    formId,
+    info,
+    onSubmit,
+    onDirtyChange,
+  }: {
+    onDirtyChange?: (dirty: boolean) => void;
+    formId: string;
+    info: { urn: string };
+    onSubmit: (values: object) => void;
+  }) => (
     <form
       id={formId}
       data-testid={info.urn}
@@ -38,7 +50,9 @@ vi.mock('@/modules/app/components/install-form/install-form', () => ({
         event.preventDefault();
         onSubmit({});
       }}
-    />
+    >
+      <input aria-label="Install option" onChange={() => onDirtyChange?.(true)} />
+    </form>
   ),
 }));
 
@@ -173,4 +187,21 @@ it('closes the form of this server as well, and starts afresh when it is opened 
   view.rerender(dialog(false, 'b:main'));
   view.rerender(dialog(true, 'b:main'));
   expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('keeps an edited local install form when Escape is declined', async () => {
+  const view = render(
+    <MemoryRouter>
+      <QueryClientProvider client={createAppQueryClient()}>
+        <InstallDialog info={context('hoarder:runtipi').info as never} isOpen onClose={close} />
+        <ConfirmationDialog />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  const field = await view.findByLabelText('Install option');
+  fireEvent.change(field, { target: { value: 'draft' } });
+  fireEvent.keyDown(field, { key: 'Escape' });
+  fireEvent.click(await view.findByRole('button', { name: 'Keep editing' }));
+  expect(close).not.toHaveBeenCalled();
+  expect(view.getByLabelText('Install option')).toHaveProperty('value', 'draft');
 });

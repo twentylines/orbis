@@ -9,7 +9,9 @@ import type { AppInfo, AppInfoSimple } from '@/types/app.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
+import { confirmDiscard } from '@/desktop/confirmation';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
 import { InstallFormButtons } from '../../install-form-buttons/install-form-buttons';
@@ -76,6 +78,14 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
     },
   });
 
+  const [edited, setEdited] = useState(false);
+  const busy = installMutation.isPending;
+  useUnsavedWork(isOpen && edited && !busy);
+  const close = async () => {
+    if (busy) return;
+    if (!edited || (await confirmDiscard('Your installation options will be lost.'))) onClose();
+  };
+
   const normalizeFormValues = (values: FormValues) => {
     return {
       ...values,
@@ -110,6 +120,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
         </Alert>
       )}
       <InstallForm
+        onDirtyChange={setEdited}
         onSubmit={submit}
         formFields={info.form_fields}
         info={info}
@@ -121,15 +132,11 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
   );
 
   if (anchor) {
-    const busy = installMutation.isPending;
-    const close = () => {
-      if (!busy) onClose();
-    };
     return (
       <Dialog
         open={isOpen}
         onOpenChange={(next) => {
-          if (!next) close();
+          if (!next) void close();
         }}
       >
         <AnchoredDialogContent
@@ -180,7 +187,12 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) void close();
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
