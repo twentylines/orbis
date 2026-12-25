@@ -2,11 +2,8 @@ import { sha256Hex, isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { AuthService } from '../auth/auth.service';
-import { requireRecovery } from '../system-reset/recovery-session';
-import type { Request } from 'express';
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService } from './host-updates.service';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
@@ -17,7 +14,6 @@ export class HostUpdatesController {
   constructor(
     private readonly hostUpdates: HostUpdatesService,
     private readonly downgrades: OrbisDowngradeService,
-    private readonly auth: AuthService,
     private readonly config: ConfigurationService,
   ) {}
 
@@ -58,56 +54,6 @@ export class HostUpdatesController {
       ('force' in body && typeof body.force !== 'boolean')
     )
       throw new BadRequestException('Confirm one reviewed Stable installation.');
-    return this.downgrades.apply(body.planId, body.force === true, true);
-  }
-
-  @Get('versions')
-  @Header('Cache-Control', 'no-store')
-  versions() {
-    return this.downgrades.versions();
-  }
-
-  @Post('versions/plan')
-  @HttpCode(200)
-  versionPlan(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body.tag !== 'string' || Object.keys(body).length !== 1) throw new BadRequestException('Choose one Orbis version.');
-    return this.downgrades.plan(body.tag, false, false, true);
-  }
-
-  @Post('versions/apply')
-  @HttpCode(200)
-  async versionApply(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    if (!body || typeof body.planId !== 'string' || Object.keys(body).length !== 2) throw new BadRequestException('Confirm one reviewed version.');
-    await this.auth.operatorActionContext(request);
-    await requireRecovery(body.recoveryToken);
-    return this.downgrades.apply(body.planId, false, false, true);
-  }
-
-  @Post('downgrade/plan')
-  @HttpCode(200)
-  downgradePlan(@Body() body: Record<string, unknown>) {
-    if (
-      !isRecord(body) ||
-      typeof body.tag !== 'string' ||
-      Object.keys(body).some((key) => key !== 'tag' && key !== 'force') ||
-      ('force' in body && typeof body.force !== 'boolean')
-    ) {
-      throw new BadRequestException('Choose one older Orbis release.');
-    }
-    return this.downgrades.plan(body.tag, body.force === true);
-  }
-
-  @Post('downgrade/apply')
-  @HttpCode(202)
-  downgradeApply(@Body() body: Record<string, unknown>) {
-    if (
-      !isRecord(body) ||
-      typeof body.planId !== 'string' ||
-      Object.keys(body).some((key) => key !== 'planId' && key !== 'force') ||
-      ('force' in body && typeof body.force !== 'boolean')
-    ) {
-      throw new BadRequestException('Confirm one reviewed downgrade.');
-    }
     return this.downgrades.apply(body.planId, body.force === true);
   }
 

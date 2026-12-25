@@ -190,10 +190,7 @@ export type HostRestartPlan = { planId: string; expiresAt: number; rebootRequire
 @Injectable()
 export class HostUpdatesService {
   private readonly socketPath = process.env.ORBIS_HOST_SOCKET;
-  private readonly plans = new Map<
-    string,
-    { downgrade: boolean; selection: boolean; returnToStable: boolean; revision: string; expiresAt: number }
-  >();
+  private readonly plans = new Map<string, { downgrade: boolean; returnToStable: boolean; revision: string; expiresAt: number }>();
 
   constructor(
     private readonly channels: OrbisReleaseChannelsService,
@@ -489,12 +486,12 @@ export class HostUpdatesService {
     return this.call<{ jobId: string; state: string }>('/v1/packages/apply', { planId });
   }
 
-  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<HostUpdatePlan> {
+  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false): Promise<HostUpdatePlan> {
     if (!isPublishedOrbisReleaseTag(tag)) {
       throw new BadRequestException('Choose a valid Orbis release tag.');
     }
     const channel = await this.channels.read();
-    if (process.env.ORBIS_INTERNAL_BUILD && !selection) throw new BadRequestException('Internal builds use the local update feed.');
+    if (process.env.ORBIS_INTERNAL_BUILD) throw new BadRequestException('Internal builds use the local update feed.');
     const installed = process.env.ORBIS_VERSION;
     if (returnToStable) {
       if (channel.channel !== 'nightly' || !isStableOrbisReleaseTag(tag))
@@ -525,7 +522,6 @@ export class HostUpdatesService {
       if (this.plans.size >= 32) this.plans.delete(this.plans.keys().next().value as string);
       this.plans.set(plan.planId, {
         downgrade: reviewedDowngrade,
-        selection,
         returnToStable,
         revision: channel.revision,
         expiresAt: Date.now() + 15 * 60_000,
@@ -534,7 +530,7 @@ export class HostUpdatesService {
     });
   }
 
-  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false, selection = false) {
+  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false) {
     if (typeof planId !== 'string' || !PLAN_ID.test(planId)) {
       throw new BadRequestException('Create a new update plan first.');
     }
@@ -542,7 +538,6 @@ export class HostUpdatesService {
     if (
       !plan ||
       plan.expiresAt < Date.now() ||
-      plan.selection !== selection ||
       plan.downgrade !== reviewedDowngrade ||
       plan.returnToStable !== returnToStable ||
       plan.revision !== (await this.channels.read()).revision
@@ -557,8 +552,8 @@ export class HostUpdatesService {
     return this.call('/v1/download', { planId });
   }
 
-  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<{ jobId: string; state: string }> {
-    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable, selection);
+  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false): Promise<{ jobId: string; state: string }> {
+    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable);
     this.plans.delete(planId);
     const accepted = await this.call<{ jobId: string; state: string }>('/v1/apply', { planId });
     void followUpdate(notifyClientStatusChanged).then(notifyClientStatusChanged);

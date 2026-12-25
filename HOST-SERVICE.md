@@ -35,7 +35,9 @@ Shutdown and restart always win. They end a stuck update or command instead of w
 
 Open `/recovery/` on your Orbis address. It works while the dashboard is broken, updating, suspended or stopped, and needs no other address, port or certificate.
 
-Unlock it with the password of your operator account, and your two-factor code if you use one. From there you can restart, suspend, stop or start Orbis, stop an update or take back an interrupted one, and restart or turn off the server. Stopping an update brings back the version you had. Each of these only applies to the update you see: if another one began since, nothing happens and the page shows that one.
+Unlock it with the password of your operator account, and your two-factor code if you use one. From there you can restart, suspend, stop or start Orbis, stop an update or take back an interrupted one, switch to another version, reset or uninstall Orbis, and restart or turn off the server. Stopping an update brings back the version you had. Each of these only applies to the update you see: if another one began since, nothing happens and the page shows that one.
+
+A reset without the dashboard can keep or remove the accounts. If the database cannot be opened, it says what will be lost first and keeps the old one in the data folder. Erasing apps and their data needs the dashboard, because only it knows what belongs to each app.
 
 If the proxy itself is down, Sentinel answers on the same ports until it is back.
 
