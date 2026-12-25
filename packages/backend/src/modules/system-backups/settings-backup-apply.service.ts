@@ -252,6 +252,10 @@ export class SettingsBackupApplyService {
       } else if (kind === 'themes') {
         const payload = assets.get(kind);
         if (!payload) throw fail();
+        if ('themeProblem' in payload) {
+          notes.push(payload.themeProblem);
+          continue;
+        }
         patches[kind] = payload.desktop;
         const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
         files.push(...themes.files);

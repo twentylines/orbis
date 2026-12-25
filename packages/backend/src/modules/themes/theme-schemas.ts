@@ -12,7 +12,7 @@ const time = type('0 < number.integer <= 9007199254740991');
 export const withdrawnSchema = type({ reason: '0 < string <= 500', by: "'operator' | 'catalogue'" }).onUndeclaredKey('reject');
 export type Withdrawn = typeof withdrawnSchema.infer;
 
-export const installedThemeSchema = type({
+const installedFields = {
   id: themeIdSchema,
   name: '0 < string <= 60',
   version: '0 < string <= 60',
@@ -21,7 +21,9 @@ export const installedThemeSchema = type({
   bytes: '0 < number.integer <= 33554432',
   addedAt: time,
   source: "'file' | 'catalogue'",
-}).onUndeclaredKey('reject');
+} as const;
+export const installedThemeSchema = type(installedFields).onUndeclaredKey('reject');
+export const savedThemeSchema = type({ ...installedFields, 'withdrawn?': withdrawnSchema }).onUndeclaredKey('reject');
 export type InstalledTheme = typeof installedThemeSchema.infer;
 
 export const installedSchema = type({

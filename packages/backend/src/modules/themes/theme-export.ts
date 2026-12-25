@@ -2,16 +2,7 @@ import { SHA256, sha256Hex } from '@/common/values';
 import { compareVersions } from '@runtipi/common/schemas/theme/version';
 import { type } from 'arktype';
 import type { ListedTheme } from './theme-list';
-import {
-  type Choice,
-  choiceSchema,
-  installedThemeSchema,
-  maximumStored,
-  maximumThemes,
-  noChoice,
-  type ThemeRecord,
-  withdrawnSchema,
-} from './theme-schemas';
+import { type Choice, choiceSchema, savedThemeSchema, maximumStored, maximumThemes, noChoice, type ThemeRecord } from './theme-schemas';
 import type { ThemeStoreService } from './theme-store.service';
 
 /** Earlier releases read assets of at most this size, and skip what they do not know. */
@@ -20,10 +11,10 @@ const stateSchema = type({
   formatVersion: '2',
   /** All packages one after another, in the order of `themes`, cut into pieces. */
   pieces: type(SHA256).array().atMostLength(24),
-  themes: installedThemeSchema
-    .and(type({ 'withdrawn?': withdrawnSchema }))
+  themes: savedThemeSchema
     .array()
-    .atMostLength(maximumThemes),
+    .atMostLength(maximumThemes)
+    .narrow((themes) => new Set(themes.map(({ id }) => id)).size === themes.length),
   account: choiceSchema,
   signIn: choiceSchema,
   /** The key for themes that were published from this server. */
@@ -156,15 +147,34 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
       'This server has its own key for publishing themes, so the one in the backup was not used. Themes published with that one cannot be updated from here.',
     );
   const list = [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ withdrawn: _withdrawn, ...theme }) => theme);
-  const usable = (value: ThemesState['account']) => (value.theme !== null && !themes.has(value.theme) ? noChoice : { ...noChoice, ...value });
+  const restoreChoice = (who: number | 'sign-in', value: ThemesState['account']) => {
+    if (value.theme !== null) {
+      const saved = state.themes.find(({ id }) => id === value.theme);
+      if (!saved || themes.get(value.theme)?.digest !== saved.digest) {
+        notes.push(
+          `The theme for ${who === 'sign-in' ? 'sign-in' : 'your account'} stayed the same because the copy in the backup was not installed.`,
+        );
+        return [];
+      }
+    }
+    return choice(who, { ...noChoice, ...value });
+  };
   return {
     files: [
       ...files,
       ...(state.publisher && !publisher ? [{ relative: 'themes/publisher.json', data: Buffer.from(state.publisher) }] : []),
-      { relative: 'themes/withdrawals.json', data: encode(mergeRecord(known.record, state.themes)) },
+      {
+        relative: 'themes/withdrawals.json',
+        data: encode(
+          mergeRecord(
+            known.record,
+            state.themes.filter(({ id, digest }) => themes.get(id)?.digest === digest),
+          ),
+        ),
+      },
       { relative: 'themes/installed.json', data: encode({ version: 1, themes: list }) },
-      ...(await choice(ownerId, usable(state.account))),
-      ...(await choice('sign-in', usable(state.signIn))),
+      ...(await restoreChoice(ownerId, state.account)),
+      ...(await restoreChoice('sign-in', state.signIn)),
     ],
     notes,
   };

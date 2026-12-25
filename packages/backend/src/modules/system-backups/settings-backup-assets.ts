@@ -258,7 +258,15 @@ export async function readSettingsAssetPart(options: {
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
       const payload = validate(options.kind, header.desktop, assets);
-      if (options.kind === 'themes' && isThemesState(header.state)) return { ...payload, state: header.state };
+      if (options.kind === 'themes') {
+        if (isThemesState(header.state)) return { ...payload, state: header.state };
+        if (header.state && typeof header.state === 'object' && 'formatVersion' in header.state && header.state.formatVersion === 2)
+          return {
+            ...payload,
+            assets: [],
+            themeProblem: 'The theme list in this backup is damaged. Themes and the publishing key stayed unchanged. Try another backup.',
+          };
+      }
       if (options.kind === 'sounds' && isSoundsState(header.state)) return { ...payload, sounds: header.state };
       if (options.kind === 'widgets' && isWidgetsState(header.state)) return { ...payload, widgets: header.state };
       return options.kind === 'wallpapers' ? payload : { ...payload, assets: [] };

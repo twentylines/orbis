@@ -227,6 +227,22 @@ describe('a published theme', () => {
     expect((await two.store.installed()).themes).toMatchObject([{ version: '1.2.0' }]);
   });
 
+  it('keeps both choices when a different local copy has the same id and version', async () => {
+    const [one, two] = [server('one'), server('two')];
+    await one.store.install(theme(), 'file');
+    await two.store.install(folder(), 'file');
+    await two.store.install(folder('lake'), 'file');
+    for (const who of [7, 'sign-in'] as const) {
+      await one.store.choose(who, { theme: 'hills' });
+      await two.store.choose(who, { theme: 'lake' });
+    }
+    const { saved } = await exportThemes(one.store, 7);
+    if (!saved) throw new Error('nothing saved');
+    const { files, notes } = await importThemes(two.store, 7, saved);
+    expect(files.map(({ relative }) => relative)).toEqual(['themes/withdrawals.json', 'themes/installed.json']);
+    expect(notes.join(' ')).toMatch(/your account.*sign-in/);
+  });
+
   it('can be updated from another server with the key of a settings backup, which never replaces a key', async () => {
     const [one, two] = [server('one'), server('two')];
     await publish(one);
