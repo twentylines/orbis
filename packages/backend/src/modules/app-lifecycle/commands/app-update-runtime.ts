@@ -110,6 +110,17 @@ export async function verifyAppUpdateRuntime(
   else originalStopped(current, context);
 }
 
+export const usedSince = (docker: Dockerode, appUrn: AppUrn) => async (time: number) =>
+  (await currentContainers(docker, appUrn)).some(({ State }) => State.Running || Date.parse(State.StartedAt) > time);
+
+/** Whether no container of the target ever ran, so starting it again cannot take anything away. */
+export async function targetNeverStarted(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
+  const originals = new Set(context.originalContainers.map(({ id }) => id));
+  return (await currentContainers(docker, appUrn)).every((value) =>
+    originals.has(value.Id) ? stopped(value) : !busy(value) && String(value.State.StartedAt).startsWith('0001-01-01T00:00:00'),
+  );
+}
+
 /** Whether a part of the target ended, keeps restarting or was never started. One that runs but is not healthy may only need more time. */
 export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext, images: Record<string, string>) {
   const current = await currentContainers(docker, appUrn);

@@ -148,7 +148,7 @@ export class AppLifecycleController {
   @Post(':urn/unfinished-update')
   @ApiResponse({ type: LifecycleRequestDto })
   async finishUpdate(@Param('urn') urn: string, @Body() body: FinishUpdateBody) {
-    const res = await this.appLifecycleService.finishUpdate(castAppUrn(urn), body.choice, body.requestId);
+    const res = await this.appLifecycleService.finishUpdate(castAppUrn(urn), body);
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 

@@ -33,3 +33,15 @@ export async function stopAppContainers(docker: Dockerode, appUrn: AppUrn) {
   const running = (await appContainers(docker, appUrn)).own.filter(({ State }) => ['running', 'paused', 'restarting'].includes(State));
   if (running.length) throw new Error('Docker did not stop all containers of this app. Try again.');
 }
+
+/** Their volumes stay. */
+export async function removeAppContainers(docker: Dockerode, appUrn: AppUrn) {
+  for (const { Id } of (await appContainers(docker, appUrn)).own)
+    await docker
+      .getContainer(Id)
+      .remove({ force: true })
+      .catch((error: unknown) => {
+        if (status(error) !== 404) throw error;
+      });
+  if ((await appContainers(docker, appUrn)).own.length) throw new Error('Docker did not remove all containers of this app. Try again.');
+}

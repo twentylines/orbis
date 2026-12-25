@@ -88,7 +88,8 @@ export class AppLifecycleCommandFactory {
           if (guard || unreadable) await service.discardFailedAppUpdate(appUrn);
         }
         if (eventData.command === 'stop') return this.stop(command, appUrn, form);
-        await service.requireAppImagePinUpdate(appUrn);
+        // A backup takes the place of whatever an update left halfway.
+        if (eventData.command !== 'restore') await service.requireAppImagePinUpdate(appUrn);
         return command.execute(appUrn, form);
       },
     };

@@ -186,11 +186,11 @@ export async function discardAppImagePinUpdate(directory: string, appUrn: string
 
 const isDirectory = async (directory: string) => (await fs.lstat(directory).catch(absent))?.isDirectory() === true;
 
-/** The staged updates of an app, newest first. An unreadable guard names none, but every staging folder says whose it is. */
-async function stagedUpdateIds(directory: string, appUrn: string) {
+/** The staged updates of an app. An unreadable guard names none, but every staging folder says for which request it was made. */
+async function stagedUpdateIds(directory: string, appUrn: string, requestId?: string) {
   const guard = await updateGuard(directory, appUrn).catch(() => undefined);
   if (guard !== undefined) return guard ? [guard.id] : [];
-  const found: { id: string; written: number }[] = [];
+  const found: string[] = [];
   for (const name of await fs.readdir(directory)) {
     const id = /^update-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(name)?.[1];
     if (!id) continue;
@@ -198,16 +198,22 @@ async function stagedUpdateIds(directory: string, appUrn: string) {
     const owner = await readOwned(journal, 4 * 1024 * 1024, 0o077)
       .then((bytes): unknown => JSON.parse(bytes.toString()))
       .catch(() => null);
-    if (isRecord(owner) && owner.appUrn === appUrn) found.push({ id, written: (await fs.lstat(journal)).mtimeMs });
+    if (isRecord(owner) && owner.appUrn === appUrn && (!requestId || owner.requestId === requestId)) found.push(id);
   }
-  return found.sort((left, right) => right.written - left.written).map(({ id }) => id);
+  return found;
+}
+
+/** The folder of the one update that waits for a decision. Leftovers of another update must never pass for it. */
+export async function stagedUpdate(directory: string, appUrn: string, requestId?: string) {
+  const guard = await updateGuard(directory, appUrn).catch(() => undefined);
+  if (guard === undefined && !requestId) return;
+  const [id] = await stagedUpdateIds(directory, appUrn, requestId);
+  return id ? { id, staging: stagedPaths(directory, id).staging } : undefined;
 }
 
 /** Puts the files of an update that nobody continues in one place, however far it got. `back` takes the version from before, `keep` what the app uses now.
  * Only looks at what is on the disk, so it can be repeated after every cut and does not need the journal. Says which version the app has then. */
-export async function placeUpdateFiles(directory: string, appUrn: string, metadata: string, env: string, choice: 'back' | 'keep') {
-  const [id] = await stagedUpdateIds(directory, appUrn);
-  if (!id) return;
+export async function placeUpdateFiles(directory: string, id: string, metadata: string, env: string, choice: 'back' | 'keep') {
   const staged = stagedPaths(directory, id, metadata);
   // Earlier releases kept both versions next to the journal.
   const swap = (await isDirectory(staged.swap)) ? staged.swap : staged.staging;
@@ -245,17 +251,32 @@ export async function readBackupNote(staging: string) {
   return (await readOwned(path.join(staging, backupNote), 1024, 0o077).catch(absent))?.toString() ?? null;
 }
 
-/** The backup that this very update made of the app before it changed anything. */
-export async function readUpdateBackup(directory: string, appUrn: string) {
-  const [id] = await stagedUpdateIds(directory, appUrn);
-  return id ? readBackupNote(stagedPaths(directory, id).staging) : null;
+/** Going back takes several steps, and a cut in between must go on with them instead of deciding again. */
+export type GoingBack = {
+  backup: string | null;
+  wanted: 'running' | 'stopped';
+  /** The app folder before the backup is put back. Another one there means that this has happened. */
+  live: { dev: number; ino: number } | null;
+  /** The images from before the update, by service. */
+  images: Record<string, string> | null;
+  containers: { id: string; active: boolean; restart: { Name: string; MaximumRetryCount?: number } }[];
+};
+const goingBackNote = 'going-back.json';
+export const noteGoingBack = (staging: string, value: GoingBack) => writePrivateJson(path.join(staging, goingBackNote), value);
+export async function readGoingBack(staging: string): Promise<GoingBack | null> {
+  const bytes = await readOwned(path.join(staging, goingBackNote), 1024 * 1024, 0o077).catch(absent);
+  return bytes ? JSON.parse(bytes.toString()) : null;
+}
+export async function forgetGoingBack(staging: string) {
+  await fs.rm(path.join(staging, goingBackNote), { force: true });
+  await syncDirectory(staging);
 }
 
 /** Only once no worker can continue it, and its files are in place or the app itself is removed.
  * The guard goes first: from then on nothing can take the leftovers for an update that still has to be decided. */
-export async function discardStagedUpdate(directory: string, appUrn: string, metadata: string) {
+export async function discardStagedUpdate(directory: string, appUrn: string, metadata: string, requestId?: string) {
   if (!(await directorySafe(directory, false))) return;
-  const ids = await stagedUpdateIds(directory, appUrn);
+  const ids = await stagedUpdateIds(directory, appUrn, requestId);
   await fs.rm(updatePath(directory, appUrn), { force: true });
   await syncDirectory(directory);
   for (const id of ids) {

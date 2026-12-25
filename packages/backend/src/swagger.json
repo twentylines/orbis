@@ -9367,6 +9367,9 @@
                   "error": {
                     "type": "string"
                   },
+                  "keep": {
+                    "type": "boolean"
+                  },
                   "requestId": {
                     "anyOf": [
                       {
@@ -9393,6 +9396,7 @@
                 },
                 "required": [
                   "back",
+                  "keep",
                   "requestId"
                 ]
               },
@@ -9409,6 +9413,28 @@
       "FinishUpdateBody": {
         "type": "object",
         "properties": {
+          "back": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "keepsVolumes": {
+                    "type": "boolean"
+                  },
+                  "withData": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "keepsVolumes",
+                  "withData"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "choice": {
             "type": "string",
             "enum": [

@@ -9,6 +9,7 @@ import { appComposeEnvironment } from './app-compose-environment';
 import { failureLog } from '../tasks/task-failure';
 import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
@@ -30,6 +31,7 @@ import {
   discardAppImagePinUpdate,
   discardStagedUpdate,
   withStagedUpdateOverrides,
+  writeAppImagePins,
   appUpdateStorage,
 } from './app-image-pins';
 import { backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
@@ -247,6 +249,10 @@ export class DockerService {
 
   public async getAppImagePinSource(appUrn: AppUrn, transactionId?: string) {
     await requireAppImagePinUpdate(this.imagePinDirectory(), appUrn, transactionId);
+    return this.imagePinSource(appUrn);
+  }
+
+  private async imagePinSource(appUrn: AppUrn) {
     const { app } = await this.appsService.getApp(appUrn);
     const source = await this.appFilesManager.getSourceDockerComposeYaml(appUrn);
     const user = await this.appFilesManager.getUserComposeFile(appUrn);
@@ -295,6 +301,13 @@ export class DockerService {
     return stored;
   }
 
+  /** Runs the app on exactly these images, whatever their names mean by now. */
+  public async pinAppImages(appUrn: AppUrn, services: Record<string, string>) {
+    await this.requirePinnedServices(appUrn, services);
+    const source = await this.imagePinSource(appUrn);
+    await writeAppImagePins(this.imagePinDirectory(), source, { version: 1, pointId: randomUUID(), sourceSha256: source.sourceSha256, services });
+  }
+
   public readAppImageUpdateGuard(appUrn: AppUrn) {
     return appUpdateStorage.updateGuard(this.imagePinDirectory(), appUrn);
   }
@@ -310,9 +323,9 @@ export class DockerService {
   }
 
   /** Only once no worker can continue it, and its files are in place or the app itself is removed. */
-  public discardFailedAppUpdate(appUrn: AppUrn) {
+  public discardFailedAppUpdate(appUrn: AppUrn, requestId?: string) {
     const { directory, metadata } = this.stagedAppUpdate(appUrn);
-    return discardStagedUpdate(directory, appUrn, metadata);
+    return discardStagedUpdate(directory, appUrn, metadata, requestId);
   }
 
   /** Retire only this deployment's active pins after a successful, guarded uninstall. Backup inventories are separate. */

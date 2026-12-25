@@ -15,7 +15,14 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import { DockerService } from '../../docker/docker.service';
 import type { appEventResultSchema } from '../../queue/entities/app-events';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
-import { currentContainers, originalStopped, stopOriginalUpdateRuntime, verifyAppUpdateRuntime } from './app-update-runtime';
+import {
+  currentContainers,
+  originalStopped,
+  stopOriginalUpdateRuntime,
+  targetNeverStarted,
+  usedSince,
+  verifyAppUpdateRuntime,
+} from './app-update-runtime';
 
 const recovery = () => new Error('The interrupted app migration needs verified recovery. Its data and saved operation records were kept.');
 export async function resumeMigratingAppUpdate(input: {
@@ -24,7 +31,7 @@ export async function resumeMigratingAppUpdate(input: {
   appUrn: AppUrn;
   stage: AppUpdateStage;
   performBackup?: boolean;
-  refused: (error: unknown) => void;
+  activate: (plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>>) => Promise<void>;
   report: (phase: TaskPhase) => Promise<void>;
 }): Promise<typeof appEventResultSchema.infer> {
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
@@ -107,7 +114,8 @@ export async function resumeMigratingAppUpdate(input: {
       await input.report('stopping');
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       await input.report('backing_up');
-      if (input.performBackup) await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage: input.stage });
+      if (input.performBackup)
+        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage: input.stage, usedSince: usedSince(input.docker, input.appUrn) });
       await migrations.capture();
       saved = await migrations.journal.read();
     }
@@ -133,18 +141,15 @@ export async function resumeMigratingAppUpdate(input: {
         await migrations.verifyStorage();
         await input.stage.activationAttempted();
         await input.report('starting');
-        await plan.activate().catch((error) => {
-          input.refused(error);
-          throw error;
-        });
+        await input.activate(plan);
       } else if (saved.phase !== 'migrations-complete') throw recovery();
     } else if (prepared !== 'activation-attempted' || saved.phase !== 'activation-attempted' || context.updateStatus !== 'running') throw recovery();
     await input.report('verifying');
     const images = state.pulledImages.imageIds;
     await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images).catch(async (error) => {
-      if (prepared !== 'activation-attempted' || !plan) throw error;
+      if (prepared !== 'activation-attempted' || !plan || !(await targetNeverStarted(input.docker, input.appUrn, context))) throw error;
       await input.report('starting');
-      await plan.activate().catch(input.refused);
+      await input.activate(plan).catch(() => undefined);
       await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images);
     });
     if (!(await plan.isCurrent())) throw recovery();

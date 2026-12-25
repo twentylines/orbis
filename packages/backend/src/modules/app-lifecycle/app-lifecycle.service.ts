@@ -29,9 +29,10 @@ import { neverStarted, TasksService } from '../tasks/tasks.service';
 import { failureReason, type TaskFailure } from '../tasks/task-failure';
 import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
+import { sameJson } from '@/common/values';
 import { AppJobService, interrupted, type AppJobContext, type JobEvent } from './services/app-job.service';
 import type { AppJobRecord } from './services/app-job.store';
-import type { CutOffOperation, UpdateChoice } from './commands/settle-app-update';
+import type { BackOption, CutOffOperation, UpdateChoice } from './commands/settle-app-update';
 import type { HandlerResult, RequestOrigin } from './handlers/app-state.handler';
 import type { QueueDelivery } from '../queue/pg-queue';
 
@@ -50,9 +51,11 @@ const sentence = (text?: string) =>
   failureReason(text)
     ?.slice(0, 500)
     .replace(/[.\s]*$/, '.');
-const SETTLED = 'This was settled in the meantime. Look at the app again.';
+const SETTLED = 'This changed in the meantime. Look at the app again.';
 /** An app may be stopped or removed whatever became of its last operation. */
 const isEnding = (command: string) => command === 'stop' || command === 'uninstall';
+/** A backup takes the place of whatever an update left halfway. */
+const isFree = (command: string) => isEnding(command) || command === 'restore';
 /** After a start or a failure it can still take a while until a new version is healthy. */
 const settleDelays = [15, 30, 60, 120, 300].map((seconds) => seconds * 1000);
 
@@ -67,6 +70,16 @@ export type AppInstallation = Pick<App, 'id' | 'createdAt'>;
 type Asked = RequestOrigin & { appUrn: AppUrn; installation?: AppInstallation };
 const originOf = ({ requestId, pairing }: RequestOrigin): RequestOrigin => ({ requestId, pairing });
 
+const restoredApps = (directory: string) => path.join(directory, 'state', 'restored-apps.json');
+/** What a restore of this server tells about its apps. */
+const readRestoredApps = async (directory = DATA_DIR): Promise<{ ready: boolean; apps: AppUrn[]; requests?: Record<string, string> } | null> =>
+  JSON.parse(
+    await fs.promises.readFile(restoredApps(directory), 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (isMissing(error)) return 'null';
+      throw error;
+    }),
+  );
+
 @Injectable()
 export class AppLifecycleService {
   /** What the user entered for an install that failed. It can hold secrets, so it never leaves this process except to the install form. */
@@ -75,7 +88,8 @@ export class AppLifecycleService {
   private readonly publishing = new Set<string>();
   private pairingRefusal: (pairing: string) => Promise<string | undefined> = async () => 'This server cannot check its pairing.';
   private settling = false;
-  /** Why the last choice for an unfinished update did not work. */
+  /** Asked for again while the settling is at work. */
+  private unsettled = false;
 
   constructor(
     private readonly logger: LoggerService,
@@ -127,9 +141,14 @@ export class AppLifecycleService {
         result = interrupted();
       }
       const failure = result.success ? undefined : this.failure(data, result.message);
-      if (job) result = await this.jobs.finish(data as JobEvent, job, result, failure);
+      if (job)
+        result = await this.jobs.finish(data as JobEvent, job, result, failure).catch((error) => {
+          // Without space the outcome cannot be recorded, and nobody else would come back to this app.
+          void this.keepSettling(settleDelays[0]);
+          throw error;
+        });
       if ('jobVersion' in data && data.jobVersion === 1 && !result.success && !result.statePreserved && !result.cancelled)
-        result = (await this.settleNow(data.appUrn, failure)) ?? result;
+        result = (await this.settleNow(data.appUrn, failure, result.startFailed)) ?? result;
       await deliver(result);
     } finally {
       release();
@@ -169,7 +188,7 @@ export class AppLifecycleService {
       if (!job) throw new Error('The app operation worker could not be verified.');
       freshJob = begun.fresh === true;
       onJob(job);
-    } else if (await this.isBlocked(data.appUrn, isEnding(data.command))) {
+    } else if (await this.isBlocked(data.appUrn, isFree(data.command))) {
       try {
         if (previous && matches && neverStarted(previous)) await this.tasks.finish(data, false, { error: UNFINISHED });
       } catch {
@@ -277,6 +296,7 @@ export class AppLifecycleService {
       });
       result = await command.execute(data.appUrn, install?.form ?? data.form);
       if (result.success && data.command === 'stop') await this.jobs.rememberStopped(data.appUrn);
+      if (result.success && data.command === 'restore') await this.endReplaced(data.appUrn);
       if (result.success && uninstallId !== undefined) {
         // Receipts first: without its row nothing could remove them, and the app could not be installed again.
         await this.installAppHandler.forgetRequests(data.appUrn);
@@ -485,11 +505,16 @@ export class AppLifecycleService {
 
   /** Until every app is free again, or waits for a choice of the user that can still become unnecessary. */
   private async keepSettling(wait = 0) {
+    this.unsettled = true;
     if (this.settling) return;
     this.settling = true;
     try {
       await pause(wait);
-      for (let attempt = 0; await this.settleApps().catch(() => true); attempt++) await pause(settleDelays[attempt] ?? 300_000);
+      for (let attempt = 0; this.unsettled; attempt++) {
+        this.unsettled = false;
+        if (await this.settleApps().catch(() => true)) this.unsettled = true;
+        if (this.unsettled) await pause(settleDelays[attempt] ?? 300_000);
+      }
     } finally {
       this.settling = false;
     }
@@ -497,6 +522,8 @@ export class AppLifecycleService {
 
   /** Says whether an app is left that could not be settled. */
   private async settleApps() {
+    // Until a restore of this server is final, the previous Orbis can still come back to these files.
+    if ((await readRestoredApps())?.ready === false) return true;
     let left = false;
     for (const { appName, appStoreSlug } of await this.appRepository.getApps()) {
       const appUrn = createAppUrn(appName, appStoreSlug);
@@ -517,6 +544,7 @@ export class AppLifecycleService {
         }
       } catch (error) {
         this.logger.warn(`The unfinished operation of ${appUrn} could not be settled yet.`, error);
+        left = true;
       }
     }
     return left;
@@ -538,8 +566,8 @@ export class AppLifecycleService {
     return { began, operation };
   }
 
-  private async settleNow(appUrn: AppUrn, failure: TaskFailure = {}) {
-    const settled = await this.settleCutOff(appUrn, { failure }).catch((error) => {
+  private async settleNow(appUrn: AppUrn, failure: TaskFailure = {}, startFailed = false) {
+    const settled = await this.settleCutOff(appUrn, { failure, startFailed }).catch((error) => {
       this.logger.error(`The unfinished operation of ${appUrn} could not be settled.`, error);
       return undefined;
     });
@@ -550,22 +578,26 @@ export class AppLifecycleService {
   /** The caller holds the app. Without an outcome only the user can decide, and the app then shows what they can choose. */
   private async settleCutOff(
     appUrn: AppUrn,
-    { failure, choice }: { failure?: TaskFailure; choice?: UpdateChoice } = {},
+    {
+      failure,
+      startFailed,
+      decided,
+    }: { failure?: TaskFailure; startFailed?: boolean; decided?: { choice: UpdateChoice; back?: BackOption | null } } = {},
   ): Promise<AppResult | undefined> {
     const found = await this.findCutOff(appUrn);
     if (!found) return;
     const { began, operation } = found;
     await this.recoverInterruptedRestore(appUrn);
     let reason = sentence(failure?.error);
-    let outcome = choice
-      ? await operation.choose(choice)
+    let outcome = decided
+      ? await operation.choose(decided.choice, decided.back)
       : began === undefined && !(await operation.isUpdate())
         ? { success: false, message: '', updateStatus: await operation.status() }
         : await operation.settle(reason);
-    // Only right after the attempt. Later, the app may have been in use with the new version.
-    if (!outcome && failure && began) {
+    // Only for a start that failed just now. Later, the app may have been in use with the new version.
+    if (!outcome && startFailed && began) {
       const returned = await this.goBack(began, operation, reason);
-      if (typeof returned === 'string') reason = returned;
+      if (typeof returned === 'string') reason = reason ? `${reason} ${returned}` : returned;
       else outcome = returned;
     }
     if (began === undefined && outcome) await this.jobs.setAside(appUrn);
@@ -581,12 +613,19 @@ export class AppLifecycleService {
     return settled;
   }
 
+  /** A backup took the place of what an update had left halfway. */
+  private async endReplaced(appUrn: AppUrn) {
+    const began = await this.jobs.cutOff(appUrn).catch(() => undefined);
+    if (began) await this.jobs.settle(began, false, { error: 'A backup was restored, so this is over.' });
+    else if (began === undefined) await this.jobs.setAside(appUrn);
+  }
+
   /** The outcome, or why it could not go back. */
   private async goBack(began: AppJobRecord, operation: CutOffOperation, reason?: string) {
     if (!(await operation.mustGoBack().catch(() => false))) return;
     await this.tasks.start(began);
     await this.tasks.progress(began, 'recovering');
-    return operation.choose('back', reason).catch((error) => this.failedChoice(began.appUrn, error));
+    return operation.returnByItself(reason).catch((error) => this.failedChoice(began.appUrn, error));
   }
 
   private async failedChoice(appUrn: AppUrn, error: unknown) {
@@ -601,31 +640,38 @@ export class AppLifecycleService {
     return error !== UNDECIDED && error?.endsWith(CHOOSE) ? error.slice(0, -CHOOSE.length) : undefined;
   }
 
+  private async findUndecided(appUrn: AppUrn) {
+    const app = await this.appRepository.getAppByUrn(appUrn);
+    if (app?.status !== 'running' && app?.status !== 'stopped') return;
+    const found = await this.findCutOff(appUrn);
+    if (found?.began?.command !== 'backup' && (!found?.began || found.began.state === 'interrupted')) return found;
+  }
+
   /** What the user can choose for an update that Orbis could not settle by itself. */
   async unfinishedUpdate(appUrn: AppUrn) {
-    const app = await this.appRepository.getAppByUrn(appUrn);
-    if (app?.status !== 'running' && app?.status !== 'stopped') return null;
-    const found = await this.findCutOff(appUrn);
-    if (!found || found.began?.command === 'backup' || (found.began && found.began.state !== 'interrupted')) return null;
+    const found = await this.findUndecided(appUrn);
+    if (!found) return null;
     const requestId = await found.operation.requestId();
-    const { back } = await found.operation.options();
+    const { back, keep } = await found.operation.options();
     const error = await this.undecidedReason(appUrn);
     return {
       requestId: requestId ?? null,
       ...(error && { error }),
-      back: back && { withData: back.backup !== null, keepsVolumes: back.volumes },
+      back,
+      keep,
     };
   }
 
-  /** Answers once the choice is accepted. Its task tells how it goes on. */
-  async finishUpdate(appUrn: AppUrn, choice: UpdateChoice, requestId: string | null) {
+  /** Answers once the choice is accepted. Its task tells how it goes on. `back` is what the user was told about going back. */
+  async finishUpdate(appUrn: AppUrn, { choice, requestId, back }: { choice: UpdateChoice; requestId: string | null; back?: BackOption | null }) {
     const work = async () => {
       const release = await this.mutex.acquire(appUrn);
       try {
-        const found = await this.findCutOff(appUrn);
+        const found = await this.findUndecided(appUrn);
         if (!found || ((await found.operation.requestId()) ?? null) !== requestId) throw new ConflictException(SETTLED);
+        if (choice === 'back' && !sameJson((await found.operation.options()).back, back ?? null)) throw new ConflictException(SETTLED);
         const task = { requestId: requestId ?? randomUUID(), appUrn, command: 'update' as const };
-        return { requestId: task.requestId, finished: this.carryOut(task, choice, found.began).finally(release) };
+        return { requestId: task.requestId, finished: this.carryOut(task, { choice, back }, found.began).finally(release) };
       } catch (error) {
         release();
         throw error;
@@ -634,13 +680,17 @@ export class AppLifecycleService {
     return this.accepted(await withAppChange(appUrn, work, 'update'));
   }
 
-  private async carryOut(task: { requestId: string; appUrn: AppUrn; command: 'update' }, choice: UpdateChoice, began?: AppJobRecord | null) {
+  private async carryOut(
+    task: { requestId: string; appUrn: AppUrn; command: 'update' },
+    decided: { choice: UpdateChoice; back?: BackOption | null },
+    began?: AppJobRecord | null,
+  ) {
     const { appUrn } = task;
     await this.appState.show(appUrn, 'updating');
     await this.tasks.start(task);
     await this.tasks.progress(task, 'recovering');
     try {
-      const settled = await this.settleCutOff(appUrn, { choice });
+      const settled = await this.settleCutOff(appUrn, { decided });
       if (!began) await this.tasks.finish(task, settled?.success === true, { error: settled?.message ?? SETTLED });
     } catch (error) {
       const reason = await this.failedChoice(appUrn, error);
@@ -704,7 +754,7 @@ export class AppLifecycleService {
   }
 
   private admit<T extends Pick<HandlerResult, 'finished'>>(appUrn: AppUrn, command: string, request: () => Promise<T>, allowInstallRecovery = false) {
-    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery, isEnding(command)), command);
+    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery, isFree(command)), command);
   }
 
   private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean, ending: boolean) {
@@ -889,19 +939,12 @@ export class AppLifecycleService {
 
   /** A restore leaves the list of apps that ran when the backup was made. Each one leaves it when the outcome of its start is known. */
   async startRestoredApps(directory = DATA_DIR) {
-    const file = path.join(directory, 'state', 'restored-apps.json');
-    const read = async (): Promise<{ ready: boolean; apps: AppUrn[]; requests?: Record<string, string> } | null> =>
-      JSON.parse(
-        await fs.promises.readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
-          if (isMissing(error)) return 'null';
-          throw error;
-        }),
-      );
-    let wanted = await read();
+    const file = restoredApps(directory);
+    let wanted = await readRestoredApps(directory);
     // Until the restore is final this Core can still be replaced by the previous one.
     while (wanted && wanted.ready !== true) {
       await pause(2000);
-      wanted = await read();
+      wanted = await readRestoredApps(directory);
     }
     if (!wanted) return;
     const requests = new Map(wanted.apps.map((appUrn) => [appUrn, wanted.requests?.[appUrn] ?? randomUUID()]));

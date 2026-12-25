@@ -80,6 +80,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     let runtimeTouched = false;
     let recoveryRequired = false;
     let refused: string | undefined;
+    let activated = false;
     try {
       this.job?.check();
       const installed = await repository.getAppByUrn(appUrn);
@@ -227,11 +228,12 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         await migrations?.activationAttempted();
         await update.activationAttempted();
         await this.reportProgress('starting');
+        activated = true;
         try {
           await plan.activate();
         } catch (error) {
-          if (migrations || this.job?.signal.aborted) throw error;
           if (error instanceof Error) refused = `${error.message} `;
+          if (migrations || this.job?.signal.aborted) throw error;
           // Compose can lose its reply after starting the target. The recorded
           // stage must pass the runtime proof below before the update can commit.
         }
@@ -262,7 +264,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       return { success: true, message: `App ${appUrn} updated successfully`, updateStatus };
     } catch (error) {
-      if (recoveryRequired) return this.handleAppError(recovery(refused));
+      if (recoveryRequired) return { ...(await this.handleAppError(recovery(refused))), ...(activated && { startFailed: true }) };
       try {
         await this.reportProgress('recovering');
         if (migrations && stage) {

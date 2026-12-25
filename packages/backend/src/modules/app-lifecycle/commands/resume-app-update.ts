@@ -15,7 +15,14 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { resumeMigratingAppUpdate } from './resume-app-migrations';
 import { requestInputHash } from './update-app-command';
-import { currentContainers, originalStopped, stopOriginalUpdateRuntime, verifyAppUpdateRuntime } from './app-update-runtime';
+import {
+  currentContainers,
+  originalStopped,
+  stopOriginalUpdateRuntime,
+  targetNeverStarted,
+  usedSince,
+  verifyAppUpdateRuntime,
+} from './app-update-runtime';
 
 const recovery = () => new Error('The update was cut off, and Orbis could not continue it.');
 
@@ -32,8 +39,13 @@ export async function resumeAppUpdate(input: {
   const service = input.moduleRef.get(DockerService, { strict: false });
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
   let refusal: string | undefined;
-  const refused = (error: unknown) => {
-    refusal = error instanceof Error ? error.message : undefined;
+  let activated = false;
+  const activate = async (selected: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>>) => {
+    activated = true;
+    await selected.activate().catch((error: unknown) => {
+      refusal = error instanceof Error ? error.message : undefined;
+      throw error;
+    });
   };
   let stage: AppUpdateStage | undefined;
   let plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>> | undefined;
@@ -62,7 +74,7 @@ export async function resumeAppUpdate(input: {
         stage,
         report: input.report,
         performBackup: input.performBackup,
-        refused,
+        activate,
       });
     if (['committing', 'commit-verified'].includes(state.phase)) {
       await stage.reconcileOrdinaryCommitted(repository);
@@ -94,7 +106,7 @@ export async function resumeAppUpdate(input: {
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       if (input.performBackup) {
         await input.report('backing_up');
-        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage });
+        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage, usedSince: usedSince(input.docker, input.appUrn) });
       }
     }
     if (state.phase === 'target-ready' || state.phase === 'switching') {
@@ -110,16 +122,16 @@ export async function resumeAppUpdate(input: {
         await input.report('starting');
         // The activation intent is durable. Verify the exact target below even
         // if Compose loses its reply, without sending another activation.
-        await plan.activate().catch(refused);
+        await activate(plan).catch(() => undefined);
       }
     }
     await input.report('verifying');
     const images = state.pulledImages.imageIds;
     await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images).catch(async (error) => {
-      if (state.phase !== 'activation-attempted' || !plan) throw error;
-      // The start itself was cut off. Starting the same containers again changes nothing about those that already run.
+      // People may already use what is there. Only a start that never happened is repeated.
+      if (state.phase !== 'activation-attempted' || !plan || !(await targetNeverStarted(input.docker, input.appUrn, context))) throw error;
       await input.report('starting');
-      await plan.activate().catch(refused);
+      await activate(plan).catch(() => undefined);
       await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images);
     });
     if (!(await plan.isCurrent())) throw recovery();
@@ -133,6 +145,7 @@ export async function resumeAppUpdate(input: {
       (await reconcileAppUpdateCommit(input)) ?? {
         success: false,
         message: refusal ? `${refusal} The new version did not start properly.` : recovery().message,
+        ...(activated ? { startFailed: true } : {}),
       }
     );
   } finally {

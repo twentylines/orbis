@@ -27,17 +27,21 @@ const updateAppBodySchema = type({
   performBackup: 'boolean',
 });
 
+const backSchema = type({ withData: 'boolean', keepsVolumes: 'boolean' }).or('null');
 const unfinishedUpdateSchema = type({
   unfinished: type({
     requestId: 'string.uuid | null',
     error: 'string?',
-    back: type({ withData: 'boolean', keepsVolumes: 'boolean' }).or('null'),
+    back: backSchema,
+    keep: 'boolean',
   }).or('null'),
 });
 
 const finishUpdateBodySchema = type({
   choice: "'back' | 'keep'",
   requestId: 'string.uuid | null',
+  /** What the user was told about going back. */
+  back: backSchema.optional(),
 });
 
 const lifecycleRequestSchema = type({
