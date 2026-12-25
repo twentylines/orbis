@@ -25,7 +25,7 @@ import { useDesktopWindows } from './window-viewport';
 import { dockNavigationFocusTarget } from './dock';
 import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
-import { appRestorePlan } from './app-opening';
+import { appRestorePlan, approvePairedAddress } from './app-opening';
 import { readOpenedApps, rememberOpenedApp, type OpenedApps } from './app-library';
 import { appWindowReducer, appWorkspace, minimizedAppGroups, type AppLaunchRequest } from './app-window-state';
 import { useAppWindowArea } from './app-window-area';
@@ -151,6 +151,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
       const group = minimizedAppGroups(latestState.current).find((members) => members.some((item) => item.request.urn === request.urn));
       const plan = planRestore(request, group?.map((item) => item.request) ?? []);
       if (!plan) return false;
+      if (!approvePairedAddress(request.pairedServer, plan.url)) return true;
 
       remember(request);
       if (plan.mode === 'tab') {

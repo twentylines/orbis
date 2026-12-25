@@ -1,3 +1,4 @@
+import { pairedLink } from '@/desktop/app-opening';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
@@ -78,7 +79,13 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
     <>
       {app.request ? (
         <Button asChild className="action-button app-launch-button">
-          <a href={app.request.launchUrl} target="_blank" rel="noopener noreferrer" onClick={(event) => openFromLink(event, openApp, app.request)}>
+          <a
+            href={app.request.launchUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => openFromLink(event, openApp, app.request)}
+            onAuxClick={(event) => openFromLink(event, openApp, app.request)}
+          >
             Open
           </a>
         </Button>
@@ -95,7 +102,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   );
   const dashboardButton = dashboard ? (
     <Button asChild>
-      <a href={dashboard} target="_blank" rel="noopener noreferrer">
+      <a {...pairedLink(access.restricted ? undefined : server)} href={dashboard} target="_blank" rel="noopener noreferrer">
         Open {server.name}
       </a>
     </Button>

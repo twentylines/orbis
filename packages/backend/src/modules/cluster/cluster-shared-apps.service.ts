@@ -73,7 +73,7 @@ const sharedApp = type({
     'short_desc?': 'string <= 200',
     'categories?': type('string <= 64').array().atMostLength(32),
     'no_gui?': 'boolean',
-    'url_suffix?': type('string <= 512').narrow((value) => value === '' || /^\/(?!\/)[!-~]*$/.test(value)),
+    'url_suffix?': type('string <= 512').narrow((value) => value === '' || (/^\/(?!\/)[!-~]*$/.test(value) && !value.includes('\\'))),
     'port?': port,
     'https?': 'boolean',
     'dynamic_config?': 'boolean',

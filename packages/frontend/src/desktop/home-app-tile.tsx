@@ -14,6 +14,7 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
   const { entry, request, path, stale, updateAvailable, logoUrl } = app;
   const { name, urn } = entry.info;
   const { t } = useTranslation();
+  const launch = (event: React.MouseEvent<HTMLAnchorElement>) => (editing ? event.preventDefault() : openFromLink(event, openApp, request));
   const status = stale ? 'Offline' : t(`APP_STATUS_${entry.app.status.toUpperCase()}`);
   return (
     <>
@@ -24,7 +25,8 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
         target={request ? '_blank' : undefined}
         rel={request ? 'noopener noreferrer' : undefined}
         className="workspace-app"
-        onClick={(event) => (editing ? event.preventDefault() : openFromLink(event, openApp, request))}
+        onClick={launch}
+        onAuxClick={launch}
         aria-label={`${name}${serverName ? ` on ${serverName}` : ''}, ${status}${opensInTab ? ', opens in a new tab' : ''}${updateAvailable ? ', update available' : ''}`}
       >
         <AppLogo urn={urn} url={logoUrl} size={54} alt="" />

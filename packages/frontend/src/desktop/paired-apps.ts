@@ -3,7 +3,7 @@ import { useQueries, type Query } from '@tanstack/react-query';
 import type { GetAppDto } from '@/api-client';
 import { appDestinations, type AppDestinationData } from './app-destinations';
 import { useBlockedAppEmbeds } from './app-embedding';
-import { appOpeningMode, appUrl, primaryAppAddress } from './app-opening';
+import { appOpeningMode, appUrl, approvePairedAddress, primaryAppAddress } from './app-opening';
 import type { AppLaunchRequest } from './app-window-state';
 import { clusterRequest, type Cluster, type ClusterServer } from './cluster';
 import { ClusterContext } from './cluster-context';
@@ -57,22 +57,30 @@ export const serverAppsQuery = ({ id: serverId, pairing }: ClusterServer) => ({
 
 /** On a public domain, nobody knows which network the browser is in. A private address can belong to another device there. */
 const fromOutside = ({ access, location }: Pick<Browser, 'access' | 'location'>) =>
-  access.status?.mode === 'custom-domain' && Boolean(publicSecureAccessOrigin(location.hostname));
-const isBareAddress = (hostname: string) => /^[\d.]+$/.test(hostname) || hostname.startsWith('[');
+  access.status?.mode !== 'lan' && Boolean(publicSecureAccessOrigin(location.hostname));
 
 const pairedHost = (server: ClusterServer, addresses: ServerApps['addresses'] = {}, outside = false) => {
   const paired = appUrl(server.url);
-  // Only a browser on the tailnet can use a Tailscale address.
-  if (paired && !isTailscaleAddress(paired.hostname) && !(outside && isBareAddress(paired.hostname))) return paired;
-  const { internalIp, port } = addresses;
-  return internalIp && !outside ? appUrl(`http://${internalIp.includes(':') ? `[${internalIp}]` : internalIp}:${port ?? 80}`) : undefined;
+  if (paired && !isTailscaleAddress(paired.hostname) && (!outside || (paired.protocol === 'https:' && publicSecureAccessOrigin(paired.hostname))))
+    return paired;
+  const { internalIp, port = 80 } = addresses;
+  if (!internalIp || outside || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  const host = internalIp.includes(':') ? `[${internalIp}]` : internalIp;
+  const lan = appUrl(`http://${host}:${port}`);
+  if (lan?.hostname !== host.toLowerCase() || isTailscaleAddress(host)) return;
+  if (/^(?:(?:10|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.[\d.]+|\[f[cd][0-9a-f]{2}:[a-f0-9:]+\])$/i.test(host)) return lan;
 };
 
-/** The dashboard of a paired server, at the address that works from this browser. */
 export function pairedDashboard(server: ClusterServer, addresses: ServerApps['addresses'] | undefined, browser: Browser) {
   if (browser.access.restricted) return appUrl(browser.paired.dashboards.get(server.id))?.origin;
   const outside = fromOutside(browser);
-  return (outside && publicSecureAccessOrigin(addresses?.domain, addresses?.sslPort)) || pairedHost(server, addresses, outside)?.origin;
+  const paired = pairedHost(server, addresses, outside);
+  if (outside && paired) return paired.origin;
+  if (outside || (!server.url && browser.location.protocol === 'https:')) {
+    const domain = publicSecureAccessOrigin(addresses?.domain, addresses?.sslPort);
+    if (domain && !isTailscaleAddress(new URL(domain).hostname)) return domain;
+  }
+  return paired?.origin;
 }
 
 export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inventory: ServerApps, stale: boolean, browser: Browser): ClusterApp {
@@ -99,12 +107,21 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
   if (stale || !info.available || app.status !== 'running' || info.no_gui) return result;
   const outside = !server.local && fromOutside(browser);
   const hostname = (server.local ? location : pairedHost(server, inventory.addresses, outside))?.hostname;
-  const addresses = outside ? { ...inventory.addresses, internalIp: undefined } : inventory.addresses;
+  const addresses = server.local
+    ? inventory.addresses
+    : { ...inventory.addresses, internalIp: undefined, localDomain: outside ? undefined : inventory.addresses.localDomain };
   const privateApp = paired.apps.get(key);
   const launchUrl =
     access.restricted && !server.local
       ? (privateApp?.url ?? undefined)
-      : primaryAppAddress(appDestinations(entry, addresses, hostname, access), location.origin);
+      : primaryAppAddress(
+          appDestinations(entry, addresses, hostname, access).filter(({ url }) => {
+            if (server.local) return true;
+            const target = new URL(url);
+            return !isTailscaleAddress(target.hostname) && (!outside || (target.protocol === 'https:' && publicSecureAccessOrigin(target.hostname)));
+          }),
+          location.origin,
+        );
   if (launchUrl) {
     const dashboard = server.local ? '' : pairedDashboard(server, inventory.addresses, browser);
     const request = { urn: key, name: info.name, categories: info.categories, recentKey: key, launchUrl, status: app.status };
@@ -112,7 +129,13 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
       ...result,
       request: server.local
         ? { ...request, manageUrl: path }
-        : { ...request, serverName: server.name, logoUrl, manageUrl: dashboard && `${dashboard}/apps/${store}${encodeURIComponent(appId)}` },
+        : {
+            ...request,
+            serverName: server.name,
+            pairedServer: access.restricted ? undefined : server,
+            logoUrl,
+            manageUrl: dashboard && `${dashboard}/apps/${store}${encodeURIComponent(appId)}`,
+          },
     };
   }
   if (access.restricted)
@@ -129,7 +152,11 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
 
 /** Opens an app like the own ones. A click that asks for a tab or a window keeps its usual meaning. */
 export function openFromLink(event: MouseEvent<HTMLElement>, openApp: (request: AppLaunchRequest) => boolean, request: AppLaunchRequest | undefined) {
-  if (!request || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!request || event.button === 2) return;
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    if (!approvePairedAddress(request.pairedServer, request.launchUrl ?? '')) event.preventDefault();
+    return;
+  }
   if (openApp(request)) event.preventDefault();
 }
 

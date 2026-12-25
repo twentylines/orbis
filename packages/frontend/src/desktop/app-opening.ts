@@ -1,3 +1,5 @@
+import type { MouseEvent } from 'react';
+import type { ClusterServer } from './cluster';
 import type { AppLaunchPreferences, DesktopWindowBounds } from '@runtipi/common/schemas';
 import type { AppLaunchRequest } from './app-window-state';
 import type { WindowArea } from './window-geometry';
@@ -13,6 +15,27 @@ export function appUrl(value?: string) {
 }
 
 export const appAddress = (value?: string) => appUrl(value)?.href;
+
+const approved = new Set<string>();
+
+export function approvePairedAddress(server: ClusterServer | undefined, address: string) {
+  if (!server) return true;
+  const target = appUrl(address);
+  if (!target) return false;
+  if (target.hostname === appUrl(server.url)?.hostname) return true;
+  const key = `${server.pairing ?? server.id} ${target.origin}`;
+  if (approved.has(key)) return true;
+  if (!window.confirm(`Open ${target.origin}?\nOnly continue if you recognize this address for ${server.name}.`)) return false;
+  approved.add(key);
+  return true;
+}
+
+export function pairedLink(server?: ClusterServer) {
+  const check = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 2 && !approvePairedAddress(server, event.currentTarget.href)) event.preventDefault();
+  };
+  return { onClick: check, onAuxClick: check };
+}
 
 export function canEmbedApp(url: string, origin: string, desktop: boolean) {
   return desktop && !appEmbeddingBoundary(url, origin);

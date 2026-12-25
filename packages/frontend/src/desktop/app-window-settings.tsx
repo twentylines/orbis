@@ -1,3 +1,4 @@
+import { pairedLink } from './app-opening';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { AppSettingsEditor } from '@/modules/app/components/dialogs/update-settings-dialog/app-settings-editor';
@@ -29,7 +30,7 @@ export default function AppWindowSettings({
           <p>
             Manage this app on {request.serverName || 'its server'}.{' '}
             {request.manageUrl ? (
-              <a href={request.manageUrl} target="_blank" rel="noopener noreferrer">
+              <a {...pairedLink(request.pairedServer)} href={request.manageUrl} target="_blank" rel="noopener noreferrer">
                 Open app settings
               </a>
             ) : (
