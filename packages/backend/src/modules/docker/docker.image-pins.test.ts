@@ -102,6 +102,14 @@ const retain = () =>
     services: { web: image, worker: image },
   });
 
+it('redacts Umbrel credentials from app log output without changing native logs', async () => {
+  files.getAppEnv.mockResolvedValue({ path: '/app.env', content: 'UMBREL_DEMO_APP_SEED=generated-value' });
+  expect((await service.getBaseComposeArgsApp(urn)).redact).toBeUndefined();
+  apps.getApp.mockResolvedValue(fromPartial({ info: { catalog_format: 'umbrel' } }));
+  const { redact } = await service.getBaseComposeArgsApp(urn);
+  expect(redact?.('read generated-value in configuration')).toBe('read [hidden] in configuration');
+});
+
 describe('uninstall active-image cleanup', () => {
   async function installed() {
     const appInstalledDir = path.join(root, 'apps/test/app');

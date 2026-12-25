@@ -84,7 +84,9 @@ export class AppHelpers {
       const envVar = field.env_variable;
 
       if (field.type === 'random') {
-        const chosen = [formValue, existingAppEnvMap.get(envVar)].find((value) => typeof value === 'string' && value.trim());
+        const chosen = [config.catalog_format === 'umbrel' ? undefined : formValue, existingAppEnvMap.get(envVar)].find(
+          (value) => typeof value === 'string' && value.trim(),
+        );
         if (typeof chosen === 'string') {
           envMap.set(envVar, chosen);
           continue;

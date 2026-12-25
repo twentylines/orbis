@@ -6,9 +6,9 @@ import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
-import { failureLog } from '../tasks/task-failure';
+import { failureLog, hideSecrets } from '../tasks/task-failure';
 import { hasHelpers, helpersSettled } from './finished-containers';
-import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
+import { followOrbisLogs, readFailedContainers, readOrbisLogs, redactLogStream } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -655,7 +655,7 @@ export class DockerService {
     const appEnv = await this.appFilesManager.getAppEnv(appUrn);
     const args: string[] = ['--env-file', appEnv.path];
 
-    const { app } = await this.appsService.getApp(appUrn);
+    const { app, info } = await this.appsService.getApp(appUrn);
     const userConfigEnabled = app?.userConfigEnabled ?? true;
 
     const userEnvFile = await this.appFilesManager.getUserEnv(appUrn);
@@ -679,7 +679,9 @@ export class DockerService {
     if (options?.imagePins === 'explicit-update' && !guard) throw new Error('Explicit image replacement needs a retained app update transaction.');
     const retained = options?.imagePins === 'explicit-update' ? null : await this.readAppImagePins(appUrn, options?.imagePinUpdate);
     if (retained) args.push('--file', retained.path);
-    return { args, isCustomConfig, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
+    const settings = info?.catalog_format === 'umbrel' ? [dotenv.parse(appEnv.content), dotenv.parse(userEnvFile.content ?? '')] : undefined;
+    const redact = settings && ((text: string) => hideSecrets(text, ...settings));
+    return { args, isCustomConfig, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
 
   private async prepareMigratedInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, migrated: AppUrn, signal?: AbortSignal) {
@@ -763,6 +765,7 @@ export class DockerService {
           fd: frozen?.fd,
           signal: options?.signal,
           isCustomConfig,
+          redact: base.redact,
           appEnvironment: true,
         });
       return await (operation[0] === 'up' ? this.starting(appUrn, run, options?.signal) : run());
@@ -779,6 +782,7 @@ export class DockerService {
       isCustomConfig?: boolean;
       privateOperation?: 'pull' | 'activate';
       appEnvironment?: true;
+      redact?: (text: string) => string;
       localSocket?: true;
     },
   ): Promise<{ success: boolean; stdout: string; stderr: string }> {
@@ -815,7 +819,7 @@ export class DockerService {
           if (output === stderr) output.splice(0, output.length, Buffer.concat([...output, chunk]).subarray(-16 * 1024));
           return;
         }
-        if (!args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);
+        if (!options.redact && !args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);
         output.push(chunk);
       };
       cmd.stdout?.on('data', receive(stdout));
@@ -843,7 +847,8 @@ export class DockerService {
       }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);
       if (options.isCustomConfig) this.logger.warn('User-config detected, please make sure your configuration is correct before opening an issue');
-      throw new Error(composeFailure(Buffer.concat(stderr).toString()));
+      const message = composeFailure(Buffer.concat(stderr).toString());
+      throw new Error(options.redact?.(message) ?? message);
     }
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
   }
@@ -854,7 +859,7 @@ export class DockerService {
       const text = await readOrbisLogs(lines);
       return { text: text.slice(-maximum), truncated: text.length > maximum };
     }
-    const { args } = await this.getBaseComposeArgsApp(appUrn);
+    const { args, redact } = await this.getBaseComposeArgsApp(appUrn);
     return new Promise<{ text: string; truncated: boolean }>((resolve, reject) => {
       const child = spawn('docker-compose', [...args, 'logs', '--no-color', '--timestamps', '--tail', String(lines)], {
         env: appComposeEnvironment(false),
@@ -877,7 +882,8 @@ export class DockerService {
       child.once('close', (code) => {
         if (code !== 0) return reject(new ServiceUnavailableException('The logs could not be read.'));
         const text = Buffer.concat(chunks).subarray(-maximum).toString('utf8');
-        resolve({ text: truncated ? text.slice(text.indexOf('\n') + 1) : text, truncated });
+        const lines = truncated && redact && !text.includes('\n') ? '' : truncated ? text.slice(text.indexOf('\n') + 1) : text;
+        resolve({ text: redact?.(lines) ?? lines, truncated });
       });
     });
   }
@@ -885,7 +891,7 @@ export class DockerService {
   public getLogsStream = async (maxLines: number, appUrn?: AppUrn) => {
     try {
       if (!appUrn) return await followOrbisLogs(maxLines);
-      const { args } = await this.getBaseComposeArgsApp(appUrn);
+      const { args, redact } = await this.getBaseComposeArgsApp(appUrn);
 
       args.push('logs', '--follow', '-n', maxLines.toString());
 
@@ -898,8 +904,9 @@ export class DockerService {
       });
       if (!logs.stdout) throw new Error('App log stream is unavailable.');
 
+      const output = redact ? redactLogStream(logs.stdout, redact) : logs.stdout;
       return {
-        on: logs.stdout.on.bind(logs.stdout),
+        on: output.on.bind(output),
         kill: () => logs.kill('SIGINT'),
       };
     } catch (error) {

@@ -3,7 +3,7 @@ import Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { expect, it, vi } from 'vitest';
-import { followOrbisLogs, joinLogFrames, readFailedContainers, readOrbisLogs } from './container-logs';
+import { followOrbisLogs, joinLogFrames, readFailedContainers, readOrbisLogs, redactLogStream } from './container-logs';
 
 const frame = (text: string, stream = 1) => {
   const header = Buffer.alloc(8);
@@ -20,6 +20,13 @@ const docker = (logs: (id: string) => unknown) =>
     getContainer: (id: string) => fromPartial({ logs: async () => logs(id) }),
     modem: new Dockerode().modem,
   });
+
+it('redacts a password across log chunks and drops the rest of an oversized line', async () => {
+  const log = Readable.from(['prefix priv', 'ate\n', 'x'.repeat(300000), 'ate\nnext pri', 'vate']);
+  let result = '';
+  for await (const chunk of redactLogStream(log, (text) => text.replaceAll('private', '[hidden]'))) result += chunk;
+  expect(result).toBe('prefix [hidden]\nnext [hidden]');
+});
 
 it('reads the logs of all Orbis containers in the order they happened', async () => {
   const found = await readOrbisLogs(

@@ -23,6 +23,8 @@ export class AppValidationService {
   private validateFieldValues(appInfo: AppInfo, form: ParsedForm) {
     for (const field of appInfo.form_fields ?? []) {
       const value = form[field.env_variable];
+      if (appInfo.catalog_format === 'umbrel' && field.type === 'password' && (typeof value !== 'string' || !/^[A-Za-z0-9._-]{12,64}$/.test(value)))
+        throw new ConflictException('Use 12 to 64 letters, digits, dots, dashes or underscores for the app password.');
       if (typeof value === 'string' && /[\r\n]/.test(value)) {
         throw new TranslatableError('APP_ERROR_VALUE_LINE_BREAK', { field: field.label || field.env_variable });
       }

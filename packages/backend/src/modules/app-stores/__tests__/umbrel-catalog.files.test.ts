@@ -178,6 +178,12 @@ describe('Umbrel package translation', () => {
     } as unknown as ConfigurationService;
     const logger = { warn: vi.fn() } as unknown as LoggerService;
     const validation = new AppValidationService(repo, config, logger);
+    const protectedApp = translate(web({ environment: { ADMIN: '$APP_PASSWORD' } }), { ...manifest, deterministicPassword: true }).info;
+    const field = protectedApp.form_fields[0]?.env_variable ?? '';
+    for (const value of ['short', ['invalid-value'], '123456789012$HOME', 'x'.repeat(65)])
+      await expect(
+        validation.validateInstallSettings(urn, protectedApp, { ...protectedForm, skipEnv: false, skipPull: false, skipRun: false, [field]: value }),
+      ).rejects.toThrow('12 to 64');
     const unsafe = translate(web({ privileged: true })).info;
     await expect(
       validation.validateInstallSettings(urn, translate().info, {

@@ -1,9 +1,38 @@
-import { PassThrough, type Readable } from 'node:stream';
+import { PassThrough, type Readable, Transform } from 'node:stream';
 import Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 import { appContainers } from './app-containers';
 
 const LOG_BYTES = 256 * 1024;
+
+export function redactLogStream(source: Readable, redact: (text: string) => string) {
+  let pending = '';
+  let dropping = false;
+  const output = new Transform({
+    decodeStrings: false,
+    transform(chunk: string, _encoding, done) {
+      let text = pending + chunk;
+      if (dropping) {
+        const end = text.indexOf('\n');
+        if (end < 0) return done();
+        text = text.slice(end + 1);
+        dropping = false;
+      }
+      const end = text.lastIndexOf('\n') + 1;
+      pending = text.slice(end);
+      if (pending.length > LOG_BYTES) {
+        dropping = true;
+        pending = '';
+      }
+      done(null, redact(text.slice(0, end)));
+    },
+    flush(done) {
+      done(null, redact(pending));
+    },
+  });
+  source.once('error', (error) => output.destroy(error));
+  return source.setEncoding('utf8').pipe(output);
+}
 
 /** Docker puts an eight-byte header before each piece of output unless the container has a terminal. */
 export function joinLogFrames(raw: Buffer, cut = false) {
