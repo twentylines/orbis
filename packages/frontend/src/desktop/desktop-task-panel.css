@@ -438,12 +438,12 @@
   outline: 2px solid var(--desktop-focus);
   outline-offset: 2px;
 }
-.task-centre-view [data-status="failed"] .task-centre-symbol,
-.task-centre-detail-status[data-status="failed"] {
+.task-centre-view [data-outcome="failed"] .task-centre-symbol,
+.task-centre-detail-status[data-outcome="failed"] {
   color: var(--desktop-negative);
 }
-.task-centre-view [data-status="succeeded"] .task-centre-symbol,
-.task-centre-detail-status[data-status="succeeded"] {
+.task-centre-view [data-outcome="succeeded"] .task-centre-symbol,
+.task-centre-detail-status[data-outcome="succeeded"] {
   color: var(--desktop-positive);
 }
 .task-centre-view progress {

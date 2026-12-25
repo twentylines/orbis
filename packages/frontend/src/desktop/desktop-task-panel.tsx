@@ -1,8 +1,8 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useDockBack } from './dock-back';
-import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconSearch, IconX } from '@tabler/icons-react';
+import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconHistory, IconSearch, IconX } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
@@ -17,10 +17,13 @@ import {
   taskCentreRecords,
   taskDuration,
   type TaskCentreGroup,
+  type TaskCentreOutcome,
   type TaskCentreRecord,
   type TaskCentreView,
 } from './task-centre-model';
 import { useReducedMotion } from './motion-preferences';
+import type { PageModule } from './page-modules';
+import { ShownModules, useShownModules } from './shown-modules';
 import { activityIsHidden, canDismissActivity, completedActivity } from './task-centre-visibility';
 import { useTaskCentreVisibility } from './use-task-centre-visibility';
 import './desktop-task-panel.css';
@@ -41,9 +44,34 @@ type TaskPanelProps = {
   close: () => void;
   surface?: 'panel' | 'page';
   initialSource?: string;
+  /** The module the address names, and how to go to another. */
+  section?: string | null;
+  onSection?: (id: TaskSection | null) => void;
   attentionUnavailable?: boolean;
   retryAttention?: () => unknown;
 };
+
+export const taskSections = [
+  { id: 'running', label: 'Running', view: 'active', Icon: IconActivity },
+  { id: 'attention', label: 'Needs attention', view: 'review', Icon: IconAlertTriangle },
+  { id: 'recent', label: 'Recent activity', view: 'recent', Icon: IconCheck },
+  { id: 'history', label: 'History', view: 'history', Icon: IconHistory },
+] as const;
+export type TaskSection = (typeof taskSections)[number]['id'];
+const sectionView = (section: string | null): TaskCentreView | null => {
+  const view = taskSections.find(({ id }) => id === section)?.view;
+  return view && view !== 'recent' ? view : null;
+};
+
+const outcomeMarks = {
+  active: { 'data-status': 'busy' },
+  failed: { 'data-status': 'failed' },
+  cancelled: { 'data-status': 'stopped' },
+  succeeded: { 'data-level': 'success' },
+  review: { 'data-level': 'warning' },
+  interrupted: { 'data-level': 'warning' },
+  unconfirmed: { 'data-level': 'warning' },
+} as const satisfies Record<TaskCentreOutcome, object>;
 
 function TaskSymbol({ record }: { record: TaskCentreRecord }) {
   return record.bucket === 'active' ? (
@@ -79,7 +107,13 @@ function TaskRow({
   const progress = reportedProgress(record);
   const dismissible = dismiss && record.attempts.every(canDismissActivity);
   return (
-    <li className="task-centre-card" data-status={record.outcome} data-dismissible={dismissible || undefined}>
+    <li
+      part="list.item"
+      className="task-centre-card"
+      {...outcomeMarks[record.outcome]}
+      data-outcome={record.outcome}
+      data-dismissible={dismissible || undefined}
+    >
       <button
         type="button"
         className="task-centre-row"
@@ -87,12 +121,12 @@ function TaskRow({
         onClick={() => select(record.key)}
         aria-label={`${record.title}, ${record.status}${record.attempts.length > 1 ? `, ${record.attempts.length} attempts` : ''}`}
       >
-        <span className="task-centre-symbol" aria-hidden="true">
+        <span part="list.item.icon" className="task-centre-symbol" aria-hidden="true">
           <TaskSymbol record={record} />
         </span>
         <span className="task-centre-row-copy">
-          <strong>{record.title}</strong>
-          <span className="task-centre-row-meta">
+          <strong part="list.item.label">{record.title}</strong>
+          <span part="list.item.detail" className="task-centre-row-meta">
             <span>
               {record.status}
               {record.stale ? ' · last reported' : ''}
@@ -100,9 +134,9 @@ function TaskRow({
             </span>
             <time dateTime={record.time ? new Date(record.time).toISOString() : undefined}>{shortTaskTime(record.time)}</time>
           </span>
-          {record.phase && record.bucket === 'active' ? <small>{record.phase.replaceAll('-', ' ')}</small> : null}
+          {record.phase && record.bucket === 'active' ? <small part="list.item.detail">{record.phase.replaceAll('-', ' ')}</small> : null}
           {progress && record.bucket === 'active' ? (
-            <progress aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
+            <progress part="progress" aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
           ) : null}
         </span>
         <span className="task-centre-row-action" aria-hidden="true">
@@ -112,11 +146,12 @@ function TaskRow({
       {dismissible ? (
         <button
           type="button"
+          part="button"
           className="task-centre-dismiss"
           aria-label={`Dismiss ${record.title} from activity`}
           onClick={(event) => dismiss(record, event.currentTarget)}
         >
-          <span className="task-centre-dismiss-icon" aria-hidden="true">
+          <span part="button.icon" className="task-centre-dismiss-icon" aria-hidden="true">
             <IconX size={15} />
           </span>
         </button>
@@ -139,14 +174,14 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
           : 'This is the recorded result. Application health is checked separately.');
   return (
     <article className="task-centre-details">
-      <div className="task-centre-detail-status" data-status={record.outcome}>
+      <div part="status" className="task-centre-detail-status" {...outcomeMarks[record.outcome]} data-outcome={record.outcome}>
         <TaskSymbol record={record} />
         <span>
           {record.status}
           {record.stale ? ' · last reported' : ''}
         </span>
       </div>
-      <h3 tabIndex={-1} className="task-centre-detail-title">
+      <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
       <p>{explanation}</p>
@@ -156,9 +191,13 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
         </p>
       ) : null}
       {record.stale ? (
-        <p className="task-centre-notice">Current status could not be refreshed. Progress and elapsed time are not being estimated.</p>
+        <p part="notice" className="task-centre-notice">
+          Current status could not be refreshed. Progress and elapsed time are not being estimated.
+        </p>
       ) : null}
-      {progress ? <progress aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} /> : null}
+      {progress ? (
+        <progress part="progress" aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
+      ) : null}
       {record.system?.feed !== 'drives' && record.progress && record.progress.completed > 0 ? (
         <p className="task-centre-detail-bytes">
           {formatBackupBytes(record.progress.completed)}
@@ -167,40 +206,40 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
             : ' reported'}
         </p>
       ) : null}
-      <dl className="task-centre-metadata">
+      <dl part="facts" className="task-centre-metadata">
         <div>
-          <dt>Application or service</dt>
-          <dd>{record.source}</dd>
+          <dt part="facts.name">Application or service</dt>
+          <dd part="facts.value">{record.source}</dd>
         </div>
         {record.time ? (
           <div>
-            <dt>Reported</dt>
-            <dd>
+            <dt part="facts.name">Reported</dt>
+            <dd part="facts.value">
               <time dateTime={new Date(record.time).toISOString()}>{new Date(record.time).toLocaleString()}</time>
             </dd>
           </div>
         ) : null}
         {record.startedAt ? (
           <div>
-            <dt>Started</dt>
-            <dd>{new Date(record.startedAt).toLocaleString()}</dd>
+            <dt part="facts.name">Started</dt>
+            <dd part="facts.value">{new Date(record.startedAt).toLocaleString()}</dd>
           </div>
         ) : null}
         {record.finishedAt ? (
           <div>
-            <dt>Finished</dt>
-            <dd>{new Date(record.finishedAt).toLocaleString()}</dd>
+            <dt part="facts.name">Finished</dt>
+            <dd part="facts.value">{new Date(record.finishedAt).toLocaleString()}</dd>
           </div>
         ) : null}
         {duration ? (
           <div>
-            <dt>{record.finishedAt ? 'Duration' : 'Elapsed'}</dt>
-            <dd>{duration}</dd>
+            <dt part="facts.name">{record.finishedAt ? 'Duration' : 'Elapsed'}</dt>
+            <dd part="facts.value">{duration}</dd>
           </div>
         ) : null}
         <div>
-          <dt>Record ID</dt>
-          <dd>{record.key}</dd>
+          <dt part="facts.name">Record ID</dt>
+          <dd part="facts.value">{record.key}</dd>
         </div>
       </dl>
       <div className="task-centre-detail-actions">
@@ -216,18 +255,18 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
           />
         ) : null}
         {record.actions.map((action) => (
-          <Link key={action.path} to={action.path} onClick={close}>
+          <Link part="link" key={action.path} to={action.path} onClick={close}>
             {action.label}
           </Link>
         ))}
       </div>
       {record.attempts.length > 1 ? (
-        <section className="task-centre-attempts" aria-label="Attempt history">
-          <h4>{record.attempts.length} attempts</h4>
-          <ol>
+        <section part="section" className="task-centre-attempts" aria-label="Attempt history">
+          <h4 part="section.title">{record.attempts.length} attempts</h4>
+          <ol part="list">
             {record.attempts.map((attempt) => (
-              <li key={attempt.key}>
-                <strong>{attempt.status}</strong>
+              <li part="list.item" key={attempt.key} {...outcomeMarks[attempt.outcome]}>
+                <strong part="list.item.label">{attempt.status}</strong>
                 <time dateTime={attempt.time ? new Date(attempt.time).toISOString() : undefined}>
                   {attempt.time ? new Date(attempt.time).toLocaleString() : 'Time not reported'}
                 </time>
@@ -244,10 +283,24 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
 
 const activitySlide = { duration: 0.34, ease: [0.22, 1, 0.36, 1] } as const;
 
-function ActivityStage({ children, direction, reduced }: { children: ReactNode; direction: number; reduced: boolean }) {
+const mainNames = { part: 'page.main' };
+const detailNames = { part: 'page.detail' };
+
+function ActivityStage({
+  children,
+  direction,
+  reduced,
+  names,
+}: {
+  children: ReactNode;
+  direction: number;
+  reduced: boolean;
+  names?: { part: string };
+}) {
   const present = useIsPresent();
   return (
     <motion.div
+      {...names}
       className="task-centre-stage-view"
       data-present={present}
       aria-hidden={!present || undefined}
@@ -302,6 +355,8 @@ function ActivityWarning({
   if (!visible) return null;
   return (
     <fieldset
+      part="notice"
+      data-level="warning"
       className="task-centre-warning"
       onFocus={() => {
         focused.current = true;
@@ -319,15 +374,16 @@ function ActivityWarning({
           aria-controls={detailsId}
           onClick={() => setExpanded(!expanded)}
         >
-          <IconAlertTriangle size={17} aria-hidden="true" />
+          <IconAlertTriangle part="notice.icon" size={17} aria-hidden="true" />
           <span id={descriptionId} className="task-centre-warning-copy">
-            <strong>Limited activity</strong>
-            {countsIncomplete ? <small>Counts are partial.</small> : null}
+            <strong part="notice.title">Limited activity</strong>
+            {countsIncomplete ? <small part="notice.text">Counts are partial.</small> : null}
           </span>
           <DisclosureIndicator size={15} />
         </button>
         {retries.size > 0 ? (
           <button
+            part="button"
             className="task-centre-warning-retry"
             type="button"
             aria-busy={retrying || undefined}
@@ -345,7 +401,7 @@ function ActivityWarning({
         ) : null}
       </div>
       <ActivityDisclosure id={detailsId} expanded={expanded}>
-        <ul className="task-centre-warning-details">
+        <ul part="notice.text" className="task-centre-warning-details">
           {issues.length ? issues.map(({ message }) => <li key={message}>{message}</li>) : <li>Some operation sources could not be read.</li>}
         </ul>
       </ActivityDisclosure>
@@ -369,6 +425,8 @@ export function DesktopTaskPanel({
   close,
   surface = 'panel',
   initialSource = 'all',
+  section = null,
+  onSection,
   attentionUnavailable,
   retryAttention,
 }: TaskPanelProps) {
@@ -377,7 +435,14 @@ export function DesktopTaskPanel({
   const visibility = useTaskCentreVisibility(visibilityOwner);
   const reduced = Boolean(useReducedMotion());
   const [direction, setDirection] = useState(1);
-  const [view, setView] = useState<TaskCentreView>('all');
+  const [view, setView] = useState<TaskCentreView>(() => sectionView(section) ?? 'all');
+  const [lastSection, setLastSection] = useState(section);
+  if (section !== lastSection) {
+    setLastSection(section);
+    setView(sectionView(section) ?? 'all');
+  }
+  const arranged = useShownModules('tasks', section);
+  const shown = surface === 'page' ? arranged : null;
   const [query, setQuery] = useState('');
   const [source, setSource] = useState(initialSource);
   const [outcome, setOutcome] = useState('all');
@@ -399,7 +464,9 @@ export function DesktopTaskPanel({
   );
   const visibleRecords = records.filter((record) => !activityIsHidden(record, visibility.state));
   const allGroups = useMemo(() => groupTaskCentreAttempts(records), [records]);
-  const filtered = filterTaskCentreRecords(view === 'history' ? records : visibleRecords, { view, query, source, outcome, days });
+  const matching = (view: TaskCentreView) =>
+    filterTaskCentreRecords(view === 'history' ? records : visibleRecords, { view, query, source, outcome, days });
+  const filtered = matching(shown ? 'all' : view);
   const clearable = filtered.some(completedActivity);
   const attentionClearable = filtered.some((record) => record.bucket === 'review' && canDismissActivity(record));
   const rows = groupTaskCentreAttempts(filtered);
@@ -517,16 +584,76 @@ export function DesktopTaskPanel({
       undo?.scrollIntoView({ block: 'nearest' });
     });
   };
+  const emptyTitle = (view: TaskCentreView | 'recent') =>
+    query.trim() || activeFilters
+      ? 'No matching operations'
+      : reading
+        ? 'Reading operations'
+        : unavailable
+          ? 'No activity to show'
+          : view === 'active'
+            ? 'Nothing running'
+            : view === 'review'
+              ? 'Nothing needs attention'
+              : view === 'history'
+                ? 'No recorded operations'
+                : 'No recent activity';
+  const group = (title: string, count: ReactNode, groups: TaskCentreGroup[], clear: 'recent' | 'review' | null, dismissible = true) => (
+    <section part="section" className="task-centre-group">
+      <div className="task-centre-group-heading">
+        <h3 part="section.title">
+          {title}
+          <span>{count}</span>
+        </h3>
+        {clear && visibility.enabled && (clear === 'review' ? attentionClearable : clearable) ? (
+          <button
+            part="button"
+            type="button"
+            onClick={() => clearActivity(clear)}
+            aria-label={clear === 'review' ? 'Clear all dismissible needs-attention activity' : 'Clear all recent activity'}
+          >
+            Clear all
+          </button>
+        ) : null}
+      </div>
+      <ol part="list">
+        {groups.map((record) => (
+          <TaskRow key={record.key} record={record} select={select} dismiss={visibility.enabled && dismissible ? dismissRow : undefined} />
+        ))}
+      </ol>
+    </section>
+  );
+  const modules = taskSections.map(
+    ({ id, label, view, Icon }): PageModule<TaskSection> => ({
+      id,
+      label,
+      Icon,
+      available: true,
+      headed: true,
+      render: () => {
+        const groups = view === 'history' ? groupTaskCentreAttempts(matching(view)) : rows.filter((record) => record.bucket === view);
+        const count = groups.reduce((total, record) => total + record.attempts.length, 0);
+        if (groups.length) return group(label, count, groups, view === 'recent' || view === 'review' ? view : null, view !== 'history');
+        return shown ? (
+          <p part="empty" className="task-centre-idle">
+            {emptyTitle(view)}
+          </p>
+        ) : null;
+      },
+    }),
+  );
   return (
     <div ref={viewElement} className="task-centre-view" data-surface={surface}>
       <header className="task-centre-heading">
         <div>
-          <h2>{surface === 'panel' ? 'Task centre' : 'Operations'}</h2>
+          <h2 {...(surface === 'panel' ? { part: 'popover.title' } : { part: 'section.title' })}>
+            {surface === 'panel' ? 'Task centre' : 'Operations'}
+          </h2>
           <p>Manage operations and activity</p>
         </div>
         <div className="task-centre-header-actions">
           {surface === 'panel' ? (
-            <button type="button" className="task-centre-close" aria-label="Close task centre" onClick={close}>
+            <button part="button" type="button" className="task-centre-close" aria-label="Close task centre" onClick={close}>
               <IconX size={20} aria-hidden="true" />
             </button>
           ) : null}
@@ -543,12 +670,19 @@ export function DesktopTaskPanel({
             if (target?.isConnected && document.activeElement === target) target.scrollIntoView({ block: 'nearest' });
           }}
         >
-          <ActivityStage key={selected ? 'details' : 'activity'} direction={direction} reduced={reduced}>
+          <ActivityStage
+            key={selected ? 'details' : 'activity'}
+            names={surface === 'page' ? (selected ? detailNames : mainNames) : undefined}
+            direction={direction}
+            reduced={reduced}
+          >
             {selected && docked ? null : selected ? (
               <div className="task-centre-back">
-                <button type="button" onClick={back}>
-                  <IconArrowLeft size={18} aria-hidden="true" />
-                  <span className="orbis-control-label">Back to activity</span>
+                <button part="button" type="button" onClick={back}>
+                  <IconArrowLeft part="button.icon" size={18} aria-hidden="true" />
+                  <span part="button.label" className="orbis-control-label">
+                    Back to activity
+                  </span>
                 </button>
               </div>
             ) : (
@@ -556,6 +690,7 @@ export function DesktopTaskPanel({
                 <IconSearch size={18} aria-hidden="true" />
                 <input
                   ref={search}
+                  part="field"
                   data-focus-surface="parent"
                   type="search"
                   aria-label="Search task activity"
@@ -565,21 +700,24 @@ export function DesktopTaskPanel({
                 />
               </div>
             )}
-            {selected ? null : (
+            {selected || shown ? null : (
               <fieldset className="task-centre-summary" aria-describedby={unavailable || reading || issues.length ? availabilityId : undefined}>
                 <legend className="visually-hidden">Available operation records</legend>
-                {(
-                  [
-                    ['active', 'Running'],
-                    ['review', 'Needs attention'],
-                    ['history', 'History'],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button type="button" key={value} aria-pressed={view === value} onClick={() => setView(view === value ? 'all' : value)}>
-                    <strong>{counts[value]}</strong>
-                    <span>{label}</span>
-                  </button>
-                ))}
+                {taskSections.map(({ id, view: value, label }) =>
+                  value === 'recent' ? null : (
+                    <button
+                      part="category"
+                      data-page={`tasks.${id}`}
+                      type="button"
+                      key={value}
+                      aria-pressed={view === value}
+                      onClick={() => setView(view === value ? 'all' : value)}
+                    >
+                      <strong part="category.detail">{counts[value]}</strong>
+                      <span part="category.label">{label}</span>
+                    </button>
+                  ),
+                )}
               </fieldset>
             )}
             {selected ? null : (
@@ -600,10 +738,13 @@ export function DesktopTaskPanel({
             {selected ? null : (
               <>
                 <div className="task-centre-filter-bar">
-                  <button type="button" aria-pressed={view === 'all'} onClick={() => setView('all')}>
-                    All
-                  </button>
+                  {shown ? null : (
+                    <button part="button" type="button" aria-pressed={view === 'all'} onClick={() => setView('all')}>
+                      All
+                    </button>
+                  )}
                   <button
+                    part="button"
                     type="button"
                     aria-expanded={filtersOpen}
                     aria-controls={filterId}
@@ -611,8 +752,10 @@ export function DesktopTaskPanel({
                     data-filtered={activeFilters || undefined}
                     onClick={() => setFiltersOpen(!filtersOpen)}
                   >
-                    <IconFilter size={16} aria-hidden="true" />
-                    <span className="orbis-control-label">Filters</span>
+                    <IconFilter part="button.icon" size={16} aria-hidden="true" />
+                    <span part="button.label" className="orbis-control-label">
+                      Filters
+                    </span>
                     <DisclosureIndicator size={16} />
                   </button>
                 </div>
@@ -671,6 +814,7 @@ export function DesktopTaskPanel({
                     </div>
                     {activeFilters ? (
                       <button
+                        part="button"
                         type="button"
                         onClick={() => {
                           setSource('all');
@@ -689,7 +833,7 @@ export function DesktopTaskPanel({
               selectedRecord ? (
                 <TaskDetails owner={visibilityOwner} record={selectedRecord} close={close} />
               ) : (
-                <div className="task-centre-empty">
+                <div part="empty" className="task-centre-empty">
                   <h3>Record no longer available</h3>
                   <p>It may have left the available history. Return to activity to refresh the list.</p>
                 </div>
@@ -697,14 +841,17 @@ export function DesktopTaskPanel({
             ) : (
               <>
                 {visibility.unsaved ? (
-                  <p className="task-centre-notice">
+                  <p part="notice" data-level="warning" className="task-centre-notice">
                     Activity visibility could not be saved on this browser. Hidden items may return after reloading.
                   </p>
                 ) : null}
-                {visibility.undoAvailable && view !== 'history' ? (
-                  <output className="task-centre-undo">
-                    <span className="task-centre-undo-copy">Activity hidden. Records are still in History.</span>
+                {visibility.undoAvailable && (shown || view !== 'history') ? (
+                  <output part="notice" className="task-centre-undo">
+                    <span part="notice.text" className="task-centre-undo-copy">
+                      Activity hidden. Records are still in History.
+                    </span>
                     <button
+                      part="button"
                       type="button"
                       data-activity-undo
                       onFocus={() => {
@@ -722,87 +869,40 @@ export function DesktopTaskPanel({
                   </output>
                 ) : null}
                 {criticalUpdate ? (
-                  <Link className="task-centre-notice" to="/updates" onClick={close}>
+                  <Link part="notice" className="task-centre-notice" to="/updates" onClick={close}>
                     Review critical Orbis update
                   </Link>
                 ) : null}
                 {pendingRequests && !records.some((record) => record.incoming) ? (
-                  <Link className="task-centre-notice" to="/settings?tab=backups" onClick={close}>
+                  <Link part="notice" className="task-centre-notice" to="/settings?tab=backups" onClick={close}>
                     Review {pendingRequests} restore requests
                   </Link>
                 ) : null}
-                {rows.length ? (
+                {shown ? (
+                  <ShownModules
+                    page="tasks"
+                    shown={shown}
+                    modules={modules}
+                    current={section}
+                    open={(id) => onSection?.(id as TaskSection)}
+                    back={{ label: 'All activity', run: () => onSection?.(null) }}
+                  />
+                ) : rows.length ? (
                   view === 'all' ? (
-                    (['active', 'review', 'recent'] as const).map((bucket) => {
-                      const matching = rows.filter((record) => record.bucket === bucket);
-                      return matching.length ? (
-                        <section className="task-centre-group" key={bucket}>
-                          <div className="task-centre-group-heading">
-                            <h3>
-                              {bucket === 'active' ? 'Running' : bucket === 'review' ? 'Needs attention' : 'Recent activity'}
-                              <span>{matching.reduce((count, record) => count + record.attempts.length, 0)}</span>
-                            </h3>
-                            {bucket !== 'active' && visibility.enabled && (bucket === 'review' ? attentionClearable : clearable) ? (
-                              <button
-                                type="button"
-                                onClick={() => clearActivity(bucket)}
-                                aria-label={bucket === 'review' ? 'Clear all dismissible needs-attention activity' : 'Clear all recent activity'}
-                              >
-                                Clear all
-                              </button>
-                            ) : null}
-                          </div>
-                          <ol>
-                            {matching.map((record) => (
-                              <TaskRow key={record.key} record={record} select={select} dismiss={visibility.enabled ? dismissRow : undefined} />
-                            ))}
-                          </ol>
-                        </section>
-                      ) : null;
-                    })
+                    modules.map(({ id, render }) => (id === 'history' ? null : <Fragment key={id}>{render()}</Fragment>))
                   ) : (
-                    <section className="task-centre-group">
-                      <div className="task-centre-group-heading">
-                        <h3>
-                          {view === 'active' ? 'Running' : view === 'review' ? 'Needs attention' : 'History'}
-                          <span>{filtered.length} records</span>
-                        </h3>
-                        {view === 'review' && visibility.enabled && attentionClearable ? (
-                          <button type="button" onClick={() => clearActivity('review')} aria-label="Clear all dismissible needs-attention activity">
-                            Clear all
-                          </button>
-                        ) : null}
-                      </div>
-                      <ol>
-                        {rows.map((record) => (
-                          <TaskRow
-                            key={record.key}
-                            record={record}
-                            select={select}
-                            dismiss={visibility.enabled && view !== 'history' ? dismissRow : undefined}
-                          />
-                        ))}
-                      </ol>
-                    </section>
+                    group(
+                      view === 'active' ? 'Running' : view === 'review' ? 'Needs attention' : 'History',
+                      `${filtered.length} records`,
+                      rows,
+                      view === 'review' ? view : null,
+                      view !== 'history',
+                    )
                   )
                 ) : (
-                  <div className="task-centre-empty">
+                  <div part="empty" className="task-centre-empty">
                     <IconCheck size={26} aria-hidden="true" />
-                    <h3>
-                      {query.trim() || activeFilters
-                        ? 'No matching operations'
-                        : reading
-                          ? 'Reading operations'
-                          : unavailable
-                            ? 'No activity to show'
-                            : view === 'active'
-                              ? 'Nothing running'
-                              : view === 'review'
-                                ? 'Nothing needs attention'
-                                : view === 'history'
-                                  ? 'No recorded operations'
-                                  : 'No recent activity'}
-                    </h3>
+                    <h3>{emptyTitle(view)}</h3>
                     <p>
                       {query.trim() || activeFilters
                         ? 'Try another search or clear the filters.'
@@ -812,10 +912,10 @@ export function DesktopTaskPanel({
                     </p>
                   </div>
                 )}
-                {rows.length && !counts.active && view === 'all' && !unavailable && !reading ? (
+                {!shown && rows.length && !counts.active && view === 'all' && !unavailable && !reading ? (
                   <p className="task-centre-idle">Nothing running</p>
                 ) : null}
-                {view === 'history' ? <p className="task-centre-retention">App history retains up to 300 operations for 30 days.</p> : null}
+                {!shown && view === 'history' ? <p className="task-centre-retention">App history retains up to 300 operations for 30 days.</p> : null}
               </>
             )}
           </ActivityStage>
