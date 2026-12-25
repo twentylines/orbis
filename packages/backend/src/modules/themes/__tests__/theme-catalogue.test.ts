@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Request, Response } from 'express';
+import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/backup-maintenance';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -53,8 +55,8 @@ afterEach(async () => {
 });
 
 it('is not there unless one is configured', async () => {
-  vi.stubEnv('ORBIS_THEME_CATALOGUE', '');
   const { store } = start('');
+  vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
   const service = new ThemeCatalogueService(store, logger);
   expect(await service.list()).toEqual({ available: false, problem: null, themes: [] });
   await expect(service.install('hills')).rejects.toThrow('There is no theme store.');
@@ -183,5 +185,63 @@ it('works the same over the network, and never leads from there to the disk', as
   } finally {
     server.close();
   }
-  expect(() => start('http://example.com/catalogue.json')).toThrow('https://');
+});
+
+it.each([
+  ['not an address', undefined, 'https:// or file://'],
+  ['http://example.com/catalogue.json', undefined, 'https:// or file://'],
+  [undefined, 'bm90IGEga2V5', 'ORBIS_THEME_CATALOGUE_KEY is not a public key.'],
+  [undefined, '', 'only used together'],
+])('stays off and says why when its settings are wrong: %s %s', async (address, publicKey, reason) => {
+  const { store } = start(address);
+  if (publicKey !== undefined) vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', publicKey);
+  const service = new ThemeCatalogueService(store, logger);
+  service.onApplicationBootstrap();
+  expect(await service.list()).toEqual({ available: false, problem: expect.stringContaining(reason), themes: [] });
+  await expect(service.install('hills')).rejects.toThrow('The theme store is off.');
+});
+
+it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow download of %s, and stores nothing meanwhile', async (slow) => {
+  let answer: () => void = () => undefined;
+  let asked: () => void = () => undefined;
+  const stalled = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const server = http.createServer((request, response) => {
+    void fs.readFile(path.join(shop, path.basename(request.url ?? ''))).then((bytes) => {
+      if (!request.url?.endsWith(slow)) return void response.end(bytes);
+      answer = () => void response.end(bytes);
+      asked();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { service, store } = start(`http://127.0.0.1:${(server.address() as AddressInfo).port}/catalogue.json`);
+  try {
+    const next = vi.fn();
+    const response = { setHeader: vi.fn(), once: vi.fn() } as unknown as Response;
+    backupMaintenanceMiddleware({ method: 'POST', originalUrl: '/api/themes/catalogue/hills' } as Request, response, next);
+    expect(next).toHaveBeenCalled();
+    const installing = service.install('hills').then(
+      () => 'installed',
+      (error: Error) => error.message,
+    );
+    await stalled;
+    const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
+    try {
+      answer();
+      expect(await installing).toBe('Orbis is finishing something. Nothing was changed. Try again shortly.');
+      expect((await store.installed()).themes).toEqual([]);
+    } finally {
+      release();
+    }
+    const again = service.install('hills');
+    await vi.waitFor(async () => {
+      answer();
+      expect((await store.installed()).themes).toHaveLength(1);
+    });
+    await again;
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });

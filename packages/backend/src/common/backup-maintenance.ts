@@ -151,6 +151,8 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     (['GET', 'HEAD'].includes(request.method) || /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
   )
     return next();
+  // The theme store may answer slowly. What changes because of it passes this gate on its own.
+  if (!backupMaintenanceActive() && /^\/api\/themes\/catalogue(?:\/[^/]+)?\/?$/.test(pathname)) return next();
   // An AI request makes its own requests, and each of those passes this gate.
   if (/^\/api\/mcp\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.

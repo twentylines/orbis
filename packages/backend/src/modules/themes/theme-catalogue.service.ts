@@ -61,14 +61,15 @@ export type Catalogue = typeof catalogueSchema.infer;
 const envelopeSchema = type({ signed: 'string', signature: 'string <= 200' });
 
 class StoreProblem extends Error {}
+class Busy extends StoreProblem {}
 const unreachable = 'The theme store cannot be reached. Try again later.';
 
 type Entry = Catalogue['themes'][number];
 
 @Injectable()
 export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDestroy {
-  private readonly source = readSource(process.env.ORBIS_THEME_CATALOGUE, process.env.ORBIS_THEME_CATALOGUE_KEY);
   private known?: Catalogue;
+  private readonly source: Source | null = null;
   private problem: string | null = null;
   private readAt = 0;
   private reading?: Promise<void>;
@@ -77,16 +78,19 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   constructor(
     private readonly store: ThemeStoreService,
     private readonly logger: LoggerService,
-  ) {}
+  ) {
+    try {
+      this.source = readSource(process.env.ORBIS_THEME_CATALOGUE, process.env.ORBIS_THEME_CATALOGUE_KEY);
+    } catch (error) {
+      this.problem = `The theme store is off. ${error instanceof StoreProblem ? error.message : 'Its settings cannot be read.'}`;
+      this.logger.warn(this.problem);
+    }
+  }
 
   onApplicationBootstrap() {
     if (!this.source) return;
-    const look = () => {
-      const release = enterBackupMutation('theme catalogue');
-      if (release) void this.refresh().finally(release);
-    };
-    look();
-    this.timer = setInterval(look, lookEvery);
+    void this.refresh();
+    this.timer = setInterval(() => void this.refresh(), lookEvery);
     this.timer.unref();
   }
 
@@ -100,14 +104,15 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       .then(
         () => {
           this.problem = null;
+          this.readAt = Date.now();
         },
         (error) => {
+          if (!(error instanceof Busy)) this.readAt = Date.now();
           this.problem = error instanceof StoreProblem ? error.message : unreachable;
           this.logger.warn('The theme catalogue could not be read. The last one stays.', error);
         },
       )
       .finally(() => {
-        this.readAt = Date.now();
         this.reading = undefined;
       });
     await this.reading;
@@ -118,6 +123,22 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     if (!verify(null, Buffer.from(signedAs + envelope.signed), key, Buffer.from(envelope.signature, 'base64')))
       throw new StoreProblem('The theme store could not prove that it is genuine, so nothing of it is used.');
     const catalogue = catalogueSchema.assert(JSON.parse(envelope.signed));
+    await this.changing('theme catalogue', () => this.adopt(catalogue, keyText));
+    this.known = catalogue;
+  }
+
+  /** A download may take long, so a reset or restore only ever waits for what is written. */
+  private async changing<T>(operation: string, work: () => Promise<T>): Promise<T> {
+    const release = enterBackupMutation(operation);
+    if (!release) throw new Busy('Orbis is finishing something. Nothing was changed. Try again shortly.');
+    try {
+      return await work();
+    } finally {
+      release();
+    }
+  }
+
+  private async adopt(catalogue: Catalogue, keyText: string) {
     await this.store.change(async (state, commit) => {
       if (state.catalogue?.key === keyText && catalogue.issue < state.catalogue.issue)
         throw new StoreProblem('The theme store answered with an older list than before, so it is not used.');
@@ -130,7 +151,6 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       const next = { ...state, themes, catalogue: { key: keyText, issue: catalogue.issue } };
       if (!sameJson(next, state)) await commit(next);
     });
-    this.known = catalogue;
   }
 
   /** The newest version for this Orbis, or why there is none. */
@@ -145,7 +165,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   }
 
   async list() {
-    if (!this.source) return { available: false, problem: null, themes: [] };
+    if (!this.source) return { available: false, problem: this.problem, themes: [] };
     await this.refresh();
     const installed = new Map((await this.store.installed()).themes.map((theme) => [theme.id, theme.version]));
     return {
@@ -177,7 +197,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   }
 
   async install(id: string) {
-    if (!this.source) throw new NotFoundException('There is no theme store.');
+    if (!this.source) throw this.problem ? new ServiceUnavailableException(this.problem) : new NotFoundException('There is no theme store.');
     await this.refresh();
     if (!this.known) throw new ServiceUnavailableException(this.problem ?? unreachable);
     const entry = this.known.themes.find((theme) => theme.id === id && theme.kind === 'theme');
@@ -197,7 +217,9 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     const files = await readPackage(bytes).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
-    return this.store.install(files, 'catalogue', { id, version: newest.version });
+    return this.changing('theme from the store', () => this.store.install(files, 'catalogue', { id, version: newest.version })).catch((error) => {
+      throw error instanceof Busy ? new ServiceUnavailableException(error.message) : error;
+    });
   }
 }
 
@@ -207,11 +229,14 @@ const reasonFor = ({ withdrawn }: Catalogue, id: string, version: string) =>
 type Source = { url: URL; key: KeyObject; keyText: string };
 
 function readSource(address: string | undefined, keyText: string | undefined): Source | null {
-  if (!address || !keyText) return null;
-  const url = new URL(address);
-  if (!isAllowed(url)) throw new Error('ORBIS_THEME_CATALOGUE has to start with https:// or file://.');
+  if (!address && !keyText) return null;
+  if (!address || !keyText) throw new StoreProblem('ORBIS_THEME_CATALOGUE and ORBIS_THEME_CATALOGUE_KEY are only used together.');
+  const url = URL.parse(address);
+  if (!url || !isAllowed(url)) throw new StoreProblem('ORBIS_THEME_CATALOGUE has to be an address that starts with https:// or file://.');
   // The fixed beginning of every Ed25519 public key in SPKI form.
-  const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(keyText, 'base64')]);
+  const raw = Buffer.from(keyText, 'base64');
+  if (raw.length !== 32) throw new StoreProblem('ORBIS_THEME_CATALOGUE_KEY is not a public key.');
+  const der = Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), raw]);
   return { url, key: createPublicKey({ key: der, format: 'der', type: 'spki' }), keyText };
 }
 
