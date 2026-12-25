@@ -433,7 +433,11 @@ export function ClusterSettings() {
         </ClusterSection>
       )}
       {canManage && pairingOpen ? (
-        <ClusterSection id="pair" title="Pair a server" description="Pairing lets this server see the other one, manage its apps and update it.">
+        <ClusterSection
+          id="pair"
+          title="Pair a server"
+          description="Pairing lets this server see the other one, manage its apps and update it. Anyone signed in on the other server can see the names and addresses of this server’s apps."
+        >
           <form className="cluster-settings-form cluster-pair-form" onSubmit={pair}>
             <p>On the other server, open Settings, Cluster and create a pairing code. Then enter its address and the code here.</p>
             {pairingAccess.data?.available ? null : (

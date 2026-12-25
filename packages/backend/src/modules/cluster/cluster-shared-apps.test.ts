@@ -103,16 +103,21 @@ it('lets a member open the apps of its admin server, and never tells a setting o
   await expect(member.service.read(adminId, 'telemetry', {}, boss)).rejects.toThrow('Only the cluster admin server');
 });
 
-it('shows them to administrators only', async () => {
+it('shows the list to signed-in accounts without granting control and hides it from guests', async () => {
   await admin.shared.share();
-  for (const viewer of [undefined, {}, { operator: false }]) {
-    expect(await member.service.describe(viewer)).not.toHaveProperty('admin.apps');
-    await expect(member.service.read(adminId, 'apps', {}, viewer)).rejects.toThrow('Only an administrator');
+  expect(await member.service.describe()).not.toHaveProperty('admin.apps');
+  await expect(member.service.read(adminId, 'apps')).rejects.toThrow('Sign in');
+  for (const viewer of [{}, { operator: false }, boss]) {
+    expect(await member.service.describe(viewer)).toHaveProperty('admin.apps', true);
+    const inventory = await member.service.read(adminId, 'apps', {}, viewer);
+    expect(inventory).toMatchObject({ installed: [{ info: { name: 'photos' } }] });
+    expect(inventory).not.toHaveProperty('actions');
   }
+  await expect(member.service.command(adminId, 'update-apps')).rejects.toThrow('Use the admin server');
   access.status.mockResolvedValue(fromAny({ mode: 'tailscale', dashboardUrl: 'https://attic.fixture-tailnet.ts.net/' }));
   const paired = new ClusterPlatformAccessService(member.state, access, member.shared);
   const list = vi.spyOn(member.shared, 'privateAccess');
-  expect(await paired.paired(undefined, { operator: false })).toEqual({ version: 1, servers: {} });
+  expect(await paired.paired(undefined)).toEqual({ version: 1, servers: {} });
   expect(list).not.toHaveBeenCalled();
 });
 
@@ -262,6 +267,7 @@ it('says since when the other server is away, in both directions and after a res
 
 it('keeps nothing of an ended pairing, not even from an answer that comes late', async () => {
   await admin.service.read(memberId, 'apps');
+  const before = await admin.service.describe(boss);
   const again = '2'.repeat(64);
   const renew = () =>
     admin.state.transaction((state) => {
@@ -274,6 +280,7 @@ it('keeps nothing of an ended pairing, not even from an answer that comes late',
     return answer;
   };
   await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('changed');
+  expect((await admin.service.describe(boss)).servers[1]).not.toEqual(before.servers[1]);
   peer = async () => Promise.reject(away());
   expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [], offline: {} });
 });
@@ -286,14 +293,14 @@ it('checks what a member answers before anybody sees it', async () => {
   const good = JSON.parse(JSON.stringify(await member.shared.inventory()));
   for (const wrong of [null, [], {}, { installed: {} }, { installed: [] }, { ...good, omitted: -1 }])
     await expect(answer(wrong)).rejects.toThrow('cannot be read');
-  expect(await answer({ ...good, installed: [...good.installed, { app: {} }], actions: ['start', 7], offline: { since: 1 } })).toEqual({
+  expect(await answer({ ...good, installed: [...good.installed, { app: {} }], actions: ['start', 7, 'unknown'], offline: { since: 1 } })).toEqual({
     ...good,
     actions: ['start'],
     omitted: 1,
   });
 });
 
-it('accepts no changed answer, and no unsigned one over plain HTTP from a server that signs', async () => {
+it('accepts no changed answer, and no unsigned one over plain HTTP even on the first read', async () => {
   const real = peer;
   peer = async (body, headers) => ({ ...((await real(body, headers)) as Body), payload: '{"installed":[],"addresses":{}}' });
   await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
@@ -303,11 +310,13 @@ it('accepts no changed answer, and no unsigned one over plain HTTP from a server
     return real(rest, { ...headers, ...signedHeaders(adminId, secret, JSON.stringify(rest)) });
   };
   peer = unsigned;
-  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}] });
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('unsigned reply');
   peer = real;
   await admin.service.read(memberId, 'apps');
   peer = unsigned;
-  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('not signed any more');
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('unsigned reply');
+  await change('https://192.168.1.2');
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}] });
 });
 
 it('asks a member once for a reading that several browsers want at the same moment', async () => {
@@ -333,7 +342,7 @@ it('gives a member the private addresses of the admin server on the same tailnet
   await admin.shared.share();
   const paired = new ClusterPlatformAccessService(member.state, access, member.shared);
   access.status.mockResolvedValue(status('attic'));
-  expect(await paired.paired(undefined, boss)).toEqual({
+  expect(await paired.paired(undefined, { operator: false })).toEqual({
     version: 1,
     servers: { [adminId]: { dashboardUrl: 'https://hades.fixture-tailnet.ts.net/', apps: { 'photos:store': photos } } },
   });

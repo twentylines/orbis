@@ -403,7 +403,7 @@ export function PairedServerApps({ servers, filters }: { servers: ClusterServer[
   const lists = useClusterApps(servers);
   const docker = useQueries({
     queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'docker-apps'],
+      queryKey: ['cluster-server', server.id, 'docker-apps', server.pairing],
       queryFn: () => clusterRequest<DockerApps>(`/servers/${encodeURIComponent(server.id)}/read/docker-apps`),
       enabled: visible && admin,
       refetchInterval: 30_000,

@@ -19,8 +19,8 @@ export type UpdateStatus = {
   job?: { state: string; targetTag: string; message?: string };
 };
 
-export const updateStatusQuery = (serverId: string) => ({
-  queryKey: ['cluster-server', serverId, 'update-status'],
+export const updateStatusQuery = ({ id: serverId, pairing }: ClusterServer) => ({
+  queryKey: ['cluster-server', serverId, 'update-status', pairing],
   queryFn: () => clusterRequest<UpdateStatus>(`/servers/${encodeURIComponent(serverId)}/read/update-status`),
   refetchIntervalInBackground: false,
   staleTime: 29_000,
@@ -64,11 +64,11 @@ export function useServerStates(servers: ClusterServer[]) {
   const visible = useWindowVisible();
   const admin = useCluster().data?.role === 'admin';
   const apps = useQueries({
-    queries: servers.map((server) => ({ ...serverAppsQuery(server.id), enabled: visible && !server.local, refetchInterval: 30_000, retry: 1 })),
+    queries: servers.map((server) => ({ ...serverAppsQuery(server), enabled: visible && !server.local, refetchInterval: 30_000, retry: 1 })),
   });
   const updates = useQueries({
     queries: servers.map((server) => ({
-      ...updateStatusQuery(server.id),
+      ...updateStatusQuery(server),
       enabled: visible && admin && !server.local,
       refetchInterval: 30_000,
     })),

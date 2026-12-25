@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Cluster, ClusterServer } from './cluster';
 import { pairedServers } from './cluster-data';
-import { clusterApp, pairedDashboard, type ClusterManagedApp, type ServerApps } from './paired-apps';
+import { clusterApp, pairedDashboard, pairedPinIsGone, serverAppsQuery, type ClusterManagedApp, type ServerApps } from './paired-apps';
 import { serverState } from './server-state';
 
 const hades: ClusterServer = { id: 'hades', name: 'Hades', url: 'https://192.168.0.20', role: 'member', local: false };
@@ -109,6 +109,23 @@ describe('opening apps of paired servers', () => {
 
 describe('paired servers', () => {
   const cluster = (values: Partial<Cluster>): Cluster => ({ id: 'c', name: 'C', role: 'admin', localId: 'home', servers: [home, hades], ...values });
+  test('does not reuse the last list after pairing the same server at the same address', () => {
+    const paired = (pairing: string) =>
+      pairedServers(cluster({ role: 'member', admin: { id: 'hades', name: 'Hades', apps: true, pairing } }))[0] as ClusterServer;
+    expect(serverAppsQuery(paired('first')).queryKey).not.toEqual(serverAppsQuery(paired('second')).queryKey);
+  });
+  test('retains remote pins until removal or a complete live list confirms absence', () => {
+    const pin = 'hades/photos:store';
+    const list = { server: hades, inventory, stale: false };
+    expect(pairedPinIsGone(pin, undefined, [])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({ role: 'member', servers: [home], admin: { id: 'hades', name: 'Hades' } }), [])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [{ ...list, stale: true }])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [{ ...list, inventory: { ...inventory, omitted: 1 } }])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [{ ...list, inventory: { ...inventory, installed: [entry()] } }])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [list])).toBe(true);
+    expect(pairedPinIsGone(pin, cluster({ servers: [home] }), [])).toBe(true);
+  });
   test('the admin server knows its members, a member only an admin server that shares its apps', () => {
     expect(pairedServers(cluster({})).map(({ id }) => id)).toEqual(['hades']);
     const member = { role: 'member' as const, servers: [home] };

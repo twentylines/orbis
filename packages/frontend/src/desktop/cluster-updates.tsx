@@ -52,7 +52,7 @@ export function ClusterUpdates() {
   const servers = (cluster.data?.servers ?? []).filter((server) => cluster.merged || server.id === cluster.selectedId);
   const appInventories = useQueries({
     queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'apps'],
+      queryKey: ['cluster-server', server.id, 'apps', server.pairing],
       queryFn: () => read<AppUpdates>(server.id, 'apps'),
       enabled: visible,
       refetchOnMount: 'always',
@@ -64,7 +64,7 @@ export function ClusterUpdates() {
   });
   const statuses = useQueries({
     queries: servers.map((server) => ({
-      ...updateStatusQuery(server.id),
+      ...updateStatusQuery(server),
       enabled: visible,
       refetchOnMount: 'always' as const,
       refetchInterval: (query: Query<UpdateStatus>) => (isUpdatingOrbis(query.state.data) ? 4000 : 30_000),
@@ -76,7 +76,7 @@ export function ClusterUpdates() {
     .join();
   const inventories = useQueries({
     queries: servers.map((server) => ({
-      queryKey: [...updateKey, server.id],
+      queryKey: [...updateKey, server.id, server.pairing],
       queryFn: async (): Promise<Inventory> => {
         const [build, releaseResult] = await Promise.all([
           read<Inventory['build']>(server.id, 'build'),
@@ -146,7 +146,7 @@ export function ClusterUpdates() {
   // The question names these servers, so it is asked again when they are no longer the same.
   const reviewed = appSections
     .filter((entry) => entry.available)
-    .map(({ server }) => server.id)
+    .map(({ server }) => server.pairing ?? server.id)
     .join();
   useEffect(() => {
     if (confirmApps !== undefined && confirmApps !== reviewed) setConfirmApps(undefined);

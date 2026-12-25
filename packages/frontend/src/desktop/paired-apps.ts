@@ -48,8 +48,8 @@ export type ClusterApp = {
   reason?: string;
 };
 
-export const serverAppsQuery = (serverId: string) => ({
-  queryKey: ['cluster-server', serverId, 'apps'],
+export const serverAppsQuery = ({ id: serverId, pairing }: ClusterServer) => ({
+  queryKey: ['cluster-server', serverId, 'apps', pairing],
   queryFn: () => clusterRequest<ServerApps>(`/servers/${encodeURIComponent(serverId)}/read/apps`),
   refetchIntervalInBackground: false,
   staleTime: 29_000,
@@ -164,7 +164,7 @@ export function useClusterApps(servers: ClusterServer[], needed = true) {
   const browser = useBrowser(enabled && servers.some((server) => !server.local));
   const queries = useQueries({
     queries: servers.map((server) => ({
-      ...serverAppsQuery(server.id),
+      ...serverAppsQuery(server),
       enabled,
       refetchInterval: ({ state }: Query<ServerApps>) =>
         state.data?.installed.some(({ app }) => !['running', 'stopped', 'missing'].includes(app.status)) ? 5000 : 30_000,

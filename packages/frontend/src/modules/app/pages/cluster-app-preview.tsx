@@ -33,7 +33,7 @@ export default function ClusterAppPreview() {
   if (!server || !appId || !storeId) return <UnavailablePreview>This server is no longer paired.</UnavailablePreview>;
   const urn = `${appId}:${storeId}`;
   // Going from one app to another must not carry over an open question.
-  return <PairedAppPreview key={`${server.id}/${urn}`} server={server} urn={urn} />;
+  return <PairedAppPreview key={`${server.pairing ?? server.id}/${urn}`} server={server} urn={urn} />;
 }
 
 function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string }) {
@@ -47,7 +47,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const { access, paired } = browser;
   const [state] = useServerStates([server]);
   const inventory = useSuspenseQuery({
-    ...serverAppsQuery(server.id),
+    ...serverAppsQuery(server),
     refetchInterval: ({ state }) => {
       if (!visible) return false;
       const status = state.data?.installed.find(({ info }) => info.urn === urn)?.app.status;

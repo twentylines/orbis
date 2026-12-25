@@ -6,7 +6,7 @@ import type { Cluster, ClusterServer } from './cluster';
 export function pairedServers(cluster: Cluster | undefined): ClusterServer[] {
   if (cluster?.role === 'admin') return cluster.servers.filter((server) => !server.local);
   const admin = cluster?.role === 'member' && cluster.admin?.apps ? cluster.admin : undefined;
-  return admin ? [{ id: admin.id, name: admin.name, url: '', role: 'admin', local: false }] : [];
+  return admin ? [{ id: admin.id, name: admin.name, pairing: admin.pairing, url: '', role: 'admin', local: false }] : [];
 }
 
 export function useServerPath() {

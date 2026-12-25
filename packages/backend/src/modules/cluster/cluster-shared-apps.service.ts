@@ -21,6 +21,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { SSEService } from '@/core/sse/sse.service';
 import { AppsService } from '../apps/apps.service';
 import { PlatformAccessService } from '../platform-access/platform-access.service';
+import { clusterAppActions } from './cluster-app.schema';
 import { pairingId } from './cluster-certificate';
 import { type ClusterState, ClusterStateService } from './cluster-state.service';
 import { ClusterNotCarriedOutException, privateAddress } from './cluster-transport';
@@ -37,7 +38,7 @@ const maximumApps = 1000;
 export type Viewer = { operator?: boolean } | undefined;
 
 /** Who may see the names and addresses of the admin server's apps on a member. */
-export const maySeeAdminApps = (viewer: Viewer) => viewer?.operator === true;
+export const maySeeAdminApps = (viewer: Viewer) => Boolean(viewer);
 
 /** An address that is not set can be empty. */
 const hostname = type(/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/i).or("''");
@@ -107,7 +108,11 @@ function readInventory(value: unknown): Inventory | undefined {
     installed,
     addresses: Object.fromEntries(Object.entries(address).flatMap(([key, allowed]) => (allowed.allows(offered[key]) ? [[key, offered[key]]] : []))),
     ...(Array.isArray(value.actions)
-      ? { actions: value.actions.slice(0, 32).filter((action): action is string => typeof action === 'string' && action.length <= 32) }
+      ? {
+          actions: value.actions
+            .slice(0, 32)
+            .filter((action): action is string => action === 'logs' || clusterAppActions.some((known) => action === known)),
+        }
       : {}),
     ...(missing ? { omitted: missing } : {}),
   };
@@ -121,8 +126,6 @@ function readInventory(value: unknown): Inventory | undefined {
 export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   private readonly paused = new Map<string, number>();
   private readonly seen = new Map<string, { at: number; inventory: Inventory }>();
-  /** Over plain HTTP, a pairing whose answers were signed once never gets by without a signature again. */
-  private readonly signing = new Set<string>();
   private received?: Promise<Saved | undefined>;
   private timer?: NodeJS.Timeout;
   private changes?: Subscription;
@@ -311,6 +314,8 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async forgetEnded(state: ClusterState) {
+    const current = new Set(state.peers.map((peer) => pairingId(state.id, peer.id, peer.secret)));
+    for (const pairing of this.seen.keys()) if (!current.has(pairing)) this.seen.delete(pairing);
     const saved = await this.load();
     if (!saved || (await this.current(state)) || (await this.load()) !== saved) return;
     this.received = Promise.resolve(undefined);
@@ -331,7 +336,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   async read(id: string, viewer?: Viewer): Promise<Inventory> {
     const state = await this.state.read();
     if (state.role === 'member' && id === state.admin?.id) {
-      if (!maySeeAdminApps(viewer)) throw new ForbiddenException(`Only an administrator can see the apps of ${state.admin.name} here.`);
+      if (!maySeeAdminApps(viewer)) throw new ForbiddenException(`Sign in to see the apps of ${state.admin.name}.`);
       const saved = await this.current(state);
       if (!saved) throw new ServiceUnavailableException(`${state.admin.name} has not sent its apps yet. They appear here by themselves.`);
       const { actions: _, ...inventory } = saved.inventory;
@@ -340,38 +345,23 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
     if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const pairing = this.pairing(state, id);
     try {
-      const secure = Boolean(state.peers.find((peer) => peer.id === id)?.url.startsWith('https:'));
-      const inventory = await this.ask(id, pairing, secure);
+      const { answer } = await this.state.ask(id, { action: 'read', resource: 'apps', params: {} }, pairing);
+      const inventory = readInventory(answer);
+      if (!inventory) throw new BadGatewayException('The paired server sent an app list that cannot be read. Update Orbis on it, then try again.');
       if (this.pairing(await this.state.read(), id) !== pairing) throw new NotFoundException('The pairing with this server changed.');
       this.seen.set(pairing, { at: Date.now(), inventory });
       return inventory;
     } catch (error) {
-      const last = this.seen.get(pairing);
       const away = error instanceof ClusterNotCarriedOutException ? error.kind === 'unreachable' : error instanceof ServiceUnavailableException;
-      if (!away) throw error;
+      if (!away || this.pairing(await this.state.read(), id) !== pairing) throw error;
+      const last = this.seen.get(pairing);
       return { ...(last?.inventory ?? { installed: [], addresses: {} }), actions: [], offline: last ? { since: last.at } : {} };
     }
   }
 
   private pairing(state: ClusterState, id: string) {
-    const pairings = new Map(state.peers.map((peer) => [peer.id, pairingId(state.id, peer.id, peer.secret)]));
-    const current = new Set(pairings.values());
-    for (const ended of [...this.seen.keys(), ...this.signing].filter((pairing) => !current.has(pairing))) {
-      this.seen.delete(ended);
-      this.signing.delete(ended);
-    }
-    const pairing = pairings.get(id);
-    if (!pairing) throw new NotFoundException('Paired server not found.');
-    return pairing;
-  }
-
-  private async ask(id: string, pairing: string, secure: boolean) {
-    const { answer, signed } = await this.state.ask(id, { action: 'read', resource: 'apps', params: {} }, pairing);
-    if (signed) this.signing.add(pairing);
-    else if (!secure && this.signing.has(pairing))
-      throw new BadGatewayException('The answer of the paired server is not signed any more. Remove the server and pair it again over HTTPS.');
-    const inventory = readInventory(answer);
-    if (!inventory) throw new BadGatewayException('The paired server sent an app list that cannot be read. Update Orbis on it, then try again.');
-    return inventory;
+    const peer = state.peers.find((entry) => entry.id === id);
+    if (!peer) throw new NotFoundException('Paired server not found.');
+    return pairingId(state.id, id, peer.secret);
   }
 }

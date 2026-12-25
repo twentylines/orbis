@@ -113,8 +113,11 @@ export class ClusterStateService {
   /** Like `send`, but asks the paired server to sign its answer. An older Orbis answers without a signature. */
   async ask(id: string, body: object, pairing: string): Promise<{ answer: unknown; signed: boolean }> {
     const signedBody = { ...body, signed: true };
-    const { answer, envelope, context } = await this.request<unknown>(id, signedBody, pairing);
-    if (!isRecord(answer) || answer.protocol !== ANSWER_PROTOCOL) return { answer, signed: false };
+    const { answer, envelope, context, secure } = await this.request<unknown>(id, signedBody, pairing);
+    if (!isRecord(answer) || answer.protocol !== ANSWER_PROTOCOL) {
+      if (!secure) throw new BadGatewayException('The paired server sent an unsigned reply. Update Orbis there or pair again over HTTPS.');
+      return { answer, signed: false };
+    }
     const verified = verifyAnswer(ANSWER_PROTOCOL, answer, context, envelope);
     if (verified === null)
       throw new BadGatewayException('The answer of the paired server could not be verified. Check the connection, then try again.');
@@ -136,7 +139,12 @@ export class ClusterStateService {
       peer.insecureLan,
       pairedClusterCertificate(state.id, peer),
     );
-    return { answer, envelope, context: { adminId: state.id, memberId: id, nonce: headers['x-orbis-nonce'], secret: peer.secret } };
+    return {
+      answer,
+      envelope,
+      secure: peer.url.startsWith('https:'),
+      context: { adminId: state.id, memberId: id, nonce: headers['x-orbis-nonce'], secret: peer.secret },
+    };
   }
 
   async describe() {
@@ -146,10 +154,13 @@ export class ClusterStateService {
       localId: state.id,
       name: state.name,
       role: state.role,
-      ...(state.admin ? { admin: { id: state.admin.id, name: state.admin.name } } : {}),
+      ...(state.admin
+        ? { admin: { id: state.admin.id, name: state.admin.name, pairing: pairingId(state.admin.id, state.id, state.admin.secret) } }
+        : {}),
       servers: [
         { id: state.id, name: state.serverName, url: '', role: state.role === 'admin' ? 'admin' : 'member', local: true },
-        ...state.peers.map(({ id, name, url, tls }) => ({
+        ...state.peers.map(({ id, name, url, tls, secret }) => ({
+          pairing: pairingId(state.id, id, secret),
           id,
           name,
           url,
