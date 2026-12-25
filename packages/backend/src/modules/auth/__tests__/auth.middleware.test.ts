@@ -249,6 +249,9 @@ it('limits download grants to known attachment routes and expires pending grants
   const path = nativeDownloadPath({ kind: 'settings', id });
   expect(path).toBe(`/api/system-backups/settings-bundles/${id}/download`);
   expect(nativeDownloadPath({ kind: 'capture', id })).toBe(`/api/system-backups/capsules/${id}/download`);
+  const taken = nativeDownloadPath({ kind: 'history', id });
+  expect(taken).toBe(`/api/system-backups/history/taken/${id}/download`);
+  expect(nativeDownloadRequestPath(taken)).toBe(taken);
   expect(nativeDownloadPath({ kind: 'backup', id: '../settings' })).toBeUndefined();
   expect(nativeDownloadPath({ kind: 'other', id })).toBeUndefined();
   const appPath = '/api/backups/media:catalogue/2026-12-04T06:11:12.tar.gz/download';

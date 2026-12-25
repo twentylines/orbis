@@ -1,0 +1,124 @@
+import { checked, safeCount as count, uuidV4 as uuid } from '@/lib/checked';
+import { requestJson } from '@/lib/dashboard-json';
+import { type } from 'arktype';
+import { type BackupCredentials, backupRefusal, downloadBackup } from '../system-backups/backup-api';
+
+const time = 'number.integer > 0';
+const urn = 'string <= 511';
+const percent = type('number >= 0 & number <= 100').or('null');
+const work = {
+  id: uuid,
+  message: 'string <= 1024',
+  percent,
+  createdAt: time,
+  updatedAt: time,
+  notes: 'string[]',
+  status: "'running' | 'succeeded' | 'failed' | 'cancelled'",
+} as const;
+
+const scheduleSchema = type({
+  every: "'never' | 'day' | 'week'",
+  /** Counted from Sunday. */
+  day: '0 <= number.integer <= 6',
+  hour: '0 <= number.integer <= 23',
+  minute: '0 <= number.integer <= 59',
+});
+const momentSchema = type({
+  id: uuid,
+  at: time,
+  why: "'hand' | 'schedule' | 'update' | 'before' | string",
+  /** It holds Orbis and every app, so the whole server can go back to it. */
+  whole: 'boolean',
+  apps: type({ urn, complete: 'boolean' }).array(),
+});
+export const historySchema = type({ available: 'false' }).or({
+  available: 'true',
+  problem: 'string | null',
+  schedule: scheduleSchema,
+  next: type(time).or('null'),
+  run: type({ ...work, addedBytes: count }).or('null'),
+  moments: momentSchema.array(),
+  restore: type({
+    id: uuid,
+    moment: uuid,
+    app: type(urn).or('null'),
+    status: "'running' | 'succeeded' | 'rolled-back'",
+    message: 'string <= 1024',
+    percent,
+    canCancel: 'boolean',
+    updatedAt: time,
+  }).or('null'),
+});
+const takenSchema = type({ ...work, name: 'string', bytes: count });
+const folderSchema = type({
+  items: type({ name: 'string', kind: "'folder' | 'file' | 'link'", size: count, changed: 'number.integer' }).array(),
+  more: 'boolean',
+});
+const keySchema = type({ key: 'string > 0' });
+
+export type HistorySnapshot = typeof historySchema.infer;
+export type HistoryMoment = typeof momentSchema.infer;
+export type HistorySchedule = typeof scheduleSchema.infer;
+export type HistoryFolder = typeof folderSchema.infer;
+export type TakenFile = typeof takenSchema.infer;
+/** A place in a moment. Without an app it belongs to Orbis itself, where only media can be opened. */
+export type HistorySpot = { moment: string; app?: string; path: string };
+
+async function ask<T>(schema: (value: unknown) => T | type.errors, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const answer = await requestJson(`/api/system-backups/history${path}`, {
+    body,
+    signal,
+    refused: backupRefusal,
+    unreadable: 'The server response could not be read. Refresh and try again.',
+  });
+  return checked(schema, answer, 'The server returned an unsupported history. Refresh Orbis and try again.');
+}
+
+export const readHistory = (signal?: AbortSignal) => ask(historySchema, '', undefined, signal);
+export const addMoment = () => ask(historySchema, '', {});
+/** For a run that adds a moment, or a file that is being taken out. */
+export const cancelHistoryWork = (id: string) => ask(historySchema, `/${id}/cancel`, {});
+export const chooseSchedule = (schedule: HistorySchedule) => ask(historySchema, '/schedule', schedule);
+export const forgetMoment = (moment: string, credentials?: BackupCredentials) => ask(historySchema, '/forget', { moment, credentials });
+/** The whole server, or only the data of one app. */
+export const goBack = (moment: string, app?: string, credentials?: BackupCredentials) =>
+  ask(historySchema, '/back', { moment, app, confirmation: 'replace', credentials });
+export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
+export const readFolder = (spot: HistorySpot, signal?: AbortSignal) => ask(folderSchema, '/browse', spot, signal);
+
+const pause = (signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', stop);
+      resolve();
+    }, 700);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+
+/** Gets a file, or a folder as an archive, and lets the browser save it. Aborting ends the work on the server as well. */
+export async function takeOut(
+  spot: HistorySpot,
+  options: { credentials?: BackupCredentials; signal: AbortSignal; onProgress: (taken: TakenFile) => void; onError: (message: string) => void },
+) {
+  const { credentials, signal, onProgress, onError } = options;
+  let taken = await ask(takenSchema, '/take', { ...spot, credentials });
+  try {
+    while (taken.status === 'running') {
+      onProgress(taken);
+      await pause(signal);
+      taken = await ask(takenSchema, `/taken/${taken.id}`, undefined, signal);
+    }
+    signal.throwIfAborted();
+  } catch (error) {
+    if (signal.aborted) await cancelHistoryWork(taken.id).catch(() => undefined);
+    throw error;
+  }
+  if (taken.status !== 'succeeded') throw new Error(taken.message);
+  onProgress(taken);
+  return downloadBackup(taken.id, {}, onError, 'history');
+}

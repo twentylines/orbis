@@ -83,9 +83,14 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
         *start = snapshot.seconds().min(*start);
     }
     let mut reasons: HashMap<&str, &str> = HashMap::new();
+    // The part about Orbis says how many apps there were. A run that was cut short has fewer.
+    let mut expected: HashMap<&str, usize> = HashMap::new();
     for (name, snapshot) in &snapshots {
         let run = snapshot.tag("run:").unwrap_or_default();
         reasons.insert(run, snapshot.tag("why:").unwrap_or_default());
+        if let Some(apps) = snapshot.tag("apps:").and_then(|apps| apps.parse().ok()) {
+            expected.insert(run, apps);
+        }
         runs.entry((starts[run], run.to_owned())).or_default().push(json!({
             "id": name,
             "app": snapshot.tag("app:"),
@@ -98,8 +103,7 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
             "id": run,
             "at": at * 1000,
             "why": reasons.get(run.as_str()),
-            // The part about Orbis comes first, so a run without it was cut short.
-            "whole": parts.iter().any(|part| part["app"].is_null()),
+            "whole": expected.get(run.as_str()).is_some_and(|expected| *expected < parts.len()),
             "parts": parts,
         })
     };
@@ -191,6 +195,14 @@ impl Moment {
     pub fn tree(&self, app: Option<&str>) -> io::Result<&Id> {
         let missing = || refuse("This moment does not hold Orbis itself. Choose another one.");
         app.map_or_else(|| self.orbis.as_ref().ok_or_else(missing), |urn| self.app(urn))
+    }
+
+    /// Whether it has data of this app.
+    pub fn holds(&self, urn: &str) -> io::Result<bool> {
+        let Some(node) = tree::find(&self.repository, self.app(urn)?, Path::new("data"))? else {
+            return Ok(false);
+        };
+        tree::holds(&self.repository, &node.subtree()?)
     }
 
     fn text(&self, tree: &Id, name: &str) -> io::Result<Vec<u8>> {
@@ -315,7 +327,7 @@ fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::R
     if running {
         run.repository.flush()?;
     } else {
-        run.keep(Some(urn), read, &roots)?;
+        run.keep(Some(urn), None, read, &roots)?;
     }
     Ok(before)
 }
@@ -408,7 +420,8 @@ impl Run<'_> {
         Ok(read)
     }
 
-    fn keep(&mut self, app: Option<&str>, read: Read, paths: &Roots) -> io::Result<()> {
+    /// Either the part of one app, or that of Orbis with the number of all `apps`.
+    fn keep(&mut self, app: Option<&str>, apps: Option<usize>, read: Read, paths: &Roots) -> io::Result<()> {
         for note in read.notes {
             if self.backup.notes.len() < MOST_NOTES && !self.backup.notes.contains(&note) {
                 self.backup.notes.push(note);
@@ -422,6 +435,7 @@ impl Run<'_> {
         if read.unread > 0 {
             tags.push("incomplete".to_owned());
         }
+        tags.extend(apps.map(|apps| format!("apps:{apps}")));
         self.repository.keep(&Snapshot {
             time: moment::write(read.before.since, 0),
             tree: hex(read.before.tree),
@@ -513,7 +527,13 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     };
 
     // The long part. Nothing is stopped, and nobody is kept from changing an app.
-    let plan = worker.plan(run.backup, &run.data)?;
+    let plan = worker.plan(run.backup, &run.data)?.all_there()?;
+    let place = run.data.clone();
+    let there_now = |plan: &Plan| {
+        let there = plan.stages.iter().filter(|urn| backup::has_data(&place, urn));
+        BTreeSet::from_iter(there.cloned())
+    };
+    let mut there = there_now(&plan);
     if run.backup.total.is_none() {
         let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
         let all = apps.chain(run.of_orbis()).map(|(_, path)| files::real(&path));
@@ -533,7 +553,8 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     run.backup.step = "database".to_owned();
     run.backup.done = run.done;
     run.backup.total = Some(run.done);
-    let plan = worker.plan(run.backup, &run.data)?;
+    let plan = worker.plan(run.backup, &run.data)?.all_there()?;
+    there.extend(there_now(&plan));
     run.backup.notes.clone_from(&plan.notes);
     store.save(run.backup)?;
     let dump = Database::of(worker.docker, &worker.root)?.dump(&run.backup.id, false)?;
@@ -547,9 +568,10 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     // What describes the apps is read. From here on only their own data has to stand still.
     let mut waiting: Vec<&str> = plan.stages.iter().map(String::as_str).collect();
     pause.only(None, &waiting)?;
-    run.keep(None, read?, &roots)?;
+    run.keep(None, Some(plan.stages.len()), read?, &roots)?;
 
     run.backup.step = "apps".to_owned();
+    let mut gone = Vec::new();
     for urn in &plan.stages {
         pause.only(Some(urn), &waiting)?;
         // It may have been started, stopped or recreated since this began.
@@ -573,11 +595,16 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         waiting.remove(0);
         pause.only(None, &waiting)?;
         match read? {
-            Ok(read) => run.keep(Some(urn), read, &roots)?,
+            // A disk that went away in the meantime looks as if the app had deleted everything.
+            Ok(_) if there.contains(urn) && !backup::has_data(&run.data, urn) => gone.push(urn.as_str()),
+            Ok(read) => run.keep(Some(urn), None, read, &roots)?,
             Err(note) => run.backup.notes.push(note),
         }
     }
     pause.check()?;
+    if !gone.is_empty() {
+        return Err(backup::lost(&gone, &run.data));
+    }
     run.backup.size = run.repository.stored;
     Ok(())
 }

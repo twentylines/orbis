@@ -525,6 +525,16 @@ pub fn read(repository: &Repository, node: &Node, mut out: impl Write) -> io::Re
     Ok(())
 }
 
+/// Whether more than empty directories is below this.
+pub fn holds(repository: &Repository, tree: &Id) -> io::Result<bool> {
+    for node in list(repository, tree)? {
+        if node.kind != "dir" || holds(repository, &node.subtree()?)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// How much all files below this hold.
 pub fn size(repository: &Repository, tree: &Id) -> io::Result<u64> {
     let mut bytes = 0;

@@ -228,14 +228,16 @@ fn keep_own(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// Made while a disk was missing, it would delete the only data there is.
-fn lacks_nothing(data: &Path, summary: &Summary, held: impl Fn(&PathBuf) -> bool) -> io::Result<()> {
-    let lacking = |urn: &str| backup::has_data(data, urn) && !backup::folder(urn).is_some_and(|folder| held(&folder));
-    match summary.apps.iter().find(|app| lacking(&app.urn)) {
-        None => Ok(()),
-        Some(app) => Err(refuse(format!(
-            "This backup does not hold the data of {}, which is still on this server. Choose another backup.",
-            app.urn
-        ))),
+fn deletes(urn: &str) -> io::Error {
+    refuse(format!(
+        "This backup does not hold the data of {urn}, which is still on this server. Choose another backup."
+    ))
+}
+
+fn has_app(moment: &Moment, data: &Path, urn: &str) -> io::Result<()> {
+    match backup::has_data(data, urn) && !moment.holds(urn)? {
+        true => Err(deletes(urn)),
+        false => Ok(()),
     }
 }
 
@@ -356,6 +358,9 @@ impl Restorer<'_> {
                 summary.orbis
             )));
         }
+        for app in &summary.apps {
+            has_app(&moment, data, &app.urn)?;
+        }
         let (orbis_bytes, app_bytes) = moment.sizes(None)?;
         require_spaces(&[(&self.root, orbis_bytes), (data, app_bytes)])?;
         self.make_room(record, &[near, apps])?;
@@ -381,6 +386,15 @@ impl Restorer<'_> {
         let open = |record: &mut Record| {
             record.step("open", Duration::from_secs(3600))?;
             let moment = Moment::open(&self.root, &self.place.state, moment)?;
+            has_app(&moment, &data, app)?;
+            let home = data.join(&folder);
+            if [Some(&*home), home.parent()]
+                .into_iter()
+                .flatten()
+                .any(|path| path.is_symlink() && !path.exists())
+            {
+                return Err(backup::lost(&[app], &data));
+            }
             let (_, total) = moment.sizes(Some(app))?;
             require_spaces(&[(&data, total)])?;
             self.make_room(record, &[&near])?;
@@ -496,10 +510,16 @@ impl Restorer<'_> {
         if let Some(list) = contents.first {
             finish_first(&list, near, apps)?;
         }
-        contents
+        let summary = contents
             .summary
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
-        lacks_nothing(data, &summary, |folder| held.contains(folder))?;
+        for app in &summary.apps {
+            if backup::has_data(data, &app.urn)
+                && !backup::folder(&app.urn).is_some_and(|folder| held.contains(&folder))
+            {
+                return Err(deletes(&app.urn));
+            }
+        }
         Ok(summary)
     }
 

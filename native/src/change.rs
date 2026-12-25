@@ -662,6 +662,7 @@ impl Record {
         if !self.change.lost {
             for copy in &self.change.copies {
                 let _ = remove(copy);
+                files::clear_leftovers(copy);
             }
             let _ = fs::remove_dir_all(self.copies());
             let _ = fs::remove_dir(self.directory().join("changes"));

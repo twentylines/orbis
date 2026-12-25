@@ -244,7 +244,7 @@ pub fn has_data(data: &Path, urn: &str) -> bool {
 }
 
 /// What is said when it is not. An empty backup would look like a good one.
-fn lost(apps: &[&str], data: &Path) -> io::Error {
+pub fn lost(apps: &[&str], data: &Path) -> io::Error {
     let names = Vec::from_iter(apps.iter().take(5).map(|urn| urn.split(':').next().unwrap_or(urn)));
     refuse(format!(
         "The data of {} is not in {}. Connect the disk it is on, or uninstall what you no longer need.",
@@ -456,6 +456,14 @@ pub struct Plan {
     pub stages: Vec<String>,
     pub volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
     pub notes: Vec<String>,
+    /// Why nothing may be kept now. It only stands in the way of a new backup.
+    lost: Option<io::Error>,
+}
+
+impl Plan {
+    pub fn all_there(self) -> io::Result<Self> {
+        self.lost.map_or(Ok(Self { lost: None, ..self }), Err)
+    }
 }
 
 pub struct Store {
@@ -1302,6 +1310,7 @@ impl Worker<'_> {
             stages: Vec::new(),
             volumes: BTreeMap::new(),
             notes: Vec::new(),
+            lost: None,
         };
         let mut known = apps(self.docker)?;
         let listed: BTreeSet<String> = known.keys().cloned().chain(folders(&self.root.join("apps"))?).collect();
@@ -1313,7 +1322,7 @@ impl Worker<'_> {
         };
         // What an app left behind that is no longer installed is no reason to make no backups at all.
         if !gone.is_empty() && (gone.len() == listed.len() || gone.iter().any(away)) {
-            return Err(lost(&gone, data));
+            plan.lost = Some(lost(&gone, data));
         }
         for urn in gone {
             plan.notes
@@ -1397,7 +1406,7 @@ impl Worker<'_> {
     fn make(&self, store: &Store, backup: &mut Backup, key: &[u8], pause: &Pause) -> io::Result<()> {
         let (lock, key) = Lock::split(key).ok_or_else(|| refuse("The backup key is missing."))?;
         let data = app_data(self.docker, &self.root)?;
-        let plan = self.plan(backup, &data)?;
+        let plan = self.plan(backup, &data)?.all_there()?;
         backup.notes.clone_from(&plan.notes);
         let every = plan.summary.apps.iter().map(|app| app.urn.as_str());
         let there = Vec::from_iter(every.filter(|urn| has_data(&data, urn)));

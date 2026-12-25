@@ -112,7 +112,8 @@ pub fn outdated<'a>(moments: &[Age<'a>], now: i64) -> Vec<&'a str> {
     let mut seen = BTreeSet::new();
     let newest = sorted.iter().find(|moment| moment.whole).map(|moment| moment.id);
     let mut updates = 0;
-    let mut stays = |moment: &Age| {
+    // One that lacks something only counts where nothing better is.
+    let mut fills = |moment: &Age| {
         let age = now - moment.at;
         match moment.why {
             "hand" => return true,
@@ -121,7 +122,7 @@ pub fn outdated<'a>(moments: &[Age<'a>], now: i64) -> Vec<&'a str> {
                 updates += 1;
                 return updates <= 3;
             }
-            _ if !moment.whole => return age < 7 * DAY,
+            _ if !moment.whole && age < 7 * DAY => return true,
             _ => {}
         }
         let days = moment.at.div_euclid(DAY);
@@ -135,9 +136,10 @@ pub fn outdated<'a>(moments: &[Age<'a>], now: i64) -> Vec<&'a str> {
         .map(|(most, kind, period)| age < most * DAY && seen.insert((kind, period)))
         .fold(false, |stays, one| stays | one)
     };
+    sorted.sort_by_key(|moment| !moment.whole);
     let left = sorted
         .into_iter()
-        .filter(|moment| !stays(moment) && Some(moment.id) != newest);
+        .filter(|moment| !fills(moment) && Some(moment.id) != newest);
     left.map(|moment| moment.id).collect()
 }
 
@@ -216,6 +218,16 @@ mod tests {
         assert!((22..=30).contains(&left.len()), "{left:?}");
         assert!(["mine", "before", "u1", "u2", "u3"].iter().all(|id| left.contains(id)));
         assert!(["part", "old before", "u4", "d399"].iter().all(|id| gone.contains(id)));
+        // A bad day pushes out nothing, and a bad month is better than none.
+        let mut mixed = Vec::from_iter(all.iter().filter(|one| one.why == "schedule").map(|one| Age { ..*one }));
+        for one in &mut mixed {
+            one.whole = !(1..=60).contains(&((now - one.at) / DAY));
+        }
+        mixed.push(extra("evening", 100, "schedule", false));
+        let gone = outdated(&mixed, now);
+        assert!(gone.contains(&"evening") && !gone.contains(&"d0"));
+        let bad = mixed.iter().filter(|one| !one.whole && now - one.at > 7 * DAY);
+        assert!(bad.filter(|one| !gone.contains(&one.id)).count() >= 3);
         // Nothing is left of a history that rested for years, except for its end.
         let rested = Vec::from_iter(all.into_iter().filter(|one| one.why == "schedule"));
         assert_eq!(rested.len() - outdated(&rested, now + 3000 * DAY).len(), 1);

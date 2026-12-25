@@ -165,14 +165,14 @@ it('gives a file from the history only to whoever asked for it', async () => {
   await fs.mkdir(path.join(root, 'backups', 'orbis', taken.id), { recursive: true });
   await fs.writeFile(path.join(root, 'backups', 'orbis', taken.id, 'backup.orbis'), 'hello');
   expect((await post('/take', { moment, app: 'photos:store', path: 'data/x' }).expect(202)).body).toMatchObject({ status: 'succeeded', bytes: 5 });
-  const file = await get(`/taken/${taken.id}/file`).responseType('blob').expect(200);
+  const file = await post(`/taken/${taken.id}/download`).responseType('blob').expect(200);
   expect(file.body.toString()).toBe('hello');
   expect(file.headers).toMatchObject({ 'content-type': 'application/octet-stream', 'content-length': '5', 'x-content-type-options': 'nosniff' });
   expect(file.headers['content-disposition']).toContain("filename*=UTF-8''gr%C3%B6%C3%9Fe%20%221%22.txt");
   owner = 2;
-  await get(`/taken/${taken.id}/file`).expect(404);
+  await post(`/taken/${taken.id}/download`).expect(404);
   await get(`/taken/${taken.id}`).expect(404);
   owner = 1;
   taken.state = 'working';
-  await get(`/taken/${taken.id}/file`).expect(409);
+  await post(`/taken/${taken.id}/download`).expect(409);
 });

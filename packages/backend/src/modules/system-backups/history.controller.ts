@@ -99,8 +99,9 @@ export class HistoryController {
     return this.history.taken(backupOperator(request), id);
   }
 
-  @Get('taken/:id/file')
-  async file(@Req() request: Request, @Param('id') id: string, @Res({ passthrough: true }) response: Response) {
+  @Post('taken/:id/download')
+  @HttpCode(200)
+  async download(@Req() request: Request, @Param('id') id: string, @Res({ passthrough: true }) response: Response) {
     const { stream, bytes, name } = await this.history.open(backupOperator(request), id);
     response.once('close', () => stream.destroy());
     if (response.destroyed || request.aborted) stream.destroy();
@@ -108,8 +109,10 @@ export class HistoryController {
     // Nothing from an app may run as a part of the dashboard.
     response.setHeader('Content-Security-Policy', "sandbox; default-src 'none'");
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    // This also guesses a type from the name.
     response.attachment(name);
-    return new StreamableFile(stream, { type: 'application/octet-stream', length: bytes });
+    response.type('application/octet-stream');
+    return new StreamableFile(stream, { length: bytes });
   }
 
   @Post(':id/cancel')

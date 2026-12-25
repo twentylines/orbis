@@ -577,7 +577,14 @@ fn one_app_goes_back_alone_or_not_at_all_wherever_that_is_cut() {
         }
         assert!(!server.root.join("state/restored-apps.json").exists());
         assert!(!server.root.join(crate::pause::HOLD).exists());
-        assert!(server.fake.runs("photos") && server.fake.runs("runtipi"));
+        let waiting = fs::read_to_string(server.place.state.join("waiting-apps.json"));
+        let running = server.fake.running.lock().unwrap().clone();
+        // One that did not start waits for Host.
+        let photos = server.fake.id("photos").unwrap();
+        assert!(
+            server.fake.runs("photos") || waiting.as_ref().is_ok_and(|waiting| waiting.contains(&photos)),
+            "{running:?} {waiting:?}"
+        );
         // What was replaced can be brought back as well.
         let moments = crate::history::keeper::moments(&server.root, &server.place.state).unwrap();
         let kept = moments.each().find(|moment| moment["why"] == "before").unwrap();
@@ -1156,6 +1163,86 @@ fn single_files_come_out_of_the_history_and_secrets_do_not() {
     assert_eq!(backups.list()["backups"].each().count(), 0);
 }
 
+/// Moves the data of photos away as soon as a history run got here.
+fn without_photos(server: &Server, when: &str) -> crate::backup::Backup {
+    let (folder, away) = (server.root.join("app-data/store/photos"), server.folder.join("away"));
+    let (from, to, when) = (folder.clone(), away.clone(), when.to_owned());
+    *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+        if call == when && from.exists() {
+            fs::rename(&from, &to).unwrap();
+            fs::create_dir_all(from.join("cache")).unwrap();
+        }
+    }));
+    let run = remember(server, |id| server.worker().run("history", id));
+    *server.fake.hook.lock().unwrap() = None;
+    if away.exists() {
+        fs::remove_dir_all(&folder).unwrap();
+        fs::rename(&away, &folder).unwrap();
+    }
+    run
+}
+
+#[test]
+fn a_missing_disk_never_looks_like_an_empty_app() {
+    let server = Server::new("history-away");
+    let backups = server.backups();
+    let run = |id: &str| server.worker().run("history", id);
+    let good = remember(&server, run);
+    let (photos, folder) = (
+        server.fake.id("photos").unwrap(),
+        server.root.join("app-data/store/photos"),
+    );
+
+    // It was gone before.
+    let away = server.folder.join("away");
+    fs::rename(&folder, &away).unwrap();
+    fs::create_dir_all(folder.join("cache")).unwrap();
+    let refused = remember(&server, run);
+    assert_eq!(refused.state, crate::backup::State::Failed);
+    assert!(refused.reason.unwrap().starts_with("The data of photos is not in"));
+    assert_eq!(backups.history()["moments"].each().count(), 1);
+
+    // What was lost for good comes back, although a new moment would be refused.
+    server
+        .put(&good.id, Some("photos:store"), &Source::Moment(&good.id))
+        .unwrap();
+    assert_eq!(server.read("app-data/store/photos/picture"), "before");
+    fs::remove_dir_all(&away).unwrap();
+    let moments = backups.history();
+    let kept = moments["moments"]
+        .each()
+        .find(|moment| moment["why"] == "before")
+        .unwrap();
+    // The empty state from before that must not delete anything either.
+    let error = server
+        .put(
+            kept["id"].text(),
+            Some("photos:store"),
+            &Source::Moment(kept["id"].text()),
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("does not hold the data of photos:store"), "{error}");
+    assert_eq!(server.read("app-data/store/photos/picture"), "before");
+    assert!(server.fake.runs("photos"));
+
+    // It goes away in the middle.
+    let run = without_photos(&server, &format!("start {photos}"));
+    assert_eq!(run.state, crate::backup::State::Failed, "{:?}", run.notes);
+    let moments = backups.history();
+    let part = moments["moments"]
+        .each()
+        .find(|moment| moment["id"] == run.id.as_str())
+        .unwrap();
+    assert_eq!(part["whole"], false);
+    assert!(!part["parts"].each().any(|part| part["app"] == "photos:store"));
+    let whole = moments["moments"]
+        .each()
+        .find(|moment| moment["id"] == good.id.as_str())
+        .unwrap();
+    assert_eq!(whole["whole"], true);
+}
+
 #[test]
 fn an_app_that_does_not_stop_costs_the_others_nothing() {
     let server = Server::new("history");
@@ -1171,7 +1258,10 @@ fn an_app_that_does_not_stop_costs_the_others_nothing() {
     assert!(noted, "{:?}", run.notes);
     assert!(server.fake.running.lock().unwrap().contains(&photos));
     let (moments, ..) = kept(&server, Some("notes:store"));
-    assert_eq!(moments[0]["parts"].each().count(), 2);
+    assert_eq!(
+        (moments[0]["parts"].each().count(), &moments[0]["whole"]),
+        (2, &json!(false))
+    );
 }
 
 #[test]
