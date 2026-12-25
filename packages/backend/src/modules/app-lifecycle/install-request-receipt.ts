@@ -299,6 +299,8 @@ export async function readInstallHold(dataDir: string, appUrn: AppUrn) {
   return {
     requestId,
     phase,
+    /** In seconds. The receipt is written before the install begins and never changed. */
+    since: Number(receipt.info.mtimeMs / 1000n),
     row: phase === 'provisional' ? null : parseReceipt(receipt.bytes, requestId, appUrn).app,
     verify: async () => {
       await verify();

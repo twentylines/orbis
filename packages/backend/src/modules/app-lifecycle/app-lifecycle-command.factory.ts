@@ -19,7 +19,7 @@ import { UpdateAppCommand } from './commands/update-app-command';
 import { AppsRepository } from '../apps/apps.repository';
 import { TasksService } from '../tasks/tasks.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { hasInstallRequestHold, type InstallRequestOwnership } from './install-request-receipt';
+import { hasInstallRequestHold, readInstallHold, type InstallRequestOwnership } from './install-request-receipt';
 import { reconcileAppUpdateCommit, resumeAppUpdate } from './commands/resume-app-update';
 import type { AppJobContext } from './services/app-job.service';
 
@@ -56,7 +56,11 @@ export class AppLifecycleCommandFactory {
           const { dataDir } = this.moduleRef.get(ConfigurationService, { strict: false }).get('directories');
           const unfinished = await hasInstallRequestHold(dataDir, appUrn).catch(() => true);
           const app = unfinished ? await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn) : undefined;
-          if (command instanceof UninstallAppCommand && unfinished) command.unfinishedSince = app?.createdAt ?? Number.POSITIVE_INFINITY;
+          if (command instanceof UninstallAppCommand && unfinished) {
+            // The row of a custom app can be much older than its install.
+            const hold = await readInstallHold(dataDir, appUrn).catch(() => null);
+            command.unfinishedSince = hold?.since ?? app?.createdAt ?? Number.POSITIVE_INFINITY;
+          }
           const guard = await service.readAppImageUpdateGuard(appUrn);
           if (guard?.version === 2 && unfinished) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;

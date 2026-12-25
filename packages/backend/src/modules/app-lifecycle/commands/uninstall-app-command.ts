@@ -59,11 +59,12 @@ export class UninstallAppCommand extends AppLifecycleCommand {
         logger.warn(`Another Compose project has the name of ${appUrn}. Its containers, and the networks and volumes with that name, stay.`);
         await this.removeResources(appUrn);
       } else {
+        const unfinished = this.unfinishedSince !== undefined;
+        let composed = true;
         try {
-          const unfinished = this.unfinishedSince !== undefined;
           await dockerService.composeApp(appUrn, `down --remove-orphans ${unfinished ? '' : '-v '}--rmi all`);
-          if (unfinished) await this.removeVolumes(appUrn);
         } catch (error) {
+          composed = false;
           // An app whose files are gone or damaged must not stay forever. Docker knows what belongs to it as well.
           logger.warn(`${appUrn} is removed without its Compose file.`, error);
           try {
@@ -72,6 +73,7 @@ export class UninstallAppCommand extends AppLifecycleCommand {
             throw error;
           }
         }
+        if (composed && unfinished) await this.removeVolumes(appUrn);
       }
       if ((await appContainers(this.docker, appUrn)).own.length)
         throw new Error('App containers could not be confirmed removed. App files were preserved.');
