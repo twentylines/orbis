@@ -51,6 +51,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    windows: Arc<crate::passage::windows::Windows>,
     assistant: Assistant,
     ai_usage: AiUsage,
     counters: Arc<Counters>,
@@ -103,6 +104,7 @@ impl Host {
             Desk::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
         Arc::new(Self {
+            windows: crate::passage::windows::Windows::new(&config),
             assistant: Assistant::new(&config, &program),
             ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
@@ -141,6 +143,7 @@ impl Host {
         let body = request.json().unwrap_or_default();
         let field = |name: &str| body[name].text();
         match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/v1/app-windows") => answered(200, self.windows.open(&body)),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),

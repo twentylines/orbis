@@ -3,6 +3,8 @@
 //! Every app has a port of its own on the same name, and browsers share cookies between ports. So the cookies that only a
 //! server can read carry the port in their name out there, and each app gets back only its own.
 
+pub mod windows;
+
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::os::fd::AsRawFd;
@@ -147,7 +149,7 @@ fn owner(name: &[u8]) -> (&[u8], Option<u16>) {
 }
 
 fn is_own_cookie(name: &[u8]) -> bool {
-    OWN_COOKIES.contains(&name)
+    OWN_COOKIES.contains(&name) || starts(name, "orbis-window-")
 }
 
 /// What a visitor sent of cookies.
@@ -201,7 +203,8 @@ fn sent_cookie(text: &[u8], cookies: &Cookies, port: u16, from_orbis: bool) -> O
     let pair = parts.next()?;
     let at = pair.iter().position(|byte| *byte == b'=')?;
     let name = pair[..at].trim_ascii();
-    if is_own_cookie(name) != from_orbis || owner(name).1.is_some() {
+    if name.is_empty() || starts(name, "orbis-window-") || is_own_cookie(name) != from_orbis || owner(name).1.is_some()
+    {
         return None;
     }
     // On this name a wider one would reach other servers of the tailnet.
@@ -228,6 +231,7 @@ struct Asked {
     port: u16,
     upgrade: bool,
     frame: Option<String>,
+    local: Option<windows::Local>,
 }
 
 /// The request as the app gets it, without the secret in front of its path.
@@ -240,6 +244,7 @@ fn ask(head: &mut Head, path: &[u8], way: &Way) -> io::Result<Asked> {
     head.first = [method, b" ", path, b" HTTP/1.1"].concat();
     let host = head.find("host").ok_or_else(|| invalid("Malformed request"))?.to_vec();
     let asked = Asked {
+        local: None,
         cookies: Cookies::read(head, port),
         port,
         upgrade: head.upgrades(),
@@ -324,7 +329,11 @@ fn allow_frame(head: &mut Head, parent: &str) {
 fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
     let upgraded = head.first.get(9..12) == Some(b"101");
     // Strict security would hold for every port of the name, also for those that only speak HTTP.
-    head.drop(&["strict-transport-security", "alt-svc", "keep-alive"]);
+    if asked.local.is_none() {
+        head.drop(&["strict-transport-security", "alt-svc", "keep-alive"]);
+    } else {
+        head.drop(&["clear-site-data", "alt-svc", "keep-alive"]);
+    }
     if !upgraded {
         head.drop(&["connection"]);
         head.add("Connection", b"close");
@@ -339,6 +348,9 @@ fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
             if is(&line, "set-cookie") {
                 let cookie = sent_cookie(value(&line), &asked.cookies, asked.port, from_orbis)?;
                 return Some([b"Set-Cookie: ", &cookie[..]].concat());
+            }
+            if let Some(local) = &asked.local {
+                return Some(local.redirect(line));
             }
             // Some apps do not notice that they are behind HTTPS.
             if is(&line, "location")
@@ -615,9 +627,45 @@ impl Flow {
     }
 }
 
+struct Browser<'a> {
+    socket: &'a mut TcpStream,
+    tls: Option<rustls::ServerConnection>,
+}
+
+impl Read for Browser<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.tls {
+            None => self.socket.read(buf),
+            Some(tls) => rustls::Stream::new(tls, self.socket).read(buf),
+        }
+    }
+}
+impl Write for Browser<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match &mut self.tls {
+            None => self.socket.write(buf),
+            Some(tls) => rustls::Stream::new(tls, self.socket).write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.tls {
+            None => self.socket.flush(),
+            Some(tls) => rustls::Stream::new(tls, self.socket).flush(),
+        }
+    }
+}
+
 /// Moves everything between both sides until one of them is done. Returns whether the browser got anything.
-fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked) -> io::Result<bool> {
-    client.set_nonblocking(true)?;
+fn exchange(
+    client: &mut Browser<'_>,
+    app: &mut App,
+    first: Vec<u8>,
+    asked: &Asked,
+    renew: &dyn Fn() -> bool,
+) -> io::Result<bool> {
+    client.socket.set_nonblocking(true)?;
+    let mut left = asked.local.as_ref().map(|local| local.remaining);
+    let mut renewed = Instant::now();
     app.socket().set_nonblocking(true)?;
     let mut piece = vec![0; PIECE];
     let mut there = Flow {
@@ -629,7 +677,20 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
     let mut start = Some(Vec::new());
     let mut answered = false;
     loop {
-        let mut moved = there.fill(client, &mut piece);
+        if asked.local.is_some() && renewed.elapsed() >= Duration::from_secs(5) {
+            if !renew() {
+                return Err(invalid("Access expired"));
+            }
+            renewed = Instant::now();
+        }
+        let limit = left.unwrap_or(u64::MAX).min(PIECE as u64) as usize;
+        let mut moved = limit > 0 && there.fill(client, &mut piece[..limit]);
+        if moved
+            && !there.over
+            && let Some(left) = &mut left
+        {
+            *left -= there.data.len() as u64;
+        }
         match there.drain(app) {
             Ok(more) => moved |= more,
             // It may have answered before it read everything.
@@ -655,6 +716,12 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
                 let kind = head.first.get(9..12).unwrap_or_default();
                 let interim = kind.starts_with(b"1") && kind != b"101";
                 if !interim {
+                    if asked.local.is_some() && kind == b"101" {
+                        if !asked.upgrade {
+                            return Err(invalid("Unrequested protocol switch"));
+                        }
+                        left = None;
+                    }
                     answer(&mut head, asked, false);
                 }
                 back.data.extend(head.bytes());
@@ -673,7 +740,17 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
             }
         }
         moved |= back.drain(client)?;
-        if !back.waiting() && back.over {
+        if let Some(tls) = &mut client.tls
+            && tls.wants_write()
+        {
+            match tls.write_tls(client.socket) {
+                Ok(count) => moved |= count > 0,
+                Err(error) if blocked(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let pending = client.tls.as_ref().is_some_and(|tls| tls.wants_write());
+        if !back.waiting() && !pending && back.over {
             return Ok(answered);
         }
         if there.over && !there.waiting() && !app.unsent() {
@@ -682,13 +759,29 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
             return Ok(true);
         }
         if !moved {
-            rest(client, app, &there, &back)?;
+            rest(
+                client.socket,
+                app,
+                &there,
+                &back,
+                left != Some(0),
+                pending,
+                asked.local.is_some(),
+            )?;
         }
     }
 }
 
 /// Waits until either side can go on.
-fn rest(client: &TcpStream, app: &App, there: &Flow, back: &Flow) -> io::Result<()> {
+fn rest(
+    client: &TcpStream,
+    app: &App,
+    there: &Flow,
+    back: &Flow,
+    reading: bool,
+    pending: bool,
+    timed: bool,
+) -> io::Result<()> {
     let wanted =
         |read: bool, write: bool| (if read { libc::POLLIN } else { 0 }) | (if write { libc::POLLOUT } else { 0 });
     let side = |stream: &TcpStream, events| libc::pollfd {
@@ -697,14 +790,18 @@ fn rest(client: &TcpStream, app: &App, there: &Flow, back: &Flow) -> io::Result<
         revents: 0,
     };
     let mut both = [
-        side(client, wanted(!there.over && !there.waiting(), back.waiting())),
+        side(
+            client,
+            wanted(reading && !there.over && !there.waiting(), back.waiting() || pending),
+        ),
         side(
             app.socket(),
             wanted(!back.over && !back.waiting(), there.waiting() || app.unsent()),
         ),
     ];
-    match unsafe { libc::poll(both.as_mut_ptr(), 2, -1) } {
+    match unsafe { libc::poll(both.as_mut_ptr(), 2, if timed { 1000 } else { -1 }) } {
         -1 => Err(io::Error::last_os_error()).or_else(|error| if blocked(&error) { Ok(()) } else { Err(error) }),
+        _ if both[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 => Err(io::ErrorKind::BrokenPipe.into()),
         _ => Ok(()),
     }
 }
@@ -766,7 +863,16 @@ fn carry(client: &mut TcpStream, find: &dyn Fn(&str) -> Option<Way>, tls: &Arc<C
     };
     watch(app.socket());
     let first = [head.bytes(), rest].concat();
-    if !exchange(client, &mut app, first, &asked)? {
+    if !exchange(
+        &mut Browser {
+            socket: client,
+            tls: None,
+        },
+        &mut app,
+        first,
+        &asked,
+        &|| true,
+    )? {
         say(client, 503, OFFLINE);
     }
     Ok(())
