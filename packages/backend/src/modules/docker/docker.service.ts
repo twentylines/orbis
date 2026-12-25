@@ -6,7 +6,8 @@ import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
-import { followOrbisLogs, readOrbisLogs } from './container-logs';
+import { failureLog } from '../tasks/task-failure';
+import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -196,8 +197,31 @@ async function readTargetCompose(
   return effective;
 }
 
+const CANNOT_START = 'The app could not be started.';
+
+/** Compose reports its progress in the same place as its errors. */
+function composeFailure(output: string) {
+  const reason = dockerRefusal(output);
+  if (reason) return reason;
+  const lines = output
+    .split('\n')
+    .filter((line) => !/^\s*(?:(?:Container|Network|Volume|Image)\s+\S+\s+\w+\s*$|time="[^"]*" level=(?:warning|info))/.test(line));
+  return (lines.some((line) => line.trim()) ? lines.join('\n') : output).trim();
+}
+
+function dockerRefusal(output: string) {
+  const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim().slice(0, 400);
+  const port =
+    reason &&
+    /(?:address already in use|port is already allocated)/.test(reason) &&
+    /(?:listen tcp[46]? |Bind for |host port for )(?:\[[^\]]*\]|[\d.]+):(\d+)/.exec(reason)?.[1];
+  return port ? `Port ${port} is already in use.` : reason;
+}
+
 @Injectable()
 export class DockerService {
+  private readonly failureLogs = new Map<AppUrn, string>();
+
   constructor(
     private readonly logger: LoggerService,
     private readonly config: ConfigurationService,
@@ -502,7 +526,9 @@ export class DockerService {
           binding.imageIds,
           freshCreateIssued ? { active: prepared.effective['x-orbis-fresh-active-services'] } : undefined,
         );
-        await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall });
+        await this.starting(appUrn, () =>
+          this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
+        );
       },
     };
   }
@@ -612,7 +638,9 @@ export class DockerService {
           state.pulledImages?.imageIds ?? {},
           options?.freshInstall ? { active: frozen['x-orbis-fresh-active-services'] } : undefined,
         );
-        await this.runCompose(activation, { fd: invocation.fd, privateOperation: 'activate', localSocket: options?.freshInstall });
+        await this.starting(appUrn, () =>
+          this.runCompose(activation, { fd: invocation.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
+        );
       },
     };
   }
@@ -664,6 +692,34 @@ export class DockerService {
     return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
   }
 
+  /** What the containers of the last failed start printed. Read before a rollback or an undo removes them. */
+  public takeFailureLog(appUrn: AppUrn) {
+    const log = this.failureLogs.get(appUrn);
+    this.failureLogs.delete(appUrn);
+    return log;
+  }
+
+  private async starting<T>(appUrn: AppUrn, start: () => Promise<T>, signal?: AbortSignal) {
+    const since = Math.floor(Date.now() / 1000);
+    this.failureLogs.delete(appUrn);
+    try {
+      return await start();
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      const failed = await this.explainFailedStart(appUrn, since).catch(() => undefined);
+      if (failed && error instanceof Error && error.message === CANNOT_START) throw new Error(`${CANNOT_START} ${failed}`);
+      throw error;
+    }
+  }
+
+  private async explainFailedStart(appUrn: AppUrn, since: number) {
+    const { reason, text } = await readFailedContainers(appUrn.replace(':', '_'), since);
+    const [app, user] = await Promise.all([this.appFilesManager.getAppEnv(appUrn), this.appFilesManager.getUserEnv(appUrn)]);
+    const log = failureLog(text, dotenv.parse(app.content), dotenv.parse(user.content ?? ''));
+    if (log) this.failureLogs.set(appUrn, log);
+    return reason;
+  }
+
   public async composeApp(appUrn: AppUrn, command: string, options?: AppComposeOptions) {
     const base = await this.getBaseComposeArgsApp(appUrn, options);
     const { args, isCustomConfig, retainedImages } = base;
@@ -683,12 +739,14 @@ export class DockerService {
     const migrated = appUrn.endsWith(':migrated') && (operation[0] === 'up' || operation[0] === 'create');
     const frozen = migrated ? await this.prepareMigratedInvocation(base, appUrn, options?.signal) : undefined;
     try {
-      return await this.runCompose([...(frozen?.args ?? args), ...operation], {
-        fd: frozen?.fd,
-        signal: options?.signal,
-        isCustomConfig,
-        appEnvironment: true,
-      });
+      const run = () =>
+        this.runCompose([...(frozen?.args ?? args), ...operation], {
+          fd: frozen?.fd,
+          signal: options?.signal,
+          isCustomConfig,
+          appEnvironment: true,
+        });
+      return await (operation[0] === 'up' ? this.starting(appUrn, run, options?.signal) : run());
     } finally {
       await frozen?.release();
     }
@@ -759,25 +817,14 @@ export class DockerService {
     if (exitCode !== 0) {
       if (options.privateOperation) {
         // Only what Docker itself says. Everything else could show settings of the app.
-        const reason = [
-          ...Buffer.concat(stderr)
-            .toString()
-            .matchAll(/Error response from daemon: ([^\r\n]+)/g),
-        ]
-          .at(-1)?.[1]
-          ?.trim()
-          .slice(0, 400);
-        const port =
-          reason &&
-          /(?:address already in use|port is already allocated)/.test(reason) &&
-          /(?:listen tcp[46]? |Bind for |host port for )(?:\[[^\]]*\]|[\d.]+):(\d+)/.exec(reason)?.[1];
-        if (port) throw new Error(`Port ${port} is already in use.`);
-        const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : 'The app could not be started.';
+        const reason = dockerRefusal(Buffer.concat(stderr).toString());
+        if (reason?.startsWith('Port ')) throw new Error(reason);
+        const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : CANNOT_START;
         throw new Error(reason ? `${what} ${reason}` : what);
       }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);
       if (options.isCustomConfig) this.logger.warn('User-config detected, please make sure your configuration is correct before opening an issue');
-      throw new Error(Buffer.concat(stderr).toString().trim());
+      throw new Error(composeFailure(Buffer.concat(stderr).toString()));
     }
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
   }

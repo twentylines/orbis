@@ -22,6 +22,34 @@ async function orbisContainers(docker: Dockerode) {
   }));
 }
 
+/** Which containers keep an app from running, and what they printed since then. */
+export async function readFailedContainers(project: string, since: number, docker = new Dockerode()) {
+  const abortSignal = AbortSignal.timeout(10_000);
+  const listed = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`] }, abortSignal });
+  const failed = await Promise.all(
+    listed.map(async ({ Id, Labels }) => {
+      const container = docker.getContainer(Id);
+      const { State, Config } = await container.inspect({ abortSignal });
+      const name = Labels['com.docker.compose.service'] ?? Id.slice(0, 12);
+      const reason = State.OOMKilled
+        ? `${name} ran out of memory.`
+        : State.Running && !State.Restarting
+          ? State.Health && State.Health.Status !== 'healthy' && State.Health.Status !== 'none'
+            ? `${name} did not become ready.`
+            : undefined
+          : State.ExitCode !== 0
+            ? `${name} stopped with exit code ${State.ExitCode}.`
+            : undefined;
+      if (!reason) return;
+      const raw = await container.logs({ stdout: true, stderr: true, follow: false, tail: 60, since, abortSignal });
+      const lines = (Config.Tty ? raw : joinLogFrames(raw)).toString('utf8').split('\n').filter(Boolean);
+      return { reason, lines: lines.map((line) => `${name}  | ${line}`) };
+    }),
+  );
+  const found = failed.filter((item) => item !== undefined);
+  return { reason: found.map(({ reason }) => reason).join(' '), text: found.flatMap(({ lines }) => lines).join('\n') };
+}
+
 type Line = { at: string; text: string };
 function stamped(name: string, line: string): Line {
   const space = line.indexOf(' ');

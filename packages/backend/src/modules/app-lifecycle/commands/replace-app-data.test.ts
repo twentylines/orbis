@@ -135,7 +135,10 @@ describe.each(['restore', 'reset'] as const)('%s', (action) => {
     expect(await run(action)).toMatchObject({ success: true });
     const status = action === 'restore' ? 'running' : 'stopped';
     expect(statuses.emitError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ event: 'start_error', status, error: 'Port is in use' }));
-    expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'start' }), false);
+    expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'start' }), false, {
+      error: 'Port is in use',
+      log: undefined,
+    });
   });
 });
 
@@ -206,7 +209,10 @@ it('never says that an app runs which was not started, because its configuration
   expect(steps).toEqual(['stop', 'restored', 'saved:replaced']);
   expect(statuses.emitSuccess).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 'stopped' }));
   expect(statuses.emitError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ event: 'start_error', status: 'stopped' }));
-  expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'start' }), false);
+  expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'start' }), false, {
+    error: expect.stringContaining('missing or unreadable'),
+    log: undefined,
+  });
 });
 
 it('finishes erasing after an interruption, and keeps the app stopped if that fails', async () => {

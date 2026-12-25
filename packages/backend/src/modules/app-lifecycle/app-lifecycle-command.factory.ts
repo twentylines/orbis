@@ -30,6 +30,10 @@ export class AppLifecycleCommandFactory {
     @Inject(DOCKERODE) private readonly docker: Dockerode,
   ) {}
 
+  takeFailureLog(appUrn: typeof appEventSchema.infer.appUrn) {
+    return this.moduleRef.get(DockerService, { strict: false }).takeFailureLog(appUrn);
+  }
+
   discardResetAppUpdate(appUrn: typeof appEventSchema.infer.appUrn) {
     return this.moduleRef.get(DockerService, { strict: false }).discardResetAppUpdate(appUrn);
   }
@@ -47,6 +51,7 @@ export class AppLifecycleCommandFactory {
     return {
       execute: async (appUrn: typeof eventData.appUrn, form: typeof eventData.form) => {
         const service = this.moduleRef.get(DockerService, { strict: false });
+        service.takeFailureLog(appUrn);
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
           const { dataDir } = this.moduleRef.get(ConfigurationService, { strict: false }).get('directories');
           const unfinished = await hasInstallRequestHold(dataDir, appUrn).catch(() => true);

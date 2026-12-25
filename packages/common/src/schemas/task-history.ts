@@ -29,6 +29,8 @@ export const taskPhaseSchema = type.enumerated(
   'committing',
   'recovering',
 );
+export const taskErrorLimit = 600;
+export const taskLogLimit = 3000;
 const timestamp = type('string').narrow((value) => Number.isFinite(Date.parse(value)));
 
 export const taskRecordSchema = type({
@@ -44,6 +46,8 @@ export const taskRecordSchema = type({
   finishedAt: timestamp.or('null'),
   attentionRevision: type('number.integer >= 0 & number <= 2147483647').optional(),
   cancellable: 'boolean?',
+  error: type('string').atMostLength(taskErrorLimit).optional(),
+  log: type('string').atMostLength(taskLogLimit).optional(),
 });
 
 export const taskHistorySchema = type({

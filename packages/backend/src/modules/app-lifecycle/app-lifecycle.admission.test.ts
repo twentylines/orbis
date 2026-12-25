@@ -192,7 +192,8 @@ it.each(['queued', 'running', 'succeeded', 'failed', 'interrupted'] as const)(
     const reply = vi.fn(async (_result: unknown) => {});
     await service.invokeCommand(event, reply);
     expect(reply.mock.calls[0]?.[0]).toMatchObject({ success: false, operationBlocked: true });
-    if (recorded === 'queued') expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false);
+    if (recorded === 'queued')
+      expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false, { error: expect.stringContaining('unfinished app operation') });
     else expect(tasks.finish).not.toHaveBeenCalled();
     expect(factory.createCommand).not.toHaveBeenCalled();
   },

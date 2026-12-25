@@ -40,6 +40,8 @@ vi.mock('./app-volume-invocation', async (original) => ({
   readEffectiveAppCompose,
   prepareFrozenUpdateInvocation,
 }));
+const readFailedContainers = vi.hoisted(() => vi.fn());
+vi.mock('./container-logs', async (original) => ({ ...(await original<typeof import('./container-logs')>()), readFailedContainers }));
 const urn = 'app:test' as AppUrn;
 const image = `sha256:${'9'.repeat(64)}`;
 const manifest = `nginx@sha256:${'a'.repeat(64)}`;
@@ -69,6 +71,7 @@ beforeEach(async () => {
   service = new DockerService(mock<LoggerService>(), config, files, apps);
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
+  readFailedContainers.mockReset().mockResolvedValue({ reason: '', text: '' });
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({
     args: ['--project-name', project, '--project-directory', projectDirectory, '--file', '/proc/self/fd/3'],
     fd: 71 + prepareFrozenUpdateInvocation.mock.calls.length,
@@ -231,6 +234,37 @@ it('escalates an unresponsive compose process after cancellation', async () => {
     vi.useRealTimers();
   }
 });
+describe('a start that fails', () => {
+  const fail = (output: string) =>
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from(output));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+
+  it('keeps what the app printed once, without its settings', async () => {
+    fail(' Container app-web-1  Creating\ndependency failed to start: container app-web-1 exited (1)\n');
+    files.getAppEnv.mockResolvedValue({ path: '/app.env', content: 'DB_KEY=generated-by-orbis' });
+    readFailedContainers.mockResolvedValue({ reason: 'web stopped with exit code 1.', text: 'web  | generated-by-orbis was refused, kept too' });
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow(/^dependency failed to start: container app-web-1 exited \(1\)$/);
+    expect(service.takeFailureLog(urn)).toBe('web  | [hidden] was refused, [hidden] too');
+    expect(service.takeFailureLog(urn)).toBeUndefined();
+  });
+
+  it('still says why when the app log cannot be read, and reads none for a stop', async () => {
+    fail('Error response from daemon: driver failed: Bind for 0.0.0.0:8096 failed: port is already allocated');
+    readFailedContainers.mockRejectedValue(new Error('Docker is busy'));
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('Port 8096 is already in use.');
+    expect(service.takeFailureLog(urn)).toBeUndefined();
+    readFailedContainers.mockClear();
+    await expect(service.composeApp(urn, 'down')).rejects.toThrow('Port 8096');
+    expect(readFailedContainers).not.toHaveBeenCalled();
+  });
+});
+
 describe('DockerService retained image composition', () => {
   it('keeps ordinary apps unchanged and makes no pin state on a read', async () => {
     expect((await service.getBaseComposeArgsApp(urn)).args).toEqual([

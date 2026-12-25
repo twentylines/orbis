@@ -7,6 +7,7 @@ import type { AppJob, TaskRecord } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AppEvent, appEventResultSchema } from '@/modules/queue/entities/app-events';
 import { AppJobStore, jobInputHash, jobStoreError, type AppJobRecord } from './app-job.store';
+import type { TaskFailure } from '@/modules/tasks/task-failure';
 import type { TaskPhase } from '@runtipi/common/schemas/task-history';
 
 export type JobEvent = AppEvent & { command: 'backup' | 'update' };
@@ -142,7 +143,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       const record = await this.recorded(event);
       if (record.startedAt !== null) throw jobStoreError();
       await this.save(record, { state: 'failed' });
-      await this.tasks.finish(event, false);
+      await this.tasks.finish(event, false, { error: 'The app could not be prepared for this. Nothing was changed.' });
     });
   }
 
@@ -214,7 +215,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     });
   }
 
-  async finish(event: JobEvent, context: AppJobContext, response: Result): Promise<Result> {
+  async finish(event: JobEvent, context: AppJobContext, response: Result, failure?: TaskFailure): Promise<Result> {
     let result = response;
     return this.writes.run(event.requestId, async () => {
       const entry = this.live.get(event.requestId);
@@ -227,8 +228,8 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         const state = result.success ? 'succeeded' : cancelled ? 'cancelled' : result.statePreserved === true ? 'failed' : 'interrupted';
         await this.save(record, { state });
         if (cancelled) await this.tasks.cancelled(event);
-        else if (state === 'interrupted') await this.tasks.interrupt(event);
-        else await this.tasks.finish(event, result.success);
+        else if (state === 'interrupted') await this.tasks.interrupt(event, failure);
+        else await this.tasks.finish(event, result.success, failure);
         return cancelled ? { ...result, cancelled: true, message: 'Operation cancelled. The previous app state was preserved.' } : result;
       } finally {
         this.live.delete(event.requestId);

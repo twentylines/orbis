@@ -88,6 +88,52 @@ describe('persistent lifecycle history', () => {
     expect((await reloaded.read()).tasks[0]?.status).toBe('failed');
   });
 
+  it('keeps why a task failed through a restart until the same task runs again', async () => {
+    const failed = event();
+    await service.start(failed);
+    await service.finish(failed, false, { error: 'Error: Port 8096 is already in use.', log: 'web  | listening' });
+    const reloaded = new TasksService(config, logger);
+    expect((await reloaded.read()).tasks[0]).toMatchObject({ error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    await reloaded.start(failed);
+    expect((await reloaded.read()).tasks[0]).not.toHaveProperty('error');
+    await reloaded.finish(failed, true);
+    expect((await reloaded.read()).tasks[0]).not.toHaveProperty('log');
+  });
+
+  it('reads records from before reasons were stored', async () => {
+    const at = new Date().toISOString();
+    const old = {
+      id: randomUUID(),
+      appUrn: 'demo:official',
+      action: 'install',
+      status: 'failed',
+      createdAt: at,
+      updatedAt: at,
+      startedAt: at,
+      finishedAt: at,
+    };
+    await fs.mkdir(path.dirname(historyFile()), { recursive: true });
+    await fs.writeFile(historyFile(), JSON.stringify([old]));
+    const reloaded = new TasksService(config, logger);
+    expect(await reloaded.read()).toMatchObject({ storage: 'persistent', tasks: [old] });
+  });
+
+  it('gives up the oldest logs before the history becomes too large to be read again', async () => {
+    const events = Array.from({ length: 120 }, event);
+    for (const failed of events) {
+      await service.enqueue(failed);
+      await service.finish(failed, false, { error: 'ß'.repeat(900), log: '\\"ß'.repeat(1000) });
+    }
+    const { size } = await fs.stat(historyFile());
+    expect(size).toBeLessThan(400 * 1024);
+    const { tasks, storage } = await new TasksService(config, logger).read();
+    expect(storage).toBe('persistent');
+    expect(tasks).toHaveLength(120);
+    expect(tasks.every(({ error }) => error?.length === 600)).toBe(true);
+    expect(tasks.filter(({ log }) => log).length).toBeGreaterThan(0);
+    expect(tasks.at(-1)?.log).toBeUndefined();
+  });
+
   it('keeps what never began after a restart, unless the queue lost it', async () => {
     const [waiting, unanswered, lost, begun] = [event(), event(), event(), event()];
     for (const task of [waiting, unanswered, lost, begun]) await service.enqueue(task);

@@ -13,7 +13,10 @@ import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/sch
 import { Subject } from 'rxjs';
 import { taskPhaseSchema, type TaskPhase } from '@runtipi/common/schemas/task-history';
 import { writePrivateFile } from '@/common/write-private-file';
+import { failureReason, type TaskFailure } from './task-failure';
 
+/** With this, the whole history stays below the size that is read back. */
+const detailBudget = 160 * 1024;
 type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string };
 const limit = 300;
 const retentionDays = 30;
@@ -80,6 +83,7 @@ export class TasksService implements OnModuleInit {
         if (task.startedAt === null && !task.finishedAt) this.inherited.push(task);
         if (active.has(task.status) && !neverStarted(task)) {
           this.transition(task, 'interrupted');
+          task.error ??= 'Orbis was restarted while this was running. Check the app before trying again.';
           task.updatedAt = now;
         }
         return task;
@@ -100,6 +104,13 @@ export class TasksService implements OnModuleInit {
       .filter((task) => active.has(task.status) || Date.parse(task.updatedAt) >= cutoff)
       .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
       .slice(0, limit);
+    let remaining = detailBudget;
+    for (const detail of ['error', 'log'] as const) {
+      for (const task of this.tasks) {
+        remaining -= Buffer.byteLength(JSON.stringify(task[detail] ?? ''));
+        if (remaining < 0) delete task[detail];
+      }
+    }
   }
 
   private async persist() {
@@ -170,6 +181,8 @@ export class TasksService implements OnModuleInit {
     return this.change(event, (task) => {
       this.transition(task, 'running');
       delete task.phase;
+      delete task.error;
+      delete task.log;
       task.startedAt = new Date().toISOString();
       task.updatedAt = task.startedAt;
       task.finishedAt = null;
@@ -191,13 +204,23 @@ export class TasksService implements OnModuleInit {
     );
   }
 
-  finish(event: TaskEvent, success: boolean) {
+  finish(event: TaskEvent, success: boolean, failure?: TaskFailure) {
     return this.change(event, (task) => {
+      this.explain(task, success ? undefined : failure);
       this.transition(task, success ? 'succeeded' : 'failed');
       task.finishedAt = new Date().toISOString();
       task.updatedAt = task.finishedAt;
       if (task.cancellable !== undefined) task.cancellable = false;
     });
+  }
+
+  /** Settings and command output only get here through the filters of task-failure.ts. */
+  private explain(task: TaskRecord, failure?: TaskFailure) {
+    const error = failureReason(failure?.error);
+    if (error) task.error = error;
+    else delete task.error;
+    if (failure?.log) task.log = failure.log;
+    else delete task.log;
   }
 
   setCancellable(event: TaskEvent, value: boolean) {
@@ -211,7 +234,11 @@ export class TasksService implements OnModuleInit {
     await this.load();
     const lost = this.inherited.filter((task) => neverStarted(task) && !unfinished.has(task.id));
     this.inherited = [];
-    for (const task of lost) await this.interrupt({ requestId: task.id, appUrn: task.appUrn, command: task.action });
+    for (const task of lost)
+      await this.interrupt(
+        { requestId: task.id, appUrn: task.appUrn, command: task.action },
+        { error: 'Orbis was restarted before this could begin. Nothing was changed.' },
+      );
     return lost;
   }
 
@@ -250,9 +277,10 @@ export class TasksService implements OnModuleInit {
     });
   }
 
-  interrupt(event: TaskEvent) {
+  interrupt(event: TaskEvent, failure?: TaskFailure) {
     return this.change(event, (task) => {
       if (!active.has(task.status)) return;
+      this.explain(task, failure);
       this.transition(task, 'interrupted');
       task.updatedAt = new Date().toISOString();
     });

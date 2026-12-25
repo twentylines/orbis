@@ -4,6 +4,8 @@ import { AppsRepository } from '@/modules/apps/apps.repository';
 import type { AppEvent, AppEventFormInput } from '@/modules/queue/entities/app-events';
 import type { QueueDelivery } from '@/modules/queue/pg-queue';
 import { TasksService } from '@/modules/tasks/tasks.service';
+import { failureReason } from '@/modules/tasks/task-failure';
+import { DockerService } from '@/modules/docker/docker.service';
 import type { ModuleRef } from '@nestjs/core';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
@@ -65,6 +67,8 @@ export abstract class ReplaceAppDataCommand extends AppLifecycleCommand {
     const tasks = this.moduleRef.get(TasksService, { strict: false });
     const task = { requestId: randomUUID(), appUrn, command: 'start' as const };
     await tasks.start(task);
-    await tasks.finish(task, started.success);
+    if (started.success) return tasks.finish(task, true);
+    const log = this.moduleRef.get(DockerService, { strict: false }).takeFailureLog(appUrn);
+    await tasks.finish(task, false, { error: failureReason(started.message, app.config), log });
   }
 }

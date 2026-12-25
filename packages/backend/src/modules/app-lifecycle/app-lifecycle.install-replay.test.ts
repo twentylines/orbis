@@ -173,6 +173,7 @@ describe('install reservation through queue delivery', () => {
       Object.assign(service, { installAppHandler: next });
     };
     return {
+      sentEvent: () => queue.publish.mock.lastCall?.[0],
       restart,
       current,
       replace,
@@ -532,6 +533,26 @@ describe('install reservation through queue delivery', () => {
     expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
     expect(f.statusManager.emitEvent).toHaveBeenLastCalledWith({ appUrn, event: 'install_error', error: 'The registry refused.' });
     await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
+  it('records why an install failed, and keeps what was entered out of the history but ready for another try', async () => {
+    const f = await fixture();
+    const { requestId } = await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' } });
+    const data = appEventSchema.assert(f.sentEvent());
+    f.factory.takeFailureLog.mockReturnValue('web  | could not bind');
+    f.factory.undoInstall.mockResolvedValue(true);
+    f.execute.mockResolvedValue({ success: false, message: 'Error: very-private was refused' });
+    await f.deliver(data);
+
+    expect((await f.tasks.read()).tasks[0]).toMatchObject({ status: 'failed', error: '[hidden] was refused', log: 'web  | could not bind' });
+    expect(await fs.readFile(path.join(directory, 'state', 'orbis-tasks', 'history.json'), 'utf8')).not.toContain('very-private');
+    expect(f.service.failedInstallForm(appUrn, requestId)).toMatchObject({ ADMIN_PASSWORD: 'very-private' });
+    expect(f.service.failedInstallForm(appUrn, randomUUID())).toBeNull();
+
+    await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' } });
+    f.execute.mockResolvedValue({ success: true, message: 'Installed' });
+    await f.deliver(appEventSchema.assert(f.sentEvent()));
+    expect(f.service.failedInstallForm(appUrn, requestId)).toBeNull();
   });
 
   it('can install an app again after removing one whose install failed', async () => {

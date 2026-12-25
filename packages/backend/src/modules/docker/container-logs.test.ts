@@ -2,7 +2,7 @@ import { PassThrough } from 'node:stream';
 import Dockerode from 'dockerode';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { expect, it, vi } from 'vitest';
-import { followOrbisLogs, joinLogFrames, readOrbisLogs } from './container-logs';
+import { followOrbisLogs, joinLogFrames, readFailedContainers, readOrbisLogs } from './container-logs';
 
 const frame = (text: string, stream = 1) => {
   const header = Buffer.alloc(8);
@@ -26,6 +26,28 @@ it('reads the logs of all Orbis containers in the order they happened', async ()
   );
   expect(found.split('\n')).toEqual(['2 runtipi  | two', '3 runtipi-db  | three', '4 runtipi  | four']);
   expect(() => joinLogFrames(frame('cut').subarray(0, 9))).toThrow('Incomplete');
+});
+
+it('names the containers that keep an app from running, with what only those printed', async () => {
+  const state = { ExitCode: 0, Running: false, Restarting: false, OOMKilled: false };
+  const states: Record<string, object> = {
+    web: { ...state, ExitCode: 3 },
+    db: { ...state, Running: true, Health: { Status: 'unhealthy' } },
+    cache: { ...state, Running: true, Health: { Status: 'healthy' } },
+    setup: state,
+    worker: { ...state, OOMKilled: true, ExitCode: 137 },
+  };
+  const logs = vi.fn(async (id: string) => (id === 'db' ? Buffer.from('plain terminal\n') : frame(`${id} line\n`, 2)));
+  const failed = await readFailedContainers(
+    'demo_store',
+    1234,
+    fromPartial<Dockerode>({
+      listContainers: async () => Object.keys(states).map((Id) => fromPartial({ Id, Labels: { 'com.docker.compose.service': Id } })),
+      getContainer: (id: string) => fromPartial({ inspect: async () => ({ State: states[id], Config: { Tty: id === 'db' } }), logs: () => logs(id) }),
+    }),
+  );
+  expect(failed.reason).toBe('web stopped with exit code 3. db did not become ready. worker ran out of memory.');
+  expect(failed.text).toBe('web  | web line\ndb  | plain terminal\nworker  | worker line');
 });
 
 it('follows them live, history first, and ends with the last container', async () => {

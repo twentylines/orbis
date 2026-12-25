@@ -50,6 +50,12 @@ export class AppLifecycleController {
     return AppJobDto.parse(await this.jobs.cancel(castAppUrn(urn), requestId));
   }
 
+  @Get(':urn/jobs/:requestId/install-form')
+  @Header('Cache-Control', 'private, no-store')
+  failedInstallForm(@Param('urn') urn: string, @Param('requestId') requestId: string) {
+    return { form: this.appLifecycleService.failedInstallForm(castAppUrn(urn), requestId) };
+  }
+
   @Get(':urn/install-recovery')
   @Header('Cache-Control', 'private, no-store')
   reviewInterruptedInstall(@Req() request: Request, @Param('urn') urn: string) {

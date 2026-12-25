@@ -295,7 +295,7 @@ describe('detected Docker apps', () => {
     expect(instances.has(id(2))).toBe(true);
     expect(instances.has(id(3))).toBe(true);
     expect(changes.filter((item) => item.startsWith('remove:'))).toEqual([`remove:${id(1)}`]);
-    expect(tasks.finish).toHaveBeenCalledWith(expect.anything(), false);
+    expect(tasks.finish).toHaveBeenCalledWith(expect.anything(), false, { error: expect.any(String) });
   });
 
   it('redacts Docker errors and records failure while retaining the remaining container', async () => {
@@ -306,7 +306,7 @@ describe('detected Docker apps', () => {
     failRemove = true;
     await expect(service.uninstall(app.id, review.reviewId, app.name)).rejects.toThrow('Uninstall did not finish');
     expect(instances.has(id(1))).toBe(true);
-    expect(tasks.finish).toHaveBeenCalledWith(expect.anything(), false);
+    expect(tasks.finish).toHaveBeenCalledWith(expect.anything(), false, { error: expect.any(String) });
     const files = await fs.readdir(path.join(directory, 'state', 'orbis-docker-apps'));
     const record = await fs.readFile(path.join(directory, 'state', 'orbis-docker-apps', files[0] ?? 'missing'), 'utf8');
     expect(JSON.parse(record).phase).toBe('failed');
