@@ -18,6 +18,7 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type Dockerode from 'dockerode';
 import type { Request } from 'express';
@@ -49,6 +50,7 @@ export class AppWindowsController {
   ) {}
 
   @Get('access')
+  @SkipThrottle()
   @HttpCode(204)
   @Header('Cache-Control', 'no-store')
   async access(@Headers('x-orbis-window-key') key: string) {
@@ -102,15 +104,28 @@ export class AppWindowsController {
     const group = /^docker:([a-f0-9]{64}):(\d+)$/.exec(id);
     if (group?.[1] && Number(group[2]) === port) {
       const check = await this.independent.checkWindow(group[1], target.href, parent.origin);
-      if (check.status !== 'blocked') throw new ForbiddenException();
+      if (
+        check.status !== 'blocked' ||
+        !['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
+      )
+        throw new ForbiddenException();
       container = await this.independent.webContainer(group[1], target);
       allowed = async () => (await this.independent.read()).apps.some((app) => app.id === group[1] && app.webUrls?.includes(target.href));
     } else {
-      const urn = castAppUrn(id);
+      let urn: ReturnType<typeof castAppUrn>;
+      try {
+        urn = castAppUrn(id);
+      } catch {
+        throw new ForbiddenException();
+      }
       const check = await this.embedding.check(urn, target, parent);
-      if (check.status !== 'blocked') throw new ForbiddenException();
+      if (
+        check.status !== 'blocked' ||
+        !['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
+      )
+        throw new ForbiddenException();
       const current = await this.apps.getAppByUrn(urn);
-      if (!current || current.enableAuth || current.status !== 'running') throw new ForbiddenException();
+      if (!current || !current.openPort || current.enableAuth || current.status !== 'running') throw new ForbiddenException();
       const { own } = await appContainers(this.docker, urn, AbortSignal.timeout(2000));
       container = own.find(
         (row) =>
@@ -150,6 +165,7 @@ export class AppWindowsController {
           https,
           hostname: parent.hostname,
           source: target.origin,
+          path: target.pathname + target.search + target.hash,
         },
       );
       if (!result) throw new ServiceUnavailableException();

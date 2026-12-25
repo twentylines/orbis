@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { checkAppEntrance, checkBrowserConnection } from './app-frame-check';
+import { checkAppEntrance, checkBrowserConnection, enterLocalWindow } from './app-frame-check';
 
 const url = 'https://notes.home.lan/ui';
 const path = '/.well-known/orbis-frame-1234567890abcdef12345678';
@@ -46,4 +46,41 @@ it('stops on network failure even if the browser would emit an iframe load event
   expect((await result).reason).toBe('window-unavailable');
   expect(fetch).toHaveBeenCalledTimes(4);
   expect((await checkBrowserConnection(url, signal)).reason).toBe('window-unavailable');
+});
+
+it('exchanges the ticket only at the dashboard hostname and verifies the cookie before framing', async () => {
+  const fetch = vi.fn().mockResolvedValue(reply('ready'));
+  vi.stubGlobal('fetch', fetch);
+  const ticket = 'a'.repeat(64);
+  expect(await enterLocalWindow('https://home.lan', { port: 21999, ticket }, signal)).toEqual({
+    status: 'not-blocked-by-headers',
+    reason: 'local-window',
+    frameUrl: 'https://home.lan:21999/.well-known/orbis-window/open',
+  });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    new URL('https://home.lan:21999/.well-known/orbis-window'),
+    expect.objectContaining({ method: 'POST', credentials: 'include', body: ticket, redirect: 'error' }),
+  );
+  expect(fetch.mock.calls[1]?.[1]).not.toHaveProperty('body');
+  fetch.mockResolvedValueOnce(reply('ready')).mockResolvedValueOnce(new Response(null, { status: 403 }));
+  expect((await enterLocalWindow('http://10.1.2.3', { port: 21999, ticket }, signal)).reason).toBe('entrance-unavailable');
+  for (const port of [80, 443, 20999, 22000, 21000.5])
+    expect((await enterLocalWindow('http://10.1.2.3', { port, ticket }, signal)).frameUrl).toBeUndefined();
+  expect(fetch).toHaveBeenCalledTimes(4);
+});
+
+it('stops waiting for a filtered port in two seconds', async () => {
+  const timer = vi.spyOn(AbortSignal, 'timeout');
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      (_url: URL, { signal }: { signal: AbortSignal }) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason))),
+    ),
+  );
+  const result = await enterLocalWindow('http://10.1.2.3', { port: 21001, ticket: 'b'.repeat(64) }, signal);
+  expect(timer).toHaveBeenCalledWith(2000);
+  timer.mockRestore();
+  expect(result).toEqual({ status: 'unknown', reason: 'entrance-unavailable' });
 });

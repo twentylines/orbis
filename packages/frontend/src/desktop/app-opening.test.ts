@@ -65,6 +65,13 @@ describe('actual app opening', () => {
     expect(primaryAppAddress(destinations, 'https://orbis.local')).toBe('https://notes.local/');
     expect(primaryAppAddress(destinations, 'http://server.local')).toBe('http://server.local:8080/');
   });
+  test('lets the server check an HTTP port on a secure dashboard and prefers an existing HTTPS route', () => {
+    const url = 'http://10.1.2.3:8096/';
+    const parent = 'https://home.lan';
+    expect(appOpeningMode({ ...defaultAppLaunch, mode: 'window' }, 'notes:store', url, parent, true)).toBe('window');
+    expect(primaryAppAddress([{ url }, { url: 'https://notes.home.lan/' }], parent)).toBe('https://notes.home.lan/');
+    expect(appEmbeddingBoundary('http://other.example:8096/', parent)?.reason).toBe('mixed-content');
+  });
   test('chooses a distinct origin for an app when its first address is Orbis itself', () => {
     const destinations = [{ url: 'http://orbis.local/app' }, { url: 'http://orbis.local:8080/' }];
     expect(primaryAppAddress(destinations, 'http://orbis.local')).toBe('http://orbis.local:8080/');

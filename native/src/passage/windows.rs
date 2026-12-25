@@ -33,6 +33,7 @@ struct Target {
     https: bool,
     hostname: String,
     source: String,
+    path: String,
 }
 
 fn published(info: &Value, ip: Ipv4Addr, port: u16, inside: Option<&str>) -> bool {
@@ -196,6 +197,9 @@ impl Windows {
                 .hostname
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+            || !target.path.starts_with('/')
+            || target.path.starts_with("//")
+            || target.path.bytes().any(|b| !b.is_ascii_graphic() || b == b'\\')
             || target.port == 0
             || target.dashboard == 0
             || target.port == target.dashboard
@@ -225,7 +229,24 @@ impl Windows {
             target.parent(),
             target.source
         );
-        let bind = |port| TcpListener::bind((target.ip, port));
+        let bind = |port| {
+            if !(21000..=21999).contains(&port)
+                || [target.port, target.dashboard].contains(&port)
+                || doors.contains_key(&port)
+            {
+                return Err(invalid("Port in use"));
+            }
+            let listener = TcpListener::bind((target.ip, port))?;
+            if self
+                .docker
+                .within(Duration::from_secs(1))
+                .publisher(port, Some(target.ip.into()))
+                .is_some()
+            {
+                return Err(invalid("Port in use"));
+            }
+            Ok(listener)
+        };
         let listener = if let Some(&port) = ports.get(&id) {
             bind(port)?
         } else {
@@ -238,6 +259,7 @@ impl Windows {
             files::save(&self.file, &ports)?;
             listener
         };
+        listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let door = Arc::new(Door {
             target,
@@ -376,20 +398,27 @@ impl Windows {
             return Ok(false);
         };
         let renew = || {
-            door.lookup(&token, ip)
-                .is_some_and(|key| target.authorized(&self.docker, &key).unwrap_or(false))
+            let Some(key) = door.lookup(&token, ip) else {
+                return false;
+            };
+            let ok = target.authorized(&self.docker, &key).unwrap_or(false);
+            if !ok {
+                locked(&door.permits).remove(&token);
+            }
+            ok
         };
         if !renew() {
             return Ok(false);
         }
-        if path == ENTRY {
-            if method != b"HEAD" {
-                return Ok(false);
-            }
-            reply(browser, "204 No Content", &cors)?;
+        let probe = path == ENTRY;
+        if probe && method != b"HEAD" {
+            return Ok(false);
+        }
+        if path == b"/.well-known/orbis-window/open" && method == b"GET" {
+            reply(browser, "303 See Other", &format!("Location: {}\r\n", target.path))?;
             return Ok(true);
         }
-        if head.find("origin").is_some_and(|o| o != origin.as_bytes())
+        if !probe && head.find("origin").is_some_and(|o| o != origin.as_bytes())
             || head.find("sec-fetch-site") == Some(b"cross-site")
             || head.find("referer").is_some_and(|v| {
                 ![&origin, &parent]
@@ -410,7 +439,12 @@ impl Windows {
         {
             return Ok(false);
         }
-        let path = path.to_vec();
+        let path = if probe {
+            head.drop(&["origin", "referer", "authorization"]);
+            target.path.split('#').next().unwrap_or("/").as_bytes().to_vec()
+        } else {
+            path.to_vec()
+        };
         head.lines.retain(|line| {
             !starts(name(line), "x-forwarded-")
                 && !starts(name(line), "proxy-")
@@ -438,6 +472,19 @@ impl Windows {
             ip: target.ip,
             port: target.port,
         });
+        if probe {
+            let ready = (|| -> io::Result<bool> {
+                let mut app = App::connect(&way, &self.tls)?;
+                app.write_all(&head.bytes())?;
+                let (answer, _) = read_head(&mut app)?;
+                let code = answer.first.get(9..12).unwrap_or_default();
+                Ok(matches!(code, b"405" | b"501" | b"401")
+                    || (matches!(code.first(), Some(b'2' | b'3')) && !matches!(code, b"204" | b"205")))
+            })()
+            .unwrap_or(false);
+            reply(browser, if ready { "204 No Content" } else { "502 Bad Gateway" }, &cors)?;
+            return Ok(true);
+        }
         let mut app = App::connect(&way, &self.tls)?;
         watch(app.socket());
         let first = [head.bytes(), rest].concat();
@@ -456,7 +503,11 @@ impl Windows {
 }
 
 fn reply(browser: &mut Browser<'_>, status: &str, extra: &str) -> io::Result<()> {
-    let body = if status.starts_with("204") { "" } else { FAILED };
+    let body = if status.starts_with("204") || status.starts_with("303") {
+        ""
+    } else {
+        FAILED
+    };
     write!(
         browser,
         "HTTP/1.1 {status}\r\n{extra}Connection: close\r\nCache-Control: no-store\r\nContent-Type: text/plain\r\nContent-Length: {}\r\n\r\n{body}",
@@ -552,6 +603,7 @@ mod tests {
                 https: false,
                 hostname: "127.0.0.1".into(),
                 source: format!("http://127.0.0.1:{app}"),
+                path: "/".into(),
             },
         }
     }
@@ -630,6 +682,9 @@ mod tests {
         let at = entrance.local_addr().unwrap();
         let door = Arc::new(door(at.port(), port));
         let ticket = door.issue(secret().unwrap()).unwrap()["ticket"].text().to_string();
+        let other = door.issue(secret().unwrap()).unwrap()["ticket"].text().to_string();
+        let (token, _) = door.redeem(&other, at.ip()).unwrap();
+        let other_gate = format!("{}={token}", door.cookie());
         thread::spawn(move || windows.listen(entrance, door));
         let call = |request: String| {
             let mut client = TcpStream::connect(at).unwrap();
@@ -692,6 +747,6 @@ mod tests {
         assert!(request(&format!("Cookie: {gate}\r\n")).starts_with("HTTP/1.1 403"));
         check.join().unwrap();
         locked(&fake.running).clear();
-        assert!(request(&format!("Cookie: {gate}\r\n")).starts_with("HTTP/1.1 403"));
+        assert!(request(&format!("Cookie: {other_gate}\r\n")).starts_with("HTTP/1.1 403"));
     }
 }

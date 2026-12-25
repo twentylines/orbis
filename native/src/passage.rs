@@ -332,6 +332,7 @@ fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
     if asked.local.is_none() {
         head.drop(&["strict-transport-security", "alt-svc", "keep-alive"]);
     } else {
+        head.lines.retain(|line| name(line) == name(line).trim_ascii());
         head.drop(&["clear-site-data", "alt-svc", "keep-alive"]);
     }
     if !upgraded {
@@ -792,7 +793,8 @@ fn rest(
     let mut both = [
         side(
             client,
-            wanted(reading && !there.over && !there.waiting(), back.waiting() || pending),
+            wanted(reading && !there.over && !there.waiting(), back.waiting() || pending)
+                | if timed { libc::POLLRDHUP } else { 0 },
         ),
         side(
             app.socket(),
@@ -801,7 +803,9 @@ fn rest(
     ];
     match unsafe { libc::poll(both.as_mut_ptr(), 2, if timed { 1000 } else { -1 }) } {
         -1 => Err(io::Error::last_os_error()).or_else(|error| if blocked(&error) { Ok(()) } else { Err(error) }),
-        _ if both[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 => Err(io::ErrorKind::BrokenPipe.into()),
+        _ if both[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLRDHUP) != 0 => {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
         _ => Ok(()),
     }
 }

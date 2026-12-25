@@ -733,6 +733,7 @@ const AppFrame = memo(function AppFrame({
   const check = useAppEmbedding(request, enabled && visible && !boundary);
   const { preferences, update } = useDesktopPreferences();
   const installedApp = !request.urn.includes('/') && !request.urn.startsWith('docker:');
+  const mixed = window.location.protocol === 'https:' && request.launchUrl?.startsWith('http:');
   const connectionWarning = request.launchUrl !== triedAddress && shouldOfferAppWindowRecovery(check.data);
   // The server check is advisory. Preserve a loaded browser document and its unsaved state.
   const needsInitialRecovery = awaitingLoad && connectionWarning;
@@ -834,7 +835,7 @@ const AppFrame = memo(function AppFrame({
         <div className="app-window-compatibility-actions">
           {boundary || check.data?.reason === 'external-address' ? null : (
             <>
-              {needsInitialRecovery ? (
+              {needsInitialRecovery && mixed ? null : needsInitialRecovery ? (
                 <Button
                   onClick={() => {
                     setAddressWasChanged(true);
@@ -906,12 +907,12 @@ const AppFrame = memo(function AppFrame({
           Opening app…
         </output>
       ) : null}
-      {boundary || needsInitialRecovery || waitingForCheck ? null : (
+      {boundary || needsInitialRecovery || waitingForCheck || (mixed && !check.data?.frameUrl) ? null : (
         <iframe
           key={loadKey}
           className="app-window-frame"
           title={`${request.name} app`}
-          src={request.launchUrl}
+          src={check.data?.frameUrl ?? request.launchUrl}
           hidden={stalled}
           onLoad={() => {
             if (stalled && noticeHeading.current?.parentElement?.contains(document.activeElement)) {

@@ -54,6 +54,8 @@ export function primaryAppAddress(destinations: { url: string }[], origin: strin
   // Prefer an address that can be framed safely. Keep the best available
   // direct address as a tab fallback when none is eligible for a window.
   return (
+    addresses.find(({ address }) => (parent.protocol !== 'https:' || address.startsWith('https:')) && !appEmbeddingBoundary(address, parent.origin))
+      ?.url ??
     addresses.find(({ address }) => !appEmbeddingBoundary(address, parent.origin))?.url ??
     (parent.protocol === 'https:' ? addresses.find(({ address }) => address.startsWith('https:'))?.url : undefined) ??
     addresses[0]?.url
@@ -77,7 +79,7 @@ export function restoreAppBounds(area: WindowArea, floating: DesktopWindowBounds
   return bounds.width >= area.width - 1 && bounds.height >= area.height - 1 ? initialAppBounds(area, undefined, categories) : bounds;
 }
 
-export type AppEmbeddingCheck = { status: 'blocked' | 'not-blocked-by-headers' | 'unknown'; reason: string };
+export type AppEmbeddingCheck = { status: 'blocked' | 'not-blocked-by-headers' | 'unknown'; reason: string; frameUrl?: string };
 
 export function isAppFramePolicyAdvisory(check?: AppEmbeddingCheck) {
   return check?.status === 'blocked' && ['x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason);
@@ -102,7 +104,12 @@ export function appEmbeddingBoundary(url: string | undefined, origin: string): A
   const target = appUrl(url);
   const source = appUrl(origin);
   if (!target || !source) return { status: 'blocked', reason: 'invalid-address' };
-  if (source.protocol === 'https:' && target.protocol === 'http:') return { status: 'blocked', reason: 'mixed-content' };
+  if (
+    source.protocol === 'https:' &&
+    target.protocol === 'http:' &&
+    !(target.port && (target.hostname === source.hostname || /^\d+\.\d+\.\d+\.\d+$/.test(target.hostname)))
+  )
+    return { status: 'blocked', reason: 'mixed-content' };
   if (target.origin === source.origin) return { status: 'blocked', reason: 'same-origin' };
 }
 
@@ -141,6 +148,18 @@ export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
       };
     }
   }
+  if (check?.reason === 'host-unavailable')
+    return {
+      blocked: false,
+      title: 'The app window could not connect',
+      description: 'The Orbis host could not open a window port. Try again or open the app in a tab.',
+    };
+  if (check?.reason === 'entrance-unavailable')
+    return {
+      blocked: false,
+      title: 'The app window could not connect',
+      description: 'The window port did not respond or the browser rejected the connection. Check the firewall and certificate, or open a tab.',
+    };
   if (check?.status === 'unknown' && check.reason === 'window-unavailable')
     return {
       blocked: false,

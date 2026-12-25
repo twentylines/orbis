@@ -1,4 +1,4 @@
-import { checkAppEntrance, checkBrowserConnection } from './app-frame-check';
+import { checkAppEntrance, checkBrowserConnection, enterLocalWindow } from './app-frame-check';
 import { usePlatformAccess } from './platform-access-context';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
@@ -41,13 +41,14 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
     enabled,
     staleTime: 30_000,
     networkMode: 'always',
-    gcTime: 5 * 60_000,
+    gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }): Promise<AppEmbeddingCheck> => {
       const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
       if (!url) return { status: 'blocked', reason: 'invalid-address' };
-      if (privateAddress || urn.includes('/')) return checkBrowserConnection(url, deadline);
+      const mixed = new URL(url).protocol === 'http:' && window.location.protocol === 'https:';
+      if (privateAddress || urn.includes('/')) return mixed ? { status: 'blocked', reason: 'mixed-content' } : checkBrowserConnection(url, deadline);
       const params = new URLSearchParams({ destination: url, parentOrigin: origin });
       if (refresh?.()) params.set('refresh', 'true');
       try {
@@ -65,6 +66,15 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
           ) {
             if (reason === 'check-window') return checkAppEntrance(url, 'probePath' in value ? value.probePath : null, deadline);
             if (reason === 'unverified-destination') return { status: 'blocked', reason: 'external-address' };
+            if (
+              status === 'blocked' &&
+              ['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(reason)
+            ) {
+              const query = new URLSearchParams({ urn, destination: url });
+              const grant = await dashboardFetch(`/api/app-windows?${query}`, { method: 'POST', signal: deadline });
+              if (grant.ok) return enterLocalWindow(origin, await grant.json(), deadline);
+              if (grant.status === 503) return { status: 'unknown', reason: 'host-unavailable' };
+            }
             if (status === 'not-blocked-by-headers' || reason === 'head-unsupported') {
               const browser = await checkBrowserConnection(url, deadline);
               if (browser.reason === 'window-unavailable') return browser;
