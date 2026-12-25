@@ -10,6 +10,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
+import * as directorySync from '@/common/sync-directory';
 import { AuthGuard } from '../auth/auth.guard';
 import { TasksService } from './tasks.service';
 import { taskAttentionKey, type TaskRecord } from '@runtipi/common/schemas/task-history';
@@ -295,7 +296,7 @@ describe('persistent lifecycle history', () => {
     expect(history.tasks.some((task) => task.id === records[298]?.id)).toBe(false);
   });
 
-  it('drops finished tasks before unfinished ones, and saves nothing that it could not keep', async () => {
+  it('drops finished tasks but never an unfinished one, and takes on nothing more for other servers when it is full', async () => {
     const record = (index: number, status: string) => {
       const at = new Date(Date.now() - index * 60000).toISOString();
       const finished = status === 'succeeded' ? { startedAt: at, finishedAt: at } : { startedAt: null, finishedAt: null };
@@ -318,6 +319,23 @@ describe('persistent lifecycle history', () => {
     const refused = event();
     expect(await full.save(refused)).toBe(false);
     expect((await full.read()).tasks.some(({ id }) => id === refused.requestId)).toBe(false);
+    const own = event();
+    await full.start(own);
+    expect((await full.read()).tasks).toHaveLength(301);
+    const restarted = await new TasksService(config, logger).read();
+    expect(restarted.storage).toBe('persistent');
+    expect(restarted.tasks).toHaveLength(300);
+    expect(restarted.tasks.filter(({ status }) => status === 'queued')).toHaveLength(300);
+  });
+
+  it('only says that a task is saved once it would survive a power loss', async () => {
+    const service = new TasksService(config, logger);
+    const synced = vi.spyOn(directorySync, 'syncDirectory');
+    expect(await service.save(event())).toBe(true);
+    expect(synced.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining([path.dirname(historyFile()), directory]));
+    synced.mockRejectedValue(new Error('I/O error'));
+    expect(await service.save(event())).toBe(false);
+    synced.mockRestore();
   });
 
   it('authenticates personal attention and retains the existing session Origin guard', async () => {

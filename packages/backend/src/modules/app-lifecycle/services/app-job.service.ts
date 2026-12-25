@@ -3,7 +3,7 @@ import { ConflictException, Injectable, type OnModuleDestroy, type OnModuleInit 
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { neverStarted, TasksService } from '@/modules/tasks/tasks.service';
-import type { AppJob, TaskRecord } from '@runtipi/common/schemas';
+import type { AppJob } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AppEvent, appEventResultSchema } from '@/modules/queue/entities/app-events';
 import { AppJobStore, jobInputHash, jobStoreError, type AppJobRecord } from './app-job.store';
@@ -55,16 +55,17 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     }
   }
 
-  /** The queue lost these before a worker began, so they must not keep their apps reserved. */
-  async release(tasks: TaskRecord[]) {
-    for (const { id } of tasks) {
+  /** What the queue lost before a worker began must not keep its app reserved, whether the history knows it or not. Runs before any command. */
+  async release(queued: ReadonlySet<string>) {
+    for (const { requestId } of await this.store().list()) {
+      if (queued.has(requestId)) continue;
       await this.writes
-        .run(id, async () => {
-          const record = await this.store().read(id);
+        .run(requestId, async () => {
+          const record = await this.store().read(requestId);
           if (record && ['queued', 'cancel-requested'].includes(record.state) && record.startedAt === null)
             await this.save(record, { state: 'failed' });
         })
-        .catch(() => undefined); // An unreadable record keeps its app held for a review.
+        .catch(() => undefined);
     }
   }
 
@@ -138,12 +139,12 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     await this.tasks.setCancellable(event, true);
   }
 
-  async abandon(event: JobEvent) {
+  async abandon(event: JobEvent, error = 'The app could not be prepared for this. Nothing was changed.') {
     await this.writes.run(event.requestId, async () => {
       const record = await this.recorded(event);
       if (record.startedAt !== null) throw jobStoreError();
       await this.save(record, { state: 'failed' });
-      await this.tasks.finish(event, false, { error: 'The app could not be prepared for this. Nothing was changed.' });
+      await this.tasks.finish(event, false, { error });
     });
   }
 

@@ -93,7 +93,7 @@ export class AppStateHandler {
           appId: app.id,
           appUrn,
           event: `${command}_error`,
-          status: failure ?? app.status,
+          status: ('statePreserved' in result && result.statePreserved) || !failure ? app.status : failure,
           error: message ?? 'Unknown error',
         });
       else if (success)

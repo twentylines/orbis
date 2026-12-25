@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '@/common/constants';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { BackupManager } from '@/modules/backups/backup.manager';
@@ -126,6 +126,45 @@ it.each([
   await expect(ask()).rejects.toThrow('removed or installed again');
   expect(status.transitionTo).not.toHaveBeenCalled();
   expect(queue.publish).not.toHaveBeenCalled();
+});
+
+describe('a request that must not begin any more', () => {
+  const reason = 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
+  const event = (command: string, extra = {}) => appEventSchema.assert({ command, appUrn: urn, form: {}, requestId: randomUUID(), ...extra });
+  const invoke = async (data: ReturnType<typeof event>, redelivered = false) => {
+    const begin = vi.fn(async () => {});
+    const reply = vi.fn(async (_result: unknown) => {});
+    await service.invokeCommand(data, reply, { redelivered, begin });
+    return { begin, result: reply.mock.lastCall?.[0] };
+  };
+
+  it.each(['start', 'uninstall', 'install', 'update'])('gives back what a waiting %s had reserved', async (command) => {
+    const data = event(command, command === 'update' ? { jobVersion: 1 } : {});
+    const refusal = vi.fn(async (id: string) => (id === data.requestId ? reason : undefined));
+    service.refuseRequests(refusal);
+    const { begin, result } = await invoke(data);
+    expect(result).toEqual({ success: false, statePreserved: true, message: reason });
+    expect(begin).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    if (command === 'update') expect(jobs.abandon).toHaveBeenCalledExactlyOnceWith(data, reason);
+    else expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(data, false, expect.objectContaining({ error: reason }));
+    const { giveBack } = module.get<{ giveBack: ReturnType<typeof vi.fn> }>(InstallAppHandler as never);
+    if (command === 'install') expect(giveBack).toHaveBeenCalledExactlyOnceWith(urn, data.requestId, reason);
+    else expect(giveBack).not.toHaveBeenCalled();
+  });
+
+  it('is finished all the same once it had begun', async () => {
+    const refusal = vi.fn(async () => reason);
+    service.refuseRequests(refusal);
+    expect((await invoke(event('stop'), true)).begin).toHaveBeenCalledOnce();
+    expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it('leaves the app in the state that it had', async () => {
+    queue.publish.mockResolvedValue({ success: false, statePreserved: true, message: reason });
+    await request('restart');
+    await vi.waitFor(() => expect(status.emitError).toHaveBeenCalledWith(expect.objectContaining({ status: 'running', error: reason })));
+  });
 });
 
 it('preserves install-recovery stop and uninstall when no app job remains', async () => {

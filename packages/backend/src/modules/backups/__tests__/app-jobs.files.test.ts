@@ -400,18 +400,38 @@ it('restores queued controls after restart only from the durable current operati
   await renewed.cancel(urn, data.requestId);
 });
 
-it('frees the app of a queued operation that the queue lost, but not of one that had begun', async () => {
-  const lost = event();
-  await admit(lost);
-  const renewedTasks = new TasksService(config, mock<LoggerService>());
-  const renewed = new AppJobService(config, repository, renewedTasks);
+it.each(['backup', 'update'] as const)(
+  'frees the app of a queued %s that the queue lost, also when the history never heard of it',
+  async (command) => {
+    const lost = event(command);
+    vi.spyOn(tasks, 'enqueue').mockRejectedValue(new Error('Orbis was killed'));
+    await expect(jobs.admit(lost, app)).rejects.toThrow('killed');
+    const renewedTasks = new TasksService(config, mock<LoggerService>());
+    const renewed = new AppJobService(config, repository, renewedTasks);
+    expect((await renewedTasks.read()).tasks).toEqual([]);
+    await renewed.release(new Set([lost.requestId]));
+    expect(await renewed.hasUnsettledJob(urn, true)).toBe(true);
+    await renewed.release(new Set());
+    expect(await renewed.hasUnsettledJob(urn)).toBe(false);
+    await renewed.admit(event(command), app);
+  },
+);
+
+it('does not release an update that had begun', async () => {
+  const data = event();
+  await admit(data);
+  await begin(data);
+  const renewed = new AppJobService(config, repository, new TasksService(config, mock<LoggerService>()));
+  await renewed.release(new Set());
   expect(await renewed.hasUnsettledJob(urn)).toBe(true);
-  await renewed.release(await renewedTasks.settleInherited(new Set([lost.requestId])));
-  expect(await renewed.hasUnsettledJob(urn)).toBe(true);
-  const again = new TasksService(config, mock<LoggerService>());
-  await renewed.release(await again.settleInherited(new Set()));
-  expect(await renewed.hasUnsettledJob(urn)).toBe(false);
-  expect((await again.read()).tasks[0]?.status).toBe('interrupted');
+});
+
+it('still frees the other apps when one operation record cannot be read', async () => {
+  const data = event();
+  await admit(data);
+  await fs.writeFile(path.join(directory, 'state', 'orbis-app-jobs', `app-${'0'.repeat(64)}.json`), 'unreadable', { mode: 0o600 });
+  await jobs.release(new Set());
+  expect(await jobs.hasUnsettledJob(urn)).toBe(false);
 });
 
 it('rejects different requests, applications and changed input without starting a worker', async () => {

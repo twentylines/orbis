@@ -53,7 +53,8 @@ export const taskRecordSchema = type({
 });
 
 export const taskHistorySchema = type({
-  tasks: taskRecordSchema.array().narrow((tasks) => tasks.length <= 300),
+  // Unfinished tasks are kept beyond the limit.
+  tasks: taskRecordSchema.array().atMostLength(2000),
   storage: type.enumerated('persistent', 'unavailable'),
   sampledAt: timestamp,
   retentionDays: '30',

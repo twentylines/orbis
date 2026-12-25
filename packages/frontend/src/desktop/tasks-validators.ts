@@ -59,7 +59,7 @@ export function isTaskHistory(v: unknown): v is TaskHistory {
   const o = v as Record<string, unknown>;
   return (
     Array.isArray(o.tasks) &&
-    o.tasks.length <= 300 &&
+    o.tasks.length <= 2000 &&
     o.tasks.every(isTaskRecord) &&
     (o.storage === 'persistent' || o.storage === 'unavailable') &&
     isTimestamp(o.sampledAt) &&

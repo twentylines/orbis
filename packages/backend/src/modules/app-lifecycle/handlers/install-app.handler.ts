@@ -104,15 +104,7 @@ export class InstallAppHandler {
           let releaseReservation: (() => void) | undefined;
           try {
             releaseReservation = await this.mutex.acquire(appUrn);
-            const receipt = (await this.unclaimed()).find((unclaimed) => unclaimed.requestId === requestId);
-            if (receipt && (await this.retire(receipt.remove, createdApp))) {
-              this.statusManager.emitEvent({
-                appUrn,
-                event: 'install_error',
-                error: message,
-                ...(createdApp.preserveExisting ? { appStatus: 'missing' as const } : {}),
-              });
-            }
+            await this.giveBack(appUrn, requestId, message);
           } finally {
             releaseReservation?.();
             leave();
@@ -138,6 +130,14 @@ export class InstallAppHandler {
     if (app && row?.status === 'installing' && !(await this.appRepository.deleteInstallReservation(app))) return false;
     await remove();
     return true;
+  }
+
+  /** For an install that no worker began. The caller holds the app. */
+  async giveBack(appUrn: AppUrn, requestId: string, error: string) {
+    const receipt = (await this.unclaimed()).find((unclaimed) => unclaimed.requestId === requestId);
+    if (!receipt?.reserved || !(await this.retire(receipt.remove, receipt.reserved.app))) return;
+    const { preserveExisting } = receipt.reserved.app;
+    this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
   }
 
   /** What a killed Orbis had only reserved goes on with its request if that still waits, and is given back otherwise. Runs before any command. */

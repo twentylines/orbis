@@ -13,6 +13,7 @@ import { formatOrbisVersion } from './orbis-version';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
 import { useWindowVisible } from './window-visibility';
+import { updateAppsOn, type Outcome } from './cluster-app-updates';
 import { rememberAcceptedCoreUpdate } from './host-update-watch';
 import { appMutationInvalidation } from './app-event-cache';
 import './cluster-updates.css';
@@ -37,7 +38,6 @@ type Status = {
 };
 type Inventory = { build: { version: string }; release: Release | null; releaseFailed: boolean; status: Status | null };
 type Plan = { planId: string; targetTag: string; currentTag: string; snapshotBytes: number; appsMustBeStopped: boolean };
-type Outcome = { server: string; message: string; failed: boolean };
 const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
 const command = <T,>(id: string, action: string, payload?: object) => clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
@@ -138,29 +138,15 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
     mutationFn: async () => {
       setConfirmApps(false);
       setOutcomes([]);
-      const selected = ordered(appSections.filter((item) => item.available));
+      const selected = appSections.filter((item) => item.available);
       const serverIds = new Set(selected.map(({ server }) => server.id));
       const localInvalidations = selected
         .filter(({ server }) => server.local)
         .flatMap(({ apps }) => apps.filter(canUpdate).map(({ info }) => appMutationInvalidation(info.urn, true)));
-      for (const entry of selected) {
-        try {
-          const result = await command<{ queued: number; failed: number; followed?: true }>(entry.server.id, 'update-apps');
-          setOutcomes((current) => [
-            ...current,
-            {
-              server: entry.server.name,
-              message: `${result.queued} app update${result.queued === 1 ? '' : 's'} queued.${result.failed ? ` ${result.failed} could not be queued.` : ''} ${result.followed ? 'The Task centre shows how each one ends.' : 'Track completion on this server.'}`,
-              failed: result.failed > 0,
-            },
-          ]);
-        } catch (error) {
-          setOutcomes((current) => [
-            ...current,
-            { server: entry.server.name, message: error instanceof Error ? error.message : 'Update request failed.', failed: true },
-          ]);
-        }
-      }
+      await updateAppsOn(
+        selected.map(({ server }) => server),
+        setOutcomes,
+      );
       await queryClient.invalidateQueries({
         predicate: ({ queryKey }) =>
           queryKey[0] === 'tasks' ||

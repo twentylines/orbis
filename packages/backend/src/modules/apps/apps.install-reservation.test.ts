@@ -84,7 +84,8 @@ it.each(['matching', 'changed-id', 'changed-version', 'changed-status', 'migrate
     const before = structuredClone(row);
     const accepted = await repository.reserveCustomDraft(draft, { version: 6, maxBackups: 9 });
     if (state === 'matching') {
-      expect(accepted).toMatchObject({ id: 7, createdAt: 123, status: 'installing', version: 6, maxBackups: 9 });
+      expect(accepted).toMatchObject({ id: 7, status: 'installing', version: 6, maxBackups: 9 });
+      expect(accepted?.createdAt).toBeGreaterThan(123);
       expect(row).toMatchObject({ id: 7, app_store_slug: '_user', migrations_baselined: false });
     } else {
       expect(accepted).toBeUndefined();

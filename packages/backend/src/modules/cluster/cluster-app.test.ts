@@ -61,6 +61,7 @@ const cluster = (state: ClusterStateService, commands?: ClusterAppCommandsServic
   dependencies[1] = memberConfig;
   dependencies[3] = lifecycle;
   dependencies[2] = inventory;
+  dependencies[15] = installs;
   dependencies[18] = commands;
   dependencies[19] = tasks;
   return new ClusterService(...(dependencies as ConstructorParameters<typeof ClusterService>));
@@ -69,7 +70,7 @@ const startMember = async () => {
   member = new ClusterStateService(memberConfig);
   memberTasks = new TasksService(memberConfig, logger);
   await memberTasks.onModuleInit();
-  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, installs, docker, logger));
+  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, installs, docker, logger, member));
 };
 const startAdmin = async () => {
   tracker?.onModuleDestroy();
@@ -346,6 +347,23 @@ describe('a server that is paired again', () => {
     expect(clusterRequest).not.toHaveBeenCalled();
   });
 
+  it('begins nothing any more that was still waiting there from the pairing before', async () => {
+    await run();
+    const { id } = await only();
+    const refusal = () => lifecycle.refuseRequests.mock.lastCall?.[0](id);
+    expect(await refusal()).toBeUndefined();
+    await member.leave();
+    expect(await refusal()).toContain('no longer paired in the same way');
+    await joinCluster(member, { id: (await admin.read()).id, name: 'Hades', secret });
+    expect(await refusal()).toBeUndefined();
+    await pairAgain();
+    await startMember();
+    expect(await refusal()).toContain('nothing was changed');
+    expect(await lifecycle.refuseRequests.mock.lastCall?.[0](randomUUID())).toBeUndefined();
+    await fs.chmod(ledger(), 0o644);
+    expect(await lifecycle.refuseRequests.mock.lastCall?.[0](randomUUID())).toBeUndefined();
+  });
+
   it('does not answer for requests of the pairing before', async () => {
     await run();
     const { id } = await only();
@@ -566,6 +584,19 @@ describe('installing on a paired server', () => {
       ].map(([root, name]) => fs.readFile(path.join(root as string, 'state', name as string), 'utf8')),
     );
     expect(files.join()).not.toContain('supplied-secret');
+  });
+
+  it('is followed as well when the app is named by its store', async () => {
+    const source = { appName: 'photos', storeUrl: 'https://store.test/apps', branch: 'main' };
+    installs.context.mockResolvedValue(fromAny({ info: { urn } }));
+    expect(await service.command(memberId, 'install-app', { ...source, form })).toMatchObject({ accepted: true, followed: true, urn });
+    expect(installs.context).toHaveBeenCalledExactlyOnceWith(source);
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, (await only()).id);
+
+    installs.context.mockRejectedValue(new ConflictException('The app’s store is not enabled on the selected server.'));
+    await expect(service.command(memberId, 'install-app', { ...source, form })).rejects.toThrow('store is not enabled');
+    await expect(service.command(memberId, 'install-app', { ...source, urn, form })).rejects.toThrow('Check the app command.');
+    expect(await shown()).toHaveLength(1);
   });
 
   it('says why the paired server refused', async () => {

@@ -14,7 +14,9 @@ import { AppsRepository } from '../apps/apps.repository';
 import { failureReason } from '../tasks/task-failure';
 import { TasksService } from '../tasks/tasks.service';
 import { DockerService } from '../docker/docker.service';
+import { pairingId } from './cluster-certificate';
 import { ClusterInstallService } from './cluster-install.service';
+import { ClusterStateService } from './cluster-state.service';
 import {
   clusterAppCommand,
   clusterLogRequest,
@@ -67,7 +69,10 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
     private readonly installs: ClusterInstallService,
     private readonly docker: DockerService,
     private readonly logger: LoggerService,
-  ) {}
+    private readonly state: ClusterStateService,
+  ) {
+    this.lifecycle.refuseRequests((id) => this.outdated(id));
+  }
 
   onApplicationBootstrap() {
     void this.change(() => undefined).catch((error) => this.logger.warn('The list of admin server requests could not be prepared.', error));
@@ -145,6 +150,19 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
         if (entry) entry.refused = refused;
       }).catch((failure) => this.logger.error('The refusal could not be saved.', failure));
     }
+  }
+
+  /** A request can wait in the queue for longer than its pairing lasts. */
+  private async outdated(id: string) {
+    await this.queue;
+    const entry = await this.load().then(
+      (ledger) => ledger?.requests.find((request) => request.id === id),
+      (error) => void this.logger.warn('The requests of the admin server could not be read. This server goes on with its own.', error),
+    );
+    if (!entry) return undefined;
+    const { id: memberId, admin } = await this.state.read();
+    if (admin && entry.pairing === pairingId(admin.id, memberId, admin.secret)) return undefined;
+    return 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
   }
 
   private async carryOut(requestId: string, command: ClusterAppCommand) {

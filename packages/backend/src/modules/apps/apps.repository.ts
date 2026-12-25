@@ -83,9 +83,11 @@ export class AppsRepository {
   }
 
   public async reserveCustomDraft(reservation: InstallAppReservation, data: Partial<NewApp>) {
+    const now = Math.floor(Date.now() / 1000);
     const [row] = await this.db
       .update(app)
-      .set({ ...data, status: 'installing', updatedAt: Math.floor(Date.now() / 1000) })
+      // Every install is a new one, so that nothing asked about the draft or an earlier install applies to it.
+      .set({ ...data, status: 'installing', createdAt: Math.max(reservation.createdAt + 1, now), updatedAt: now })
       .where(
         and(
           eq(app.id, reservation.id),

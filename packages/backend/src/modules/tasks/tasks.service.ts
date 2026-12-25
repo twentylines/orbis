@@ -2,7 +2,6 @@ import { KeyedQueue } from '@/common/keyed-queue';
 import { isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
@@ -12,6 +11,7 @@ import { type } from 'arktype';
 import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/schemas/task-history';
 import { Subject } from 'rxjs';
 import { taskPhaseSchema, type TaskPhase } from '@runtipi/common/schemas/task-history';
+import { syncDirectory } from '@/common/sync-directory';
 import { writePrivateFile } from '@/common/write-private-file';
 import { failureReason, type TaskFailure } from './task-failure';
 
@@ -24,7 +24,7 @@ const active = new Set<TaskRecord['status']>(['queued', 'running', 'cancelling',
 /** Its worker never began, so doing it now cannot repeat anything. */
 export const neverStarted = (task: TaskRecord | undefined) =>
   task?.startedAt === null && ['queued', 'unconfirmed', 'interrupted'].includes(task.status);
-const storedHistory = taskRecordSchema.array().narrow((tasks) => tasks.length <= limit);
+const storedHistory = taskRecordSchema.array();
 
 @Injectable()
 export class TasksService implements OnModuleInit {
@@ -74,7 +74,7 @@ export class TasksService implements OnModuleInit {
   private async readStored() {
     try {
       const file = this.file();
-      if ((await fs.stat(file)).size > 512 * 1024) throw new Error('Task history exceeds the storage limit');
+      if ((await fs.stat(file)).size > 1024 * 1024) throw new Error('Task history exceeds the storage limit');
       const parsed = storedHistory(JSON.parse(await fs.readFile(file, 'utf8')));
       if (parsed instanceof type.errors) throw new Error('Task history is invalid');
       const now = new Date().toISOString();
@@ -105,7 +105,7 @@ export class TasksService implements OnModuleInit {
     const unfinished = this.tasks.filter((task) => active.has(task.status));
     const newest = (tasks: TaskRecord[]) => tasks.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
     const finished = newest(this.tasks.filter((task) => !active.has(task.status) && Date.parse(task.updatedAt) >= cutoff));
-    this.tasks = newest([...newest(unfinished).slice(0, limit), ...finished.slice(0, Math.max(0, limit - unfinished.length))]);
+    this.tasks = newest([...unfinished, ...finished.slice(0, Math.max(0, limit - unfinished.length))]);
     let remaining = detailBudget;
     for (const detail of ['error', 'log'] as const) {
       for (const task of this.tasks) {
@@ -118,17 +118,14 @@ export class TasksService implements OnModuleInit {
   private async persist() {
     if (this.unreadable) return;
     const file = this.file();
-    const temporary = `${file}.${randomUUID()}.tmp`;
     try {
-      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await fs.writeFile(temporary, `${JSON.stringify(this.tasks)}\n`, { mode: 0o600 });
-      await fs.rename(temporary, file);
+      const created = await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await writePrivateFile(file, `${JSON.stringify(this.tasks)}\n`);
+      if (created) await syncDirectory(path.dirname(created));
       this.storage = 'persistent';
     } catch {
       this.storage = 'unavailable';
       this.logger.warn('Task history could not be saved. Operations continue; current history is available in memory only.');
-    } finally {
-      await fs.rm(temporary, { force: true }).catch(() => undefined);
     }
   }
 

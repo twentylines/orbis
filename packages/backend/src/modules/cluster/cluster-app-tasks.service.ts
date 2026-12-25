@@ -105,10 +105,12 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   /** An older Orbis installs as well, but cannot say how it went. */
   async install(serverId: string, payload: Record<string, unknown>) {
-    const { name, urn, form, ...rest } = payload;
+    const { name, form, ...app } = payload;
     const server = await this.server(serverId);
-    if (Object.keys(rest).length || !(await this.inventory(server)).actions.includes('install'))
-      return this.state.send(serverId, { action: 'command', command: 'install-app', payload: { ...rest, urn, form } }, server.pairing);
+    if (!(await this.inventory(server)).actions.includes('install'))
+      return this.state.send(serverId, { action: 'command', command: 'install-app', payload: { ...app, form } }, server.pairing);
+    const { urn = await this.sameApp(server, app), ...rest } = app;
+    if (payload.urn !== undefined && Object.keys(rest).length) throw new BadRequestException('Check the app command.');
     const command = clusterAppCommand({ action: 'install', urn, form });
     return this.start(server, command, validName(name) ? name : (command.urn.split(':')[0] as string));
   }
@@ -138,6 +140,20 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
       return clusterAppInventory(await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing));
     } catch (error) {
       throw nothingHappened(error) ? new ServiceUnavailableException(refusal(error, server.name)) : error;
+    }
+  }
+
+  /** An app that is only named by its store has its own identifier on every server. */
+  private async sameApp(server: Server, params: Record<string, unknown>) {
+    try {
+      const context = await this.state.send<{ info?: { urn?: unknown } }>(
+        server.id,
+        { action: 'read', resource: 'install-context', params },
+        server.pairing,
+      );
+      return context?.info?.urn;
+    } catch (error) {
+      throw error instanceof ClusterNotCarriedOutException ? new ConflictException(refusal(error, server.name)) : error;
     }
   }
 

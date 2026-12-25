@@ -58,6 +58,7 @@ export class AppLifecycleService {
   private readonly failedInstalls = new Map<AppUrn, { requestId: string; form: AppEvent['form'] }>();
   private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
   private readonly publishing = new Set<string>();
+  private refusal?: (requestId: string) => Promise<string | undefined>;
 
   constructor(
     private readonly logger: LoggerService,
@@ -78,6 +79,11 @@ export class AppLifecycleService {
   ) {
     this.logger.debug('Subscribing to app events...');
     this.appEventsQueue.onEvent((data, reply, delivery) => this.invokeCommand(data, reply, delivery));
+  }
+
+  /** Asked right before a request begins. An answer says why it must not begin any more. */
+  refuseRequests(refusal: (requestId: string) => Promise<string | undefined>) {
+    this.refusal = refusal;
   }
 
   async invokeCommand(
@@ -123,6 +129,9 @@ export class AppLifecycleService {
     const previous = history.find((task) => task.id === data.requestId);
     const matches = !previous || (previous.appUrn === data.appUrn && previous.action === data.command);
     const fresh = !redelivered && neverStarted(previous);
+    // What had already begun is finished in any case.
+    const refusal = redelivered ? undefined : await this.refusal?.(data.requestId);
+    if (refusal) return this.withdraw(data, refusal);
     if (await hasPendingDockerAdoption(DATA_DIR, data.appUrn)) {
       return this.refuse(data, 'Finish the pending Docker adoption first.', { operationBlocked: true, statePreserved: true });
     }
@@ -283,6 +292,15 @@ export class AppLifecycleService {
     return refused(message, extra);
   }
 
+  /** Gives back what the request had reserved. */
+  private async withdraw(data: AppEvent, message: string): Promise<AppResult> {
+    const extra: Omit<AppResult, 'success' | 'message'> = { statePreserved: true };
+    if (data.command === 'install') await this.installAppHandler.giveBack(data.appUrn, data.requestId, message);
+    if (!('jobVersion' in data && data.jobVersion === 1)) return this.refuse(data, message, extra);
+    await this.jobs.abandon(data as JobEvent, message);
+    return refused(message, extra);
+  }
+
   private keepForm({ appUrn, requestId, form }: AppEvent, { success, cancelled }: AppResult) {
     this.failedInstalls.delete(appUrn);
     if (success || cancelled) return;
@@ -415,7 +433,8 @@ export class AppLifecycleService {
   async resumeUnfinished() {
     try {
       const queued = await this.appEventsQueue.unfinishedRequests();
-      await this.jobs.release(await this.tasks.settleInherited(queued));
+      await this.jobs.release(queued);
+      await this.tasks.settleInherited(queued);
       await this.installAppHandler.settleUnclaimed(queued);
       // A restore that is still queued needs its journal to tell how far it got.
       const waiting = (await this.tasks.read()).tasks.filter(({ id }) => queued.has(id));

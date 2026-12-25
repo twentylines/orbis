@@ -69,7 +69,7 @@ test('isTaskHistory matches taskHistorySchema on good and bad samples', () => {
     { ...validHistory, tasks: [{ ...validTask, server: { id: uuid, name: 'Attic' } }] },
     { ...validHistory, tasks: [{ ...validTask, action: 'unknown' }] },
     { ...validHistory, tasks: [{ ...validTask, status: 'done' }] },
-    { ...validHistory, tasks: Array.from({ length: 301 }, () => validTask) },
+    { ...validHistory, tasks: Array.from({ length: 2001 }, () => validTask) },
   ];
   for (const sample of samples) {
     expect(isTaskHistory(sample)).toBe(taskHistorySchema.allows(sample));
