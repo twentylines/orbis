@@ -157,7 +157,11 @@ pub fn run(command: &str, arguments: &[String], config: &Config) -> io::Result<i
                 if orbis.update_workers()?.iter().any(deals) {
                     return Ok(0);
                 }
-                let taken_back = rescue(&place, &docker, &Systemd, "The server went down during the update.");
+                let reason = match crate::change::read(&place.state) {
+                    Ok(Some(change)) if crate::relocate::is_move(&change) => "The server went down while app data was being moved.",
+                    _ => "The server went down before the change was finished.",
+                };
+                let taken_back = rescue(&place, &docker, &Systemd, reason);
                 if matches!(taken_back, Ok(Some(_))) {
                     return Ok(0);
                 }
