@@ -72,6 +72,18 @@ export function signedHeaders(id: string, secret: string, body: string, timestam
   };
 }
 
+/** The paired server refused the request or never received it, so it did nothing. Any other failure leaves that open. */
+export class ClusterNotCarriedOutException extends ServiceUnavailableException {
+  constructor(
+    message: string,
+    readonly kind: 'unreachable' | 'signature' | 'refused',
+    /** What the paired server itself gave as the reason. */
+    readonly detail?: string,
+  ) {
+    super(message);
+  }
+}
+
 function remoteMessage(chunks: Buffer[]): unknown {
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))?.message;
@@ -92,11 +104,11 @@ function pairingRefusal(status: number | undefined, message: unknown) {
 
 function peerRefusal(status: number | undefined, chunks: Buffer[]) {
   const reason = [400, 403, 404, 409, 422, 429].includes(status ?? 0) ? remoteMessage(chunks) : undefined;
-  return new ServiceUnavailableException(
-    typeof reason === 'string' && reason.trim() && reason.length <= 512 && !/\p{Cc}/u.test(reason)
-      ? `Paired server: ${reason.trim()}`
-      : `The paired server refused the request (${status ?? 'no response'}).`,
-  );
+  const detail = typeof reason === 'string' && reason.trim() && reason.length <= 512 && !/\p{Cc}/u.test(reason) ? reason.trim() : undefined;
+  const message = detail ? `Paired server: ${detail}` : `The paired server refused the request (${status ?? 'no response'}).`;
+  return status && status >= 400 && status < 500
+    ? new ClusterNotCarriedOutException(message, status === 401 ? 'signature' : 'refused', detail)
+    : new ServiceUnavailableException(message);
 }
 
 // Resolve once and pin that address for this connection; never follow redirects.
@@ -123,9 +135,12 @@ export async function clusterRequest<T>(
   const addresses = isIP(hostname)
     ? [{ address: hostname, family: isIP(hostname) }]
     : await new Promise<LookupAddress[]>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new ServiceUnavailableException('The server name could not be resolved in time.')), 6000);
+        const timer = setTimeout(
+          () => reject(new ClusterNotCarriedOutException('The server name could not be resolved in time.', 'unreachable')),
+          6000,
+        );
         lookup(hostname, { all: true })
-          .then(resolve, () => reject(new ServiceUnavailableException('The server name could not be resolved.')))
+          .then(resolve, () => reject(new ClusterNotCarriedOutException('The server name could not be resolved.', 'unreachable')))
           .finally(() => clearTimeout(timer));
       });
   if (!addresses.length || addresses.some(({ address }) => !privateAddress(address))) {
@@ -135,6 +150,7 @@ export async function clusterRequest<T>(
   if (!target) throw new BadRequestException('The server address did not resolve.');
   const data = JSON.stringify(body);
   return new Promise<T>((resolve, reject) => {
+    let connected = false;
     const request = (url.protocol === 'https:' ? https : http).request(
       {
         hostname,
@@ -172,13 +188,16 @@ export async function clusterRequest<T>(
     );
     const timer = setTimeout(() => request.destroy(new Error('Cluster request timed out.')), Math.max(1, deadline - Date.now()));
     request.on('close', () => clearTimeout(timer));
-    request.on('error', () =>
-      reject(
-        new ServiceUnavailableException(
-          'Cannot reach the paired server. Use a hostname matching its HTTPS certificate and check certificate trust and connection.',
-        ),
-      ),
+    // Nothing of the request leaves this server before the connection stands.
+    request.on('socket', (socket) =>
+      socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {
+        connected = true;
+      }),
     );
+    request.on('error', () => {
+      const message = 'Cannot reach the paired server. Use a hostname matching its HTTPS certificate and check certificate trust and connection.';
+      reject(connected ? new ServiceUnavailableException(message) : new ClusterNotCarriedOutException(message, 'unreachable'));
+    });
     request.end(data);
   });
 }

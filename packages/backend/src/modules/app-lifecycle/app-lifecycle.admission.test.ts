@@ -268,3 +268,18 @@ it('answers a bulk action with the reason when a backup holds every app, but not
   await service.stopAllApps();
   expect(queue.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'stop', appUrn: 'other:store' }));
 });
+
+it.each(['startApp', 'stopApp', 'restartApp'] as const)(
+  '%s keeps the identifier it was given and knows the request as unfinished',
+  async (action) => {
+    const requestId = randomUUID();
+    const outcome = Promise.withResolvers<{ success: true; message: string }>();
+    queue.publish.mockReturnValue(outcome.promise);
+    queue.unfinishedRequests.mockResolvedValue(new Set());
+    await expect(service[action]({ appUrn: urn, requestId })).resolves.toEqual({ requestId });
+    expect(queue.publish).toHaveBeenCalledWith(expect.objectContaining({ requestId }));
+    expect(await service.isUnfinished(requestId)).toBe(true);
+    outcome.resolve({ success: true, message: 'Complete' });
+    await vi.waitFor(async () => expect(await service.isUnfinished(requestId)).toBe(false));
+  },
+);

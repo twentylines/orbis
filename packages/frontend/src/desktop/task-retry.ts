@@ -9,7 +9,7 @@ const retryable = new Set<TaskAction>([...power, 'install', 'update', 'backup', 
 export function isLatestFailure(task: TaskRecord, tasks: TaskRecord[]) {
   // The server holds an update or a backup that was cut off in the middle until it is reviewed.
   const settled = task.status === 'failed' || (task.status === 'interrupted' && (!task.startedAt || !['update', 'backup'].includes(task.action)));
-  if (!settled || !retryable.has(task.action) || task.appUrn.endsWith(':external')) return false;
+  if (task.server || !settled || !retryable.has(task.action) || task.appUrn.endsWith(':external')) return false;
   return !tasks.some(
     (other) =>
       other.id !== task.id &&

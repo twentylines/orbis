@@ -48,6 +48,7 @@ export const taskRecordSchema = type({
   cancellable: 'boolean?',
   error: type('string').atMostLength(taskErrorLimit).optional(),
   log: type('string').atMostLength(taskLogLimit).optional(),
+  server: type({ id: type('string').moreThanLength(0).atMostLength(64), name: type('string').moreThanLength(0).atMostLength(64) }).optional(),
 });
 
 export const taskHistorySchema = type({

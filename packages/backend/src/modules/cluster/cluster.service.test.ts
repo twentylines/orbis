@@ -38,6 +38,8 @@ it('keeps paired app library fields while excluding private saved configuration'
     mock<Dependencies[15]>(),
     mock<Dependencies[16]>(),
     mock<Dependencies[17]>(),
+    mock<Dependencies[18]>(),
+    mock<Dependencies[19]>(),
   );
 
   const result = await service.read('local-server', 'apps');
@@ -56,6 +58,8 @@ const peerFixture = () => {
   const drives = mock<Dependencies[17]>();
   const updates = mock<Dependencies[12]>();
   const lifecycle = mock<Dependencies[3]>();
+  const appCommands = mock<Dependencies[18]>();
+  const appTasks = mock<Dependencies[19]>();
   const service = new ClusterService(
     state,
     mock<Dependencies[1]>(),
@@ -75,8 +79,10 @@ const peerFixture = () => {
     mock<Dependencies[15]>(),
     activity,
     drives,
+    appCommands,
+    appTasks,
   );
-  return { state, activity, drives, updates, lifecycle, service };
+  return { state, activity, drives, updates, lifecycle, appCommands, appTasks, service };
 };
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {

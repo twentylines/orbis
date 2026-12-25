@@ -1,6 +1,6 @@
 # Server clusters
 
-A cluster has one admin server and up to 12 member servers. Apps and their data remain on the host where they run. The admin server collects status and app inventories, and sends signed installation and update requests to members. Member servers cannot issue commands to the admin or to one another.
+A cluster has one admin server and up to 12 member servers. Apps and their data remain on the host where they run. The admin server collects status and app inventories, and sends signed app and update requests to members. Member servers cannot issue commands to the admin or to one another.
 
 ## Pair a server
 
@@ -14,6 +14,15 @@ Use HTTPS with a certificate the admin server trusts. HTTP requires explicit con
 The server switcher appears beside logout once another server is paired. Its rack selector offers individual servers and a merged dashboard. Monitor switches all readings and histories to the chosen server. The merged Applications view labels apps by server and launches their actual server address. Desktop launchers retain separate identities for identical apps on different hosts; phones use ordinary links.
 
 Browse the rack objects directly in Monitor. Hover to spread the cases, drag or swipe to bring another server forward, then click or tap its case to select it. With a keyboard, use Left/Right to browse and Enter to select. The topbar switcher opens the same 3D rack, including an **All servers** case for merged views.
+
+## Manage apps
+
+Open an app of a paired server to start, stop, restart or update it from the admin server. The command goes through that server's own app operations, with the same checks and the same backup before an update. The admin server's Task centre shows its progress, its result and the reason of a failure. App settings and backups stay on the server itself.
+
+- A command is sent once, and the paired server writes its identifier down before it begins. When the answer is lost, the admin server asks for the result and never sends the command again.
+- When the paired server cannot be reached at all, the operation fails at once and nothing was changed.
+- When the connection is lost halfway, the operation stays “Awaiting confirmation” until the paired server answers again. Nothing is reported as completed before that server confirms it.
+- A paired server with an older Orbis does not offer these actions. Update Orbis there first.
 
 ## Install apps
 
@@ -31,8 +40,8 @@ Host operating-system packages retain their separate local update workflow. Pair
 
 ## Permissions and recovery
 
-Cluster setup, pairing, removal, installation and update commands require an operator browser session on the admin server. A joining host must also be authorized locally before it can produce a code. Paired requests use distinct per-member secrets, signed bodies, short timestamp windows and persistent replay protection. Codes and secrets are never included in the dashboard response. The private configuration is `state/cluster.json` in the Orbis data directory; include it in private backups and never publish it.
+Cluster setup, pairing, removal, installation, app and update commands require an operator browser session on the admin server. A joining host must also be authorized locally before it can produce a code. Paired requests use distinct per-member secrets, signed bodies, short timestamp windows and persistent replay protection. Codes and secrets are never included in the dashboard response. The private configuration is `state/cluster.json` in the Orbis data directory; include it in private backups and never publish it.
 
 Remove a member from the admin server while it is reachable. Removal revokes trust on the member before deleting the admin's record. An offline revocation fails visibly and can be retried. The recovery option **Forget unreachable server** deletes only the admin's record; leave the cluster locally on that member to revoke its saved trust as well. Local host accounts remain available for recovery and are not shared across the cluster.
 
-Pairing does not move workloads, merge storage or make applications highly available. Remote app settings and detected-container uninstall open the host's own dashboard; they are not silently applied to the admin server. Keep the admin reachable to use merged views. Each member continues running its existing apps if the admin is offline.
+Pairing does not move workloads, merge storage or make applications highly available. Remote app settings, app backups and detected-container uninstall open the host's own dashboard; they are not silently applied to the admin server. Keep the admin reachable to use merged views. Each member continues running its existing apps if the admin is offline.

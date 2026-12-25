@@ -39,16 +39,17 @@ export class AppStateHandler {
     });
   }
 
-  stop(appUrn: AppUrn) {
-    return this.change(appUrn, { command: 'stop', during: 'stopping', success: 'stopped', failure: 'running' });
+  stop(appUrn: AppUrn, requestId?: string) {
+    return this.change(appUrn, { command: 'stop', during: 'stopping', success: 'stopped', failure: 'running', requestId });
   }
 
-  restart(appUrn: AppUrn, skipPull?: boolean) {
+  restart(appUrn: AppUrn, skipPull?: boolean, requestId?: string) {
     return this.change(appUrn, {
       command: 'restart',
       during: 'restarting',
       success: 'running',
       failure: 'stopped',
+      requestId,
       payload: (app) => ({ form: { ...app.config, skipPull } }),
     });
   }

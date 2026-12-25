@@ -14,6 +14,7 @@ import { AppJobService, type JobEvent } from '../services/app-job.service';
 
 export type UpdateAppParams = {
   performBackup: boolean;
+  requestId?: string;
 };
 
 @Injectable()
@@ -46,7 +47,7 @@ export class UpdateAppHandler {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
 
-    const requestId = randomUUID();
+    const requestId = params?.requestId ?? randomUUID();
     const event: JobEvent = { command: 'update', appUrn, requestId, form: app.config, performBackup, jobVersion: 1 };
     await this.jobs.admit(event, app);
     try {

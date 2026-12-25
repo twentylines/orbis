@@ -440,7 +440,8 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         ) : tasks.data?.tasks.length ? (
           <ol className="workspace-recent-tasks">
             {tasks.data.tasks.slice(0, 6).map((task) => {
-              const name = installed.find(({ info }) => info.urn === task.appUrn)?.info.name ?? task.displayName ?? task.appUrn.split(':')[0];
+              const app = installed.find(({ info }) => info.urn === task.appUrn)?.info.name ?? task.displayName ?? task.appUrn.split(':')[0];
+              const name = task.server ? `${app} on ${task.server.name}` : app;
               const title = `${taskLabels[task.action]} ${name}`;
               const time = new Date(task.updatedAt).toLocaleTimeString();
               return (

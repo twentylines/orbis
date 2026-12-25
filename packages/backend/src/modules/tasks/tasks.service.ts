@@ -17,7 +17,7 @@ import { failureReason, type TaskFailure } from './task-failure';
 
 /** With this, the whole history stays below the size that is read back. */
 const detailBudget = 160 * 1024;
-type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string };
+type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string; server?: TaskRecord['server'] };
 const limit = 300;
 const retentionDays = 30;
 const active = new Set<TaskRecord['status']>(['queued', 'running', 'cancelling', 'unconfirmed']);
@@ -79,6 +79,8 @@ export class TasksService implements OnModuleInit {
       if (parsed instanceof type.errors) throw new Error('Task history is invalid');
       const now = new Date().toISOString();
       this.tasks = parsed.map((task) => {
+        // The paired server knows how its own operation goes on.
+        if (task.server) return task;
         if (task.cancellable !== undefined) task.cancellable = false;
         if (task.startedAt === null && !task.finishedAt) this.inherited.push(task);
         if (active.has(task.status) && !neverStarted(task)) {
@@ -157,6 +159,7 @@ export class TasksService implements OnModuleInit {
             startedAt: null,
             finishedAt: null,
             ...(event.displayName ? { displayName: event.displayName } : {}),
+            ...(event.server ? { server: event.server } : {}),
           };
           this.tasks.unshift(task);
         }
@@ -221,6 +224,21 @@ export class TasksService implements OnModuleInit {
     else delete task.error;
     if (failure?.log) task.log = failure.log;
     else delete task.log;
+  }
+
+  /** What a paired server reports about an operation that it carries out for this one. A settled operation stays as it is. */
+  follow(event: TaskEvent, { status, phase, reason, settled }: Pick<TaskRecord, 'status' | 'phase'> & { reason?: string; settled: boolean }) {
+    return this.change(event, (task) => {
+      if (!task.server || task.finishedAt) return;
+      const now = new Date().toISOString();
+      this.explain(task, { error: reason });
+      this.transition(task, status);
+      if (phase) task.phase = phase;
+      else delete task.phase;
+      if (status === 'running') task.startedAt ??= now;
+      if (settled) task.finishedAt = now;
+      task.updatedAt = now;
+    });
   }
 
   setCancellable(event: TaskEvent, value: boolean) {

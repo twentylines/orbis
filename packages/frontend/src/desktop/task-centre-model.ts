@@ -67,12 +67,13 @@ export function taskCentreRecords({
 }): TaskCentreRecord[] {
   const records: TaskCentreRecord[] = tasks.map((task) => {
     const source = names.get(task.appUrn) ?? task.displayName ?? task.appUrn.split(':')[0] ?? 'Application';
-    const [appId, storeId] = task.appUrn.split(':');
+    const { server } = task;
+    const [appId, storeId] = (server ? task.appUrn.slice(server.id.length + 1) : task.appUrn).split(':');
     const bucket = taskIsActive(task) ? 'active' : task.status === 'succeeded' || task.status === 'cancelled' ? 'recent' : 'review';
     return {
       key: `app:${task.id}`,
-      title: `${taskLabels[task.action]} ${source}`,
-      source,
+      title: `${taskLabels[task.action]} ${source}${server ? ` on ${server.name}` : ''}`,
+      source: server ? `${source} on ${server.name}` : source,
       sourceKey: task.appUrn,
       status: taskProgressLabel(task) ?? taskStates[task.status],
       bucket,
@@ -86,18 +87,19 @@ export function taskCentreRecords({
       task,
       actions: [
         // A removed custom app has no page, and neither has an app that only Docker knows.
-        ...(storeId === 'external' || (storeId === '_user' && !names.has(task.appUrn))
+        ...(!server && (storeId === 'external' || (storeId === '_user' && !names.has(task.appUrn)))
           ? []
           : [
               {
                 label: 'View application',
-                path:
-                  storeId === '_user'
+                path: server
+                  ? `/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`
+                  : storeId === '_user'
                     ? `/apps/${encodeURIComponent(appId ?? '')}`
                     : `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`,
               },
             ]),
-        { label: 'Orbis logs', path: '/settings?tab=logs' },
+        ...(server ? [] : [{ label: 'Orbis logs', path: '/settings?tab=logs' }]),
       ],
     };
   });

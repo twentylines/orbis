@@ -1,0 +1,152 @@
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { IconDots, IconDownload, IconPlayerPause, IconPlayerPlay, IconRotateClockwise } from '@tabler/icons-react';
+import toast from 'react-hot-toast';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/Button';
+import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { clusterRequest, type ClusterServer } from '@/desktop/cluster';
+import type { ClusterManagedApp } from '@/desktop/cluster-views';
+import { useTasks } from '@/desktop/tasks';
+import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialog';
+import { ActionButton, menuItem } from './app-actions';
+
+export type PairedAppAction = 'start' | 'stop' | 'restart' | 'update';
+type Answer = { accepted: true; requestId: string } | { accepted: false; message: string };
+
+/** The latest action that this server asked for. While it is open, the app cannot be asked for another one. */
+export function usePairedAppTask(server: ClusterServer, urn: string) {
+  const queryClient = useQueryClient();
+  const tasks = useTasks();
+  const task = tasks.data?.tasks.find((entry) => entry.appUrn === `${server.id}/${urn}`);
+  const finished = task?.finishedAt;
+  useEffect(() => {
+    if (finished) void queryClient.invalidateQueries({ queryKey: ['cluster-server', server.id] });
+  }, [finished, queryClient, server.id]);
+  return task && !finished ? task : undefined;
+}
+
+export function PairedAppActions({
+  server,
+  entry,
+  offered,
+  busy,
+  children,
+}: {
+  server: ClusterServer;
+  entry: ClusterManagedApp;
+  offered: readonly string[];
+  busy: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const { app, info, metadata } = entry;
+  const stopAnchor = useRef<HTMLButtonElement>(null);
+  const moreAnchor = useRef<HTMLButtonElement>(null);
+  const confirmedItem = useRef<HTMLElement | null>(null);
+  const [confirming, setConfirming] = useState<'stop' | 'restart' | 'update' | null>(null);
+  const [point, setPoint] = useState<ConfirmationPoint>();
+  const command = useMutation({
+    meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
+    mutationFn: async (action: PairedAppAction) => {
+      const answer = await clusterRequest<Answer>(`/servers/${encodeURIComponent(server.id)}/command`, 'POST', {
+        action: 'app',
+        payload: { name: info.name, command: { action, urn: info.urn } },
+      });
+      if (!answer.accepted) throw new Error(answer.message);
+    },
+    onError: (error) => void toast.error(error.message),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+  });
+  const can = (action: PairedAppAction) => offered.includes(action);
+  const confirm = (action: 'restart' | 'update') => ({
+    onClick: (event: MouseEvent<HTMLElement>) => {
+      confirmedItem.current = event.currentTarget;
+      setPoint(confirmationPointer(event, moreAnchor.current));
+    },
+    onSelect: (event: Event) => {
+      event.preventDefault();
+      setConfirming(action);
+    },
+  });
+  const working = busy || command.isPending || !['running', 'stopped'].includes(app.status);
+  const running = app.status === 'running';
+  const updateAvailable = Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion;
+  const items = [
+    ...(running && can('restart') ? [menuItem('restart', IconRotateClockwise, t('APP_ACTION_RESTART'), confirm('restart'))] : []),
+    ...(updateAvailable && can('update')
+      ? [
+          menuItem(
+            'update',
+            IconDownload,
+            <div>
+              {t('APP_ACTION_UPDATE')}
+              <span className="ms-2 badge bg-red" />
+            </div>,
+            confirm('update'),
+          ),
+        ]
+      : []),
+  ];
+  return (
+    <>
+      {(['stop', 'restart', 'update'] as const).map((action) => (
+        <AppLifecycleDialog
+          key={action}
+          action={action}
+          run={() => command.mutate(action)}
+          anchor={action === 'stop' ? stopAnchor : moreAnchor}
+          point={point}
+          menuItem={action === 'stop' ? undefined : confirmedItem}
+          info={info}
+          isOpen={confirming === action}
+          onClose={() => setConfirming(null)}
+        />
+      ))}
+      <fieldset className="app-actions" aria-label="Application actions" tabIndex={-1} data-dialog-focus-fallback>
+        <div className="app-actions-primary">
+          {children}
+          {working ? (
+            <ActionButton loading intent="success" title={t('APP_ACTION_LOADING')} />
+          ) : running && can('stop') ? (
+            <ActionButton
+              ref={stopAnchor}
+              IconComponent={IconPlayerPause}
+              aria-haspopup="dialog"
+              aria-expanded={confirming === 'stop'}
+              onClick={(event) => {
+                setPoint(confirmationPointer(event, stopAnchor.current));
+                setConfirming('stop');
+              }}
+              title={t('APP_ACTION_STOP')}
+              intent="default"
+            />
+          ) : !running && can('start') ? (
+            <ActionButton IconComponent={IconPlayerPlay} onClick={() => command.mutate('start')} title={t('APP_ACTION_START')} intent="success" />
+          ) : null}
+        </div>
+        {!working && items.length ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={moreAnchor} name="more" className="more-button" aria-label="More application actions">
+                <IconDots size={14} />
+                {updateAvailable && can('update') ? <span className="app-action-notice" aria-hidden="true" /> : null}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              inert={confirming !== null}
+              onInteractOutside={(event) => {
+                if (confirming) event.preventDefault();
+              }}
+            >
+              <DropdownMenuGroup>{items}</DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
+      </fieldset>
+    </>
+  );
+}

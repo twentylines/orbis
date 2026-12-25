@@ -2,11 +2,11 @@ import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { clusterOrigin, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
-import { clusterCertificateTrustSchema } from './cluster-certificate';
+import { clusterOrigin, clusterRequest, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
+import { clusterCertificateTrustSchema, pairedClusterCertificate } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
 
 const peerSchema = type({
@@ -86,6 +86,23 @@ export class ClusterStateService {
 
   read() {
     return this.transaction((state) => structuredClone(state));
+  }
+
+  /** Sends one signed request to a paired server. Only the admin server may do that. */
+  async send<T>(id: string, body: object): Promise<T> {
+    const state = await this.read();
+    if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
+    const peer = state.peers.find((entry) => entry.id === id);
+    if (!peer) throw new NotFoundException('Paired server not found.');
+    const envelope = { ...body, clusterName: state.name, adminName: state.serverName };
+    return clusterRequest<T>(
+      peer.url,
+      '/api/cluster/peer',
+      envelope,
+      signedHeaders(state.id, peer.secret, JSON.stringify(envelope)),
+      peer.insecureLan,
+      pairedClusterCertificate(state.id, peer),
+    );
   }
 
   async describe() {

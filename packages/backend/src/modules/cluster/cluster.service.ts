@@ -19,10 +19,11 @@ import { DockerAppsService } from '../docker-apps/docker-apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { ClusterStateService, clusterName } from './cluster-state.service';
-import { clusterRequest, signedHeaders } from './cluster-transport';
 import { ClusterInstallService } from './cluster-install.service';
+import { ClusterAppCommandsService } from './cluster-app-commands.service';
+import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import { clusterAppActions, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
-import { pairedClusterCertificate } from './cluster-certificate';
 
 @Injectable()
 export class ClusterService {
@@ -45,6 +46,8 @@ export class ClusterService {
     private readonly installs: ClusterInstallService,
     private readonly activity: MonitoringActivityService,
     private readonly drives: DriveHealthService,
+    private readonly appCommands: ClusterAppCommandsService,
+    private readonly appTasks: ClusterAppTasksService,
   ) {}
 
   async invite(body: Record<string, unknown>, userId: number) {
@@ -59,25 +62,9 @@ export class ClusterService {
     }
   }
 
-  private async send<T>(id: string, body: object): Promise<T> {
-    const state = await this.state.read();
-    if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
-    const peer = state.peers.find((entry) => entry.id === id);
-    if (!peer) throw new NotFoundException('Paired server not found.');
-    const envelope = { ...body, clusterName: state.name, adminName: state.serverName };
-    return clusterRequest<T>(
-      peer.url,
-      '/api/cluster/peer',
-      envelope,
-      signedHeaders(state.id, peer.secret, JSON.stringify(envelope)),
-      peer.insecureLan,
-      pairedClusterCertificate(state.id, peer),
-    );
-  }
-
   async remove(id: string, forget = false) {
     // A failed revocation stays visible so it can be retried; no silent orphaned trust.
-    if (!forget) await this.send(id, { action: 'leave' });
+    if (!forget) await this.state.send(id, { action: 'leave' });
     await this.state.transaction((state) => {
       if (state.role !== 'admin') throw new ForbiddenException('Only the admin server can remove members.');
       if (!state.peers.some((entry) => entry.id === id)) throw new NotFoundException('Paired server not found.');
@@ -88,15 +75,17 @@ export class ClusterService {
 
   async read(id: string, resource: string, params: Record<string, unknown> = {}) {
     const state = await this.state.read();
-    if (id !== state.id) return this.send(id, { action: 'read', resource, params });
+    if (id !== state.id) return this.state.send(id, { action: 'read', resource, params });
     return this.localRead(resource, params);
   }
 
   async command(id: string, action: string, payload: Record<string, unknown> = {}) {
     const state = await this.state.read();
     if (state.role === 'member') throw new ForbiddenException('Use the admin server for cluster commands.');
-    if (id !== state.id) return this.send(id, { action: 'command', command: action, payload });
-    return this.localCommand(action, payload);
+    if (id === state.id) return this.localCommand(action, payload);
+    if (action === 'app') return this.appTasks.run(id, payload);
+    if (action === 'app-results') throw new BadRequestException(UNSUPPORTED_COMMAND);
+    return this.state.send(id, { action: 'command', command: action, payload });
   }
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
@@ -107,6 +96,8 @@ export class ClusterService {
     });
     if (body.action === 'leave') return this.state.leave();
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
+    if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload));
+    if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload));
     if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload));
     throw new BadRequestException('Unsupported cluster request.');
   }
@@ -196,6 +187,7 @@ export class ClusterService {
             metadata: { latestVersion: metadata.latestVersion, localSubdomain: metadata.localSubdomain },
           })),
           addresses: { localDomain: settings.localDomain, sslPort: settings.sslPort },
+          ...(peer ? { actions: clusterAppActions } : {}),
         };
       }
       case 'build':
@@ -245,7 +237,7 @@ export class ClusterService {
         }
         return this.updates.driveTest(payload.id, payload.kind);
       default:
-        throw new BadRequestException('Unsupported cluster command.');
+        throw new BadRequestException(UNSUPPORTED_COMMAND);
     }
   }
 }

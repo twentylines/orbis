@@ -46,6 +46,7 @@ export class AppLifecycleService {
   /** What the user entered for an install that failed. It can hold secrets, so it never leaves this process except to the install form. */
   private readonly failedInstalls = new Map<AppUrn, { requestId: string; form: AppEvent['form'] }>();
   private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
+  private readonly publishing = new Set<string>();
 
   constructor(
     private readonly logger: LoggerService,
@@ -457,7 +458,13 @@ export class AppLifecycleService {
     request: () => Promise<HandlerResult>,
     allowInstallRecovery = false,
   ): Promise<Pick<HandlerResult, 'requestId'>> {
-    const { requestId } = await this.admit(appUrn, command, request, allowInstallRecovery);
+    return this.accepted(await this.admit(appUrn, command, request, allowInstallRecovery));
+  }
+
+  private accepted({ requestId, finished }: HandlerResult) {
+    this.publishing.add(requestId);
+    const settled = () => void this.publishing.delete(requestId);
+    void Promise.resolve(finished).then(settled, settled);
     return { requestId };
   }
 
@@ -479,8 +486,14 @@ export class AppLifecycleService {
     }
   }
 
-  async startApp(params: { appUrn: AppUrn; skipPull?: boolean }) {
-    return this.admitAppRequest(params.appUrn, 'start', () => this.appState.start(params.appUrn, { skipPull: params.skipPull }));
+  /** Whether this request still waits for its worker or its outcome. */
+  async isUnfinished(requestId: string) {
+    return this.publishing.has(requestId) || (await this.appEventsQueue.unfinishedRequests()).has(requestId);
+  }
+
+  async startApp(params: { appUrn: AppUrn; skipPull?: boolean; requestId?: string }) {
+    const { appUrn, ...rest } = params;
+    return this.admitAppRequest(appUrn, 'start', () => this.appState.start(appUrn, rest));
   }
 
   async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; userId?: number }) {
@@ -490,12 +503,12 @@ export class AppLifecycleService {
     return { requestId };
   }
 
-  public async stopApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, 'stop', () => this.appState.stop(params.appUrn), true);
+  public async stopApp(params: { appUrn: AppUrn; requestId?: string }) {
+    return this.admitAppRequest(params.appUrn, 'stop', () => this.appState.stop(params.appUrn, params.requestId), true);
   }
 
-  public async restartApp(params: { appUrn: AppUrn; skipPull?: boolean }) {
-    return this.admitAppRequest(params.appUrn, 'restart', () => this.appState.restart(params.appUrn, params.skipPull));
+  public async restartApp(params: { appUrn: AppUrn; skipPull?: boolean; requestId?: string }) {
+    return this.admitAppRequest(params.appUrn, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, params.requestId));
   }
 
   public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean }) {
@@ -587,8 +600,9 @@ export class AppLifecycleService {
     }
   }
 
-  public async updateApp(params: { appUrn: AppUrn; performBackup: boolean }) {
-    return this.admitAppRequest(params.appUrn, 'update', () => this.updateAppHandler.execute(params.appUrn, { performBackup: params.performBackup }));
+  public async updateApp(params: { appUrn: AppUrn; performBackup: boolean; requestId?: string }) {
+    const { appUrn, ...rest } = params;
+    return this.admitAppRequest(appUrn, 'update', () => this.updateAppHandler.execute(appUrn, rest));
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {

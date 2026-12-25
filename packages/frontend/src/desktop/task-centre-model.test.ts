@@ -124,3 +124,19 @@ test('an app without a page gets no link to one', () => {
   expect(links('mine:_user')).toEqual(['/settings?tab=logs']);
   expect(links('docker-abc:external')).toEqual(['/settings?tab=logs']);
 });
+
+test('an operation on a paired server names it, says why it failed and stays apart from the same app here', () => {
+  const server = { id: '9adb06f2-0745-4d08-83cc-409a599fef41', name: 'Attic' };
+  const remote = {
+    ...task(2),
+    appUrn: `${server.id}/archivebox:main` as TaskRecord['appUrn'],
+    server,
+    status: 'failed' as const,
+    error: 'Port 8080 is already in use.',
+  };
+  const records = taskCentreRecords({ tasks: [task(1), remote], names: new Map([['archivebox:main', 'ArchiveBox']]) });
+  expect(groupTaskCentreAttempts(records)).toHaveLength(2);
+  const record = records.find(({ task }) => task?.server);
+  expect(record).toMatchObject({ title: 'Update ArchiveBox on Attic', message: 'Port 8080 is already in use.', retry: false });
+  expect(record?.actions).toEqual([{ label: 'View application', path: `/apps/servers/${server.id}/main/archivebox` }]);
+});
