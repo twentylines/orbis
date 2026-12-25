@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { BlockList, isIP, type Socket } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Request } from 'express';
+import { isDoorKey } from './door-key';
 
 const forwardedNames = ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-port', 'x-forwarded-uri', 'x-forwarded-method'];
 const forwardedFields = new Set(forwardedNames);
@@ -67,7 +68,7 @@ export function installVerifiedIngress(
     const source = normalizeIp(request.socket.remoteAddress);
     let verified = false;
     if (forwardedNames.some((name) => request.headers[name] !== undefined) && coherentForwarding(request) && source) {
-      verified = configured(source);
+      verified = configured(source) || isDoorKey(request.headers['x-orbis-door']);
       if (!verified) {
         let observed = sockets.get(request.socket);
         if ((!observed || observed.retryAfter <= performance.now()) && inspections < maximumConcurrentInspections) {
@@ -91,6 +92,7 @@ export function installVerifiedIngress(
       }
     }
     delete request.headers.forwarded;
+    delete request.headers['x-orbis-door'];
     if (!verified) {
       for (const name of forwardedNames) delete request.headers[name];
       context.exit(next);

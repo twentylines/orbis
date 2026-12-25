@@ -4,6 +4,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Get, Header,
 import type { Request } from 'express';
 import { AuthGuard, getRequestOrigin } from '../auth/auth.guard';
 import {
+  isDoorPort,
   PlatformAccessService,
   transportDestinations,
   type PrivateTransport,
@@ -87,7 +88,8 @@ export function projectPairedPlatformAccess(local: string, responses: ReadonlyMa
     for (const [urn, app] of Object.entries(response.apps)) {
       if (urn.length > 256 || !/^[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/.test(urn) || !isRecord(app)) continue;
       const url = app.state === 'ready' && app.reason === null ? tailnetUrl(app.url) : null;
-      if (url?.hostname.endsWith(`.${dashboard.hostname}`)) apps[urn] = { state: 'ready', url: url.href, reason: null };
+      const own = url && (url.hostname.endsWith(`.${dashboard.hostname}`) || (url.hostname === dashboard.hostname && isDoorPort(url.port)));
+      if (own) apps[urn] = { state: 'ready', url: url.href, reason: null };
       else apps[urn] = unavailable(typeof app.reason === 'string' && knownReasons.has(app.reason) ? app.reason : 'route-conflict');
     }
     servers[id] = { dashboardUrl: dashboard.href, apps };

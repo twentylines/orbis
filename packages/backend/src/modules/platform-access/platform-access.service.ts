@@ -1,3 +1,4 @@
+import { doorKey } from '@/common/door-key';
 import { isRecord } from '@/common/values';
 import { castAppUrn, createAppUrn } from '@/common/helpers/app-helpers';
 import { pLimit } from '@/common/helpers/file-helpers';
@@ -14,7 +15,7 @@ import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { readHostSocket } from '../system/host-socket';
-import { appNames, appTargets, ROUTES_FILE, routesFile, type AppRoute } from './tailnet-routes';
+import { appNames, appTargets, mainService, ROUTES_FILE, routesFile, type AppRoute } from './tailnet-routes';
 
 const nodeStates = [
   'not-installed',
@@ -44,6 +45,7 @@ type DashboardStatus = {
 type AppDestination = { state: 'ready'; url: string; reason: null } | { state: 'unavailable'; url: null; reason: AppReason };
 export type PrivateTransport = 'tcp' | 'udp';
 export type TransportEndpoint<T extends PrivateTransport> = { protocol: T; host: string; port: number };
+type Routes = { apps: AppRoute[]; addresses: ReadonlyMap<string, string> };
 type PrivateAppRoute = { appOrigin: string; dashboardOrigin: string; urn: string; requiresSignIn: boolean };
 
 const unknownStatus = (): DashboardStatus => ({
@@ -54,6 +56,9 @@ const unknownStatus = (): DashboardStatus => ({
   keyExpiresAt: null,
 });
 const unavailableApp = (reason: AppReason): AppDestination => ({ state: 'unavailable', url: null, reason });
+const noRoutes: Routes = { apps: [], addresses: new Map() };
+/** The ports that Host opens on the name of the server, one for each app. */
+export const isDoorPort = (port: string) => /^21\d{3}$/.test(port);
 const isPort = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value < 65536;
 
 function tailnetUrl(value: unknown): URL | null {
@@ -151,8 +156,9 @@ export function transportDestinations<T extends PrivateTransport>(value: unknown
 @Injectable()
 export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
   private recentStatus?: { result: Promise<DashboardStatus>; expiresAt: number };
-  private hosts?: ReadonlyMap<string, string>;
-  private syncing?: Promise<AppRoute[]>;
+  private origins?: ReadonlyMap<string, AppRoute>;
+  private syncing?: Promise<Routes>;
+  private asked?: { body: string; dashboard: string; until: number; addresses: ReadonlyMap<string, string> };
   private changes?: Subscription;
 
   constructor(
@@ -205,12 +211,36 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
     return this.syncing;
   }
 
-  private async updateRoutes() {
+  /** Host opens a port of the private name for each app. It keeps them open while the dashboard is away. */
+  private async openDoors(apps: object[], dashboard: URL): Promise<ReadonlyMap<string, string>> {
+    const request = { key: doorKey, apps };
+    const body = JSON.stringify(apps);
+    if (this.asked?.body === body && this.asked.dashboard === dashboard.hostname && this.asked.until > Date.now()) return this.asked.addresses;
+    const parse = (value: unknown) => {
+      const found = isRecord(value) && value.version === 1 && isRecord(value.apps) ? Object.entries(value.apps) : [];
+      return new Map(
+        found.flatMap(([id, address]) => {
+          const url = tailnetUrl(address);
+          return url?.hostname === dashboard.hostname && isDoorPort(url.port) ? [[id, url.origin] as const] : [];
+        }),
+      );
+    };
+    const none = () => new Map<string, string>();
+    const addresses = await readHostSocket(process.env.ORBIS_HOST_SOCKET, '/v1/tailscale/apps', parse, none, request).catch((error) => {
+      this.logger.warn('Private app addresses could not be opened:', error);
+      return none();
+    });
+    // Something else can change what Tailscale serves, so this is asked again now and then.
+    this.asked = addresses.size || !apps.length ? { body, dashboard: dashboard.hostname, until: Date.now() + 60_000, addresses } : undefined;
+    return addresses;
+  }
+
+  private async updateRoutes(): Promise<Routes> {
     const [status, installed] = await Promise.all([this.hostStatus(), this.apps.getApps()]);
     const dashboard = tailnetUrl(status.dashboardUrl);
     const file = path.join(this.config.get('directories').dataDir, 'traefik', 'dynamic', ROUTES_FILE);
     // Tailscale can be away for a moment. The names stay the same, so the proxy keeps them.
-    if (!dashboard && status.state !== 'not-installed') return [];
+    if (!dashboard && status.state !== 'not-installed') return noRoutes;
     const network = process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
     const containers = dashboard ? await this.docker.listContainers({ filters: { label: ['runtipi.managed=true'] } }) : [];
     const gateway = containers.map((item) => item.NetworkSettings?.Networks[network]?.Gateway).find(Boolean);
@@ -222,11 +252,25 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
           const urn = createAppUrn(app.appName, app.appStoreSlug);
           const info = app.status === 'running' ? await this.appFiles.getInstalledAppInfo(urn, undefined, { includeDescription: false }) : undefined;
           const own = containers.filter((item) => item.Labels['runtipi.appurn'] === urn && item.State === 'running');
-          return { app, urn, info, name: names.get(app.id) ?? '', ...appTargets(app, info, own, network, gateway) };
+          const compose = own.length ? await this.appFiles.getSourceDockerComposeYaml(urn).catch(() => undefined) : undefined;
+          const targets = appTargets(app, info, own, network, gateway, mainService(compose?.content));
+          return { app, urn, info, name: names.get(app.id) ?? '', ...targets };
         }),
       ),
     );
-    if (dashboard) this.hosts = new Map(routes.map((route) => [`${route.name}.${dashboard.hostname}`, route.urn]));
+    const doors = routes.flatMap(({ app, urn, info, door, closed }) =>
+      door && !info?.no_gui ? [{ id: urn, ...door, signIn: app.enableAuth !== false || closed === true }] : [],
+    );
+    const addresses = dashboard ? await this.openDoors(doors, dashboard) : noRoutes.addresses;
+    if (dashboard) {
+      this.origins = new Map(
+        routes.flatMap((route) => {
+          const named = [`https://${route.name}.${dashboard.host}`, route] as const;
+          const opened = addresses.get(route.urn);
+          return opened ? [named, [opened, route] as const] : [named];
+        }),
+      );
+    }
     const text = dashboard && status.appNames ? routesFile(routes, dashboard.hostname) : null;
     const current = await readFile(file, 'utf8').catch(() => null);
     if (text === null) {
@@ -235,47 +279,46 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
       await writeFile(`${file}.new`, text, { mode: 0o644 });
       await rename(`${file}.new`, file);
     }
-    return routes;
+    return { apps: routes, addresses };
   }
 
   async privateAppRoute(origin: string): Promise<PrivateAppRoute | null> {
     const dashboard = tailnetUrl((await this.hostStatus()).dashboardUrl);
     const target = tailnetUrl(origin);
-    if (!dashboard || target?.origin !== origin || target.port !== dashboard.port) return null;
-    if (!this.hosts) await this.routes();
-    const urn = this.hosts?.get(target.hostname);
+    if (!dashboard || target?.origin !== origin) return null;
+    if (!this.origins) await this.routes();
+    const route = this.origins?.get(origin);
+    const urn = route?.urn;
     const app = urn ? await this.apps.getAppByUrn(castAppUrn(urn)).catch(() => undefined) : undefined;
     if (!urn || app?.status !== 'running' || typeof app.enableAuth !== 'boolean') return null;
-    return { appOrigin: origin, dashboardOrigin: dashboard.origin, urn, requiresSignIn: app.enableAuth };
+    return { appOrigin: origin, dashboardOrigin: dashboard.origin, urn, requiresSignIn: app.enableAuth || route?.closed === true };
   }
 
   async launches(origin?: string) {
     const status = await this.hostStatus();
     const dashboard = tailnetUrl(status.dashboardUrl);
-    const routes = dashboard
-      ? await this.routes()
+    const { apps, addresses } = dashboard ? await this.routes() : noRoutes;
+    const routes: AppRoute[] = dashboard
+      ? apps
       : (await this.apps.getApps()).map((app) => ({ app, urn: createAppUrn(app.appName, app.appStoreSlug), info: undefined, name: '', ports: [] }));
     const endpoints: Record<PrivateTransport, Record<string, TransportEndpoint<PrivateTransport>[]>> = { tcp: {}, udp: {} };
-    const destination = ({ app, info, name, target, ports, urn }: AppRoute): AppDestination => {
+    const destination = ({ app, info, name, target, door, ports, urn }: AppRoute): AppDestination => {
       if (app.status !== 'running') return unavailableApp('app-stopped');
       if (!dashboard)
         return unavailableApp(status.dashboard === 'conflict' ? 'route-conflict' : status.state === 'connected' ? 'not-configured' : 'offline');
+      const address = status.appNames && target ? `https://${name}.${dashboard.host}` : addresses.get(urn);
       if (app.enableAuth === false && origin === dashboard.origin) {
         for (const { protocol, port, web } of ports) {
-          if (web && status.appNames) continue;
+          if (web && address) continue;
           endpoints[protocol][urn] ??= [];
           endpoints[protocol][urn].push({ protocol, host: dashboard.hostname, port });
         }
       }
       if (info?.no_gui) return unavailableApp('no-web-interface');
-      if (!status.appNames) return unavailableApp('names-off');
-      if (!info || !target) return unavailableApp('not-configured');
-      const base = new URL(dashboard.href);
-      base.hostname = `${name}.${dashboard.hostname}`;
-      const url = URL.parse(info.url_suffix || '/', base.href);
-      return url?.origin === base.origin && url.href.length <= 512
-        ? { state: 'ready', url: url.href, reason: null }
-        : unavailableApp('route-conflict');
+      if (!info || (!target && !door)) return unavailableApp('not-configured');
+      if (!address) return unavailableApp('names-off');
+      const url = URL.parse(info.url_suffix || '/', address);
+      return url?.origin === address && url.href.length <= 512 ? { state: 'ready', url: url.href, reason: null } : unavailableApp('route-conflict');
     };
     return {
       version: 1 as const,

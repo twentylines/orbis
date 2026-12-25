@@ -5,6 +5,7 @@ import { Test } from '@nestjs/testing';
 import type { Request, Response } from 'express';
 import request from 'supertest';
 import { expect, it, vi } from 'vitest';
+import { doorKey } from './door-key';
 import { installVerifiedIngress } from './verified-ingress';
 
 async function withIngress(
@@ -65,6 +66,17 @@ it('ignores forwarding metadata on a direct connection and verifies an explicit 
       .get('/')
       .set({ ...headers, 'X-Forwarded-Proto': 'https, https' })
       .expect(200, expected);
+  });
+});
+
+it('believes Host when it asks for an app, and nobody who only guesses its key', async () => {
+  await withIngress([], noManagedProxy, async (app) => {
+    const ask = (key: string) =>
+      request(app.getHttpServer())
+        .get('/')
+        .set({ ...headers, 'X-Orbis-Door': key });
+    await ask(doorKey).expect(200, { client: '203.0.113.14', secure: true, host: 'managed.example', forwardedUri: '/health' });
+    await ask('0'.repeat(doorKey.length)).expect(200, { client: '127.0.0.1', secure: false, host: 'direct.example', forwardedUri: null });
   });
 });
 
