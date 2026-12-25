@@ -724,7 +724,6 @@ const AppFrame = memo(function AppFrame({
   const [slowLoad, setSlowLoad] = useState<string>();
   const [rememberTab, setRememberTab] = useState(false);
   const [triedAddress, setTriedAddress] = useState<string>();
-  const [checkGraceElapsed, setCheckGraceElapsed] = useState<string>();
   const [addressWasChanged, setAddressWasChanged] = useState(false);
   const visible = useWindowVisible();
   const noticeHeading = useRef<HTMLHeadingElement>(null);
@@ -733,6 +732,8 @@ const AppFrame = memo(function AppFrame({
   const awaitingLoad = observedLoad !== loadKey;
   const check = useAppEmbedding(request, enabled && visible && !boundary);
   const { preferences, update } = useDesktopPreferences();
+  const installedApp = !request.urn.includes('/') && !request.urn.startsWith('docker:');
+  const mixed = window.location.protocol === 'https:' && request.launchUrl?.startsWith('http:');
   const connectionWarning = request.launchUrl !== triedAddress && shouldOfferAppWindowRecovery(check.data);
   // The server check is advisory. Preserve a loaded browser document and its unsaved state.
   const needsInitialRecovery = awaitingLoad && connectionWarning;
@@ -741,17 +742,22 @@ const AppFrame = memo(function AppFrame({
   const warningMode = coversFrame ? 'page' : help ? 'flyout' : null;
   const installed = useQuery({
     ...getAppOptions({ path: { urn: request.urn } }),
-    enabled: !access.restricted && Boolean(onAddressChange && warningMode) && enabled && visible && !request.urn.includes('/'),
+    enabled: !access.restricted && Boolean(onAddressChange && warningMode) && enabled && visible && installedApp,
     staleTime: 30_000,
     retry: false,
   });
   const alternatives =
-    onAddressChange && warningMode && !request.urn.includes('/') && installed.data?.info.urn === request.urn && !installed.isError
+    onAddressChange && warningMode && installedApp && installed.data?.info.urn === request.urn && !installed.isError
       ? appDestinations(installed.data, { internalIp, localDomain, sslPort }, window.location.hostname, access).filter(
           ({ url }) => appAddress(request.launchUrl) !== url && !appEmbeddingBoundary(url, window.location.origin),
         )
       : [];
-  const autoRecover = needsInitialRecovery && enabled && visible && !addressWasChanged;
+  const autoRecover =
+    needsInitialRecovery &&
+    enabled &&
+    visible &&
+    !addressWasChanged &&
+    !['redirect', 'authentication-required', 'external-address'].includes(check.data?.reason ?? '');
   const alternateChecks = useAppEmbeddingAlternatives(request.urn, alternatives, autoRecover);
   const compatibleAddress = compatibleAppAlternative(alternatives, alternateChecks);
   const findingAddress = autoRecover && (installed.isFetching || alternateChecks.some(({ isPending }) => isPending));
@@ -760,12 +766,7 @@ const AppFrame = memo(function AppFrame({
     setAddressWasChanged(true);
     onAddressChange(compatibleAddress);
   }, [autoRecover, compatibleAddress, onAddressChange]);
-  const waitingForCheck = awaitingLoad && !boundary && !connectionWarning && check.isLoading && checkGraceElapsed !== request.launchUrl;
-  useEffect(() => {
-    if (!waitingForCheck) return;
-    const timer = window.setTimeout(() => setCheckGraceElapsed(request.launchUrl), 600);
-    return () => window.clearTimeout(timer);
-  }, [waitingForCheck, request.launchUrl]);
+  const waitingForCheck = awaitingLoad && !boundary && !connectionWarning && check.isPending;
   const helpFlyout = useWindowFlyout(warningMode === 'flyout', flyoutFrame, helpTrigger, helpAnchor);
   const notice = (stalled && !boundary && !needsInitialRecovery
     ? {
@@ -776,9 +777,13 @@ const AppFrame = memo(function AppFrame({
     blocked: false,
     title: 'Connection options',
     description:
-      check.data?.status === 'not-blocked-by-headers'
-        ? 'The initial response permits embedding, but sign-in or later pages may still need a browser tab. Reload the app or open a tab.'
-        : 'Some apps block embedded windows or need a browser tab for sign-in. Reload the app or open a tab.',
+      check.data?.reason === 'window-ready' && window.location.hostname === internalIp
+        ? 'Your browser may block sign-in cookies here. Use the local HTTPS name for Orbis or open the app in a tab.'
+        : check.data?.reason === 'browser-connected'
+          ? 'The address answered, but the browser may still block the page or sign-in. Reload the app or open a tab.'
+          : check.data?.status === 'not-blocked-by-headers'
+            ? 'The initial response permits embedding, but sign-in or later pages may still need a browser tab. Reload the app or open a tab.'
+            : 'Some apps block embedded windows or need a browser tab for sign-in. Reload the app or open a tab.',
   };
   useLayoutEffect(() => {
     if (enabled && active && warningMode && !compatibleAddress) noticeHeading.current?.focus({ preventScroll: true });
@@ -828,9 +833,9 @@ const AppFrame = memo(function AppFrame({
           <span part="form.label">Always open this app in a new tab</span>
         </label>
         <div className="app-window-compatibility-actions">
-          {boundary ? null : (
+          {boundary || check.data?.reason === 'external-address' ? null : (
             <>
-              {needsInitialRecovery ? (
+              {needsInitialRecovery && mixed ? null : needsInitialRecovery ? (
                 <Button
                   onClick={() => {
                     setAddressWasChanged(true);
@@ -902,12 +907,12 @@ const AppFrame = memo(function AppFrame({
           Opening app…
         </output>
       ) : null}
-      {boundary || needsInitialRecovery || waitingForCheck ? null : (
+      {boundary || needsInitialRecovery || waitingForCheck || (mixed && !check.data?.frameUrl) ? null : (
         <iframe
           key={loadKey}
           className="app-window-frame"
           title={`${request.name} app`}
-          src={request.launchUrl}
+          src={check.data?.frameUrl ?? request.launchUrl}
           hidden={stalled}
           onLoad={() => {
             if (stalled && noticeHeading.current?.parentElement?.contains(document.activeElement)) {

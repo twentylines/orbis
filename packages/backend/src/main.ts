@@ -8,6 +8,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { refuseOwnQuestions } from './modules/auth/external-forward-auth';
 import { stopGit } from './modules/app-stores/native-git';
+import { AppEmbeddingService } from './modules/apps/app-embedding.service';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
 import { ResetService } from './modules/system-reset/reset.service';
@@ -60,6 +61,8 @@ async function bootstrap() {
   const appService = app.get(AppService);
   await appService.bootstrap();
 
+  const { frames } = app.get(AppEmbeddingService);
+  app.use(frames.handle.bind(frames));
   app.use(refuseOwnQuestions);
   const ingress = app.get(TransferIngress);
   const configuration = app.get(ConfigurationService);

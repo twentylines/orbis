@@ -3169,6 +3169,19 @@ export type DockerAppsListResponses = {
     200: unknown;
 };
 
+export type DockerAppsCheckDockerWindowData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/docker-apps/{id}/embedding-compatibility';
+};
+
+export type DockerAppsCheckDockerWindowResponses = {
+    200: unknown;
+};
+
 export type DockerAppsLogsData = {
     body: DockerLogsDto;
     path: {

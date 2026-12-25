@@ -3816,6 +3816,29 @@
         ]
       }
     },
+    "/api/docker-apps/{id}/embedding-compatibility": {
+      "get": {
+        "operationId": "dockerAppsCheckDockerWindow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DockerApps"
+        ]
+      }
+    },
     "/api/docker-apps/{id}/logs": {
       "post": {
         "operationId": "dockerAppsLogs",

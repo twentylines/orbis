@@ -65,6 +65,13 @@ describe('actual app opening', () => {
     expect(primaryAppAddress(destinations, 'https://orbis.local')).toBe('https://notes.local/');
     expect(primaryAppAddress(destinations, 'http://server.local')).toBe('http://server.local:8080/');
   });
+  test('lets the server check an HTTP port on a secure dashboard and prefers an existing HTTPS route', () => {
+    const url = 'http://10.1.2.3:8096/';
+    const parent = 'https://home.lan';
+    expect(appOpeningMode({ ...defaultAppLaunch, mode: 'window' }, 'notes:store', url, parent, true)).toBe('window');
+    expect(primaryAppAddress([{ url }, { url: 'https://notes.home.lan/' }], parent)).toBe('https://notes.home.lan/');
+    expect(appEmbeddingBoundary('http://other.example:8096/', parent)?.reason).toBe('mixed-content');
+  });
   test('chooses a distinct origin for an app when its first address is Orbis itself', () => {
     const destinations = [{ url: 'http://orbis.local/app' }, { url: 'http://orbis.local:8080/' }];
     expect(primaryAppAddress(destinations, 'http://orbis.local')).toBe('http://orbis.local:8080/');
@@ -119,7 +126,7 @@ describe('general app window compatibility warnings', () => {
     expect(compatibleAppAlternative(alternatives, [ready, ready])).toBe(alternatives[0]?.url);
     expect(compatibleAppAlternative(alternatives, [denied, denied])).toBeUndefined();
     expect(shouldOfferAppWindowRecovery({ status: 'unknown', reason: 'connection-refused' })).toBe(true);
-    expect(shouldOfferAppWindowRecovery({ status: 'unknown', reason: 'unreachable' })).toBe(false);
+    expect(shouldOfferAppWindowRecovery({ status: 'unknown', reason: 'unreachable' })).toBe(true);
   });
   test('distinguishes a server probe failure from the browser app connection', () => {
     const warning = appEmbeddingWarning({ status: 'unknown', reason: 'unreachable' });
@@ -134,9 +141,13 @@ describe('general app window compatibility warnings', () => {
       title: 'The app asks for sign-in',
     });
   });
-  test('allows unsupported HEAD and failed checks to open normally', () => {
-    for (const reason of ['head-unsupported', 'policy-unknown', 'unverified-destination', 'check-unavailable', 'busy'])
-      expect(appEmbeddingWarning({ status: 'unknown', reason })).toBeUndefined();
+  test('offers the original tab after a failed check and identifies an external destination', () => {
+    for (const reason of ['policy-unknown', 'check-unavailable', 'busy', 'window-unavailable', 'redirect', 'authentication-required']) {
+      expect(shouldOfferAppWindowRecovery({ status: 'unknown', reason })).toBe(true);
+      expect(appEmbeddingWarning({ status: 'unknown', reason })?.title).toBeTruthy();
+    }
+    expect(appEmbeddingWarning({ status: 'blocked', reason: 'external-address' })?.description).toContain('does not proxy');
+    expect(appEmbeddingWarning({ status: 'unknown', reason: 'head-unsupported' })).toBeUndefined();
     expect(appEmbeddingWarning({ status: 'not-blocked-by-headers', reason: 'no-blocking-header' })).toBeUndefined();
     expect(appEmbeddingWarning()).toBeUndefined();
   });

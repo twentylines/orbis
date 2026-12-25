@@ -317,3 +317,9 @@ test('only offers real ports on the current Dashboard address', () => {
   expect(routes.apps.get('web:store')?.url).toBe(pairedUrl('web.dashboard'));
   expect(allowsAppAddress({ restricted: true, apps: routes.apps }, 'native:store', `https://${host}:65535/`)).toBe(false);
 });
+
+test('never offers a bare port around a protected entrance', () => {
+  const data = fixture();
+  data.app.enableAuth = true;
+  expect(appDestinations(data, settings, '10.0.0.2').map(({ label }) => label)).toEqual(['Local domain', 'Domain']);
+});
