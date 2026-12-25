@@ -111,6 +111,35 @@ describe('detected Docker apps', () => {
     service = new DockerAppsService(docker, apps, configuration, tasks);
   });
 
+  it('only checks registered web addresses of running, independently published containers', async () => {
+    configuration.get.calledWith('internalIp').mockReturnValue('10.0.0.2');
+    const web = inspection(1, 'web');
+    const binding = (HostPort: string, HostIp = '0.0.0.0') => ({ HostIp, HostPort });
+    web.Config.Healthcheck = fromPartial({ Test: ['CMD', 'curl', 'http://localhost:12345/live'] });
+    web.NetworkSettings = fromPartial({
+      Ports: {
+        '80/tcp': [binding('8001'), binding('8002', '127.0.0.1'), binding('8003', '10.0.0.3')],
+        '443/tcp': [binding('8300', '10.0.0.2')],
+        '5432/tcp': [binding('7000')],
+        '12345/tcp': [binding('8105')],
+        '8080/udp': [binding('8005')],
+      },
+    });
+    const stopped = inspection(2, 'stopped');
+    stopped.NetworkSettings = web.NetworkSettings;
+    stopped.State.Status = 'exited';
+    instances.set(web.Id, web);
+    instances.set(stopped.Id, stopped);
+    const { apps } = await service.read();
+    const app = apps.find((entry) => entry.name === 'web');
+    expect(app?.webUrls).toEqual(['http://10.0.0.2:8001/', 'http://10.0.0.2:8105/', 'https://10.0.0.2:8300/']);
+    expect(apps.find((entry) => entry.name === 'stopped')?.webUrls).toBeUndefined();
+    const key = app?.id ?? '';
+    for (const destination of ['http://other.lan:8001/', 'http://10.0.0.2:8002/', 'http://10.0.0.2:8001/admin'])
+      await expect(service.checkWindow(key, destination, 'http://10.0.0.2')).rejects.toThrow();
+    expect(await service.checkWindow(key, 'http://10.0.0.2:8001/', 'https://home.lan')).toMatchObject({ reason: 'mixed-content' });
+  });
+
   afterEach(async () => {
     vi.unstubAllEnvs();
     await fs.rm(directory, { recursive: true, force: true });

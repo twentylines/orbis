@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { sha256Hex, SHA256 } from '@/common/values';
 import type Dockerode from 'dockerode';
 import type { DockerApp } from '@runtipi/common/schemas';
@@ -94,4 +95,34 @@ export function dockerAppSummary(id: string, containers: Dockerode.ContainerInsp
         ? 'Wait for Docker to finish changing these containers, then refresh.'
         : null,
   };
+}
+
+export function dockerWebUrls(containers: Dockerode.ContainerInspectInfo[], address: string) {
+  const family = isIP(address);
+  if (!family || address.includes('%') || address.startsWith('127.') || ['::1', '::', '0.0.0.0'].includes(address)) return [];
+  const host = family === 6 ? `[${address}]` : address;
+  const candidates = new Set<string>();
+  for (const container of containers) {
+    if (container.State.Status !== 'running' || container.HostConfig.NetworkMode === 'host') continue;
+    const health = container.Config.Healthcheck?.Test?.join(' ') ?? '';
+    const hints = new Map<string, string>();
+    for (const match of health.matchAll(/\b(https?):\/\/(?:localhost|127\.0\.0\.1|\[::1\]):(\d{1,5})(?=[/\s"']|$)/gi)) {
+      hints.set(`${match[2]}/tcp`, match[1]?.toLowerCase() ?? 'http');
+    }
+    for (const [key, value] of Object.entries(container.Config.Labels ?? {})) {
+      if (!/^traefik\.http\.services\.[\w-]+\.loadbalancer\.server\.port$/.test(key) || !/^\d{1,5}$/.test(value)) continue;
+      const scheme = container.Config.Labels[key.replace(/port$/, 'scheme')];
+      if (scheme === 'https' || scheme === 'http' || !scheme) hints.set(`${value}/tcp`, scheme || (value === '443' ? 'https' : 'http'));
+    }
+    for (const [mapping, ports] of Object.entries(container.NetworkSettings?.Ports ?? {})) {
+      if (!hints.has(mapping) && !/^(80|443|3000|5000|8000|8080|8081|8096|8123|8443|9000|9090|9443)\/tcp$/.test(mapping)) continue;
+      const scheme = hints.get(mapping) ?? (['443/tcp', '8443/tcp', '9443/tcp'].includes(mapping) ? 'https' : 'http');
+      for (const binding of ports ?? []) {
+        if (![address, family === 6 ? '::' : '0.0.0.0'].includes(binding.HostIp)) continue;
+        const port = Number(binding.HostPort);
+        if (Number.isInteger(port) && port > 0 && port <= 65535) candidates.add(new URL(`${scheme}://${host}:${port}/`).href);
+      }
+    }
+  }
+  return [...candidates].sort();
 }

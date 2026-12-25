@@ -1,3 +1,5 @@
+import { useAppLauncher } from '@/desktop/app-launcher';
+import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { DockerPower } from './docker-power';
 import { dockerCardId, dockerInventory, dockerStatus, readDocker, revealDockerCard, selectDockerApps } from '@/desktop/docker-inventory';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
@@ -66,6 +68,8 @@ async function removeDockerApp(plan: DockerAppRemoval) {
 export function DockerAppsSection({ filters = { search: '', category: '', sort: 'az' }, target }: { filters?: LibraryFilters; target?: string }) {
   const visible = useWindowVisible();
   const { user } = useAppContext();
+  const access = usePlatformAccess();
+  const openApp = useAppLauncher();
   const [managementKey, setManagementKey] = useState<string>();
   const [adoption, setAdoption] = useState<DockerApp | null>(null);
   const queryClient = useQueryClient();
@@ -366,6 +370,22 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                         </label>
                       ) : (
                         <div className="docker-app-actions">
+                          {!access.restricted &&
+                            !access.checking &&
+                            access.status?.mode !== 'custom-domain' &&
+                            app.webUrls?.map((launchUrl) => {
+                              const port = new URL(launchUrl).port || (launchUrl.startsWith('https:') ? '443' : '80');
+                              return (
+                                <Button
+                                  key={launchUrl}
+                                  disabled={pendingUninstalls.has(app.id)}
+                                  aria-label={`Open ${app.name} at ${launchUrl}`}
+                                  onClick={() => openApp({ urn: `docker:${app.id}:${port}`, name: app.name, launchUrl })}
+                                >
+                                  <span className="orbis-control-label">{app.webUrls?.length === 1 ? 'Open' : `Open ${port}`}</span>
+                                </Button>
+                              );
+                            })}
                           {user.operator && app.powerKey ? (
                             <Button
                               aria-label={`Manage ${app.name}`}
