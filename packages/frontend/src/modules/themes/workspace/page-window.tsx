@@ -37,8 +37,14 @@ const newBody = () => {
   return body;
 };
 
+const newQuestion = () => {
+  const question = document.createElement('div');
+  question.className = 'page-window-question';
+  return question;
+};
+
 function PlainFrame(props: FrameProps) {
-  const { item, workspace, titleId, active, small, maximised, handle, body } = props;
+  const { item, workspace, titleId, active, small, maximised, handle, body, question } = props;
   const details = pageDetails(item.page);
   return (
     <>
@@ -59,6 +65,7 @@ function PlainFrame(props: FrameProps) {
         <WindowName item={item} titleId={titleId} />
         <WindowButtons {...props} />
       </header>
+      <BodyPlace body={question} />
       <BodyPlace body={body} />
     </>
   );
@@ -81,6 +88,7 @@ export const PageWindow = memo(function PageWindow({
   const titleId = useId();
   const frame = useRef<HTMLElement>(null);
   const [body] = useState(newBody);
+  const [question] = useState(newQuestion);
   const lastFocus = useRef<HTMLElement | null>(null);
   const [wide, setWide] = useState(true);
   const [saved, setSaved] = useState(() => item.bounds ?? firstBounds(area, item.order, category !== undefined));
@@ -123,7 +131,7 @@ export const PageWindow = memo(function PageWindow({
   const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse }), [wide, categories, category, inUse]);
   const look = useLook();
   const Frame = look?.theme?.window ?? PlainFrame;
-  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, handle: geometry.move, body };
+  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, handle: geometry.move, body, question };
 
   return (
     <section

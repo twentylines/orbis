@@ -23,8 +23,8 @@ type Arrangement = {
 };
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
-/** What stands around the windows. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window'>;
+/** What stands around the windows, and around a question. */
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -142,15 +142,21 @@ export async function loadTheme(
         (error) => onPageFailed(page, error),
       );
   }
-  const { shell, start, window: frame } = templates;
+  const { shell, start, window: frame, question } = templates;
+  const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
-  let chrome: Chrome = { text: JSON.stringify([shell, start, frame, manifest.icons, twice]), source: { asset } };
+  let chrome: Chrome = { text: JSON.stringify([windows && [shell, start, frame, manifest.icons, twice], question, asks]), source: { asset } };
   if (before?.chrome.text === chrome.text) chrome = before.chrome;
-  else if ((shell || frame) && windows) {
+  else {
     const { source } = chrome;
     // The icons of categories are many and small, so they only come when they are shown.
     const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
-    const [bars, frames] = await Promise.all([shell && import('../shell/theme-shell'), frame && import('../shell/window-frame')]);
+    const [bars, frames, forms] = await Promise.all([
+      windows && shell && import('../shell/theme-shell'),
+      windows && frame && import('../shell/window-frame'),
+      (question || asks) && import('../shell/question'),
+    ]);
+    if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, asset: parts.asset });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
@@ -223,6 +229,7 @@ export async function loadTheme(
         pages: arrangement.pages,
         ...(chrome.shell && { shell: chrome.shell }),
         ...(chrome.window && { window: chrome.window }),
+        ...(chrome.questions && { questions: chrome.questions }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(session.login && { login: session.login }),

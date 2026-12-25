@@ -3,14 +3,15 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import clsx from 'clsx';
 import type * as React from 'react';
-import { Children, createContext, Fragment, isValidElement, useContext, useRef, useState, useLayoutEffect } from 'react';
+import { Children, createContext, Fragment, isValidElement, useContext, useId, useRef, useState, useLayoutEffect } from 'react';
 import { IconX } from '@tabler/icons-react';
 import { Button } from '../Button';
-import { nameText, onlyText } from '../parts';
+import { isParagraph, nameText, onlyText } from '../parts';
 import { InlineFeedback, type AlertProps } from '../Alert/Alert';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
+import { QuestionFormContext, TellContext, useQuestionPlace } from './question-form';
 import './Dialog.css';
 
 export type Sizes = 'sm' | 'md' | 'lg' | 'xl';
@@ -53,9 +54,15 @@ export function updateDialogOpen(controlled: boolean, next: boolean, setInternal
 const Dialog = ({ open: supplied, defaultOpen = false, onOpenChange, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) => {
   const [internal, setInternal] = useState(defaultOpen);
   const open = supplied ?? internal;
+  const form = useContext(QuestionFormContext);
   return (
     <DialogOpenContext.Provider value={open}>
-      <DialogPrimitive.Root {...props} open={open} onOpenChange={(next) => updateDialogOpen(supplied !== undefined, next, setInternal, onOpenChange)}>
+      <DialogPrimitive.Root
+        {...props}
+        {...(form && { modal: true })}
+        open={open}
+        onOpenChange={(next) => updateDialogOpen(supplied !== undefined, next, setInternal, onOpenChange)}
+      >
         {children}
       </DialogPrimitive.Root>
     </DialogOpenContext.Provider>
@@ -162,6 +169,7 @@ const DialogContent = ({
   onInteractOutside,
   onFocusCapture,
   restoreFocusTo,
+  asker = restoreFocusTo,
   closeDisabled = false,
   hideClose = false,
   overlayClassName,
@@ -178,6 +186,8 @@ const DialogContent = ({
     hideClose?: boolean;
     overlayClassName?: string;
     restoreFocusTo?: React.RefObject<HTMLElement | null>;
+    /** Whose window asks. */
+    asker?: React.RefObject<HTMLElement | null>;
   }) => {
   const reduced = useReducedMotion();
   const visible = useContext(DialogVisibilityContext);
@@ -186,17 +196,22 @@ const DialogContent = ({
   visibility.current = visible;
   const opener = useRef<HTMLElement | null>(null);
   const focusFallback = useRef<HTMLElement | null>(null);
-  const hasHeader = containsDialogHeader(children);
+  const form = useContext(QuestionFormContext);
+  const beside = presentation === 'anchored' || form?.shape === 'bar' || form?.shape === 'sheet';
+  const shape = form && kind === 'question' && presentation !== 'scene' ? (beside ? form.shape : 'dialog') : undefined;
+  const Template = shape && form?.Template;
+  const place = useQuestionPlace(shape === 'bar' && open, asker);
+  const hasHeader = !Template && containsDialogHeader(children);
   const audible = presentation !== 'anchored' || kind === 'question';
   useLayoutEffect(() => {
     if (!visible || !open || !audible) return;
     publishThemeSound(kind === 'question' ? 'dialog.question' : 'dialog.open');
     return () => publishThemeSound('dialog.close');
   }, [audible, kind, open, visible]);
-  if (!visible) return null;
+  if (!visible || (shape === 'bar' && place === undefined)) return null;
   return (
-    <DialogPortal>
-      {presentation !== 'anchored' ? (
+    <DialogPortal container={place}>
+      {presentation !== 'anchored' && shape !== 'bar' ? (
         <DialogOverlay
           {...(presentation === 'scene' ? undefined : { part: 'dialog.backdrop' })}
           data-reduced={Boolean(reduced)}
@@ -213,7 +228,9 @@ const DialogContent = ({
         data-size={size}
         data-presentation={presentation}
         data-reduced={Boolean(reduced)}
+        data-question-form={shape}
         {...props}
+        {...(shape && presentation !== 'anchored' && { style: undefined })}
         inert={!open || props.inert}
         data-focus-surface="parent"
         onFocusCapture={(event) => {
@@ -281,10 +298,16 @@ const DialogContent = ({
         <DialogKindContext.Provider value={kind}>
           <RetainedDialogContents>
             <DialogCloseContext.Provider value={{ disabled: closeDisabled, inHeader: hasHeader, hidden: hideClose }}>
-              <div data-testid="modal-status" className={clsx('modal-status', type ? `bg-${type}` : 'd-none')} />
-              {children}
+              {Template ? (
+                <Template danger={type === 'danger' || 'data-destructive' in props}>{children}</Template>
+              ) : (
+                <>
+                  <div data-testid="modal-status" className={clsx('modal-status', type ? `bg-${type}` : 'd-none')} />
+                  {children}
+                </>
+              )}
               {hasHeader ? null : <DialogCloseButton />}
-              <span hidden aria-hidden="true" ref={presentation === 'dialog' ? observeDialogSize : undefined} />
+              <span hidden aria-hidden="true" ref={presentation === 'dialog' && !shape ? observeDialogSize : undefined} />
             </DialogCloseContext.Provider>
           </RetainedDialogContents>
         </DialogKindContext.Provider>
@@ -295,6 +318,13 @@ const DialogContent = ({
 
 const DialogHeader = ({ className, children, actions, ...props }: React.HTMLAttributes<HTMLDivElement> & { actions?: React.ReactNode }) => {
   const { inHeader } = useContext(DialogCloseContext);
+  if (useContext(TellContext))
+    return (
+      <>
+        {children}
+        {actions}
+      </>
+    );
   return (
     <div
       data-testid="modal-header"
@@ -316,20 +346,56 @@ const DialogHeader = ({ className, children, actions, ...props }: React.HTMLAttr
 };
 DialogHeader.displayName = 'DialogHeader';
 
+/** Words for the template, which are also what a screen reader reads out for the question. */
+function Told({ piece, children }: { piece: 'title' | 'text'; children: React.ReactNode }) {
+  const tell = useContext(TellContext);
+  const id = useId();
+  const words = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => tell?.(piece, id, words.current?.textContent ?? null));
+  useLayoutEffect(() => () => tell?.(piece, id, null), [tell, piece, id]);
+  return <span ref={words}>{children}</span>;
+}
+
 const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div {...useNames().actions} className={clsx('modal-footer', className)} {...props} />
+  <div {...useNames().actions} className={clsx(useContext(TellContext) ? 'question-actions' : 'modal-footer', className)} {...props} />
 );
 DialogFooter.displayName = 'DialogFooter';
 
-const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) => (
-  <DialogPrimitive.Title {...useNames().title} className={clsx('modal-title', className)} {...props}>
-    {typeof children === 'string' ? <WrapWords text={children} /> : children}
-  </DialogPrimitive.Title>
-);
+const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) => {
+  const { title } = useNames();
+  if (useContext(TellContext))
+    return (
+      <DialogPrimitive.Title {...props} hidden>
+        <Told piece="title">{children}</Told>
+      </DialogPrimitive.Title>
+    );
+  return (
+    <DialogPrimitive.Title {...title} className={clsx('modal-title', className)} {...props}>
+      {typeof children === 'string' ? <WrapWords text={children} /> : children}
+    </DialogPrimitive.Title>
+  );
+};
 
 const DialogDescription = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) => {
   const { text, body } = useNames();
+  const isTold = useContext(TellContext) !== null;
   const plain = onlyText(children);
+  const all = isTold ? (plain ? [children] : Children.toArray(children)) : [];
+  const told = plain ? all : all.filter(isParagraph);
+  if (told.length)
+    return (
+      <>
+        <DialogPrimitive.Description {...props} hidden>
+          {told.map((words, at) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: Paragraphs keep their order.
+            <Told key={at} piece="text">
+              {isParagraph(words) ? words.props.children : words}
+            </Told>
+          ))}
+        </DialogPrimitive.Description>
+        {told.length < all.length ? <div className={clsx('modal-body', className)}>{all.filter((child) => !isParagraph(child))}</div> : null}
+      </>
+    );
   return (
     <DialogPrimitive.Description asChild {...(plain ? text : body)} {...props}>
       <div className={clsx('modal-body', className)}>{plain ? children : nameText(children, text)}</div>

@@ -28,3 +28,6 @@ export function StartItem({ node, open, children }: { node: Part; open: (() => v
 
 export const usesPart = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
   nodes.some((node) => (node.type === 'part' && names.includes(node.name)) || ('children' in node && usesPart(node.children, ...names)));
+
+export const usesSlot = (nodes: readonly TemplateNode[], name: string): boolean =>
+  nodes.some((node) => (node.type === 'slot' && node.name === name) || ('children' in node && usesSlot(node.children, name)));

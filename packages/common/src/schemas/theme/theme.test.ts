@@ -218,7 +218,7 @@ describe('templates', () => {
 
   it('lets a theme be something else than a desktop', () => {
     const console = `<div class="screen">
-      <slot name="windows"/><slot name="messages"/><slot name="questions"/>
+      <slot name="windows"/><slot name="messages"/>
       <repeat items="results" limit="9"><part name="start.item">{title} {detail}</part></repeat>
       <span>{server.name}$</span><part name="search.field"/>
       <part name="button" action="orbis-look">exit</part>
@@ -232,7 +232,7 @@ describe('templates', () => {
   it.each([
     ['window', '<part name="window.title"><part name="window.label">{window.title}</part><part name="window.controls"/></part><slot name="page"/>'],
     ['login', '<h2>{server.name}</h2><slot name="form"/>'],
-    ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.consequence}</p></if><slot name="answers"/>'],
+    ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.text}</p></if><slot name="answers"/>'],
     ['startup', '<if data="session.reason" is="logon"><scene seconds="2">Hello</scene><scene>{user.name}</scene></if>'],
     [
       'shutdown',

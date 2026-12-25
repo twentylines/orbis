@@ -1,6 +1,8 @@
+import { useContext } from 'react';
 import { IconCheck, IconLoader2, IconX } from '@tabler/icons-react';
 import { Button } from '../Button';
 import { DialogFooter } from './Dialog';
+import { QuestionFormContext } from './question-form';
 
 export function ActionConfirmationChoices({
   confirmLabel,
@@ -19,6 +21,17 @@ export function ActionConfirmationChoices({
   disabled?: boolean;
   cancelDisabled?: boolean;
 }) {
+  if (useContext(QuestionFormContext))
+    return (
+      <DialogFooter>
+        <Button type="button" variant="outline" data-confirmation-cancel disabled={cancelDisabled} onClick={onCancel}>
+          {cancelLabel}
+        </Button>
+        <Button type="button" intent="primary" loading={pending} disabled={pending || disabled} onClick={onConfirm}>
+          {confirmLabel}
+        </Button>
+      </DialogFooter>
+    );
   return (
     <DialogFooter className="orbis-action-choices">
       <Button

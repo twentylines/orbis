@@ -1,6 +1,7 @@
 import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
+import type { QuestionForm } from '@/components/ui/Dialog/question-form';
 import type { ColourMode } from '@/desktop/colour-mode';
 import type { CategoryView } from '@/desktop/page-frame';
 import type { PageArrangement } from '@/desktop/page-modules';
@@ -28,6 +29,8 @@ export type ThemeOfLook = {
   shell?: ComponentType<ShellProps>;
   /** The title bar and everything else between the edge of a page window and its page. */
   window?: ComponentType<FrameProps>;
+  /** How Orbis asks. Without it questions open from the button that asked. */
+  questions?: QuestionForm;
   /** What stands around the sign-in form. */
   login?: ComponentType<LoginScreenProps>;
   /** What covers the screen while a session, the server or an update begins or ends. */

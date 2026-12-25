@@ -15,6 +15,8 @@ export type FrameProps = {
   handle: HTMLAttributes<HTMLElement>;
   /** The page itself. It is drawn outside of the frame, so that no frame can take what somebody typed with it. */
   body: HTMLElement;
+  /** Questions of this window stand here when the theme asks in a bar. */
+  question: HTMLElement;
 };
 
 export function BodyPlace({ body }: { body: HTMLElement }) {
@@ -37,7 +39,13 @@ export const WindowName = ({ item, titleId, hidden }: Pick<FrameProps, 'item' | 
   </h2>
 );
 
-export function WindowButtons({ item: { key: id, title }, workspace, active, small, maximised }: Omit<FrameProps, 'titleId' | 'handle' | 'body'>) {
+export function WindowButtons({
+  item: { key: id, title },
+  workspace,
+  active,
+  small,
+  maximised,
+}: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question'>) {
   return (
     <>
       <button

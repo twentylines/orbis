@@ -98,7 +98,7 @@ export const blockAttributes = [
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
-export const templatesToCome: readonly TemplateName[] = ['question', 'page.home', 'page.apps'];
+export const templatesToCome: readonly TemplateName[] = ['page.home', 'page.apps'];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
@@ -532,8 +532,8 @@ export const presentation = {
   dialogs: { about: 'Forms slide in or look like a window.', values: ['sheet', 'window'] },
   questions: {
     about:
-      'How Orbis asks. bar is a line in the window, inline opens beside the button, second-click asks for another click. Dangerous questions never use second-click.',
-    values: ['dialog', 'sheet', 'bar', 'balloon', 'inline', 'second-click'],
+      'How Orbis asks. dialog is in the middle, sheet at the lower edge, bar a line in the window that asks. balloon and inline open beside the button, and in the middle when there is none.',
+    values: ['dialog', 'sheet', 'bar', 'balloon', 'inline'],
   },
   notifications: { about: 'Where messages appear.', values: ['toast', 'balloon'] },
   home: { about: 'Home is a page, a window, or the desktop itself with icons.', values: ['page', 'window', 'desktop'] },
@@ -625,10 +625,8 @@ export const data = {
   'window.address': { type: 'text', in: frame, about: 'Where the page is, for example Settings › Security.' },
   'question.title': { type: 'text', in: ask, about: 'What is asked.' },
   'question.text': { type: 'text', in: ask, about: 'The explanation. Can be absent.' },
-  'question.consequence': { type: 'text', in: ask, about: 'What happens to apps and data. Can be absent.' },
-  'question.from': { type: 'text', in: ask, about: 'Where it was asked, for example Settings › Security.' },
+  'question.from': { type: 'text', in: ask, about: 'The window that asks, for example Settings. Can be absent.' },
   'question.danger': { type: 'flag', in: ask, about: 'Data or access can be lost.' },
-  'question.undo': { type: 'flag', in: ask, about: 'It can be undone afterwards.' },
   'session.reason': {
     type: 'text',
     in: sequences,
@@ -757,7 +755,7 @@ export const slots = {
   windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
   tray: { in: ['shell'], required: false, about: 'Status controls Orbis adds by itself.' },
   apps: { in: ['start'], required: false, about: 'The searchable list of apps.' },
-  questions: { in: ['shell', 'window'], required: false, about: 'Where Orbis asks, when the theme wants a fixed place for it.' },
+  questions: { in: ['window'], required: false, about: 'Where a question in a bar stands. Without it that is above the page.' },
   messages: { in: ['shell'], required: false, about: 'Where messages appear, when the theme wants a fixed place for them.' },
   answers: { in: ['question'], required: true, about: 'The answers, and the field for the name where one has to be typed. Orbis draws them.' },
   page: { in: ['window'], required: true, about: 'The page or app of the window.' },

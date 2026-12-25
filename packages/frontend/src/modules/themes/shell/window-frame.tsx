@@ -19,7 +19,7 @@ import { pageCategories, pageDetails, pageIds } from '../workspace/page-registry
 import { stackId, type PageWindow } from '../workspace/page-workspace';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
 import { createPictures, SmallPictures, type Icons } from './pictures';
-import { usesPart } from './shell-parts';
+import { usesPart, usesSlot } from './shell-parts';
 import './shell.css';
 
 /** Where the page of a window is, and what it is doing. */
@@ -132,13 +132,14 @@ export function createWindowFrame({
 }): ComponentType<FrameProps> {
   const picture = createPictures(icons, asset);
   const named = usesPart(nodes, 'window.label');
+  const asks = usesSlot(nodes, 'questions');
   const drawing = (name: string, Drawn: Drawing) => {
     const address = icons[name] && asset(icons[name].small);
     return address ? <img src={address} alt="" draggable={false} /> : <Drawn stroke={1.75} aria-hidden="true" />;
   };
 
   return function WindowFrame(props) {
-    const { item, workspace, titleId, active, small, maximised, handle, body } = props;
+    const { item, workspace, titleId, active, small, maximised, handle, body, question: asking } = props;
     const page = useWindowPage(item);
     const { serverName } = useDesktopPreferences().preferences;
     const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
@@ -149,7 +150,16 @@ export function createWindowFrame({
       asset,
       picture,
       press,
-      slot: ({ name }) => (name === 'page' ? <BodyPlace key="page" body={body} /> : null),
+      slot: ({ name }) => {
+        if (name === 'questions') return <BodyPlace body={asking} />;
+        if (name !== 'page') return null;
+        return (
+          <>
+            {asks ? null : <BodyPlace body={asking} />}
+            <BodyPlace body={body} />
+          </>
+        );
+      },
       part: (node, children) => {
         const bar = { part: node.name, ...own(node.classes) };
         switch (node.name) {

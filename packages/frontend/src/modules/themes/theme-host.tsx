@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PropsWithChildren } from 'react';
 import { useStartupAppearanceReady, useStartupComplete } from '@/components/startup/startup-boundary';
+import { QuestionFormContext } from '@/components/ui/Dialog/question-form';
 import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -152,5 +153,9 @@ export function ThemeHost({ children }: PropsWithChildren) {
       });
   }, []);
 
-  return <PageArrangementsContext.Provider value={look?.theme?.pages ?? none}>{held ? null : children}</PageArrangementsContext.Provider>;
+  return (
+    <PageArrangementsContext.Provider value={look?.theme?.pages ?? none}>
+      <QuestionFormContext.Provider value={look?.theme?.questions ?? null}>{held ? null : children}</QuestionFormContext.Provider>
+    </PageArrangementsContext.Provider>
+  );
 }

@@ -19,17 +19,16 @@ const isText = (child: ReactNode): boolean =>
   (isValidElement<{ role?: string; children?: ReactNode }>(child) && inline.has(child.type) && !child.props.role && onlyText(child.props.children));
 export const onlyText = (children: ReactNode) => Children.toArray(children).every(isText);
 
+export const isParagraph = (child: ReactNode): child is ReactElement<{ children?: ReactNode }> =>
+  isValidElement<{ role?: string; part?: string; children?: ReactNode }>(child) &&
+  (child.type === 'p' || child.type === 'div') &&
+  !child.props.role &&
+  !child.props.part &&
+  onlyText(child.props.children);
+
 /** Names the paragraphs. Fields, lists and messages between them keep their own names, so hiding the text hides nothing else. */
 export const nameText = (children: ReactNode, text: Named) =>
-  Children.map(children, (child) =>
-    isValidElement<{ role?: string; part?: string; children?: ReactNode }>(child) &&
-    (child.type === 'p' || child.type === 'div') &&
-    !child.props.role &&
-    !child.props.part &&
-    onlyText(child.props.children)
-      ? cloneElement(child, text)
-      : child,
-  );
+  Children.map(children, (child) => (isParagraph(child) ? cloneElement(child as ReactElement, text) : child));
 
 /** The names inside a menu entry that is a link of its own. */
 export const nameInside = (children: ReactNode, icon: Named, label: Named) =>
