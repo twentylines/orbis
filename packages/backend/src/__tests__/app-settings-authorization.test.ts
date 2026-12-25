@@ -80,12 +80,11 @@ describe('shared server settings authorization', () => {
     expect((await patch('operator')).status).toBe(200);
     expect(network.save).toHaveBeenCalledExactlyOnceWith(change);
   });
-  it('tells only an operator session how a network change goes', async () => {
+  it('tells whoever knows a network change how it goes, because its new address has no session', async () => {
     network.status.mockResolvedValue({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
-    const ask = (identity: string) => request(app.getHttpServer()).get('/user-settings/network/a').set('Authorization', `Bearer ${identity}`);
-    expect((await ask('member')).status).toBe(403);
-    expect((await ask('cli')).status).toBe(403);
-    expect((await ask('operator')).body).toEqual({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
+    const answer = await request(app.getHttpServer()).get('/user-settings/network/a');
+    expect(answer.body).toEqual({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
+    expect(network.status).toHaveBeenCalledExactlyOnceWith('a');
   });
   it('preserves nonoperator account-local preference persistence and account isolation', async () => {
     const own = { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'forest', serverName: 'My workspace' };
