@@ -42,6 +42,12 @@ fn enqueue(config: &Config, action: &str, units: &dyn Units, root: &Path) -> io:
     Ok(json!({ "state": "accepted", "action": action }))
 }
 
+/// Power actions win over whoever is still starting apps after a boot. The whole server needs no lock, because the system
+/// ends everything in order.
+fn make_way(state: &Path, whole: bool) -> Option<std::fs::File> {
+    (!whole).then(|| crate::hold::insist(state, || ())).flatten()
+}
+
 pub fn work(action: &str) -> io::Result<()> {
     // Give Core time to return the receipt before stopping it. Recheck under the power lock.
     std::thread::sleep(Duration::from_secs(2));
@@ -49,8 +55,8 @@ pub fn work(action: &str) -> io::Result<()> {
     config.installed()?;
     let docker = Docker::context(&config.context);
     let orbis = Orbis::here(&config, &docker, 60);
-    let _held = crate::hold::attempt(&config.state, crate::hold::SOON)?
-        .ok_or_else(|| refuse("Another power action is in progress."))?;
+    check(action, &config, &orbis, Path::new("/"))?;
+    let _held = make_way(&config.state, matches!(action, "poweroff" | "sleep"));
     check(action, &config, &orbis, Path::new("/"))?;
     let progress = |message: &str| eprintln!("{message}");
     match action {
@@ -73,6 +79,26 @@ pub fn work(action: &str) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::fake::{FakeUnits, Folder};
+
+    #[test]
+    fn wins_over_whoever_holds_the_power_lock() {
+        let state = Folder::new("power-held");
+        let lock = state.join("lock");
+        std::fs::write(&lock, "").unwrap();
+        let mut holder = std::process::Command::new("flock")
+            .arg(&lock)
+            .args(["sleep", "60"])
+            .spawn()
+            .unwrap();
+        while crate::hold::attempt(&state, Duration::ZERO).unwrap().is_some() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(make_way(&state, true).is_none());
+        assert!(holder.try_wait().unwrap().is_none());
+        assert!(make_way(&state, false).is_some());
+        let _ = holder.kill();
+        holder.wait().unwrap();
+    }
 
     #[test]
     fn accepts_only_known_actions_on_an_idle_installation() {
