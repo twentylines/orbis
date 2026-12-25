@@ -1241,7 +1241,7 @@ export const ownLimits = {
   text: { minimum: 10, maximum: 24, about: 'Size of text.' },
   heading: { minimum: 10, maximum: 40, about: 'Size of headings.' },
   shadow: { about: 'false takes the soft shadows away.' },
-  letters: { about: 'false writes with normal letter spacing, and only in weight 400 or 700.' },
+  letters: { about: 'false writes with normal letter spacing, only in weight 400 or 700, and nothing smaller than "text".' },
 } as const;
 type LimitFlag = 'shadow' | 'letters';
 export type OwnLimits = { [Name in Exclude<keyof typeof ownLimits, LimitFlag>]?: number } & { [Name in LimitFlag]?: boolean };

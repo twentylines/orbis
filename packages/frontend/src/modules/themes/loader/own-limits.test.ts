@@ -3,13 +3,14 @@ import { limitSheet } from '../../../../scripts/limit-sheet';
 import { followLimits, limitAddress, limitValues } from './own-limits';
 
 const max = (value: string, name: string) => `min(${value},var(--limit-${name},99999px))`;
+const sized = (value: string, name: string) => `max(${max(value, name)},var(--limit-least,0px))`;
 
 test('limits corners, gaps, controls and text, and only repeats the rest', () => {
   expect(limitSheet('.a{border-radius:14px 0;padding:0 1rem;min-height:44px;color:red}')).toBe(
     `:not(#o).a{border-radius:${max('14px', 'corner')} 0;padding:0 ${max('1rem', 'gap')};min-height:${max('44px', 'control')}}`,
   );
   expect(limitSheet('.a h2{font:600 20px/1.2 Arial}.a p{font-size:15px}')).toBe(
-    `:not(#o).a h2{font-weight:var(--limit-bold,600);font-size:${max('20px', 'heading')}}:not(#o).a p{font-size:${max('15px', 'text')}}`,
+    `:not(#o).a h2{font-weight:var(--limit-bold,600);font-size:${sized('20px', 'heading')}}:not(#o).a p{font-size:${sized('15px', 'text')}}`,
   );
   expect(limitSheet('.a{border-radius:50%;margin:0 auto;height:100%;width:44px}')).toBe(
     ':not(#o).a{border-radius:50%;margin:0 auto;height:100%;width:44px}',
@@ -18,9 +19,12 @@ test('limits corners, gaps, controls and text, and only repeats the rest', () =>
 
 test('writes plain letters where a theme asks for them', () => {
   expect(limitSheet('.a{font-weight:720;letter-spacing:-.55px}.b{font:540 1em/1 Arial}.c{font-weight:inherit}')).toBe(
-    `:not(#o).a{font-weight:var(--limit-bold,720);letter-spacing:var(--limit-letters,-.55px)}:not(#o).b{font-weight:var(--limit-plain,540);font-size:${max('1em', 'text')}}:not(#o).c{font-weight:inherit}`,
+    `:not(#o).a{font-weight:var(--limit-bold,720);letter-spacing:var(--limit-letters,-.55px)}:not(#o).b{font-weight:var(--limit-plain,540);font-size:${sized('1em', 'text')}}:not(#o).c{font-weight:inherit}`,
   );
   expect(limitValues({ letters: false })).toBe(':root{--limit-letters:normal;--limit-bold:700;--limit-plain:400}');
+  expect(limitValues({ letters: false, text: 11 })).toBe(
+    ':root{--limit-text:11px;--limit-letters:normal;--limit-bold:700;--limit-plain:400;--limit-least:11px}',
+  );
 });
 
 test('keeps the order between rules: what is not changed is repeated with the same priority', () => {

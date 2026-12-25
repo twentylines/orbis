@@ -2,7 +2,7 @@ import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { installationInvalidation } from '@/desktop/app-event-cache';
 import { installAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogSection, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo, AppInfoSimple } from '@/types/app.types';
@@ -171,7 +171,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
               if (info && !checking && !busy && element instanceof HTMLFormElement) element.requestSubmit();
             }}
           />
-          <div className="orbis-dialog-section app-form-fields store-install-fields" aria-busy={!info}>
+          <DialogSection className="app-form-fields store-install-fields" aria-busy={!info}>
             {content ?? (
               <div className="install-options-placeholder" aria-hidden="true">
                 <span className="orbis-skeleton" />
@@ -181,7 +181,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
                 <span className="orbis-skeleton" />
               </div>
             )}
-          </div>
+          </DialogSection>
         </AnchoredDialogContent>
       </Dialog>
     );

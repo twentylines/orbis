@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogSection, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog/Dialog';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { tailscaleSetupMessage, type PrivateAppAccess, type PrivateTransport, type PrivateTransportEndpoint } from '@/desktop/platform-access';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
@@ -70,7 +70,7 @@ function ClientConnectionContents({ endpoints, message }: { endpoints: readonly 
   const [feedback, setFeedback] = useState('');
   return (
     <>
-      <div className="orbis-dialog-section app-client-list">
+      <DialogSection className="app-client-list">
         {endpoints.length ? (
           <dl className="app-client-endpoints">
             {endpoints.map(({ protocol, host, port }) => {
@@ -81,7 +81,7 @@ function ClientConnectionContents({ endpoints, message }: { endpoints: readonly 
         ) : (
           <PrivateAppLaunchNotice message={message} />
         )}
-      </div>
+      </DialogSection>
       {endpoints.length ? <output className="app-client-feedback">{feedback}</output> : null}
     </>
   );

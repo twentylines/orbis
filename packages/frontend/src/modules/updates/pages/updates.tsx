@@ -22,7 +22,7 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisReleaseNotes } from './orbis-release-notes';
-import { Dialog, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogSection } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { useAppContext } from '@/context/app-context';
@@ -1155,7 +1155,7 @@ function LocalUpdates() {
                         if (packageReview) installPackages.mutate(packageReview);
                       }}
                     />
-                    <div className="orbis-dialog-section app-form-fields">
+                    <DialogSection className="app-form-fields">
                       <ul part="list" className="package-extras">
                         {packageReview?.extras.map((item) => (
                           <li part="list.item" key={item.name}>
@@ -1166,7 +1166,7 @@ function LocalUpdates() {
                           </li>
                         ))}
                       </ul>
-                    </div>
+                    </DialogSection>
                   </AnchoredDialogContent>
                 </Dialog>
                 {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}

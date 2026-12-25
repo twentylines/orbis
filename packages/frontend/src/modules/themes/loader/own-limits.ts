@@ -11,7 +11,10 @@ const pointed = '(pointer: fine) and (min-width: 761px)';
 export function limitValues({ control, shadow, letters, ...sizes }: OwnLimits): string {
   const own = Object.entries(sizes).map(([name, value]) => `--limit-${name}:${value}px`);
   if (shadow === false) own.push('--limit-shadow:none');
-  if (letters === false) own.push('--limit-letters:normal', '--limit-bold:700', '--limit-plain:400');
+  if (letters === false) {
+    own.push('--limit-letters:normal', '--limit-bold:700', '--limit-plain:400');
+    if (sizes.text !== undefined) own.push(`--limit-least:${sizes.text}px`);
+  }
   return `:root{${own.join(';')}}${control === undefined ? '' : `@media ${pointed}{:root{--limit-control:${control}px}}`}`;
 }
 

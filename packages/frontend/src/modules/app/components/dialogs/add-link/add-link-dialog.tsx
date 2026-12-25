@@ -191,7 +191,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
           onCancel={close}
           onConfirm={() => form.current?.requestSubmit()}
         />
-        <form className="orbis-dialog-section app-form-fields" noValidate ref={form} onSubmit={handleSubmit(onSubmit)}>
+        <form part="dialog.body" className="orbis-dialog-section app-form-fields" noValidate ref={form} onSubmit={handleSubmit(onSubmit)}>
           <button
             type="submit"
             hidden

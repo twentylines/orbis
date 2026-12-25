@@ -1,6 +1,6 @@
 import { IconListDetails } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogSection, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useEffect, useRef, type RefObject } from 'react';
@@ -89,7 +89,7 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
             if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: review.body });
           }}
         />
-        <div className="orbis-dialog-section app-update-action-body">
+        <DialogSection className="app-update-action-body">
           {review.failed ? (
             <div className="app-update-action-error">
               <span role="alert">{t('APP_UPDATE_POPUP_REVIEW_ERROR', { defaultValue: "Couldn't load changes" })}</span>
@@ -119,7 +119,7 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
             <IconListDetails size={18} aria-hidden="true" />
             <span className="orbis-control-label">{t('APP_UPDATE_FULL_REVIEW', { defaultValue: 'Full review' })}</span>
           </Link>
-        </div>
+        </DialogSection>
       </AnchoredDialogContent>
     </Dialog>
   );

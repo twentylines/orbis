@@ -7,6 +7,13 @@ import postcss, { list, type AtRule, type ChildNode, type Container, type Declar
 const none = '99999px';
 const limited = (value: string, limit: string) => `min(${value},var(--limit-${limit},${none}))`;
 
+/** With one plain text size for everything, what Orbis writes smaller grows to it. */
+const written = (value: string, limit: string) =>
+  list
+    .space(value)
+    .map((part) => (keyword.test(part) ? part : `max(${limited(part, limit)},var(--limit-least,0px))`))
+    .join(' ');
+
 const keyword =
   /^(?:0|0px|auto|none|normal|inherit|initial|unset|revert|revert-layer|fit-content|min-content|max-content|stretch|-.*|[\d.]+(?:%|fr|vh|dvh|svh|vw|vmin|vmax|cqi|cqw|ch|s|ms)?)$/;
 // These make room for a bar, a notch or an icon. They are no empty space.
@@ -58,15 +65,15 @@ function change({ prop, value }: Declaration, rule: Rule): Change | Change[] | n
     const square = rule.nodes.some((node) => node.type === 'decl' && heights.includes(node.prop) && node.value === value);
     return { prop, value: square && isControl(prop, value) && !pictures.test(selector) ? limited(value, 'control') : value };
   }
-  const written = heading.test(selector) ? 'heading' : 'text';
-  if (prop === 'font-size') return { prop, value: sizes(value, written) };
+  const kind = heading.test(selector) ? 'heading' : 'text';
+  if (prop === 'font-size') return { prop, value: written(value, kind) };
   if (prop === 'font') {
     if (keyword.test(value)) return { prop: 'font-size', value };
     const size = list.space(value).find((part) => /^(?:[\d.]+(?:px|rem|em|%)|(?:calc|min|max|clamp)\(.*\))(?:\/|$)/.test(part));
     const heavy = list.space(value).find((part) => /^[1-9]\d\d$/.test(part));
     return [
       ...(heavy ? [{ prop: 'font-weight', value: weight(heavy) }] : []),
-      ...(size ? [{ prop: 'font-size', value: sizes(size.replace(/\/[^()]*$/, ''), written) }] : []),
+      ...(size ? [{ prop: 'font-size', value: written(size.replace(/\/[^()]*$/, ''), kind) }] : []),
     ];
   }
   if (prop === 'letter-spacing') return { prop, value: `var(--limit-letters,${value})` };

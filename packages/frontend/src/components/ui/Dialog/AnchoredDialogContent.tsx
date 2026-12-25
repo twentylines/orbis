@@ -189,7 +189,7 @@ export function AnchoredDialogContent({
       data-action-pill={(action && !form) || undefined}
       data-confirmation-morph={morph || undefined}
       data-painted-confirmation={morph || undefined}
-      hideClose={action || props.hideClose}
+      hideClose={(action && !(form && kind === 'dialog')) || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}
       onOpenAutoFocus={(event) => {

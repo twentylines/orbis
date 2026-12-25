@@ -209,5 +209,7 @@ test('a form is a dialog of its own in every theme, and never a question', () =>
   expect(dialog?.dataset).toMatchObject({ presentation: 'dialog' });
   expect(dialog?.hasAttribute('data-question-form')).toBe(false);
   expect(document.querySelector('[part="dialog.title"]')?.textContent).toBe('Add a link');
-  expect(document.querySelector('[part="dialog.title"]')?.childNodes).toHaveLength(1);
+  const [words, close] = document.querySelector('[part="dialog.title"]')?.children ?? [];
+  expect(words?.childNodes).toHaveLength(1);
+  expect(close?.getAttribute('part')).toBe('dialog.close');
 });
