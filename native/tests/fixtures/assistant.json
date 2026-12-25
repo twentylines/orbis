@@ -27,10 +27,16 @@
     "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
     "answer": { "state": "ready", "reason": "" }
   },
+  "/v1/assistant/models": {
+    "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "refresh": false },
+    "answer": { "models": [{ "id": "opus", "name": "Opus", "efforts": ["high"] }] }
+  },
   "/v1/assistant/answer": {
     "body": {
       "program": "claude:anna",
       "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "model": "default",
+      "effort": "default",
       "key": "a-key",
       "rules": "Be kind.",
       "question": "Why?"
@@ -38,5 +44,6 @@
     "lines": [{}, { "paragraph": true }, { "text": "Because." }, { "failed": "signed-out", "said": "Please run /login" }],
     "refused": { "error": "This AI program was changed meanwhile. Try again." }
   },
+  "/v1/assistant/reset": { "body": {}, "answer": { "cleared": true } },
   "/v1/assistant/clear": { "body": {}, "answer": { "cleared": true } }
 }

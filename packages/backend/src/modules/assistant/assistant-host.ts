@@ -1,3 +1,4 @@
+import type { AssistantModel, AssistantChoice } from '@runtipi/common/schemas/assistant';
 import http from 'node:http';
 import path from 'node:path';
 import { isRecord } from '@/common/values';
@@ -6,9 +7,9 @@ import type { FoundProgram } from './assistant-origin';
 const maximumLine = 256 * 1024;
 
 /** One that is installed for an account, or why there is none. */
-type HostProgram = { id: string; program: string; account?: string; reason?: string };
-export type HostEvent = { text?: string; paragraph?: true; done?: true; failed?: string; said?: string };
-export type HostQuestion = { program: string; sha256: string; key: string; rules: string; question: string };
+type HostProgram = { id: string; program: string; managed?: boolean; signedIn?: boolean; account?: string; reason?: string };
+export type HostEvent = { fallback?: boolean; text?: string; paragraph?: true; done?: true; failed?: string; said?: string };
+export type HostQuestion = AssistantChoice & { sha256: string; key: string; rules: string; question: string };
 
 export class HostProblem extends Error {}
 
@@ -73,11 +74,24 @@ export async function checkProgram(program: string, sha256: string, signal: Abor
 }
 
 /** Frees the space that the copies of the programs take on this server. The next use makes them again. */
-export const clearPrograms = async () => void (await whole(await open('/v1/assistant/clear', {}, AbortSignal.timeout(5_000))));
+export const clearPrograms = async (reset = false) =>
+  void (await whole(await open(reset ? '/v1/assistant/reset' : '/v1/assistant/clear', {}, AbortSignal.timeout(5_000))));
 
 /** The program lives as long as this connection, so whoever stops reading also stops the program. */
-export async function* askHost(question: HostQuestion, signal: AbortSignal): AsyncGenerator<HostEvent> {
-  const response = await open('/v1/assistant/answer', question, signal);
+export const askHost = (question: HostQuestion, signal: AbortSignal) => events<HostEvent>('answer', question, signal);
+export type Invitation = { id: string; url: string; userCode?: string };
+export const signIn = (program: string, signal: AbortSignal) => events<Invitation | { error?: string; done?: boolean }>('login', { program }, signal);
+export const sendCode = (id: string, code: string, signal: AbortSignal) => open('/v1/assistant/code', { id, code }, within(5000, signal)).then(whole);
+export const manageProgram = (program: string, action: string, signal: AbortSignal) =>
+  open('/v1/assistant/manage', { program, action }, within(600000, signal)).then(whole);
+export const readModels = async (program: string, sha256: string, refresh: boolean, signal: AbortSignal) =>
+  (await whole(await open('/v1/assistant/models', { program, sha256, refresh }, within(60000, signal)))) as {
+    models: AssistantModel[];
+    refresh?: boolean;
+  };
+
+async function* events<T>(endpoint: string, question: unknown, signal: AbortSignal): AsyncGenerator<T> {
+  const response = await open(`/v1/assistant/${endpoint}`, question, signal);
   if (response.statusCode !== 200) {
     await whole(response);
     return;
@@ -87,6 +101,6 @@ export async function* askHost(question: HostQuestion, signal: AbortSignal): Asy
     const lines = (rest + chunk).split('\n');
     rest = lines.pop() ?? '';
     if (rest.length > maximumLine) throw new HostProblem('The Orbis host service sent more than Orbis accepts.');
-    for (const line of lines) if (line) yield JSON.parse(line) as HostEvent;
+    for (const line of lines) if (line) yield JSON.parse(line) as T;
   }
 }

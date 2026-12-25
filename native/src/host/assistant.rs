@@ -62,7 +62,7 @@ const CLAUDE: Program = Program {
     id: "claude",
     sign_in: &sign_in::CLAUDE,
     names: &["api.anthropic.com", "platform.claude.com"],
-    check: &["auth", "status"],
+    check: &["auth", "status", "--json"],
 };
 const CODEX: Program = Program {
     id: "codex",
@@ -536,7 +536,7 @@ impl Assistant {
             }
             if self.managed(program).home.join("program").is_file() {
                 list.push(
-                    json!({"id":format!("{}:~orbis",program.id),"program":program.id,"account":"Orbis","managed":true}),
+                    json!({"id":format!("{}:~orbis",program.id),"program":program.id,"account":"Orbis","managed":true,"signedIn":self.managed(program).home.join(folder).join(login).is_file()}),
                 );
             }
             if !list.iter().any(|one| one["program"] == program.id) {
@@ -643,6 +643,7 @@ impl Assistant {
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let (mut rest, mut said, mut locked) = (Vec::new(), Vec::new(), false);
+        let mut status = String::new();
         let mut open = [out.as_raw_fd(), errors.as_raw_fd(), stream.as_raw_fd()];
         while open[0] >= 0 {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -655,7 +656,12 @@ impl Assistant {
             }
             if answers {
                 let (lines, over) = lines(&mut out, &mut rest)?;
-                locked |= lines.iter().any(|line| line.contains(LOCKED));
+                for line in lines {
+                    if locked && status.len() < 65536 {
+                        status.push_str(&line);
+                    }
+                    locked |= line.contains(LOCKED);
+                }
                 if over {
                     open[0] = -1;
                 }
@@ -664,7 +670,8 @@ impl Assistant {
                 open[1] = -1;
             }
         }
-        let good = running.child.wait()?.success();
+        let good = running.child.wait()?.success()
+            && (program.id != CLAUDE.id || serde_json::from_str::<Value>(&status).is_ok_and(|s| s["loggedIn"] == true));
         if !locked {
             listen(&mut errors, &mut said);
             return Err(refuse(crate::command::last_words(&said)));
@@ -852,6 +859,17 @@ impl Assistant {
     }
 
     /// Frees the space of programs that nobody uses any more.
+    pub fn reset(&self) -> io::Result<Value> {
+        let _one = files::locked(&self.copying);
+        if self.copies.try_exists()? {
+            fs::remove_dir_all(&self.copies)?;
+            files::certain(&self.copies)?;
+        }
+        files::locked(&self.known).clear();
+        files::locked(&self.hashed).clear();
+        Ok(json!({"cleared":true}))
+    }
+
     pub fn clear(&self) -> Value {
         let _one = files::locked(&self.copying);
         PROGRAMS.iter().for_each(|program| self.forget(program.id));
@@ -1151,7 +1169,15 @@ pub mod tests {
         int main(int count, char **list) {
             char question[64] = "", path[512]; int port = 0;
             const char *login = strcat(strcpy(path, getenv("HOME")), "/.claude/.credentials.json");
-            if (count > 2 && !strcmp(list[1], "auth")) return !reads(login);
+            if (count > 2 && !strcmp(list[1], "auth") && !strcmp(list[2], "login")) {
+                puts("https://claude.ai/oauth/authorize?state=test");
+                fflush(stdout);
+                if (!fgets(question,64,stdin) || strcmp(question,"example\n")) return 1;
+                FILE *saved = fopen(login,"w");
+                fputs("{\"claudeAiOauth\":{\"accessToken\":\"test\"}}",saved);
+                return fclose(saved);
+            }
+            if (count > 2 && !strcmp(list[1], "auth")) { puts("{\"loggedIn\":true}"); return !reads(login); }
             fgets(question, 64, stdin);
             puts("{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__orbis__list_apps\"],\"mcp_servers\":[{\"name\":\"orbis\"}]}");
             fflush(stdout);
@@ -1224,7 +1250,52 @@ pub mod tests {
     }
 
     #[test]
-    #[ignore]
+    fn managed_sign_in_stays_private_and_is_removed_with_the_program() {
+        if !can_lock() {
+            return;
+        }
+        let root = Folder::new("managed-login");
+        let (assistant, personal) = person(&root);
+        let home = assistant.managed(&CLAUDE).home;
+        files::directory(&home, 0o700).unwrap();
+        build(&root, &home.join("program"));
+        let (mut host, client) = UnixStream::pair().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let mut client = BufReader::new(client);
+        let body = json!({"program":"claude:~orbis"});
+        std::thread::scope(|scope| {
+            scope.spawn(|| assistant.login(&body, &mut host).unwrap());
+            let mut line = String::new();
+            loop {
+                line.clear();
+                client.read_line(&mut line).unwrap();
+                if line.starts_with('{') {
+                    break;
+                }
+            }
+            let invite: Value = serde_json::from_str(&line).unwrap();
+            let code = json!({"id":invite["id"],"code":"example"});
+            assistant.code(&code).unwrap();
+            assert!(assistant.code(&code).is_err());
+            line.clear();
+            client.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), r#"{"done":true}"#);
+        });
+        let found = assistant.identify(&body).unwrap();
+        let check = json!({"program":body["program"],"sha256":found["sha256"]});
+        assert_eq!(assistant.signed_in(&check, &host).unwrap()["state"], "ready");
+        assistant
+            .manage(&json!({"program":"claude","action":"remove"}), &host)
+            .unwrap();
+        assert!(!home.exists());
+        assert_eq!(
+            fs::read_to_string(personal.join(".claude/.credentials.json")).unwrap(),
+            login("a", 1)
+        );
+    }
+
+    #[test]
+    #[ignore = "downloads both official programs into a test folder and requires user systemd"]
     fn sandbox_models() {
         let root = Folder::new("assistant-models");
         let (assistant, _) = person(&root);
@@ -1237,15 +1308,18 @@ pub mod tests {
                 "{}",
             )
             .unwrap();
-            fs::copy(
-                Path::new(&std::env::var("PROBES").unwrap()).join(program.id),
-                account.home.join("program"),
-            )
-            .unwrap();
+            assistant
+                .manage(&json!({"program":program.id,"action":"install"}), &stream)
+                .unwrap();
             let mut body = json!({"program":format!("{}:~orbis",program.id),"refresh":true});
             body["sha256"] = assistant.identify(&body).unwrap()["sha256"].clone();
             let result = assistant.models(&body, &stream).unwrap();
-            println!("{} {:?}", program.id, result["models"][0]);
+            let saved = assistant.models(&body, &stream).unwrap();
+            assert_eq!(result, saved);
+            assistant
+                .manage(&json!({"program":program.id,"action":"remove"}), &stream)
+                .unwrap();
+            assert!(!account.home.exists());
             assert!(result["models"].each().count() > 1);
         }
     }

@@ -782,3 +782,34 @@ it('understands what the Host really says', async () => {
   refuses = true;
   expect((await ended((await ask('Why?')).id)).problem).toContain('changed meanwhile');
 });
+
+it('keeps the model, effort and favourites for the person and handles a vanished model', async () => {
+  const service = app.get(AssistantService);
+  await send('PUT', '', { enabled: true });
+  expect(await service.available()).toBe(false);
+  await choose('claude:anna');
+  const selected = await service.status(3);
+  expect(selected.programs[0]?.models).toEqual([
+    { id: 'default', name: 'Default', efforts: [] },
+    { id: 'opus', name: 'Opus', efforts: ['high'] },
+  ]);
+  expect(await service.available()).toBe(true);
+  const favourite = { program: 'claude:anna', model: 'opus' };
+  const choice = { ...favourite, effort: 'high' };
+  expect((await send('PUT', '/favourites', { ...favourite, favourite: true })).status).toBe(200);
+  const { id } = (await (await send('POST', '/messages', { ...choice, text: 'Hi' })).json()) as AssistantConversation;
+  await ended(id);
+  expect(questions[0]).toMatchObject(choice);
+  expect((await read(id)).choice).toEqual(choice);
+  expect(await service.status(3)).toMatchObject({ choice, favourites: [favourite] });
+  expect(await service.status(4)).toMatchObject({ program: null, favourites: [] });
+  program = async (_q, say) => {
+    say({ fallback: true });
+    say({ done: true });
+  };
+  await send('POST', '/messages', { ...choice, text: 'Again', conversation: id });
+  expect((await ended(id)).parts[0]).toMatchObject({ text: expect.stringContaining('Using the default') });
+  expect((await read(id)).choice).toMatchObject({ model: 'default', effort: 'default' });
+  await choose('claude:anna', false);
+  expect(await service.available()).toBe(false);
+});

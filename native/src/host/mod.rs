@@ -189,6 +189,7 @@ impl Host {
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
             ("POST", "/v1/assistant/code") => answered(200, self.assistant.code(&body)),
+            ("POST", "/v1/assistant/reset") => answered(200, self.assistant.reset()),
             ("POST", "/v1/assistant/clear") => answer(self.assistant.clear()),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),

@@ -7,6 +7,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import type {
   AssistantAction,
+  AssistantFavourite,
   AssistantConversation,
   AssistantLive,
   AssistantMessage,
@@ -19,7 +20,18 @@ import { ToolError } from '../agent-access/agent-input';
 import { agentTools, startedAsTask } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
-import { HostProblem, askHost, checkProgram, clearPrograms, identifyProgram, readHostPrograms } from './assistant-host';
+import {
+  HostProblem,
+  askHost,
+  readModels,
+  manageProgram,
+  sendCode,
+  signIn,
+  checkProgram,
+  clearPrograms,
+  identifyProgram,
+  readHostPrograms,
+} from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import { AssistantStore, type ChosenProgram, type SavedConversation, maximumConversation, maximumConversations } from './assistant-store';
 import { describeAction, describeReview, draftOf, programHint, programProblem, programs, question, rules } from './assistant-text';
@@ -46,7 +58,7 @@ type Run = {
   stop: AbortController;
   over: Promise<void>;
 };
-type Asked = { conversation?: string; program: string; text: string };
+type Asked = { model?: string; effort?: string; conversation?: string; program: string; text: string };
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
@@ -92,8 +104,8 @@ export class AssistantService implements OnModuleDestroy {
   async forget() {
     await this.store.reset();
     await this.end();
-    this.freeSpace();
     conversationKeys.revokeAll();
+    await clearPrograms(true).catch((error) => this.logger.warn(`The Host could not clear assistant data: ${String(error)}`));
     const open = [...this.held.keys()];
     this.held.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
@@ -103,25 +115,179 @@ export class AssistantService implements OnModuleDestroy {
     return (await this.store.settings()).era !== null;
   }
 
+  private readonly refreshes = new Map<string, Promise<void>>();
+  private readonly retry = new Map<string, number>();
+  private login?: { userId: number; program: string; stop: AbortController; id?: string; result?: Promise<string> };
+
+  async available() {
+    const { era, chosen } = await this.store.settings();
+    return !!era && Object.values(chosen).some((one) => one.ready);
+  }
+
+  async favourite(userId: number, item: AssistantFavourite & { favourite: boolean }) {
+    await this.requireEnabled();
+    const { program, model, favourite } = item;
+    if (favourite) {
+      const { chosen } = await this.store.settings();
+      if (!Object.values(chosen).some((one) => one.id === program && one.ready)) throw new BadRequestException('Choose a connected program.');
+    }
+    return this.store.preferences(userId, (saved) => {
+      const favourites = saved.favourites.filter((one) => one.program !== program || one.model !== model);
+      if (favourite) favourites.push({ program, model });
+      if (favourites.length > 64) throw new BadRequestException('Remove a favourite first.');
+      return { ...saved, favourites };
+    });
+  }
+
+  private async catalogue(id: string, sha256: string, signal: AbortSignal) {
+    const saved = await readModels(id, sha256, false, signal).catch(() => undefined);
+    const models = saved?.models ?? [];
+    if (!models.some((m) => m.id === 'default')) models.unshift({ id: 'default', name: 'Default', efforts: [] });
+    const key = id + sha256;
+    if (saved?.refresh && (this.retry.get(key) ?? 0) <= Date.now() && !this.refreshes.has(key) && !signal.aborted) {
+      const work = readModels(id, sha256, true, signal)
+        .then(() => undefined)
+        .catch(() => {
+          if (!signal.aborted) this.retry.set(key, Date.now() + 60000);
+        })
+        .finally(() => this.refreshes.delete(key));
+      this.refreshes.set(key, work);
+    }
+    return { models, refreshing: this.refreshes.has(key) };
+  }
+
+  async manage(userId: number, kind: string, action: string) {
+    await this.requireEnabled();
+    const id = `${kind}:~orbis`;
+    if (action === 'remove') {
+      if (this.login?.program === id) this.login.stop.abort();
+      await this.choose(id, false);
+    }
+    try {
+      await manageProgram(kind, action, this.life.signal);
+    } catch (error) {
+      throw new ConflictException(this.words(error));
+    }
+    return this.status(userId);
+  }
+
+  async begin(userId: number, kind: string) {
+    await this.requireEnabled();
+    if (this.login) throw new ConflictException('A sign-in is already in progress.');
+    const program = `${kind}:~orbis`;
+    const stop = new AbortController();
+    const current: NonNullable<AssistantService['login']> = { userId, program, stop };
+    this.login = current;
+    const signal = AbortSignal.any([stop.signal, this.life.signal, AbortSignal.timeout(360000)]);
+    const flow = signIn(program, signal);
+    try {
+      const first = await flow.next();
+      if (first.done || !('url' in first.value)) throw new HostProblem('The program did not send a sign-in link.');
+      const invitation = first.value;
+      current.id = invitation.id;
+      current.result = (async () => {
+        try {
+          for await (const event of flow) {
+            if ('done' in event && event.done) return '';
+            if ('error' in event && event.error) return event.error;
+          }
+          return 'Sign-in ended. Start again.';
+        } catch {
+          return 'Sign-in ended. Start again.';
+        }
+      })();
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (this.login === current) this.login = undefined;
+        },
+        { once: true },
+      );
+      return invitation;
+    } catch (error) {
+      stop.abort();
+      this.login = undefined;
+      throw new ConflictException(this.words(error));
+    }
+  }
+
+  async finish(userId: number, id: string, code?: string, cancel?: boolean) {
+    const login = this.login;
+    if (!login || login.userId !== userId || login.id !== id || !login.result) throw new ConflictException('This sign-in has ended. Start again.');
+    try {
+      if (cancel) return { cancelled: true };
+      if (code) await sendCode(id, code, this.life.signal);
+      const problem = await login.result;
+      if (problem) throw new HostProblem(problem);
+      await this.choose(login.program, true);
+      const status = await this.status(userId);
+      if (!status.programs.some((one) => one.id === login.program && one.state === 'ready'))
+        throw new HostProblem('The program could not verify sign-in. Try again.');
+      return status;
+    } catch (error) {
+      throw new ConflictException(this.words(error));
+    } finally {
+      login.stop.abort();
+    }
+  }
+
   /** Off means that nobody looks for the programs, and none of them runs. */
-  async status(): Promise<AssistantStatus> {
+  async status(userId: number): Promise<AssistantStatus> {
     const { signal } = this.life;
     const off: AssistantStatus = { enabled: false, program: null, programs: [] };
-    const { era, program, chosen } = await this.store.settings();
+    const { era, chosen } = await this.store.settings();
     if (!era) return off;
     try {
       const found = (await readHostPrograms(signal)).filter((one) => Object.hasOwn(programs, one.program));
       const list = await Promise.all(
-        found.map(async ({ id, program: kind, account, reason }): Promise<AssistantProgram> => {
+        found.map(async ({ id, program: kind, account, reason, managed, signedIn }): Promise<AssistantProgram> => {
           const known = programs[kind] ?? { name: kind, company: '' };
           const own = chosen[kind]?.id === id ? chosen[kind] : undefined;
-          const { state, why } = own
+          const { state, why, ...options } = own
             ? await this.condition(kind, own, signal)
-            : { state: account ? ('found' as const) : reason === 'missing' ? ('missing' as const) : ('signed-out' as const), why: reason };
-          return { id, ...known, account, state, chosen: own !== undefined, hint: programHint(state, known.name, account, why) };
+            : {
+                state:
+                  managed && !signedIn
+                    ? ('signed-out' as const)
+                    : account
+                      ? ('found' as const)
+                      : reason === 'missing'
+                        ? ('missing' as const)
+                        : ('signed-out' as const),
+                why: reason,
+              };
+          return {
+            id,
+            ...known,
+            ...options,
+            managed,
+            account,
+            state,
+            chosen: own !== undefined,
+            hint: managed && state !== 'blocked' ? 'Installed by Orbis.' : programHint(state, known.name, account, why),
+          };
         }),
       );
-      return { enabled: true, program: list.find((one) => one.id === program && one.state === 'ready')?.id ?? null, programs: list };
+      signal.throwIfAborted();
+      const ready = (id: string) => list.some((one) => one.id === id && one.state === 'ready');
+      const release = enterBackupMutation('assistant settings');
+      if (release)
+        await this.store
+          .change((saved) => {
+            if (
+              saved.era !== era ||
+              !Object.entries(saved.chosen).some(([kind, one]) => chosen[kind]?.id === one.id && !!one.ready !== ready(one.id))
+            )
+              return null;
+            return {
+              chosen: Object.fromEntries(
+                Object.entries(saved.chosen).map(([kind, one]) => [kind, chosen[kind]?.id === one.id ? { ...one, ready: ready(one.id) } : one]),
+              ),
+            };
+          })
+          .finally(release);
+      const prefs = await this.store.preferences(userId);
+      return { enabled: true, ...prefs, program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null, programs: list };
     } catch (error) {
       if (signal.aborted) return off;
       return { enabled: true, program: null, programs: [], unavailable: this.words(error) };
@@ -136,8 +302,9 @@ export class AssistantService implements OnModuleDestroy {
 
   private async condition(kind: string, chosen: ChosenProgram, signal: AbortSignal) {
     try {
-      const { state, reason } = await checkProgram(chosen.id, await this.approved(kind, chosen, signal), signal);
-      return { state, why: reason };
+      const sha256 = await this.approved(kind, chosen, signal);
+      const { state, reason } = await checkProgram(chosen.id, sha256, signal);
+      return { state, why: reason, ...(state === 'ready' ? await this.catalogue(chosen.id, sha256, signal) : {}) };
     } catch (error) {
       signal.throwIfAborted();
       return { state: 'blocked' as const, why: this.words(error) };
@@ -237,8 +404,8 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, (conversation) => this.visible(conversation));
   }
 
-  private visible({ id, title, createdAt, updatedAt, messages }: SavedConversation): AssistantConversation {
-    return { id, title, createdAt, updatedAt, messages };
+  private visible({ id, title, createdAt, updatedAt, messages, choice }: SavedConversation): AssistantConversation {
+    return { id, title, createdAt, updatedAt, messages, ...(choice && { choice }) };
   }
 
   remove(id: string, userId: number) {
@@ -269,7 +436,7 @@ export class AssistantService implements OnModuleDestroy {
     });
   }
 
-  async ask(userId: number, { conversation: id, program, text }: Asked): Promise<AssistantConversation> {
+  async ask(userId: number, { conversation: id, program, text, model = 'default', effort = 'default' }: Asked): Promise<AssistantConversation> {
     const era = this.era;
     await this.requireEnabled();
     const kind = program.split(':')[0] ?? '';
@@ -292,8 +459,10 @@ export class AssistantService implements OnModuleDestroy {
         userId,
         async (conversation) => {
           if (JSON.stringify(conversation).length > maximumConversation) throw new ConflictException('This conversation is full. Start a new one.');
-          await this.store.change((saved) => (saved.era ? { program } : null));
+          const choice = { program, model, effort };
+          await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
+          conversation.choice = choice;
           const message: AssistantMessage = { id: randomUUID(), role: 'assistant', at: now, parts: [], state: 'running' };
           conversation.messages.push({ id: randomUUID(), role: 'person', at: now, parts: [{ type: 'text', text }] });
           const asked = question(conversation);
@@ -334,8 +503,35 @@ export class AssistantService implements OnModuleDestroy {
       if (conversation.messages.length === 2) await this.forgetOldest(conversation.userId);
       const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
-      for await (const event of askHost({ program: chosen.id, sha256, key: grant.key, rules, question: asked }, stop.signal)) {
+      for await (const event of askHost(
+        {
+          program: chosen.id,
+          sha256,
+          model: conversation.choice?.model ?? 'default',
+          effort: conversation.choice?.effort ?? 'default',
+          key: grant.key,
+          rules,
+          question: asked,
+        },
+        stop.signal,
+      )) {
+        if (event.fallback) {
+          const choice = { program: chosen.id, model: 'default', effort: 'default' };
+          const old = conversation.choice;
+          conversation.choice = choice;
+          message.parts.push({ type: 'text', text: 'That model or effort is no longer available. Using the default.\n\n' });
+          await this.store.preferences(conversation.userId, (saved) =>
+            JSON.stringify(saved.choice) === JSON.stringify(old) ? { ...saved, choice } : saved,
+          );
+        }
         if (event.failed) {
+          if (event.failed === 'signed-out' || event.failed === 'blocked') {
+            const release = enterBackupMutation('assistant settings');
+            if (release)
+              await this.store
+                .change(({ chosen: all }) => (all[kind]?.id === chosen.id ? { chosen: { ...all, [kind]: { ...chosen, ready: false } } } : null))
+                .finally(release);
+          }
           message.problem = programProblem(event.failed, name, event.said);
           break;
         }

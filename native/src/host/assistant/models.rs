@@ -54,13 +54,13 @@ fn select(list: &Value, body: &Value) -> (Vec<String>, bool) {
     let matched = list.each().find(|item| item["id"] == model && token(model));
     if model != DEFAULT {
         if matched.is_none() {
-            return (args, true);
+            return (vec![], true);
         }
         args.extend(["--model".to_owned(), model.to_owned()]);
     }
     if effort != DEFAULT {
         if !token(effort) || !matched.is_some_and(|item| item["efforts"].texts().any(|e| e == effort)) {
-            return (args, true);
+            return (vec![], true);
         }
         if body["program"].text().starts_with("claude:") {
             args.extend(["--effort".to_owned(), effort.to_owned()]);

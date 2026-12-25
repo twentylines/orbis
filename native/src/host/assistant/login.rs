@@ -66,7 +66,7 @@ impl Assistant {
         if claude {
             files::locked(&self.codes).insert(id.clone(), running.input.take().ok_or(io::ErrorKind::BrokenPipe)?);
         }
-        let finish = || -> io::Result<()> {
+        let mut finish = || -> io::Result<()> {
             stream.set_write_timeout(Some(Duration::from_secs(5)))?;
             write!(
                 stream,
@@ -101,7 +101,6 @@ impl Assistant {
             files::locked(&self.known).clear();
             Ok(())
         };
-        let mut finish = finish;
         let result = finish();
         files::locked(&self.codes).remove(&id);
         let answer = match result {

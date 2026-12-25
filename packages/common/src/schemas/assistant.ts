@@ -27,13 +27,19 @@ export type AssistantMessage = {
   state?: 'running' | 'done' | 'stopped' | 'failed';
   problem?: string;
 };
+export type AssistantModel = { id: string; name: string; efforts: string[] };
+export type AssistantChoice = { program: string; model: string; effort: string };
+export type AssistantFavourite = Pick<AssistantChoice, 'program' | 'model'>;
 export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };
-export type AssistantConversation = AssistantConversationSummary & { createdAt: number; messages: AssistantMessage[] };
+export type AssistantConversation = AssistantConversationSummary & { choice?: AssistantChoice; createdAt: number; messages: AssistantMessage[] };
 export type AssistantProgram = {
   id: string;
   name: string;
   company: string;
   account?: string;
+  managed?: boolean;
+  models?: AssistantModel[];
+  refreshing?: boolean;
   /** Found is there, but nobody has chosen it, so it gets nothing. */
   state: 'ready' | 'found' | 'signed-out' | 'missing' | 'blocked';
   chosen: boolean;
@@ -45,5 +51,7 @@ export type AssistantStatus = {
   program: string | null;
   programs: AssistantProgram[];
   unavailable?: string;
+  choice?: AssistantChoice;
+  favourites?: AssistantFavourite[];
 };
 export type AssistantLive = { running: boolean; message: AssistantMessage | null };

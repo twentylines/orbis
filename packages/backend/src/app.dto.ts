@@ -42,6 +42,7 @@ const versionSchema = type({
 });
 
 const appContextSchema = type({
+  'assistantReady?': 'boolean',
   version: versionSchema,
   userSettings: settingsSchema,
   user: UserDto.schema,
