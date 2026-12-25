@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import express from 'express';
+import { ExpressAdapter } from '@nestjs/platform-express';
+import type { Express, Request, Response } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { askForwardAuth, forwardAuthProblem, isExternalForwardAuth } from '../external-forward-auth';
@@ -8,14 +9,22 @@ import { askForwardAuth, forwardAuthProblem, isExternalForwardAuth } from '../ex
 const decide = vi.fn<http.RequestListener>();
 const service = http.createServer((req, res) => decide(req, res));
 let address = '';
+let nobody = '';
 beforeAll(async () => {
+  const gone = http.createServer();
+  await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve));
+  nobody = `http://127.0.0.1:${(gone.address() as AddressInfo).port}/`;
+  await new Promise((resolve) => gone.close(resolve));
   await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
   address = `http://127.0.0.1:${(service.address() as AddressInfo).port}`;
 });
 afterAll(() => service.close());
-beforeEach(() => decide.mockReset());
+beforeEach(() => void decide.mockReset());
 
-const orbis = (url: string) => express().get('/traefik', (req, res) => void askForwardAuth(url, req, res));
+const orbis = (url: string) => {
+  const app: Express = new ExpressAdapter().getInstance();
+  return app.get('/traefik', (req: Request, res: Response) => void askForwardAuth(url, req, res));
+};
 const visit = (url: string) =>
   request(orbis(url)).get('/traefik').set({
     cookie: 'authelia_session=abc',
@@ -52,12 +61,7 @@ it('asks the service about the visitor and passes its answer on', async () => {
 });
 
 it('lets nobody in without an answer or in a circle', async () => {
-  expect((await visit('http://127.0.0.1:1/verify')).status).toBe(503);
-  decide.mockImplementation((req, res) => {
-    const circle = http.get(`${address}/again`, { headers: req.headers });
-    circle.on('error', () => undefined);
-    res.writeHead(req.headers['x-orbis-forward-auth'] ? 508 : 200).end();
-  });
+  expect((await visit(nobody)).status).toBe(503);
   expect((await visit(`${address}/verify`).set('x-orbis-forward-auth', '1')).status).toBe(508);
   expect(decide).not.toHaveBeenCalled();
 });
@@ -77,5 +81,6 @@ it('refuses an address that cannot decide', async () => {
     if (said) expect(answer).toMatch(said);
     else expect(answer).toBeUndefined();
   }
-  expect(await forwardAuthProblem('http://127.0.0.1:1/', 'example.com')).toMatch(/does not answer \(ECONNREFUSED\)/);
+  expect(await forwardAuthProblem(nobody, 'example.com')).toMatch(/does not answer \(ECONNREFUSED\)/);
+  expect(await forwardAuthProblem('http://127.0.0.1:1/', 'example.com')).toMatch(/does not answer \(bad port\)/);
 });

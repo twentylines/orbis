@@ -62,10 +62,8 @@ export async function forwardAuthProblem(url: string, domain: string) {
       return 'This forward auth URL lets everybody in without signing in. Use the address for forward auth from your sign-in service, not its sign-in page.';
     return answer.status >= 500 ? `The forward auth URL answered with error ${answer.status}.` : undefined;
   } catch (error) {
-    const code = error instanceof Error && isErrorWithCode(error.cause) ? ` (${error.cause.code})` : '';
-    return `The forward auth URL does not answer${code}. Check the address and that the service is running.`;
+    const cause = error instanceof Error && error.cause instanceof Error ? error.cause : undefined;
+    const why = cause && ('code' in cause ? cause.code : cause.message);
+    return `The forward auth URL does not answer${why ? ` (${why})` : ''}. Check the address and that the service is running.`;
   }
 }
-
-const isErrorWithCode = (value: unknown): value is { code: string } =>
-  typeof value === 'object' && value !== null && 'code' in value && typeof value.code === 'string';
