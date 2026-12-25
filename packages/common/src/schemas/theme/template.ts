@@ -310,9 +310,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           `<${tag.name}${part ? ` name="${part}"` : ''}> has no attribute "${attribute.name}".`,
           attribute.name === 'style'
             ? 'Give it a class and write the rule in the css file.'
-            : attribute.name.startsWith('on')
-              ? 'Templates cannot run code. Use action="..." on a button.'
-              : `It knows ${allowed.join(', ')}.`,
+            : attribute.name === 'title'
+              ? 'Orbis has no hover tooltips. Write the words into the element, or into alt of its picture.'
+              : attribute.name.startsWith('on')
+                ? 'Templates cannot run code. Use action="..." on a button.'
+                : `It knows ${allowed.join(', ')}.`,
         );
     }
     const classList = (given.get('class')?.value ?? '').split(/\s+/).filter(Boolean);

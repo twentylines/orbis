@@ -79,6 +79,8 @@ A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks
 ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses var(--own-name).']])}
 At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform and opacity and end within ${limits.animationSeconds} seconds;
 only progress and startup may repeat without end. No !important, @import, nesting or position: fixed.
+No hover tooltips: no title="...", and no words that appear when something is pointed at. Show the words, or give the picture alt="...", which names it for
+screen readers. Charts still show their values at the pointer.
 
 ## Templates
 Files: ${templateNames
