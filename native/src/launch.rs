@@ -294,7 +294,7 @@ pub fn job(state: &Path, units: &dyn Units, recent: u64) -> Option<Value> {
         Ok(Some(change)) => Some(change),
         _ => last(state).filter(|change| change.until.saturating_add(recent) > now()),
     }
-    .filter(|change| !crate::restore::is_restore(change));
+    .filter(|change| !crate::restore::is_restore(change) && !crate::network::is_network(change));
     let download = crate::update::job(state)
         .filter(|job| job.install && job.state != update::State::Ready && job.changed.saturating_add(recent) > now());
     match (change, download) {
@@ -419,6 +419,8 @@ pub fn follow(place: &Place, docker: &Docker, units: &dyn Units, id: &str) -> io
                 "Going back to what you had".to_owned()
             } else if crate::restore::is_restore(&change) && change.step == "replace" {
                 "Putting the backup in place".to_owned()
+            } else if crate::network::is_network(&change) && change.step == "replace" {
+                "Changing the network settings".to_owned()
             } else {
                 describe(&change.step).to_owned()
             };

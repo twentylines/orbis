@@ -10,7 +10,8 @@ use crate::files;
 use crate::hold;
 use crate::http::refuse;
 use crate::install;
-use crate::launch::{at_work, follow, mend, quiet, silence};
+use crate::launch::{at_work, explain, follow, mend, quiet, silence};
+use crate::network::{Network, Order};
 use crate::package::Package;
 use crate::place::Place;
 use crate::power::{CORE, DATABASE, Orbis, PROXY, QUEUE};
@@ -37,6 +38,7 @@ Orbis   /   Local operator
   orbis restore FILE          Go back to a backup, from a file or from the list
   orbis channel [NAME]        Show or choose the update channel: stable or preview
   orbis url                   Show the dashboard address
+  orbis network               Show where Orbis listens. Change it with port=80 https=443 listen=0.0.0.0
   orbis doctor                Look for problems and say how to fix them
   orbis logs [NAME] [-f]      Show logs of core, proxy, database, host or sentinel
   orbis reset-password        Choose a new operator password
@@ -102,19 +104,26 @@ pub fn main(arguments: &[String]) -> i32 {
     if matches!(
         command,
         "help" | "--help" | "-h" | "version" | "status" | "backups" | "url" | "doctor"
-    ) {
+    ) || command == "network" && rest.is_empty()
+    {
         // These only print, so a closed pipe ends them quietly.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     }
     let takes_more = matches!(command, "install" | "update" | "fetch" | "rescue" | "pack" | "unpack");
     let saves = matches!(command, "backup" | "backups" | "restore");
     let looks = crate::operate::takes(command, rest);
-    if !rest.is_empty() && !looks && !takes_more && !saves && (command != "channel" || rest.len() > 1) {
+    if !rest.is_empty()
+        && !looks
+        && !takes_more
+        && !saves
+        && command != "network"
+        && (command != "channel" || rest.len() > 1)
+    {
         eprintln!("Unexpected argument. Run orbis help.");
         return 2;
     }
     let config = Config::load();
-    let result = if config.denied && (looks || command == "shutdown") {
+    let result = if config.denied && (looks || matches!(command, "shutdown" | "network")) {
         Err(io::ErrorKind::PermissionDenied.into())
     } else if looks {
         crate::operate::run(command, rest, &config)
@@ -122,6 +131,8 @@ pub fn main(arguments: &[String]) -> i32 {
         setup::run(command, rest, &config)
     } else if saves {
         crate::saved::run(command, rest, &config)
+    } else if command == "network" {
+        network(rest, &config)
     } else if command == "channel" {
         channel(rest.first().map(String::as_str), &config)
     } else {
@@ -149,6 +160,54 @@ fn channel(name: Option<&str>, config: &Config) -> io::Result<i32> {
         }
     }
     println!("{}", releases::channel(root).0.shown());
+    Ok(0)
+}
+
+/// Also works when nobody can open Orbis because of what was chosen there.
+fn network(words: &[String], config: &Config) -> io::Result<i32> {
+    let root = config.installed()?;
+    let docker = Docker::context(&config.context);
+    let place = Place::default();
+    let network = Network {
+        place: &place,
+        docker: &docker,
+        units: &Systemd,
+        root: root.to_owned(),
+        patience: Duration::ZERO,
+    };
+    let mut settings = network.now()?;
+    for word in words {
+        let unknown = || refuse(format!("Unexpected argument: {word}. Run orbis help."));
+        let (name, value) = word.split_once('=').ok_or_else(unknown)?;
+        match name {
+            "port" => settings.port = value.parse().map_err(|_| unknown())?,
+            "https" => settings.ssl_port = value.parse().map_err(|_| unknown())?,
+            "listen" => settings.listen_ip = value.parse().map_err(|_| unknown())?,
+            _ => return Err(unknown()),
+        }
+    }
+    if !words.is_empty() {
+        require_root()?;
+        let order = Order {
+            settings: settings.clone(),
+            proxy_file: None,
+        };
+        let id = network.start(&order, &std::env::current_exe()?)?;
+        let change = follow(&place, &docker, &Systemd, &id)?;
+        if change.state != State::Complete {
+            explain("The network settings were not changed.", &change, true);
+            return Ok(1);
+        }
+        // The dashboard only reads them when it starts.
+        let held = begin(&docker)?;
+        let orbis = Orbis::here(config, &docker, 60);
+        orbis.restart(progress)?;
+        drop(held);
+    }
+    println!("  HTTP port    {}", settings.port);
+    println!("  HTTPS port   {}", settings.ssl_port);
+    println!("  Listens on   {}", settings.listen_ip);
+    println!("  Address      {}", crate::operate::address(root, "127.0.0.1"));
     Ok(0)
 }
 

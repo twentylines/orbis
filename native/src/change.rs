@@ -149,6 +149,8 @@ impl Change {
     pub fn kind(&self) -> &'static str {
         if crate::restore::is_restore(self) {
             "restore"
+        } else if crate::network::is_network(self) {
+            "change of the network settings"
         } else {
             "update"
         }

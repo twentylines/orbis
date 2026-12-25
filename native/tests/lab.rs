@@ -431,7 +431,7 @@ fn the_usual_address_survives_a_dead_proxy(lab: &Lab, app: String) {
         .arg("sentinel")
         .env("ORBIS_GUARD_SOCKET", &socket)
         .env("ORBIS_SENTINEL_SOCKET", lab.root.join("api.sock"))
-        .env("ORBIS_HTTP_PORT", HTTP)
+        .env("ORBIS_HTTP_ADDRESS", format!("127.0.0.1:{HTTP}"))
         .spawn();
     let sentinel = Process(sentinel.unwrap());
     let address = format!("http://127.0.0.1:{HTTP}/");

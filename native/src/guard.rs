@@ -476,18 +476,7 @@ impl Guard {
             return Err(refuse("The proxy is not running"));
         }
         let listener = entrance::open(process)?;
-        let settings = self.setup.root.join(".env");
-        let host = |key| crate::files::setting(&settings, key);
-        let tailnet = crate::tailnet::Names::read(&self.setup.root).map(|names| names.host);
-        let text = entrance::routes(
-            host("DOMAIN").as_deref(),
-            host("LOCAL_DOMAIN").as_deref(),
-            tailnet.as_deref(),
-        );
-        let file = entrance::routes_file(&proxy, &self.setup.root);
-        if std::fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
-            crate::files::replace(&file, text.as_bytes(), 0o644)?;
-        }
+        entrance::write_routes(&proxy, &self.setup.root)?;
         Ok(listener)
     }
 

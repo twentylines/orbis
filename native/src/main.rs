@@ -1,5 +1,4 @@
 use std::io;
-use std::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +12,7 @@ use orbis::guard::{self, Guard};
 use orbis::host::Host;
 use orbis::host::packages::Packages;
 use orbis::host::restart::Restart;
+use orbis::network::Network;
 use orbis::observer::Observer;
 use orbis::place::Place;
 use orbis::restore::Restorer;
@@ -53,9 +53,9 @@ fn run_sentinel() -> Outcome {
         path("ORBIS_UPDATE_PROGRESS"),
     ));
     let listener = unix_socket("ORBIS_SENTINEL_SOCKET", "/run/orbis-sentinel/api.sock")?;
-    if let Some(port) = variable("ORBIS_HTTP_PORT").and_then(|port| port.parse().ok()) {
+    if let Some(address) = variable("ORBIS_HTTP_ADDRESS").and_then(|address| address.parse().ok()) {
         let sentinel = Arc::clone(&sentinel);
-        std::thread::spawn(move || sentinel.watch_proxy(SocketAddr::from(([127, 0, 0, 1], port))));
+        std::thread::spawn(move || sentinel.watch_proxy(address));
     }
     systemd::notify("READY=1");
     Ok(sentinel.inside(listener)?)
@@ -95,6 +95,23 @@ fn run_backup(arguments: &[String]) -> Outcome {
         patience: Duration::from_secs(300),
     };
     Ok(restorer.run(&Store::new(&root).read(id)?, &key)?)
+}
+
+fn run_network(id: &str) -> Outcome {
+    let config = Config::load();
+    let docker = Docker::context(&config.context);
+    let place = Place {
+        state: config.state,
+        ..Place::default()
+    };
+    let network = Network {
+        place: &place,
+        docker: &docker,
+        units: &systemd::Systemd,
+        root: config.root.ok_or("Orbis is not configured on this server.")?,
+        patience: Duration::from_secs(60),
+    };
+    Ok(network.run(id)?)
 }
 
 fn run_host() -> Outcome {
@@ -146,6 +163,7 @@ fn main() -> ExitCode {
         Some("host") => run_host(),
         Some("backup-work") => run_backup(&arguments[1..]),
         Some("ai-usage") => orbis::host::ai_usage::work().map_err(Into::into),
+        Some("network-work") => run_network(arguments.get(1).map_or("", String::as_str)),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
         _ => return ExitCode::from(cli::main(&arguments) as u8),
     };
