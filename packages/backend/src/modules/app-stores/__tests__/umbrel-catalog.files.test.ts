@@ -320,6 +320,11 @@ describe('Umbrel package translation', () => {
     const { compose } = translate(web({ healthcheck: { test, interval: '30s' } }));
     expect(compose?.services.web?.healthcheck).toEqual({ test: asked, interval: '30s' });
   });
+  it('refuses an image that is not public, but not the next one of the app', () => {
+    const image = 'ghcr.io/sikkalabs/sikka:0.2.0@sha256:9472a9f214e812685bb8a6b829755bbbdb196fe8beccaad19f0d2116590af417';
+    expect(reasons(translate(web({ image })))).toEqual(['Its image is not public, so it cannot be downloaded.']);
+    expect(reasons(translate(web({ image: image.replace('0.2.0', '0.2.1') })))).toEqual([]);
+  });
   it('keeps the extra names of a container on the network of the app only', () => {
     const result = translate(web({ container_name: 'recipe-web', networks: { default: { aliases: ['recipes'] } } }));
     if (!result.compose) throw new Error('Expected supported Compose');

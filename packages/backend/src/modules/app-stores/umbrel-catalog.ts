@@ -151,6 +151,8 @@ const refusedOptions: Record<string, string> = {
   device_cgroup_rules: 'Needs direct access to a device of the server.',
   env_file: 'Reads a settings file that only Umbrel creates.',
 };
+/** Images that nobody can download. Another version of the app names another image and is offered again. */
+const unavailableImages = new Set(['ghcr.io/sikkalabs/sikka:0.2.0@sha256:9472a9f214e812685bb8a6b829755bbbdb196fe8beccaad19f0d2116590af417']);
 const categoryMap: Record<string, AppCategory> = {
   files: 'data',
   productivity: 'utilities',
@@ -437,6 +439,7 @@ function translateCompose(
       issues.add(`Invalid Umbrel image for ${name}.`);
       continue;
     }
+    if (unavailableImages.has(source.image)) issues.add('Its image is not public, so it cannot be downloaded.');
     for (const key of Object.keys(source))
       if (!serviceKeys.has(key) && !(key === 'privileged' && source.privileged === false))
         issues.add(refusedOptions[key] ?? `Uses the container option ${key}, which Orbis does not support.`);
