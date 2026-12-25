@@ -591,7 +591,7 @@ export function SentinelControls({
                       </label>
                     </>
                   ) : null}
-                  {phrase ? (
+                  {phrase && (!reviewed || found) ? (
                     <label>
                       Type {phrase} to confirm
                       <input key={phrase} name="confirmation" autoComplete="off" required pattern={phrase} />

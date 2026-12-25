@@ -568,6 +568,7 @@ test('versions stay available without internet and an installation goes through 
 test('the console separates power and dashboard actions, and cancel restores the selected control', async () => {
   const client = new QueryClient();
   vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', currentTag: 'v0.9.14-beta.3', job: null });
+  sentinelAnswers({ 'review-uninstall': nothing });
   const view = render(
     <QueryClientProvider client={client}>
       <SentinelConsole />
@@ -588,7 +589,7 @@ test('the console separates power and dashboard actions, and cancel restores the
       expect((await view.findByText('orbis', { selector: 'code' })).parentElement?.textContent).toContain('run orbis in the server terminal');
       expect(view.queryByRole('textbox')).toBeNull();
     }
-    if (name === 'Uninstall dashboard') expect(view.getByText('Type UNINSTALL ORBIS to confirm')).toBeTruthy();
+    if (name === 'Uninstall dashboard') expect(await view.findByText('Type UNINSTALL ORBIS to confirm')).toBeTruthy();
     if (name === 'Reset Orbis') {
       const trigger = view.getByRole('button', { name: 'Reset options' });
       expect(trigger.textContent).toBe('Choose a reset option');
