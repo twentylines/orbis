@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::TcpStream;
+use std::net::{IpAddr, SocketAddr, TcpStream};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::change::{self, Change, Record, State, Turn, Undo, now, remove};
 use crate::containers::{self, Definition, renew};
 use crate::docker::{Container, Docker, found};
-use crate::entrance::{ROUTES, routes_file};
+use crate::entrance::{ROUTES, is_host, routes_file};
 use crate::files::{self, real};
 use crate::fresh::{self, Wanted};
 use crate::hold;
@@ -171,15 +171,21 @@ pub fn saved(root: &Path) -> u64 {
 
 /// Changes one value in a settings file and leaves the rest as it is.
 pub fn set(path: &Path, key: &str, value: &str) -> io::Result<()> {
+    set_all(path, &[(key, value.to_owned())])
+}
+
+pub fn set_all(path: &Path, values: &[(&str, String)]) -> io::Result<()> {
     let old = fs::read_to_string(path)?;
-    let line = format!("{key}='{value}'");
-    let mut lines: Vec<&str> = old.lines().collect();
-    match lines
-        .iter_mut()
-        .find(|one| one.split('=').next().map(str::trim) == Some(key))
-    {
-        Some(one) => *one = &line,
-        None => lines.push(&line),
+    let mut lines: Vec<String> = old.lines().map(str::to_owned).collect();
+    for (key, value) in values {
+        let line = format!("{key}='{value}'");
+        match lines
+            .iter_mut()
+            .find(|one| one.split('=').next().map(str::trim) == Some(key))
+        {
+            Some(one) => *one = line,
+            None => lines.push(line),
+        }
     }
     let mode = fs::metadata(path)?.mode() & 0o777;
     files::replace(path, format!("{}\n", lines.join("\n")).as_bytes(), mode)
@@ -200,36 +206,73 @@ fn is_old_sentinel(container: &Container) -> bool {
 }
 
 pub fn answers(ports: &Ports, page: Page) -> bool {
-    let address = ports.address();
-    let ask = || -> io::Result<bool> {
-        let limit = Duration::from_secs(5);
-        let mut stream = TcpStream::connect_timeout(&address, limit)?;
-        stream.set_read_timeout(Some(limit))?;
-        let path = match page {
-            Page::Dashboard => "/api/health",
-            Page::Sentinel => "/recovery/",
-            Page::Guard => "/recovery/api/status",
-        };
-        write!(
-            stream,
-            "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
-        )?;
-        let mut head = Vec::new();
-        stream.take(4096).read_to_end(&mut head)?;
-        let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
-        Ok(head.get(9..12) == Some("200") && head.contains("x-orbis-console") == (page == Page::Sentinel))
-    };
+    let ask = || said(connect(ports.address())?, "localhost", page);
     ask().unwrap_or(false)
+}
+
+pub fn connect(address: SocketAddr) -> io::Result<TcpStream> {
+    let limit = Duration::from_secs(5);
+    let stream = TcpStream::connect_timeout(&address, limit)?;
+    stream.set_read_timeout(Some(limit))?;
+    stream.set_write_timeout(Some(limit))?;
+    Ok(stream)
+}
+
+/// Whether this page is really what answers under that name.
+pub fn said(mut stream: impl Read + Write, host: &str, page: Page) -> io::Result<bool> {
+    let path = match page {
+        Page::Dashboard => "/api/health",
+        Page::Sentinel => "/recovery/",
+        Page::Guard => "/recovery/api/status",
+    };
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+    )?;
+    stream.flush()?;
+    let mut head = Vec::new();
+    stream.take(4096).read_to_end(&mut head)?;
+    let head = String::from_utf8_lossy(&head).to_ascii_lowercase();
+    Ok(head.get(9..12) == Some("200") && head.contains("x-orbis-console") == (page == Page::Sentinel))
 }
 
 /// Docker may restart even now, and then the proxy needs its new socket.
 pub fn dashboard_answers(docker: &Docker, ports: &Ports) -> bool {
-    files::wait_for(Duration::from_secs(60), 250, || {
+    let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+    files::wait_for(limit, 250, || {
         answers(ports, Page::Dashboard) || {
             let _ = docker.reconnect(PROXY, 30);
             false
         }
     })
+}
+
+/// Sentinel takes its own address a moment after the proxy starts.
+pub fn sentinel_answers(docker: &Docker, units: &dyn Units, ports: &Ports, patience: Duration) -> io::Result<()> {
+    let ready = || answers(ports, Page::Sentinel) && answers(ports, Page::Guard);
+    if files::wait_for(patience.min(Duration::from_secs(10)), 250, ready) {
+        return Ok(());
+    }
+    let parts = ["orbis-guard.socket", "orbis-sentinel.service"].map(str::to_owned);
+    let restarted = units.manage("restart", &parts);
+    if files::wait_for(patience.min(Duration::from_secs(20)), 250, ready) {
+        return Ok(());
+    }
+    // A proxy that missed the new route reads it when it starts.
+    let _ = docker.restart(PROXY, 5);
+    if files::wait_for(patience.min(Duration::from_secs(20)), 250, ready) {
+        return Ok(());
+    }
+    let mut problem = if answers(ports, Page::Sentinel) {
+        "Sentinel shows its page but cannot reach the service that restarts Orbis.".to_owned()
+    } else {
+        "Sentinel does not answer at the usual address.".to_owned()
+    };
+    if let Err(error) = restarted {
+        problem.push_str(&format!(" {error}"));
+    }
+    problem.push_str(" Look for the reason with: orbis logs sentinel");
+    Err(refuse(problem))
 }
 
 /// Where the proxy listens, taken from the proxy itself so a private address stays private.
@@ -239,10 +282,15 @@ pub fn ports(root: &Path, proxy: Option<&Value>) -> Ports {
             .and_then(|value| value.parse().ok())
             .unwrap_or(usual)
     };
+    let address = files::setting(&root.join(".env"), LISTEN).and_then(|value| value.parse().ok());
+    let known = Ports::on(
+        setting("NGINX_PORT", 80),
+        setting("NGINX_PORT_SSL", 443),
+        address.unwrap_or(IpAddr::from([0, 0, 0, 0])),
+    );
     let mut result = Ports {
-        http: setting("NGINX_PORT", 80),
-        https: setting("NGINX_PORT_SSL", 443),
         listen: Vec::new(),
+        ..known
     };
     for (inside, port) in [("80/tcp", &mut result.http), ("443/tcp", &mut result.https)] {
         let bindings = proxy.and_then(|proxy| proxy["HostConfig"]["PortBindings"][inside].as_array());
@@ -262,9 +310,73 @@ pub fn ports(root: &Path, proxy: Option<&Value>) -> Ports {
         }
     }
     if result.listen.is_empty() {
-        result.listen = vec![result.http.to_string(), result.https.to_string()];
+        result.listen = known.listen;
     }
     result
+}
+
+/// Which address the proxy listens on. Its presence says that the network settings in this file are the real ones.
+pub const LISTEN: &str = "ORBIS_LISTEN_IP";
+/// The dashboard answers the proxy itself and passes the question on if another service decides.
+pub const FORWARD_AUTH: &str = "http://runtipi:3000/api/auth/traefik";
+const FORWARD_AUTH_LABEL: &str = "traefik.http.middlewares.runtipi.forwardauth.address";
+
+/// What the network settings of an earlier version really did. It took over some of them at every start and ignored the
+/// others, so values that never had an effect do not get one now.
+fn network_settings(root: &Path, ports: &Ports, core: Option<&Value>) -> Vec<(&'static str, String)> {
+    let saved: Value = files::load(&root.join("state/settings.json"), 4 << 20).unwrap_or_default();
+    let mut values = vec![
+        ("NGINX_PORT", ports.http.to_string()),
+        ("NGINX_PORT_SSL", ports.https.to_string()),
+        (LISTEN, ports.listens_on().to_string()),
+    ];
+    let usable = |value: &&str| !value.is_empty() && !value.contains(['\'', '\n', '\r']);
+    for (theirs, ours) in [
+        ("domain", "DOMAIN"),
+        ("localDomain", "LOCAL_DOMAIN"),
+        ("listenIp", "INTERNAL_IP"),
+        ("trustedProxyIps", "RUNTIPI_TRUSTED_PROXY_IPS"),
+    ] {
+        if let Some(value) = saved[theirs].as_str().filter(usable) {
+            values.push((ours, value.to_owned()));
+        }
+    }
+    let address = core.and_then(|core| core["Config"]["Labels"][FORWARD_AUTH_LABEL].as_str());
+    let address = address
+        .filter(usable)
+        .filter(|address| !address.contains("runtipi:3000"));
+    values.push(("RUNTIPI_FORWARD_AUTH_URL", address.unwrap_or(FORWARD_AUTH).to_owned()));
+    values
+}
+
+/// Labels of a dashboard that Runtipi made keep the names and the sign-in service it had then. Only a name that its owner
+/// replaced goes. Those in the settings have routes of their own.
+fn name_dashboard(labels: &mut Value, root: &Path) {
+    let Some(labels) = labels.as_object_mut() else { return };
+    let settings = root.join(".env");
+    let former = files::setting(&settings, crate::network::FORMER).unwrap_or_default();
+    for (key, value) in labels.iter_mut() {
+        if key == FORWARD_AUTH_LABEL {
+            *value = FORWARD_AUTH.into();
+        }
+        let Some(router) = key
+            .strip_prefix("traefik.http.routers.dashboard-")
+            .and_then(|rest| rest.strip_suffix(".rule"))
+        else {
+            continue;
+        };
+        let setting = if router.starts_with("local") {
+            "LOCAL_DOMAIN"
+        } else {
+            "DOMAIN"
+        };
+        let Some(name) = files::setting(&settings, setting).filter(|name| is_host(name)) else {
+            continue;
+        };
+        for old in former.split(',').filter(|old| !old.is_empty()) {
+            *value = value.text().replace(&format!("`{old}`"), &format!("`{name}`")).into();
+        }
+    }
 }
 
 fn is_database(image: &Value, version: &str, alpine: bool) -> bool {
@@ -481,6 +593,7 @@ impl Installer<'_> {
             }
         };
         if name == CORE {
+            name_dashboard(&mut new.body["Labels"], root);
             crate::entrance::without_hopeless_certificates(&mut new.body["Labels"]);
             new.mount("/run/orbis", "/run/orbis", true);
         }
@@ -623,7 +736,7 @@ impl Installer<'_> {
         }
         // Every way to help Sentinel takes time of its own.
         record.step("check", Duration::from_secs(300))?;
-        if let Err(problem) = self.sentinel_answers(plan) {
+        if let Err(problem) = sentinel_answers(self.docker, self.units, &plan.ports, self.patience) {
             let dashboard = || answers(&plan.ports, Page::Dashboard);
             let alone = !files::wait_for(self.patience.min(Duration::from_secs(20)), 250, dashboard);
             if plan.reachable || plan.fresh || alone {
@@ -633,35 +746,6 @@ impl Installer<'_> {
             record.write(|change| change.notes.push(problem.to_string()))?;
         }
         self.keep_waiting_apps(record, plan)
-    }
-
-    /// Sentinel takes its own address a moment after the proxy starts.
-    fn sentinel_answers(&self, plan: &Plan) -> io::Result<()> {
-        let ready = || answers(&plan.ports, Page::Sentinel) && answers(&plan.ports, Page::Guard);
-        if files::wait_for(self.patience.min(Duration::from_secs(10)), 250, ready) {
-            return Ok(());
-        }
-        let parts = ["orbis-guard.socket", "orbis-sentinel.service"].map(str::to_owned);
-        let restarted = self.units.manage("restart", &parts);
-        if files::wait_for(self.patience.min(Duration::from_secs(20)), 250, ready) {
-            return Ok(());
-        }
-        // A proxy that missed the new route reads it when it starts.
-        let _ = self.docker.restart(PROXY, 5);
-        if files::wait_for(self.patience.min(Duration::from_secs(20)), 250, ready) {
-            return Ok(());
-        }
-        let page = answers(&plan.ports, Page::Sentinel);
-        let mut problem = if page {
-            "Sentinel shows its page but cannot reach the service that restarts Orbis.".to_owned()
-        } else {
-            "Sentinel does not answer at the usual address.".to_owned()
-        };
-        if let Err(error) = restarted {
-            problem.push_str(&format!(" {error}"));
-        }
-        problem.push_str(" Look for the reason with: orbis logs sentinel");
-        Err(refuse(problem))
     }
 
     /// Beta 1 stopped apps together with Orbis and wrote down which. Its own directory is removed after this change, but
@@ -797,7 +881,17 @@ impl Installer<'_> {
             format!("{}\n", plan.product.runtipi).as_bytes(),
             0o600,
         )?;
-        set(&plan.root.join(".env"), "TIPI_VERSION", &plan.product.runtipi)
+        let settings = plan.root.join(".env");
+        let mut values = vec![("TIPI_VERSION", plan.product.runtipi.clone())];
+        if files::setting(&settings, LISTEN).is_none() {
+            let core = plan.parts.iter().find(|part| part.name == CORE);
+            values.extend(network_settings(
+                &plan.root,
+                &plan.ports,
+                core.and_then(|part| part.old.as_ref()),
+            ));
+        }
+        set_all(&settings, &values)
     }
 
     /// The new version already works, so nothing here can fail the change. What stays is removed next time.
@@ -1046,7 +1140,17 @@ pub fn rescue(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -
     };
     let _held = hold::wait(&place.state, || {}).ok();
     match record.change.state {
-        State::Changing | State::Undoing => record.undo(docker, units, reason),
+        State::Changing | State::Undoing => {
+            record.undo(docker, units, reason)?;
+            crate::network::taken_back(docker, &place.state, &record.change);
+            // It may have started in between, with the settings that are gone again.
+            if crate::network::is_network(&record.change)
+                && docker.inspect(CORE).is_ok_and(|core| core["State"]["Running"] == true)
+            {
+                docker.restart(CORE, 30)?;
+            }
+            Ok(())
+        }
         // What it brought back has the names of what it wanted to replace.
         State::Undone => record.settle(),
         State::Complete => {
@@ -1168,6 +1272,56 @@ mod tests {
         drop(record);
         fs::remove_file(place.state.join(change::FILE)).unwrap();
         child.wait().unwrap();
+    }
+
+    #[test]
+    fn a_server_from_runtipi_keeps_what_really_worked() {
+        let root = crate::fake::Folder::new("taken-over");
+        fs::create_dir(root.join("state")).unwrap();
+        fs::write(root.join(".env"), "DOMAIN=old.example.dev\nLOCAL_DOMAIN=home.lan\n").unwrap();
+        let saved =
+            r#"{"port":8090,"sslPort":1,"listenIp":"192.168.0.9","domain":"new.example.dev","localDomain":"a'b"}"#;
+        fs::write(root.join("state/settings.json"), saved).unwrap();
+        let core = |address: &str| serde_json::json!({ "Config": { "Labels": { FORWARD_AUTH_LABEL: address } } });
+        let ports = Ports::on(80, 443, IpAddr::from([0, 0, 0, 0]));
+        let known = |core| BTreeMap::from_iter(network_settings(&root, &ports, Some(&core)));
+        let usual = known(core("http://runtipi:3000/auth/traefik"));
+        let expected = [
+            ("DOMAIN", "new.example.dev"),
+            ("INTERNAL_IP", "192.168.0.9"),
+            ("NGINX_PORT", "80"),
+            ("NGINX_PORT_SSL", "443"),
+            (LISTEN, "0.0.0.0"),
+            ("RUNTIPI_FORWARD_AUTH_URL", FORWARD_AUTH),
+        ];
+        assert_eq!(usual, expected.map(|(key, value)| (key, value.to_owned())).into());
+        let own = known(core("https://auth.example.dev/verify"));
+        assert_eq!(own["RUNTIPI_FORWARD_AUTH_URL"], "https://auth.example.dev/verify");
+
+        let rule = |name: &str| format!("traefik.http.routers.{name}.rule");
+        let mut labels = serde_json::json!({
+            FORWARD_AUTH_LABEL: "https://auth.example.dev/verify",
+            rule("dashboard"): "PathPrefix(`/`)",
+            rule("dashboard-secure"): "Host(`example.com`) && PathPrefix(`/`)",
+            rule("dashboard-local-insecure"): "Host(`tipi.lan`) && PathPrefix(`/`)",
+        });
+        let before = labels.clone();
+        name_dashboard(&mut labels, &root);
+        assert_eq!(labels[FORWARD_AUTH_LABEL], FORWARD_AUTH);
+        for name in ["dashboard", "dashboard-secure", "dashboard-local-insecure"] {
+            assert_eq!(labels[rule(name)], before[rule(name)], "it may work only there");
+        }
+        set(&root.join(".env"), crate::network::FORMER, "example.com,other.lan").unwrap();
+        name_dashboard(&mut labels, &root);
+        assert_eq!(labels[rule("dashboard")], before[rule("dashboard")]);
+        assert_eq!(
+            labels[rule("dashboard-secure")],
+            "Host(`old.example.dev`) && PathPrefix(`/`)"
+        );
+        assert_eq!(
+            labels[rule("dashboard-local-insecure")],
+            "Host(`tipi.lan`) && PathPrefix(`/`)"
+        );
     }
 
     #[test]

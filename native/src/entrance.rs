@@ -14,25 +14,50 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::files;
 use crate::http::refuse;
 use crate::json::Json;
 
 pub const ROUTES: &str = "traefik/dynamic/orbis-sentinel.yml";
-const READ_BY_PROXY: &str = "/etc/traefik/dynamic/orbis-sentinel.yml";
+const READ_BY_PROXY: &str = "/etc/traefik";
 const PORT: u16 = 18_990;
 const ACCEPTED: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 const SPACE: usize = unsafe { libc::CMSG_SPACE(size_of::<libc::c_int>() as u32) } as usize;
 
-/// Earlier versions gave some proxies a folder elsewhere, and a route that the proxy does not read leads nowhere.
-pub fn routes_file(proxy: &Value, root: &Path) -> PathBuf {
+/// Where one of the proxy's own settings files is. Earlier versions gave some proxies a folder elsewhere, and what the
+/// proxy does not read has no effect.
+pub fn read_by_proxy(proxy: &Value, root: &Path, name: &str) -> PathBuf {
+    let read = Path::new(READ_BY_PROXY).join(name);
     let mounts = proxy["Mounts"].each().filter_map(|mount| {
-        let inside = Path::new(READ_BY_PROXY)
-            .strip_prefix(mount["Destination"].as_str()?)
-            .ok()?;
+        let inside = read.strip_prefix(mount["Destination"].as_str()?).ok()?;
         Some((inside, Path::new(mount["Source"].as_str()?)))
     });
     let closest = mounts.min_by_key(|(inside, _)| inside.components().count());
-    closest.map_or_else(|| root.join(ROUTES), |(inside, source)| source.join(inside))
+    closest.map_or_else(
+        || root.join("traefik").join(name),
+        |(inside, source)| source.join(inside),
+    )
+}
+
+pub fn routes_file(proxy: &Value, root: &Path) -> PathBuf {
+    read_by_proxy(proxy, root, "dynamic/orbis-sentinel.yml")
+}
+
+/// Brings the routes in step with the names in the settings. The proxy notices by itself.
+pub fn write_routes(proxy: &Value, root: &Path) -> io::Result<()> {
+    let settings = root.join(".env");
+    let host = |key| files::setting(&settings, key);
+    let tailnet = crate::tailnet::Names::read(root).map(|names| names.host);
+    let text = routes(
+        host("DOMAIN").as_deref(),
+        host("LOCAL_DOMAIN").as_deref(),
+        tailnet.as_deref(),
+    );
+    let file = routes_file(proxy, root);
+    if std::fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
+        files::replace(&file, text.as_bytes(), 0o644)?;
+    }
+    Ok(())
 }
 
 /// Only a thread that is thrown away afterwards changes its network.
@@ -109,7 +134,7 @@ pub fn take_over(stream: &UnixStream, bytes: &mut [u8]) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(libc::CMSG_DATA(header).cast::<libc::c_int>().read_unaligned()) })
 }
 
-fn is_host(name: &&str) -> bool {
+pub fn is_host(name: &str) -> bool {
     !name.is_empty()
         && name.len() < 254
         && name
@@ -153,7 +178,7 @@ pub fn without_hopeless_certificates(labels: &mut Value) {
     }
 }
 
-fn is_placeholder(host: &str) -> bool {
+pub fn is_placeholder(host: &str) -> bool {
     let host = host.to_ascii_lowercase();
     [
         "invalid",
@@ -170,12 +195,20 @@ fn is_placeholder(host: &str) -> bool {
 
 /// The dashboard's own rules are longer, so Traefik prefers them whenever the dashboard runs. The one exception is
 /// `/recovery/`, which always belongs to Sentinel. Rules of apps are never shadowed.
+///
+/// Those rules can name an older domain, because only an update renews the dashboard. Its current names lead to it from
+/// here, for as long as it runs.
 pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) -> String {
     let mut routers = String::new();
     let mut add = |name: &str, rule: &str, priority: u32, entry: &str, extra: &str| {
+        let service = if name.ends_with("-dashboard") {
+            "dashboard@docker"
+        } else {
+            "orbis-sentinel"
+        };
         routers.push_str(&format!(
             "    orbis-sentinel-{name}:\n      rule: '{rule}'\n      priority: {priority}\n      \
-             entryPoints: [{entry}]\n      service: orbis-sentinel\n{extra}"
+             entryPoints: [{entry}]\n      service: {service}\n{extra}"
         ));
     };
     add("page", "PathPrefix(`/recovery/`) || Path(`/recovery`)", 16, "web", "");
@@ -186,7 +219,7 @@ pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) 
         ("tailnet", tailnet, "      tls: {}\n"),
     ];
     for (name, host, tls) in hosts {
-        let Some(host) = host.filter(is_host).filter(|host| !is_placeholder(host)) else {
+        let Some(host) = host.filter(|host| is_host(host) && !is_placeholder(host)) else {
             continue;
         };
         let tls = if is_certifiable(host) { tls } else { "      tls: {}\n" };
@@ -194,6 +227,9 @@ pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) 
         add(&format!("{name}-page"), &page, 1000, "websecure", tls);
         let any = format!("Host(`{host}`)");
         add(&format!("{name}-standby"), &any, 2, "websecure", tls);
+        if name != "tailnet" {
+            add(&format!("{name}-dashboard"), &any, 4, "websecure", tls);
+        }
         let upgrade = "      middlewares: [orbis-sentinel-https]\n";
         add(&format!("{name}-upgrade"), &any, 3, "web", upgrade);
     }
@@ -282,8 +318,9 @@ mod tests {
     #[test]
     fn ignores_names_that_are_not_hosts() {
         let text = routes(Some("home.orbis.dev"), Some("x`) || PathPrefix(`/"), None);
-        assert_eq!(text.matches("Host(`home.orbis.dev`)").count(), 3);
-        assert_eq!(text.matches("Host(").count(), 3);
+        assert_eq!(text.matches("Host(`home.orbis.dev`)").count(), 4);
+        assert_eq!(text.matches("Host(").count(), 4);
+        assert_eq!(text.matches("dashboard@docker").count(), 1);
         assert!(!routes(Some("orbis.invalid"), None, None).contains("myresolver"));
     }
 }

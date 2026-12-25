@@ -32,7 +32,7 @@ test('a card without readings says why instead of showing empty rows', () => {
   if (!gpu) throw new Error('Missing GPU');
   const asleep = { ...gpu, utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null, note: 'Asleep to save power.' };
   const html = renderToStaticMarkup(<GpuReadings data={{ ...data, gpus: [gpu, asleep] }} />);
-  expect(html.match(/<dt>Utilisation/g)).toHaveLength(1);
+  expect(html.match(/<dt[^>]*>Utilisation/g)).toHaveLength(1);
   expect(html).toContain('Asleep to save power.');
   expect(html).toContain('GPU 1<');
   expect(html).toContain('GPU 2<');

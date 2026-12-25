@@ -11,6 +11,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { NetworkSettingsService } from './modules/network-settings/network-settings.service';
 import { LocalTlsService } from './core/local-tls/local-tls.service';
 import { APP_DIR } from './common/constants';
 import { MainExceptionFilter } from './common/error/exception.filter';
@@ -129,6 +130,7 @@ if (process.env.NODE_ENV === 'production') {
   providers: [
     AppService,
     LocalTlsService,
+    NetworkSettingsService,
     { provide: APP_INTERCEPTOR, useClass: BackupMaintenanceInterceptor },
     {
       provide: APP_PIPE,

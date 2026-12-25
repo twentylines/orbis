@@ -17,6 +17,7 @@ Run these on the server. Commands that change something ask for `sudo`.
 | `orbis update` | Install the newest release. Add `--check` to only look |
 | `orbis update VERSION` | Install one release. Add `--older` to go back to an earlier one |
 | `orbis install` | Install or repair Orbis. Add a file name to install from an `.orbis` file |
+| `orbis network` | Show where Orbis listens. Add `port=8080`, `https=8443` or `listen=0.0.0.0` to change it. If the new place does not work, the old one comes back |
 | `orbis channel NAME` | Choose `stable` or `preview` |
 | `orbis backup` | Save everything in one file. Add `--media` for media, `--output FILE` for the place, `--local` for no password |
 | `orbis backups`, `orbis restore FILE` | List backups, or go back to one |

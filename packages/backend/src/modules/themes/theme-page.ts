@@ -1,9 +1,6 @@
 import type { CheckedFolder, Files } from '@runtipi/common/schemas/theme/check';
 import { themeOf } from './theme-check';
 
-/** Fields that a theme.json may hold once the contract knows them. Until then the checker leaves them out. */
-type Coming = { icon?: string; about?: string; category?: string; keywords?: string[]; source?: string; engine?: string };
-
 const readmeOf = (files: Files) => {
   const [, contents] = [...files].find(([name]) => /^README(?:\.(?:md|txt))?$/i.test(name)) ?? [];
   return contents && Buffer.from(contents).toString().trim().slice(0, 8000);
@@ -17,27 +14,27 @@ const written = <Value extends object>(value: Value) =>
 export function pageOf(files: Files, checked: CheckedFolder) {
   const manifest = themeOf(checked);
   if (!manifest) throw new Error('Only a theme that passed the check has a page.');
-  const more = manifest as Coming;
-  const { id, name, version, api, author, licence, description, website, changes, icons, sounds, phone, schemes, screenshots } = manifest;
+  const { id, name, version, api, engine, author, licence, description, website, repository, changes, icon, icons } = manifest;
+  const { category, keywords, sounds, phone, schemes, screenshots } = manifest;
   return {
     id,
     name,
     version,
     api,
     changes,
-    icon: more.icon,
+    icon,
     screenshots,
     about: written({
       publisher: author,
       licence,
       description,
-      about: more.about ?? readmeOf(files),
-      category: more.category,
-      keywords: more.keywords,
+      about: readmeOf(files),
+      category,
+      keywords,
       website,
-      source: more.source,
+      source: repository,
     }),
-    engine: more.engine,
+    engine,
     contents: {
       screens: Object.keys(checked.templates).sort(),
       icons: Object.keys(icons).length,

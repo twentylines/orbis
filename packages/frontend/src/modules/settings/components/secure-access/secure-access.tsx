@@ -101,7 +101,7 @@ export function SecureAccessSetup({
           ) : (
             <p>
               {user.operator
-                ? 'Set a local hostname first. Apply the requested restart before downloading its certificate.'
+                ? 'Set a local hostname first. Then download its certificate.'
                 : 'Ask an operator to configure this server’s local hostname and certificate.'}
             </p>
           )}

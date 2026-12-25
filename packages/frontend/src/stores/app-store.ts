@@ -22,14 +22,16 @@ const debouncedSearch = (fn: (search: string) => void, delay: number) => {
   };
 };
 
-export const useAppStoreState = create<Store>((set) => ({
-  category: undefined,
-  search: '',
-  setSearch: debouncedSearch((search) => set({ search }), 300),
-  setCategory: (category) => set({ category }),
-  sort: 'id',
-  sortDirection: 'asc',
-  setSortDirection: (sortDirection) => set({ sortDirection }),
-  storeId: undefined,
-  setStoreId: (storeId) => set({ storeId }),
-}));
+export const createAppStoreState = (category?: AppCategory) =>
+  create<Store>((set) => ({
+    category,
+    search: '',
+    setSearch: debouncedSearch((search) => set({ search }), 300),
+    setCategory: (category) => set({ category }),
+    sort: 'id',
+    sortDirection: 'asc',
+    setSortDirection: (sortDirection) => set({ sortDirection }),
+    storeId: undefined,
+    setStoreId: (storeId) => set({ storeId }),
+  }));
+export const useAppStoreState = createAppStoreState();

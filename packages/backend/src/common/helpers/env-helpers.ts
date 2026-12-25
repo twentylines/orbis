@@ -6,7 +6,7 @@ import { settingsSchema } from '@/app.dto';
 import { type LogLevel, LoggerService } from '@/core/logger/logger.service';
 import { EnvUtils } from '@/modules/env/env.utils';
 import dotenv from 'dotenv';
-import { DATA_DIR } from '../constants';
+import { DATA_DIR, INTERNAL_FORWARD_AUTH_URL } from '../constants';
 import { type } from 'arktype';
 import { getCliSecret } from './permissions-helpers';
 import { overwriteFile, replaceFile } from './replace-file';
@@ -135,13 +135,14 @@ export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
   envMap.set('APPS_REPO_ID', repoId);
   envMap.set('APPS_REPO_URL', settings.appsRepoUrl || envMap.get('APPS_REPO_URL') || DEFAULT_REPO_URL);
   envMap.set('TZ', settings.timeZone || envMap.get('TZ') || Intl.DateTimeFormat().resolvedOptions().timeZone);
-  envMap.set('INTERNAL_IP', settings.listenIp || internalIp);
+  // Host writes the network settings here and makes them work. Whatever settings.json says about them can be older.
+  envMap.set('INTERNAL_IP', internalIp);
   envMap.set('DNS_IP', settings.dnsIp || envMap.get('DNS_IP') || '9.9.9.9');
   envMap.set('ARCHITECTURE', getArchitecture());
   envMap.set('JWT_SECRET', jwtSecret);
-  envMap.set('DOMAIN', settings.domain || envMap.get('DOMAIN') || 'example.com');
+  envMap.set('DOMAIN', envMap.get('DOMAIN') || settings.domain || 'example.com');
   envMap.set('RUNTIPI_APP_DATA_PATH', appDataPath || rootFolderHost);
-  envMap.set('RUNTIPI_FORWARD_AUTH_URL', settings.forwardAuthUrl || envMap.get('RUNTIPI_FORWARD_AUTH_URL') || 'http://runtipi:3000/api/auth/traefik');
+  envMap.set('RUNTIPI_FORWARD_AUTH_URL', envMap.get('RUNTIPI_FORWARD_AUTH_URL') || INTERNAL_FORWARD_AUTH_URL);
   const fileValues = dotenv.parse(envFile);
   envMap.set('POSTGRES_HOST', postgresConnectionValue('POSTGRES_HOST', envMap.get('POSTGRES_HOST'), 'runtipi-db', fileValues.POSTGRES_HOST));
   envMap.set('POSTGRES_DBNAME', postgresConnectionValue('POSTGRES_DBNAME', envMap.get('POSTGRES_DBNAME'), 'tipi', fileValues.POSTGRES_DBNAME));
@@ -155,7 +156,7 @@ export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
     'GUEST_DASHBOARD',
     typeof settings.guestDashboard === 'boolean' ? String(settings.guestDashboard) : envMap.get('GUEST_DASHBOARD') || 'false',
   );
-  envMap.set('LOCAL_DOMAIN', settings.localDomain || envMap.get('LOCAL_DOMAIN') || 'tipi.lan');
+  envMap.set('LOCAL_DOMAIN', envMap.get('LOCAL_DOMAIN') || settings.localDomain || 'tipi.lan');
   envMap.set(
     'ALLOW_AUTO_THEMES',
     typeof settings.allowAutoThemes === 'boolean' ? String(settings.allowAutoThemes) : envMap.get('ALLOW_AUTO_THEMES') || 'true',
@@ -165,10 +166,7 @@ export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
     'PERSIST_TRAEFIK_CONFIG',
     typeof settings.persistTraefikConfig === 'boolean' ? String(settings.persistTraefikConfig) : envMap.get('PERSIST_TRAEFIK_CONFIG') || 'false',
   );
-  envMap.set(
-    'RUNTIPI_TRUSTED_PROXY_IPS',
-    typeof settings.trustedProxyIps === 'string' ? settings.trustedProxyIps : envMap.get('RUNTIPI_TRUSTED_PROXY_IPS') || '',
-  );
+  envMap.set('RUNTIPI_TRUSTED_PROXY_IPS', envMap.get('RUNTIPI_TRUSTED_PROXY_IPS') ?? settings.trustedProxyIps ?? '');
   envMap.set(
     'QUEUE_TIMEOUT_IN_MINUTES',
     typeof settings.eventsTimeout === 'number' ? String(settings.eventsTimeout) : envMap.get('QUEUE_TIMEOUT_IN_MINUTES') || '5',

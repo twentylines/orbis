@@ -31,8 +31,8 @@ export function LiveMetricChart({
   const display = reading === null ? 'Unavailable' : unit === 'percent' ? `${reading.toFixed(1)}%` : `${statusBytes(reading)}/s`;
   const scale = unit === 'percent' ? '100%' : `${statusBytes(maximum)}/s`;
   return (
-    <div className="monitor-processor-chart">
-      <div className="monitor-processor-label">
+    <div part="graph" className="monitor-processor-chart">
+      <div part="graph.legend" className="monitor-processor-label">
         <span>{label}</span>
         <strong>{display}</strong>
       </div>

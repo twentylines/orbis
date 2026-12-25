@@ -1,6 +1,7 @@
 import { desktopNavigation } from '@/desktop/navigation';
 import { resolveSettingsSection, settingsCatalogue, settingsSections } from '@/modules/settings/helpers/settings-catalogue';
 import { monitorSection, monitorSections } from '@/modules/dashboard/pages/monitor-navigation';
+import { storeSection, storeSections } from '@/modules/app/pages/store-sections';
 import { updateSections } from '@/modules/updates/pages/update-sections';
 import { taskSections } from '@/desktop/task-sections';
 
@@ -52,6 +53,7 @@ export const pageCategories: Partial<Record<PageId, Categories>> = {
       return requested || hash ? monitorSection(requested, hash) : null;
     },
   },
+  store: { list: storeSections, current: ({ search }) => storeSection(search) },
   updates: namedSection(updateSections),
   tasks: namedSection(taskSections),
 };
