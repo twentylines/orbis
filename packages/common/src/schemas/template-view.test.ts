@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
-import { attentionOf, createFormat, resolveTemplate, type TemplateScope, viewText } from './template-view.js';
+import { attentionOf, createFormat, pickedValues, resolveTemplate, type TemplateScope, viewText } from './template-view.js';
 import { checkFolder } from './theme/check.js';
+import { checkTemplate } from './theme/template.js';
 import { sampleScope } from './widget-preview.js';
 
 const format = createFormat({ hour12: false, locale: 'en', timeZone: 'UTC' });
@@ -8,7 +9,7 @@ const compile = (template: string, manifest: object = {}) => {
   const checked = checkFolder(
     new Map(
       Object.entries({
-        'widget.json': JSON.stringify({ api: 1, id: 'demo', name: 'Demo', version: '1.0.0', sizes: ['small', 'bar'], ...manifest }),
+        'widget.json': JSON.stringify({ api: 1, id: 'demo', name: 'Demo', version: '1.0.0', sizes: ['bar'], ...manifest }),
         'template.html': template,
       }).map(([name, text]) => [name, new TextEncoder().encode(text)]),
     ),
@@ -40,7 +41,7 @@ describe('a template with its values', () => {
 
   it('does not lend a missing field of one entry to another', () => {
     const lists = { disks: [{ title: 'System', percent: 64, free: 2 * 1024 ** 3 }, { title: 'Media' }] };
-    expect(say('<repeat items="disks"><p>{title} {percent} {free}</p></repeat>', {}, lists)).toBe('System 64% 2.0 GB\nMedia – –');
+    expect(say('<repeat items="disks"><p>{title} {percent} {free}</p></repeat>', {}, lists)).toBe('System 64% 2 GB\nMedia – –');
   });
 
   it('shows what a server sends as text, and nothing it could name by accident', () => {
@@ -90,10 +91,10 @@ describe('the format of a value', () => {
     [6.5 * 1024 ** 3, 'bytes', '6.5 GB'],
     [2 ** 80, 'bytes', '1073741824 PB'],
     [380 * 1024, 'rate', '380 KB/s'],
-    [59, 'duration', '59s'],
-    [8100, 'duration', '2h 15m'],
-    [259_200, 'duration', '3d'],
-    [-5, 'duration', '0s'],
+    [59, 'duration', '59 s'],
+    [8100, 'duration', '2 h 15 min'],
+    [259_200, 'duration', '3 d'],
+    [-5, 'duration', '0 s'],
     [Date.UTC(2026, 11, 25, 9, 5), 'time', '09:05'],
     [true, 'flag', 'Yes'],
     ['error', 'level', 'Problem'],
@@ -117,4 +118,106 @@ it('made-up values cover every name, so a preview has no gaps', () => {
   );
   const text = viewText(resolveTemplate(nodes, sampleScope(manifest, 'bar', Date.UTC(2026, 11, 25)), format));
   expect(text).toBe('bar\n12 Good\nFri, Dec 25 12\nThu, Dec 24 12');
+});
+
+describe('blocks', () => {
+  const noon = Date.UTC(2026, 11, 25, 12);
+  const hour = 3_600_000;
+  const types: TemplateScope['types'] = {
+    values: { cpu: 'percent', free: 'bytes', left: 'duration', name: 'text', logo: 'image', history: 'series', total: 'bytes' },
+    lists: { hours: { at: 'hour', price: 'number', cheap: 'flag' }, apps: { icon: 'image', level: 'level', off: 'flag' } },
+  };
+  const draw = (template: string, values: TemplateScope['values'], lists: TemplateScope['lists'] = {}) => {
+    const { nodes, messages } = checkTemplate(template, 'widget', {
+      data: { ...Object.fromEntries(Object.entries(types.values).map(([name, type]) => [name, { type }])), apps: { type: 'number' } },
+      lists: Object.fromEntries(Object.entries(types.lists).map(([name, fields]) => [name, { fields }])),
+    });
+    expect(messages).toEqual([]);
+    return resolveTemplate(nodes, { types, values, lists, now: noon + 60_000 }, format);
+  };
+  const block = (nodes: ReturnType<typeof draw>) => (nodes[0]?.type === 'part' ? { percent: nodes[0].percent, ...nodes[0].block } : undefined);
+  const hours = (count: number, first = noon - 11 * hour) =>
+    Array.from({ length: count }, (_, at) => ({ at: first + at * hour, price: at === 3 ? 5 : 10 + at }));
+
+  it('splits a value into a large number and its unit', () => {
+    const value = (name: string, values: TemplateScope['values']) => block(draw(`<part name="value" value="{${name}}"/>`, values));
+    expect(value('free', { free: 1.4 * 1024 ** 4 })).toMatchObject({ number: '1.4', unit: 'TB' });
+    expect(value('left', { left: 8100 })).toMatchObject({ number: '2:15', unit: 'h' });
+    expect(value('name', { name: 'Two words' })).toEqual({ number: 'Two words' });
+    expect(value('cpu', {})).toEqual({ number: '–' });
+  });
+
+  it('knows how full something is, or says that nobody does', () => {
+    const gauge = (attributes: string, values: TemplateScope['values']) => block(draw(`<part name="gauge" ${attributes}/>`, values));
+    expect(gauge('value="{cpu}"', { cpu: 130 })).toMatchObject({ kind: 'ring', percent: 100 });
+    expect(gauge('kind="bar" value="{free}" full="{total}"', { free: 1, total: 4 })).toMatchObject({ percent: 25 });
+    expect(gauge('value="{cpu}"', {})).toMatchObject({ percent: null, text: 'Not known' });
+    expect(gauge('value="{free}" full="{total}"', { free: 1 })).toMatchObject({ percent: null });
+  });
+
+  it('takes the most serious tone that holds', () => {
+    const tone = (cpu: number) => block(draw('<part name="gauge" value="{cpu}" warning="above 75" error="above 90"/>', { cpu }))?.tone;
+    expect([tone(50), tone(80), tone(95)]).toEqual([undefined, 'warning', 'error']);
+  });
+
+  it('brings the mark and colour of a provider, and never guesses a logo', () => {
+    const icon = (values: TemplateScope['values']) => draw('<part name="icon" icon="{logo}"/>', values);
+    expect(block(icon({ logo: 'mark:claude' }))).toMatchObject({ icon: 'mark:claude', tint: 'mark:claude' });
+    expect(block(icon({ logo: 'jellyfin:runtipi' }))).toEqual({ percent: undefined, icon: 'app:jellyfin:runtipi' });
+    expect(icon({})).toEqual([]);
+  });
+
+  it('draws a day as bars, marks this hour and labels round moments', () => {
+    const chart = draw(
+      '<part name="chart" kind="bars" items="hours" value="{price}" label="{at}" marked="now" success="below 6"/>',
+      {},
+      { hours: hours(24) },
+    );
+    const { entries = [], labels, each } = block(chart) ?? {};
+    expect(entries.findIndex(({ marked }) => marked)).toBe(11);
+    expect(entries[3]).toMatchObject({ tone: 'success', from: 0 });
+    expect(entries.at(-1)?.value).toBe(100);
+    expect(labels).toEqual(['01:00', '07:00', '13:00', '19:00', '01:00']);
+    expect(each).toBeUndefined();
+  });
+
+  it('keeps zero in a chart with negative numbers, and holds back without any', () => {
+    const chart = (history: number[]) => block(draw('<part name="chart" kind="bars" value="{history}"/>', { history }));
+    expect(chart([-10, 30])).toMatchObject({
+      from: 25,
+      entries: [
+        { from: 0, value: 25 },
+        { from: 25, value: 75 },
+      ],
+    });
+    expect(chart([0, 0])?.entries?.map(({ value }) => value)).toEqual([0, 0]);
+    expect(chart([])).toMatchObject({ entries: [], text: 'Nothing to show yet' });
+  });
+
+  it('counts what did not fit and how many entries a list has', () => {
+    const lists = { apps: ['a', 'b', 'c'].map((icon) => ({ icon, level: 'warning', off: true })) };
+    const icons = draw(
+      '<if data="apps" above="2"><part name="icons" kind="grid"><repeat items="apps" limit="2"><part name="icon" icon="{icon}" tone="{level}" off="{off}"/></repeat></part></if>',
+      {},
+      lists,
+    );
+    expect(block(icons)).toMatchObject({ kind: 'grid', more: 1 });
+    expect(icons[0]).toMatchObject({ children: [{ block: { icon: 'app:a', tone: 'warning', off: true } }, { block: { icon: 'app:b' } }] });
+  });
+
+  it('reads out everything it draws', () => {
+    const nodes = draw(
+      '<part name="widget.header" icon="processor" detail="{name}">Load</part><part name="value" value="{cpu}" detail="now"/><part name="chart" value="{history}"/>',
+      { cpu: 23, name: 'busy', history: [1, 2, 3] },
+    );
+    expect(viewText(nodes)).toBe('[heading processor] (busy) Load\n[large] 23 % now\n[line chart: 3 values from 1 to 3, last 3]');
+  });
+});
+
+it('takes the best hour out of a list for one value', () => {
+  const lists = { 'own.hours': [{ at: 1000, price: 4 }, { at: 3_601_000, price: 2 }, { at: 7_201_000 }] };
+  const pick = (kind: 'lowest' | 'highest' | 'now', field = 'at') =>
+    pickedValues({ best: { type: 'hour', list: 'hours', field, pick: kind, by: kind === 'now' ? 'at' : 'price' } }, lists, 3_700_000)['own.best'];
+  expect([pick('lowest'), pick('highest'), pick('now', 'price')]).toEqual([3_601_000, 1000, 2]);
+  expect(pickedValues({ best: { type: 'hour', list: 'gone', field: 'at', pick: 'lowest', by: 'price' } }, lists, 0)).toEqual({});
 });

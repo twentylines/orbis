@@ -139,12 +139,15 @@ export const pieces = {
   curve: 'The soft line.',
   area: 'The face below the soft line.',
   labels: 'The labels below it.',
+  plot: 'The box around the bars or the line, without the labels.',
   more: 'How many more there are.',
   hour: 'The hand or number for the hour, with var(--hour) in degrees.',
   minute: 'The same for the minute.',
   second: 'The same for the second.',
+  time: 'The time in digits.',
   date: 'The day.',
   note: 'Why it shows something old.',
+  fold: 'Folds the widget to its header and back.',
 } as const;
 export type PieceName = keyof typeof pieces;
 
@@ -179,7 +182,10 @@ export const states = {
   medium: ':is([data-size="medium"])',
   large: ':is([data-size="large"])',
   stale: ':is([data-stale="true"])',
+  folded: ':is([data-folded="true"])',
   caption: ':is([data-kind="caption"])',
+  brand: ':is([data-source="brand"])',
+  app: ':is([data-source="app"])',
   marked: ':is([data-marked="true"])',
   unknown: ':is([data-unknown="true"])',
   apart: ':is([data-kind="apart"])',
@@ -404,9 +410,10 @@ const named = {
   card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['title'], template: { in: anywhere } },
 
   widget: {
-    about: 'One widget as a tile. var(--tint) is its colour.',
-    states: ['small', 'medium', 'large', 'stale', ...levels],
-    pieces: ['icon', 'title', 'detail', 'body', 'note'],
+    about:
+      'One widget as a tile. var(--tint) is its colour. Orbis hides widget.fold. A theme that shows it hides widget.body in [part="widget"][folded] too.',
+    states: ['small', 'medium', 'large', 'stale', 'folded', ...levels],
+    pieces: ['icon', 'title', 'detail', 'fold', 'body', 'note'],
   },
   'widget.header': {
     about: 'The heading of a widget. [caption] is one the widget did not write: only a theme with title bars shows it.',
@@ -435,8 +442,8 @@ const named = {
     template: { in: anywhere, attributes: ['label'] },
   },
   icon: {
-    about: 'An icon of Orbis, the logo of an app or the mark of a provider.',
-    states: [...levels, 'stopped'],
+    about: 'An icon of Orbis, the logo of an app [app] or the mark of a provider [brand]. A mark and an icon of Orbis have the colour of text.',
+    states: ['brand', 'app', ...levels, 'stopped'],
     pieces: ['mark'],
     block: true,
     template: { in: anywhere, attributes: ['icon', 'label', 'tint', 'tone', 'off'] },
@@ -457,10 +464,10 @@ const named = {
     template: { in: anywhere, attributes: ['value', 'full', 'icon', 'label', 'tint', ...tones] },
   },
   chart: {
-    about: 'Several numbers as a line or bars.',
+    about: 'Several numbers as a line or bars. var(--from) is where zero lies, from 0 to 100.',
     states: ['line', 'bars'],
     kinds: ['line', 'bars'],
-    pieces: ['line', 'curve', 'area', 'labels', 'label'],
+    pieces: ['plot', 'line', 'curve', 'area', 'labels', 'label'],
     block: true,
     template: { in: anywhere, attributes: ['value', 'full', 'items', 'label', 'marked', 'first', 'middle', 'last', 'tint', ...tones] },
   },
@@ -480,7 +487,7 @@ const named = {
     about: 'The time where the viewer is.',
     states: ['dial', 'digits'],
     kinds: ['dial', 'digits'],
-    pieces: ['drawing', 'hour', 'minute', 'second', 'date'],
+    pieces: ['drawing', 'hour', 'minute', 'second', 'time', 'date'],
     block: true,
     template: { in: anywhere },
   },
@@ -508,7 +515,11 @@ export const parts = Object.fromEntries(
     [name, info],
     ...(info.pieces ?? []).map((piece): [string, Part] => [
       `${name}.${piece}`,
-      { about: pieces[piece], ...(info.template && !info.block && { template: { in: info.template.in } }) },
+      {
+        about: pieces[piece],
+        ...(info.template && !info.block && { template: { in: info.template.in } }),
+        ...(piece === 'icon' && ['widget', 'gauge'].includes(name) && { states: ['brand', 'app'] as const }),
+      },
     ]),
   ]),
 ) as Record<PartName, Part>;
@@ -771,7 +782,7 @@ export const shellValues = {
   'safe-bottom': 'The same at the bottom.',
   'safe-left': 'The same on the left.',
   value: 'How much, from 0 to 100, on gauge and chart.bar with everything inside them. width: calc(var(--value) * 1%).',
-  from: 'Where a chart.bar starts, from 0 to 100. 0 unless some numbers are negative.',
+  from: 'Where a chart.bar starts, and where zero lies in a chart, from 0 to 100. 0 unless some numbers are negative.',
   tint: 'The colour of a widget, column, gauge, chart or icon: chosen by the widget, or that of a provider.',
   hour: 'The angle of the hour hand on clock, from 0 to 360. transform: rotate(calc(var(--hour) * 1deg)).',
   minute: 'The same for the minute hand.',

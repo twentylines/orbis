@@ -34,7 +34,7 @@ export type CheckedCss = { messages: Message[]; css: string; assets: string[]; p
 export const assetBase = 'orbis-asset:';
 
 const functions = new Set(
-  `rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix var calc min max clamp round abs sign mod rem env
+  `rgb rgba hsl hsla hwb lab lch oklab oklch color color-mix var calc min max clamp round abs sin cos sign mod rem env
   linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient
   translate translatex translatey translatez translate3d scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d
   skew skewx skewy matrix matrix3d perspective cubic-bezier steps linear drop-shadow blur brightness contrast saturate grayscale sepia

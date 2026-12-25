@@ -5,12 +5,18 @@ import { data as knownData, lists as knownLists, suggest, type ValueType } from 
 import { checkTemplate, type TemplateNode, type TemplateOptions, type Text } from './template.js';
 import { ownPrefix, type WidgetSource } from './widget-source.js';
 
+const count = { type: 'number' as const };
 /** What the template of a widget may name: what it asks Orbis for in "data", and what it reads from its own source. */
 export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data' | 'source'>): Required<Pick<TemplateOptions, 'data' | 'lists'>> {
   const names = new Set<string>(wanted);
   const own = <Value>(entries: Record<string, Value> = {}) => Object.entries(entries).map(([name, value]) => [ownPrefix + name, value] as const);
   return {
     data: Object.fromEntries([
+      // A list by its name is how many entries it has.
+      ...Object.keys(knownLists)
+        .filter((name) => names.has(name))
+        .map((name) => [name, count] as const),
+      ...own(source?.lists).map(([name]) => [name, count] as const),
       ['widget.size', { type: 'text' as const }],
       ['theme', { type: 'text' as const }],
       ...Object.entries(knownData).filter(([name]) => names.has(name)),
@@ -125,6 +131,7 @@ export function usedSource(source: WidgetSource, nodes: readonly TemplateNode[],
   const use = (name: string, list?: string) => {
     const field = list?.startsWith(ownPrefix) && source.lists[list.slice(ownPrefix.length)]?.fields;
     if (list && field && Object.hasOwn(field, name)) lists.get(list)?.add(name);
+    else if (Object.hasOwn(source.lists, name.slice(ownPrefix.length)) && !Object.hasOwn(source.values, name.slice(ownPrefix.length))) enter(name);
     else values.add(name);
   };
   const enter = (list: string) => {

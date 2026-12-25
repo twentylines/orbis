@@ -393,8 +393,16 @@ describe('a whole folder', () => {
 
   it('checks a widget with the same rules', () => {
     const checked = folder({
-      'widget.json': JSON.stringify({ api: 1, id: 'load', name: 'Load', version: '1.0.0', sizes: ['bar', 'small'], data: ['cpu.percent'] }),
-      'template.html': '<p class="value">{cpu.percent}</p><part name="progress" value="{cpu.percent}"/>',
+      'widget.json': JSON.stringify({
+        api: 1,
+        id: 'load',
+        name: 'Load',
+        version: '1.0.0',
+        sizes: ['bar', 'small'],
+        icon: 'processor',
+        data: ['cpu.percent'],
+      }),
+      'template.html': '<p class="value">{cpu.percent}</p><part name="gauge" kind="bar" value="{cpu.percent}"/>',
       'widget.css': '.value { font-weight: 700 }',
     });
     expect(checked).toMatchObject({ ok: true, messages: [], kind: 'widget', manifest: { sizes: ['bar', 'small'] } });
@@ -406,7 +414,7 @@ it('shows a widget only what it asks for', () => {
   const widget = (data: string[], template: string, options = {}) =>
     checkFolder(
       new Map(
-        Object.entries({ 'widget.json': JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], data }), 'template.html': template }).map(
+        Object.entries({ 'widget.json': JSON.stringify({ ...JSON.parse(minimal), sizes: ['bar'], data }), 'template.html': template }).map(
           ([path, text]) => [path, bytes(text)],
         ),
       ),

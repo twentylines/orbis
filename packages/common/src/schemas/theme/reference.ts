@@ -17,10 +17,12 @@ import {
   templateNames,
   tokens,
   valueInfo,
+  widgetIcons,
   widgetSizes,
+  widgetTints,
   type ModuleName,
 } from './registry.js';
-import { moduleViews, plainTags } from './template.js';
+import { markedEntries, moduleViews, plainTags } from './template.js';
 import { attentionLevels } from './widget-names.js';
 import { sourceLimits, sourceTypes } from './widget-source.js';
 
@@ -142,11 +144,20 @@ widget.json
   "id": "disk-space",
   "name": "Disk space",
   "version": "1.0.0",
+  "icon": "disk",
   "sizes": ["bar", "small"],
-  "data": ["storage.percent", "storage.free"]
+  "data": ["storage.percent", "storage.free", "storage.total"]
 }
+template.html
+<if data="widget.size" is="bar">Disk {storage.percent}</if>
+<if data="widget.size" is="small">
+  <part name="widget.header" icon="disk">Disk</part>
+  <part name="gauge" kind="fill" value="{storage.percent}" label="Used" warning="above 85" error="above 95"/>
+  <part name="widget.foot"><part name="value" value="{storage.free}" detail="free of {storage.total}"/></part>
+</if>
+
 "data" names every value and list above that template.html uses, except the lists ${shellLists.join(', ')}. "sizes" are the places it fits: bar is one line in a bar,
-small, medium and large are cards. In one template <if data="widget.size" is="bar"> tells them apart. "source" reads one address besides:
+small, medium and large are tiles. In one template <if data="widget.size" is="bar"> tells them apart. "source" reads one address besides:
 {
   "address": "https://api.example.com/v1/rate",
   "every": 3600,
@@ -166,6 +177,24 @@ The person has to approve the address, and enters the secret in Orbis.
 ]
 Levels: ${attentionLevels.join(', ')}. The condition is that of <if>: is, above, below or not. With "items" it looks at every entry of a list.
 "text" is read aloud, so it says what is wrong without a colour. A value that is old or not known never raises attention.
+
+## Blocks of a widget
+A widget says what it shows, the active theme draws it. Every tile has one large block: value, gauge, chart, icons or clock. Words alone are refused.
+<part name="widget.header" icon="power" detail="Cheapest at {own.best}">Power price</part>   first, "detail" stands at the other edge
+<part name="value" value="{own.price}" unit="ct" detail="per kWh"/>   splits "1.4 TB" by itself
+<part name="gauge" kind="ring | arc | bar | fill" value="{cpu.percent}" icon="{icon}" label="Session"/>   a number that is no percentage needs full="5000" or
+full="{memory.total}". A gauge inside a ring is a second ring. "fill" fills the whole tile. value and other blocks can stand inside an arc.
+<part name="chart" kind="line | bars" value="{cpu.history}"/>   or out of a list: items="own.hours" value="{price}" label="{at}" marked="now". marked is ${markedEntries.join(', ')} or a
+yes or no value. first, middle and last write labels below it.
+<part name="icons" kind="row | grid | stack"><repeat items="apps" limit="10"><part name="icon" icon="{icon}" label="{title}" tone="{level}"/></repeat></part>
+<part name="status" tone="success">Good time</part>   tone is success, warning, error or a {value} of the type level
+success="below 13" warning="above 20" error="above 30" on value, gauge and chart choose the tone from the number.
+<part name="group"> puts blocks beside each other, kind="apart" the last one at the other edge. <part name="columns"> holds <part name="column">.
+<part name="name"> is what it is about, <part name="line"> smaller text, <part name="widget.foot"> stands at the bottom.
+<part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates"/>
+Icons: ${widgetIcons.join(', ')}, or the {icon} of an app or provider. Tints: ${widgetTints.join(', ')}.
+A list by its name is how many entries it has: <if data="updates" above="0">.
+<if data="theme" is="orbis-xp"> may choose another kind of a block, another order or a shorter text for one theme. It cannot show anything the rest does not.
 
 ## Modules
 ${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}

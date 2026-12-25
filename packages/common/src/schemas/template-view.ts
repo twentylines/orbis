@@ -42,6 +42,8 @@ export type DrawnBlock = {
   /** Below a chart from its left to its right edge, or one per bar. */
   labels?: string[];
   each?: true;
+  /** Where zero lies in a chart. */
+  from?: number;
   /** Entries that did not fit. */
   more?: number;
 };
@@ -69,7 +71,8 @@ const own = <Value>(record: Record<string, Value> | undefined, name: string) => 
 type Row = { values: WidgetRow; types: Record<string, ValueType> };
 /** Finds and writes values as they stand at one place, which can be inside an entry of a list. */
 function reader(scope: TemplateScope, format: FormatValue, row?: Row) {
-  const find = (name: string) => own(row?.values, name) ?? (own(row?.types, name) ? undefined : own(scope.values, name));
+  const find = (name: string) =>
+    own(row?.values, name) ?? (own(row?.types, name) ? undefined : (own(scope.values, name) ?? own(scope.lists, name)?.length));
   const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? 'text';
   const write = (text: Text) =>
     text
@@ -247,7 +250,7 @@ function chartOf(
   around: Reader,
   scope: TemplateScope,
   format: FormatValue,
-): Pick<DrawnBlock, 'entries' | 'labels' | 'each' | 'text'> {
+): Pick<DrawnBlock, 'entries' | 'labels' | 'each' | 'text' | 'from'> {
   const block = node.block ?? {};
   const bars = block.kind === 'bars';
   const series = !block.items && node.value ? around.find(node.value) : undefined;
@@ -302,6 +305,7 @@ function chartOf(
     }),
     ...(labels && { labels }),
     ...(each && !written.some(Boolean) && { each: true as const }),
+    ...(bottom && { from: rounded(place(0)) }),
     text: said ?? summary,
   };
 }
@@ -440,6 +444,23 @@ export function createFormat({ hour12, locale, timeZone }: { hour12: boolean; lo
   };
 }
 
+function blockText({ name, block = {}, percent, press }: Extract<ViewNode, { type: 'part' }>): string {
+  const { kind, icon, tone, label, detail, number, unit, text, entries, labels, more } = block;
+  const said = [label, detail].filter(Boolean).join(', ');
+  const amount = percent === undefined ? '' : percent === null ? missingValue : `${Math.round(percent)}%`;
+  const inBrackets = (...words: (string | false | undefined)[]) => `[${words.filter(Boolean).join(' ')}] `;
+  if (name === 'widget.header') return inBrackets('heading', icon) + (detail ? `(${detail}) ` : '');
+  if (name === 'value') return `${inBrackets('large', tone)}${[number, unit].filter(Boolean).join(' ')} ${said} `;
+  if (name === 'gauge' || name === 'progress') return inBrackets(kind ?? 'bar', amount, tone, icon, label);
+  if (name === 'chart') return inBrackets(kind, entries?.length ? `chart: ${text}` : 'chart without values', labels && `| ${labels.join(' · ')}`);
+  if (name === 'icon') return inBrackets('icon', icon, label, tone, block.off && 'off');
+  if (name === 'icons') return inBrackets('icons', kind, more ? `and ${more} more` : '');
+  if (name === 'clock') return inBrackets('clock', kind);
+  if (name === 'status') return inBrackets('status', tone);
+  if (name === 'fact') return `${label ?? ''}: `;
+  return press ? inBrackets('button', icon, label) : '';
+}
+
 /** What a template says, line by line. An AI and a test can read a widget this way without a screen. */
 export function viewText(nodes: readonly ViewNode[]): string {
   const lines: string[] = [''];
@@ -451,9 +472,7 @@ export function viewText(nodes: readonly ViewNode[]): string {
         const inline = node.type === 'element' && ['span', 'strong', 'small', 'img'].includes(node.tag);
         if (!inline) lines.push('');
         if (node.type === 'element' && node.image) lines[lines.length - 1] += node.image.alt ? `[${node.image.alt}]` : '';
-        if (node.type === 'part' && node.percent !== undefined)
-          lines[lines.length - 1] += `[bar ${node.percent === null ? missingValue : `${Math.round(node.percent)}%`}]`;
-        if (node.type === 'part' && node.press) lines[lines.length - 1] += '[button] ';
+        if (node.type === 'part') lines[lines.length - 1] += blockText(node);
         write(node.children);
         if (inline) lines[lines.length - 1] += ' ';
         else lines.push('');

@@ -172,6 +172,8 @@ export function sampleScope(manifest: Pick<WidgetManifest, 'data' | 'source'>, s
     types,
     now,
     lists,
-    values: Object.fromEntries(Object.entries(types.values).map(([name, type]) => [name, values[name] ?? example(type, 0, now)])),
+    values: Object.fromEntries(
+      Object.entries(types.values).map(([name, type]) => [name, values[name] ?? lists[name]?.length ?? example(type, 0, now)]),
+    ),
   };
 }

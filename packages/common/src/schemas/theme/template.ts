@@ -247,8 +247,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const checkValue = (value: string, place: Place, within?: string): string | null => {
     const current = Object.hasOwn(values, value) ? value : currentName('data', value, api);
     if (Object.hasOwn(fields(within), current) || (!within && Object.hasOwn(values, current))) return current;
-    if (name === 'widget' && Object.hasOwn(knownData, value)) {
-      report(place, `This widget does not ask for "${value}".`, `Add "${value}" to "data" in widget.json.`);
+    if (name === 'widget' && !within && (Object.hasOwn(knownData, value) || Object.hasOwn(knownLists, value))) {
+      report(
+        place,
+        `This widget does not ask for ${Object.hasOwn(knownData, value) ? '' : 'the list '}"${value}".`,
+        `Add "${value}" to "data" in widget.json.`,
+      );
       return null;
     }
     if (within) {
