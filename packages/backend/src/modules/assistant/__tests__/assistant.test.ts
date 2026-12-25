@@ -813,3 +813,13 @@ it('keeps the model, effort and favourites for the person and handles a vanished
   await choose('claude:anna', false);
   expect(await service.available()).toBe(false);
 });
+
+it('finishes clearing old sign-ins before a new account can turn Ask on', async () => {
+  const socket = process.env.ORBIS_HOST_SOCKET;
+  vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'offline.sock'));
+  await app.get(AssistantService).forget();
+  expect((await send('PUT', '', { enabled: true })).status).toBe(409);
+  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  expect((await send('PUT', '', { enabled: true })).status).toBe(200);
+  expect(asked).toEqual(['/v1/assistant/reset']);
+});

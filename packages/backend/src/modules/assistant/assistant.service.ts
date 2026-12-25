@@ -105,7 +105,9 @@ export class AssistantService implements OnModuleDestroy {
     await this.store.reset();
     await this.end();
     conversationKeys.revokeAll();
-    await clearPrograms(true).catch((error) => this.logger.warn(`The Host could not clear assistant data: ${String(error)}`));
+    await this.store
+      .finishReset(() => clearPrograms(true))
+      .catch((error) => this.logger.warn(`The Host could not clear assistant data: ${String(error)}`));
     const open = [...this.held.keys()];
     this.held.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
@@ -115,7 +117,7 @@ export class AssistantService implements OnModuleDestroy {
     return (await this.store.settings()).era !== null;
   }
 
-  private readonly refreshes = new Map<string, Promise<void>>();
+  private readonly refreshes = new Map<string, AbortController>();
   private readonly retry = new Map<string, number>();
   private login?: { userId: number; program: string; stop: AbortController; id?: string; result?: Promise<string> };
 
@@ -145,13 +147,14 @@ export class AssistantService implements OnModuleDestroy {
     if (!models.some((m) => m.id === 'default')) models.unshift({ id: 'default', name: 'Default', efforts: [] });
     const key = id + sha256;
     if (saved?.refresh && (this.retry.get(key) ?? 0) <= Date.now() && !this.refreshes.has(key) && !signal.aborted) {
-      const work = readModels(id, sha256, true, signal)
-        .then(() => undefined)
+      const stop = new AbortController();
+      this.refreshes.set(key, stop);
+      const active = AbortSignal.any([signal, stop.signal]);
+      void readModels(id, sha256, true, active)
         .catch(() => {
-          if (!signal.aborted) this.retry.set(key, Date.now() + 60000);
+          if (!active.aborted) this.retry.set(key, Date.now() + 60000);
         })
         .finally(() => this.refreshes.delete(key));
-      this.refreshes.set(key, work);
     }
     return { models, refreshing: this.refreshes.has(key) };
   }
@@ -327,6 +330,12 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   async enable(enabled: boolean) {
+    if (enabled)
+      await this.store
+        .finishReset(() => clearPrograms(true))
+        .catch((error) => {
+          throw new ConflictException(this.words(error));
+        });
     await this.store.change(({ era }) => (enabled === (era !== null) ? null : { era: enabled ? randomUUID() : null }));
     if (enabled) return;
     await this.end();
@@ -356,6 +365,7 @@ export class AssistantService implements OnModuleDestroy {
       if (error instanceof HostProblem) throw new ConflictException(error.message);
       throw error;
     }
+    for (const [key, stop] of this.refreshes) if (key.startsWith(`${kind}:`) && (!use || !key.startsWith(id))) stop.abort();
     await this.stopAll(({ program }) => program.startsWith(`${kind}:`) && (program !== id || !use));
     if (!use) this.freeSpace();
   }

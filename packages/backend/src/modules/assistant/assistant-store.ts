@@ -3,6 +3,7 @@ import path from 'node:path';
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { SHA256, UUID_V4, isRecord } from '@/common/values';
+import { syncDirectory } from '@/common/sync-directory';
 import { writePrivateFile } from '@/common/write-private-file';
 import type { Plan } from '../agent-access/agent-effects';
 import type { AssistantChoice, AssistantFavourite, AssistantConversation } from '@runtipi/common/schemas/assistant';
@@ -80,10 +81,26 @@ export class AssistantStore {
     });
   }
 
+  private resetMarker = () => path.join(this.state(), 'assistant-reset-pending');
+
+  finishReset(clear: () => Promise<void>) {
+    return this.writes.run('settings', async () => {
+      const marker = this.resetMarker();
+      if (!(await readPrivateFile(marker, { maximum: 32 }).catch(absent))) return;
+      await clear();
+      await fs.unlink(marker);
+      await syncDirectory(path.dirname(marker));
+    });
+  }
+
   /** Off with nothing chosen, whatever is in the file now. */
   reset() {
     const empty: Settings = { version: 1, era: null, program: null, chosen: {} };
-    return this.writes.run('settings', () => writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty)));
+    return this.writes.run('settings', async () => {
+      const marker = this.resetMarker();
+      await writePrivateFile(marker, 'pending');
+      await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty));
+    });
   }
 
   preferences(
