@@ -227,7 +227,10 @@ export async function approval(
   const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');
-  if (downtime && !power) warnings.push(restart ? 'This restarts the target and interrupts access.' : 'Access stops while this runs.');
+  if (tool === 'update_all_apps') warnings.push('Your apps are not available for a moment.');
+  else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);
+  else if (input.action === 'stop') warnings.push(`${target.name} stops until you start it again.`);
+  else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
   if (dataLoss) warnings.push('Data will be deleted or replaced.');
   if (irreversible) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');
