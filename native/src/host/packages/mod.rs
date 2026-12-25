@@ -34,7 +34,7 @@ const SMART: &str = "smartmontools";
 
 const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
 const ARCH: [&str; 5] = ["arch", "archarm", "manjaro", "endeavouros", "cachyos"];
-const SUSE: [&str; 2] = ["opensuse-leap", "opensuse-tumbleweed"];
+const ROLLING_SUSE: [&str; 2] = ["opensuse-tumbleweed", "opensuse-slowroll"];
 
 pub struct Checked {
     selected: Vec<Value>,
@@ -64,10 +64,16 @@ struct System {
 
 impl System {
     fn read() -> Self {
-        let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let text = fs::read_to_string("/etc/os-release")
+            .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
+            .unwrap_or_default();
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Self {
         let field = |key: &str| {
             let value = text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
-            value.unwrap_or_default().trim_matches(['"', '\'']).to_owned()
+            value.unwrap_or_default().trim().trim_matches(['"', '\'']).to_owned()
         };
         let (id, version) = (field("ID"), field("VERSION_ID"));
         let pi = id == "raspbian" || (id == "debian" && Path::new("/etc/rpi-issue").is_file());
@@ -84,12 +90,12 @@ impl System {
     }
 
     fn is(&self, names: &[&str]) -> bool {
-        self.like.split(' ').any(|one| names.contains(&one))
+        self.like.split_ascii_whitespace().any(|one| names.contains(&one))
     }
 
     /// Updating only part of these systems breaks them.
     fn whole(&self) -> bool {
-        self.is(&ARCH) || matches!(&*self.id, "opensuse-tumbleweed" | "opensuse-slowroll")
+        self.is(&ARCH) || self.is(&ROLLING_SUSE)
     }
 
     /// Why the packages here cannot be updated on a schedule, with nobody looking.
@@ -101,7 +107,7 @@ impl System {
                 "{} is always updated as a whole, which needs you to be there. Install its updates in Updates.",
                 self.name
             )),
-            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&SUSE) => None,
+            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&["opensuse-leap"]) => None,
             Ok(Manager::PackageKit) => Some(format!(
                 "Orbis does not update {} by itself. Install its updates in Updates.",
                 self.name
@@ -133,7 +139,7 @@ impl System {
             "/usr/bin/dnf -y --setopt=install_weak_deps=False install -- PackageKit"
         } else if self.is(&ARCH) {
             "/usr/bin/pacman -S --needed --noconfirm -- packagekit"
-        } else if self.is(&SUSE) {
+        } else if self.is(&ROLLING_SUSE) || self.is(&["opensuse-leap"]) {
             "/usr/bin/zypper --non-interactive install --no-recommends -- PackageKit"
         } else {
             return None;
@@ -171,7 +177,7 @@ impl Family {
             Self::Rhel
         } else if system.is(&ARCH) {
             Self::Arch
-        } else if system.is(&SUSE) || system.is(&["suse", "opensuse"]) {
+        } else if system.is(&ROLLING_SUSE) || system.is(&["opensuse-leap", "suse", "opensuse"]) {
             Self::Suse
         } else {
             Self::Other
@@ -806,6 +812,32 @@ mod tests {
         let start = std::time::Instant::now();
         let rows = list(&system, system.manager().unwrap()).unwrap();
         println!("{} {} updates in {:?}", automatic(), rows.len(), start.elapsed());
+    }
+
+    #[test]
+    fn rolling_systems_are_identified_by_id_and_ancestry() {
+        for id in [
+            "arch",
+            "archarm",
+            "endeavouros",
+            "cachyos",
+            "manjaro",
+            "opensuse-tumbleweed",
+            "opensuse-slowroll",
+        ] {
+            assert!(System::parse(&format!("ID=\"{id}\"")).whole(), "{id}");
+            assert!(
+                System::parse(&format!("ID=other\nID_LIKE='linux\t{id} other'")).whole(),
+                "{id}"
+            );
+        }
+        for text in [
+            "ID=opensuse-leap\nID_LIKE=\"suse opensuse\"",
+            "ID=other\nID_LIKE=archived",
+            "ID=fedora",
+        ] {
+            assert!(!System::parse(text).whole(), "{text}");
+        }
     }
 
     #[test]
