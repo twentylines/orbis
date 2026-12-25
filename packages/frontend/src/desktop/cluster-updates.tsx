@@ -1,3 +1,4 @@
+import { pairedIconUrl } from './cluster-data';
 import { duringCoreUpdateRequest } from './core-update-request';
 import { useMutation, useQueries, useQueryClient, type Query } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
@@ -296,14 +297,7 @@ export function ClusterUpdates() {
           <ul className="cluster-update-rows">
             {rows.map(({ server, item, stale }) => (
               <li key={`${server.id}/${item.info.urn}`}>
-                <AppLogo
-                  urn={item.info.urn}
-                  url={
-                    server.local ? undefined : `/api/cluster/servers/${encodeURIComponent(server.id)}/icon?urn=${encodeURIComponent(item.info.urn)}`
-                  }
-                  size={40}
-                  alt=""
-                />
+                <AppLogo urn={item.info.urn} url={server.local ? undefined : pairedIconUrl(server, item.info.urn)} size={40} alt="" />
                 <span>
                   <strong>{item.info.name}</strong>
                   {servers.length > 1 ? <small>{server.name}</small> : null}

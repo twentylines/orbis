@@ -7,7 +7,7 @@ import { appOpeningMode, appUrl, primaryAppAddress } from './app-opening';
 import type { AppLaunchRequest } from './app-window-state';
 import { clusterRequest, type Cluster, type ClusterServer } from './cluster';
 import { ClusterContext } from './cluster-context';
-import { pairedServers } from './cluster-data';
+import { pairedServers, pairedIconUrl } from './cluster-data';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
 import { isTailscaleAddress, privateAppAccessMessage } from './platform-access';
 import { usePlatformAccess } from './platform-access-context';
@@ -97,9 +97,7 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
   const [appId = '', storeId = ''] = info.urn.split(':');
   const store = storeId === '_user' ? '' : `${encodeURIComponent(storeId)}/`;
   const key = server.local ? info.urn : `${server.id}/${info.urn}`;
-  const logoUrl = server.local
-    ? `/api/marketplace/apps/${encodeURIComponent(info.urn)}/image`
-    : `/api/cluster/servers/${encodeURIComponent(server.id)}/icon?urn=${encodeURIComponent(info.urn)}`;
+  const logoUrl = server.local ? `/api/marketplace/apps/${encodeURIComponent(info.urn)}/image` : pairedIconUrl(server, info.urn);
   const path = server.local
     ? `/apps/${store}${encodeURIComponent(appId)}`
     : `/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(storeId)}/${encodeURIComponent(appId)}`;
