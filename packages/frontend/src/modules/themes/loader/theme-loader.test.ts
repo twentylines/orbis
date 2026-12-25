@@ -279,3 +279,20 @@ test('even a colour-only theme with unreadable text has an independent way back'
   await start(offerTheme('white', { tokens: { ink: '#ffffff', surface: '#ffffff' } }));
   expect(showWayBack).toHaveBeenCalledOnce();
 });
+
+test('retry asks about work started during the download and releases the refused theme', async () => {
+  const choice = offerTheme('hills');
+  const at = Date.now() - 60_000;
+  localStorage.setItem('orbis-theme-starts', JSON.stringify(['a', 'b'].map((id) => ({ id, look: choice.look.url, at }))));
+  await start(choice);
+  const answer = Promise.withResolvers<Response>();
+  answers.set('/hill.png', () => answer.promise);
+  offerTheme('hills', { wallpaper: 'assets/hill.png', assets: { 'assets/hill.png': '/hill.png' } });
+  confirm.mockResolvedValue(false);
+  take();
+  documentDrafts.add('form');
+  answer.resolve(new Response('picture'));
+  await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:1'));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(currentLook()).toBeNull();
+});

@@ -92,11 +92,15 @@ function offer(message: string, label: string, take: (wanted: AbortSignal) => Pr
     },
   });
 }
-const offerLook = (choice: Named, message: string, label: string) =>
+const offerLook = (choice: Named, message: string, label: string, retry = false) =>
   offer(message, label, async (wanted) => {
     try {
       const next = await load(choice, AbortSignal.any([wanted, AbortSignal.timeout(20_000)]));
-      if (!(await mayLeaveDocument()) || wanted.aborted) return next.dispose();
+      if (wanted.aborted || !(await mayLeaveDocument()) || wanted.aborted) return next.dispose();
+      if (retry) {
+        forgiveStarts(choice.look.url);
+        finish = recordStart(choice.look.url);
+      }
       forget(put(next));
     } catch (error) {
       if (!wanted.aborted) tell(`${choice.look.name} could not be shown. ${reasonOf(error)}`);
@@ -120,11 +124,7 @@ export async function startTheme(
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) return guard();
   if (keepsFailing(look.url)) {
     forget(put(undefined));
-    return offer(`Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', async (wanted) => {
-      if (!(await mayLeaveDocument()) || wanted.aborted) return;
-      forgiveStarts(look.url);
-      await startTheme(choice, { who, signal: AbortSignal.any([wanted, AbortSignal.timeout(20_000)]), late: () => false }).catch(reportFailedStart);
-    });
+    return offerLook(named, `Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', true);
   }
   const finished = recordStart(look.url);
   const wanted = whileWanted(signal);
