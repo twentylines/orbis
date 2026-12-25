@@ -236,6 +236,16 @@ impl Reset<'_> {
             files::save(&file, &journal)
         };
         let before = fs::read(&file).ok();
+        if accounts == Accounts::Remove && erasing.is_none() {
+            let cache = self.root.join("cache");
+            if cache.try_exists()? {
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    files::point()?;
+                    remove(&cache.join(format!("cache.sqlite{suffix}")))?;
+                }
+                files::certain(&cache.join("cache.sqlite"))?;
+            }
+        }
         write("prepared")?;
         let database = if lost { self.renew(id) } else { Ok(Renewed::Works) };
         let database = database.inspect_err(|_| {
@@ -346,8 +356,6 @@ impl Reset<'_> {
         }
         if accounts == Accounts::Remove {
             gone.extend(list.with_accounts.iter().map(|name| state.join(name)));
-            let cache = |end: &str| self.root.join(format!("cache/cache.sqlite{end}"));
-            gone.extend(["", "-wal", "-shm"].map(cache));
         }
         for path in gone {
             remove(&path)?;

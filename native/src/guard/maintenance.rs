@@ -1324,6 +1324,10 @@ mod tests {
         let once = |fault: Option<(usize, Fault)>| {
             let server = Server::new("cut");
             live_in(&server);
+            let cache = ["", "-wal", "-shm", "-journal"].map(|suffix| format!("cache/cache.sqlite{suffix}"));
+            for file in &cache {
+                server.write(file, "session:only-in-cache=77");
+            }
             if lost {
                 server.fake.refuse("psql", "invalid page in block 7");
                 let fake = server.fake.clone();
@@ -1361,6 +1365,15 @@ mod tests {
                 1,
                 "{fault:?} the old database is there once"
             );
+            if old[1] {
+                assert!(!journal(&server)["users"].as_array().unwrap().contains(&json!(77)));
+                for file in &cache {
+                    assert!(
+                        !server.root.join(file).exists(),
+                        "{fault:?} Core could reopen {file} before Sentinel resumes"
+                    );
+                }
+            }
             if !matches!(result, Some(Ok(()))) {
                 if journal(&server)["phase"].is_string() && journal(&server)["phase"] != "complete" {
                     assert_eq!(reset.pending(), Some(accounts), "{fault:?}");
