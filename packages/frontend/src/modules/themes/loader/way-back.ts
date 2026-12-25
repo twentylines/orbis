@@ -141,20 +141,36 @@ export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
 }
 
 /** Asks in the same place. Without an answer the look before comes back. The clock waits while somebody has unsaved work in the new look. */
-export function askToKeep({ name, seconds, waits, signal }: { name: string; seconds: number; waits: () => boolean; signal: AbortSignal }) {
+export function askToKeep({
+  name,
+  seconds,
+  waits,
+  signal,
+  preview,
+}: {
+  preview?: boolean;
+  name: string;
+  seconds: number;
+  waits: () => boolean;
+  signal: AbortSignal;
+}) {
   return new Promise<boolean>((resolve) => {
     const { box, shadow } = open();
     const panel = make('div', 'panel');
     panel.setAttribute('role', 'alertdialog');
     panel.tabIndex = -1;
-    const title = make('strong', '', `Keep ${name}?`);
+    const title = make('strong', '', preview ? name : `Keep ${name}?`);
     title.id = 'title';
     panel.setAttribute('aria-labelledby', title.id);
     const clock = make('p');
-    const actions = make('div', 'actions pair');
+    const actions = make('div', preview ? 'actions' : 'actions pair');
     let left = seconds;
     const tell = () => {
-      clock.textContent = waits() ? 'The look before comes back unless you keep this one.' : `The look before comes back in ${left} seconds.`;
+      clock.textContent = waits()
+        ? preview
+          ? 'Finish editing to return to your theme.'
+          : 'The look before comes back unless you keep this one.'
+        : `The look before comes back in ${left} seconds.`;
     };
     const done = (keep: boolean) => {
       signal.removeEventListener('abort', cancelled);
@@ -164,7 +180,7 @@ export function askToKeep({ name, seconds, waits, signal }: { name: string; seco
     const cancelled = () => done(false);
     actions.append(
       button('Go back', () => done(false)),
-      button('Keep', () => done(true), 'main'),
+      ...(preview ? [] : [button('Keep', () => done(true), 'main')]),
     );
     panel.append(title, clock, actions);
     box.append(panel);

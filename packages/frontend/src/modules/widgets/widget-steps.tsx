@@ -35,7 +35,15 @@ export function useWidgetSteps(first?: WidgetStep) {
 }
 
 /** `onLeave` says whether the widget may be used now or was only saved. */
-export function WidgetSteps({ steps, onLeave }: { steps: ReturnType<typeof useWidgetSteps>; onLeave: (used: boolean) => void }) {
+export function WidgetSteps({
+  steps,
+  onLeave,
+  digest,
+}: {
+  digest?: string | undefined;
+  steps: ReturnType<typeof useWidgetSteps>;
+  onLeave: (used: boolean) => void;
+}) {
   const { step, go, openFiles, error, refresh, used } = steps;
   return (
     <>
@@ -59,6 +67,7 @@ export function WidgetSteps({ steps, onLeave }: { steps: ReturnType<typeof useWi
         </Suspense>
       ) : step ? (
         <WidgetReview
+          digest={digest}
           id={step.id}
           onEdit={() => openFiles(() => loadFiles(step.id, 'draft'))}
           onDone={() => {

@@ -124,7 +124,7 @@ export class AssistantController {
   @Post('messages')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
-    return this.assistant.ask(person(request), body as typeof askSchema.infer);
+    return this.assistant.ask(person(request), body as typeof askSchema.infer, request.socket.localPort ?? 3000);
   }
 
   @Post('conversations/:id/stop')
@@ -136,6 +136,11 @@ export class AssistantController {
   @Post('conversations/:id/actions/:action')
   decideAssistantAction(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
     return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm);
+  }
+
+  @Post('conversations/:id/actions/:action/reviewed')
+  reviewed(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
+    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, true);
   }
 
   @Sse('conversations/:id/live')
