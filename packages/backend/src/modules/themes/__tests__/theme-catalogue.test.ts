@@ -10,8 +10,10 @@ import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { addVersion, publicKeyText, sealCatalogue } from '../theme-catalogue-writer';
-import { type Catalogue, ThemeCatalogueService } from '../theme-catalogue.service';
+import type { Catalogue } from '../theme-catalogue-schema';
+import { addVersion, sealCatalogue } from '../theme-catalogue-writer';
+import { ThemeCatalogueService } from '../theme-catalogue.service';
+import { publicKeyText } from '../theme-publication';
 import { ThemeStoreService } from '../theme-store.service';
 import { folder } from './theme-package.fixture';
 
@@ -22,13 +24,14 @@ let root: string;
 let shop: string;
 let key: KeyObject;
 let catalogue: Catalogue;
-const logger = { error: vi.fn(), warn: vi.fn() } as unknown as LoggerService;
+const logger = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() } as unknown as LoggerService;
+const config = { get: () => ({ dataDir: root }) } as unknown as ConfigurationService;
 
 const start = (address = pathToFileURL(path.join(shop, 'catalogue.json')).href) => {
   vi.stubEnv('ORBIS_THEME_CATALOGUE', address);
   vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', publicKeyText(key));
-  const store = new ThemeStoreService({ get: () => ({ dataDir: root }) } as unknown as ConfigurationService, logger);
-  return { store, service: new ThemeCatalogueService(store, logger) };
+  const store = new ThemeStoreService(config, logger);
+  return { store, service: new ThemeCatalogueService(config, store, logger) };
 };
 const publish = async (change: (value: Catalogue) => void = () => undefined, signer = key) => {
   catalogue.issue++;
@@ -57,8 +60,8 @@ afterEach(async () => {
 it('is not there unless one is configured', async () => {
   const { store } = start('');
   vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
-  const service = new ThemeCatalogueService(store, logger);
-  expect(await service.list()).toEqual({ available: false, problem: null, themes: [] });
+  const service = new ThemeCatalogueService(config, store, logger);
+  expect(await service.list()).toEqual({ available: false, problem: null, categories: [], themes: [] });
   await expect(service.install('hills')).rejects.toThrow('There is no theme store.');
 });
 
@@ -129,12 +132,14 @@ it('uses nothing of a store that is forged, older than before or damaged', async
   });
   await start().service.list();
   await fs.writeFile(path.join(shop, 'catalogue.json'), old);
-  expect(await start().service.list()).toMatchObject({ problem: expect.stringContaining('older list'), themes: [] });
+  const stopped = [{ id: 'hills', newest: null, problem: 'It was withdrawn: Harmful.' }];
+  expect(await start().service.list()).toMatchObject({ problem: expect.stringContaining('older list'), themes: stopped });
 
   await publish(undefined, generateKeyPairSync('ed25519').privateKey);
   const forged = start();
-  expect(await forged.service.list()).toMatchObject({ problem: expect.stringContaining('could not prove'), themes: [] });
-  await expect(forged.service.install('hills')).rejects.toThrow('could not prove');
+  expect(await forged.service.list()).toMatchObject({ problem: expect.stringContaining('could not prove'), themes: stopped });
+  await fs.rm(path.join(root, 'state/themes/store'), { recursive: true });
+  await expect(start().service.install('hills')).rejects.toThrow('could not prove');
 
   await fs.writeFile(path.join(shop, 'catalogue.json'), '<html>');
   expect(await start().service.list()).toMatchObject({ problem: 'The theme store cannot be reached. Try again later.' });
@@ -195,9 +200,9 @@ it.each([
 ])('stays off and says why when its settings are wrong: %s %s', async (address, publicKey, reason) => {
   const { store } = start(address);
   if (publicKey !== undefined) vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', publicKey);
-  const service = new ThemeCatalogueService(store, logger);
+  const service = new ThemeCatalogueService(config, store, logger);
   service.onApplicationBootstrap();
-  expect(await service.list()).toEqual({ available: false, problem: expect.stringContaining(reason), themes: [] });
+  expect(await service.list()).toEqual({ available: false, problem: expect.stringContaining(reason), categories: [], themes: [] });
   await expect(service.install('hills')).rejects.toThrow('The theme store is off.');
 });
 
@@ -245,7 +250,7 @@ it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow do
   }
 });
 
-it('passes the maintenance gate only on the two addresses that ask the store', async () => {
+it('passes the maintenance gate only on the addresses that ask the store', async () => {
   const held: string[] = [];
   for (const [method, address] of [
     ['GET', 'catalogue'],
@@ -254,6 +259,8 @@ it('passes the maintenance gate only on the two addresses that ask the store', a
     ['PUT', 'catalogue/withdrawn'],
     ['POST', 'catalogue'],
     ['GET', 'catalogue/hills'],
+    ['GET', `catalogue/hills/pictures/${'a'.repeat(64)}`],
+    ['GET', 'mine'],
   ] as const) {
     let finish = () => undefined as unknown;
     const response = {
@@ -272,7 +279,7 @@ it('passes the maintenance gate only on the two addresses that ask the store', a
     );
     finish();
   }
-  expect(held).toEqual(['DELETE catalogue', 'PUT catalogue/withdrawn', 'POST catalogue', 'GET catalogue/hills']);
+  expect(held).toEqual(['DELETE catalogue', 'PUT catalogue/withdrawn', 'POST catalogue', 'GET mine']);
 });
 
 it('installs nothing after a reset or with another sign-in than the download began with', async () => {

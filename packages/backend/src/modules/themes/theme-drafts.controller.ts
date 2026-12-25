@@ -1,0 +1,112 @@
+import { isRecord } from '@/common/values';
+import { AuthGuard } from '@/modules/auth/auth.guard';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Header,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+  Req,
+  Res,
+  UploadedFiles,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
+import { SHA256 } from '@/common/values';
+import { type } from 'arktype';
+import type { Request, Response } from 'express';
+import { harmless } from './harmless';
+import { ThemeDraftsService, type Version } from './theme-drafts.service';
+import { PackageProblem } from './theme-files';
+import { RefusedTheme } from './theme-store.service';
+import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
+import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
+
+const digest = type(SHA256);
+const approval = type({ digest }).onUndeclaredKey('reject');
+const author = (request: Request) => (request.dashboardSessionId ? ('person' as const) : ('ai' as const));
+function versionOf(version = 'installed'): Version {
+  if (version !== 'draft' && version !== 'installed') throw new BadRequestException('Ask for the version "draft" or "installed".');
+  return version;
+}
+
+@Controller('themes')
+@UseGuards(AuthGuard, ThemeAuthorGuard)
+export class ThemeDraftsController {
+  constructor(private readonly drafts: ThemeDraftsService) {}
+
+  @Get('drafts')
+  @Header('Cache-Control', 'private, no-store')
+  async list() {
+    return { drafts: await this.drafts.list() };
+  }
+
+  /** Text alone can come as JSON. Pictures, fonts and sounds that the theme already has stay then, because JSON cannot carry them. */
+  @Post('drafts')
+  @HttpCode(200)
+  @UseInterceptors(ThemeUpload)
+  async save(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
+    const { replaces, ...sent } = isRecord(body) ? body : {};
+    if (replaces !== undefined && !digest.allows(replaces)) throw new BadRequestException('"replaces" is the digest of the draft you have read.');
+    const files = await sentFiles(sent, uploads).catch((error) => {
+      throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
+    });
+    const complete = uploads?.length ? files : new Map([...(await this.drafts.assetsLike(files)), ...files]);
+    return this.drafts.save(complete, author(request), replaces);
+  }
+
+  /** The way out when the list of drafts cannot be read. */
+  @Delete('drafts')
+  @UseGuards(ThemeManagerGuard)
+  async discardAll() {
+    await this.drafts.discardAll();
+    return { discarded: true };
+  }
+
+  @Get('drafts/:id')
+  @Header('Cache-Control', 'private, no-store')
+  review(@Param('id') id: string) {
+    return this.drafts.review(id);
+  }
+
+  @Post('drafts/:id/approve')
+  @UseGuards(ThemeManagerGuard)
+  approve(@Param('id') id: string, @Body() body: unknown) {
+    const given = approval(body);
+    if (given instanceof type.errors) throw new BadRequestException('Look at the draft again, then install it.');
+    return this.drafts.approve(id, given.digest);
+  }
+
+  @Delete('drafts/:id')
+  async discard(@Req() request: Request, @Param('id') id: string) {
+    if (author(request) === 'ai' && (await this.drafts.list()).some((draft) => draft.id === id && draft.from === 'person'))
+      throw new ForbiddenException('A person saved this draft, so only a person can discard it.');
+    await this.drafts.discard(id);
+    return { discarded: true };
+  }
+
+  @Get('packages/:id')
+  async download(@Res() response: Response, @Param('id') id: string, @Query('version') version?: string) {
+    const pack = await this.drafts.package(id, versionOf(version));
+    response.set({
+      ...harmless,
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename="${pack.id}-${pack.version.replace(/[^\w.+-]/g, '') || 'draft'}.orbis"`,
+      'Cache-Control': 'private, no-store',
+    });
+    response.send(pack.bytes);
+  }
+
+  /** The texts as they are, and what else the package holds. */
+  @Get('packages/:id/files')
+  @Header('Cache-Control', 'private, no-store')
+  files(@Param('id') id: string, @Query('version') version?: string) {
+    return this.drafts.texts(id, versionOf(version));
+  }
+}

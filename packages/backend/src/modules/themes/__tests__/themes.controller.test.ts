@@ -281,3 +281,94 @@ describe('own sounds', () => {
     await call('get', '/api/themes/sounds/files/list.json', 'member').expect(404);
   });
 });
+
+describe('drafts', () => {
+  const texts = (id = 'hills', version = '1.0.0', more: Record<string, string> = {}) => ({
+    'theme.json': folder(id, version).get('theme.json')?.toString() ?? '',
+    'theme.css': folder(id, version).get('theme.css')?.toString() ?? '',
+    ...more,
+  });
+  const save = (person: Person, files: Record<string, string>, replaces?: string) =>
+    call('post', '/api/themes/drafts', person).send({ files, ...(replaces ? { replaces } : {}) });
+
+  it('are looked at by operators only, and installed by a person exactly as they were seen', async () => {
+    const saved = await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    expect(saved.body).toMatchObject({ saved: true, id: 'hills', ok: true, messages: [] });
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toEqual([]);
+
+    const { body: review } = await call('get', '/api/themes/drafts/hills', 'operator').expect(200);
+    expect(review).toMatchObject({ from: 'person', ok: true, installed: null, look: { id: 'hills', version: '1.0.0' } });
+    const look = await call('get', review.look.url, 'operator').expect(200);
+    expect(look.body.manifest.id).toBe('hills');
+    await call('get', look.body.assets['assets/hills.png'], 'operator').expect(200).expect('Content-Type', 'image/png');
+    await call('get', review.look.url, 'member').expect(404);
+    await call('get', review.look.url).expect(401);
+    for (const url of ['/api/themes/drafts', '/api/themes/drafts/hills', '/api/themes/packages/hills?version=draft'])
+      await call('get', url, 'member').expect(403);
+
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.0.1')).expect(200);
+    const late = await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest: review.digest }).expect(409);
+    expect(late.body.message).toContain('changed meanwhile');
+    const digest = (await call('get', '/api/themes/drafts/hills', 'operator')).body.digest;
+    for (const person of ['agent', 'member'] as const) await call('post', '/api/themes/drafts/hills/approve', person).send({ digest }).expect(403);
+    await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest }).expect(201);
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toMatchObject([{ id: 'hills', version: '1.0.1', source: 'file' }]);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toEqual([]);
+    await call('get', '/api/themes/drafts/hills', 'operator').expect(404);
+  });
+
+  it('can be written by an AI as text, which keeps the pictures and never writes over what a person did', async () => {
+    await install('hills');
+    const { body: first } = await save('agent', texts('hills', '1.1.0')).expect(200);
+    expect(first).toMatchObject({ saved: true, ok: true });
+    const read = await call('get', '/api/themes/packages/hills/files?version=draft', 'agent').expect(200);
+    expect(read.body).toMatchObject({ version: '1.1.0', digest: first.digest, others: [{ name: 'assets/hills.png', bytes: 33 }] });
+    expect(Object.keys(read.body.files)).toEqual(['theme.css', 'theme.json']);
+
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.2.0')).expect(200);
+    const refused = await save('agent', texts('hills', '1.3.0')).expect(409);
+    expect(refused.body.message).toContain('A person is working on a draft of "hills"');
+    await call('delete', '/api/themes/drafts/hills', 'agent').expect(403);
+    const { digest } = (await call('get', '/api/themes/drafts/hills', 'agent').expect(200)).body;
+    await save('agent', texts('hills', '1.3.0'), digest).expect(200);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toMatchObject([{ id: 'hills', version: '1.3.0', from: 'ai' }]);
+    await call('delete', '/api/themes/drafts/hills', 'agent').expect(200);
+    await call('delete', '/api/themes/drafts/hills', 'operator').expect(404);
+    await call('delete', '/api/themes/drafts', 'agent').expect(403);
+  });
+
+  it('keep mistakes that can be corrected, but cannot be installed with them', async () => {
+    const { body } = await save('agent', texts('hills', '1.0.0', { 'theme.css': '* { behavior: url(https://example.com/x) }' })).expect(200);
+    expect(body).toMatchObject({ saved: true, ok: false });
+    expect(body.messages.length).toBeGreaterThan(0);
+    const { body: review } = await call('get', '/api/themes/drafts/hills', 'operator').expect(200);
+    expect(review).toMatchObject({ ok: false, look: null });
+    await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest: review.digest }).expect(422);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toHaveLength(1);
+    expect((await save('agent', { 'theme.json': '{' }).expect(200)).body).toMatchObject({ saved: false });
+    const widget = {
+      'widget.json': '{ "api": 1, "id": "clock", "name": "Clock", "version": "1.0.0", "sizes": ["small"] }',
+      'template.html': '<p>hi</p>',
+    };
+    expect((await save('agent', widget).expect(200)).body).toMatchObject({ saved: false, messages: [{ message: 'This is a widget.' }] });
+    await save('agent', texts(), 'something').expect(400);
+  });
+
+  it('come back as the same pack file they went in as, and a damaged list can be cleared', async () => {
+    await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    const response = await call('get', '/api/themes/packages/hills?version=draft', 'operator').buffer().expect(200);
+    expect(response.headers['content-disposition']).toBe('attachment; filename="hills-1.0.0.orbis"');
+    expect(response.body.equals(orbisPackage('hills'))).toBe(true);
+    await call('get', '/api/themes/packages/hills', 'operator').expect(404);
+    await call('get', '/api/themes/packages/hills?version=other', 'operator').expect(400);
+    await install('lake');
+    expect((await call('get', '/api/themes/packages/lake', 'operator').buffer().expect(200)).body.equals(orbisPackage('lake'))).toBe(true);
+
+    await fs.writeFile(path.join(dataDir, 'state/themes/drafts/list.json'), '{');
+    const broken = await call('get', '/api/themes/drafts', 'operator').expect(503);
+    expect(broken.body.message).toContain('An operator can delete all drafts');
+    await call('delete', '/api/themes/drafts', 'operator').expect(200);
+    await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toHaveLength(1);
+  });
+});

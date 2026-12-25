@@ -1,0 +1,219 @@
+import { KeyedQueue } from '@/common/keyed-queue';
+import { absent, readPrivateFile } from '@/common/read-private-file';
+import { syncDirectory } from '@/common/sync-directory';
+import { sha256Hex } from '@/common/values';
+import { writePrivateFile } from '@/common/write-private-file';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { LoggerService } from '@/core/logger/logger.service';
+import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { type } from 'arktype';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { checkTheme, themeOf } from './theme-check';
+import { maximumPackage, readPackage, writePackage } from './theme-files';
+import { installedThemeSchema, maximumStored, themeIdSchema } from './theme-schemas';
+import { type LoadedTheme, lookAddress, readPart, ThemeStoreService } from './theme-store.service';
+
+export const maximumDrafts = 24;
+const draftSchema = type({
+  id: themeIdSchema,
+  name: 'string <= 60',
+  version: 'string <= 60',
+  digest: installedThemeSchema.get('digest'),
+  bytes: installedThemeSchema.get('bytes'),
+  ok: 'boolean',
+  from: "'person' | 'ai'",
+  at: installedThemeSchema.get('addedAt'),
+}).onUndeclaredKey('reject');
+export type ThemeDraft = typeof draftSchema.infer;
+const listSchema = type({ version: '1', drafts: draftSchema.array().atMostLength(maximumDrafts) }).onUndeclaredKey('reject');
+export type Version = 'draft' | 'installed';
+
+const LIST = 'list.json';
+const draftsFolder = (dataDir: string) => path.join(dataDir, 'state', 'themes', 'drafts');
+/** Drafts stay on this server, so a backup has to say that it goes without them. */
+export const hasDrafts = async (dataDir: string) => ((await fs.readdir(draftsFolder(dataDir)).catch(absent)) ?? []).some((name) => name !== LIST);
+const gone = () => new NotFoundException('This draft is no longer there.');
+const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
+
+/** Themes somebody works on. Nobody sees them before a person has looked at exactly these files and installed them. */
+@Injectable()
+export class ThemeDraftsService {
+  private readonly writes = new KeyedQueue();
+  private readonly loaded = new Map<string, Promise<LoadedTheme>>();
+
+  constructor(
+    private readonly config: ConfigurationService,
+    private readonly store: ThemeStoreService,
+    private readonly logger: LoggerService,
+  ) {}
+
+  private place(...names: string[]) {
+    return path.join(draftsFolder(this.config.get('directories').dataDir), ...names);
+  }
+  private packageFile(digest: string) {
+    return this.place(`${digest}.orbis`);
+  }
+
+  async list(): Promise<ThemeDraft[]> {
+    const found = await readPrivateFile(this.place(LIST), { maximum: 256 * 1024 }).catch(absent);
+    try {
+      return found ? listSchema.assert(JSON.parse(found.bytes.toString())).drafts : [];
+    } catch (error) {
+      this.logger.error('The list of theme drafts is damaged', error);
+      throw new ServiceUnavailableException('Orbis cannot read the list of theme drafts. An operator can delete all drafts to start again.');
+    }
+  }
+
+  private async find(id: string) {
+    const draft = (await this.list()).find((entry) => entry.id === id);
+    if (!draft) throw gone();
+    return draft;
+  }
+
+  private async bytes({ digest }: Pick<ThemeDraft, 'digest'>) {
+    const { bytes } = await readPrivateFile(this.packageFile(digest), { maximum: maximumPackage });
+    if (sha256Hex(bytes) !== digest) throw new ServiceUnavailableException('The files of this draft are damaged. Discard it and save it again.');
+    return bytes;
+  }
+
+  /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
+  async save(files: Map<string, Uint8Array>, from: ThemeDraft['from'], replaces?: string) {
+    const checked = checkTheme(files);
+    const { messages, ok } = checked;
+    const { id = '', name = '', version = '' } = checked.manifest ?? {};
+    // Without a usable name there is no place to keep it. Every other mistake can wait for the next edit.
+    if (checked.kind !== 'theme')
+      return {
+        saved: false as const,
+        messages: [{ ...start, file: 'widget.json', message: 'This is a widget.', fix: 'Save it as a widget draft.' }],
+      };
+    if (!themeIdSchema.allows(id)) return { saved: false as const, messages };
+    const { bytes } = writePackage(files);
+    if (bytes.length > maximumPackage)
+      return {
+        saved: false as const,
+        messages: [...messages, { ...start, message: 'The packed theme is larger than 32 MB.', fix: 'Save pictures smaller, for example as webp.' }],
+      };
+    const draft: ThemeDraft = { id, name: name || id, version, digest: sha256Hex(bytes), bytes: bytes.length, ok, from, at: Date.now() };
+    await this.writes.run('drafts', async () => {
+      const drafts = await this.list();
+      const before = drafts.find((entry) => entry.id === id);
+      if (from === 'ai' && before?.from === 'person' && before.digest !== replaces)
+        throw new ConflictException(
+          `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,
+        );
+      const others = drafts.filter((entry) => entry !== before);
+      if (others.length >= maximumDrafts) throw new ConflictException(`Orbis keeps up to ${maximumDrafts} theme drafts. Discard one first.`);
+      if (others.reduce((sum, entry) => sum + entry.bytes, bytes.length) > maximumStored)
+        throw new ConflictException(`All theme drafts together may take ${maximumStored / 1024 / 1024} MB. Discard one first.`);
+      if (await fs.mkdir(this.place(), { recursive: true, mode: 0o700 })) {
+        await syncDirectory(path.dirname(this.place()));
+        await syncDirectory(path.dirname(path.dirname(this.place())));
+      }
+      await writePrivateFile(this.packageFile(draft.digest), bytes);
+      await this.write([...others, draft]);
+    });
+    return { saved: true as const, id, name: draft.name, version, digest: draft.digest, ok, messages };
+  }
+
+  private async write(drafts: ThemeDraft[]) {
+    await writePrivateFile(this.place(LIST), `${JSON.stringify({ version: 1, drafts: drafts.sort((a, b) => (a.id < b.id ? -1 : 1)) })}\n`);
+    const kept = new Set([LIST, ...drafts.map(({ digest }) => `${digest}.orbis`)]);
+    for (const name of await fs.readdir(this.place())) if (!kept.has(name)) await fs.rm(this.place(name), { force: true });
+    for (const digest of this.loaded.keys()) if (!kept.has(`${digest}.orbis`)) this.loaded.delete(digest);
+  }
+
+  async discard(id: string) {
+    await this.writes.run('drafts', async () => {
+      const drafts = await this.list();
+      if (!drafts.some((entry) => entry.id === id)) throw gone();
+      await this.write(drafts.filter((entry) => entry.id !== id));
+    });
+  }
+
+  /** The way out when the list is damaged. */
+  async discardAll() {
+    await this.writes.run('drafts', () => fs.rm(this.place(), { recursive: true, force: true }));
+  }
+
+  private load({ digest }: ThemeDraft) {
+    const loading = this.loaded.get(digest) ?? this.bytes({ digest }).then((bytes) => this.store.assemble(digest, bytes));
+    this.loaded.set(digest, loading);
+    loading.catch(() => this.loaded.delete(digest));
+    return loading;
+  }
+
+  /** What a person looks at before the theme is installed. `look` is there as soon as it can be shown. */
+  async review(id: string) {
+    const draft = await this.find(id);
+    const files = await readPackage(await this.bytes(draft));
+    const { ok, messages, manifest } = checkTheme(files);
+    const installed = (await this.store.installed()).themes.find((theme) => theme.id === id);
+    return {
+      ...draft,
+      ok,
+      messages,
+      manifest,
+      installed: installed ? { version: installed.version, source: installed.source, same: installed.digest === draft.digest } : null,
+      look: ok ? lookAddress(draft, await this.load(draft)) : null,
+    };
+  }
+
+  /** Installs exactly what `digest` names, so a draft that was changed meanwhile does not slip through. */
+  async approve(id: string, digest: string) {
+    const draft = await this.find(id);
+    if (draft.digest !== digest) throw new ConflictException('This draft was changed meanwhile. Look at it again before you install it.');
+    const result = await this.store.install(await readPackage(await this.bytes(draft)), 'file');
+    await this.writes.run('drafts', async () => {
+      const drafts = await this.list();
+      await this.write(drafts.filter((entry) => entry.id !== id || entry.digest !== digest));
+    });
+    return result;
+  }
+
+  async file(digest: string, name: string) {
+    const draft = (await this.list()).find((entry) => entry.digest === digest);
+    const loaded = draft && (await this.load(draft).catch(() => null));
+    return loaded ? readPart(this.packageFile(digest), loaded, name).catch(absent) : null;
+  }
+
+  /** One pack file as it is, to keep, share or edit by hand. */
+  async package(id: string, version: Version): Promise<{ id: string; version: string; digest: string; bytes: Buffer }> {
+    if (version === 'draft') {
+      const draft = await this.find(id);
+      return { id, version: draft.version, digest: draft.digest, bytes: await this.bytes(draft) };
+    }
+    const known = await this.store.installed();
+    if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
+    const theme = known.themes.find((entry) => entry.id === id);
+    if (!theme) throw new NotFoundException('This theme is not installed.');
+    const bytes = await this.store.readPackageFile(theme.digest).catch((error) => {
+      this.logger.error(`The package of ${id} cannot be read`, error);
+      throw new ServiceUnavailableException(`The files of ${theme.name} are damaged. Install it again.`);
+    });
+    return { id, version: theme.version, digest: theme.digest, bytes };
+  }
+
+  async texts(id: string, version: Version) {
+    const { bytes, ...pack } = await this.package(id, version);
+    const files = [...(await readPackage(bytes))];
+    const isText = (name: string) => /\.(?:json|css|html|md|txt)$|^(?:README|LICEN[CS]E)$/i.test(name) && !name.startsWith('assets/');
+    return {
+      ...pack,
+      files: Object.fromEntries(files.filter(([name]) => isText(name)).map(([name, contents]) => [name, Buffer.from(contents).toString()])),
+      others: files.filter(([name]) => !isText(name)).map(([name, contents]) => ({ name, bytes: contents.byteLength })),
+    };
+  }
+
+  /** The pictures, fonts and sounds of the theme these files belong to, for whoever can only send text. */
+  async assetsLike(files: Map<string, Uint8Array>) {
+    const id = themeOf(checkTheme(files))?.id;
+    if (!id || !themeIdSchema.allows(id)) return new Map<string, Uint8Array>();
+    const before = await this.package(id, 'draft')
+      .catch(() => this.package(id, 'installed'))
+      .catch(() => null);
+    const kept = before ? await readPackage(before.bytes) : new Map<string, Uint8Array>();
+    return new Map([...kept].filter(([name]) => name.startsWith('assets/')));
+  }
+}

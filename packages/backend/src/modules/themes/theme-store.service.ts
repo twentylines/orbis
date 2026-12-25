@@ -32,14 +32,36 @@ import { type Choice, choiceSchema, type InstalledTheme, maximumStored, maximumT
 type Asset = Place & { type: string };
 export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
 export type Problem = { name: string; reason: string };
-export type Current = Choice & { look: { id: string; name: string; version: string; api: number; url: string } | null; problem?: Problem };
+export type Current = Choice & { look: ReturnType<typeof lookAddress> | null; problem?: Problem };
 
 export const filesUrl = (digest: string, file: string) => `/api/themes/files/${digest}/${file}`;
 const lookName = (hash: string) => `look.${hash}.json`;
+export const lookAddress = ({ digest }: Pick<InstalledTheme, 'digest'>, { manifest: { id, name, version, api }, lookHash }: LoadedTheme) => ({
+  id,
+  name,
+  version,
+  api,
+  url: filesUrl(digest, lookName(lookHash)),
+});
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
+
+/** The look, or one picture, font or sound, read out of its package. */
+export async function readPart(file: string, loaded: LoadedTheme, name: string): Promise<{ bytes: Buffer; type: string } | null> {
+  if (name === lookName(loaded.lookHash)) return { bytes: loaded.look, type: 'application/json; charset=utf-8' };
+  const asset = loaded.assets.get(name);
+  if (!asset) return null;
+  const handle = await fs.open(file);
+  try {
+    const bytes = Buffer.alloc(asset.bytes);
+    const { bytesRead } = await handle.read(bytes, 0, asset.bytes, asset.at);
+    return bytesRead === asset.bytes ? { bytes, type: asset.type } : null;
+  } finally {
+    await handle.close();
+  }
+}
 
 /** The colour variants a theme offers, if this contract version knows them. */
 const schemesOf = (manifest: ThemeManifest) =>
@@ -279,8 +301,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     };
   }
 
-  private async read(digest: string): Promise<LoadedTheme> {
-    const { files, checked, manifest } = await this.open(await this.readPackageFile(digest));
+  private async read(digest: string) {
+    return this.assemble(digest, await this.readPackageFile(digest));
+  }
+
+  /** What a browser gets of a package that is kept under this digest. */
+  async assemble(digest: string, bytes: Buffer): Promise<LoadedTheme> {
+    const { files, checked, manifest } = await this.open(bytes);
     if (!checked.ok) throw new RefusedTheme(checked.messages);
     const { places } = writePackage(files);
     const assets = new Map<string, Asset>();
@@ -337,11 +364,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (!theme) return { ...noChoice, look: null };
     const loaded = await this.load(theme);
     if ('reason' in loaded) return { ...choice, look: null, problem: { name: theme.name, reason: loaded.reason } };
-    const { id, name, version, api } = loaded.manifest;
     return {
       ...choice,
       scheme: choice.scheme !== null && schemesOf(loaded.manifest).includes(choice.scheme) ? choice.scheme : null,
-      look: { id, name, version, api, url: filesUrl(theme.digest, lookName(loaded.lookHash)) },
+      look: lookAddress(theme, loaded),
     };
   }
 
@@ -354,17 +380,6 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     const theme = (await this.installed()).themes.find((entry) => entry.digest === digest);
     if (!theme || (!signedIn && (await this.choice('sign-in')).theme !== theme.id)) return null;
     const loaded = await this.load(theme);
-    if ('reason' in loaded) return null;
-    if (name === lookName(loaded.lookHash)) return { bytes: loaded.look, type: 'application/json; charset=utf-8' };
-    const asset = loaded.assets.get(name);
-    if (!asset) return null;
-    const handle = await fs.open(this.packageFile(digest));
-    try {
-      const bytes = Buffer.alloc(asset.bytes);
-      const { bytesRead } = await handle.read(bytes, 0, asset.bytes, asset.at);
-      return bytesRead === asset.bytes ? { bytes, type: asset.type } : null;
-    } finally {
-      await handle.close();
-    }
+    return 'reason' in loaded ? null : readPart(this.packageFile(digest), loaded, name);
   }
 }

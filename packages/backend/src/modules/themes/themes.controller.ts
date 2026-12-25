@@ -10,9 +10,11 @@ import {
   Get,
   Header,
   HttpCode,
+  NotFoundException,
   Param,
   Post,
   Put,
+  Query,
   Req,
   Res,
   ServiceUnavailableException,
@@ -28,8 +30,9 @@ import type { Request, Response } from 'express';
 import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { harmless } from './harmless';
+import { ThemeDraftsService } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
-import { withdrawnSchema } from './theme-schemas';
+import { versionSchema, withdrawnSchema } from './theme-schemas';
 import { filesUrl, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
@@ -40,6 +43,8 @@ function person(request: Request) {
 }
 const isSignedIn = (request: Request) => Boolean(request.user) && request.authMethod !== 'forward-auth';
 const withdrawal = type({ reason: withdrawnSchema.get('reason').or('null') }).onUndeclaredKey('reject');
+
+const wanted = type({ 'version?': versionSchema }).onUndeclaredKey('reject');
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 function verdict(messages: Message[], ok: boolean) {
@@ -54,6 +59,7 @@ function verdict(messages: Message[], ok: boolean) {
 export class ThemesController {
   constructor(
     private readonly store: ThemeStoreService,
+    private readonly drafts: ThemeDraftsService,
     private readonly catalogue: ThemeCatalogueService,
     private readonly auth: AuthService,
   ) {}
@@ -144,18 +150,38 @@ export class ThemesController {
   @Get('catalogue')
   @UseGuards(AuthGuard, ThemeManagerGuard)
   @Header('Cache-Control', 'private, no-store')
-  readCatalogue() {
-    return this.catalogue.list();
+  readCatalogue(@Query('search') search?: string, @Query('category') category?: string) {
+    return this.catalogue.list({ search: String(search ?? ''), ...(category ? { category: String(category) } : {}) });
+  }
+
+  @Get('catalogue/:id')
+  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @Header('Cache-Control', 'private, no-store')
+  details(@Param('id') id: string) {
+    return this.catalogue.details(id);
+  }
+
+  @Get('catalogue/:id/pictures/:sha256')
+  @SkipThrottle()
+  @UseGuards(AuthGuard, ThemeManagerGuard)
+  async picture(@Res() response: Response, @Param('id') id: string, @Param('sha256') sha256: string) {
+    const found = await this.catalogue.picture(id, sha256);
+    if (!found) throw new NotFoundException('This picture is not there.');
+    response.set({ ...harmless, 'Content-Type': found.type, 'Cache-Control': 'private, max-age=31536000, immutable' });
+    response.send(found.bytes);
   }
 
   @Post('catalogue/:id')
   @UseGuards(AuthGuard, ThemeManagerGuard)
-  async installFromCatalogue(@Req() request: Request, @Param('id') id: string) {
+  async installFromCatalogue(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const given = wanted(body ?? {});
+    if (given instanceof type.errors) throw new BadRequestException('Choose one of the versions of this theme.');
     const before = await this.auth.operatorActionContext(request);
-    return this.catalogue.install(id, async () => {
+    const confirm = async () => {
       if (!sameJson(before, await this.auth.operatorActionContext(request)))
         throw new ConflictException('Your sign-in changed, so nothing was installed. Try again.');
-    });
+    };
+    return this.catalogue.install(id, confirm, given.version);
   }
 
   /** For a lost record of withdrawals. Themes stay off until an operator allows each of them again. */
@@ -172,7 +198,9 @@ export class ThemesController {
   @SkipThrottle()
   async file(@Req() request: Request, @Res() response: Response, @Param('digest') digest: string, @Param('file') file: string | string[]) {
     const signedIn = isSignedIn(request);
-    const found = await this.store.file(digest, [file].flat().join('/'), signedIn);
+    const name = [file].flat().join('/');
+    const found =
+      (await this.store.file(digest, name, signedIn)) ?? (signedIn && request.user?.operator === true ? await this.drafts.file(digest, name) : null);
     // Without a session every other address answers the same, whether there is something or not.
     response.set(harmless);
     if (!found) {
