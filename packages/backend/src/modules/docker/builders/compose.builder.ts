@@ -137,6 +137,8 @@ type NormalizedComposeService = DynamicComposeSchemaYaml['services'][string] & {
   labels: Record<string, string | number | boolean>;
 };
 
+type UmbrelRuntime = { requires_auth?: boolean; requires_https?: boolean; public_paths?: string[]; aliases?: Record<string, string[]> };
+
 const appNetwork = () => process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
 
 export class DockerComposeBuilder {
@@ -170,6 +172,7 @@ export class DockerComposeBuilder {
     appUrn: AppUrn,
     hasMultipleServices: boolean,
     privateAliases?: string[],
+    publicPaths?: string[],
   ) => {
     const { appName, appStoreId } = extractAppUrn(appUrn);
 
@@ -214,6 +217,7 @@ export class DockerComposeBuilder {
           domain: form.domain,
           enableAuth: form.enableAuth,
           localSubdomain: form.localSubdomain,
+          publicPaths,
         })
           .addExposedLabels()
           .addExposedLocalLabels();
@@ -239,7 +243,9 @@ export class DockerComposeBuilder {
     architecture?: string,
     appInfo?: (Pick<AppInfo, 'port'> & Partial<Pick<AppInfo, 'form_fields'>>) | null,
   ) => {
-    const umbrel = input['x-orbis-umbrel'] as { requires_auth?: boolean } | undefined;
+    const umbrel = input['x-orbis-umbrel'] as UmbrelRuntime | undefined;
+    if (umbrel?.requires_https && (form.openPort === true || (!form.exposedLocal && !form.exposed)))
+      throw new Error('This Umbrel application requires a secure Orbis proxy with direct port access disabled.');
     if (umbrel?.requires_auth && (form.enableAuth !== true || form.openPort === true || (!form.exposedLocal && !form.exposed))) {
       throw new Error('This Umbrel application requires an authenticated Orbis proxy with direct port access disabled.');
     }
@@ -256,7 +262,7 @@ export class DockerComposeBuilder {
       const rename = (name: string) => `${prefix}${name}`;
       inputCopy.services = Object.fromEntries(
         Object.entries(inputCopy.services).map(([name, service]) => {
-          privateAliases.set(rename(name), [name, `${appName}_${name}_1`]);
+          privateAliases.set(rename(name), [...new Set([name, `${appName}_${name}_1`, ...(umbrel.aliases?.[name] ?? [])])]);
           if (Array.isArray(service.depends_on)) service.depends_on = service.depends_on.map((dependency) => rename(String(dependency)));
           else if (service.depends_on && typeof service.depends_on === 'object')
             service.depends_on = Object.fromEntries(
@@ -294,7 +300,7 @@ export class DockerComposeBuilder {
       const service = inputCopy.services[serviceName];
       if (!service) continue;
 
-      const built = this.buildService(service, publicationForm, appUrn, hasMultipleServices, privateAliases.get(serviceName));
+      const built = this.buildService(service, publicationForm, appUrn, hasMultipleServices, privateAliases.get(serviceName), umbrel?.public_paths);
 
       if (built.labels) {
         built.labels = interpolateLabels(built.labels, appId);

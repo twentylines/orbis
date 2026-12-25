@@ -45,6 +45,19 @@ const web = (fields: Record<string, unknown>) => ({
   ...definition,
   services: { ...definition.services, web: { ...definition.services.web, ...fields } },
 });
+const proxied = (environment: Record<string, string>) => ({
+  ...definition,
+  services: { ...definition.services, app_proxy: { environment: { ...definition.services.app_proxy.environment, ...environment } } },
+});
+const packaged = (files: Record<string, string>, compose: unknown = definition, metadata: unknown = manifest) =>
+  translateUmbrelApp({
+    manifest: stringify(metadata),
+    compose: stringify(compose),
+    urn,
+    revision: 'assets',
+    files: new Map(Object.entries(files).map(([name, text]) => [name, Buffer.from(text)])),
+  });
+const reasons = (result: ReturnType<typeof translate>) => result.info.compatibility?.reasons ?? [];
 const protectedForm = { openPort: false, enableAuth: true, exposedLocal: true };
 
 describe('Umbrel package translation', () => {
@@ -71,18 +84,37 @@ describe('Umbrel package translation', () => {
     expect(main.networks.recipe_umbrel_network.aliases).toEqual(['web', 'recipe_web_1']);
     expect(main.networks.tipi_main_network).not.toHaveProperty('aliases');
   });
-  it('does not silently break upstream public endpoints by protecting an authentication whitelist', () => {
-    const result = translate({
-      ...definition,
-      services: {
-        ...definition.services,
-        app_proxy: { environment: { ...definition.services.app_proxy.environment, PROXY_AUTH_WHITELIST: '/api/public/*' } },
-      },
-    });
-    expect(result.info.available).toBe(false);
-    expect(result.info.compatibility?.reasons.join(' ')).toContain('per-path routing');
-    expect(result.compose).toBeNull();
+  it('opens only the paths that the app excepts from the sign-in', () => {
+    const result = translate(proxied({ PROXY_AUTH_WHITELIST: '/api/public/*, /health,/feed*' }));
+    if (!result.compose) throw new Error('Expected supported Compose');
+    const output = parse(new DockerComposeBuilder().getDockerCompose(result.compose, protectedForm, urn, '10.0.0.0/24'));
+    const { labels } = output.services[Object.keys(output.services)[0] ?? ''];
+    const open = 'traefik.http.routers.recipe-umbrel-local-public';
+    expect(labels['traefik.http.routers.recipe-umbrel-local.middlewares']).toBe('runtipi');
+    expect(labels[`${open}.middlewares`]).toBeUndefined();
+    expect(labels[`${open}.entrypoints`]).toBe('websecure');
+    const [, paths, guard = ''] =
+      /^Host\(`recipe-umbrel\.\$\{LOCAL_DOMAIN\}`\) && \((.*)\) && !PathRegexp\(`\(\?i\)(.*)`\)$/.exec(labels[`${open}.rule`]) ?? [];
+    expect(paths).toBe('PathPrefix(`/api/public/`) || Path(`/health`) || PathPrefix(`/feed`)');
+    const ambiguous = new RegExp(guard.replaceAll('$$', '$'), 'i');
+    for (const url of [
+      '/api/public/../admin',
+      '/api/public/..',
+      '/api/public//admin',
+      '/api/public/%2E%2e/admin',
+      '/api/public/a\\b',
+      '/api/public/a;b',
+      '/api/public/a%2Fb',
+    ])
+      expect(ambiguous.test(url)).toBe(true);
+    for (const url of ['/api/public/v1/items', '/health', '/feed.xml', '/api/public/.well-known/a..b']) expect(ambiguous.test(url)).toBe(false);
   });
+  it.each(['*', '/*', '/api/`) || PathPrefix(`/', '/api/../admin', '/a?b'])(
+    'refuses a sign-in exception that would open more than a path: %s',
+    (value) => {
+      expect(translate(proxied({ PROXY_AUTH_WHITELIST: value })).info.compatibility?.supported).toBe(false);
+    },
+  );
   it('ignores a redundant whitelist when the upstream gateway explicitly adds no authentication', () => {
     const result = translate({
       ...definition,
@@ -164,16 +196,170 @@ describe('Umbrel package translation', () => {
   });
   it.each([
     { dependencies: ['bitcoin'] },
-    { permissions: ['GPU'] },
-    { folderAccess: [{ id: 'files' }] },
-    { environment: [{ name: 'TZ' }] },
-    { implements: ['bitcoin'] },
+    { permissions: ['CAMERA'] },
+    { folderAccess: [{ id: 'files', mounts: [{ service: 'web', targetPath: '/media' }] }] },
     { torOnly: true },
-    { manifestVersion: 2 },
-    { requiresHttps: true },
+    { manifestVersion: 3 },
+    { nativeTlsHostnameSuffixes: ['local'] },
     { storage: { dataRoot: 'outside' } },
+    { disabled: true },
+    { deterministicPassword: true },
+    { newPlatformFeature: true },
   ])('rejects untranslated platform contracts %j', (fields) => {
     expect(translate(definition, { ...manifest, ...fields }).info.compatibility?.supported).toBe(false);
+  });
+  it.each([
+    { manifestVersion: 1.1 },
+    { manifestVersion: '1.2' },
+    { manifestVersion: 2, storage: { dataRoot: 'data' }, environment: [{ name: 'TZ' }], widgets: [], backupIgnore: ['cache'] },
+    { permissions: ['GPU'] },
+    { implements: ['bitcoin'] },
+    { developer: 3301 },
+    { folderAccess: [{ id: 'files', mounts: [{ service: 'web', targetPath: '/app/data' }] }] },
+  ])('accepts newer packages that ask for nothing Orbis lacks %j', (fields) => {
+    expect(reasons(translate(definition, { ...manifest, ...fields }))).toEqual([]);
+  });
+  it('names every reason at once', () => {
+    const result = translate(web({ privileged: true, devices: ['/dev/dri'], network_mode: 'host' }), { ...manifest, dependencies: ['bitcoin'] });
+    expect(reasons(result)).toEqual([
+      'Needs full control of the server (privileged container).',
+      'Needs direct access to a device of the server.',
+      'Needs the network of the server or of another container.',
+      'Needs the Umbrel app bitcoin.',
+    ]);
+    expect(result.info.available).toBe(false);
+  });
+  it('publishes extra ports but never the web page past the sign-in or a port of the server', () => {
+    const extra = translate(web({ ports: ['2222:22', '127.0.0.1:7000:7000', '6881-6882:6881-6882/udp'] }));
+    expect(extra.compose?.services.web?.ports).toEqual(['2222:22', '127.0.0.1:7000:7000', '6881-6882:6881-6882/udp']);
+    expect(reasons(translate(web({ ports: ['9925:9000'] })))).toEqual(['Opens its web page past the sign-in.']);
+    expect(reasons(translate(web({ ports: ['9000-9999:9000-9999'] })))).toEqual(['Opens its web page past the sign-in.']);
+    expect(reasons(translate(web({ ports: ['443:8443'] })))).toEqual(['Needs port 443, which the server uses itself.']);
+    for (const value of ['9000', '0.0.0.0:1:1', '10-12:10-11', '3000-9000:3000-9000', '${PORT}:1', '70000:1'])
+      expect(reasons(translate(web({ ports: [value] })))).toHaveLength(1);
+  });
+  it('opens an app without its own gateway at the port it publishes', () => {
+    const direct = { services: { web: { ...definition.services.web, ports: ['9925:8080', '5353:53/udp'] } } };
+    const result = translate(direct);
+    expect(result.compose?.services.web).toMatchObject({ 'x-runtipi': { is_main: true, internal_port: 8080 }, ports: ['5353:53/udp'] });
+    expect(result.info.compatibility?.requires_auth).toBe(false);
+    expect(reasons(translate({ services: { web: definition.services.web } }))).toEqual(['Has no web address that Orbis can open.']);
+  });
+  it('requires a secure address where the app does', () => {
+    const result = translate(proxied({ PROXY_AUTH_ADD: 'false' }), { ...manifest, requiresHttps: true });
+    const compose = result.compose;
+    if (!compose) throw new Error('Expected supported Compose');
+    expect(result.info.compatibility).toMatchObject({ requires_auth: false, requires_https: true });
+    for (const form of [{ openPort: true, exposedLocal: true }, {}]) {
+      expect(() => assertUmbrelRuntimeAccess(result.info, form)).toThrow(/secure connection/);
+      expect(() => new DockerComposeBuilder().getDockerCompose(compose, form, urn, '10.0.0.0/24')).toThrow(/secure/);
+    }
+    expect(() => assertUmbrelRuntimeAccess(result.info, { exposedLocal: true })).not.toThrow();
+  });
+  it('follows the address that Orbis gives the app', () => {
+    const value = (text: string) => translate(web({ environment: { VALUE: text } })).compose?.services.web?.environment;
+    expect(value('http://${DEVICE_DOMAIN_NAME}:9925/login')).toEqual({ VALUE: '${APP_PROTOCOL}://${APP_DOMAIN}/login' });
+    expect(value('http://$DEVICE_DOMAIN_NAME:9925,http://umbrel.local:9925')).toEqual({ VALUE: '${APP_PROTOCOL}://${APP_DOMAIN}' });
+    expect(value('${DEVICE_DOMAIN_NAME}:${APP_PROXY_PORT}')).toEqual({ VALUE: '${APP_DOMAIN}' });
+    expect(value('${DEVICE_DOMAIN_NAME}')).toEqual({ VALUE: '${APP_HOST}' });
+    for (const text of ['http://${DEVICE_DOMAIN_NAME}:3000', 'http://${DEVICE_DOMAIN_NAME}', 'files.${DEVICE_DOMAIN_NAME}'])
+      expect(reasons(translate(web({ environment: { VALUE: text } })))).toEqual(['Opens a second web address that Orbis cannot route.']);
+  });
+  it('shares only the downloads folder', () => {
+    const result = translate(web({ volumes: ['${UMBREL_ROOT}/data/storage/downloads/music:/music:ro'] }));
+    expect(result.compose?.services.web?.volumes).toEqual(['${ROOT_FOLDER_HOST}/media/downloads/music:/music:ro']);
+    expect(result.sharedFolders).toEqual(['downloads/music']);
+    for (const source of ['downloads/../../..', 'photos', 'downloads-private', 'downloads/$NAME'])
+      expect(translate(web({ volumes: [`\${UMBREL_ROOT}/data/storage/${source}:/music`] })).info.available).toBe(false);
+  });
+  it.each([
+    [{ security_opt: ['no-new-privileges:true'], cap_add: ['NET_BIND_SERVICE'], cpu_shares: 512, ulimits: { nofile: 1024 } }, true],
+    [{ logging: { driver: 'json-file' }, stop_signal: 'SIGINT', deploy: { resources: { limits: { memory: '1G' } } } }, true],
+    [{ extra_hosts: ['host.docker.internal:host-gateway'], privileged: false }, true],
+    [{ security_opt: ['seccomp:unconfined'] }, false],
+    [{ cap_add: ['NET_ADMIN'] }, false],
+    [{ deploy: { resources: { reservations: { devices: [{ driver: 'nvidia' }] } } } }, false],
+    [{ extra_hosts: ['umbrel:10.21.0.1'] }, false],
+    [{ networks: { default: { ipv4_address: '10.21.21.5' } } }, false],
+    [{ restart: 'no' }, false],
+    [{ environment: { NODE: 'bitcoin_bitcoind_1' } }, false],
+    [{ environment: { PROXY: '10.21.0.0/16' } }, false],
+  ])('separates harmless container options from risky ones %j', (fields, supported) => {
+    expect(translate(web(fields)).info.available).toBe(supported);
+  });
+  it('keeps the extra names of a container on the network of the app only', () => {
+    const result = translate(web({ container_name: 'recipe-web', networks: { default: { aliases: ['recipes'] } } }));
+    if (!result.compose) throw new Error('Expected supported Compose');
+    const output = parse(new DockerComposeBuilder().getDockerCompose(result.compose, protectedForm, urn, '10.0.0.0/24'));
+    const main = output.services[Object.keys(output.services)[0] ?? ''];
+    expect(main.networks.recipe_umbrel_network.aliases).toEqual(['web', 'recipe_web_1', 'recipe-web', 'recipes']);
+    expect(main).not.toHaveProperty('container_name');
+  });
+  it('reads the constants and secrets of an exports script without running it', () => {
+    const script = [
+      '# Secrets',
+      'app_entropy_identifier="app-recipe-seed"',
+      'export APP_RECIPE_DB="recipes"',
+      'export APP_RECIPE_KEY=$(derive_entropy "${app_entropy_identifier}-key" | head -c32)',
+      'export APP_RECIPE_URL="postgres://user:${APP_RECIPE_KEY}@db/${APP_RECIPE_DB}"',
+    ].join('\n');
+    const source = web({ environment: { URL: '${APP_RECIPE_URL}', KEY: '$APP_RECIPE_KEY', MODE: '${APP_MODE:-light}' } });
+    const result = packaged({ 'exports.sh': script }, source);
+    expect(reasons(result)).toEqual([]);
+    const [field] = result.info.form_fields;
+    expect(result.info.form_fields).toHaveLength(1);
+    expect(field).toMatchObject({ type: 'random', min: 32, encoding: 'hex' });
+    const secret = `\${${field?.env_variable}}`;
+    expect(result.compose?.services.web?.environment).toEqual({ URL: `postgres://user:${secret}@db/recipes`, KEY: secret, MODE: 'light' });
+  });
+  it.each([
+    'export KEY=$(cat /etc/shadow)',
+    'export KEY=`id`',
+    'export KEY="$(derive_entropy a | sha256sum)"',
+    'if true; then export KEY=1; fi',
+    'export KEY=a; curl example.com',
+    'export KEY="${UMBREL_ROOT}/x"',
+    'export A=$(derive_entropy "one" | head -c 16)\nexport B=$(derive_entropy "one" | head -c 32)',
+    'export KEY=$(derive_entropy "app-recipe-seed-APP_PASSWORD")',
+  ])('refuses an exports script it does not fully understand: %s', (script) => {
+    expect(reasons(packaged({ 'exports.sh': script }))).toEqual(['Reads server details with an Umbrel script that Orbis does not run.']);
+  });
+  it('accepts a hook only if it prepares folders that the app mounts', () => {
+    const hook = (body: string) => reasons(packaged({ 'hooks/pre-start': `#!/usr/bin/env bash\nset -euo pipefail\n${body}\n` }));
+    expect(
+      hook('DIR="$(readlink -f $(dirname "${BASH_SOURCE[0]}")/..)/data"\n[ ! -d "${DIR}" ] && mkdir -p "${DIR}" && chown -R 1000:1000 "${DIR}"'),
+    ).toEqual([]);
+    for (const body of [
+      'mkdir -p "${APP_DATA_DIR}/other"',
+      'chown 1000:1000 "${APP_DATA_DIR}/data/../../.."',
+      'rm -rf "${APP_DATA_DIR}/data"',
+      'mkdir -p "${APP_DATA_DIR}/data" ; id',
+    ])
+      expect(hook(body)).toEqual(['Runs Umbrel setup scripts that Orbis does not run.']);
+  });
+  it('seeds packaged files below the data of the app', () => {
+    const mounts = web({ volumes: ['${APP_DATA_DIR}/nginx.conf:/etc/nginx.conf:ro', '${APP_DATA_DIR}/cache:/cache'] });
+    const result = packaged({ 'nginx.conf': 'server {}' }, mounts);
+    expect(result.files).toEqual(['nginx.conf']);
+    expect(result.compose?.services.web?.volumes).toEqual([
+      '${APP_DATA_DIR}/data/umbrel-files/nginx.conf:/etc/nginx.conf:ro',
+      '${APP_DATA_DIR}/cache:/cache',
+    ]);
+    expect(packaged({ 'nginx.conf': 'changed' }, mounts).info.catalog_revision).not.toBe(result.info.catalog_revision);
+    expect(reasons(packaged({ 'nginx.conf.template': '' }, mounts))).toEqual(['Reads a settings file that Umbrel builds from a template.']);
+    for (const name of ['', '/', '/app.env', '/docker-compose.yml', '/hooks', '/./app.env'])
+      expect(translate(web({ volumes: [`\${APP_DATA_DIR}${name}:/x`] })).info.available).toBe(false);
+  });
+  it('lets the user choose a password that Umbrel would have shown', () => {
+    const source = web({ environment: { ADMIN: '${APP_PASSWORD}' } });
+    const shown = translate(source, { ...manifest, deterministicPassword: true, defaultUsername: 'admin' });
+    expect(shown.info.form_fields).toEqual([
+      expect.objectContaining({ type: 'password', required: true, min: 12, hint: 'You sign in to the app as admin with this password.' }),
+    ]);
+    expect(translate(source).info.form_fields[0]?.type).toBe('random');
+    expect(translate(definition, { ...manifest, defaultUsername: 'root', defaultPassword: 'letmein' }).info.description).toContain(
+      '**First sign-in:** user `root`, password `letmein`',
+    );
   });
   it('rewrites internal aliases, preserves escaped variables and generates isolated secrets', () => {
     const source = web({
@@ -391,6 +577,37 @@ describe('Umbrel catalog integration', () => {
     expect((await store.getAppUpdateInfo(urn)).latestVersion).toBe(1);
     await write(path.join(repository, 'data', 'initial.txt'), 'changed scaffold');
     expect((await store.getAppUpdateInfo(urn)).latestVersion).toBe(2);
+    await write(path.join(repository, 'umbrel-app.yml'), stringify({ ...manifest, disabled: true }));
+    expect((await store.getAppUpdateInfo(urn)).latestVersion).toBe(0);
+  });
+  it('brings new files and folders of an update without following links or changing existing ones', async () => {
+    const { store, repository } = managers();
+    const { appDataDir } = store.getAppPaths(urn);
+    await packageFiles(repository);
+    const volumes = ['${APP_DATA_DIR}/a.conf:/a:ro', '${APP_DATA_DIR}/conf/b.conf:/b:ro', '${UMBREL_ROOT}/data/storage/downloads:/downloads'];
+    await write(path.join(repository, 'docker-compose.yml'), stringify(web({ volumes })));
+    await write(path.join(repository, 'a.conf'), 'new a');
+    await write(path.join(repository, 'conf', 'b.conf'), 'new b');
+    const downloads = path.join(DATA_DIR, 'media', 'downloads');
+    await fs.promises.mkdir(path.join(downloads, 'complete'), { recursive: true, mode: 0o755 });
+
+    await store.stageAppUpdate(urn, path.join(DATA_DIR, 'fresh'));
+    expect(fs.existsSync(appDataDir)).toBe(false);
+    expect(await fs.promises.readFile(path.join(DATA_DIR, 'fresh', 'data', 'umbrel-files', 'conf', 'b.conf'), 'utf8')).toBe('new b');
+    for (const folder of [downloads, path.join(downloads, 'complete')]) expect((await fs.promises.stat(folder)).mode & 0o777).toBe(0o777);
+
+    const files = path.join(appDataDir, 'data', 'umbrel-files');
+    await write(path.join(files, 'a.conf'), 'edited by the user');
+    await store.stageAppUpdate(urn, path.join(DATA_DIR, 'update'));
+    expect(await fs.promises.readFile(path.join(files, 'a.conf'), 'utf8')).toBe('edited by the user');
+    expect(await fs.promises.readFile(path.join(files, 'conf', 'b.conf'), 'utf8')).toBe('new b');
+
+    const outside = path.join(DATA_DIR, 'outside');
+    await fs.promises.mkdir(outside);
+    await fs.promises.rm(path.join(files, 'conf'), { recursive: true });
+    await fs.promises.symlink(outside, path.join(files, 'conf'));
+    await expect(store.stageAppUpdate(urn, path.join(DATA_DIR, 'linked'))).rejects.toThrow('is not a normal folder');
+    expect(await fs.promises.readdir(outside)).toEqual([]);
   });
   it.each(['exports.sh', 'hooks/pre-install'])('refuses hooks without deleting installed state: %s', async (hook) => {
     const { store, installed, repository } = managers();
@@ -400,7 +617,7 @@ describe('Umbrel catalog integration', () => {
     const prior = await fs.promises.readFile(configPath, 'utf8');
     await write(path.join(repository, hook), 'exit 1');
     expect((await store.getAppInfoFromAppStore(urn))?.compatibility?.supported).toBe(false);
-    await expect(store.copyAppFromRepoToInstalled(urn)).rejects.toThrow(/hooks|exports/);
+    await expect(store.copyAppFromRepoToInstalled(urn)).rejects.toThrow(/Umbrel (?:setup )?scripts? that Orbis does not run/);
     expect(await fs.promises.readFile(configPath, 'utf8')).toBe(prior);
   });
   it('blocks symlinked definitions and data files instead of reading host contents', async () => {

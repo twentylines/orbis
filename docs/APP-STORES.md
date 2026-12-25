@@ -8,9 +8,25 @@ Orbis supports its existing Runtipi-format catalogs and a supported subset of Um
 
 To browse the official Umbrel catalog, open **Settings → Store**, choose **Add Store**, and enter a name such as `umbrel` with `https://github.com/getumbrel/umbrel-apps` as the repository URL. Refresh the catalog after adding it. Adding a catalog does not install its apps.
 
-Each Umbrel app is checked before installation. Apps with supported Compose services and app-local storage use the normal Orbis install flow. Apps that need Umbrel-specific dependencies, hooks, shared storage, devices or other platform services show the missing support in their details and cannot be installed. Compatibility is checked again when packages change.
+Each Umbrel app is checked before installation and again when its package changes. An app that Orbis can run uses the normal install, update, backup and uninstall flow. An app that it cannot run is left out when you browse the store. Searching for its name still finds it, and its details list every reason.
 
-Apps that rely on Umbrel's authentication require Orbis authentication and an Orbis proxy route; direct-port access is disabled for those apps. Apps that also require authentication exceptions for individual paths remain unavailable until that routing is supported. Existing Orbis app stores continue to use their current configuration and routing.
+Orbis reads Umbrel packages as data and never runs their scripts. It supports:
+
+- Package formats 1, 1.1, 1.2 and 2.
+- Extra ports, except 22, 80 and 443, which the server uses itself.
+- Sign-in exceptions for exact paths and everything below a path. Addresses that some servers rewrite, such as `/api/../admin`, always need the sign-in.
+- Apps that need HTTPS. They are only reachable through a local or public domain.
+- The shared downloads folder, which is `media/downloads` on Orbis.
+- `exports.sh` files that only contain constants and generated secrets, and hooks that only prepare folders of the app.
+- Settings files next to the Compose file. They are stored in `data/umbrel-files` of the app and keep your changes when the app is updated.
+
+Orbis refuses apps that need privileged containers, devices, extra rights, the network of the server, folders outside the app, other Umbrel apps, other setup scripts, or a helper container that stops when it is done. Graphics cards are not passed to Umbrel apps. Apps that can also run on the processor say so in their description.
+
+Where Umbrel would show a generated password, you choose one during installation. Passwords that an app always starts with are part of its description.
+
+Apps that rely on Umbrel's sign-in require the Orbis sign-in and an Orbis proxy route, and their direct port is disabled. Tailscale addresses have no sign-in exceptions. Existing Orbis app stores continue to use their current configuration and routing.
+
+To see what a store loses and why, run `bun scripts/umbrel-catalog-count.ts <clone of the store>` in `packages/backend`. With `--compose <empty directory>` it also writes every generated Compose file there and checks it with Docker Compose, without starting anything.
 
 ## Behavior
 

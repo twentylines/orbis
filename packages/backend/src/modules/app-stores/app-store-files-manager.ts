@@ -1,13 +1,15 @@
-import { isMissing } from '@/common/read-private-file';
+import { absent, isMissing } from '@/common/read-private-file';
 import { appUpdateStorage } from '@/modules/docker/app-image-pins';
 import { copyAppPackage } from '@/modules/app-stores/app-package-copy';
 import { readAppPackageAsset } from '@/modules/app-stores/app-package-links';
+import { createDataFolder, prepareAppDataOwners } from '@/modules/apps/app-data-permissions';
 import { readOptional, readPackageInfo } from '@/modules/apps/installed-package';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
+import { umbrelRefusal, UMBREL_FILES } from '@/modules/app-stores/umbrel-catalog';
 import { readAppRepository, withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -82,6 +84,40 @@ export class AppStoreFilesManager {
   private async readUmbrelPackage(appUrn: AppUrn, directory: string) {
     const { previous, official } = await this.umbrelTranslationInputs(appUrn);
     return loadUmbrelPackage(directory, appUrn, previous, official);
+  }
+
+  private async prepareUmbrelFolders(appUrn: AppUrn, app: Awaited<ReturnType<typeof loadUmbrelPackage>>) {
+    const { appDataDir } = this.getAppPaths(appUrn);
+    // A first install seeds the data itself. A later version can bring new files and folders.
+    if (await this.filesystem.isDirectory(path.join(appDataDir, 'data'))) {
+      for (const name of app.files) {
+        const destination = path.join(appDataDir, UMBREL_FILES, name);
+        if (await fs.promises.lstat(destination).catch(absent)) continue;
+        await createDataFolder(appDataDir, path.dirname(`${UMBREL_FILES}/${name}`));
+        await fs.promises.writeFile(destination, app.assets.get(`${UMBREL_FILES}/${name}`) ?? '', { flag: 'wx' });
+        await fs.promises.chmod(destination, 0o777);
+      }
+      await prepareAppDataOwners(appDataDir, app.compose?.services ?? {}).catch((error: Error) =>
+        this.logger.warn(`The data folders of ${appUrn} could not be prepared: ${error.message}`),
+      );
+    }
+    const { directories } = this.configuration.getConfig();
+    for (const folder of app.sharedFolders) {
+      const shared = path.join(directories.dataDir, 'media', folder);
+      try {
+        await fs.promises.mkdir(shared, { recursive: true });
+        const children = (await fs.promises.readdir(shared, { withFileTypes: true })).filter((entry) => entry.isDirectory());
+        for (const directory of [shared, ...children.map(({ name }) => path.join(shared, name))]) {
+          // Most apps run without root rights. Folders that belong to someone else keep the rights their owner chose.
+          const stat = await fs.promises.lstat(directory);
+          if (stat.isDirectory() && stat.uid === process.getuid?.() && !(stat.mode & 0o002)) await fs.promises.chmod(directory, 0o777);
+        }
+      } catch (error) {
+        this.logger.warn(
+          `The shared folder ${folder} could not be prepared for ${appUrn}: ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
   }
 
   private async umbrelRepositoryIdentity(repository: string, directory: string) {
@@ -166,7 +202,7 @@ export class AppStoreFilesManager {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     if (await this.isUmbrelPackage(appRepoDir)) {
       const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
-      if (!app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
+      if (!app.compose) throw new Error(umbrelRefusal(app.info));
       return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
     }
 
@@ -199,8 +235,8 @@ export class AppStoreFilesManager {
       try {
         if (await this.isUmbrelPackage(appRepoDir)) {
           const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-          if (!app.info.available || !app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
           await materializeUmbrelPackage(staging, app);
+          await this.prepareUmbrelFolders(appUrn, app);
         } else {
           await copyAppPackage(this.filesystem.getSafeFilePath(appRepoDir), this.filesystem.getSafeFilePath(staging));
         }
@@ -233,8 +269,8 @@ export class AppStoreFilesManager {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
       if (await this.isUmbrelPackage(appRepoDir)) {
         const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-        if (!app.info.available || !app.compose) throw new Error('The target Umbrel application is unavailable.');
         await materializeUmbrelPackage(destination, app);
+        await this.prepareUmbrelFolders(appUrn, app);
         return;
       }
       if (!(await this.filesystem.isDirectory(appRepoDir))) throw new Error('The target app package is unavailable.');
@@ -246,7 +282,7 @@ export class AppStoreFilesManager {
     const config = await this.getAppInfoFromAppStore(appUrn, { includeDescription: false });
     const paths = { ...this.getAppPaths(appUrn), appRepoDir: await this.getAppRepoDirectory(appUrn) };
 
-    if (config) {
+    if (config && config.compatibility?.supported !== false) {
       return {
         ...paths,
         latestVersion: config.tipi_version,
