@@ -296,10 +296,12 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         aria-busy={loading}
       >
         {requiresAuth ? (
-          <p className="form-text mb-4">This app uses Orbis sign-in. Access it through a local or public domain. Direct port access is disabled.</p>
+          <p className="form-text mb-4">
+            This app uses Orbis sign-in. Access it through a local or public domain. Direct access to the web port is disabled.
+          </p>
         ) : requiresDomain ? (
           <p className="form-text mb-4">
-            This app needs a secure connection. Access it through a local or public domain. Direct port access is disabled.
+            This app needs a secure connection. Access it through a local or public domain. Direct access to the web port is disabled.
           </p>
         ) : null}
         {(guestDashboard || formFields.filter(typeFilter).length !== 0) && <h3>{t('APP_INSTALL_FORM_GENERAL')}</h3>}

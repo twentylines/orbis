@@ -122,7 +122,7 @@ test('central-auth install forms render locked authentication and direct-port sw
   expect(switchFor('APP_INSTALL_FORM_ENABLE_AUTH')).toMatch(/aria-checked="true".*disabled=""|disabled="".*aria-checked="true"/);
   expect(switchFor('APP_INSTALL_FORM_EXPOSE_LOCAL')).toContain('aria-checked="true"');
   expect(html).toContain('value="central-umbrel"');
-  expect(html).toContain('Direct port access is disabled.');
+  expect(html).toContain('Direct access to the web port is disabled.');
   client.clear();
 });
 
