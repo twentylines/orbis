@@ -14,6 +14,8 @@ Open **Monitor → Drive health**, then select a drive. **Unavailable** means Or
 
 Orbis shows readings that Linux drivers expose to the host. Virtual machines often have no access to physical sensors. A missing value is different from a reading of zero.
 
+Load and memory of graphics cards come from the AMD driver, from `nvidia-smi` for NVIDIA cards, and from the idle time that the Intel drivers count. Orbis asks only while someone looks at the readings, and never wakes up a card that is asleep.
+
 ## Disk and network history
 
 Select a device and a time range to see averages and peaks for up to seven days. Gaps mean no samples were recorded. If current readings appear without history, run `orbis doctor` on the server.

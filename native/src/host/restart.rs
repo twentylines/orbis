@@ -52,6 +52,15 @@ impl Restart {
         json!({ "available": true, "rebootRequired": restart_needed(), "job": shown })
     }
 
+    /// Whether the server is about to go down, so that nothing starts what this would cut off.
+    pub fn soon(&self) -> bool {
+        let job: Value = crate::files::load(&self.job, 1 << 16).unwrap_or_default();
+        let recent = |at: f64| (-5.0..REVIEW.as_secs_f64()).contains(&(now() - at));
+        job["state"] == "restarting"
+            && job["bootId"] == self.boot.as_str()
+            && job["createdAt"].as_f64().is_some_and(recent)
+    }
+
     fn require_quiet(&self) -> io::Result<()> {
         if crate::power::packages_active(&*self.units, Path::new("/")) {
             return Err(refuse(
@@ -89,5 +98,27 @@ impl Restart {
             let _ = own.save(&job);
         });
         Ok(json!({ "jobId": id, "state": "restarting" }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_starts_right_before_the_server_goes_down() {
+        let root = crate::fake::Folder::new("restart");
+        std::fs::create_dir_all(&*root).unwrap();
+        let restart = Restart::new(&root, Box::new(crate::systemd::Systemd));
+        assert!(!restart.soon());
+        let job = |state: &str, boot: &str, at: f64| {
+            let job = json!({ "id": "x", "state": state, "bootId": boot, "createdAt": at });
+            restart.save(&job).unwrap();
+            restart.soon()
+        };
+        assert!(job("restarting", &restart.boot, now()));
+        assert!(!job("failed", &restart.boot, now()));
+        assert!(!job("restarting", "earlier", now()));
+        assert!(!job("restarting", &restart.boot, now() - 600.0));
     }
 }

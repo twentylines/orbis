@@ -89,6 +89,23 @@ impl System {
         self.is(&ARCH) || self.id == "opensuse-tumbleweed"
     }
 
+    /// Why the packages here cannot be updated on a schedule, with nobody looking.
+    fn needs_someone(&self, manager: io::Result<Manager>) -> Option<String> {
+        match manager {
+            Err(error) => Some(super::reason(&error)),
+            Ok(Manager::Apt) => None,
+            Ok(Manager::PackageKit) if self.whole() => Some(format!(
+                "{} is always updated as a whole, which needs you to be there. Install its updates in Updates.",
+                self.name
+            )),
+            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&SUSE) => None,
+            Ok(Manager::PackageKit) => Some(format!(
+                "Orbis does not update {} by itself. Install its updates in Updates.",
+                self.name
+            )),
+        }
+    }
+
     fn manager(&self) -> io::Result<Manager> {
         if Path::new("/run/ostree-booted").exists() {
             return Err(refuse("This system updates as one image. Use its own update tool."));
@@ -97,7 +114,12 @@ impl System {
             return Ok(Manager::Apt);
         }
         if packagekit::present() {
-            return Ok(Manager::PackageKit);
+            return match packagekit::turned_off(Path::new("/")) {
+                true => Err(refuse(
+                    "PackageKit is turned off on this server. Turn it on with: sudo systemctl unmask packagekit",
+                )),
+                false => Ok(Manager::PackageKit),
+            };
         }
         Err(refuse("Install PackageKit to update this system from Orbis."))
     }
@@ -114,8 +136,11 @@ impl System {
             return None;
         };
         let command = words(command);
-        (self.manager().is_err() && Path::new(&command[0]).is_file() && !Path::new("/run/ostree-booted").exists())
-            .then_some(command)
+        (self.manager().is_err()
+            && !packagekit::present()
+            && Path::new(&command[0]).is_file()
+            && !Path::new("/run/ostree-booted").exists())
+        .then_some(command)
     }
 }
 
@@ -168,6 +193,13 @@ pub fn capabilities() -> Vec<&'static str> {
         all.push("packages.packagekit.v1");
     }
     all
+}
+
+/// Whether a schedule can update this system, and why not.
+pub fn automatic() -> Value {
+    let system = System::read();
+    let reason = system.needs_someone(system.manager());
+    json!({ "available": reason.is_none(), "reason": reason })
 }
 
 pub fn restart_needed() -> bool {
@@ -708,6 +740,45 @@ impl Packages {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cargo test --lib updates_of_this_machine -- --ignored --nocapture`. Only asks what is available.
+    #[test]
+    #[ignore = "asks the package manager of this machine"]
+    fn updates_of_this_machine() {
+        let system = System::read();
+        let start = std::time::Instant::now();
+        let rows = list(&system, system.manager().unwrap()).unwrap();
+        println!("{} {} updates in {:?}", automatic(), rows.len(), start.elapsed());
+    }
+
+    #[test]
+    fn only_systems_that_take_single_updates_are_updated_by_themselves() {
+        let ask = |id: &str, like: &str, manager| {
+            let like = format!("{id} {like}");
+            let (id, name) = (id.to_owned(), "This system".to_owned());
+            System { id, like, name }.needs_someone(manager)
+        };
+        let kit = || Ok(Manager::PackageKit);
+        for (id, like) in [
+            ("fedora", ""),
+            ("rhel", "fedora"),
+            ("almalinux", "rhel centos fedora"),
+            ("opensuse-leap", "suse opensuse"),
+        ] {
+            assert_eq!(ask(id, like, kit()), None, "{id}");
+        }
+        assert_eq!(ask("ubuntu", "debian", Ok(Manager::Apt)), None);
+        for (id, like) in [
+            ("arch", ""),
+            ("manjaro", "arch"),
+            ("opensuse-tumbleweed", "opensuse suse"),
+        ] {
+            assert!(ask(id, like, kit()).unwrap().contains("as a whole"), "{id}");
+        }
+        assert!(ask("mageia", "", kit()).unwrap().contains("by itself"));
+        let missing = "Install PackageKit to update this system from Orbis.";
+        assert_eq!(ask("fedora", "", Err(refuse(missing))).as_deref(), Some(missing));
+    }
 
     #[test]
     fn hides_secrets_and_control_characters() {

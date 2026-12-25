@@ -110,6 +110,7 @@ impl Host {
         let mut capabilities = packages::capabilities();
         capabilities.push("release-channels.v1");
         status["capabilities"] = capabilities.into();
+        status["automaticPackages"] = packages::automatic();
         status
     }
 
@@ -146,6 +147,12 @@ impl Host {
             ("GET", "/v1/packages/changelog") => {
                 let name = request.query.strip_prefix("name=").unwrap_or_default();
                 answered(200, self.packages.changelog(&decoded(name)))
+            }
+            ("POST", "/v1/packages/setup" | "/v1/packages/refresh" | "/v1/packages/apply") if self.restart.soon() => {
+                answered(
+                    202,
+                    Err(packages::refuse("The server is restarting. Try again when it is back.")),
+                )
             }
             ("POST", "/v1/packages/setup") => answered(202, self.packages.set_up()),
             ("POST", "/v1/packages/refresh") => answered(202, self.packages.refresh()),

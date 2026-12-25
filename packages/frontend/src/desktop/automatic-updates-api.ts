@@ -48,6 +48,7 @@ export type SystemUpdateSchedule = Omit<AppUpdateSchedule, 'rule'> & {
   revision?: number;
   capabilities?: string[];
   pauseReason?: string | null;
+  unsupported?: string | null;
 };
 export function hasIndependentUpdateSchedules(value: { capabilities?: string[] } | null | undefined) {
   return value?.capabilities?.includes('independent-schedules.v1') === true;

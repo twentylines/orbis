@@ -375,9 +375,27 @@ pub fn present() -> bool {
     std::path::Path::new("/usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service").is_file()
 }
 
+/// Some owners turn the service off on purpose. Nothing can start it then.
+pub fn turned_off(root: &std::path::Path) -> bool {
+    ["etc", "run"].iter().any(|place| {
+        let unit = root.join(place).join("systemd/system/packagekit.service");
+        std::fs::read_link(unit).is_ok_and(|to| to == std::path::Path::new("/dev/null"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_a_service_that_was_turned_off() {
+        let root = crate::fake::Folder::new("packagekit");
+        let units = root.join("etc/systemd/system");
+        std::fs::create_dir_all(&units).unwrap();
+        assert!(!turned_off(&root));
+        std::os::unix::fs::symlink("/dev/null", units.join("packagekit.service")).unwrap();
+        assert!(turned_off(&root));
+    }
 
     fn plan(rows: &[(u32, &str)]) -> Vec<Package> {
         let package = |(info, id): &(u32, &str)| Package {
