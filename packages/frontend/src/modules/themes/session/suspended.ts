@@ -2,6 +2,7 @@ import { coreJobIsActive, type CoreUpdateStatus } from '@/desktop/core-update-st
 import { leaveForGood } from '@/lib/departure';
 import { orbisAnswers } from '@/lib/orbis-answers';
 import { openSuspensionScreen } from '@/lib/suspension';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { sentinelReason, sentinelRequest } from '@/modules/settings/containers/sentinel-access';
 import { openCover, rememberArrival } from './session-cover';
 
@@ -36,6 +37,7 @@ export function showSuspended() {
     if (asked) return;
     const attempt = Date.now();
     asked = attempt;
+    publishThemeSound('session.wake');
     waking();
     wait();
     try {

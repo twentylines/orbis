@@ -5,6 +5,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, type PropsWithChildren } from 'react';
 import toast from 'react-hot-toast';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 import { useConnectionStore } from '@/stores/connection-store';
@@ -117,7 +118,8 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
       const { appName, appStoreId } = extractAppUrn(appUrn as AppUrn);
       const path =
         appStoreId === '_user' ? `/apps/${encodeURIComponent(appName)}` : `/apps/${encodeURIComponent(appStoreId)}/${encodeURIComponent(appName)}`;
-      const notify = (kind: 'success' | 'error', key: string) =>
+      const notify = (kind: 'success' | 'error', key: string) => {
+        publishThemeSound(kind === 'error' ? 'task.failed' : 'task.done');
         toast[kind](
           (item) => (
             <AppNotification
@@ -132,6 +134,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
           ),
           { duration: kind === 'error' ? 10_000 : 7000, icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined },
         );
+      };
 
       refresh({
         urn: appUrn,

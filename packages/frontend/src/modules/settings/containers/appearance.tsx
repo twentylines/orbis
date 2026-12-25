@@ -25,6 +25,8 @@ import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
 import { useLook } from '@/modules/themes/active-look';
 import { useShownTheme } from '@/modules/themes/library/themes-api';
+import { SoundList } from '@/modules/interface-theme/sound-settings';
+import type { ThemeSounds } from '@/modules/interface-theme/theme-sound-engine';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 
 const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> = {
@@ -88,17 +90,18 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
   );
 }
 
-function ThemeSoundSettings({ accountId }: { accountId: number }) {
+function ThemeSoundSettings({ accountId, theme }: { accountId: number; theme: { name: string; sounds: ThemeSounds } }) {
   const { enabled, volume, save } = useThemeSoundPreferences(accountId);
   return (
     <section className="appearance-section" aria-labelledby="appearance-theme-sounds" data-theme-sound-settings="">
       <div>
         <h2 id="appearance-theme-sounds">Theme sounds</h2>
-        <p>Allow supported themes to play sounds for this account in this browser.</p>
+        <p>Play the sounds of your theme in this browser, or choose your own.</p>
       </div>
       <div className="appearance-material-controls">
         <Switch label="Play theme sounds" checked={enabled} onCheckedChange={(checked) => save(checked, volume)} />
         {enabled ? <AppearanceRange label="Theme sound volume" value={volume} max={100} onChange={(next) => save(true, next)} /> : null}
+        {enabled ? <SoundList accountId={accountId} theme={theme} /> : null}
       </div>
     </section>
   );
@@ -107,7 +110,7 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 export const Appearance = () => {
   const { preferences, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
   const themed = useShownTheme() !== null;
-  const sounds = useLook()?.theme?.sounds;
+  const theme = useLook()?.theme;
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
@@ -218,7 +221,7 @@ export const Appearance = () => {
       <div id="setting-theme-packs">
         <ThemeSetting />
       </div>
-      {sounds ? <ThemeSoundSettings accountId={user.id} /> : null}
+      {theme ? <ThemeSoundSettings accountId={user.id} theme={{ name: theme.name, sounds: theme.sounds ?? {} }} /> : null}
       <section className="appearance-section" aria-labelledby="appearance-preset">
         <div>
           <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>

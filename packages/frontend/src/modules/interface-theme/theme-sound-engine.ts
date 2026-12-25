@@ -12,7 +12,8 @@ export interface SoundTransport<T extends Decoded> {
 }
 type Reader = (url: string, signal: AbortSignal) => Promise<ArrayBuffer>;
 type Result = 'scheduled' | 'silent' | 'blocked' | 'limited' | 'stale' | 'failed';
-const MAX_ENCODED = 2 * 1024 * 1024;
+/** What the server accepts for a sound of somebody's own. */
+const MAX_ENCODED = 5 * 1024 * 1024;
 const MAX_DECODED = 8 * 1024 * 1024;
 const MAX_DURATION_MS = 10_000;
 const MAX_CACHE = 4;

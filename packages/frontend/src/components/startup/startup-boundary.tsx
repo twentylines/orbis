@@ -6,7 +6,6 @@ import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-r
 import { transitionSessionAppearance } from './session-appearance';
 import { waitForWorkspaceReady } from './workspace-ready';
 import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
-import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { showSetupSpace } from './sign-in-onboarding';
 import { completeResetStartup, readResetStartupPhase } from './reset-startup';
 import { rememberLogout } from '@/desktop/session-motion';
@@ -294,9 +293,6 @@ export function StartupBoundary({
   useLayoutEffect(() => {
     if (phase === 'revealing') window.dispatchEvent(new Event('orbis-startup-reveal'));
   }, [phase]);
-  useLayoutEffect(() => {
-    if (phase === 'revealing' && sessionTransition === 'signing-in') publishThemeSound('session.login');
-  }, [phase, sessionTransition]);
   useLayoutEffect(() => {
     if (phase === 'complete') {
       sessionReady();

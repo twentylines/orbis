@@ -1,0 +1,35 @@
+.sound-settings {
+  display: grid;
+  gap: 12px;
+}
+.sound-settings-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sound-settings-list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 8px;
+  border-block-end: 1px solid var(--desktop-line);
+}
+.sound-settings-list > li:last-child {
+  border-block-end: 0;
+}
+.sound-settings-name {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+}
+.sound-settings-name > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sound-settings-name > small,
+.sound-settings-hint {
+  margin: 0;
+  color: var(--desktop-muted);
+}

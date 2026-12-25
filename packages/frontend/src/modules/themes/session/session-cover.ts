@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { currentLook } from '../active-look';
 
 export type SessionTemplate = 'startup' | 'shutdown';
@@ -70,6 +71,7 @@ const remove = (id: number) => {
 /** Tells the look that a session, the server or an update begins or ends. What happens never waits for it, and the look of Orbis ignores it. */
 export function openCover(state: CoverState, skipped?: () => void): CoverHandle {
   const id = ++count;
+  if (state.template === 'shutdown' && state.reason !== 'logout') publishThemeSound('session.shutdown');
   entries = [...entries, { cover: { ...state, id, look: currentLook()?.id, played: false }, skipped }];
   changed();
   const update = (next: Partial<CoverState>) => {
@@ -132,17 +134,23 @@ export function useSessionCover(state: CoverState | null) {
 }
 
 let session: CoverHandle | undefined;
+let starting = false;
 /** The person signs in or out. */
 export function coverSession(state: CoverState) {
   session?.end();
+  if (state.reason === 'logon') publishThemeSound('session.login');
+  starting = state.template === 'startup';
   session = openCover(state);
 }
 export const updateSessionCover = (state: Partial<CoverState>) => session?.update(state);
 export function endSessionCover() {
+  starting = false;
   session?.end();
   session = undefined;
 }
 export function sessionReady() {
+  if (starting) publishThemeSound('session.startup');
+  starting = false;
   session?.update({ ready: true });
   session = undefined;
 }

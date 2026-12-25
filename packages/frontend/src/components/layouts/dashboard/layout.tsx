@@ -72,7 +72,6 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   }, [isLoggedIn, user.username]);
   const look = useLook();
   const usual = <DefaultDashboard>{children}</DefaultDashboard>;
-  const sounds = isLoggedIn && look?.theme?.sounds;
   return (
     <>
       {!look?.windows || !isLoggedIn || requiresOnboarding ? (
@@ -84,10 +83,10 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
           </Suspense>
         </ErrorBoundary>
       )}
-      {sounds ? (
+      {isLoggedIn && look?.theme ? (
         <ErrorBoundary fallback={null}>
           <Suspense fallback={null}>
-            <LiveThemeSound sounds={sounds} accountId={user.id} />
+            <LiveThemeSound sounds={look.theme.sounds} accountId={user.id} />
           </Suspense>
         </ErrorBoundary>
       ) : null}

@@ -624,7 +624,7 @@ export const sounds = {
   'task.failed': 'An operation failed.',
   'dialog.open': 'A form or window of its own appears.',
   'dialog.question': 'A question appears.',
-  'dialog.error': 'A question appears because something failed.',
+  'dialog.error': 'Something broke, and Orbis says so in its place.',
   'dialog.close': 'A question goes away.',
   navigation: 'Another page is shown.',
   control: 'A button is pressed.',

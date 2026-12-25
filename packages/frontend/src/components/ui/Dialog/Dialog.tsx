@@ -187,7 +187,7 @@ const DialogContent = ({
   const opener = useRef<HTMLElement | null>(null);
   const focusFallback = useRef<HTMLElement | null>(null);
   const hasHeader = containsDialogHeader(children);
-  const audible = presentation !== 'anchored';
+  const audible = presentation !== 'anchored' || kind === 'question';
   useLayoutEffect(() => {
     if (!visible || !open || !audible) return;
     publishThemeSound(kind === 'question' ? 'dialog.question' : 'dialog.open');

@@ -1,8 +1,9 @@
 import { IconAlertCircle, IconReload } from '@tabler/icons-react';
 import { Button } from '../ui/Button';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { useResolvedColourMode } from '@/desktop/colour-mode';
-import type { PropsWithChildren } from 'react';
+import { useEffect, type PropsWithChildren } from 'react';
 import { useStartupReady } from '../startup/startup-boundary';
 
 type ErrorPageProps = {
@@ -20,6 +21,7 @@ export function retryErrorPage(onReset: () => void, location: Pick<Location, 're
 
 export const FallbackSurface = ({ children }: PropsWithChildren) => {
   useStartupReady(true);
+  useEffect(() => publishThemeSound('dialog.error'), []);
   const preferences = readCachedDesktopPreferences();
   const resolvedMode = useResolvedColourMode(preferences.mode);
   return (
