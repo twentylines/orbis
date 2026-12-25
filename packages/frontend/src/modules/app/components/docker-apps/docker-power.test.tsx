@@ -8,6 +8,8 @@ import { DockerPower, dockerAppsKey } from './docker-power';
 import { DockerManagement } from './docker-management';
 import { DockerAppsSection } from './docker-apps';
 
+const openApp = vi.hoisted(() => vi.fn());
+vi.mock('@/desktop/app-launcher', () => ({ useAppLauncher: () => openApp }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
@@ -225,4 +227,20 @@ it('focuses the chosen Docker card once, even if another app has the same name',
     HTMLElement.prototype.scrollIntoView = original;
     client.clear();
   }
+});
+
+it('opens each independent web port as its own app window', () => {
+  const client = new QueryClient();
+  const webUrls = ['http://10.0.0.2:8123/', 'https://10.0.0.2:8443/'];
+  client.setQueryData(dockerAppsKey, { apps: [{ ...app, webUrls }] });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <DockerAppsSection />
+    </QueryClientProvider>,
+  );
+  for (const launchUrl of webUrls) {
+    fireEvent.click(view.getByRole('button', { name: `Open Photos at ${launchUrl}` }));
+    expect(openApp).toHaveBeenLastCalledWith({ urn: `docker:photos:${new URL(launchUrl).port}`, name: 'Photos', launchUrl });
+  }
+  client.clear();
 });

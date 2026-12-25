@@ -15,6 +15,6 @@ import { AppsService } from './apps.service';
   imports: [QueueModule, ConfigurationModule, EnvModule, MarketplaceModule],
   controllers: [AppsController, AppEmbeddingController],
   providers: [AppFilesManager, AppsRepository, AppHelpers, AppsService, AppEmbeddingService],
-  exports: [AppsRepository, AppFilesManager, AppHelpers, AppsService],
+  exports: [AppsRepository, AppFilesManager, AppHelpers, AppsService, AppEmbeddingService],
 })
 export class AppsModule {}

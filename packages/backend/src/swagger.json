@@ -1872,6 +1872,37 @@
         ]
       }
     },
+    "/api/app-lifecycle/{urn}/jobs/{requestId}/install-form": {
+      "get": {
+        "operationId": "appLifecycleFailedInstallForm",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "requestId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      }
+    },
     "/api/app-lifecycle/{urn}/install-recovery": {
       "get": {
         "operationId": "appLifecycleReviewInterruptedInstall",
@@ -2111,6 +2142,46 @@
         ]
       }
     },
+    "/api/app-lifecycle/{urn}/restore": {
+      "post": {
+        "operationId": "appLifecycleRestoreApp",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreAppBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleRequestDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      }
+    },
     "/api/app-lifecycle/{urn}/update": {
       "patch": {
         "operationId": "updateApp",
@@ -2233,9 +2304,9 @@
           },
           {
             "name": "if-match",
+            "required": false,
             "in": "header",
             "description": "The revision the editor began with.",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -2906,9 +2977,9 @@
           },
           {
             "name": "if-match",
+            "required": false,
             "in": "header",
             "description": "The revision the editor began with.",
-            "required": false,
             "schema": {
               "type": "string"
             }
@@ -3816,6 +3887,29 @@
         ]
       }
     },
+    "/api/docker-apps/{id}/embedding-compatibility": {
+      "get": {
+        "operationId": "dockerAppsCheckDockerWindow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "DockerApps"
+        ]
+      }
+    },
     "/api/docker-apps/{id}/logs": {
       "post": {
         "operationId": "dockerAppsLogs",
@@ -4514,6 +4608,217 @@
         ]
       }
     },
+    "/api/system-backups/transfers/certificates/fingerprint": {
+      "post": {
+        "operationId": "hostTransferCertificateFingerprint",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostTransfer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests": {
+      "get": {
+        "operationId": "receiverRequestList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      },
+      "post": {
+        "operationId": "receiverRequestCreate",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests/incoming/{id}/approve": {
+      "post": {
+        "operationId": "receiverRequestApprove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests/incoming/{id}/reject": {
+      "post": {
+        "operationId": "receiverRequestReject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests/incoming/{id}/cancel": {
+      "post": {
+        "operationId": "receiverRequestCancelIncoming",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests/outgoing/{id}/start": {
+      "post": {
+        "operationId": "receiverRequestStart",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/requests/outgoing/{id}/cancel": {
+      "post": {
+        "operationId": "receiverRequestCancelOutgoing",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequest"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/request": {
+      "post": {
+        "operationId": "receiverRequestPeerCreate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/request-status": {
+      "post": {
+        "operationId": "receiverRequestPeerStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/request-cancel": {
+      "post": {
+        "operationId": "receiverRequestPeerCancel",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/request-file": {
+      "post": {
+        "operationId": "receiverRequestPeerFile",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
     "/api/system-backups": {
       "get": {
         "operationId": "systemBackupsList",
@@ -4810,9 +5115,9 @@
         ]
       }
     },
-    "/api/system-backups/transfers/certificates/fingerprint": {
-      "post": {
-        "operationId": "hostTransferCertificateFingerprint",
+    "/api/themes/sounds": {
+      "get": {
+        "operationId": "themeSoundsList",
         "parameters": [],
         "responses": {
           "200": {
@@ -4820,13 +5125,80 @@
           }
         },
         "tags": [
-          "HostTransfer"
+          "ThemeSounds"
         ]
       }
     },
-    "/api/system-backups/transfers/requests": {
+    "/api/themes/sounds/files/{digest}": {
       "get": {
-        "operationId": "receiverRequestList",
+        "operationId": "themeSoundsFile",
+        "parameters": [
+          {
+            "name": "digest",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeSounds"
+        ]
+      }
+    },
+    "/api/themes/sounds/{event}": {
+      "put": {
+        "operationId": "themeSoundsPut",
+        "parameters": [
+          {
+            "name": "event",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeSounds"
+        ]
+      },
+      "delete": {
+        "operationId": "themeSoundsRemove",
+        "parameters": [
+          {
+            "name": "event",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeSounds"
+        ]
+      }
+    },
+    "/api/themes/drafts": {
+      "get": {
+        "operationId": "themeDraftsList",
         "parameters": [],
         "responses": {
           "200": {
@@ -4834,25 +5206,104 @@
           }
         },
         "tags": [
-          "ReceiverRequest"
+          "ThemeDrafts"
         ]
       },
       "post": {
-        "operationId": "receiverRequestCreate",
+        "operationId": "themeDraftsSave",
         "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeDrafts"
+        ]
+      },
+      "delete": {
+        "operationId": "themeDraftsDiscardAll",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeDrafts"
+        ]
+      }
+    },
+    "/api/themes/drafts/{id}": {
+      "get": {
+        "operationId": "themeDraftsReview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeDrafts"
+        ]
+      },
+      "delete": {
+        "operationId": "themeDraftsDiscard",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemeDrafts"
+        ]
+      }
+    },
+    "/api/themes/drafts/{id}/approve": {
+      "post": {
+        "operationId": "themeDraftsApprove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "description": ""
           }
         },
         "tags": [
-          "ReceiverRequest"
+          "ThemeDrafts"
         ]
       }
     },
-    "/api/system-backups/transfers/requests/incoming/{id}/approve": {
-      "post": {
-        "operationId": "receiverRequestApprove",
+    "/api/themes/packages/{id}": {
+      "get": {
+        "operationId": "themeDraftsDownload",
         "parameters": [
           {
             "name": "id",
@@ -4861,26 +5312,11 @@
             "schema": {
               "type": "string"
             }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ReceiverRequest"
-        ]
-      }
-    },
-    "/api/system-backups/transfers/requests/incoming/{id}/reject": {
-      "post": {
-        "operationId": "receiverRequestReject",
-        "parameters": [
+          },
           {
-            "name": "id",
+            "name": "version",
             "required": true,
-            "in": "path",
+            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -4892,18 +5328,26 @@
           }
         },
         "tags": [
-          "ReceiverRequest"
+          "ThemeDrafts"
         ]
       }
     },
-    "/api/system-backups/transfers/requests/incoming/{id}/cancel": {
-      "post": {
-        "operationId": "receiverRequestCancelIncoming",
+    "/api/themes/packages/{id}/files": {
+      "get": {
+        "operationId": "themeDraftsFiles",
         "parameters": [
           {
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "query",
             "schema": {
               "type": "string"
             }
@@ -4915,59 +5359,13 @@
           }
         },
         "tags": [
-          "ReceiverRequest"
+          "ThemeDrafts"
         ]
       }
     },
-    "/api/system-backups/transfers/requests/outgoing/{id}/start": {
-      "post": {
-        "operationId": "receiverRequestStart",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ReceiverRequest"
-        ]
-      }
-    },
-    "/api/system-backups/transfers/requests/outgoing/{id}/cancel": {
-      "post": {
-        "operationId": "receiverRequestCancelOutgoing",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ReceiverRequest"
-        ]
-      }
-    },
-    "/api/system-backups/transfers/peer/request": {
-      "post": {
-        "operationId": "receiverRequestPeerCreate",
+    "/api/themes/publishing": {
+      "get": {
+        "operationId": "themePublishingList",
         "parameters": [],
         "responses": {
           "200": {
@@ -4975,13 +5373,147 @@
           }
         },
         "tags": [
-          "ReceiverRequestPeer"
+          "ThemePublishing"
         ]
       }
     },
-    "/api/system-backups/transfers/peer/request-status": {
+    "/api/themes/publishing/{id}/prepare": {
       "post": {
-        "operationId": "receiverRequestPeerStatus",
+        "operationId": "themePublishingPrepare",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      }
+    },
+    "/api/themes/publishing/{id}": {
+      "post": {
+        "operationId": "themePublishingPublish",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      }
+    },
+    "/api/themes/publishing/{id}/request": {
+      "post": {
+        "operationId": "themePublishingAsk",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      },
+      "get": {
+        "operationId": "themePublishingAsked",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      },
+      "delete": {
+        "operationId": "themePublishingDecline",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      }
+    },
+    "/api/themes/publishing/{id}/withdraw": {
+      "post": {
+        "operationId": "themePublishingWithdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ThemePublishing"
+        ]
+      }
+    },
+    "/api/themes/publishing/key/replace": {
+      "post": {
+        "operationId": "themePublishingReplaceKey",
         "parameters": [],
         "responses": {
           "200": {
@@ -4989,13 +5521,13 @@
           }
         },
         "tags": [
-          "ReceiverRequestPeer"
+          "ThemePublishing"
         ]
       }
     },
-    "/api/system-backups/transfers/peer/request-cancel": {
-      "post": {
-        "operationId": "receiverRequestPeerCancel",
+    "/api/themes": {
+      "get": {
+        "operationId": "themesList",
         "parameters": [],
         "responses": {
           "200": {
@@ -5003,13 +5535,34 @@
           }
         },
         "tags": [
-          "ReceiverRequestPeer"
+          "Themes"
+        ]
+      },
+      "post": {
+        "operationId": "themesInstall",
+        "parameters": [
+          {
+            "name": "replace",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
         ]
       }
     },
-    "/api/system-backups/transfers/peer/request-file": {
-      "post": {
-        "operationId": "receiverRequestPeerFile",
+    "/api/themes/reference": {
+      "get": {
+        "operationId": "themesReference",
         "parameters": [],
         "responses": {
           "200": {
@@ -5017,7 +5570,262 @@
           }
         },
         "tags": [
-          "ReceiverRequestPeer"
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/mine": {
+      "get": {
+        "operationId": "themesMine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      },
+      "put": {
+        "operationId": "themesChoose",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/sign-in": {
+      "get": {
+        "operationId": "themesSignIn",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      },
+      "put": {
+        "operationId": "themesChooseSignIn",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/check": {
+      "post": {
+        "operationId": "themesCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/catalogue": {
+      "get": {
+        "operationId": "themesReadCatalogue",
+        "parameters": [
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "category",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/catalogue/{id}": {
+      "get": {
+        "operationId": "themesDetails",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      },
+      "post": {
+        "operationId": "themesInstallFromCatalogue",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/catalogue/{id}/pictures/{sha256}": {
+      "get": {
+        "operationId": "themesPicture",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/repair": {
+      "post": {
+        "operationId": "themesRepair",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/files/{digest}/{file}": {
+      "get": {
+        "operationId": "themesFile",
+        "parameters": [
+          {
+            "name": "digest",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/{id}/withdrawn": {
+      "put": {
+        "operationId": "themesWithdraw",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
+    "/api/themes/{id}": {
+      "delete": {
+        "operationId": "themesRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
         ]
       }
     },
@@ -5116,6 +5924,468 @@
         },
         "tags": [
           "Reset"
+        ]
+      }
+    },
+    "/api/assistant": {
+      "get": {
+        "operationId": "assistantStatus",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      },
+      "put": {
+        "operationId": "assistantChangeAssistant",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/enabled": {
+      "get": {
+        "operationId": "assistantEnabled",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/programs": {
+      "put": {
+        "operationId": "assistantChooseAssistantProgram",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChooseAssistantProgramDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/favourites": {
+      "put": {
+        "operationId": "assistantFavourite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FavouriteAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/manage": {
+      "post": {
+        "operationId": "assistantManage",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManageAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/login": {
+      "post": {
+        "operationId": "assistantLogin",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/finish": {
+      "post": {
+        "operationId": "assistantFinish",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations": {
+      "get": {
+        "operationId": "assistantConversations",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations/{id}": {
+      "get": {
+        "operationId": "assistantConversation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      },
+      "delete": {
+        "operationId": "assistantRemoveAssistantConversation",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/messages": {
+      "post": {
+        "operationId": "assistantAskAssistant",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations/{id}/stop": {
+      "post": {
+        "operationId": "assistantStopAssistant",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations/{id}/actions/{action}": {
+      "post": {
+        "operationId": "assistantDecideAssistantAction",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAssistantActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations/{id}/actions/{action}/reviewed": {
+      "post": {
+        "operationId": "assistantReviewed",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideAssistantActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/conversations/{id}/live": {
+      "get": {
+        "operationId": "assistantLive",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/agent-access": {
+      "get": {
+        "operationId": "agentAccessList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgentAccess"
+        ]
+      },
+      "post": {
+        "operationId": "agentAccessConnect",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectAgentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgentAccess"
+        ]
+      }
+    },
+    "/api/agent-access/{id}/rights": {
+      "put": {
+        "operationId": "agentAccessAllow",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgentAccess"
+        ]
+      }
+    },
+    "/api/agent-access/{id}": {
+      "delete": {
+        "operationId": "agentAccessDisconnect",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "AgentAccess"
         ]
       }
     },
@@ -5390,6 +6660,334 @@
         ]
       }
     },
+    "/api/widgets": {
+      "get": {
+        "operationId": "widgetsList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/guide": {
+      "get": {
+        "operationId": "widgetsGuide",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/sources/{name}": {
+      "get": {
+        "operationId": "widgetsReadSource",
+        "parameters": [
+          {
+            "name": "name",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/places": {
+      "get": {
+        "operationId": "widgetsReadPlaces",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/places/{place}": {
+      "put": {
+        "operationId": "widgetsSavePlace",
+        "parameters": [
+          {
+            "name": "place",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "if-match",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/check": {
+      "post": {
+        "operationId": "widgetsCheck",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/drafts": {
+      "post": {
+        "operationId": "widgetsSaveDraft",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/drafts/{id}": {
+      "get": {
+        "operationId": "widgetsReview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      },
+      "delete": {
+        "operationId": "widgetsDiscard",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/drafts/{id}/approve": {
+      "post": {
+        "operationId": "widgetsApprove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/own/{id}": {
+      "get": {
+        "operationId": "widgetsContent",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      },
+      "delete": {
+        "operationId": "widgetsRemove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/own/{id}/data": {
+      "get": {
+        "operationId": "widgetsOwnData",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "approval",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/own/{id}/files": {
+      "get": {
+        "operationId": "widgetsReadFiles",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
+    "/api/widgets/own/{id}/files/{digest}/{file}": {
+      "get": {
+        "operationId": "widgetsAsset",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "digest",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Widgets"
+        ]
+      }
+    },
     "/api/debug/seed": {
       "post": {
         "operationId": "seedDatabase",
@@ -5656,10 +7254,10 @@
                     "requires_auth": {
                       "type": "boolean"
                     },
-                    "requires_https": {
+                    "supported": {
                       "type": "boolean"
                     },
-                    "supported": {
+                    "requires_https": {
                       "type": "boolean"
                     }
                   },
@@ -5895,6 +7493,9 @@
               "latest",
               "releases"
             ]
+          },
+          "assistantReady": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6085,6 +7686,7 @@
             ]
           },
           "state": {
+            "type": "string",
             "enum": [
               "complete",
               "running",
@@ -6500,10 +8102,10 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
-                        "requires_https": {
+                        "supported": {
                           "type": "boolean"
                         },
-                        "supported": {
+                        "requires_https": {
                           "type": "boolean"
                         }
                       },
@@ -6954,10 +8556,10 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
-                        "requires_https": {
+                        "supported": {
                           "type": "boolean"
                         },
-                        "supported": {
+                        "requires_https": {
                           "type": "boolean"
                         }
                       },
@@ -7296,10 +8898,10 @@
                   "requires_auth": {
                     "type": "boolean"
                   },
-                  "requires_https": {
+                  "supported": {
                     "type": "boolean"
                   },
-                  "supported": {
+                  "requires_https": {
                     "type": "boolean"
                   }
                 },
@@ -7565,7 +9167,7 @@
           "accessReview": {
             "type": "object",
             "properties": {
-              "version": {
+              "confirmation": {
                 "type": "string"
               },
               "items": {
@@ -7574,15 +9176,10 @@
                   "type": "string"
                 }
               },
-              "confirmation": {
+              "version": {
                 "type": "string"
               }
-            },
-            "required": [
-              "version",
-              "items",
-              "confirmation"
-            ]
+            }
           }
         },
         "required": [
@@ -7698,10 +9295,10 @@
                     "requires_auth": {
                       "type": "boolean"
                     },
-                    "requires_https": {
+                    "supported": {
                       "type": "boolean"
                     },
-                    "supported": {
+                    "requires_https": {
                       "type": "boolean"
                     }
                   },
@@ -9345,6 +10942,18 @@
           "removeBackups"
         ]
       },
+      "RestoreAppBody": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9._:-]{1,248}\\.tar\\.gz$"
+          }
+        },
+        "required": [
+          "filename"
+        ]
+      },
       "UpdateAppBody": {
         "type": "object",
         "properties": {
@@ -9354,6 +10963,17 @@
           "accessConfirmation": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "expected": {
+            "type": "object",
+            "properties": {
+              "latestVersion": {
+                "type": "number"
+              },
+              "version": {
+                "type": "number"
+              }
+            }
           }
         },
         "required": [
@@ -9376,11 +10996,11 @@
                           "keepsVolumes": {
                             "type": "boolean"
                           },
-                          "snapshot": {
-                            "type": "string"
-                          },
                           "withData": {
                             "type": "boolean"
+                          },
+                          "snapshot": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -9392,9 +11012,6 @@
                         "type": "null"
                       }
                     ]
-                  },
-                  "error": {
-                    "type": "string"
                   },
                   "keep": {
                     "type": "boolean"
@@ -9421,6 +11038,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "error": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -9442,31 +11062,6 @@
       "FinishUpdateBody": {
         "type": "object",
         "properties": {
-          "back": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "keepsVolumes": {
-                    "type": "boolean"
-                  },
-                  "snapshot": {
-                    "type": "string"
-                  },
-                  "withData": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "keepsVolumes",
-                  "withData"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "choice": {
             "type": "string",
             "enum": [
@@ -9491,6 +11086,31 @@
                 "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
                 "description": "a UUID",
                 "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "back": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "keepsVolumes": {
+                    "type": "boolean"
+                  },
+                  "withData": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "keepsVolumes",
+                  "withData"
+                ]
               },
               {
                 "type": "null"
@@ -10483,6 +12103,192 @@
         "required": [
           "appUrn",
           "reviewId"
+        ]
+      },
+      "AssistantSettingsDto": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "ChooseAssistantProgramDto": {
+        "type": "object",
+        "properties": {
+          "program": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "use": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "program",
+          "use"
+        ]
+      },
+      "FavouriteAssistantDto": {
+        "type": "object",
+        "properties": {
+          "favourite": {
+            "type": "boolean"
+          },
+          "model": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._:/[\\]-]{0,127}$"
+          },
+          "program": {
+            "type": "string",
+            "maxLength": 80
+          }
+        },
+        "required": [
+          "favourite",
+          "model",
+          "program"
+        ]
+      },
+      "ManageAssistantDto": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "install",
+              "remove",
+              "update"
+            ]
+          },
+          "program": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          }
+        },
+        "required": [
+          "action",
+          "program"
+        ]
+      },
+      "LoginAssistantDto": {
+        "type": "object",
+        "properties": {
+          "program": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          }
+        },
+        "required": [
+          "program"
+        ]
+      },
+      "FinishAssistantDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "cancel": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string",
+            "maxLength": 4096,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "AskAssistantDto": {
+        "type": "object",
+        "properties": {
+          "program": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "text": {
+            "type": "string"
+          },
+          "conversation": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+          },
+          "effort": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "model": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          }
+        },
+        "required": [
+          "program",
+          "text"
+        ]
+      },
+      "DecideAssistantActionDto": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirm"
+        ]
+      },
+      "ConnectAgentDto": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "string",
+            "enum": [
+              "full",
+              "manage",
+              "view"
+            ]
+          },
+          "days": {
+            "type": "string",
+            "enum": [
+              30,
+              365,
+              90
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024
+          },
+          "totpCode": {
+            "type": "string",
+            "maxLength": 16
+          }
+        },
+        "required": [
+          "access",
+          "days",
+          "name",
+          "password"
         ]
       }
     }

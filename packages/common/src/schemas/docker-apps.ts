@@ -4,6 +4,7 @@ export type DockerApp = {
   source: 'docker' | 'runtipi';
   containers: { id: string; name: string; image: string; state: string; service: string | null }[];
   running: number;
+  webUrls?: string[];
   powerKey?: string;
   removable: boolean;
   unavailableReason: string | null;

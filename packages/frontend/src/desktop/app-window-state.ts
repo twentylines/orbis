@@ -9,6 +9,7 @@ export type AppLaunchRequest = {
   pairedServer?: ClusterServer;
   logoUrl?: string;
   launchUrl?: string;
+  tabUrl?: string;
   manageUrl?: string;
   status?: string;
   recentKey?: string;
@@ -106,7 +107,12 @@ export function appWindowReducer(state: AppWindowState, action: Action): AppWind
       return {
         ...state,
         windows: state.windows.map((item) =>
-          item === current ? { ...item, request: { ...item.request, launchUrl: action.url, preferredUrl: action.url } } : item,
+          item === current
+            ? {
+                ...item,
+                request: { ...item.request, tabUrl: item.request.tabUrl ?? item.request.launchUrl, launchUrl: action.url, preferredUrl: action.url },
+              }
+            : item,
         ),
       };
     }

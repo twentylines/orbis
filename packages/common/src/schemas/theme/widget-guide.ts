@@ -1,4 +1,4 @@
-import { contractVersion, lists as knownLists, shellLists, valueInfo, widgetIcons, widgetTints } from './registry.js';
+import { lists as knownLists, shellLists, valueInfo, widgetIcons, widgetTints } from './registry.js';
 import { markedEntries } from './template.js';
 import { widgetExamples } from './widget-examples.js';
 import { attentionLevels } from './widget-names.js';

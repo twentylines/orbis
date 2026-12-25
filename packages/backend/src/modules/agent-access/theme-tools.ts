@@ -108,12 +108,14 @@ export const themeTools: Record<string, Tool> = {
     outside: true,
     title: 'Save a theme as a draft',
     description:
-      'Saves a theme as a draft. gone names text files of the version before that were not sent and are no longer part of it. Nobody sees it until a person looks at it in Orbis and installs it. To change a draft a person saved, read it with get_theme and pass its digest as replaces.',
+      'Saves a theme as a draft. gone names text files of the version before that were not sent and are no longer part of it. It can then be installed in Orbis or with install_theme. To change a draft a person saved, read it with get_theme and pass its digest as replaces.',
     input: { files, onto, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_theme' } },
     required: ['files'],
     run: async (input, { api }) => {
       const saved = (await api.post('/themes/drafts', {}, { files: texts(input.files), onto: input.onto, replaces: input.replaces })) as Item;
-      return saved.saved ? { ...saved, next: 'Ask the person to look at the draft in Orbis and install it.' } : saved;
+      return saved.saved
+        ? { ...saved, next: 'With Full Control, use review_theme_draft and install_theme. Otherwise ask the person to install it in Orbis.' }
+        : saved;
     },
   },
   publish_theme: {

@@ -3,6 +3,8 @@
 //! Every app has a port of its own on the same name, and browsers share cookies between ports. So the cookies that only a
 //! server can read carry the port in their name out there, and each app gets back only its own.
 
+pub mod windows;
+
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::os::fd::AsRawFd;
@@ -29,6 +31,7 @@ const LOCKED: &str = "This app needs a sign-in, and Orbis is not running to chec
 
 /// Where a request goes.
 pub struct Way {
+    pub dashboard: Option<String>,
     /// The app's port on the server's Tailscale name.
     pub port: u16,
     /// Where the app may answer, best first.
@@ -146,7 +149,7 @@ fn owner(name: &[u8]) -> (&[u8], Option<u16>) {
 }
 
 fn is_own_cookie(name: &[u8]) -> bool {
-    OWN_COOKIES.contains(&name)
+    OWN_COOKIES.contains(&name) || starts(name, "orbis-window-")
 }
 
 /// What a visitor sent of cookies.
@@ -200,7 +203,8 @@ fn sent_cookie(text: &[u8], cookies: &Cookies, port: u16, from_orbis: bool) -> O
     let pair = parts.next()?;
     let at = pair.iter().position(|byte| *byte == b'=')?;
     let name = pair[..at].trim_ascii();
-    if is_own_cookie(name) != from_orbis || owner(name).1.is_some() {
+    if name.is_empty() || starts(name, "orbis-window-") || is_own_cookie(name) != from_orbis || owner(name).1.is_some()
+    {
         return None;
     }
     // On this name a wider one would reach other servers of the tailnet.
@@ -226,10 +230,13 @@ struct Asked {
     host: Vec<u8>,
     port: u16,
     upgrade: bool,
+    frame: Option<String>,
+    local: Option<windows::Local>,
 }
 
 /// The request as the app gets it, without the secret in front of its path.
-fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
+fn ask(head: &mut Head, path: &[u8], way: &Way) -> io::Result<Asked> {
+    let port = way.port;
     let words: Vec<&[u8]> = head.first.split(|byte| *byte == b' ').collect();
     let [method, _, b"HTTP/1.1" | b"HTTP/1.0"] = words[..] else {
         return Err(invalid("Malformed request"));
@@ -237,10 +244,23 @@ fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
     head.first = [method, b" ", path, b" HTTP/1.1"].concat();
     let host = head.find("host").ok_or_else(|| invalid("Malformed request"))?.to_vec();
     let asked = Asked {
+        local: None,
         cookies: Cookies::read(head, port),
-        host,
         port,
         upgrade: head.upgrades(),
+        frame: way
+            .dashboard
+            .as_deref()
+            .filter(|name| {
+                name.ends_with(".ts.net")
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
+                    && host.eq_ignore_ascii_case(format!("{name}:{port}").as_bytes())
+                    && head.find("sec-fetch-dest") == Some(b"iframe")
+            })
+            .map(|name| format!("https://{name}")),
+        host,
     };
     head.lines
         .retain(|line| !starts(name(line), "tailscale-") && !starts(name(line), "x-orbis-"));
@@ -274,14 +294,53 @@ fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
     Ok(asked)
 }
 
+fn allow_frame(head: &mut Head, parent: &str) {
+    head.drop(&["x-frame-options"]);
+    let rule = format!("frame-ancestors {parent}");
+    let mut replaced = false;
+    for line in head.lines.iter_mut().filter(|line| is(line, "content-security-policy")) {
+        let start = name(line).len() + 1;
+        let mut out = line[..start].to_vec();
+        for part in line[start..].split_inclusive(|byte| b";,".contains(byte)) {
+            let text = part.trim_ascii_start();
+            let name = text
+                .split(|byte| byte.is_ascii_whitespace() || b";,".contains(byte))
+                .next();
+            if name.is_some_and(|name| name.eq_ignore_ascii_case(b"frame-ancestors")) {
+                out.extend(&part[..part.len() - text.len()]);
+                out.extend(rule.as_bytes());
+                if let Some(&separator @ (b';' | b',')) = part.last() {
+                    out.push(separator);
+                }
+                replaced = true;
+            } else {
+                out.extend(part);
+            }
+        }
+        *line = out;
+    }
+    if !replaced {
+        head.add("Content-Security-Policy", rule.as_bytes());
+    }
+    head.add("Vary", b"Sec-Fetch-Dest");
+}
+
 /// The answer as the browser gets it.
 fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
     let upgraded = head.first.get(9..12) == Some(b"101");
     // Strict security would hold for every port of the name, also for those that only speak HTTP.
-    head.drop(&["strict-transport-security", "alt-svc", "keep-alive"]);
+    if asked.local.is_none() {
+        head.drop(&["strict-transport-security", "alt-svc", "keep-alive"]);
+    } else {
+        head.lines.retain(|line| name(line) == name(line).trim_ascii());
+        head.drop(&["clear-site-data", "alt-svc", "keep-alive"]);
+    }
     if !upgraded {
         head.drop(&["connection"]);
         head.add("Connection", b"close");
+    }
+    if !from_orbis && let Some(parent) = &asked.frame {
+        allow_frame(head, parent);
     }
     let plain = [b"http://", &asked.host[..]].concat();
     head.lines = std::mem::take(&mut head.lines)
@@ -290,6 +349,9 @@ fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
             if is(&line, "set-cookie") {
                 let cookie = sent_cookie(value(&line), &asked.cookies, asked.port, from_orbis)?;
                 return Some([b"Set-Cookie: ", &cookie[..]].concat());
+            }
+            if let Some(local) = &asked.local {
+                return Some(local.redirect(line));
             }
             // Some apps do not notice that they are behind HTTPS.
             if is(&line, "location")
@@ -566,9 +628,45 @@ impl Flow {
     }
 }
 
+struct Browser<'a> {
+    socket: &'a mut TcpStream,
+    tls: Option<rustls::ServerConnection>,
+}
+
+impl Read for Browser<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match &mut self.tls {
+            None => self.socket.read(buf),
+            Some(tls) => rustls::Stream::new(tls, self.socket).read(buf),
+        }
+    }
+}
+impl Write for Browser<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match &mut self.tls {
+            None => self.socket.write(buf),
+            Some(tls) => rustls::Stream::new(tls, self.socket).write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match &mut self.tls {
+            None => self.socket.flush(),
+            Some(tls) => rustls::Stream::new(tls, self.socket).flush(),
+        }
+    }
+}
+
 /// Moves everything between both sides until one of them is done. Returns whether the browser got anything.
-fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked) -> io::Result<bool> {
-    client.set_nonblocking(true)?;
+fn exchange(
+    client: &mut Browser<'_>,
+    app: &mut App,
+    first: Vec<u8>,
+    asked: &Asked,
+    renew: &dyn Fn() -> bool,
+) -> io::Result<bool> {
+    client.socket.set_nonblocking(true)?;
+    let mut left = asked.local.as_ref().map(|local| local.remaining);
+    let mut renewed = Instant::now();
     app.socket().set_nonblocking(true)?;
     let mut piece = vec![0; PIECE];
     let mut there = Flow {
@@ -580,7 +678,20 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
     let mut start = Some(Vec::new());
     let mut answered = false;
     loop {
-        let mut moved = there.fill(client, &mut piece);
+        if asked.local.is_some() && renewed.elapsed() >= Duration::from_secs(5) {
+            if !renew() {
+                return Err(invalid("Access expired"));
+            }
+            renewed = Instant::now();
+        }
+        let limit = left.unwrap_or(u64::MAX).min(PIECE as u64) as usize;
+        let mut moved = limit > 0 && there.fill(client, &mut piece[..limit]);
+        if moved
+            && !there.over
+            && let Some(left) = &mut left
+        {
+            *left -= there.data.len() as u64;
+        }
         match there.drain(app) {
             Ok(more) => moved |= more,
             // It may have answered before it read everything.
@@ -606,6 +717,12 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
                 let kind = head.first.get(9..12).unwrap_or_default();
                 let interim = kind.starts_with(b"1") && kind != b"101";
                 if !interim {
+                    if asked.local.is_some() && kind == b"101" {
+                        if !asked.upgrade {
+                            return Err(invalid("Unrequested protocol switch"));
+                        }
+                        left = None;
+                    }
                     answer(&mut head, asked, false);
                 }
                 back.data.extend(head.bytes());
@@ -624,7 +741,17 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
             }
         }
         moved |= back.drain(client)?;
-        if !back.waiting() && back.over {
+        if let Some(tls) = &mut client.tls
+            && tls.wants_write()
+        {
+            match tls.write_tls(client.socket) {
+                Ok(count) => moved |= count > 0,
+                Err(error) if blocked(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let pending = client.tls.as_ref().is_some_and(|tls| tls.wants_write());
+        if !back.waiting() && !pending && back.over {
             return Ok(answered);
         }
         if there.over && !there.waiting() && !app.unsent() {
@@ -633,13 +760,29 @@ fn exchange(client: &mut TcpStream, app: &mut App, first: Vec<u8>, asked: &Asked
             return Ok(true);
         }
         if !moved {
-            rest(client, app, &there, &back)?;
+            rest(
+                client.socket,
+                app,
+                &there,
+                &back,
+                left != Some(0),
+                pending,
+                asked.local.is_some(),
+            )?;
         }
     }
 }
 
 /// Waits until either side can go on.
-fn rest(client: &TcpStream, app: &App, there: &Flow, back: &Flow) -> io::Result<()> {
+fn rest(
+    client: &TcpStream,
+    app: &App,
+    there: &Flow,
+    back: &Flow,
+    reading: bool,
+    pending: bool,
+    timed: bool,
+) -> io::Result<()> {
     let wanted =
         |read: bool, write: bool| (if read { libc::POLLIN } else { 0 }) | (if write { libc::POLLOUT } else { 0 });
     let side = |stream: &TcpStream, events| libc::pollfd {
@@ -648,14 +791,21 @@ fn rest(client: &TcpStream, app: &App, there: &Flow, back: &Flow) -> io::Result<
         revents: 0,
     };
     let mut both = [
-        side(client, wanted(!there.over && !there.waiting(), back.waiting())),
+        side(
+            client,
+            wanted(reading && !there.over && !there.waiting(), back.waiting() || pending)
+                | if timed { libc::POLLRDHUP } else { 0 },
+        ),
         side(
             app.socket(),
             wanted(!back.over && !back.waiting(), there.waiting() || app.unsent()),
         ),
     ];
-    match unsafe { libc::poll(both.as_mut_ptr(), 2, -1) } {
+    match unsafe { libc::poll(both.as_mut_ptr(), 2, if timed { 1000 } else { -1 }) } {
         -1 => Err(io::Error::last_os_error()).or_else(|error| if blocked(&error) { Ok(()) } else { Err(error) }),
+        _ if both[0].revents & (libc::POLLHUP | libc::POLLERR | libc::POLLRDHUP) != 0 => {
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
         _ => Ok(()),
     }
 }
@@ -702,7 +852,7 @@ fn carry(client: &mut TcpStream, find: &dyn Fn(&str) -> Option<Way>, tls: &Arc<C
     if !path.starts_with(b"/") {
         path.insert(0, b'/');
     }
-    let asked = ask(&mut head, &path, way.port)?;
+    let asked = ask(&mut head, &path, &way)?;
     match refused(&way, &head, &asked, &path) {
         Ok(None) => {}
         Ok(Some(instead)) => return client.write_all(&instead),
@@ -717,7 +867,16 @@ fn carry(client: &mut TcpStream, find: &dyn Fn(&str) -> Option<Way>, tls: &Arc<C
     };
     watch(app.socket());
     let first = [head.bytes(), rest].concat();
-    if !exchange(client, &mut app, first, &asked)? {
+    if !exchange(
+        &mut Browser {
+            socket: client,
+            tls: None,
+        },
+        &mut app,
+        first,
+        &asked,
+        &|| true,
+    )? {
         say(client, 503, OFFLINE);
     }
     Ok(())
@@ -767,6 +926,7 @@ mod tests {
     fn way(address: SocketAddr) -> Way {
         Way {
             port: 21001,
+            dashboard: Some("home.tail1234.ts.net".into()),
             addresses: vec![address],
             secure: false,
             sign_in: None,
@@ -828,6 +988,39 @@ mod tests {
         assert!(answer.contains("Set-Cookie: theme=dark\r\n") && answer.ends_with("\r\n\r\nhi"));
         for hidden in ["Strict", "stolen", "Domain", "21002"] {
             assert!(!answer.contains(hidden), "{hidden} in {answer}");
+        }
+    }
+
+    #[test]
+    fn only_the_dashboard_can_frame_an_app_and_tabs_keep_the_original_policy() {
+        let (address, _) = app(
+            b"HTTP/1.1 200 OK\r\nX-Frame-Options: DENY\r\nX-Frame-Options: SAMEORIGIN\r\n\
+            Content-Security-Policy: default-src 'none'; FRAME-ANCESTORS 'none',frame-ancestors *; img-src https:\r\n\
+            Content-Security-Policy: frame-ancestors; script-src 'self'\r\n\
+            Content-Security-Policy-Report-Only: frame-ancestors 'none'\r\n\r\n<script>top.location='/'</script>",
+        );
+        let load = |host: &str, dest: &str| {
+            visit(
+                way(address),
+                &format!("GET /orbis-1/ HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Dest: {dest}\r\n\r\n"),
+            )
+        };
+        let answer = load(HOST, "iframe");
+        let rule = "frame-ancestors https://home.tail1234.ts.net";
+        assert_eq!(answer.matches(rule).count(), 3);
+        assert!(answer.contains(&format!("default-src 'none'; {rule},{rule}; img-src https:")));
+        assert!(answer.contains(&format!("{rule}; script-src 'self'")));
+        assert!(answer.contains("Content-Security-Policy-Report-Only: frame-ancestors 'none'"));
+        assert!(!answer.contains("X-Frame-Options"));
+        assert!(answer.ends_with("<script>top.location='/'</script>"));
+        for other in [load(HOST, "document"), load("other.ts.net:21001", "iframe")] {
+            assert!(other.contains("X-Frame-Options: DENY") && !other.contains(rule));
+        }
+        for option in ["DENY", "SAMEORIGIN"] {
+            let mut head =
+                Head::parse(format!("HTTP/1.1 200 OK\r\nX-Frame-Options: {option}\r\n\r\n").as_bytes()).unwrap();
+            allow_frame(&mut head, "https://home.tail1234.ts.net");
+            assert_eq!(head.find("content-security-policy"), Some(rule.as_bytes()));
         }
     }
 
@@ -940,6 +1133,41 @@ mod tests {
             assert_eq!(&word, b"PING");
         }
         assert_eq!(stream.read(&mut word).unwrap(), 0);
+    }
+
+    #[test]
+    fn the_first_event_arrives_before_a_two_gibibyte_stream_finishes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sent, received) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_head(&mut stream).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: ready\n\n")
+                .unwrap();
+            received.recv_timeout(Duration::from_secs(5)).unwrap();
+            let block = vec![b'x'; 1 << 20];
+            for _ in 0..2048 {
+                stream.write_all(&block).unwrap();
+            }
+        });
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (client, _) = door.accept().unwrap();
+        let proxy = thread::spawn(move || serve(client, &|_| Some(way(address)), &trusting()));
+        write!(stream, "GET /orbis-1/events HTTP/1.1\r\nHost: {HOST}\r\n\r\n").unwrap();
+        let (head, mut event) = read_head(&mut stream).unwrap();
+        assert_eq!(head.find("content-type"), Some(&b"text/event-stream"[..]));
+        let initial = b"data: ready\n\n";
+        let count = event.len();
+        event.resize(initial.len(), 0);
+        stream.read_exact(&mut event[count..]).unwrap();
+        assert_eq!(event, initial);
+        sent.send(()).unwrap();
+        assert_eq!(io::copy(&mut stream, &mut io::sink()).unwrap(), 2_u64 << 30);
+        server.join().unwrap();
+        proxy.join().unwrap();
     }
 
     #[test]

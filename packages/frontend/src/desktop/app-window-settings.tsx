@@ -20,15 +20,16 @@ export default function AppWindowSettings({
   saveTarget?: HTMLElement | null;
 }) {
   // Only remote URNs carry a server prefix; local cluster entries also have a manage URL.
+  const docker = request.urn.startsWith('docker:');
   const remote = request.urn.includes('/');
-  const app = useQuery({ ...getAppOptions({ path: { urn: request.urn } }), enabled: !remote });
+  const app = useQuery({ ...getAppOptions({ path: { urn: request.urn } }), enabled: !remote && !docker });
   const [drafts] = useState(() => openPages()?.drafts(`app:${request.urn}`, request.name) ?? null);
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const settings = (
     <DropdownMenuBoundary container={viewport}>
       <div ref={setViewport} className="app-window-settings-content">
         <AppOpeningPreference urn={request.urn} name={request.name} label="Open this app" />
-        {remote ? (
+        {docker ? null : remote ? (
           <p>
             Manage this app on {request.serverName || 'its server'}.{' '}
             {request.manageUrl ? (

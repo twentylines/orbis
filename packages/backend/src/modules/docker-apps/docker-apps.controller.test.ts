@@ -35,6 +35,7 @@ describe('Docker app HTTP permissions', () => {
 
   it('requires authentication for inventory, review and uninstall', async () => {
     expect((await request(app.getHttpServer()).get('/docker-apps')).status).toBe(401);
+    expect((await request(app.getHttpServer()).get(`/docker-apps/${id}/embedding-compatibility`)).status).toBe(401);
     expect((await request(app.getHttpServer()).get(`/docker-apps/${id}/uninstall`)).status).toBe(401);
     expect((await request(app.getHttpServer()).post(`/docker-apps/${id}/uninstall`)).status).toBe(401);
     expect(

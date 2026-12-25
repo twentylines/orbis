@@ -1,6 +1,6 @@
 import { SHA256 } from '@/common/values';
 import type { Request } from 'express';
-import { Body, Controller, ForbiddenException, Get, Header, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { createArkDto } from 'nestjs-arktype';
 import { type } from 'arktype';
 import { AuthGuard } from '../auth/auth.guard';
@@ -39,6 +39,12 @@ export class DockerAppsController {
   @Get()
   list() {
     return this.apps.read();
+  }
+
+  @Get(':id/embedding-compatibility')
+  @Header('Cache-Control', 'private, no-store')
+  checkDockerWindow(@Param('id') id: string, @Query() query: Record<string, unknown>) {
+    return this.apps.checkWindow(id, query.destination, query.parentOrigin);
   }
 
   @Post(':id/logs')

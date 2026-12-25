@@ -1,3 +1,4 @@
+import { isPower, powerActions } from './assistant-power';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import type { MarketplaceService } from '../marketplace/marketplace.service';
 import { isReview, reviews } from './assistant-appearance';
@@ -14,6 +15,9 @@ import type { Suggestion } from './assistant-store';
 const words = (value: string) => hideSecretLines(value).slice(0, 4000);
 const secret = /pass(word|phrase)?|secret|credential|token|private.?key|api.?key|access.?key|salt/i;
 const list = (value: unknown) => (Array.isArray(value) ? value : isRecord(value) ? Object.keys(value) : []);
+function versionOf(value: unknown) {
+  return typeof value === 'string' && value.trim() && !/^latest$/i.test(value.trim()) ? words(value.trim()) : undefined;
+}
 function permissions(text: unknown, access: AssistantApproval['access']) {
   if (typeof text !== 'string') return;
   let compose: unknown;
@@ -51,7 +55,8 @@ export async function approval(
   subject?: AssistantAction['subject'],
 ): Promise<AssistantAction> {
   const { tool, input, plan, review = [] } = suggestion;
-  const title = words(isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name));
+  const power = isPower(tool) ? powerActions[tool] : undefined;
+  const title = power?.title ?? words(isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name));
   const manifest = tool === 'save_widget_draft' && isRecord(input.files) ? JSON.parse(String(input.files['widget.json'])) : null;
   const targetId = String(input.app ?? input.id ?? input.store ?? input.drive ?? manifest?.id ?? input.name ?? 'orbis');
   const kind: AssistantApproval['target']['kind'] = tool.includes('theme')
@@ -69,11 +74,18 @@ export async function approval(
               : input.app || tool.includes('docker_app') || tool === 'create_custom_app'
                 ? 'app'
                 : 'server';
-  const target = { kind, id: targetId, name: words(subject?.name ?? (kind === 'server' ? 'Orbis' : targetId)) };
+  const target = power
+    ? { kind: 'server' as const, id: tool.endsWith('_server') ? 'server' : 'orbis', name: tool.endsWith('_server') ? 'Server' : 'Orbis' }
+    : { kind, id: targetId, name: words(subject?.name ?? (kind === 'server' ? 'Orbis' : targetId)) };
   const access: AssistantApproval['access'] = { network: [], folders: [], addresses: [], complete: true };
   const hidden = new Set<string>();
   let state: unknown = null;
-  const rows: Plan['effects'] = [...review, ...plan.effects];
+  const rows: Plan['effects'] = power
+    ? [
+        { label: 'What stops', value: power.effect },
+        { label: 'How to return', value: power.resume },
+      ]
+    : [...review, ...plan.effects];
   if (typeof input.app === 'string') {
     const { app, info, metadata } = await readApp(api, input.app);
     for (const field of info.form_fields ?? []) if (hidesSetting(field)) hidden.add(field.label || field.env_variable);
@@ -116,11 +128,40 @@ export async function approval(
       }
     }
     if (tool === 'update_app') {
+      const version = rows.findIndex((row) => row.label === 'Version');
+      let next = versionOf(metadata.latestDockerVersion);
+      if (!next) {
+        const config = await api.get('/apps/:urn/config-diff', { urn: input.app }).catch(() => null);
+        if (isRecord(config) && typeof config.new === 'string') {
+          try {
+            next = versionOf(JSON.parse(config.new)?.version);
+          } catch {
+            next = undefined;
+          }
+        }
+      }
+      if (version >= 0)
+        rows[version] = { label: 'Version', value: `${versionOf(info.version) ?? 'Version unavailable'} → ${next ?? 'Version unavailable'}` };
       access.complete = false;
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app }).catch(() => null);
       if (isRecord(diff)) {
         permissions(diff.new, access);
-        state = { state, compose: diff.new, custom: metadata.hasCustomConfig };
+        state = { state, current: diff.current, compose: diff.new, custom: metadata.hasCustomConfig };
+        const previous: AssistantApproval['access'] = { network: [], folders: [], addresses: [], complete: false };
+        permissions(diff.current, previous);
+        if (previous.complete && access.complete) {
+          const next: AssistantApproval['access'] = { network: [], folders: [], addresses: [], complete: false };
+          permissions(diff.new, next);
+          for (const key of ['folders', 'network'] as const) {
+            const removed = previous[key].filter((item) => !next[key].includes(item));
+            const added = next[key].filter((item) => !previous[key].includes(item));
+            if (removed.length || added.length)
+              rows.push({
+                label: key === 'folders' ? 'Folders' : 'Network',
+                value: `${removed.join(', ') || 'None'} → ${added.join(', ') || 'None'}`,
+              });
+          }
+        }
       }
     }
   }
@@ -151,38 +192,54 @@ export async function approval(
 
   access.addresses = [...new Set(access.addresses)];
   access.network = [...new Set(access.network)];
-  const changes = details.map(({ label, value }) => {
-    const at = value.indexOf(' → ');
-    return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3) };
-  });
+  const changes = details
+    .filter(
+      ({ label, value }) =>
+        (tool !== 'update_app' || ['Version', 'Network', 'Folders'].includes(label)) &&
+        label !== 'What stops' &&
+        label !== 'How to return' &&
+        label !== 'App' &&
+        label !== 'Everything else' &&
+        label !== 'Used' &&
+        label !== 'While it runs' &&
+        !value.endsWith(', as now') &&
+        !/^Stay(s)?( |$)/.test(value),
+    )
+    .map(({ label, value }) => {
+      const at = value.indexOf(' → ');
+      return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3) };
+    })
+    .filter((row) => row.before !== row.after);
   if (tool === 'control_app') changes.push({ label: 'Action', before: null, after: String(input.action) });
   if (tool === 'uninstall_app') changes.push({ label: 'Installed', before: 'Yes', after: 'No' });
   if (tool === 'install_app') changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
+  if (power) changes.push({ label: 'Power', before: 'Running', after: power.title });
   const restart =
+    tool === 'restart_orbis' ||
     input.action === 'restart' ||
     ['restart_server', 'install_orbis_update', 'update_app', 'update_all_apps', 'restore_app_backup', 'reset_app'].includes(tool);
-  const disconnect = ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
+  const disconnect = Boolean(power) || ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
   const dataLoss = ['uninstall_app', 'reset_app', 'restore_app_backup', 'delete_app_backup', 'remove_docker_app', 'save_widget_draft'].includes(tool);
   const irreversible =
     (tool === 'install_theme' && rows.some((r) => r.label === 'Installed version' && !r.value.startsWith('None → '))) ||
     dataLoss ||
-    agentTools[tool]?.destructive === true;
-  const downtime = restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
+    (!power && agentTools[tool]?.destructive === true);
+  const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');
-  if (downtime) warnings.push(restart ? 'This restarts the target and interrupts access.' : 'Access stops while this runs.');
+  if (downtime && !power) warnings.push(restart ? 'This restarts the target and interrupts access.' : 'Access stops while this runs.');
   if (dataLoss) warnings.push('Data will be deleted or replaced.');
   if (irreversible) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');
   const effects = { restart, downtime, dataLoss, irreversible, disconnect, warnings };
-  const revision = revisionOf({ tool, input, plan, target, state, access });
+  const revision = revisionOf({ tool, input, plan, target, state, access, changes });
   return {
     type: 'action',
     id,
     title,
     subject: subject ? { ...subject, name: words(subject.name) } : undefined,
     details,
-    destructive: irreversible,
+    destructive: Boolean(power) || irreversible,
     state: 'waiting',
     at: Date.now(),
     approval: { tool, target, changes, access, effects, revision },

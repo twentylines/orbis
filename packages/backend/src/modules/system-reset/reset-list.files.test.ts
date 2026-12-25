@@ -30,6 +30,7 @@ const kept = [
   'seed',
   'tailscale-install.sh',
   'time-machine',
+  'window-ports.json',
 ];
 
 const repository = path.resolve(import.meta.dirname, '../../../../..');

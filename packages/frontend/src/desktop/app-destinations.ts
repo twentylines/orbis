@@ -5,7 +5,7 @@ import type { AppAccessScope } from './platform-access';
 
 type ServerAddresses = { internalIp?: string; localDomain?: string; sslPort?: number };
 export type AppDestinationData = {
-  app?: Pick<NonNullable<GetAppDto['app']>, 'status' | 'openPort' | 'port' | 'exposedLocal' | 'exposed' | 'domain'> | null;
+  app?: Pick<NonNullable<GetAppDto['app']>, 'status' | 'openPort' | 'port' | 'exposedLocal' | 'exposed' | 'domain' | 'enableAuth'> | null;
   info: Pick<GetAppDto['info'], 'no_gui' | 'url_suffix' | 'https' | 'dynamic_config' | 'port'> & Partial<Pick<GetAppDto['info'], 'urn'>>;
   metadata: Pick<GetAppDto['metadata'], 'localSubdomain'>;
 };
@@ -30,7 +30,7 @@ export function appDestinations(
     const url = new URL(suffix, base);
     if (url.origin === base.origin && !result.some((item) => item.url === url.href)) result.push({ label, url: url.href });
   };
-  if (app.openPort || !info.dynamic_config) {
+  if (!app.enableAuth && (app.openPort || !info.dynamic_config)) {
     const addPort = (label: string, address: string) => {
       const port = app.port ?? info.port;
       if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535) return;

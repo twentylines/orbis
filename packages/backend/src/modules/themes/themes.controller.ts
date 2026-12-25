@@ -38,7 +38,7 @@ import { versionSchema, withdrawnSchema } from './theme-schemas';
 import { themeGuide } from './theme-guide';
 import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
-import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
+import { ThemeAuthorGuard, ThemeManagerGuard, ThemeLocalGuard } from './themes.guard';
 
 function person(request: Request) {
   if (!request.user?.id) throw new UnauthorizedException();
@@ -131,7 +131,7 @@ export class ThemesController {
   }
 
   @Put('sign-in')
-  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @UseGuards(AuthGuard, ThemeLocalGuard)
   chooseSignIn(@Body() body: unknown) {
     return this.store.choose('sign-in', body);
   }
@@ -164,14 +164,14 @@ export class ThemesController {
   }
 
   @Get('catalogue')
-  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @UseGuards(AuthGuard, ThemeLocalGuard)
   @Header('Cache-Control', 'private, no-store')
   readCatalogue(@Query('search') search?: string, @Query('category') category?: string) {
     return this.catalogue.list({ search: String(search ?? ''), ...(category ? { category: String(category) } : {}) });
   }
 
   @Get('catalogue/:id')
-  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @UseGuards(AuthGuard, ThemeLocalGuard)
   @Header('Cache-Control', 'private, no-store')
   details(@Param('id') id: string) {
     return this.catalogue.details(id);
@@ -188,10 +188,16 @@ export class ThemesController {
   }
 
   @Post('catalogue/:id')
-  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @UseGuards(AuthGuard, ThemeLocalGuard)
   async installFromCatalogue(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const given = wanted(body ?? {});
     if (given instanceof type.errors) throw new BadRequestException('Review the current version in the theme store before installing it.');
+    const recheck = request.agent?.fullControl;
+    if (recheck) {
+      return this.catalogue.install(id, given, async () => {
+        if (!(await recheck())) throw new UnauthorizedException('Full Control is no longer available. Nothing was installed.');
+      });
+    }
     const before = await this.auth.operatorActionContext(request);
     const confirm = async () => {
       if (!sameJson(before, await this.auth.operatorActionContext(request)))
@@ -242,7 +248,7 @@ export class ThemesController {
   }
 
   @Delete(':id')
-  @UseGuards(AuthGuard, ThemeManagerGuard)
+  @UseGuards(AuthGuard, ThemeLocalGuard)
   async remove(@Param('id') id: string) {
     await this.store.remove(id);
     return { removed: true };

@@ -7,7 +7,7 @@ export function AppUpdateAccess({ access }: { access: GetComposeDiffDto['accessR
   return (
     <span className="d-block text-break">
       {t('APP_UPDATE_NEW_ACCESS', { version: access.version, defaultValue: 'New access for version {{version}}' })}
-      {access.items.map((item) => (
+      {access.items?.map((item) => (
         <span className="d-block" key={item}>
           {item}
         </span>

@@ -13,7 +13,15 @@ import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { portInUse } from '../docker/docker.service';
 import { TasksService } from '../tasks/tasks.service';
-import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, protectedDockerContainer } from './docker-apps.model';
+import { embeddingHeaders, embeddingPolicy, embeddingUrl } from '../apps/app-embedding.service';
+import {
+  dockerWebUrls,
+  dockerAppGroup,
+  dockerAppHash,
+  dockerAppSummary,
+  dockerContainerDefinition,
+  protectedDockerContainer,
+} from './docker-apps.model';
 import { joinLogFrames } from '../docker/container-logs';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { writePrivateFile } from '@/common/write-private-file';
@@ -59,7 +67,16 @@ export class DockerAppsService {
     const promise = this.inventory()
       .then((inventory) => {
         const value = {
-          apps: inventory.groups.map((group) => dockerAppSummary(group.id, group.containers)).sort((a, b) => a.name.localeCompare(b.name)),
+          apps: inventory.groups
+            .map((group) => {
+              const summary = dockerAppSummary(group.id, group.containers);
+              if (summary.powerKey) {
+                const urls = dockerWebUrls(group.containers, this.configuration.get('internalIp'));
+                if (urls.length) summary.webUrls = urls;
+              }
+              return summary;
+            })
+            .sort((a, b) => a.name.localeCompare(b.name)),
           protectedContainers: inventory.protectedContainers,
           sampledAt: new Date().toISOString(),
         };
@@ -71,6 +88,27 @@ export class DockerAppsService {
       });
     this.pending = { epoch, promise };
     return promise;
+  }
+
+  async checkWindow(id: string, destination: unknown, parentOrigin: unknown) {
+    const target = embeddingUrl(destination);
+    const parent = embeddingUrl(parentOrigin, true);
+    if (!target || !parent || !SHA256.test(id)) throw new NotFoundException();
+    const app = (await this.read()).apps.find((item) => item.id === id);
+    if (!app?.webUrls?.includes(target.href)) throw new NotFoundException();
+    const targetUrl = target.href;
+    if (parent.origin === target.origin) return { targetUrl, status: 'blocked', reason: 'same-origin' };
+    if (parent.protocol === 'https:' && target.protocol !== 'https:') return { targetUrl, status: 'blocked', reason: 'mixed-content' };
+    try {
+      return { targetUrl, ...embeddingPolicy(await embeddingHeaders(target), parent, target) };
+    } catch {
+      return { targetUrl, status: 'unknown', reason: 'unreachable' };
+    }
+  }
+
+  async webContainer(id: string, target: URL) {
+    const group = (await this.inventory()).groups.find((group) => group.id === id);
+    return group?.containers.find((item) => dockerWebUrls([item], this.configuration.get('internalIp')).includes(target.href))?.Id;
   }
 
   private async inventory(): Promise<Inventory> {
