@@ -384,7 +384,11 @@ fn installs_over_anything_and_always_ends_with_a_working_version() {
         assert!(environment.lines().any(|one| one == line), "{line} in {environment}");
     }
     let settings = fs::read_to_string(lab.root.join(".env")).unwrap();
-    assert_eq!(settings, "TIPI_VERSION='v4.13.0'\nMINE=1\n");
+    assert_eq!(
+        settings,
+        "TIPI_VERSION='v4.13.0'\nMINE=1\nNGINX_PORT='18080'\nNGINX_PORT_SSL='443'\nORBIS_LISTEN_IP='0.0.0.0'\n\
+         RUNTIPI_FORWARD_AUTH_URL='http://runtipi:3000/api/auth/traefik'\n"
+    );
     assert_eq!(podman(&["ps", "-aq", "--filter", "name=-before-"]), "");
     assert_eq!(fs::read_dir(lab.root.join("data")).unwrap().count(), 1);
 
