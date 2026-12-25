@@ -412,7 +412,8 @@ impl Server {
             assert_eq!(self.read(path), "before", "{path}");
         }
         assert_eq!(self.album(), "before");
-        assert!(!self.root.join("data/postgres/table").exists() && !self.root.join("app-data/store/later").exists());
+        assert!(!self.root.join("data/postgres/table").exists());
+        assert_eq!(self.read("app-data/store/later/file"), "after");
         let apps: Value = serde_json::from_str(&self.read("state/restored-apps.json")).unwrap();
         assert_eq!(apps, json!({ "ready": true, "apps": ["photos:store"] }));
         assert!(self.root.join("state/accounts-replaced").exists());
@@ -843,6 +844,48 @@ fn a_backup_that_only_knows_a_link_deletes_nothing_behind_it() {
         live.0.get(&server.root.join("state"))
     );
     assert_eq!(server.read("state/settings.json"), r#"{"port":2}"#);
+}
+
+#[test]
+fn a_link_only_backup_cannot_replace_a_real_app_or_store() {
+    for part in [
+        "app-data/store/photos",
+        "app-data/store",
+        "app-data/store/photos/picture",
+    ] {
+        let server = Server::new("only-link");
+        let (id, key) = server.back_up();
+        let key = with_link(&server, &id, &key, part, &server.root.join(part));
+        server.write("app-data/store/photos/picture", "only copy");
+        let before = server.see();
+        let error = server.restore(&id, &key).unwrap_err().to_string();
+        assert!(error.contains("does not hold the data"), "{error}");
+        server.rescue().unwrap();
+        same(&before, &server.see(), part);
+    }
+}
+
+#[test]
+fn empty_mounts_and_volumes_cannot_replace_live_files_even_in_older_backups() {
+    for (part, file) in [("app-data/store/notes/disk", "page"), ("volumes/album", "page")] {
+        let server = Server::new("empty");
+        spread(&server);
+        let (id, key) = server.back_up();
+        let key = without(&server, &id, &key, &format!("{part}/{file}"));
+        server.fill("after");
+        let before = server.see();
+        let error = server.restore(&id, &key).unwrap_err().to_string();
+        assert!(error.contains("does not hold the data"), "{error}");
+        server.rescue().unwrap();
+        same(&before, &server.see(), part);
+        let page = if part.starts_with("volumes") {
+            server.folder.join("volumes/album/_data/page")
+        } else {
+            server.root.join(part).join(file)
+        };
+        fs::remove_file(page).unwrap();
+        server.restore(&id, &key).unwrap();
+    }
 }
 
 #[test]
