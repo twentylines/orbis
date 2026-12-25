@@ -7,7 +7,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { type } from 'arktype';
-import { generateKeyPairSync, type KeyObject } from 'node:crypto';
+import { generateKeyPairSync, type KeyObject, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,6 +29,7 @@ const lostKey =
 
 const REQUESTS = 'requests.json';
 const requestSchema = type({
+  'requestId?': 'string.uuid',
   id: themeIdSchema,
   name: 'string <= 60',
   version: 'string <= 60',
@@ -39,6 +40,7 @@ const requestSchema = type({
   at: 'number.integer > 0',
 }).onUndeclaredKey('reject');
 type AskedFor = typeof requestSchema.infer;
+const approvalFor = (request: AskedFor, digest: string) => sha256Hex(canonicalJson({ requestId: request.requestId ?? request.at, digest }));
 const requestsSchema = type({ version: '1', requests: requestSchema.array().atMostLength(maximumThemes) }).onUndeclaredKey('reject');
 
 type Wish = { version: Version; notes?: string | undefined };
@@ -124,7 +126,7 @@ export class ThemePublishingService {
       damagedKey: key === 'damaged',
       /** On its way: the store has not looked at it yet. */
       sent: desk && own ? await waitingFrom(desk.folder, own) : [],
-      waiting: (await this.requests()).map(({ digest: _digest, ...request }) => request),
+      waiting: (await this.requests()).map(({ digest: _digest, requestId: _requestId, ...request }) => request),
       themes: (known?.themes ?? [])
         .filter((entry) => own !== null && entry.publisher?.key === own)
         .map((entry) => ({ id: entry.id, name: entry.name, versions: known ? historyOf(known, entry) : [] })),
@@ -191,7 +193,7 @@ export class ThemePublishingService {
       found: findPersonal('notes', Buffer.from(news), personal, found),
       problems,
       hints,
-      digest: sha256Hex(canonicalJson({ package: sha256Hex(bytes), notes: news, store: this.catalogue.source?.keyText })),
+      digest: sha256Hex(canonicalJson({ purpose: 'publish', package: sha256Hex(bytes), notes: news, store: this.catalogue.source?.keyText })),
     };
   }
 
@@ -200,7 +202,10 @@ export class ThemePublishingService {
     return this.queue.run('publishing', async () => {
       const { desk, known } = await this.open();
       const { bytes, ...prepared } = await this.pack(id, wish, username, known);
-      if (prepared.digest !== digest) throw new ConflictException('This theme was changed meanwhile. Look at it again before you publish it.');
+      const requests = await this.requests();
+      const request = requests.find((entry) => entry.id === id);
+      if (prepared.digest !== digest && (!request || wish.version !== 'installed' || digest !== approvalFor(request, prepared.digest)))
+        throw new ConflictException('This theme or request was changed meanwhile. Look at it again before you publish it.');
       const [problem] = prepared.problems;
       if (problem) throw new ConflictException(`${prepared.name} cannot be published yet. ${problem}`);
       const [first] = prepared.found;
@@ -214,8 +219,8 @@ export class ThemePublishingService {
       const key = existing ?? (await this.createKey());
       const { version, notes } = prepared;
       const statement = { action: 'publish' as const, store: desk.keyText, id, version, sha256: sha256Hex(bytes), bytes: bytes.length, notes };
+      if (request) await this.writeRequests(requests.filter((entry) => entry.id !== id));
       await this.send(desk.folder, writeLetter(statement, key), `${prepared.name} was not sent.`, bytes);
-      await this.forget(id).catch((error) => this.logger.warn('A finished request to publish a theme stays in the list', error));
       return {
         sent: true,
         id,
@@ -238,7 +243,10 @@ export class ThemePublishingService {
       const others = (await this.requests()).filter((entry) => entry.id !== id);
       if (others.length >= maximumThemes)
         throw new ConflictException('Too many themes wait for a yes already. A person has to decide about them first.');
-      await this.writeRequests([...others, { id, name, version, notes: prepared.notes, digest, by: by.slice(0, 60), at: Date.now() }]);
+      await this.writeRequests([
+        ...others,
+        { requestId: randomUUID(), id, name, version, notes: prepared.notes, digest, by: by.slice(0, 60), at: Date.now() },
+      ]);
       return { waiting: true, id, name, version, notes: prepared.notes, found, hints, left, cleaned };
     });
   }
@@ -248,7 +256,13 @@ export class ThemePublishingService {
     const request = (await this.requests()).find((entry) => entry.id === id);
     if (!request) throw new NotFoundException('Nobody asks to publish this theme any more.');
     const prepared = await this.prepare(id, { version: 'installed', notes: request.notes }, username);
-    return { ...prepared, by: request.by, at: request.at, changed: prepared.digest !== request.digest };
+    return {
+      ...prepared,
+      digest: approvalFor(request, prepared.digest),
+      by: request.by,
+      at: request.at,
+      changed: prepared.digest !== request.digest,
+    };
   }
 
   async decline(id: string) {

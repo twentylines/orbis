@@ -182,7 +182,7 @@ describe('before a theme goes public', () => {
     const { store, publishing } = server('one');
     const limit = 256 * 1024;
     const long = 'x'.repeat(limit);
-    await expect(store.install(theme('1.0.0', {}, { 'README.md': long + 'x' }), 'file')).rejects.toThrow('256 KB');
+    await expect(store.install(theme('1.0.0', {}, { 'README.md': `${long}x` }), 'file')).rejects.toThrow('256 KB');
     await store.install(theme('1.0.0', {}, { LICENSE: long, 'README.md': 'private '.repeat(30000), 'README.txt': 'private' }), 'file');
     const { found } = await publishing.ask('hills', 'private', 'private', 'agent');
     expect(found).toHaveLength(20);
@@ -208,6 +208,25 @@ describe('before a theme goes public', () => {
 });
 
 describe('an AI app that asks', () => {
+  it('invalidates an identical approval on decline, replacement and completion', async () => {
+    const { store, publishing } = server('one');
+    await store.install(theme(), 'file');
+    const ask = async () => {
+      await publishing.ask('hills', 'same', '', 'agent');
+      return (await publishing.asked('hills', '')).digest;
+    };
+    const approve = (digest: string) => publishing.publish('hills', { version: 'installed', notes: 'same' }, { digest }, '');
+    const first = await ask();
+    await publishing.decline('hills');
+    await expect(approve(first)).rejects.toThrow('request');
+    const second = await ask();
+    const third = await ask();
+    await expect(approve(second)).rejects.toThrow('request');
+    expect(await fs.readdir(path.join(shop, 'inbox'))).toEqual([]);
+    expect((await approve(third)).sent).toBe(true);
+    await expect(approve(third)).rejects.toThrow('request');
+  });
+
   it('sends nothing: a person sees the theme as it is now and says yes or no', async () => {
     const { store, drafts, publishing } = server('one');
     await drafts.save(theme(), 'ai');
