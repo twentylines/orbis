@@ -61,6 +61,11 @@ pub fn wait(state: &Path, waiting: impl FnOnce()) -> io::Result<File> {
     take(state, POWER, LONGEST, waiting)
 }
 
+/// The same without much patience, for whoever would lose data beside somebody else.
+pub fn demand(state: &Path) -> io::Result<File> {
+    take(state, POWER, SOON, || {})
+}
+
 /// Power actions win. They go on without the lock if whatever has it cannot be ended.
 pub fn insist(state: &Path, waiting: impl FnOnce()) -> Option<File> {
     take(state, POWER, SOON, waiting).ok()

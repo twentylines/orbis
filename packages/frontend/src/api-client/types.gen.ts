@@ -2699,61 +2699,6 @@ export type HostUpdatesStableChannelApplyResponses = {
     202: unknown;
 };
 
-export type HostUpdatesVersionsData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/host-updates/versions';
-};
-
-export type HostUpdatesVersionsResponses = {
-    200: unknown;
-};
-
-export type HostUpdatesVersionPlanData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/host-updates/versions/plan';
-};
-
-export type HostUpdatesVersionPlanResponses = {
-    200: unknown;
-};
-
-export type HostUpdatesVersionApplyData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/host-updates/versions/apply';
-};
-
-export type HostUpdatesVersionApplyResponses = {
-    200: unknown;
-};
-
-export type HostUpdatesDowngradePlanData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/host-updates/downgrade/plan';
-};
-
-export type HostUpdatesDowngradePlanResponses = {
-    200: unknown;
-};
-
-export type HostUpdatesDowngradeApplyData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/host-updates/downgrade/apply';
-};
-
-export type HostUpdatesDowngradeApplyResponses = {
-    202: unknown;
-};
-
 export type HostUpdatesReleaseCompatibilityData = {
     body?: never;
     path?: never;

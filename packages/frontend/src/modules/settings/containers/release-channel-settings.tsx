@@ -263,6 +263,18 @@ export function ReleaseChannelSettings() {
           </>
         ) : null}
       </div>
+      {operator ? (
+        <div className="release-channel-row release-channel-versions">
+          <div className="release-channel-heading">
+            <h2 id={`${id}-versions`}>Other versions</h2>
+          </div>
+          <Button asChild variant="outline">
+            <a href="/recovery/#versions" aria-describedby={`${id}-versions`}>
+              Choose in Sentinel
+            </a>
+          </Button>
+        </div>
+      ) : null}
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
         <DialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>

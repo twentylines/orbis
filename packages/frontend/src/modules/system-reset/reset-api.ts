@@ -84,10 +84,13 @@ async function request(path: '' | '/recover' | '/passkey-options', body: unknown
     throw new Error('Reset status is unavailable. Check server status before retrying.');
   });
   if (!response.ok)
-    throw new Error(
-      response.status === 409
-        ? resetConflict(text)
-        : (refusals[response.status] ?? 'Reset could not start because the server reported an error. Check server status before retrying.'),
+    throw Object.assign(
+      new Error(
+        response.status === 409
+          ? resetConflict(text)
+          : (refusals[response.status] ?? 'Reset could not start because the server reported an error. Check server status before retrying.'),
+      ),
+      { status: response.status },
     );
   return JSON.parse(text) as unknown;
 }

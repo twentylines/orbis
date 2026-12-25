@@ -7,6 +7,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { type } from 'arktype';
 import { Inject, Injectable, type OnApplicationBootstrap } from '@nestjs/common';
 import { type PasskeyState, passkeyStateSchema } from '../auth/passkey.store';
+import { ResetState } from '../system-reset/reset-state';
 import { UserRepository } from './user.repository';
 
 type Operator = Awaited<ReturnType<UserRepository['getOperators']>>[number];
@@ -73,12 +74,15 @@ export class RecoveryAccountsService implements OnApplicationBootstrap {
   }
 
   async save() {
-    const file = path.join(this.config.get('directories').dataDir, 'state', 'auth', 'recovery.json');
+    const { dataDir } = this.config.get('directories');
+    const file = path.join(dataDir, 'state', 'auth', 'recovery.json');
     try {
-      const text = recoveryAccounts(await this.users.getOperators(), await this.passkeys(path.dirname(file)));
+      const operators = await this.users.getOperators();
+      const text = recoveryAccounts(operators, await this.passkeys(path.dirname(file)));
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      if ((await fs.readFile(file, 'utf8').catch(() => null)) === text) return;
-      await writePrivateFile(file, text);
+      if ((await fs.readFile(file, 'utf8').catch(() => null)) !== text) await writePrivateFile(file, text);
+      if (operators.length)
+        await new ResetState(dataDir).forgetAccounts().catch((error) => this.logger.error('Could not remove old recovery accounts', error));
     } catch (error) {
       // An old password must never keep opening Sentinel.
       await fs.rm(file, { force: true }).catch(() => undefined);

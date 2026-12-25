@@ -2,10 +2,9 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthService } from '../auth/auth.service';
-import { sentinelFixture } from '../system-reset/recovery-session.fixture';
 import { AuthGuard } from '../auth/auth.guard';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -191,86 +190,34 @@ describe('host update authorization', () => {
     hostUpdates.restartStatus.mockReset();
     hostUpdates.restartPlan.mockReset();
     hostUpdates.restartApply.mockReset();
-    downgrades.plan.mockReset();
+    downgrades.planStable.mockReset();
     downgrades.apply.mockReset();
     downgrades.releaseCompatibility.mockReset();
   });
 
-  it('limits Sentinel version selection to operator sessions and never accepts a force or channel override', async () => {
-    const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
-    const root = '/host-updates/versions';
-    const sentinel = await sentinelFixture();
-    onTestFinished(sentinel.close);
-    const { recoveryToken } = sentinel;
-    await request(app.getHttpServer()).post(`${root}/apply`).set(headers).send({ planId: 'reviewed', recoveryToken: 'invalid' }).expect(401);
+  it('leaves Preview only for an operator session that sends exact fields', async () => {
     const server = app.getHttpServer();
-    expect((await request(server).get(root)).status).toBe(401);
-    for (const session of ['guest-session', 'fixture-cli']) {
-      expect((await request(server).get(root).set('Authorization', `Bearer ${session}`)).status).toBe(403);
-    }
-    expect((await request(server).get(root).set(headers)).headers['cache-control']).toBe('no-store');
-    const tag = 'v0.9.14-beta.2';
-    for (const [route, body] of [
-      ['plan', { tag }],
-      ['apply', { planId: 'reviewed', recoveryToken }],
-    ] as const) {
-      for (const extra of [{ force: true }, { channel: 'nightly' }, { returnToStable: true }]) {
-        expect(
-          (
-            await request(server)
-              .post(`${root}/${route}`)
-              .set(headers)
-              .send({ ...body, ...extra })
-          ).status,
-        ).toBe(400);
-      }
-      expect((await request(server).post(`${root}/${route}`).set(headers).send(body)).status).toBe(200);
-    }
-    expect(downgrades.plan).toHaveBeenCalledExactlyOnceWith(tag, false, false, true);
-    expect(downgrades.apply).toHaveBeenCalledExactlyOnceWith('reviewed', false, false, true);
-  });
-
-  it('accepts only strict boolean force flags and exact downgrade request shapes', async () => {
     const headers = { Authorization: 'Bearer fixture-session', Host: 'orbis.example', Origin: 'http://orbis.example' };
-    for (const action of ['plan', 'apply']) {
-      const required = action === 'plan' ? { tag: 'v0.1.0-beta.90' } : { planId: 'reviewed-plan' };
-      const route = `/host-updates/downgrade/${action}`;
-      for (const force of ['true', 'false', 1, 0, null, [], {}]) {
-        expect(
-          (
-            await request(app.getHttpServer())
-              .post(route)
-              .set(headers)
-              .send({ ...required, force })
-          ).status,
-        ).toBe(400);
-      }
-      for (const body of [
-        {},
-        [],
-        { ...required, extra: true },
-        { ...required, ...Object.fromEntries(Object.keys(required).map((key) => [key, 1])) },
-      ]) {
-        expect((await request(app.getHttpServer()).post(route).set(headers).send(body)).status).toBe(400);
-      }
+    for (const [action, body] of [
+      ['plan', {}],
+      ['apply', { planId: 'reviewed' }],
+    ] as const) {
+      const send = (more: object, extra: object = {}) =>
+        request(server)
+          .post(`/host-updates/channel/stable/${action}`)
+          .set({ ...headers, ...more })
+          .send({ ...body, ...extra });
+      for (const Authorization of ['Bearer guest-session', 'Bearer fixture-cli']) await send({ Authorization }).expect(403);
+      await send({ Origin: 'https://other.example' }).expect(403);
+      for (const force of ['true', 1, null, []]) await send({}, { force }).expect(400);
+      await send({}, { command: 'unsafe' }).expect(400);
     }
-    expect(downgrades.plan).not.toHaveBeenCalled();
+    expect(downgrades.planStable).not.toHaveBeenCalled();
     expect(downgrades.apply).not.toHaveBeenCalled();
-    downgrades.plan.mockResolvedValue({ planId: 'reviewed-plan', forced: true, warnings: ['Data may be unreadable.'] } as never);
-    const plan = await request(app.getHttpServer()).post('/host-updates/downgrade/plan').set(headers).send({ tag: 'v0.1.0-beta.90', force: true });
-    expect(plan.status).toBe(200);
-    expect(plan.body.forced).toBe(true);
-    expect(plan.body.warnings).toEqual(['Data may be unreadable.']);
-    expect(downgrades.plan).toHaveBeenCalledWith('v0.1.0-beta.90', true);
-    downgrades.apply.mockResolvedValue({ jobId: 'reviewed-plan', state: 'running' });
-    expect(
-      (await request(app.getHttpServer()).post('/host-updates/downgrade/apply').set(headers).send({ planId: 'reviewed-plan', force: true })).status,
-    ).toBe(202);
-    expect(downgrades.apply).toHaveBeenCalledWith('reviewed-plan', true);
-    expect(
-      (await request(app.getHttpServer()).post('/host-updates/downgrade/plan').set(headers).send({ tag: 'v0.1.0-beta.90', force: false })).status,
-    ).toBe(200);
-    expect(downgrades.plan).toHaveBeenLastCalledWith('v0.1.0-beta.90', false);
+    await request(server).post('/host-updates/channel/stable/plan').set(headers).send({ force: true }).expect(200);
+    await request(server).post('/host-updates/channel/stable/apply').set(headers).send({ planId: 'reviewed' }).expect(202);
+    expect(downgrades.planStable).toHaveBeenCalledExactlyOnceWith(true);
+    expect(downgrades.apply).toHaveBeenCalledExactlyOnceWith('reviewed', false);
   });
 
   it('restricts release compatibility metadata to an operator session and one exact tag query', async () => {
@@ -306,61 +253,6 @@ describe('host update authorization', () => {
     expect(downgrades.releaseCompatibility).toHaveBeenCalledWith('v0.1.0-beta.99');
     expect(hostUpdates.plan).not.toHaveBeenCalled();
     expect(hostUpdates.apply).not.toHaveBeenCalled();
-  });
-
-  it('requires an operator session and same origin for downgrade review and apply', async () => {
-    for (const action of ['plan', 'apply']) {
-      const route = `/host-updates/downgrade/${action}`;
-      const body = action === 'plan' ? { tag: 'v0.1.0-beta.90' } : { planId: 'reviewed-plan' };
-      expect((await request(app.getHttpServer()).post(route).send(body)).status).toBe(401);
-      for (const authorization of ['guest-session', 'fixture-cli']) {
-        expect((await request(app.getHttpServer()).post(route).set('Authorization', `Bearer ${authorization}`).send(body)).status).toBe(403);
-      }
-      expect(
-        (
-          await request(app.getHttpServer())
-            .post(route)
-            .set('Authorization', 'Bearer fixture-session')
-            .set('Host', 'orbis.example')
-            .set('Origin', 'https://other.example')
-            .send(body)
-        ).status,
-      ).toBe(403);
-      expect(
-        (
-          await request(app.getHttpServer())
-            .post(route)
-            .set('Authorization', 'Bearer fixture-session')
-            .set('Host', 'orbis.example')
-            .set('Origin', 'http://orbis.example')
-            .send({ ...body, command: 'unsafe' })
-        ).status,
-      ).toBe(400);
-    }
-    expect(downgrades.plan).not.toHaveBeenCalled();
-    expect(downgrades.apply).not.toHaveBeenCalled();
-    downgrades.plan.mockResolvedValue({ planId: 'reviewed-plan' } as never);
-    expect(
-      (
-        await request(app.getHttpServer())
-          .post('/host-updates/downgrade/plan')
-          .set('Authorization', 'Bearer fixture-session')
-          .set('Host', 'orbis.example')
-          .set('Origin', 'http://orbis.example')
-          .send({ tag: 'v0.1.0-beta.90' })
-      ).status,
-    ).toBe(200);
-    downgrades.apply.mockResolvedValue({ jobId: 'reviewed-plan', state: 'running' });
-    expect(
-      (
-        await request(app.getHttpServer())
-          .post('/host-updates/downgrade/apply')
-          .set('Authorization', 'Bearer fixture-session')
-          .set('Host', 'orbis.example')
-          .set('Origin', 'http://orbis.example')
-          .send({ planId: 'reviewed-plan' })
-      ).status,
-    ).toBe(202);
   });
 
   it('requires a session for status and rejects a cross-origin update request', async () => {

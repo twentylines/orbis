@@ -1,9 +1,11 @@
-import { isMissing } from '@/common/read-private-file';
+import { isMissing, readPrivateFile } from '@/common/read-private-file';
+import { syncDirectory } from '@/common/sync-directory';
+import { writePrivateFile } from '@/common/write-private-file';
 import { sha256Hex } from '@/common/values';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { type } from 'arktype';
+import files from './reset-files.json';
 
 export type ResetAccounts = 'keep' | 'remove';
 
@@ -41,30 +43,36 @@ export class ResetState {
   }
 
   async save(value: ResetJournal) {
-    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const temporary = path.join(this.directory, `.journal-${randomUUID()}`);
+    if (await fs.mkdir(this.directory, { recursive: true, mode: 0o700 })) await syncDirectory(path.dirname(this.directory));
+    await writePrivateFile(path.join(this.directory, 'active.json'), `${JSON.stringify(value)}\n`);
+  }
+
+  async keepAccounts() {
+    const current = path.join(this.dataDir, 'state/auth/recovery.json');
+    const saved = await readPrivateFile(current, { maximum: 256 * 1024 }).catch((error) => {
+      if (!isMissing(error)) throw error;
+    });
+    if (saved && JSON.parse(saved.bytes.toString()).operators?.length)
+      await writePrivateFile(path.join(this.directory, 'earlier-accounts.json'), saved.bytes);
+  }
+
+  async forgetAccounts() {
     try {
-      await fs.writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flush: true });
-      await fs.rename(temporary, path.join(this.directory, 'active.json'));
-    } finally {
-      await fs.rm(temporary, { force: true });
+      await fs.unlink(path.join(this.directory, 'earlier-accounts.json'));
+      await syncDirectory(this.directory);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
     }
   }
 
   async erasePreferences({ users, accounts }: ResetJournal) {
     const state = path.join(this.dataDir, 'state');
-    const targets = [
-      ...users.flatMap((id) => [
-        ...['desktop', 'onboarding', 'theme-settings'].map((scope) => path.join(state, scope, `${id}.json`)),
-        path.join(state, 'widgets', 'places', `${id}.json`),
-        path.join(state, 'theme-packs', String(id)),
-        path.join(state, 'wallpapers', `${id}.image`),
-        path.join(state, 'wallpapers', `${id}.image.saved`),
-      ]),
-      path.join(state, 'themes'),
-      path.join(this.dataDir, '.orbis-onboarding-origin.json'),
-      ...(accounts === 'remove' ? ['password-change-request', 'agent-keys.json', 'widgets'].map((name) => path.join(state, name)) : []),
+    const names = [
+      ...files.always,
+      ...users.flatMap((id) => files.perAccount.map((name) => name.replace('{id}', String(id)))),
+      ...(accounts === 'remove' ? files.withAccounts : []),
     ];
+    const targets = [path.join(this.dataDir, '.orbis-onboarding-origin.json'), ...names.map((name) => path.join(state, name))];
     for (const target of targets) await fs.rm(target, { recursive: true, force: true });
   }
 }
