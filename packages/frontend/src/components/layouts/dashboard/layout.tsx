@@ -93,6 +93,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     }
   }, [pendingDestination, routeNavigation.state, routeNavigation.formMethod, location.pathname, location.search, location.hash]);
   const [loggingOff, setLoggingOff] = useState(false);
+  const [setupPrompt, setSetupPrompt] = useState<{ epoch: object; content: ReactNode } | null>(null);
   const leaving = useRef(false);
   const desktop = useRef<HTMLDivElement>(null);
   useEscapeBack(!requiresOnboarding && !loggingOff);
@@ -283,7 +284,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   if (requiresOnboarding)
     return (
       <Suspense fallback={<DashboardLayoutSuspense />}>
-        <Welcome />
+        <Welcome showSetupPrompt={(content) => setSetupPrompt(content ? { epoch: sessionEpoch, content } : null)} />
       </Suspense>
     );
 
@@ -301,6 +302,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
     <HostUpdateProvider suspended={loggingOff} desktopReady={startupComplete}>
       <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
         <ClusterProvider>
+          {setupPrompt?.epoch === sessionEpoch && !loggingOff && user.operator ? setupPrompt.content : null}
           <AppLauncherProvider>
             <div
               ref={desktop}
