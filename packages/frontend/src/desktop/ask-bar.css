@@ -1,19 +1,12 @@
-/* What the bar holds steps aside, each side with its own edge of the growing field. */
+/* While it opens and closes, ask-bar-layer.tsx moves these. */
 .desktop-system-bar[data-ask] > .desktop-brand > :not(.orbis-logo),
-.desktop-system-bar[data-ask] > .desktop-current {
-  opacity: calc(1 - var(--ask-left, 0) * 2.6);
-  translate: calc(var(--ask-left, 0) * -46px);
-}
+.desktop-system-bar[data-ask] > .desktop-current,
 .desktop-system-bar[data-ask] .desktop-system-actions > :not(.desktop-toolbar-action),
 .desktop-system-bar[data-ask] .desktop-toolbar-content > * {
-  opacity: calc(1 - var(--ask-right, 0) * 2.6);
-  translate: calc(var(--ask-right, 0) * 46px);
+  opacity: 0;
 }
 .desktop-system-bar[data-ask] :is(.desktop-search-trigger, .desktop-brand > .orbis-logo) {
   visibility: hidden;
-}
-.desktop-system-bar[data-ask] > .desktop-system-material {
-  scale: var(--ask-over, 1) 1;
 }
 
 .ask-layer {
@@ -72,7 +65,7 @@
   position: absolute;
   inset: 0;
   background: rgb(0 0 0 / 40%);
-  opacity: clamp(0, var(--ask-left, 0), 1);
+  opacity: 0;
   touch-action: pinch-zoom;
 }
 .ask-bar {
@@ -84,7 +77,6 @@
   height: var(--bar-height);
   border-radius: var(--bar-round);
   color: var(--desktop-chrome-ink);
-  scale: var(--ask-over, 1) 1;
 }
 .ask-glide {
   position: absolute;

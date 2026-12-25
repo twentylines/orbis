@@ -41,6 +41,17 @@ type Place = {
   mark: { left: number; size: number; seen: boolean };
 };
 
+type Aside = { style: CSSStyleDeclaration; side: -1 | 0 | 1 };
+/** What the bar holds steps aside, each side with its own edge of the growing field. The glass in the middle stretches. */
+const asideIn = (bar: HTMLElement) =>
+  (
+    [
+      [':scope > .desktop-brand > :not(.orbis-logo), :scope > .desktop-current', -1],
+      [':scope > .desktop-system-material', 0],
+      ['.desktop-system-actions > :not(.desktop-toolbar-action), .desktop-toolbar-content > *', 1],
+    ] as const
+  ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
+
 function measure(trigger: HTMLElement): Place | null {
   const bar = trigger.closest<HTMLElement>('.desktop-system-bar');
   if (!bar) return null;
@@ -111,6 +122,9 @@ export function AskBarLayer({
   const [byKey, setByKey] = useState(false);
   const layer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const dim = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLElement>(null);
+  const aside = useRef<Aside[]>([]);
   const panel = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -134,27 +148,34 @@ export function AskBarLayer({
     const left = Math.max(0, motion.left.value);
     const right = Math.max(0, motion.right.value);
     const over = wanted ? 1 + (Math.max(0, left - 1) + Math.max(0, right - 1)) * 0.12 : 1;
-    const { field } = at;
-    const { style } = element;
+    const { field: from } = at;
     const pixels = (value: number) => `${value.toFixed(2)}px`;
-    style.setProperty('--ask-left', String(left));
-    style.setProperty('--ask-right', String(right));
-    style.setProperty('--ask-over', over.toFixed(5));
-    style.setProperty('--glide-left', pixels(Math.max(0, mix(field.left, 0, left))));
-    style.setProperty('--glide-right', pixels(Math.max(0, mix(field.right, 0, right))));
-    style.setProperty('--glide-top', pixels(Math.max(0, mix(field.top, 0, Math.min(1, left)))));
-    style.setProperty('--glide-radius', pixels(mix(field.radius, at.radius, clamp(left))));
-    const bar = trigger.current?.closest<HTMLElement>('.desktop-system-bar');
-    bar?.style.setProperty('--ask-left', String(left));
-    bar?.style.setProperty('--ask-right', String(right));
-    bar?.style.setProperty('--ask-over', over.toFixed(5));
+    // Only what moves gets the values. On the whole layer they would restyle every row in every frame.
+    if (dim.current) dim.current.style.opacity = String(clamp(left));
+    const style = whole.current?.style;
+    if (!style) return;
+    style.setProperty('--ask-left', left.toFixed(4));
+    style.scale = `${over.toFixed(5)} 1`;
+    style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
+    style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
+    style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
+    style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
+    for (const { style: item, side } of aside.current) {
+      if (!side) {
+        item.scale = `${over.toFixed(5)} 1`;
+        continue;
+      }
+      const gone = side < 0 ? left : right;
+      item.opacity = clamp(1 - gone * 2.6).toFixed(3);
+      item.translate = `${(gone * side * 46).toFixed(2)}px`;
+    }
     if (panel.current) {
       const height = Math.max(0, motion.height.value);
       panel.current.style.height = pixels(height);
       panel.current.style.opacity = String(clamp(height / 18));
       panel.current.style.visibility = height < 0.5 ? 'hidden' : 'visible';
     }
-  }, [trigger]);
+  }, []);
 
   const settle = useCallback(() => {
     if (current.current.open) return;
@@ -162,7 +183,8 @@ export function AskBarLayer({
     if (bar) {
       bar.removeAttribute('data-ask');
       bar.inert = false;
-      for (const name of ['--ask-left', '--ask-right', '--ask-over']) bar.style.removeProperty(name);
+      for (const { style } of aside.current) for (const name of ['opacity', 'translate', 'scale']) style.removeProperty(name);
+      aside.current = [];
     }
     const { activeElement } = document;
     const inside = !activeElement || activeElement === document.body || layer.current?.contains(activeElement);
@@ -220,6 +242,7 @@ export function AskBarLayer({
       setShown(true);
       const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
       if (bar) {
+        aside.current = asideIn(bar);
         bar.setAttribute('data-ask', '');
         bar.inert = true;
       }
@@ -388,6 +411,7 @@ export function AskBarLayer({
       }}
     >
       <div
+        ref={dim}
         className="ask-dim"
         aria-hidden="true"
         style={{
@@ -398,7 +422,7 @@ export function AskBarLayer({
           onClose();
         }}
       />
-      <search className="ask-bar">
+      <search ref={whole} className="ask-bar">
         <span className="ask-glide" aria-hidden="true" />
         <AskRing on={ask.lit && open} radius={place.radius} />
         <span className="ask-rest" aria-hidden="true">
