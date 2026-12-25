@@ -32,6 +32,7 @@ use crate::json::Json;
 
 mod control;
 mod install;
+mod login;
 mod models;
 
 const UNITS: &str = "orbis-assistant-";
@@ -258,6 +259,7 @@ impl Drop for Turn<'_> {
 
 /// What the program should do once it is locked in. It arrives as its input, where no other account can read it.
 struct Job {
+    login: bool,
     file: PathBuf,
     arguments: Vec<String>,
     /// Where the key works. It never reaches the program itself.
@@ -474,6 +476,7 @@ pub struct Assistant {
     copies: PathBuf,
     copying: Mutex<()>,
     installing: Mutex<()>,
+    codes: Mutex<HashMap<String, UnixStream>>,
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
@@ -494,6 +497,7 @@ impl Assistant {
             copies: config.state.join("assistant"),
             copying: Mutex::default(),
             installing: Mutex::default(),
+            codes: Mutex::default(),
             own: false,
             address: Box::new(move || {
                 let proxy = crate::docker::Docker::context(&context)
@@ -626,6 +630,7 @@ impl Assistant {
             program,
             account,
             Job {
+                login: false,
                 file,
                 arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
                 orbis: String::new(),
@@ -668,7 +673,12 @@ impl Assistant {
     }
 
     fn start(&self, program: &Program, account: &Account, job: Job) -> io::Result<Running> {
-        let sign_in = SignIn::read(program.sign_in, &account.home, account.id, account.group)?;
+        let login = job.login && account.id == 0;
+        let sign_in = if login {
+            SignIn::empty(program.sign_in, &account.home)?
+        } else {
+            SignIn::read(program.sign_in, &account.home, account.id, account.group)?
+        };
         let unit = format!("{UNITS}{}.service", crate::guard::identifier());
         let own = &self.work[0];
         let inside = format!("/{}", program.id);
@@ -768,7 +778,16 @@ impl Assistant {
             running._gate = Some(Gate::open(
                 TcpListener::from(listener),
                 Ways {
-                    names: program.names,
+                    names: if login && program.id == CLAUDE.id {
+                        &[
+                            "api.anthropic.com",
+                            "platform.claude.com",
+                            "claude.ai",
+                            "console.anthropic.com",
+                        ]
+                    } else {
+                        program.names
+                    },
                     orbis: job.orbis,
                     key: job.key,
                     reach: self.reach,
@@ -856,6 +875,7 @@ impl Assistant {
         let mut arguments = program.arguments();
         arguments.splice(1..1, extra);
         let job = Job {
+            login: false,
             file,
             arguments,
             orbis: (self.address)(),
@@ -1058,7 +1078,9 @@ pub fn work() -> io::Error {
     let begin = || -> io::Result<io::Error> {
         let folder = Path::new(HOME).join(job["folder"].text());
         fs::create_dir(&folder)?;
-        fs::write(folder.join(job["login"].text()), job["sign_in"].to_string())?;
+        if !job["sign_in"].is_null() {
+            fs::write(folder.join(job["login"].text()), job["sign_in"].to_string())?;
+        }
         fs::write(RULES, job["rules"].text())?;
         // The input is a line to the Host. Whatever is handed over there works out there, not in here.
         let line = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(0) });
@@ -1084,6 +1106,8 @@ pub fn work() -> io::Error {
             .env("PATH", "/nowhere")
             .env("LANG", "C.UTF-8")
             .env("TMPDIR", "/tmp")
+            .env("BROWSER", "true")
+            .env("NO_COLOR", "1")
             .env("DISABLE_AUTOUPDATER", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("CLAUDE_CODE_MAX_RETRIES", "3")
@@ -1188,6 +1212,7 @@ pub mod tests {
             copies: root.join("copies"),
             copying: Mutex::default(),
             installing: Mutex::default(),
+            codes: Mutex::default(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
             reach: |_| Err(io::ErrorKind::NotFound.into()),
@@ -1196,6 +1221,33 @@ pub mod tests {
             known: Mutex::default(),
         };
         (assistant, home)
+    }
+
+    #[test]
+    #[ignore]
+    fn sandbox_models() {
+        let root = Folder::new("assistant-models");
+        let (assistant, _) = person(&root);
+        let (stream, _other) = UnixStream::pair().unwrap();
+        for program in PROGRAMS {
+            let account = assistant.managed(program);
+            files::directory(&account.home.join(program.sign_in.folder), 0o700).unwrap();
+            fs::write(
+                account.home.join(program.sign_in.folder).join(program.sign_in.file),
+                "{}",
+            )
+            .unwrap();
+            fs::copy(
+                Path::new(&std::env::var("PROBES").unwrap()).join(program.id),
+                account.home.join("program"),
+            )
+            .unwrap();
+            let mut body = json!({"program":format!("{}:~orbis",program.id),"refresh":true});
+            body["sha256"] = assistant.identify(&body).unwrap()["sha256"].clone();
+            let result = assistant.models(&body, &stream).unwrap();
+            println!("{} {:?}", program.id, result["models"][0]);
+            assert!(result["models"].each().count() > 1);
+        }
     }
 
     fn systemd(program: &str, arguments: &[&str]) -> Option<String> {

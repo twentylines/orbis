@@ -188,6 +188,7 @@ impl Host {
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
+            ("POST", "/v1/assistant/code") => answered(200, self.assistant.code(&body)),
             ("POST", "/v1/assistant/clear") => answer(self.assistant.clear()),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
@@ -284,6 +285,12 @@ impl Host {
             }
             Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/manage") => {
                 answered(200, self.assistant.manage(&request.json().unwrap_or_default(), &stream))
+            }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/login") => {
+                match self.assistant.login(&request.json().unwrap_or_default(), &mut stream) {
+                    Ok(()) => return,
+                    Err(e) => answered(200, Err(e)),
+                }
             }
             Ok(request) => self.respond(&request),
             Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),

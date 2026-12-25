@@ -130,7 +130,7 @@ impl Assistant {
         } else {
             ("app-server", initialize("model/list", json!({"limit":128})))
         };
-        let mut running = self.control(program, &account, file, args, &request)?;
+        let mut running = self.control(program, &account, file, args, &request, false)?;
         let deadline = Instant::now() + Duration::from_secs(25);
         let mut rest = vec![];
         loop {

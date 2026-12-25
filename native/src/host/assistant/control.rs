@@ -8,6 +8,7 @@ impl Assistant {
         file: PathBuf,
         args: &str,
         request: &str,
+        login: bool,
     ) -> io::Result<Running> {
         let mut running = self.start(
             program,
@@ -18,6 +19,7 @@ impl Assistant {
                 orbis: String::new(),
                 key: String::new(),
                 rules: String::new(),
+                login,
                 question: String::new(),
             },
         )?;
