@@ -269,8 +269,10 @@ export class InstallAppHandler {
       const app = await this.appRepository.getAppByUrn(appUrn);
       if (app) {
         // A custom app that is not installed has its draft here.
-        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (app.status === 'installing') throw new ConflictException('Wait for the current app install to finish.');
+        if (requireNew && app.status === 'uninstalling')
+          throw new ConflictException('This app is being removed. Install it again when that is done.');
+        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (appStoreId === '_user' && app.status === 'missing') {
           if (app.migrationsBaselined) throw new ConflictException('Review the existing app storage before installing this app again.');
           const appInfo = await this.marketplaceService.getAppInfoFromAppStoreOrInstalled(appUrn);
