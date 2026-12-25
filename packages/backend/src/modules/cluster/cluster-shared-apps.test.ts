@@ -192,7 +192,10 @@ it('says since when the other server is away, in both directions, without offeri
   vi.setSystemTime(now + 30 * minute);
   expect(await member.service.read(adminId, 'apps')).toMatchObject({ offline: {} });
   expect(await member.service.read(adminId, 'apps')).not.toHaveProperty('offline.since');
-  await expect(server(roots[0] as string).service.read(memberId, 'apps')).rejects.toThrow('Cannot reach the paired server.');
+  const restarted = server(roots[0] as string);
+  expect(await restarted.service.read(memberId, 'apps')).toEqual({ installed: [], addresses: {}, actions: [], offline: {} });
+  peer = async () => Promise.reject(new ClusterNotCarriedOutException('Pair the servers again.', 'signature'));
+  await expect(restarted.service.read(memberId, 'apps')).rejects.toThrow('Pair the servers again.');
 });
 
 it('gives a member the private addresses of the admin server on the same tailnet only', async () => {

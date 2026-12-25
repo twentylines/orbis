@@ -286,8 +286,8 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       const last = this.seen.get(id);
       const away = error instanceof ClusterNotCarriedOutException ? error.kind === 'unreachable' : error instanceof ServiceUnavailableException;
-      if (!last || !away) throw error;
-      return { ...last.inventory, actions: [], offline: { since: last.at } };
+      if (!away) throw error;
+      return { ...(last?.inventory ?? { installed: [], addresses: {} }), actions: [], offline: last ? { since: last.at } : {} };
     }
   }
 }
