@@ -5,9 +5,17 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import { SearchAppsDto } from './dto/marketplace.dto';
 import { MarketplaceService } from './marketplace.service';
 
+const searchFixture = () =>
+  new MarketplaceService(
+    { getConfig: () => ({ architecture: 'amd64', version: '4.10.1' }) } as ConfigurationService,
+    {} as never,
+    {} as never,
+    {} as never,
+  );
+
 describe('marketplace search used by Store, global search and cluster installation', () => {
   it('validates a mixed page before JSON serialization without inventing compatibility', async () => {
-    const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
+    const service = searchFixture();
     const native = {
       id: 'notes',
       urn: 'notes:tools',
@@ -21,7 +29,9 @@ describe('marketplace search used by Store, global search and cluster installati
     };
     const umbrel = {
       ...native,
-      urn: 'notes:umbrel',
+      id: 'zettel',
+      urn: 'zettel:umbrel',
+      name: 'Notes for Umbrel',
       catalog_format: 'umbrel',
       compatibility: { supported: false, reasons: ['Unsupported'], requires_auth: true },
     };
@@ -33,8 +43,9 @@ describe('marketplace search used by Store, global search and cluster installati
   });
 
   it('keeps detail fields off the wire without changing the cached catalogue', async () => {
-    const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
+    const service = searchFixture();
     const info = {
+      id: 'notes',
       urn: 'notes:tools',
       name: 'Notes',
       short_desc: 'Write',
@@ -46,17 +57,17 @@ describe('marketplace search used by Store, global search and cluster installati
     };
     vi.spyOn(service, 'getAvailableApps').mockResolvedValue([info] as never);
     expect(JSON.parse(JSON.stringify(await service.searchApps({}))).data).toEqual([
-      { urn: info.urn, name: info.name, short_desc: info.short_desc, categories: info.categories, compatibility: info.compatibility },
+      { id: info.id, urn: info.urn, name: info.name, short_desc: info.short_desc, categories: info.categories, compatibility: info.compatibility },
     ]);
     expect(info.gallery).toEqual(['screen.png']);
   });
 
   it('matches punctuation, typos and fragments while preserving ranking, filters and cursors', async () => {
-    const service = new MarketplaceService({} as never, {} as never, {} as never, {} as never);
+    const service = searchFixture();
     const apps = [
-      { urn: 'pihole:tools', name: 'Pi-hole', short_desc: 'DNS filtering', categories: ['network'] },
-      { urn: 'pihloe:tools', name: 'Pihloe', short_desc: '', categories: ['network'] },
-      { urn: 'jellyfin:tools', name: 'Jellyfin', short_desc: 'Media', categories: ['media'] },
+      { id: 'pihole', urn: 'pihole:tools', name: 'Pi-hole', short_desc: 'DNS filtering', categories: ['network'] },
+      { id: 'pihloe', urn: 'pihloe:tools', name: 'Pihloe', short_desc: '', categories: ['network'] },
+      { id: 'jellyfin', urn: 'jellyfin:tools', name: 'Jellyfin', short_desc: 'Media', categories: ['media'] },
     ];
     vi.spyOn(service, 'getAvailableApps').mockResolvedValue(apps as never);
     for (const search of ['pihole', 'pihol', 'pi.hole']) {

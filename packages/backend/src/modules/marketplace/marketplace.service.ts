@@ -8,10 +8,14 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createSearchMatcher } from '@runtipi/common/search';
 import type { AppUrn } from '@runtipi/common/types';
+import { lt, valid } from 'semver';
 import { AppStoreFilesManager } from '../app-stores/app-store-files-manager';
 import { AppStoreService, RESERVED_APP_STORE_SLUGS } from '../app-stores/app-store.service';
+import { groupSameApps } from './app-sources';
 
 type AppList = Awaited<ReturnType<InstanceType<typeof MarketplaceService>['getAllAppFromStores']>>;
+type AppSource = { app: AppList[number]; storeId: string; store: string; refusal?: string };
+type SourceGroups = { groups: AppSource[][]; byUrn: Map<string, AppSource[]>; lookalikes: Set<string> };
 
 const sortApps = (a: AppList[number], b: AppList[number]) => a.urn.localeCompare(b.urn);
 const filterApp =
@@ -33,6 +37,7 @@ export class MarketplaceService {
   private stores: Map<string, AppStoreFilesManager> = new Map();
   private catalogue?: {
     apps: AppList;
+    sources: SourceGroups;
     stores: Map<string, AppStoreFilesManager>;
     revision: number;
     expiresAt: number;
@@ -175,69 +180,129 @@ export class MarketplaceService {
 
   private async refreshCatalogue(stores: Map<string, AppStoreFilesManager>, revision: number) {
     try {
-      const apps = this.filterApps(await this.getAllAppFromStores(stores));
+      const scanned = await this.getAllAppFromStores(stores);
+      const apps = this.filterApps(scanned);
       if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) {
-        this.catalogue = { apps, stores, revision, expiresAt: Date.now() + 15 * 60 * 1000 };
+        this.catalogue = { apps, sources: this.groupSources(scanned), stores, revision, expiresAt: Date.now() + 15 * 60 * 1000 };
       }
     } catch (error) {
       if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) throw error;
     }
   }
 
+  private refusal(app: AppList[number]) {
+    const { architecture, version } = this.configuration.getConfig();
+    if (app.compatibility?.supported === false) {
+      const [first = 'Not supported on Orbis yet.', ...others] = app.compatibility.reasons ?? [];
+      return others.length ? `${first} And ${others.length} more ${others.length === 1 ? 'reason' : 'reasons'}.` : first;
+    }
+    if (app.deprecated) return 'This store no longer offers the app.';
+    if (app.supported_architectures?.length && !app.supported_architectures.includes(architecture)) {
+      return `Does not run on this server’s processor (${architecture}).`;
+    }
+    if (app.min_tipi_version && valid(version) && lt(version, app.min_tipi_version)) return 'Needs a newer version of Orbis.';
+    return app.available === false ? 'Not available for installation.' : undefined;
+  }
+
+  /** The first source of every group is the one to show, unless another one is installed. */
+  private groupSources(apps: AppList): SourceGroups {
+    const order = [...this.stores.keys()];
+    const { groups, lookalikes } = groupSameApps([...apps].sort(sortApps));
+    const sources = groups.map((group) =>
+      group
+        .map<AppSource>((app) => {
+          const { appStoreId: storeId } = extractAppUrn(app.urn);
+          return { app, storeId, store: this.stores.get(storeId)?.storeConfig.name ?? storeId, refusal: this.refusal(app) };
+        })
+        .sort(
+          (a, b) =>
+            Number(Boolean(a.refusal)) - Number(Boolean(b.refusal)) ||
+            Number(a.app.catalog_format === 'umbrel') - Number(b.app.catalog_format === 'umbrel') ||
+            order.indexOf(a.storeId) - order.indexOf(b.storeId) ||
+            sortApps(a.app, b.app),
+        ),
+    );
+    return { groups: sources, byUrn: new Map(sources.flatMap((group) => group.map(({ app }) => [app.urn, group] as const))), lookalikes };
+  }
+
+  private async getSources() {
+    const apps = await this.getAvailableApps();
+    return { apps, ...(this.catalogue?.apps === apps ? this.catalogue.sources : this.groupSources(apps)) };
+  }
+
+  /** Every store that offers the same app. Sources that cannot be installed on this server come last, with the reason. */
+  public async getAppSources(appUrn: AppUrn) {
+    const { byUrn } = await this.getSources();
+    const installed = new Set(await this.appStoreService.getInstalledAppUrns());
+    return (byUrn.get(appUrn) ?? []).map(({ app, store, refusal }) => ({
+      urn: app.urn,
+      store,
+      version: app.version,
+      installed: installed.has(app.urn),
+      ...(refusal !== undefined && { refusal }),
+    }));
+  }
+
   /**
-   * Search for apps in the catalog
+   * Search for apps in the catalog. An app that several stores offer is one result, unless one store is looked at alone.
    * @param params - The search parameters
    * @returns The search results
    */
   public async searchApps(params: { search?: string | null; category?: string | null; pageSize?: number; cursor?: string | null; storeId?: string }) {
     const { search, category, pageSize, cursor, storeId } = params;
 
-    let filteredApps = await this.getAvailableApps();
+    const { apps, groups, lookalikes } = await this.getSources();
+    const listed = new Set<string>(apps.map(({ urn }) => urn));
+    const installed = new Set(groups.some((group) => group.length > 1) ? await this.appStoreService.getInstalledAppUrns() : []);
 
-    if (storeId) {
-      filteredApps = filteredApps.filter((app) => {
-        const { appStoreId } = extractAppUrn(app.urn);
-        return appStoreId === storeId;
-      });
-    }
+    let results = groups.flatMap((sources) => {
+      const offered = sources.filter(({ app }) => listed.has(app.urn));
+      const shown = storeId
+        ? offered.find((source) => source.storeId === storeId)
+        : offered.length && (sources.find(({ app }) => installed.has(app.urn)) ?? offered[0]);
+      // The place in the list follows the group, so that an installation does not move the app.
+      return shown ? [{ app: shown.app, place: (storeId ? shown : (offered[0] ?? shown)).app, store: shown.store, sources }] : [];
+    });
 
     if (category) {
-      filteredApps = filteredApps.filter((app) => app.categories.some((c) => c === category));
+      results = results.filter(({ app }) => app.categories.some((c) => c === category));
     }
 
     if (search?.trim()) {
       const match = createSearchMatcher(search);
-      filteredApps = filteredApps
-        .map((app) => ({ app, score: match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`) }))
+      results = results
+        .map((result) => ({
+          result,
+          score: Math.max(...result.sources.map(({ app }) => match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`))),
+        }))
         .filter(({ score }) => score > 0)
-        .sort((a, b) => b.score - a.score || sortApps(a.app, b.app))
-        .map(({ app }) => app);
-    }
+        .sort((a, b) => b.score - a.score || sortApps(a.result.place, b.result.place))
+        .map(({ result }) => result);
+    } else results.sort((a, b) => sortApps(a.place, b.place));
 
-    const start = cursor ? filteredApps.findIndex((app) => app.urn === cursor) : 0;
+    const found = cursor ? results.findIndex(({ sources }) => sources.some(({ app }) => app.urn === cursor)) : 0;
+    const start = found < 0 ? results.length : found;
     const end = start + (pageSize ?? 24);
-    const data = filteredApps
-      .slice(start, end)
-      .map<SearchAppsDto['data'][number]>(
-        ({ id, urn, name, short_desc, categories, deprecated, created_at, supported_architectures, available, catalog_format, compatibility }) => ({
-          id,
-          urn,
-          name,
-          short_desc,
-          categories,
-          deprecated,
-          created_at,
-          supported_architectures,
-          available,
-          ...(catalog_format !== undefined && { catalog_format }),
-          ...(compatibility !== undefined && { compatibility }),
-        }),
-      );
+    const data = results.slice(start, end).map<SearchAppsDto['data'][number]>(({ app, store, sources }) => ({
+      id: app.id,
+      urn: app.urn,
+      name: app.name,
+      short_desc: app.short_desc,
+      categories: app.categories,
+      deprecated: app.deprecated,
+      created_at: app.created_at,
+      supported_architectures: app.supported_architectures,
+      available: app.available,
+      ...(app.catalog_format !== undefined && { catalog_format: app.catalog_format }),
+      ...(app.compatibility !== undefined && { compatibility: app.compatibility }),
+      ...(sources.length > 1 && { sources: sources.map((source) => ({ urn: source.app.urn, store: source.store })) }),
+      ...(!storeId && lookalikes.has(app.urn) && { store }),
+    }));
 
     return {
       data,
-      total: filteredApps.length,
-      nextCursor: filteredApps[end]?.urn ?? null,
+      total: results.length,
+      nextCursor: results[end]?.app.urn ?? null,
     };
   }
 

@@ -70,7 +70,14 @@ export class ClusterInstallService {
     const result = await this.marketplace.searchApps({ search, cursor, pageSize: 24 });
     return {
       ...result,
-      data: result.data.map(({ urn, name, short_desc, categories }) => ({ urn, name, short_desc, categories })),
+      data: result.data.map(({ urn, name, short_desc, categories, sources, store }) => ({
+        urn,
+        name,
+        short_desc,
+        categories,
+        ...(sources && { sources }),
+        ...(store && { store }),
+      })),
     };
   }
 

@@ -111,6 +111,10 @@ export class AppStoreService {
     return this.appStoreRepository.getAllAppStores();
   }
 
+  public async getInstalledAppUrns() {
+    return this.appStoreRepository.getInstalledAppUrns();
+  }
+
   /**
    * Given an app store ID and the new data, update the app store in the database
    *

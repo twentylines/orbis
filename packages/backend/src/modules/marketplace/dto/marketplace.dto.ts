@@ -1,4 +1,5 @@
 import { APP_CATEGORIES, appInfoSchema } from '@runtipi/common/schemas';
+import { arkAppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { createArkDto } from 'nestjs-arktype';
 
@@ -36,9 +37,16 @@ const simpleAppInfoSchema = appInfoSchema.pick(
 );
 
 const searchAppsResponseSchema = type({
-  data: simpleAppInfoSchema.omit('gallery', 'release_notes').array(),
+  data: simpleAppInfoSchema
+    .omit('gallery', 'release_notes')
+    .and({ sources: type({ urn: arkAppUrn, store: 'string' }).array().optional(), store: 'string?' })
+    .array(),
   nextCursor: type('string').or('null').optional(),
   total: 'number',
+});
+
+const appSourcesResponseSchema = type({
+  sources: type({ urn: arkAppUrn, store: 'string', version: 'string', installed: 'boolean', refusal: 'string?' }).array(),
 });
 
 const successResponseSchema = type({
@@ -74,6 +82,7 @@ export class MetadataDto extends createArkDto(metadataSchema, { name: 'MetadataD
 // Search apps
 export class SearchAppsQueryDto extends createArkDto(searchAppQuerySchema, { name: 'SearchAppsQueryDto', input: true }) {}
 export class SearchAppsDto extends createArkDto(searchAppsResponseSchema, { name: 'SearchAppsDto' }) {}
+export class AppSourcesDto extends createArkDto(appSourcesResponseSchema, { name: 'AppSourcesDto' }) {}
 // Pull
 export class PullDto extends createArkDto(successResponseSchema, { name: 'PullDto' }) {}
 

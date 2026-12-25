@@ -1,3 +1,4 @@
+import { createAppUrn } from '@/common/helpers/app-helpers';
 import { DatabaseService } from '@/core/database/database.service';
 import { app, appStore } from '@/core/database/drizzle/schema';
 import type { NewAppStore } from '@/core/database/drizzle/types';
@@ -78,6 +79,11 @@ export class AppStoreRepository {
     }
 
     return store;
+  }
+
+  public async getInstalledAppUrns() {
+    const apps = await this.databaseService.db.select({ name: app.appName, store: app.appStoreSlug }).from(app);
+    return apps.map(({ name, store }) => createAppUrn(name, store));
   }
 
   public async getAppCountForStore(slug: string) {

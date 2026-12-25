@@ -183,7 +183,7 @@ export const agentTools: Record<string, Tool> = {
   search_apps: {
     access: 'view',
     title: 'Search the app stores',
-    description: 'Find apps to install. Pass next as cursor for more results.',
+    description: 'Find apps to install. An app that several stores offer is one result with its sources. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
@@ -199,7 +199,11 @@ export const agentTools: Record<string, Tool> = {
         pageSize: 20,
       })) as { data: Input[]; nextCursor?: string; total: number };
       return {
-        apps: data.map(({ urn, ...item }) => ({ app: urn, ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated']) })),
+        apps: data.map(({ urn, sources, ...item }) => ({
+          app: urn,
+          ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated', 'store']),
+          ...(Array.isArray(sources) && { sources: sources.map((source: Input) => ({ app: source.urn, store: source.store })) }),
+        })),
         total,
         next: nextCursor ?? null,
       };
