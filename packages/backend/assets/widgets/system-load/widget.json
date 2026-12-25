@@ -4,6 +4,7 @@
   "name": "System load",
   "version": "1.0.0",
   "description": "Processor, memory and network now.",
-  "sizes": ["bar", "small", "medium"],
-  "data": ["cpu.percent", "memory.percent", "memory.used", "memory.total", "network.download", "network.upload", "uptime.seconds"]
+  "icon": "processor",
+  "sizes": ["bar", "small", "medium", "large"],
+  "data": ["cpu.percent", "cpu.history", "memory.percent", "memory.history", "memory.used", "memory.total", "network.download", "network.upload", "download.history", "upload.history"]
 }

@@ -3,34 +3,153 @@
   <if data="ai.left" not><span>AI {ai.today} tokens today</span></if>
 </if>
 <if data="widget.size" is="small">
-  <h2>AI usage</h2>
-  <if data="ai.left">
-    <p class="figure">{ai.left} left</p>
-    <part name="progress" value="{ai.left}"></part>
-    <if data="ai.resets"><p><small>Starts again in {ai.resets}</small></p></if>
+  <if data="ai-tools" is="1">
+    <part name="columns">
+      <repeat items="ai-tools" limit="1">
+        <part name="column" tint="{icon}">
+          <if data="sessionLeft">
+            <part name="group">
+              <part name="gauge" kind="ring" value="{sessionLeft}" icon="{icon}" label="{title}, session" warning="below 20" error="below 5">
+                <if data="weekLeft"><part name="gauge" kind="ring" value="{weekLeft}" label="Week" /></if>
+              </part>
+              <part name="value" value="{sessionLeft}" detail="left now" />
+            </part>
+          </if>
+          <if data="sessionLeft" not>
+            <if data="weekLeft">
+              <part name="group">
+                <part name="gauge" kind="ring" value="{weekLeft}" icon="{icon}" label="{title}, week" warning="below 20" error="below 5" />
+                <part name="value" value="{weekLeft}" detail="left this week" />
+              </part>
+            </if>
+            <if data="weekLeft" not>
+              <part name="group">
+                <part name="icon" icon="{icon}" label="{title}" />
+                <part name="value" value="{week}" detail="tokens in 7 days" />
+              </part>
+            </if>
+          </if>
+          <if data="sessionLeft" not><if data="weekLeft" not><if data="days"><part name="chart" kind="bars" value="{days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" /></if></if></if>
+          <part name="widget.foot">
+            <part name="name">{title}</part>
+            <if data="sessionResets"><part name="line">Full again in {sessionResets}</part></if>
+            <if data="sessionLeft" not><if data="weekResets"><part name="line">Full again in {weekResets}</part></if></if>
+            <if data="sessionLeft"><if data="weekLeft"><part name="line">{weekLeft} left this week</part></if></if>
+            <if data="sessionLeft" not><if data="weekLeft" not><part name="line">{today} tokens today</part></if></if>
+          </part>
+        </part>
+      </repeat>
+    </part>
   </if>
-  <if data="ai.left" not><p class="figure">{ai.today} tokens today</p></if>
-  <p>{ai.week} tokens in 7 days</p>
+  <if data="ai-tools" above="1">
+    <repeat items="ai-tools" limit="2">
+      <if data="sessionLeft">
+        <part name="group">
+          <part name="gauge" kind="ring" value="{sessionLeft}" icon="{icon}" label="{title}, session" warning="below 20" error="below 5">
+            <if data="weekLeft"><part name="gauge" kind="ring" value="{weekLeft}" label="Week" /></if>
+          </part>
+          <part name="value" value="{sessionLeft}" detail="left now" />
+        </part>
+      </if>
+      <if data="sessionLeft" not>
+        <if data="weekLeft">
+          <part name="group">
+            <part name="gauge" kind="ring" value="{weekLeft}" icon="{icon}" label="{title}, week" warning="below 20" error="below 5" />
+            <part name="value" value="{weekLeft}" detail="left this week" />
+          </part>
+        </if>
+        <if data="weekLeft" not>
+          <part name="group">
+            <part name="icon" icon="{icon}" label="{title}" />
+            <part name="value" value="{week}" detail="tokens in 7 days" />
+          </part>
+        </if>
+      </if>
+    </repeat>
+  </if>
 </if>
 <if data="widget.size" is="medium">
-  <h2>AI usage</h2>
-  <ul>
-    <repeat items="ai-tools">
-      <li>
-        <strong>{title}</strong>
-        <small>{today} tokens today, {week} in 7 days</small>
+  <part name="columns">
+    <repeat items="ai-tools" limit="2">
+      <part name="column" tint="{icon}">
         <if data="sessionLeft">
-          <span class="line"><span>Session</span><span>{sessionLeft} left</span></span>
-          <part name="progress" value="{sessionLeft}"></part>
-          <if data="sessionResets"><small>Starts again in {sessionResets}</small></if>
+          <part name="group">
+            <part name="gauge" kind="ring" value="{sessionLeft}" icon="{icon}" label="{title}, session" warning="below 20" error="below 5">
+              <if data="weekLeft"><part name="gauge" kind="ring" value="{weekLeft}" label="Week" /></if>
+            </part>
+            <part name="value" value="{sessionLeft}" detail="left now" />
+          </part>
         </if>
-        <if data="weekLeft">
-          <span class="line"><span>Week</span><span>{weekLeft} left</span></span>
-          <part name="progress" value="{weekLeft}"></part>
-          <if data="weekResets"><small>Starts again in {weekResets}</small></if>
+        <if data="sessionLeft" not>
+          <if data="weekLeft">
+            <part name="group">
+              <part name="gauge" kind="ring" value="{weekLeft}" icon="{icon}" label="{title}, week" warning="below 20" error="below 5" />
+              <part name="value" value="{weekLeft}" detail="left this week" />
+            </part>
+          </if>
+          <if data="weekLeft" not>
+            <part name="group">
+              <part name="icon" icon="{icon}" label="{title}" />
+              <part name="value" value="{week}" detail="tokens in 7 days" />
+            </part>
+          </if>
         </if>
-        <if data="note"><small>{note}</small></if>
-      </li>
+        <if data="sessionLeft" not><if data="weekLeft" not><if data="days"><part name="chart" kind="bars" value="{days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" /></if></if></if>
+        <part name="widget.foot">
+          <part name="name">{title}</part>
+          <if data="sessionResets"><part name="line">Full again in {sessionResets}</part></if>
+          <if data="sessionLeft" not><if data="weekResets"><part name="line">Full again in {weekResets}</part></if></if>
+          <if data="sessionLeft"><if data="weekLeft"><part name="line">{weekLeft} left this week</part></if></if>
+          <if data="sessionLeft" not><if data="weekLeft" not><part name="line">{today} tokens today</part></if></if>
+        </part>
+      </part>
     </repeat>
-  </ul>
+    <if data="ai-tools" is="1">
+      <part name="column">
+        <part name="value" value="{ai.week}" detail="tokens in 7 days" />
+        <part name="chart" kind="bars" value="{ai.days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" />
+      </part>
+    </if>
+  </part>
+</if>
+<if data="widget.size" is="large">
+  <part name="columns">
+    <repeat items="ai-tools" limit="2">
+      <part name="column" tint="{icon}">
+        <if data="sessionLeft">
+          <part name="group">
+            <part name="gauge" kind="ring" value="{sessionLeft}" icon="{icon}" label="{title}, session" warning="below 20" error="below 5">
+              <if data="weekLeft"><part name="gauge" kind="ring" value="{weekLeft}" label="Week" /></if>
+            </part>
+            <part name="value" value="{sessionLeft}" detail="left now" />
+          </part>
+        </if>
+        <if data="sessionLeft" not>
+          <if data="weekLeft">
+            <part name="group">
+              <part name="gauge" kind="ring" value="{weekLeft}" icon="{icon}" label="{title}, week" warning="below 20" error="below 5" />
+              <part name="value" value="{weekLeft}" detail="left this week" />
+            </part>
+          </if>
+          <if data="weekLeft" not>
+            <part name="group">
+              <part name="icon" icon="{icon}" label="{title}" />
+              <part name="value" value="{week}" detail="tokens in 7 days" />
+            </part>
+          </if>
+        </if>
+        <div>
+          <part name="name">{title}</part>
+          <if data="sessionResets"><part name="line">Full again in {sessionResets}</part></if>
+          <if data="weekLeft"><part name="line">{weekLeft} left this week<if data="weekResets">, full in {weekResets}</if></part></if>
+          <if data="note"><part name="line">{note}</part></if>
+        </div>
+        <if data="days"><part name="chart" kind="bars" value="{days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" /></if>
+        <div>
+          <part name="fact" label="Today">{today} tokens</part>
+          <part name="fact" label="7 days">{week} tokens</part>
+        </div>
+      </part>
+    </repeat>
+  </part>
 </if>

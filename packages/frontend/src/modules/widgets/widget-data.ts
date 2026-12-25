@@ -1,4 +1,4 @@
-import { type Attention, attentionOf, createFormat, type TemplateScope } from '@runtipi/common/schemas/template-view';
+import { type Attention, attentionOf, createFormat, pickedValues, type TemplateScope } from '@runtipi/common/schemas/template-view';
 import type { WidgetManifest } from '@runtipi/common/schemas/theme/manifest';
 import { type WidgetSize, widgetSizes } from '@runtipi/common/schemas/theme/registry';
 import { ownPrefix } from '@runtipi/common/schemas/theme/widget-source';
@@ -22,6 +22,7 @@ import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { requestJson } from '@/lib/dashboard-json';
+import { useLook } from '@/modules/themes/active-look';
 
 /** The server says what is wrong in words for people. Only when it says nothing, this does. */
 export async function refusal(response: Response) {
@@ -298,14 +299,27 @@ export function useWidgetFormat() {
   return useMemo(() => createFormat({ hour12: timeFormat === '12h' }), [timeFormat]);
 }
 
+/** What <if data="theme"> compares with. */
+export function useThemeName() {
+  const look = useLook();
+  return look?.theme ? look.id : 'orbis';
+}
+
 /** Everything the template of a widget may name, kept current while somebody looks. */
 export function useWidgetScope(content: ApprovedWidget, size: WidgetSize): WidgetState & { scope: TemplateScope } {
   const { manifest, types } = content;
   const visible = useWindowVisible();
   const readings = useQueries({ queries: sourceQueries([...manifest.data, ...ownNames(manifest)], content, visible), combine: combineReadings });
   const viewer = useViewer(manifest.data, visible);
+  const theme = useThemeName();
+  const timed = Object.values(types.lists).some((fields) => Object.values(fields).some((type) => type === 'time' || type === 'hour'));
+  const now = useMinute(timed && visible);
   const { values, lists, ...state } = readings;
-  const scope = useMemo(() => ({ types, lists, values: { ...viewer, ...values, 'widget.size': size } }), [types, lists, size, values, viewer]);
+  const picks = manifest.source?.picks;
+  const scope = useMemo(
+    () => ({ types, lists, now, values: { ...viewer, ...values, ...pickedValues(picks, lists, now), 'widget.size': size, theme } }),
+    [types, lists, now, picks, size, theme, values, viewer],
+  );
   return { ...state, scope };
 }
 

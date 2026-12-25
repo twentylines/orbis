@@ -534,11 +534,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     return {
       label,
       remove: `Remove ${label}`,
-      body: placed ? (
-        <section className="widget-card">
-          <Widget id={placed.widget} size={placed.size} />
-        </section>
-      ) : null,
+      body: placed ? <Widget id={placed.widget} size={placed.size} /> : null,
       props: { className: 'workspace-widget workspace-widget-placed', 'data-widget-size': placed?.size },
     };
   };
@@ -645,10 +641,19 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         {appSort.announcement}
       </output>
 
-      <div className="workspace-grid" id="workspace-grid" data-side-status={roomy && statusVisible && mainWidgets.length > 0}>
+      <div
+        className="workspace-grid"
+        id="workspace-grid"
+        data-widgets={(!roomy && home.placed.length > 0) || undefined}
+        data-side-status={roomy && statusVisible && mainWidgets.length > 0}
+      >
         {roomy ? (
           <>
-            {mainWidgets.length ? <div className="workspace-main-stack">{mainWidgets.map(renderWidget)}</div> : null}
+            {mainWidgets.length ? (
+              <div className="workspace-main-stack" data-widgets={home.placed.length > 0 || undefined}>
+                {mainWidgets.map(renderWidget)}
+              </div>
+            ) : null}
             {statusVisible ? renderWidget('activity') : null}
           </>
         ) : (

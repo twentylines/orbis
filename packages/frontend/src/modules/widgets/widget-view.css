@@ -4,16 +4,9 @@
   --theme-font-size: 14px;
   --theme-font: inherit;
 }
-/* Only containment keeps a widget inside its box: its own styles may place things absolutely. */
 .widget-view {
-  position: relative;
-  isolation: isolate;
-  contain: paint;
-  overflow: clip;
   min-width: 0;
   color: var(--desktop-ink);
-  font-size: 0.875rem;
-  line-height: 1.5;
   overflow-wrap: anywhere;
   --theme-accent: var(--desktop-accent);
   --theme-ink: var(--desktop-ink);
@@ -26,6 +19,10 @@
   --theme-focus: var(--desktop-focus);
 }
 .widget-view[data-size="bar"] {
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  overflow: clip;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -34,85 +31,295 @@
   color: inherit;
   font: inherit;
 }
+/* Only containment keeps a widget inside its tile: its own styles may place things absolutely. */
 .widget-card {
-  --widget-space: 28px;
-  border: 0;
-  border-radius: var(--widget-radius, 24px);
+  --orbis-u: min(calc(var(--orbis-tile, 230px) / 230), 1.2px);
+  --pad: calc(22 * var(--orbis-u));
+  --space: calc(12 * var(--orbis-u));
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  overflow: clip;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  height: 100%;
+  min-height: var(--orbis-tile, 230px);
+  padding: var(--pad);
+  border-radius: var(--widget-radius, calc(26 * var(--orbis-u)));
   background: var(--widget-face, var(--desktop-home-surface));
   color: var(--desktop-ink);
+  font-size: max(0.75rem, calc(13 * var(--orbis-u)));
+  line-height: 1.385;
   backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
 }
-.widget-card > :is(.widget-view, .widget-message) {
-  display: flow-root;
-  padding: var(--widget-space);
-  border-radius: inherit;
+.widget-card[data-size="large"] {
+  min-height: calc(var(--orbis-tile, 230px) * 2 + var(--tile-gap, 18px));
 }
-.widget-message p,
-.widget-note {
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.5;
+:where(.widget-card) > :where([part="widget.header"]) {
+  display: flex;
+  align-items: center;
+  gap: calc(8 * var(--orbis-u));
+  font-size: max(0.8125rem, calc(15 * var(--orbis-u)));
+  line-height: 1.334;
+  letter-spacing: -0.01em;
 }
-.widget-card > .widget-note {
+:where(.widget-card) > :where([part="widget.header"][data-kind="caption"]) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+:where([part="widget.icon"]) {
+  display: grid;
+  flex: none;
+  color: var(--orbis-tint);
+}
+:where([part="widget.icon"] > *) {
+  --app-logo-size: calc(20 * var(--orbis-u));
+  inline-size: calc(20 * var(--orbis-u));
+  block-size: calc(20 * var(--orbis-u));
+}
+:where([part="widget.title"]) {
   margin: 0;
-  padding: 0 var(--widget-space) var(--widget-space);
+  min-width: 0;
+  font: inherit;
+  font-weight: 600;
+  letter-spacing: inherit;
 }
-.widget-card > .widget-view:has(+ .widget-note) {
-  padding-bottom: 12px;
+:where([part="widget.detail"]) {
+  margin-inline-start: auto;
+  color: var(--desktop-muted);
+  font-size: max(0.75rem, calc(13 * var(--orbis-u)));
+  letter-spacing: 0;
+  text-align: end;
 }
-@media (max-width: 650px) {
-  .widget-card {
-    --widget-space: var(--orbis-compact-panel-space, 28px);
-  }
+:where([part="widget.fold"]) {
+  display: none;
 }
-/* What a widget looks like without a word of its own CSS. Every rule of the widget wins over these. */
-:is(.widget-view, .widget-message) > :is(:first-child, style + *) {
-  margin-block-start: 0;
+:where([part="widget.body"]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space);
 }
-:is(.widget-view, .widget-message) > :last-child {
+:where([part="widget.body"] > :is([part="chart"], [part="icons"][data-kind="grid"], [part="widget.foot"])),
+:where([part="column"] > :is([part="chart"], [part="widget.foot"])) {
+  margin-block-start: auto;
+}
+:where([part="widget.foot"]) {
+  display: grid;
+  gap: calc(2 * var(--orbis-u));
+}
+:where([part="widget.body"] [part="group"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+}
+:where([part="widget.body"] [part="group"][data-kind="apart"]) {
+  flex-wrap: nowrap;
+}
+:where([part="widget.body"] [part="group"][data-kind="apart"] > :last-child) {
+  flex: none;
+  margin-inline-start: auto;
+}
+:where([part="widget.body"] [part="group"][data-kind="apart"] > [part="name"]) {
+  min-width: 0;
+}
+:where([part="widget.body"] [part="group"][data-kind="apart"] > [part="name"]:first-child + [part="line"]) {
+  align-self: baseline;
+}
+:where([part="widget.body"] [part="group"][data-kind="apart"] > [part="name"]:first-child) {
+  align-self: baseline;
+}
+:where([part="widget.body"] [part="group"]:has(> [part="button"])) {
+  align-items: end;
+}
+:where([part="widget.body"] [part="group"]:has(> [part="gauge"])) {
+  gap: calc(14 * var(--orbis-u));
+}
+:where([part="gauge"] + [part="value"] > .block-figure) {
+  --size: 38;
+  --room: 78;
+  line-height: 1.05;
+}
+:where([part="gauge"]:not([data-double]) + [part="value"] > .block-figure) {
+  --size: 34;
+}
+/* Two of them under each other share the height of a tile. */
+:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge"]:not([data-second])) {
+  --side: calc(84 * var(--orbis-u));
+}
+:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge.icon"] > *) {
+  inline-size: calc(30 * var(--orbis-u));
+  block-size: calc(30 * var(--orbis-u));
+}
+:where([part="widget.body"]:has(> [part="group"] ~ [part="group"]) > [part="group"]) {
+  flex: 1;
+}
+/* An icon beside a name is the heading of its column, a logo beside one is an entry of a list. */
+:where([part="widget.body"] [part="group"] > [part="icon"]:not([data-source])) {
+  --size: 20;
+}
+:where([part="widget.body"] [part="group"]:has(> [part="icon"]:not([data-source]))) {
+  gap: calc(8 * var(--orbis-u));
+}
+:where([part="widget.body"] [part="group"] > [part="icon"]:not([data-source]) + [part="name"]) {
+  font-size: max(0.8125rem, calc(15 * var(--orbis-u)));
+  line-height: 1.334;
+  letter-spacing: -0.01em;
+}
+/* Columns reach the edges of the tile, so that a chart or a level in one of them does too. */
+:where([part="widget.body"] > [part="columns"]) {
+  display: grid;
+  flex: 1;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  margin: calc(-1 * var(--pad));
+}
+:where([part="widget.body"] > [part="columns"]:not(:first-of-type)) {
+  margin-block-start: calc(-1 * var(--space));
+}
+:where([part="widget.body"] > [part="columns"]:has(~ *)) {
   margin-block-end: 0;
 }
-:is(.widget-view, .widget-message) h2 {
-  margin: 0 0 16px;
-  font-size: var(--orbis-compact-section, 1.5rem);
-  line-height: 1.25;
-  letter-spacing: -0.045em;
+:where([part="column"]) {
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space);
+  min-width: 0;
+  padding: var(--pad);
 }
-.widget-view h3 {
-  margin: 0 0 8px;
-  font-size: 1rem;
-  line-height: 1.35;
+/* What reaches the edge meets its neighbour there. */
+:where([part="columns"]:has([data-kind="fill"], [data-kind="line"]) > [part="column"] + [part="column"]) {
+  border-inline-start: 1px solid var(--desktop-line);
 }
-:is(.widget-view, .widget-message) p {
-  margin: 0 0 12px;
+:where([part="columns"]:has([data-kind="fill"], [data-kind="line"]) + [part="columns"]) {
+  border-block-start: 1px solid var(--desktop-line);
 }
-.widget-view small {
-  color: var(--desktop-muted);
-  font-size: 0.75rem;
+:where([part="widget.body"], [part="column"]):has(> [data-kind="fill"]) :where([part="value.detail"], [part="value.unit"]) {
+  color: color-mix(in srgb, var(--desktop-ink) 84%, var(--desktop-muted));
 }
-.widget-view ul {
+:where([part="chart"][data-kind="bars"]:has(+ [part="widget.foot"]) > [part="chart.plot"]) {
+  block-size: calc(36 * var(--orbis-u));
+}
+:where(.widget-card[data-size="large"]) :where([part="column"], [part="widget.body"]) > :where([part="chart"][data-kind="bars"]) {
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+:where(.widget-card[data-size="large"]) :where([part="chart"][data-kind="bars"] > [part="chart.plot"]) {
+  block-size: auto;
+  min-block-size: calc(68 * var(--orbis-u));
+}
+:where([part="widget.body"], [part="column"]) > :where([part="chart"][data-kind="line"]:last-child:not(:has([part="chart.labels"]))) {
+  margin: auto calc(-1 * var(--pad)) calc(-1 * var(--pad));
+}
+:where([part="widget.body"], [part="widget.foot"]) > :where([part="icon"]) {
+  --size: 32;
+}
+:where(.widget-view [part="button"][data-kind="round"]) {
   display: grid;
-  gap: 14px;
-  margin: 0 0 16px;
+  place-items: center;
+  inline-size: calc(40 * var(--orbis-u));
+  block-size: calc(40 * var(--orbis-u));
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+:where(.widget-view [part="button.icon"] > *) {
+  display: block;
+  inline-size: calc(20 * var(--orbis-u));
+  block-size: calc(20 * var(--orbis-u));
+}
+/* Old values stay readable. The time says how old they are, and opens the reason. */
+.widget-card > [part="widget.note"] {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: end;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.widget-card > [part="widget.note"] > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: calc(10 * var(--orbis-u));
+  padding: 3px 8px 3px 6px;
+  border: 0;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--desktop-warning) 22%, var(--desktop-surface));
+  color: var(--desktop-warning);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.34;
+  pointer-events: auto;
+}
+.widget-card > [part="widget.note"] > button:focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 1px;
+}
+.widget-card > [part="widget.note"] > p {
+  align-self: stretch;
+  margin: 0;
+  padding: calc(14 * var(--orbis-u)) var(--pad);
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  pointer-events: auto;
+}
+.widget-card[data-stale] > [part="widget.header"] {
+  padding-inline-end: 68px;
+}
+.widget-card[data-stale] > [part="widget.header"] > [part="widget.detail"] {
+  display: none;
+}
+.widget-loading-value {
+  inline-size: calc(96 * var(--orbis-u));
+  block-size: calc(40 * var(--orbis-u));
+}
+.widget-loading-line {
+  inline-size: 60%;
+  block-size: 1em;
+  margin-block-start: auto;
+}
+.widget-message {
+  color: var(--desktop-muted);
+}
+/* What plain text in a widget looks like. */
+:where(.widget-view) :where(p) {
+  margin: 0;
+}
+:where(.widget-view) :where(small) {
+  color: var(--desktop-muted);
+  font-size: inherit;
+}
+:where(.widget-view) :where(ul) {
+  display: grid;
+  flex: 1;
+  align-content: space-between;
+  gap: calc(8 * var(--orbis-u));
+  margin: 0;
   padding: 0;
   list-style: none;
 }
-.widget-view li {
-  display: grid;
-  gap: 6px;
-  min-width: 0;
-}
-.widget-view img {
+:where(.widget-view) :where(img) {
   max-width: 100%;
-  height: auto;
 }
 .widget-view [part="card"] {
   padding: 12px;
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
-}
-.widget-view [part="button"] {
-  margin-block-start: 4px;
 }
 .template-progress {
   block-size: 6px;
@@ -125,4 +332,8 @@
   block-size: 100%;
   border-radius: inherit;
   background: var(--desktop-accent);
+}
+:where(.widget-view) :where(li) {
+  display: grid;
+  gap: calc(6 * var(--orbis-u));
 }

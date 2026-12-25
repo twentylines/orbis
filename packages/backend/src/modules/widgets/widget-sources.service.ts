@@ -28,10 +28,12 @@ const hostSteps: Record<string, string> = {
   verifying: 'Checking',
   recovering: 'Going back',
 };
-/** "/mnt/media" is the Media disk. */
+/** "/mnt/media" is the "Media disk", and "/mnt/usb-drive" already says that it is one. */
 const diskName = (mount: string) => {
   const name = mount.split('/').filter(Boolean).at(-1);
-  return name ? name[0]?.toUpperCase() + name.slice(1) : 'System';
+  if (!name) return 'System disk';
+  const title = name[0]?.toUpperCase() + name.slice(1);
+  return /dis[ck]|drive|nas|raid|usb|ssd|hdd/i.test(name) ? title : `${title} disk`;
 };
 /** A value that is not known is left out. A template can ask for that, and nobody sees a made-up zero. */
 const known = (values: Record<string, WidgetValue | null | undefined>) =>

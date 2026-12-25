@@ -73,8 +73,8 @@ const rows: Record<string, (now: number) => WidgetRow[]> = {
     { title: 'Back up Immich', icon: app('immich'), status: 'Failed', level: 'error', time: now - 7_200_000 },
   ],
   disks: () => [
-    { title: 'System', percent: 64, used: 640 * gigabyte, free: 360 * gigabyte, total: 1000 * gigabyte },
-    { title: 'Media', percent: 65, used: 2.6 * 1024 * gigabyte, free: 1.4 * 1024 * gigabyte, total: 4 * 1024 * gigabyte },
+    { title: 'System disk', percent: 64, used: 640 * gigabyte, free: 360 * gigabyte, total: 1000 * gigabyte },
+    { title: 'Media disk', percent: 65, used: 2.6 * 1024 * gigabyte, free: 1.4 * 1024 * gigabyte, total: 4 * 1024 * gigabyte },
   ],
   'ai-tools': (): WidgetRow[] => [
     {

@@ -238,11 +238,11 @@ function drawBlock(
   }
 }
 
-/** The smallest round number above, so that a line neither touches the top nor lies flat at the bottom. */
+/** The next round number, so that a line uses its height and still stands for something. */
 function roundAbove(number: number) {
   if (number <= 0) return 1;
   const step = 10 ** Math.floor(Math.log10(number));
-  return step * ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((part) => part * step >= number * 1.0001) ?? 10);
+  return step * ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((part) => part * step >= number) ?? 10);
 }
 
 function chartOf(

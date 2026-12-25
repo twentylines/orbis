@@ -2,22 +2,70 @@
   <span>CPU {cpu.percent}</span>
   <span>RAM {memory.percent}</span>
 </if>
-<if data="widget.size" is="bar" not>
-  <h2>System load</h2>
-  <ul>
-    <li>
-      <span class="line"><span>Processor</span><strong>{cpu.percent}</strong></span>
-      <part name="progress" value="{cpu.percent}"></part>
-    </li>
-    <li>
-      <span class="line"><span>Memory</span><strong>{memory.percent}</strong></span>
-      <part name="progress" value="{memory.percent}"></part>
-      <if data="widget.size" is="medium"><small>{memory.used} of {memory.total}</small></if>
-    </li>
-    <if data="widget.size" is="medium">
-      <li><span class="line"><span>Download</span><strong>{network.download}</strong></span></li>
-      <li><span class="line"><span>Upload</span><strong>{network.upload}</strong></span></li>
-      <li><span class="line"><span>Uptime</span><strong>{uptime.seconds}</strong></span></li>
+<if data="widget.size" is="small">
+  <if data="theme" is="orbis-xp">
+    <part name="widget.header" icon="processor">Processor</part>
+    <part name="group">
+      <part name="gauge" kind="bar" value="{cpu.percent}" label="Processor" />
+      <part name="chart" kind="line" value="{cpu.history}" full="100" label="Processor, last half hour" />
+    </part>
+    <part name="fact" label="Usage">{cpu.percent}</part>
+    <part name="fact" label="Memory">{memory.used} of {memory.total}</part>
+  </if>
+  <if data="theme" is="flint">
+    <part name="widget.header" icon="processor">Processor</part>
+    <part name="group">
+      <part name="gauge" kind="arc" value="{cpu.percent}" label="Processor" />
+      <part name="chart" kind="line" value="{cpu.history}" full="100" label="Processor, last half hour" />
+    </part>
+    <part name="fact" label="Usage">{cpu.percent}</part>
+    <part name="fact" label="Memory">{memory.used} of {memory.total}</part>
+  </if>
+  <if data="theme" is="orbis-xp" not>
+    <if data="theme" is="flint" not>
+      <part name="widget.header" icon="processor">Processor</part>
+      <part name="value" value="{cpu.percent}" />
+      <part name="chart" kind="line" value="{cpu.history}" label="Processor, last half hour" />
     </if>
-  </ul>
+  </if>
+</if>
+<if data="widget.size" is="medium">
+  <part name="columns">
+    <part name="column">
+      <part name="group"><part name="icon" icon="processor" /><part name="name">Processor</part></part>
+      <part name="value" value="{cpu.percent}" />
+      <part name="chart" kind="line" value="{cpu.history}" label="Processor, last half hour" />
+    </part>
+    <part name="column">
+      <part name="group"><part name="icon" icon="memory" /><part name="name">Memory</part></part>
+      <part name="value" value="{memory.percent}" />
+      <part name="chart" kind="line" value="{memory.history}" label="Memory, last half hour" />
+    </part>
+  </part>
+</if>
+<if data="widget.size" is="large">
+  <part name="columns">
+    <part name="column">
+      <part name="group"><part name="icon" icon="processor" /><part name="name">Processor</part></part>
+      <part name="value" value="{cpu.percent}" />
+      <part name="chart" kind="line" value="{cpu.history}" label="Processor, last half hour" />
+    </part>
+    <part name="column">
+      <part name="group"><part name="icon" icon="memory" /><part name="name">Memory</part></part>
+      <part name="value" value="{memory.percent}" detail="{memory.used} of {memory.total}" />
+      <part name="chart" kind="line" value="{memory.history}" label="Memory, last half hour" />
+    </part>
+  </part>
+  <part name="columns">
+    <part name="column">
+      <part name="group"><part name="icon" icon="download" /><part name="name">Download</part></part>
+      <part name="value" value="{network.download}" />
+      <part name="chart" kind="line" value="{download.history}" label="Download, last half hour" />
+    </part>
+    <part name="column">
+      <part name="group"><part name="icon" icon="upload" /><part name="name">Upload</part></part>
+      <part name="value" value="{network.upload}" />
+      <part name="chart" kind="line" value="{upload.history}" label="Upload, last half hour" />
+    </part>
+  </part>
 </if>
