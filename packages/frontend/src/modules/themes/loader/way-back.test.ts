@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { askToKeep, hideWayBack, placedControlWorks, showWayBack } from './way-back';
+import { askToKeep, freeHeight, hideWayBack, placedControlWorks, showWayBack } from './way-back';
 
 let shadow: ShadowRoot;
 beforeEach(() => {
+  document.elementsFromPoint = () => [];
   vi.useFakeTimers();
   const attach = Element.prototype.attachShadow;
   vi.spyOn(Element.prototype, 'attachShadow').mockImplementation(function (this: Element, init) {
@@ -72,4 +73,13 @@ test('a question nobody answers brings the look before back, but not while someb
   await vi.advanceTimersByTimeAsync(1000);
   expect(answer).toHaveBeenCalledWith(false);
   expect(document.querySelector('[data-orbis-way-back]')).toBeNull();
+});
+
+test('stands above the controls at the edge, and stays put where everything is one', () => {
+  const button = document.createElement('button');
+  const page = document.createElement('main');
+  const at = (free: number) => ({ elementsFromPoint: (_x: number, y: number) => [window.innerHeight - y < free ? button : page] });
+  expect(freeHeight(at(0))).toBe(0);
+  expect(freeHeight(at(50))).toBe(44);
+  expect(freeHeight(at(10_000))).toBe(0);
 });

@@ -8,7 +8,7 @@ const style = `
 :host { all: initial; }
 * { box-sizing: border-box; font: 500 14px/1.4 system-ui, sans-serif; }
 .box { position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; }
-.handle { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.handle { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; }
 .panel { width: min(280px, calc(100vw - 16px)); padding: 16px; border-radius: 16px; background: #16211f; color: #f5f8f2; border: 1px solid #4c5c58; display: grid; gap: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .4); }
 .panel p { margin: 0; }
 .panel strong { font-weight: 700; }
@@ -47,6 +47,22 @@ export function placedControlWorks(root: ParentNode = document) {
     const hit = document.elementFromPoint(left + width / 2, top + height / 2);
     return Boolean(hit && control.contains(hit));
   });
+}
+
+const step = 44;
+/** How far up the right edge the handle goes, so that it stands on no control of the page. */
+export function freeHeight(root: Pick<Document, 'elementsFromPoint'> = document) {
+  const { innerWidth: width, innerHeight: height } = window;
+  const taken = (up: number) =>
+    [8, 24, 39].some((x) =>
+      [8, 24, 39].some((y) =>
+        root
+          .elementsFromPoint(width - x, height - up - y)
+          .some((element) => !element.closest('[data-orbis-way-back]') && element.closest('a, button, input, select, textarea, [role="button"]')),
+      ),
+    );
+  for (let up = 0; up < Math.min(step * 5, height / 2); up += step) if (!taken(up)) return up;
+  return 0;
 }
 
 let host: HTMLElement | null = null;
@@ -118,6 +134,14 @@ export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
     if (document.visibilityState !== 'visible') return;
     if (host && !host.isConnected) raise();
     handle.hidden = panel.hidden && placedControlWorks();
+    if (panel.hidden && !handle.matches(':hover, :focus')) place();
+  };
+  let size = '';
+  const place = () => {
+    const now = `${window.innerWidth} ${window.innerHeight}`;
+    if (now === size) return;
+    size = now;
+    box.style.translate = `0 -${freeHeight()}px`;
   };
   box.addEventListener('keydown', keys);
   document.addEventListener('pointerdown', outside, true);

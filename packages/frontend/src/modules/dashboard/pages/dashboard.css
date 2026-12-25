@@ -957,6 +957,14 @@
     0 1px 4px rgb(0 0 0 / 75%),
     0 2px 12px rgb(0 0 0 / 35%);
 }
+html[data-orbis-theme-heading="plain"] .workspace-heading .workspace-greeting :is(h1, .workspace-subline) {
+  color: var(--workspace-heading-ink);
+  text-shadow: none;
+}
+html[data-orbis-theme] .page-window .workspace-heading .workspace-greeting :is(h1, .workspace-subline) {
+  color: var(--desktop-ink);
+  text-shadow: none;
+}
 
 .workspace-app-title .app-tab-indicator {
   margin-inline-start: 0.35em;

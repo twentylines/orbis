@@ -128,8 +128,13 @@ export function paint(root: HTMLElement, { id, glass, wallpaper }: { id: string;
   };
   for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value);
   root.dataset.orbisTheme = id;
+  // On a picture the heading keeps its white with a shadow, which can be read on any of them.
+  if (wallpaper === null) root.dataset.orbisThemeHeading = 'plain';
+  else delete root.dataset.orbisThemeHeading;
   return () => {
     for (const name of Object.keys(palette)) root.style.removeProperty(name);
-    if (root.dataset.orbisTheme === id) delete root.dataset.orbisTheme;
+    if (root.dataset.orbisTheme !== id) return;
+    delete root.dataset.orbisTheme;
+    delete root.dataset.orbisThemeHeading;
   };
 }

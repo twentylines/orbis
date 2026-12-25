@@ -28,6 +28,9 @@
   background: var(--face) url("assets/tile.png");
   border-top: var(--hairline) solid var(--light);
 }
+:root[dark] [part="taskbar"] {
+  background: var(--face);
+}
 [part="taskbar.task"] {
   background: var(--face);
   color: var(--ink);
