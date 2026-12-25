@@ -3,11 +3,13 @@ import { getAppComposeDiffOptions, getAppConfigDiffOptions, updateAppMutation } 
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { useMemo } from 'react';
 
 export const appUpdateMutationKey = ['app-update'] as const;
 
 export function useAppUpdateReview(urn: string, enabled = true) {
+  const { t } = useTranslation();
   const config = useQuery({ ...getAppConfigDiffOptions({ path: { urn } }), enabled, networkMode: 'always', retry: false });
   const compose = useQuery({ ...getAppComposeDiffOptions({ path: { urn } }), enabled, networkMode: 'always', retry: false });
   const composeReview = useMemo(() => {
@@ -18,6 +20,7 @@ export function useAppUpdateReview(urn: string, enabled = true) {
       return null;
     }
   }, [compose.data]);
+  const access = compose.data?.accessReview;
   const configReady = config.isSuccess && typeof config.data?.new === 'string';
   const failed = config.isError || compose.isError || (config.isSuccess && !configReady) || (compose.isSuccess && composeReview === null);
   const checking = config.isFetching || compose.isFetching;
@@ -25,6 +28,9 @@ export function useAppUpdateReview(urn: string, enabled = true) {
     config,
     compose,
     composeReview,
+    access,
+    body: { performBackup: true, ...(access && { accessConfirmation: access.confirmation }) },
+    submitLabel: access ? t('APP_UPDATE_ALLOW_ACCESS', { defaultValue: 'Allow and update' }) : t('APP_UPDATE_FORM_SUBMIT'),
     configReady,
     failed,
     checking,

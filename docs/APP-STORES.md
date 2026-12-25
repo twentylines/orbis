@@ -24,7 +24,7 @@ Orbis refuses apps that need privileged containers, devices, extra rights, the n
 
 Where Umbrel would show a generated password, you choose one during installation. Passwords that an app always starts with are part of its description. If an update needs such a password for the first time, Orbis creates one and shows it in the settings of the app.
 
-The app description lists extra ports and paths that bypass Orbis sign-in. It also lists shared folders, which the app backup does not include. An update that adds any of these permissions stops and leaves the installed app in place.
+The app description lists extra ports and paths that bypass Orbis sign-in. It also lists shared folders, which the app backup does not include. If an update adds any of these permissions, review the new access on the app page and choose **Allow and update**. This approves only the package and permissions shown. Automatic updates and Update all skip that app and continue with the others.
 
 Apps that rely on Umbrel's sign-in require the Orbis sign-in and an Orbis proxy route, and direct access to their web port is disabled. Tailscale addresses have no sign-in exceptions. Existing Orbis app stores continue to use their current configuration and routing.
 

@@ -23,8 +23,9 @@ export const UpdateAllButton = () => {
     onMutate: () => {
       updateDisclosure.close();
     },
-    onSuccess: () => {
-      toast.loading(t('MY_APPS_UPDATE_ALL_IN_PROGRESS'), { duration: 3000 });
+    onSuccess: (result) => {
+      if (result?.skipped?.length) toast(result.skipped.join('\n'), { duration: 8000 });
+      else toast.loading(t('MY_APPS_UPDATE_ALL_IN_PROGRESS'), { duration: 3000 });
     },
     onError: showError,
   });

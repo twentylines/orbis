@@ -6,6 +6,7 @@ import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogCont
 import { useEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
+import { AppUpdateAccess } from './app-update-access';
 import { useAppUpdateRequest, useAppUpdateReview } from './use-app-update';
 import './app-update-review.css';
 
@@ -52,7 +53,7 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         size="sm"
         action
         alignChoices
-        {...(!currentVersion && { 'aria-describedby': undefined })}
+        {...(!currentVersion && !review.access && { 'aria-describedby': undefined })}
         anchor={anchor}
         closeDisabled={update.isPending}
         aria-busy={review.checking}
@@ -71,20 +72,21 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_FORM_TITLE', { name: appName, defaultValue: `Update ${appName}` })}</DialogTitle>
         </DialogHeader>
-        {currentVersion && nextVersion ? (
+        {review.access || (currentVersion && nextVersion) ? (
           <DialogDescription className="app-update-action-versions">
-            {currentVersion} to {nextVersion}
+            {currentVersion && `${currentVersion} to ${review.access?.version ?? nextVersion}`}
+            <AppUpdateAccess access={review.access} />
           </DialogDescription>
         ) : null}
         <ActionConfirmationChoices
           cancelLabel={t('APP_ACTION_CANCEL')}
-          confirmLabel={t('APP_UPDATE_FORM_SUBMIT')}
+          confirmLabel={review.submitLabel}
           pending={update.isPending}
           cancelDisabled={update.isPending}
           disabled={!review.ready || busy}
           onCancel={close}
           onConfirm={() => {
-            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: { performBackup: true } });
+            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: review.body });
           }}
         />
         <div className="orbis-dialog-section app-update-action-body">
