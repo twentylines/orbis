@@ -52,6 +52,7 @@ beforeEach(async () => {
   queue.publish.mockReturnValue(new Promise(() => {}));
   const providers = new Map<unknown, unknown>([
     [AppFilesManager, files],
+    [AppsRepository, apps],
     [BackupManager, backups],
     [DockerService, docker],
     [LoggerService, mock<LoggerService>()],
@@ -128,27 +129,67 @@ it('preserves app files and active pins when Docker shutdown fails', async () =>
   expect(backups.deleteAppBackupsByUrn).not.toHaveBeenCalled();
 });
 
-it.each([true, false])('removes an app without its Compose file, and only its own volumes: install finished %s', async (finished) => {
-  const directory = installRequestDirectory(root, appUrn);
-  if (!finished) await fs.mkdir(path.join(directory, 'spent-abcdef'), { recursive: true, mode: 0o700 });
-  docker.composeApp.mockRejectedValue(new Error("couldn't find env file"));
+const own = { Id: 'left', Labels: { 'runtipi.managed': 'true', 'runtipi.appurn': appUrn } };
+const other = { Id: 'other', Labels: { 'com.docker.compose.project': 'demo_store' } };
+const leftovers = () => {
   const remove = vi.fn().mockResolvedValue(undefined);
-  engine.listContainers.mockResolvedValueOnce([{ Id: 'left' }] as never).mockResolvedValue([]);
   engine.listNetworks.mockResolvedValue([{ Id: 'network' }] as never);
-  engine.listVolumes.mockResolvedValue({ Volumes: [{ Name: 'volume' }], Warnings: [] } as never);
+  engine.listVolumes.mockResolvedValue({
+    Volumes: [
+      { Name: 'older', CreatedAt: '2026-12-01T00:00:00Z' },
+      { Name: 'new', CreatedAt: '2026-12-25T00:00:00Z' },
+    ],
+    Warnings: [],
+  } as never);
   engine.getContainer.mockReturnValue({ remove } as never);
   engine.getNetwork.mockReturnValue({ remove } as never);
   engine.getVolume.mockReturnValue({ remove } as never);
+};
+
+it.each([
+  { finished: true, compose: false, removed: ['older', 'new'] },
+  { finished: false, compose: false, removed: ['new'] },
+  { finished: false, compose: true, removed: ['new'] },
+])('removes only the volumes an app made: %j', async ({ finished, compose, removed }) => {
+  const directory = installRequestDirectory(root, appUrn);
+  if (!finished) await fs.mkdir(path.join(directory, 'spent-abcdef'), { recursive: true, mode: 0o700 });
+  apps.getAppByUrn.mockResolvedValue(createMockApp({ createdAt: Date.parse('2026-12-24T00:00:00Z') / 1000 }));
+  if (!compose) docker.composeApp.mockRejectedValue(new Error("couldn't find env file"));
+  leftovers();
+  if (!compose) engine.listContainers.mockResolvedValueOnce([own] as never);
   expect((await factory.createCommand(event()).execute(appUrn, {})).success).toBe(true);
-  expect(engine.getContainer).toHaveBeenCalledExactlyOnceWith('left');
-  expect(engine.getNetwork).toHaveBeenCalledExactlyOnceWith('network');
-  expect(engine.getVolume).toHaveBeenCalledTimes(finished ? 1 : 0);
+  expect(docker.composeApp).toHaveBeenCalledExactlyOnceWith(appUrn, `down --remove-orphans ${finished ? '-v ' : ''}--rmi all`);
+  if (!compose) {
+    expect(engine.getContainer).toHaveBeenCalledExactlyOnceWith('left');
+    expect(engine.getNetwork).toHaveBeenCalledExactlyOnceWith('network');
+  }
+  expect(engine.getVolume.mock.calls.flat()).toEqual(removed);
   expect(files.deleteAppFolder).toHaveBeenCalledOnce();
   expect(finish).toHaveBeenCalledOnce();
 });
 
+it.each([{ containers: [own, other] }, { containers: [other] }, { containers: [] }])(
+  'never touches a Compose project that is not provably of the app: %j',
+  async ({ containers }) => {
+    docker.composeApp.mockRejectedValue(new Error("couldn't find env file"));
+    leftovers();
+    engine.listContainers.mockResolvedValueOnce(containers as never).mockResolvedValue(containers.filter((one) => one === other) as never);
+    expect((await factory.createCommand(event()).execute(appUrn, {})).success).toBe(true);
+    expect(engine.getContainer.mock.calls.flat()).toEqual(containers.includes(own) ? ['left'] : []);
+    expect(engine.getNetwork).not.toHaveBeenCalled();
+    expect(engine.getVolume).not.toHaveBeenCalled();
+  },
+);
+
+it('removes an app whose update ended halfway', async () => {
+  docker.readAppImageUpdateGuard.mockResolvedValue({ version: 1, appUrn, id: requestId, phase: 'activation-attempted' });
+  expect((await factory.createCommand(event()).execute(appUrn, {})).success).toBe(true);
+  expect(docker.discardFailedAppUpdate).toHaveBeenCalledExactlyOnceWith(appUrn);
+  expect(docker.discardFailedAppUpdate.mock.invocationCallOrder[0]).toBeLessThan(docker.requireAppImagePinUpdate.mock.invocationCallOrder[0] ?? 0);
+});
+
 it.each(['remaining', 'unavailable', 'invalid'])('preserves files and active pins when container removal is %s', async (state) => {
-  if (state === 'remaining') engine.listContainers.mockResolvedValue([{ Id: 'remaining-child' }] as never);
+  if (state === 'remaining') engine.listContainers.mockResolvedValue([{ ...own, Id: 'remaining-child' }] as never);
   else if (state === 'invalid') engine.listContainers.mockResolvedValue(undefined as never);
   else engine.listContainers.mockRejectedValue(new Error('Engine unavailable.'));
   expect((await factory.createCommand(event()).execute(appUrn, {})).success).toBe(false);

@@ -137,6 +137,17 @@ describe('uninstall active-image cleanup', () => {
     expect(await f.read()).toBeNull();
   });
 
+  it('supports uninstall after the app files are already gone', async () => {
+    const f = await installed();
+    await retain();
+    await fs.rm(f.appInstalledDir, { recursive: true });
+    await fs.rm(f.appDataDir, { recursive: true });
+    files.getGeneratedDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
+    files.getSourceDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
+    await (await service.prepareAppUninstallCleanup(urn))();
+    expect(await f.read()).toBeNull();
+  });
+
   it.each([false, true])('preserves a changed or newly appearing active image record, originally present=%s', async (present) => {
     const f = await installed();
     if (present) await retain();
@@ -677,22 +688,25 @@ describe('exact activation reconstruction after a restart', () => {
     readEffectiveAppCompose.mockResolvedValue({ ...effective, services: { web: { ...effective.services.web, image: 'changed:tag' } } });
     return { docker, local, dial, binding, installed };
   }
-  it('releases a request-bound staged update only during an authorized reset and leaves live files alone', async () => {
+  it.each(['reset', 'uninstall'])('releases the staged update of an app that is removed by %s and leaves live files alone', async (reason) => {
     const { installed } = await prepared();
     if (!stage) throw new Error('Missing stage');
     const target = stage.targetDirectory;
     await stage.close();
     stage = undefined;
     const config = { get: () => ({ dataDir: path.join(target, 'none') }) };
-    const ref = { get: (key: unknown) => (key === ConfigurationService ? config : service) } as unknown as ModuleRef;
+    const ref = {
+      get: (key: unknown) => (key === ConfigurationService ? config : key === AppsRepository ? mock<AppsRepository>() : service),
+    } as unknown as ModuleRef;
     const factory = new AppLifecycleCommandFactory(ref, mock<Dockerode>());
     expect(() => factory.discardResetAppUpdate(urn)).toThrow('maintenance');
     const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
     setResetOperationActive(true);
     try {
-      const ordinary = factory.createCommand({ command: 'uninstall', appUrn: urn, form: {}, requestId: randomUUID(), removeBackups: false });
-      await expect(ordinary.execute(urn, {})).rejects.toThrow('explicit recovery');
-      await factory.discardResetAppUpdate(urn);
+      const command = (name: 'start' | 'uninstall') => factory.createCommand({ command: name, appUrn: urn, form: {}, requestId: randomUUID() });
+      await expect(command('start').execute(urn, {})).rejects.toThrow('explicit recovery');
+      if (reason === 'reset') await factory.discardResetAppUpdate(urn);
+      else await command('uninstall').execute(urn, {});
       await expect(service.prepareAppUninstallCleanup(urn)).resolves.toBeTypeOf('function');
       await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
       expect(await fs.readFile(path.join(installed, 'source.json'), 'utf8')).toBe('old');

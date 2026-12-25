@@ -11,8 +11,8 @@ import type { AppUrn } from '@runtipi/common/types';
 import { AppLifecycleCommand } from './command';
 
 export class UninstallAppCommand extends AppLifecycleCommand {
-  /** Its first install never finished, so volumes it did not make may be older and stay. */
-  unfinished = false;
+  /** When an install began that never finished. Volumes from before that are not its own and stay. */
+  unfinishedSince?: number;
 
   constructor(
     moduleRef: ModuleRef,
@@ -55,12 +55,14 @@ export class UninstallAppCommand extends AppLifecycleCommand {
         }
       }
       try {
-        await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
+        const unfinished = this.unfinishedSince !== undefined;
+        await dockerService.composeApp(appUrn, `down --remove-orphans ${unfinished ? '' : '-v '}--rmi all`);
+        if (unfinished) await this.removeVolumes(filters);
       } catch (error) {
         // An app whose files are gone or damaged must not stay forever. Docker knows what belongs to it as well.
         logger.warn(`${appUrn} is removed without its Compose file.`, error);
         try {
-          await this.removeResources(filters);
+          await this.removeResources(appUrn, filters);
         } catch {
           throw error;
         }
@@ -69,7 +71,8 @@ export class UninstallAppCommand extends AppLifecycleCommand {
         all: true,
         filters,
       });
-      if (!Array.isArray(remaining) || remaining.length) throw new Error('App containers could not be confirmed removed. App files were preserved.');
+      if (!Array.isArray(remaining) || remaining.some((container) => ownedBy(appUrn, container)))
+        throw new Error('App containers could not be confirmed removed. App files were preserved.');
       logger.info(`Successfully cleaned up all Docker resources for ${appUrn}`);
 
       await appFilesManager.deleteAppDataDir(appUrn);
@@ -82,13 +85,27 @@ export class UninstallAppCommand extends AppLifecycleCommand {
     }
   }
 
-  private async removeResources(filters: { label: string[] }) {
-    for (const { Id } of await this.docker.listContainers({ all: true, filters }))
-      await this.docker.getContainer(Id).remove({ force: true, v: true });
+  /** A Compose project of the user can have the same name. Networks and volumes only say the name, so containers have to prove whose they are. */
+  private async removeResources(appUrn: AppUrn, filters: { label: string[] }) {
+    const containers = await this.docker.listContainers({ all: true, filters });
+    const own = containers.filter((container) => ownedBy(appUrn, container));
+    for (const { Id } of own) await this.docker.getContainer(Id).remove({ force: true, v: true });
+    if (!own.length || own.length < containers.length) return;
     for (const { Id } of await this.docker.listNetworks({ filters })) await this.docker.getNetwork(Id).remove();
-    if (this.unfinished) return;
-    for (const { Name } of (await this.docker.listVolumes({ filters })).Volumes) await this.docker.getVolume(Name).remove();
+    await this.removeVolumes(filters);
   }
+
+  private async removeVolumes(filters: { label: string[] }) {
+    for (const volume of (await this.docker.listVolumes({ filters })).Volumes) {
+      const created = Date.parse((volume as { CreatedAt?: string }).CreatedAt ?? '') / 1000;
+      if (this.unfinishedSince === undefined || created >= this.unfinishedSince) await this.docker.getVolume(volume.Name).remove();
+    }
+  }
+}
+
+function ownedBy(appUrn: AppUrn, { Labels }: Pick<Dockerode.ContainerInfo, 'Labels'>) {
+  const urn = Labels?.['runtipi.appurn'];
+  return urn ? urn === appUrn : Labels?.['runtipi.managed'] === 'true';
 }
 
 async function emptyDirectory(target: string) {

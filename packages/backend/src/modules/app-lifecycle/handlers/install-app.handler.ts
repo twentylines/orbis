@@ -22,7 +22,7 @@ import {
   forgetInstallRequests,
   hasInstallRequestHold,
   installRequestDirectory,
-  readInstallHold,
+  onlySpentInstallRequests,
   readUnclaimedInstallRequests,
   reserveInstallRequest,
   takeInstallRequestReceipt,
@@ -175,8 +175,8 @@ export class InstallAppHandler {
 
   /** A worker keeps the app for as long as it needs its receipt. One without a worker and without an app holds nothing. */
   private async forgetOrphan(appUrn: AppUrn) {
-    const hold = await readInstallHold(this.config.get('directories').dataDir, appUrn).catch(() => null);
-    if (hold?.phase === 'spent' && !(await this.appRepository.getAppByUrn(appUrn))) await this.forgetRequests(appUrn);
+    if ((await onlySpentInstallRequests(this.config.get('directories').dataDir, appUrn)) && !(await this.appRepository.getAppByUrn(appUrn)))
+      await this.forgetRequests(appUrn);
   }
 
   async requireNoInstallHold(appUrn: AppUrn) {

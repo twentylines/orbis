@@ -126,11 +126,11 @@ export async function abandonFailedInstall(
 }
 
 /** Docker creates all containers first. A port that is taken then keeps them from starting. */
-async function neverStarted(docker: Dockerode, appUrn: AppUrn) {
+async function neverStarted(docker: Dockerode, appUrn: AppUrn, attempted: boolean) {
   const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
   const containers = await docker.listContainers({ all: true, filters });
   const states = await Promise.all(containers.map(async ({ Id }) => (await docker.getContainer(Id).inspect()).State));
-  return states.length > 0 && states.every(({ Running, StartedAt }) => !Running && StartedAt.startsWith('0001-01-01T00:00:00'));
+  return (!attempted || states.length > 0) && states.every(({ Running, StartedAt }) => !Running && StartedAt.startsWith('0001-01-01T00:00:00'));
 }
 
 /** An app that never started has nothing worth keeping, so its failed install leaves nothing behind and can be tried again. */
@@ -140,8 +140,9 @@ export async function undoFailedInstall(moduleRef: ModuleRef, docker: Dockerode,
   const guard = await service.readAppImageUpdateGuard(appUrn);
   if (guard) {
     if (guard.version !== 2 || guard.requestId !== requestId) return false;
-    const before = ['staged', 'target-ready', 'switching', 'prepared'].includes(guard.phase);
-    if (!before && !(guard.phase === 'activation-attempted' && (await neverStarted(docker, appUrn)))) return false;
+    const attempted = guard.phase === 'activation-attempted';
+    if (!attempted && !['staged', 'target-ready', 'switching', 'prepared'].includes(guard.phase)) return false;
+    if (!(await neverStarted(docker, appUrn, attempted))) return false;
     const abandoned = await abandonFailedInstall(moduleRef, docker, appUrn, requestId, guard.id, 'installing');
     if (!abandoned) return false;
     if (abandoned.filled) {

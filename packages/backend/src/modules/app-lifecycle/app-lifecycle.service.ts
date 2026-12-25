@@ -122,7 +122,7 @@ export class AppLifecycleService {
       if (!job) throw new Error('The app operation worker could not be verified.');
       freshJob = begun.fresh === true;
       onJob(job);
-    } else if (await this.isBlocked(data.appUrn)) {
+    } else if (await this.isBlocked(data.appUrn, data.command === 'uninstall')) {
       try {
         if (previous && matches && neverStarted(previous)) await this.tasks.finish(data, false);
       } catch {
@@ -219,6 +219,7 @@ export class AppLifecycleService {
       if (result.success && uninstallId !== undefined) {
         // Receipts first: without its row nothing could remove them, and the app could not be installed again.
         await this.installAppHandler.forgetRequests(data.appUrn);
+        await this.jobs.forgetInterrupted(data.appUrn);
         await this.appRepository.deleteAppById(uninstallId);
       }
     } catch (err) {
@@ -243,9 +244,9 @@ export class AppLifecycleService {
     return result;
   }
 
-  private async isBlocked(appUrn: AppUrn) {
+  private async isBlocked(appUrn: AppUrn, removing: boolean) {
     try {
-      return await this.jobs.hasUnsettledJob(appUrn);
+      return await this.jobs.hasUnsettledJob(appUrn, removing);
     } catch {
       this.logger.warn('The current app operation could not be verified. The queued action was preserved without execution.');
       return true;
@@ -415,15 +416,15 @@ export class AppLifecycleService {
   }
 
   private admit<T extends Pick<HandlerResult, 'finished'>>(appUrn: AppUrn, command: string, request: () => Promise<T>, allowInstallRecovery = false) {
-    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery), command);
+    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery, command === 'uninstall'), command);
   }
 
-  private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean) {
-    if (await this.jobs.hasUnsettledJob(appUrn)) throw new ConflictException(UNFINISHED);
+  private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean, removing: boolean) {
+    if (await this.jobs.hasUnsettledJob(appUrn, removing)) throw new ConflictException(UNFINISHED);
     if (!allowInstallRecovery && this.mutex.resourceLocks.has(appUrn)) await this.installAppHandler.requireNoInstallHold(appUrn);
     const release = await this.mutex.acquire(appUrn);
     try {
-      if (await this.jobs.hasUnsettledJob(appUrn)) throw new ConflictException(UNFINISHED);
+      if (await this.jobs.hasUnsettledJob(appUrn, removing)) throw new ConflictException(UNFINISHED);
       if (await hasPendingDockerAdoption(DATA_DIR, appUrn)) throw new ConflictException('Finish the pending Docker adoption first.');
       if (!allowInstallRecovery) await this.installAppHandler.requireNoInstallHold(appUrn);
       return await request();

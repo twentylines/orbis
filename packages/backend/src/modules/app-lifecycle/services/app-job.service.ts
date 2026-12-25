@@ -292,12 +292,25 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     });
   }
 
-  async hasUnsettledJob(appUrn: AppUrn): Promise<boolean> {
+  private async latest(appUrn: AppUrn) {
     const current = await this.store().current(appUrn);
-    if (!current) return false;
+    if (!current) return null;
     const record = await this.store().read(current.requestId);
     if (!record || record.appUrn !== appUrn || record.command !== current.command) throw jobStoreError();
-    return !settledStates.includes(record.state);
+    return record;
+  }
+
+  /** One that ended halfway holds the app for everything except its removal. */
+  async hasUnsettledJob(appUrn: AppUrn, removing = false): Promise<boolean> {
+    const record = await this.latest(appUrn);
+    if (!record || settledStates.includes(record.state)) return false;
+    return !(removing && record.state === 'interrupted' && !this.live.has(record.requestId));
+  }
+
+  /** The app is gone, so it can be installed again without the operation that ended halfway. */
+  async forgetInterrupted(appUrn: AppUrn) {
+    const record = await this.latest(appUrn);
+    if (record?.state === 'interrupted') await this.save(record, { state: 'failed' });
   }
 
   async getJob(appUrn: AppUrn, requestId?: string): Promise<{ job: AppJob | null }> {

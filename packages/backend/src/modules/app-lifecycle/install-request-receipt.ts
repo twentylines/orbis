@@ -267,6 +267,12 @@ export async function reopenSpentInstallRequest(dataDir: string, appUrn: AppUrn,
   });
 }
 
+/** A worker took every request here, and some may already have given theirs back. */
+export async function onlySpentInstallRequests(dataDir: string, appUrn: AppUrn) {
+  const names = (await fs.readdir(installRequestDirectory(dataDir, appUrn)).catch(absent)) ?? [];
+  return names.length > 0 && names.every((name) => spentDirectory.test(name) || name.startsWith('completed-'));
+}
+
 /** The app is gone and the caller holds it, so none of its requests can still be at work. */
 export async function forgetInstallRequests(dataDir: string, appUrn: AppUrn) {
   const directory = installRequestDirectory(dataDir, appUrn);

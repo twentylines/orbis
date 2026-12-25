@@ -660,13 +660,19 @@ it.each([
     () => service.stopApp({ appUrn: urn }),
     () => service.restartApp({ appUrn: urn }),
     () => service.resetApp({ appUrn: urn }),
-    () => service.uninstallApp({ appUrn: urn, removeBackups: true }),
+    ...(state === 'queued' ? [() => service.uninstallApp({ appUrn: urn, removeBackups: true })] : []),
     () => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' }),
     () => service.updateApp({ appUrn: urn, performBackup: false }),
     () => service.backupApp({ appUrn: urn }),
   ])
     await expect(request()).rejects.toThrow('unfinished app operation');
-  const delayed = appEventSchema.assert({ command: 'uninstall', appUrn: urn, requestId: randomUUID(), form: {}, removeBackups: true });
+  const delayed = appEventSchema.assert({
+    command: state === 'queued' ? 'uninstall' : 'start',
+    appUrn: urn,
+    requestId: randomUUID(),
+    form: {},
+    removeBackups: true,
+  });
   const reply = vi.fn(async (_result: unknown) => {});
   await service.invokeCommand(delayed, reply);
   expect(reply.mock.calls[0]?.[0]).toMatchObject({ success: false, operationBlocked: true });
@@ -674,4 +680,22 @@ it.each([
   expect(repository.updateAppById).not.toHaveBeenCalled();
   expect(await fs.readFile(retained, 'utf8')).toBe('retained fixture bytes');
   expect((await store.read(data.requestId))?.state).toBe(state);
+  if (state === 'queued') return;
+  app = { ...app, status: 'uninstalling' };
+  await service.invokeCommand({ ...delayed, command: 'uninstall', requestId: randomUUID() } as never, reply);
+  expect(reply.mock.lastCall?.[0]).toMatchObject({ success: true });
+  expect((await store.read(data.requestId))?.state).toBe('failed');
+});
+
+it('lets an app be removed after its update ended halfway, and installed again', async () => {
+  const data = event();
+  await admit(data);
+  const context = await begin(data);
+  expect(await jobs.hasUnsettledJob(urn, true)).toBe(true);
+  await jobs.finish(data, context, { success: false, statePreserved: false, message: 'Recovery required' });
+  expect(await jobs.hasUnsettledJob(urn)).toBe(true);
+  expect(await jobs.hasUnsettledJob(urn, true)).toBe(false);
+  await jobs.forgetInterrupted(urn);
+  expect(await jobs.hasUnsettledJob(urn)).toBe(false);
+  expect(await jobs.begin(data, true)).toMatchObject({ result: { success: false } });
 });

@@ -631,7 +631,7 @@ it.each(['download', 'changed-input', 'create-partial', 'already-started', 'star
     await expect(fs.stat(f.metadata)).rejects.toThrow('ENOENT');
   },
 );
-it.each(['witness', 'download', 'changed-input', 'create-partial', 'already-started', 'never-started'])(
+it.each(['witness', 'download', 'changed-input', 'create-partial', 'never-started'])(
   'leaves nothing behind when an install fails before the app starts: %s',
   async (fault) => {
     const f = await fixture({ fault, named: true, readonlyVolume: true });
@@ -647,8 +647,15 @@ it.each(['witness', 'download', 'changed-input', 'create-partial', 'already-star
     expect(await hasInstallRequestHold(root, urn)).toBe(false);
   },
 );
-it('keeps an app that may have started for its logs', async () => {
-  const f = await fixture({ fault: 'start-partial' });
+it('names a volume of an earlier install that is in the way, and leaves it alone', async () => {
+  const f = await fixture({ oldVolume: true });
+  expect((await f.execute()).message).toContain('docker volume rm demo_store_db');
+  await stage?.close();
+  expect(await f.undo()).toBe(true);
+  expect([...f.volumes.keys()]).toEqual(['demo_store_db']);
+});
+it.each(['already-started', 'start-partial'])('keeps an app that may have started for its logs: %s', async (fault) => {
+  const f = await fixture({ fault });
   expect((await f.execute()).success).toBe(false);
   await stage?.close();
   expect(await f.undo()).toBe(false);

@@ -16,6 +16,7 @@ import { StartAppCommand } from './commands/power-app-commands';
 import { StopAppCommand } from './commands/power-app-commands';
 import { UninstallAppCommand } from './commands/uninstall-app-command';
 import { UpdateAppCommand } from './commands/update-app-command';
+import { AppsRepository } from '../apps/apps.repository';
 import { TasksService } from '../tasks/tasks.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { hasInstallRequestHold, type InstallRequestOwnership } from './install-request-receipt';
@@ -47,11 +48,10 @@ export class AppLifecycleCommandFactory {
       execute: async (appUrn: typeof eventData.appUrn, form: typeof eventData.form) => {
         const service = this.moduleRef.get(DockerService, { strict: false });
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
-          if (command instanceof UninstallAppCommand)
-            command.unfinished = await hasInstallRequestHold(
-              this.moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir,
-              appUrn,
-            ).catch(() => true);
+          const { dataDir } = this.moduleRef.get(ConfigurationService, { strict: false }).get('directories');
+          if (command instanceof UninstallAppCommand && (await hasInstallRequestHold(dataDir, appUrn).catch(() => true)))
+            command.unfinishedSince =
+              (await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn))?.createdAt ?? Number.POSITIVE_INFINITY;
           const guard = await service.readAppImageUpdateGuard(appUrn);
           if (guard?.version === 2) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
@@ -63,6 +63,7 @@ export class AppLifecycleCommandFactory {
               ));
             if (!released) await abandonFailedInstall(...install);
           }
+          if (guard) await service.discardFailedAppUpdate(appUrn);
         }
         await service.requireAppImagePinUpdate(appUrn);
         return command.execute(appUrn, form);
