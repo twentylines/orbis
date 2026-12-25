@@ -12,6 +12,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::docker::Docker;
@@ -25,14 +26,27 @@ const LIMIT: u64 = 16 << 20;
 /// Sign-in details of nobody, as the dashboard writes them while there is no account.
 const NOBODY: &[u8] = br#"{"version":1,"operators":[]}"#;
 const MINUTE: Duration = Duration::from_secs(60);
-/// Files that carry the number of an account, and what follows it.
-const OWNED: [(&str, &[&str]); 5] = [
-    ("desktop", &[".json"]),
-    ("onboarding", &[".json"]),
-    ("theme-settings", &[".json"]),
-    ("theme-packs", &[""]),
-    ("wallpapers", &[".image", ".image.saved"]),
-];
+
+/// What the state folder holds of people and their choices. The dashboard resets by the same list.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Forgotten {
+    always: Vec<String>,
+    per_account: Vec<String>,
+    with_accounts: Vec<String>,
+}
+
+impl Forgotten {
+    fn list() -> io::Result<Self> {
+        let list = include_str!("../../packages/backend/src/modules/system-reset/reset-files.json");
+        Ok(serde_json::from_str(list)?)
+    }
+
+    /// The folder of files that carry the number of an account, and what stands around that number.
+    fn owned(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.per_account.iter().filter_map(|name| name.split_once("/{id}"))
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accounts {
@@ -172,7 +186,7 @@ impl Reset<'_> {
         }
         let mut users: BTreeSet<u64> = match database {
             Database::Open(users) => users.into_iter().collect(),
-            Database::Lost(_) => self.owners(),
+            Database::Lost(_) => self.owners()?,
         };
         // Accounts that an unfinished reset removed already can still have files here.
         let earlier = self.unfinished().unwrap_or_default();
@@ -255,22 +269,19 @@ impl Reset<'_> {
     }
 
     /// Accounts that left files here. Without the database nobody else knows them.
-    fn owners(&self) -> BTreeSet<u64> {
+    fn owners(&self) -> io::Result<BTreeSet<u64>> {
         let mut all = BTreeSet::new();
-        for (folder, ends) in OWNED {
+        for (folder, end) in Forgotten::list()?.owned() {
             for item in files::items(self.state().join(folder)) {
                 let name = item.file_name().to_string_lossy().into_owned();
-                all.extend(
-                    ends.iter()
-                        .filter_map(|end| name.strip_suffix(end)?.parse::<u64>().ok()),
-                );
+                all.extend(name.strip_suffix(end).and_then(|id| id.parse::<u64>().ok()));
             }
         }
         let keys: Value = files::load(&self.state().join("auth/passkeys.json"), LIMIT).unwrap_or_default();
         let named = keys["users"].as_object().into_iter().flatten();
         all.extend(named.filter_map(|(id, _)| id.parse::<u64>().ok()));
         all.remove(&0);
-        all
+        Ok(all)
     }
 
     /// Changes what is there. What is missing or damaged says nothing that could be reset.
@@ -316,16 +327,14 @@ impl Reset<'_> {
     /// What holds for one account, and with the accounts also how they sign in.
     fn forget_files(&self, accounts: Accounts, users: &[u64]) -> io::Result<()> {
         let state = self.state();
+        let list = Forgotten::list()?;
         let mut gone = vec![self.root.join(".orbis-onboarding-origin.json")];
-        for (folder, ends) in OWNED {
-            let place = state.join(folder);
-            let names = users
-                .iter()
-                .flat_map(|id| ends.iter().map(move |end| format!("{id}{end}")));
-            gone.extend(names.map(|name| place.join(name)));
+        gone.extend(list.always.iter().map(|name| state.join(name)));
+        for (folder, end) in list.owned() {
+            gone.extend(users.iter().map(|id| state.join(folder).join(format!("{id}{end}"))));
         }
         if accounts == Accounts::Remove {
-            gone.extend(["password-change-request", "agent-keys.json"].map(|name| state.join(name)));
+            gone.extend(list.with_accounts.iter().map(|name| state.join(name)));
             let cache = |end: &str| self.root.join(format!("cache/cache.sqlite{end}"));
             gone.extend(["", "-wal", "-shm"].map(cache));
         }

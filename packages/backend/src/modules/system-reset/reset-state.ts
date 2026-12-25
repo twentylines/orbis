@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { type } from 'arktype';
+import files from './reset-files.json';
 
 export type ResetAccounts = 'keep' | 'remove';
 
@@ -53,16 +54,12 @@ export class ResetState {
 
   async erasePreferences({ users, accounts }: ResetJournal) {
     const state = path.join(this.dataDir, 'state');
-    const targets = [
-      ...users.flatMap((id) => [
-        ...['desktop', 'onboarding', 'theme-settings'].map((scope) => path.join(state, scope, `${id}.json`)),
-        path.join(state, 'theme-packs', String(id)),
-        path.join(state, 'wallpapers', `${id}.image`),
-        path.join(state, 'wallpapers', `${id}.image.saved`),
-      ]),
-      path.join(this.dataDir, '.orbis-onboarding-origin.json'),
-      ...(accounts === 'remove' ? [path.join(state, 'password-change-request'), path.join(state, 'agent-keys.json')] : []),
+    const names = [
+      ...files.always,
+      ...users.flatMap((id) => files.perAccount.map((name) => name.replace('{id}', String(id)))),
+      ...(accounts === 'remove' ? files.withAccounts : []),
     ];
+    const targets = [path.join(this.dataDir, '.orbis-onboarding-origin.json'), ...names.map((name) => path.join(state, name))];
     for (const target of targets) await fs.rm(target, { recursive: true, force: true });
   }
 }

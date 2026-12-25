@@ -130,6 +130,8 @@ it('keeps account security, installed app data, app configs and host trust while
     'state/cluster.json',
     'state/host-authority/receipt.json',
     'state/desktop/99.json',
+    'state/widgets/places/99.json',
+    'state/widgets/own/clock.json',
     'backups/archive/retained.orbis',
     'backups/time-machine/retained-point/backup.orbis',
     'backups/keyring.json',
@@ -144,6 +146,10 @@ it('keeps account security, installed app data, app configs and host trust while
     'theme-packs/7/registry.json',
     'theme-packs/7/alpine/1.0.0/image',
     'theme-packs/7/.framework/registry.json',
+    'themes/installed.json',
+    'themes/sign-in.json',
+    'themes/accounts/7.json',
+    'widgets/places/7.json',
   ];
   for (const name of erased) await file(`state/${name}`, 'old preference');
   await file(
@@ -189,11 +195,13 @@ it('keeps account security, installed app data, app configs and host trust while
 });
 
 it('removes the accounts, their sign-ins and their passkeys, and leaves apps alone', async () => {
+  const widget = await file('state/widgets/own/clock.json');
   (await service.accept(request, body('remove'))).start();
   await complete();
   expect(records).toEqual([]);
   expect(sessions.destroyAllSessionsByUserId).toHaveBeenCalledWith(7);
   expect(keys.change).toHaveBeenCalledOnce();
+  await expect(fs.stat(widget)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(lifecycle.eraseResetApps).not.toHaveBeenCalled();
 });
 

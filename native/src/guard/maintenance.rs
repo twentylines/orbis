@@ -437,6 +437,10 @@ mod tests {
             ("state/desktop/1.json", "{}"),
             ("state/desktop/2.json", "{}"),
             ("state/theme-packs/2/pack.json", "{}"),
+            ("state/themes/accounts/9.json", "{}"),
+            ("state/themes/packs/a.orbis", "x"),
+            ("state/widgets/places/1.json", "{}"),
+            ("state/widgets/own/clock.json", "{}"),
             ("state/wallpapers/1.image", "x"),
             ("state/wallpapers/1.image.saved", "x"),
             ("state/desktop/shared.json", "{}"),
@@ -592,6 +596,8 @@ mod tests {
             "desktop/1.json",
             "desktop/2.json",
             "theme-packs/2",
+            "themes",
+            "widgets/places/1.json",
             "wallpapers/1.image",
             "wallpapers/1.image.saved",
         ] {
@@ -599,6 +605,7 @@ mod tests {
         }
         for kept in [
             "state/desktop/shared.json",
+            "state/widgets/own/clock.json",
             "state/agent-keys.json",
             "cache/cache.sqlite",
             "state/auth/recovery.json",
@@ -635,7 +642,7 @@ mod tests {
             "a damaged one is replaced"
         );
         assert_eq!(server.read("state/settings.json.damaged"), "{ damaged");
-        for gone in ["state/agent-keys.json", "cache/cache.sqlite"] {
+        for gone in ["state/agent-keys.json", "state/widgets", "cache/cache.sqlite"] {
             assert!(!server.root.join(gone).exists(), "{gone}");
         }
         assert_eq!(server.read("data/postgres/table"), "before");
