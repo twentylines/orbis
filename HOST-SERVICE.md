@@ -1,6 +1,6 @@
 # Command line and Sentinel
 
-Orbis on the server is one small program. It runs three services: **Host** reads the hardware and installs updates, **Sentinel** serves the recovery page, and a guard carries out what Sentinel is asked to do. None of them needs the dashboard, its database or each other's health to work. They are always updated together with the dashboard.
+Orbis on the server is one small program. It runs three services: **Host** reads the hardware, installs updates and runs the AI tool behind Ask Orbis, **Sentinel** serves the recovery page, and a guard carries out what Sentinel is asked to do. None of them needs the dashboard, its database or each other's health to work. They are always updated together with the dashboard.
 
 ## Commands
 
@@ -30,6 +30,10 @@ Run these on the server. Commands that change something ask for `sudo`.
 **Stopping Orbis never stops your apps.** Shutdown, restart, suspend, updates and repairs leave them running. After a shutdown, apps answer only on their own ports, because the proxy is stopped too.
 
 Shutdown and restart always win. They end a stuck update or command instead of waiting for it.
+
+## Ask Orbis
+
+Ask Orbis uses Claude Code or Codex if it is installed on this server and someone is signed in to it. It is off until you switch it on under Settings, Integrations. Host starts the tool for one answer, as the account that is signed in and never as root, and it ends with the answer. The tool sees no files, commands or web pages of this server, only what Orbis shows it, and it changes nothing until you confirm it. Your questions and what it looks up go to the company behind the tool. If Host cannot lock a tool in, it does not start it.
 
 ## Sentinel
 

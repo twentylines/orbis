@@ -417,7 +417,7 @@ export const agentTools: Record<string, Tool> = {
   },
   set_app_automatic_updates: {
     access: 'manage',
-    title: 'Automatic updates of an app',
+    title: 'Change automatic updates of an app',
     description: 'Let one app update by itself at the shared time, at its own time, or not at all.',
     input: { app, mode: { type: 'string', enum: ['shared time', 'own time', 'off'] }, time },
     required: ['app', 'mode'],
@@ -506,7 +506,7 @@ export const agentTools: Record<string, Tool> = {
   },
   set_automatic_updates: {
     access: 'manage',
-    title: 'Automatic updates',
+    title: 'Change automatic updates',
     description:
       'Switch automatic updates on or off for Orbis, apps or system packages, or change their daily time. What is left out stays as it is.',
     input: {
