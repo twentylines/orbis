@@ -43,7 +43,7 @@ export const widgetSources = {
     ],
   },
   disks: { label: 'Disks', every: 60, names: ['storage.percent', 'storage.used', 'storage.free', 'storage.total', 'disks'] },
-  apps: { label: 'Apps', every: 15, names: ['apps.installed', 'apps.running', 'apps.attention', 'apps', 'attention'] },
+  apps: { label: 'Apps', every: 15, names: ['apps.installed', 'apps.running', 'apps.attention', 'apps.failing', 'apps', 'attention'] },
   updates: { label: 'Updates', every: 300, names: ['updates.available', 'updates.orbis', 'updates.system', 'updates'] },
   tasks: { label: 'Tasks', every: 5, names: ['tasks.running', 'tasks.failed', 'tasks'] },
   /** Read by the browser itself: only there the time zone and the format of the viewer are known. */
@@ -76,12 +76,20 @@ export type WidgetReading = {
 export type WidgetPlacement = { key: string; widget: string; size: WidgetSize };
 /** `order` is for Home, where widgets and the cards of Orbis share one sequence. */
 export type WidgetPlaceContent = { widgets: WidgetPlacement[]; order?: string[] };
+/** `revisions` name the state of each place, so that one window does not undo what another one did. */
+export type WidgetPlaces = { places: Partial<Record<WidgetPlace, WidgetPlaceContent>>; revisions: Record<WidgetPlace, string> };
 export const maximumPlacements = 40;
 
-/** A widget ready to be drawn. `css` still names pictures and fonts by `assetBase`. */
-export type WidgetContent = { manifest: WidgetManifest; nodes: TemplateNode[]; css: string; types: TemplateTypes };
+/** A widget ready to be drawn. `assets` are the pictures and fonts it uses, by their path in the folder. */
+export type WidgetContent = { manifest: WidgetManifest; nodes: TemplateNode[]; css: string; types: TemplateTypes; assets: string[] };
 /** `digest` names one exact state of the files. `manifest` is missing when widget.json cannot be read. */
-export type WidgetVersion = { digest: string; ok: boolean; manifest: WidgetManifest | null };
+export type WidgetVersion = {
+  digest: string;
+  ok: boolean;
+  manifest: WidgetManifest | null;
+  /** What an operator has to do before it shows anything again. */
+  problem?: string;
+};
 export type WidgetEntry = {
   id: string;
   /** Comes with Orbis. */
@@ -92,12 +100,12 @@ export type WidgetEntry = {
   draft?: WidgetVersion & { from: string; at: number };
 };
 export type WidgetCheck = { ok: boolean; messages: Message[] };
-/** Everything a person has to see before a draft may run. */
+/** Everything a person has to see before a draft may run. The values and lists of `source` are only those the widget uses. */
 export type WidgetReview = WidgetCheck & {
   digest: string;
   from: string;
   content: WidgetContent | null;
-  source?: Pick<WidgetSource, 'address' | 'app' | 'path' | 'every' | 'secret'> & {
+  source?: WidgetSource & {
     /** False when the same address was approved before and nothing about it changed. */
     changed: boolean;
     secretKept: boolean;

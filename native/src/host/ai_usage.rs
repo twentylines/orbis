@@ -86,24 +86,11 @@ impl AiUsage {
                 })
                 .collect::<Vec<_>>()
         });
-        // One account that cannot be counted does not hide the others.
-        let failed = !answers.is_empty() && answers.iter().all(io::Result::is_err);
-        let mut tools = Vec::new();
-        for (person, answer) in people.iter().zip(answers) {
-            let answer = match answer {
-                Err(error) if failed => return Err(error),
-                Err(_) => continue,
-                Ok(answer) => answer,
-            };
-            for mut tool in answer["tools"].each().cloned().collect::<Vec<_>>() {
-                if people.len() > 1 {
-                    tool["account"] = json!(person.name);
-                }
-                tools.push(tool);
-            }
+        let value = together(&people, answers)?;
+        // A count that is not finished goes on with the next question.
+        if value["counting"] != true {
+            *last = Some((Instant::now(), value.clone()));
         }
-        let value = json!({ "tools": tools });
-        *last = Some((Instant::now(), value.clone()));
         Ok(value)
     }
 
@@ -134,6 +121,32 @@ impl AiUsage {
         let text = output.good("Counting the AI usage")?;
         serde_json::from_slice(&text).map_err(|_| refuse("Counting the AI usage gave no usable answer."))
     }
+}
+
+/// One account that cannot be counted does not hide the others. One that is still being counted says so.
+fn together(people: &[Account], answers: Vec<io::Result<Value>>) -> io::Result<Value> {
+    let failed = !answers.is_empty() && answers.iter().all(io::Result::is_err);
+    let mut tools = Vec::new();
+    let mut counting = false;
+    for (person, answer) in people.iter().zip(answers) {
+        let answer = match answer {
+            Err(error) if failed => return Err(error),
+            Err(_) => continue,
+            Ok(answer) => answer,
+        };
+        counting |= answer["counting"] == true;
+        for mut tool in answer["tools"].each().cloned().collect::<Vec<_>>() {
+            if people.len() > 1 {
+                tool["account"] = json!(person.name);
+            }
+            tools.push(tool);
+        }
+    }
+    let mut value = json!({ "tools": tools });
+    if counting {
+        value["counting"] = json!(true);
+    }
+    Ok(value)
 }
 
 fn used(home: &Path) -> bool {
@@ -752,6 +765,33 @@ mod tests {
         assert!(!count(&root, &mut memory, NOW, Instant::now()));
         while !count(&root, &mut memory, NOW, Instant::now()) {}
         assert_eq!(memory.since("claude", local_day(NOW)), 720);
+    }
+
+    #[test]
+    fn an_account_that_is_still_counted_is_not_reported_as_unused() {
+        let person = |name: &str| Account {
+            name: name.to_owned(),
+            id: 1000,
+            home: "/home/x".into(),
+        };
+        let counting = || Ok(json!({ "tools": [], "counting": true }));
+        let done = || Ok(json!({ "tools": [{ "tool": "codex", "today": 1 }] }));
+        let broken = || Err(refuse("broken"));
+        assert_eq!(
+            together(&[person("anna")], vec![counting()]).unwrap(),
+            counting().unwrap()
+        );
+        let both = together(&[person("anna"), person("ben")], vec![counting(), done()]).unwrap();
+        assert_eq!(
+            both,
+            json!({ "tools": [{ "tool": "codex", "today": 1, "account": "ben" }], "counting": true })
+        );
+        assert_eq!(
+            together(&[person("anna"), person("ben")], vec![broken(), done()]).unwrap()["counting"],
+            Value::Null
+        );
+        assert!(together(&[person("anna")], vec![broken()]).is_err());
+        assert_eq!(together(&[], vec![]).unwrap(), json!({ "tools": [] }));
     }
 
     #[test]

@@ -5,5 +5,9 @@
   "version": "1.0.0",
   "description": "How many apps run, and which need attention.",
   "sizes": ["bar", "small", "medium"],
-  "data": ["apps.running", "apps.installed", "apps.attention", "attention"]
+  "data": ["apps.running", "apps.installed", "apps.attention", "apps.failing", "attention"],
+  "attention": [
+    { "level": "warn", "data": "apps.failing", "is": 1, "text": "One app does not run as it should" },
+    { "level": "warn", "data": "apps.failing", "above": 1, "text": "{apps.failing} apps do not run as they should" }
+  ]
 }

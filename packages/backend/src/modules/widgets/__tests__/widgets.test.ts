@@ -18,7 +18,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { OwnSourcesService } from '../own-sources.service';
-import { WidgetLibraryService } from '../widget-library.service';
+import { digestOf, WidgetLibraryService } from '../widget-library.service';
 import { WidgetPlacesService } from '../widget-places.service';
 import { WidgetSourcesService } from '../widget-sources.service';
 import { WidgetsController } from '../widgets.controller';
@@ -101,11 +101,11 @@ const source = (change: object = {}) => ({
   values: { price: { type: 'number', from: 'price' } },
   ...change,
 });
-async function call<Answer = Record<string, unknown>>(who: Who, method: string, url: string, body?: unknown) {
+async function call<Answer = Record<string, unknown>>(who: Who, method: string, url: string, body?: unknown, headers: Record<string, string> = {}) {
   const form = body instanceof FormData;
   const response = await fetch(`${base}/widgets${url}`, {
     method,
-    headers: { 'x-who': who, origin: base, ...(body && !form ? { 'content-type': 'application/json' } : {}) },
+    headers: { 'x-who': who, origin: base, ...headers, ...(body && !form ? { 'content-type': 'application/json' } : {}) },
     ...(body ? { body: form ? body : JSON.stringify(body) } : {}),
   });
   const text = await response.text();
@@ -178,7 +178,7 @@ it('asks for the secret again when the files came from another server', async ()
   const stored = JSON.parse(await fs.readFile(file, 'utf8'));
   stored.active.secret.salt = 'another';
   await fs.writeFile(file, JSON.stringify(stored));
-  expect(await data()).toMatchObject({ state: 'failed', reason: expect.stringContaining('Open the widget with Edit and enter it again.') });
+  expect(await data()).toMatchObject({ state: 'failed', reason: expect.stringContaining('This widget needs its "API key" again') });
   expect(asked).not.toHaveBeenCalled();
   const digest = await draft();
   expect((await call<WidgetReview>('person', 'GET', '/drafts/rate')).body.source).toMatchObject({ secretKept: false });
@@ -224,13 +224,118 @@ it('takes a folder with pictures, and keeps them when only the text is sent agai
   expect(saved.body).toMatchObject({ saved: true, ok: true });
   const next = { files: files({ version: '1.0.1' }, template), replaces: saved.body.digest };
   expect((await call('ai', 'POST', '/drafts', next)).body).toMatchObject({ saved: true, ok: true });
-  const picture = (query: string, who: Who) => fetch(`${base}/widgets/own/rate/assets/dot.png${query}`, { headers: { 'x-who': who } });
-  expect((await picture('', 'person')).status).toBe(404);
-  expect((await picture('?version=draft', 'guest')).status).toBe(403);
-  const shown = await picture('?version=draft', 'person');
+  const other = await call<{ digest: string }>('ai', 'GET', '/own/rate/files?version=draft');
+  const picture = (who: Who, digest = other.body.digest, name = 'assets/dot.png') =>
+    fetch(`${base}/widgets/own/rate/files/${digest}/${name}`, { headers: { 'x-who': who } });
+  expect((await picture('guest')).status).toBe(404);
+  expect((await picture('person', 'a'.repeat(64))).status).toBe(404);
+  const shown = await picture('person');
   expect(shown.headers.get('content-type')).toBe('image/png');
   expect(Buffer.from(await shown.arrayBuffer())).toEqual(png);
-  expect((await fetch(`${base}/widgets/own/rate/assets/..%2Fwidget.json?version=draft`, { headers: { 'x-who': 'person' } })).status).toBe(404);
+  expect((await picture('person', undefined, 'widget.json')).status).toBe(404);
+  expect((await picture('person', undefined, 'assets/..%2Fwidget.json')).status).toBe(404);
+  await approve(other.body.digest, {});
+  expect((await picture('guest')).status).toBe(200);
+});
+
+it('finds pictures in folders inside assets', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const form = new FormData();
+  const template = '<img src="assets/icons/a/dot.png" alt="">';
+  for (const [name, text] of Object.entries(files({}, template))) form.append(name, new Blob([text]), 'file');
+  form.append('assets/icons/a/dot.png', new Blob([png]), 'dot.png');
+  const { digest } = (await call<{ digest: string }>('person', 'POST', '/drafts', form)).body;
+  expect((await call<WidgetReview>('person', 'GET', '/drafts/rate')).body.content?.assets).toEqual(['assets/icons/a/dot.png']);
+  const shown = await fetch(`${base}/widgets/own/rate/files/${digest}/assets/icons/a/dot.png`, { headers: { 'x-who': 'person' } });
+  expect(Buffer.from(await shown.arrayBuffer())).toEqual(png);
+});
+
+it('hands out only values that the widget uses, and tells the person which ones', async () => {
+  const values = { price: { type: 'number', from: 'price' }, hidden: { type: 'text', from: 'private' } };
+  const digest = await draft('ai', { source: source({ values }) });
+  const { source: shown, messages } = (await call<WidgetReview>('person', 'GET', '/drafts/rate')).body;
+  expect(shown?.values).toEqual({ price: { type: 'number', from: 'price' } });
+  expect(messages.map(({ message }) => message)).toEqual(['Nothing in the widget uses "hidden" of its source.']);
+  await approve(digest);
+  expect((await data()).values).toEqual({ 'own.price': 12 });
+  // What the attention rules look at is used too.
+  const attention = [{ level: 'warn', data: 'own.hidden', is: 'x', text: 'x' }];
+  await approve(await draft('ai', { source: source({ values }), attention }));
+  expect((await data()).values).toEqual({ 'own.price': 12, 'own.hidden': 'not for anybody' });
+});
+
+it('shows nothing of an app that repeats the secret', async () => {
+  answer = (request, response) => void response.end(JSON.stringify({ price: 1, echo: `You sent ${request.headers['x-key']}` }));
+  const values = { price: { type: 'number', from: 'price' }, echo: { type: 'text', from: 'echo' } };
+  const saved = await call<{ digest: string }>('ai', 'POST', '/drafts', { files: files({ source: source({ values }) }, '{own.price} {own.echo}') });
+  await approve(saved.body.digest);
+  expect(await data()).toMatchObject({ state: 'failed', values: {}, reason: expect.stringContaining('repeats your "API key" under "echo"') });
+  expect(written.join('\n')).not.toContain(secret);
+});
+
+it('tells only operators where a widget asks', async () => {
+  await approve(await draft());
+  const { body } = await call<{ widgets: WidgetEntry[] }>('guest', 'GET', '/');
+  const { body: content } = await call('guest', 'GET', '/own/rate');
+  for (const shown of [body, content]) expect(JSON.stringify(shown)).not.toMatch(/\/price|X-Key|"from"/);
+  expect(content).toMatchObject({ manifest: { source: { every: 60 } } });
+});
+
+it('waits for a new approval when the files on the disk are not the approved ones', async () => {
+  await approve(await draft());
+  const file = path.join(folder, 'state/widgets/own/rate.json');
+  const good = await fs.readFile(file, 'utf8');
+  const change = async (edit: (active: { files: Record<string, string>; digest: string }) => void) => {
+    const stored = JSON.parse(good);
+    edit(stored.active);
+    await fs.writeFile(file, JSON.stringify(stored));
+  };
+  const other = Buffer.from(files({ source: source({ path: '/thief' }) })['widget.json']).toString('base64');
+  await change((active) => {
+    active.files['widget.json'] = other;
+  });
+  expect(await call('guest', 'GET', '/own/rate/data')).toMatchObject({ status: 503, body: { message: expect.stringContaining('approve it again') } });
+  expect((await call('guest', 'GET', '/own/rate')).status).toBe(503);
+  const { widgets } = (await call<{ widgets: WidgetEntry[] }>('person', 'GET', '/')).body;
+  expect(widgets.find(({ id }) => id === 'rate')?.active).toMatchObject({ ok: false, problem: expect.stringContaining('approve it again') });
+  // Even with a digest that fits, the secret does not open for files nobody approved.
+  await change((active) => {
+    active.files['widget.json'] = other;
+    active.digest = digestOf(active.files);
+  });
+  expect(await data()).toMatchObject({ state: 'failed', reason: expect.stringContaining('needs its "API key" again') });
+  expect(asked).not.toHaveBeenCalled();
+  // The files of a widget that this Orbis would refuse never run either.
+  await change((active) => {
+    active.files['template.html'] = Buffer.from('<script>x</script>').toString('base64');
+    active.digest = digestOf(active.files);
+  });
+  expect(await call('guest', 'GET', '/own/rate')).toMatchObject({
+    status: 503,
+    body: { message: expect.stringContaining('does not fit this version') },
+  });
+  expect((await call('guest', 'GET', '/own/rate/data')).status).toBe(503);
+  expect(asked).not.toHaveBeenCalled();
+});
+
+it('sends nothing for a widget that is removed while its request waits for a turn', async () => {
+  const waiting: http.ServerResponse[] = [];
+  answer = (request, response) => {
+    asked(request.url);
+    waiting.push(response);
+  };
+  for (const id of ['a', 'b', 'c', 'd', 'e']) {
+    const saved = await call<{ digest: string }>('person', 'POST', '/drafts', { files: files({ id, source: source({ path: `/${id}` }) }) });
+    await call('person', 'POST', `/drafts/${id}/approve`, { digest: saved.body.digest, app: 'demo:store', secret });
+  }
+  const first = ['a', 'b', 'c', 'd'].map((id) => call('guest', 'GET', `/own/${id}/data`));
+  await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(4));
+  const last = call('guest', 'GET', '/own/e/data');
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  await call('person', 'DELETE', '/own/e');
+  for (const response of waiting.splice(0)) response.end('{"price":1}');
+  await Promise.all([...first, last]);
+  expect(asked.mock.calls.flat().sort()).toEqual(['/a', '/b', '/c', '/d']);
 });
 
 it('offers the widgets of Orbis, all without a mistake, in every size', async () => {
@@ -271,14 +376,34 @@ it('shows the use of AI tools to operators only', async () => {
 it('keeps the widgets of each account apart and survives a damaged file', async () => {
   const widgets = [{ key: 'abcdefgh', widget: 'clock', size: 'small' }];
   expect((await call('person', 'PUT', '/places/home', { widgets, order: ['w:abcdefgh', 'applications'] })).status).toBe(200);
-  expect((await call('guest', 'GET', '/places')).body).toEqual({ places: {} });
-  expect((await call('person', 'GET', '/places')).body).toEqual({ places: { home: { widgets, order: ['w:abcdefgh', 'applications'] } } });
+  expect((await call('guest', 'GET', '/places')).body).toMatchObject({ places: {} });
+  expect((await call('person', 'GET', '/places')).body).toMatchObject({ places: { home: { widgets, order: ['w:abcdefgh', 'applications'] } } });
   expect((await call('person', 'PUT', '/places/bar', { widgets })).status).toBe(400);
   expect((await call('person', 'PUT', '/places/roof', { widgets })).status).toBe(404);
   expect((await call('person', 'PUT', '/places/home', { widgets: [...widgets, ...widgets] })).status).toBe(400);
   await fs.writeFile(path.join(folder, 'state/widgets/places/1.json'), '{');
-  expect((await call('person', 'GET', '/places')).body).toEqual({ places: {} });
+  expect((await call('person', 'GET', '/places')).body).toMatchObject({ places: {} });
   expect((await call('person', 'PUT', '/places/bar', { widgets: [{ ...widgets[0], size: 'bar' }] })).status).toBe(200);
+});
+
+it('does not let one window undo what another one placed', async () => {
+  type Answer = { revision: string; revisions: Record<string, string>; message: string };
+  const place = (key: string) => ({ widgets: [{ key, widget: 'clock', size: 'small' }] });
+  const { revisions } = (await call<Answer>('person', 'GET', '/places')).body;
+  const save = (key: string, loaded = '') => call<Answer>('person', 'PUT', '/places/home', place(key), { 'if-match': loaded });
+  const first = await save('aaaaaaaa', revisions.home);
+  expect(first.status).toBe(200);
+  expect(await save('bbbbbbbb', revisions.home)).toMatchObject({
+    status: 412,
+    body: { message: expect.stringContaining('Nothing was overwritten') },
+  });
+  expect((await call('person', 'GET', '/places')).body).toMatchObject({
+    places: { home: place('aaaaaaaa') },
+    revisions: { home: first.body.revision },
+  });
+  expect((await save('bbbbbbbb', first.body.revision)).status).toBe(200);
+  // Another place is another matter.
+  expect((await call('person', 'PUT', '/places/bar', { widgets: [] }, { 'if-match': revisions.bar ?? '' })).status).toBe(200);
 });
 
 it('gives AI apps the same functions as tools, up to a draft', async () => {

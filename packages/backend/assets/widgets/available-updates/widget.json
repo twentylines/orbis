@@ -5,5 +5,9 @@
   "version": "1.0.0",
   "description": "What can be updated.",
   "sizes": ["bar", "small", "medium"],
-  "data": ["updates.available", "updates.system", "updates"]
+  "data": ["updates.available", "updates.system", "updates"],
+  "attention": [
+    { "level": "notice", "data": "updates.available", "is": 1, "text": "One update is available" },
+    { "level": "notice", "data": "updates.available", "above": 1, "text": "{updates.available} updates are available" }
+  ]
 }

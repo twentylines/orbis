@@ -5,7 +5,7 @@ import { AppsService } from '@/modules/apps/apps.service';
 import { Injectable } from '@nestjs/common';
 import type { WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
 import type { WidgetReading } from '@runtipi/common/schemas/widgets';
-import { type Destination, fetchOwnSource, pickValues } from './own-source';
+import { type Destination, fetchOwnSource, pickValues, type Secret } from './own-source';
 import { NotAvailable, PlainFailure, SharedReading } from './shared-reading';
 import { type ApprovedSource, WidgetLibraryService } from './widget-library.service';
 
@@ -57,14 +57,24 @@ export class OwnSourcesService {
     return known.reading.read();
   }
 
-  /** The approval is read again right before each request, so nothing is sent once the widget is gone or changed. */
-  private async ask(id: string, digest: string) {
+  private async approved(id: string, digest: string) {
     const approved = await this.library.source(id);
     if (approved?.digest !== digest) throw new NotAvailable('This widget was changed. Orbis reads its new source next time.');
+    return approved;
+  }
+
+  /** Waiting for a turn, an app or a name takes time, so the approval is read again right before the request and before its answer counts. */
+  private async ask(id: string, digest: string) {
     if (this.running >= maximumAtOnce) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.running++;
     try {
-      return pickValues(approved.source, await fetchOwnSource(await this.destination(approved), approved.secret?.()));
+      const destination = await this.destination(await this.approved(id, digest));
+      let secret: Secret | undefined;
+      const answer = await fetchOwnSource(destination, async () => {
+        secret = (await this.approved(id, digest)).secret?.();
+        return secret;
+      });
+      return pickValues((await this.approved(id, digest)).source, answer, secret);
     } finally {
       const next = this.waiting.shift();
       if (next) next();

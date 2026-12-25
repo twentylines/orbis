@@ -127,13 +127,16 @@ export class WidgetSourcesService {
 
   private async readApps(): Promise<Contents> {
     const [apps, containers] = await Promise.all([this.installed(), this.containers.read('health').catch(() => null)]);
-    const unhealthy = new Set(
-      containers?.available ? containers.containers.flatMap(({ health, appUrn }) => (health === 'unhealthy' ? [appUrn] : [])) : [],
-    );
+    const found = containers?.available ? containers.containers : [];
+    /** Only an app that somebody started should run. One that was stopped on purpose is not failing. */
+    const failure = ({ app, info }: Installed) => {
+      const own = app.status === 'running' ? found.filter(({ appUrn }) => appUrn === info.urn) : [];
+      if (own.length && own.every(({ state }) => state === 'exited' || state === 'dead')) return 'Not running';
+      return own.some(({ health }) => health === 'unhealthy') ? 'Not healthy' : null;
+    };
     const row = ({ info }: Installed): WidgetRow => ({ id: info.urn, title: info.name, icon: info.urn });
     const attention = apps.flatMap((entry) => {
-      const reason =
-        entry.app.status === 'stopped' ? 'Stopped' : unhealthy.has(entry.info.urn) ? 'Not healthy' : hasUpdate(entry) ? 'Update available' : null;
+      const reason = entry.app.status === 'stopped' ? 'Stopped' : (failure(entry) ?? (hasUpdate(entry) ? 'Update available' : null));
       return reason ? [{ ...row(entry), reason }] : [];
     });
     return {
@@ -141,6 +144,7 @@ export class WidgetSourcesService {
         'apps.installed': apps.length,
         'apps.running': apps.filter(({ app }) => app.status === 'running').length,
         'apps.attention': attention.length,
+        ...(containers?.available ? { 'apps.failing': apps.filter(failure).length } : {}),
       },
       lists: {
         apps: apps.slice(0, listShapes.apps.limit).map((entry) => ({ ...row(entry), status: entry.app.status })),

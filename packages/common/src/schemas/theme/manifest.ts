@@ -24,6 +24,7 @@ import {
   type TokenName,
   type WidgetSize,
 } from './registry.js';
+import { type AttentionRule, readAttention, widgetNames } from './widget-names.js';
 import { readWidgetSource, type WidgetSource } from './widget-source.js';
 
 export type FolderKind = 'theme' | 'widget';
@@ -60,12 +61,12 @@ export type ThemeManifest = Description & {
 };
 export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
-export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource };
+export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource; attention?: AttentionRule[] };
 
 const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
-  widget: [...describing, 'sizes', 'data', 'source'],
+  widget: [...describing, 'sizes', 'data', 'source', 'attention'],
 };
 const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
 export const placeOfStart: Place = { line: 1, column: 1 };
@@ -177,12 +178,15 @@ function readManifest(
   } else {
     const source = node('source');
     if (!node('sizes')) report(root, '"sizes" is missing.', 'Add "sizes": ["small"].');
-    manifest = {
+    const widget: WidgetManifest = {
       ...description,
       sizes: readChoices(node('sizes'), 'sizes', widgetSizes, (name) => name, report),
       data: readChoices(node('data'), 'data', askable, (name) => currentName('list', currentName('data', name, api), api), report),
       ...optional('source', source && readWidgetSource(source, report)),
     };
+    // Without a source that can be read, every name of its values would look wrong too.
+    const attention = source && !widget.source ? [] : readAttention(node('attention'), widgetNames(widget), api, report);
+    manifest = { ...widget, ...(attention.length && { attention }) };
     if (node('sizes') && !manifest.sizes.length) report(node('sizes') ?? root, 'A widget needs at least one size.', `Use ${widgetSizes.join(', ')}.`);
   }
   return { messages, manifest: messages.some(({ level }) => level === 'error') && !(manifest.id && manifest.name) ? null : manifest };

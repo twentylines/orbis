@@ -13,7 +13,9 @@ import {
   type ValueType,
 } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
-import { ownPrefix } from './widget-source.js';
+import { usedSource, widgetNames } from './widget-names.js';
+
+export { widgetNames };
 
 export type Files = ReadonlyMap<string, Uint8Array>;
 export type CheckedFolder = {
@@ -151,6 +153,21 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     for (const entry of template.assets) used.add(entry);
   }
 
+  if (manifest && 'sizes' in manifest && manifest.source && templates.widget) {
+    const { values, lists } = manifest.source;
+    const shown = usedSource(manifest.source, templates.widget, manifest.attention);
+    const unused = [
+      ...Object.keys(values).filter((name) => !Object.hasOwn(shown.values, name)),
+      ...Object.entries(lists).flatMap(([name, { fields }]) =>
+        Object.hasOwn(shown.lists, name)
+          ? Object.keys(fields).flatMap((field) => (Object.hasOwn(shown.lists[name]?.fields ?? {}, field) ? [] : [`${name}.${field}`]))
+          : [name],
+      ),
+    ];
+    for (const name of unused)
+      note('widget.json', `Nothing in the widget uses "${name}" of its source.`, 'Remove it. Orbis does not read it.', 'warning');
+  }
+
   let css: CheckedCss | null = null;
   const styles = read(`${kind}.css`);
   if (styles !== null) {
@@ -168,26 +185,6 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   }
   for (const path of assets) if (!used.has(path)) note(path, 'Nothing uses this file.', 'Remove it to keep the folder small.', 'warning');
   return result({ manifest, css: css?.css ?? '', templates, assets: [...used].sort() });
-}
-
-/** What the template of a widget may name: what it asks Orbis for in "data", and what it reads from its own source. */
-export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data' | 'source'>): Required<FolderOptions> {
-  const names = new Set<string>(wanted);
-  const own = <Value>(entries: Record<string, Value> = {}) => Object.entries(entries).map(([name, value]) => [ownPrefix + name, value] as const);
-  return {
-    data: Object.fromEntries([
-      ['widget.size', { type: 'text' as const }],
-      ...Object.entries(knownData).filter(([name]) => names.has(name)),
-      ...own(source?.values),
-    ]),
-    lists: Object.fromEntries([
-      ...Object.entries(knownLists).filter(([name]) => names.has(name)),
-      ...own(source?.lists).map(
-        ([name, { limit, fields }]) =>
-          [name, { limit, fields: Object.fromEntries(Object.entries(fields).map(([field, { type }]) => [field, type])) }] as const,
-      ),
-    ]),
-  };
 }
 
 const ascii = (bytes: Uint8Array, from: number, length: number) => String.fromCharCode(...bytes.subarray(from, from + length));

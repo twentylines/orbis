@@ -7,11 +7,12 @@ import { isRecord } from '@/common/values';
 import { ownPrefix, sourceLimits, sourceSteps, type WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
 import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
 import { isPublicAddress } from './public-address';
-import { type Contents, PlainFailure } from './shared-reading';
+import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
 
 /** Where a source leads right now. `address` is set for an app of this server, whose place Orbis knows by itself. */
 export type Destination = { url: URL; address?: string };
-type Secret = { header: string; value: string };
+/** `value` is what the person entered. It goes out in `header` or as the value `query` of the address, behind `before`. */
+export type Secret = { label: string; value: string; before?: string } & ({ header: string; query?: never } | { query: string; header?: never });
 type Limits = { timeout: number; bytes: number };
 type Resolve = (hostname: string) => Promise<LookupAddress[]>;
 
@@ -58,7 +59,8 @@ async function publicTarget(hostname: string, resolve: Resolve, signal: AbortSig
  */
 export async function fetchOwnSource(
   { url, address }: Destination,
-  secret?: Secret,
+  /** Asked for right before the request. Throwing here still stops it. */
+  unlock: () => Promise<Secret | undefined> = async () => undefined,
   { timeout, bytes }: Limits = { timeout: sourceLimits.seconds * 1000, bytes: sourceLimits.bytes },
   resolve: Resolve = (hostname) => lookup(hostname, { all: true }),
 ): Promise<unknown> {
@@ -67,12 +69,15 @@ export async function fetchOwnSource(
   try {
     if (!address && url.protocol !== 'https:') throw new PlainFailure('Orbis only asks https:// addresses on the internet.');
     const target = address ? { address, family: isIP(address) } : await publicTarget(url.hostname, resolve, signal);
+    const secret = await within(unlock(), signal);
+    const sent = `${secret?.before ?? ''}${secret?.value ?? ''}`;
+    const query = secret?.query ? `${url.search ? '&' : '?'}${encodeURIComponent(secret.query)}=${encodeURIComponent(sent)}` : '';
     const text = await new Promise<string>((done, fail) => {
       const request = (url.protocol === 'https:' ? https : http).request(
         {
           hostname: url.hostname.replace(/^\[|\]$/g, ''),
           port: url.port || (url.protocol === 'https:' ? 443 : 80),
-          path: url.pathname + url.search,
+          path: url.pathname + url.search + query,
           method: 'GET',
           agent: false,
           signal,
@@ -84,7 +89,7 @@ export async function fetchOwnSource(
             accept: 'application/json',
             'accept-encoding': 'identity',
             'user-agent': 'Orbis widget',
-            ...(secret ? { [secret.header]: secret.value } : {}),
+            ...(secret?.header ? { [secret.header]: sent } : {}),
           },
         },
         (response) => {
@@ -124,7 +129,7 @@ export async function fetchOwnSource(
       throw new PlainFailure(`${name} did not answer with JSON data.`);
     }
   } catch (error) {
-    if (error instanceof PlainFailure) throw error;
+    if (error instanceof PlainFailure || error instanceof NotAvailable) throw error;
     if (signal.aborted) throw new PlainFailure(`${name} did not answer within ${Math.round(timeout / 1000)} seconds. ${again}`);
     const code = isRecord(error) && typeof error.code === 'string' ? error.code : '';
     if (/CERT|TLS|SSL|SIGNATURE/.test(code)) throw new PlainFailure(`${name} has no valid certificate, so Orbis did not trust its answer.`);
@@ -171,12 +176,43 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
   }
 }
 
+const visible = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Co}\p{Cs}\s]+/gu, '').toLowerCase();
+/** Finds a secret in an answer, also in the forms in which services like to repeat what they were sent. */
+export function secretFinder({ value, before = '' }: Pick<Secret, 'value' | 'before'>): (found: unknown) => boolean {
+  const plain = Buffer.from(value);
+  const forms = [value, before + value, encodeURIComponent(value), plain.toString('hex')];
+  // In a longer text that was encoded as a whole, the secret can begin at three places of a group.
+  for (const shift of [0, 1, 2]) {
+    const text = Buffer.concat([Buffer.alloc(shift), plain])
+      .toString('base64')
+      .replace(/=+$/, '');
+    const inner = text.slice(Math.ceil((shift * 4) / 3), (shift + plain.length) % 3 ? -1 : undefined);
+    if (inner.length >= 8) forms.push(inner, inner.replaceAll('+', '-').replaceAll('/', '_'));
+  }
+  // A secret can itself be encoded, as "name:password" is for Basic. Then what it stands for is just as secret.
+  const inside = /^[\w+/-]{6,}={0,2}$/.test(value) ? Buffer.from(value, 'base64').toString('latin1') : '';
+  if (/^[\x20-\x7e]{4,}$/.test(inside)) forms.push(inside, inside.slice(inside.indexOf(':') + 1));
+  const wanted = [...new Set(forms.map(visible))].filter(Boolean);
+  return (found) => {
+    if (typeof found !== 'string' && typeof found !== 'number') return false;
+    const text = visible(String(found));
+    // A few letters are part of many words, so a very short secret counts only as a whole.
+    return wanted.some((form) => (form.length < 6 ? text === form : text.includes(form)));
+  };
+}
+
 /** Keeps the named values and drops everything else, so no other part of an answer can reach a browser or an AI. */
-export function pickValues(source: Pick<WidgetSource, 'values' | 'lists'>, answer: unknown): Contents {
+export function pickValues(source: Pick<WidgetSource, 'values' | 'lists'>, answer: unknown, secret?: Secret): Contents {
+  const repeats = secret ? secretFinder(secret) : () => false;
   const read = (from: unknown, fields: Record<string, { type: string; from: string }>, prefix = '') => {
     const row: WidgetRow = {};
     for (const [name, field] of Object.entries(fields)) {
-      const value = typed(follow(from, field.from), field.type);
+      const found = follow(from, field.from);
+      if (repeats(found))
+        throw new PlainFailure(
+          `The answer repeats your "${secret?.label}" under "${field.from}", so Orbis shows none of it. Take that value out of the widget.`,
+        );
+      const value = typed(found, field.type);
       if (value !== undefined) row[prefix + name] = value;
     }
     return row;

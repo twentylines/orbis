@@ -2,7 +2,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import net from 'node:net';
 import { afterEach, expect, it, vi } from 'vitest';
-import { fetchOwnSource, pickValues } from '../own-source';
+import { fetchOwnSource, pickValues, type Secret, secretFinder } from '../own-source';
+import { NotAvailable } from '../shared-reading';
 import * as addresses from '../public-address';
 
 const open: net.Server[] = [];
@@ -17,6 +18,9 @@ async function app(answer: http.RequestListener) {
   return { url: new URL(`http://no-such-name.invalid:${port}/api/status?short=1`), address: '127.0.0.1' };
 }
 const limits = { timeout: 1500, bytes: 2000 };
+const key =
+  (value: string, header = 'X-Key') =>
+  async (): Promise<Secret> => ({ label: 'API key', header, value });
 const never = () => Promise.reject(new Error('nothing may be looked up'));
 
 afterEach(async () => {
@@ -48,7 +52,7 @@ it.each(['1.1.1.1', '93.184.216.34', '2606:4700:4700::1111'])('counts %s as one'
 
 it('does not ask names that lead into the home network, even when only one answer does', async () => {
   const ask = (...found: string[]) =>
-    fetchOwnSource({ url: new URL('https://rates.example/v1') }, { header: 'X-Key', value: 'k' }, limits, async () =>
+    fetchOwnSource({ url: new URL('https://rates.example/v1') }, key('k'), limits, async () =>
       found.map((address) => ({ address, family: net.isIP(address) })),
     );
   const connect = vi.spyOn(net, 'connect');
@@ -91,7 +95,9 @@ it('sends the secret only in its header, and no cookies or names of this server'
     seen(request.method, request.url, request.headers);
     response.end('{"ok":true}');
   });
-  expect(await fetchOwnSource(place, { header: 'Authorization', value: 'Bearer k' }, limits, never)).toEqual({ ok: true });
+  expect(await fetchOwnSource(place, async () => ({ label: 'Key', header: 'Authorization', before: 'Bearer ', value: 'k' }), limits, never)).toEqual({
+    ok: true,
+  });
   expect(seen).toHaveBeenCalledWith('GET', '/api/status?short=1', {
     accept: 'application/json',
     'accept-encoding': 'identity',
@@ -145,7 +151,7 @@ it('says in plain words what is wrong, without the address or the secret', async
     [(_request, response) => response.writeHead(200, { 'content-length': '10' }).write('{', () => response.destroy()), 'The app'],
   ];
   for (const [answer, message] of cases) {
-    const error: Error = await fetchOwnSource(await app(answer), { header: 'X-Key', value: 'my-secret' }, limits, never).then(
+    const error: Error = await fetchOwnSource(await app(answer), key('my-secret'), limits, never).then(
       () => new Error('it worked'),
       (reason) => reason,
     );
@@ -180,4 +186,64 @@ it('keeps only the named values, in the promised types', () => {
     lists: { 'own.items': [{ title: 'one', percent: 5 }, {}] },
   });
   expect(() => pickValues(source, { other: 1 })).toThrow('holds nothing under the names');
+});
+
+it('sends a secret as a named value of the address when the service wants it there', async () => {
+  const seen = vi.fn();
+  const place = await app((request, response) => {
+    seen(request.url, Object.values(request.headers).join(' '));
+    response.end('{}');
+  });
+  await fetchOwnSource(place, async () => ({ label: 'Key', query: 'appid', value: 'a&b=c' }), limits, never);
+  expect(seen).toHaveBeenCalledWith('/api/status?short=1&appid=a%26b%3Dc', expect.not.stringContaining('a&b'));
+});
+
+it('sends nothing when the approval ends while the name is still looked up', async () => {
+  vi.spyOn(addresses, 'isPublicAddress').mockReturnValue(true);
+  const reached = vi.fn();
+  const port = await listen(net.createServer(reached));
+  let approved = true;
+  const asked = fetchOwnSource(
+    { url: new URL(`https://rates.example:${port}/`) },
+    async () => {
+      if (!approved) throw new NotAvailable('This widget was changed.');
+      return undefined;
+    },
+    limits,
+    async () => {
+      approved = false;
+      return [{ address: '127.0.0.1', family: 4 }];
+    },
+  );
+  await expect(asked).rejects.toThrow('This widget was changed.');
+  expect(reached).not.toHaveBeenCalled();
+});
+
+it('shows nothing of an answer that repeats the secret, in whatever form', () => {
+  const value = 'sk-Very/secret+Key 42?'.replace(' ', '_');
+  const secret: Secret = { label: 'API key', header: 'Authorization', before: 'Bearer ', value };
+  const base64 = (text: string) => Buffer.from(text).toString('base64');
+  const source = {
+    values: { echo: { type: 'text', from: 'echo' }, ok: { type: 'number', from: 'ok' } },
+    lists: {},
+  } as unknown as Parameters<typeof pickValues>[0];
+  const forms = [
+    value,
+    `Bearer ${value}`,
+    `headers: {"authorization":"Bearer ${value.toUpperCase()}"}`,
+    `/v1?key=${encodeURIComponent(value)}&x=1`,
+    [...value].join('\u200b'),
+    Buffer.from(`x${value}`).toString('hex'),
+    ...['', 'a', 'ab', 'Bearer '].map((before) => base64(`${before}${value} and more`)),
+    Buffer.from(`user:${value}`).toString('base64url'),
+    `${'long '.repeat(100)}${value}`,
+  ];
+  for (const echo of forms) expect(() => pickValues(source, { echo, ok: 1 }, secret), echo).toThrow('repeats your "API key" under "echo"');
+  expect(pickValues(source, { echo: 'fine', ok: 1, other: value }, secret).values).toEqual({ 'own.echo': 'fine', 'own.ok': 1 });
+
+  const basic = secretFinder({ value: base64('anna:open sesame') });
+  expect([basic('open sesame'), basic('anna:open sesame'), basic('anna')]).toEqual([true, true, false]);
+  const pin = secretFinder({ value: '12' });
+  expect([pin(12), pin('12'), pin('12 June'), pin(120)]).toEqual([true, true, false, false]);
+  expect(secretFinder({ value: '48213377' })(48213377)).toBe(true);
 });

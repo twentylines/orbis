@@ -8,6 +8,7 @@ import {
   ForbiddenException,
   Get,
   Header,
+  Headers,
   NotFoundException,
   Param,
   Post,
@@ -113,13 +114,13 @@ export class WidgetsController {
 
   @Get('places')
   @Header('Cache-Control', 'private, no-store')
-  async readPlaces(@Req() request: Request) {
-    return { places: await this.places.read(person(request).id) };
+  readPlaces(@Req() request: Request) {
+    return this.places.read(person(request).id);
   }
 
   @Put('places/:place')
-  savePlace(@Req() request: Request, @Param('place') place: string, @Body() body: unknown) {
-    return this.places.save(person(request).id, place, body);
+  savePlace(@Req() request: Request, @Param('place') place: string, @Body() body: unknown, @Headers('if-match') loaded?: string) {
+    return this.places.save(person(request).id, place, body, loaded);
   }
 
   @Post('check')
@@ -184,22 +185,23 @@ export class WidgetsController {
     return { digest, files: Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')])) };
   }
 
-  @Get('own/:id/assets/:name')
+  @Get('own/:id/files/:digest/*file')
   async asset(
     @Req() request: Request,
     @Res() response: Response,
     @Param('id') id: string,
-    @Param('name') name: string,
-    @Query('version') version?: string,
+    @Param('digest') digest: string,
+    @Param('file') file: string | string[],
   ) {
-    const { bytes, type: mime } = await this.library.asset(id, versionOf(request, version), `assets/${name}`);
+    const found = await this.library.asset(id, digest, [file].flat().join('/'), person(request).operator);
     response.set({
-      'Content-Type': mime,
-      'Cache-Control': 'private, no-cache',
+      'Content-Type': found.type,
+      'Content-Disposition': 'attachment',
+      'Cache-Control': 'private, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
     });
-    response.send(bytes);
+    response.send(found.bytes);
   }
 
   @Delete('own/:id')
