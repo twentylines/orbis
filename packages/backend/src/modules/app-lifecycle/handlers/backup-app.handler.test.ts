@@ -23,6 +23,7 @@ describe('BackupAppHandler runtime preservation', () => {
     { success: true, statePreserved: true, initial: 'stopped', expected: 'stopped' },
     { success: false, statePreserved: true, initial: 'running', expected: 'running' },
     { success: false, statePreserved: true, initial: 'stopped', expected: 'stopped' },
+    { success: false, statePreserved: true, updateStatus: 'stopped', initial: 'running', expected: 'stopped' },
     { success: false, statePreserved: false, initial: 'running', expected: 'stopped' },
     { success: false, statePreserved: undefined, initial: 'running', expected: 'stopped' },
   ] as const)('reports $expected after success=$success preserved=$statePreserved initial=$initial', async (test) => {
@@ -36,6 +37,7 @@ describe('BackupAppHandler runtime preservation', () => {
       success: test.success,
       message: test.success ? 'Backup completed' : 'Backup failed',
       ...(test.statePreserved === undefined ? {} : { statePreserved: test.statePreserved }),
+      ...('updateStatus' in test ? { updateStatus: test.updateStatus } : {}),
     });
     queue.publish.mockResolvedValue(reply);
     const handler = new BackupAppHandler(repository, queue, status, config, jobService());

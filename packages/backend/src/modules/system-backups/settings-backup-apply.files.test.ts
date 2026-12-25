@@ -564,7 +564,8 @@ it('takes the themes back together with everything else when a restore cannot fi
   expect((await themes.current(7)).look?.id).toBe('sea');
 });
 
-const widgetFiles = (id: string, template = '<p>{own.price}</p>', change: object = {}) =>
+const price = '<part name="value" value="{own.price}"/>';
+const widgetFiles = (id: string, template = price, change: object = {}) =>
   Object.fromEntries(
     Object.entries({
       'widget.json': JSON.stringify({
@@ -572,6 +573,7 @@ const widgetFiles = (id: string, template = '<p>{own.price}</p>', change: object
         id,
         name: id,
         version: '1.0.0',
+        icon: 'power',
         sizes: ['small'],
         source: {
           address: 'https://api.example.com/rate',
@@ -590,6 +592,7 @@ async function addWidget(id: string, secret: string, template?: string) {
   await widgets.approve(id, saved.digest, { secret }, async () => []);
 }
 const place = (...ids: string[]) => ({ widgets: ids.map((widget, at) => ({ key: `fixture0${at}`, widget, size: 'small' as const })), order: [] });
+const put = async (userId: number, content: object) => places.save(userId, 'home', content, (await places.read(userId)).revisions.home);
 const ownFile = (id: string) => path.join(root, `state/widgets/own/${id}.json`);
 async function restoreDashboard() {
   stabilizeExistingDarwinFixtures(root);
@@ -601,11 +604,13 @@ async function restoreDashboard() {
   return { status, notes: notes ?? [] };
 }
 
-it('brings widgets, approvals and places back, and asks for the secret again', async () => {
+it('brings widgets and places back, and leaves the approval of an address to a person', async () => {
   await addWidget('rate', 'sk-very-secret');
   await widgets.saveDraft(widgetFiles('idea'), 'ai');
-  await places.save(7, 'home', place('rate', 'clock'));
-  await places.save(8, 'home', place('clock'));
+  const plain = await widgets.saveDraft(widgetFiles('plain', '<part name="clock"/>', { source: undefined }), 'person');
+  await widgets.approve('plain', plain.saved ? plain.digest : '', {}, async () => []);
+  await put(7, place('rate', 'clock'));
+  await put(8, place('clock'));
   await backup();
   const review = (
     await source.write({
@@ -621,19 +626,22 @@ it('brings widgets, approvals and places back, and asks for the secret again', a
   expect(review.map(({ kind }) => kind)).toEqual(['settings', 'dashboard', 'wallpapers', 'themes']);
   await widgets.remove('rate');
   await widgets.remove('idea');
-  await addWidget('newer', 'sk-other');
-  await places.save(7, 'home', place('newer'));
+  await widgets.remove('plain');
+  await addWidget('newer', 'sk-other-one');
+  await put(7, place('newer'));
   expect(await restoreDashboard()).toEqual({
     status: 'succeeded',
-    notes: ['These widgets need their secret again. Open them with Edit and enter it: rate.'],
+    notes: ['These widgets read from an address, so they wait until you approve them again under Add widget: rate.'],
   });
   const list = await widgets.list(true);
   const found = (id: string) => list.find((entry) => entry.id === id);
-  expect(found('rate')?.active).toMatchObject({ ok: true, problem: 'It needs its "API key" again. Open it with Edit and enter it.' });
+  expect(found('rate')).toMatchObject({ draft: { ok: true, from: 'person' } });
+  expect(found('rate')?.active).toBeUndefined();
+  expect(found('plain')).toMatchObject({ active: { ok: true } });
   expect(found('idea')).toMatchObject({ draft: { ok: true, from: 'ai' } });
   expect(found('newer')?.active?.problem).toBeUndefined();
   expect(await fs.readFile(ownFile('rate'), 'utf8')).not.toContain('secret":{"salt');
-  expect((await widgets.source('rate'))?.secret).toThrow('needs its "API key" again');
+  await expect(widgets.source('rate')).rejects.toThrow('waits as a draft');
   expect((await places.read(7)).places.home).toEqual(place('rate', 'clock'));
   expect((await places.read(8)).places.home).toEqual(place('clock'));
 });
@@ -645,14 +653,27 @@ it('keeps the secret of a widget that is still the one in the backup', async () 
   expect((await widgets.source('rate'))?.secret?.()).toMatchObject({ value: 'sk-very-secret' });
 });
 
+it('never lets a backup approve an address, and loses neither the version in use nor the draft of a widget', async () => {
+  await addWidget('rate', 'sk-very-secret');
+  const approved = JSON.parse(await fs.readFile(ownFile('rate'), 'utf8'));
+  await widgets.saveDraft(widgetFiles('rate', `<p>Next</p>${price}`), 'person');
+  await backup();
+  await widgets.remove('rate');
+  expect((await restoreDashboard()).notes).toEqual([expect.stringContaining('approve them again under Add widget: rate')]);
+  await expect(widgets.source('rate')).rejects.toThrow('was not approved on this server yet');
+  await expect(widgets.content('rate')).rejects.toThrow('was not approved on this server yet');
+  expect((await widgets.files('rate', 'active')).digest).toBe(approved.active.digest);
+  expect((await widgets.files('rate', 'draft')).files['template.html']?.toString()).toBe(`<p>Next</p>${price}`);
+});
+
 it('leaves out one broken widget, and makes one that does not pass any more a draft', async () => {
-  await addWidget('good', 'one');
-  await addWidget('old', 'two');
+  await addWidget('good', 'first-secret');
+  await addWidget('old', 'other-secret');
   await widgets.saveDraft(widgetFiles('broken'), 'person');
   await widgets.saveDraft(widgetFiles('forged'), 'person');
-  await places.save(7, 'home', place('good'));
+  await put(7, place('good'));
   const packed = Object.fromEntries(
-    Object.entries(widgetFiles('old', '<p>{own.price}</p><script>alert(1)</script>')).map(([name, bytes]) => [name, bytes.toString('base64')]),
+    Object.entries(widgetFiles('old', `${price}<script>alert(1)</script>`)).map(([name, bytes]) => [name, bytes.toString('base64')]),
   );
   await fs.writeFile(ownFile('old'), JSON.stringify({ version: 1, active: { files: packed, digest: sha256Hex(canonicalJson(packed)), at: 5 } }));
   await fs.writeFile(
@@ -667,13 +688,13 @@ it('leaves out one broken widget, and makes one that does not pass any more a dr
     status: 'succeeded',
     notes: [
       'These widgets are damaged in the backup and were left out: broken, forged.',
-      'These widgets need their secret again. Open them with Edit and enter it: good.',
+      'These widgets read from an address, so they wait until you approve them again under Add widget: good.',
       'These widgets do not fit this version of Orbis and are drafts now: old.',
     ],
   });
   const list = (await widgets.list(true)).filter(({ builtin }) => !builtin);
   expect(list.map(({ id }) => id)).toEqual(['good', 'old']);
-  expect(list[0]?.active?.ok).toBe(true);
+  expect(list[0]).toMatchObject({ draft: { ok: true } });
   expect(list[1]).toMatchObject({ draft: { ok: false, digest: digestOf(packed) } });
   expect(list[1]?.active).toBeUndefined();
 });
@@ -681,7 +702,7 @@ it('leaves out one broken widget, and makes one that does not pass any more a dr
 it('leaves the widgets of this server alone when the backup has none', async () => {
   await backup();
   await addWidget('rate', 'sk-very-secret');
-  await places.save(7, 'home', place('rate'));
+  await put(7, place('rate'));
   const before = await fs.readFile(ownFile('rate'));
   expect(await restoreDashboard()).toEqual({ status: 'succeeded', notes: [] });
   expect(await fs.readFile(ownFile('rate'))).toEqual(before);
@@ -690,8 +711,8 @@ it('leaves the widgets of this server alone when the backup has none', async () 
 it('takes widgets back together with everything else when a restore cannot finish', async () => {
   await addWidget('rate', 'sk-very-secret');
   await backup();
-  await addWidget('rate', 'sk-other', '<p>Now {own.price}</p>');
-  await places.save(7, 'home', place('rate', 'clock'));
+  await addWidget('rate', 'sk-other-one', `<p>Now</p>${price}`);
+  await put(7, place('rate', 'clock'));
   const changed = await fs.readFile(ownFile('rate'));
   vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockRejectedValue(new Error('The power is gone.'));
   expect((await restoreDashboard()).status).toBe('rolled-back');

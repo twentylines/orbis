@@ -14,6 +14,7 @@ export const sourceLimits = {
   rows: 50,
   fields: 12,
   text: 300,
+  series: 60,
 } as const;
 /** No pictures: the browser of the viewer would load them from a foreign address. */
 export const sourceTypes = [
@@ -26,11 +27,18 @@ export const sourceTypes = [
   'temperature',
   'date',
   'time',
+  'hour',
   'flag',
   'level',
+  'series',
 ] as const satisfies readonly ValueType[];
+const numeric: readonly string[] = ['number', 'percent', 'bytes', 'rate', 'duration', 'temperature', 'series'];
 
-type Field = { type: (typeof sourceTypes)[number]; from: string };
+export const sourcePicks = ['first', 'last', 'lowest', 'highest', 'now'] as const;
+/** `times` is what numbers are multiplied with, for services that count in other units. */
+type Field = { type: (typeof sourceTypes)[number]; from: string; times?: number };
+/** One field of one entry of a list. Orbis chooses the entry anew each time it draws, because "now" moves on between two readings. */
+export type SourcePick = { type: ValueType; list: string; field: string; pick: (typeof sourcePicks)[number]; by: string };
 export type WidgetSource = {
   /** One HTTPS address on the internet, or one installed app with a path on it. */
   address?: string;
@@ -41,6 +49,7 @@ export type WidgetSource = {
   /** Orbis asks for it when the widget is approved, keeps it on the server and sends it only in this header or query value. */
   secret?: { label: string; before?: string } & ({ header: string; query?: never } | { query: string; header?: never });
   values: Record<string, Field>;
+  picks?: Record<string, SourcePick>;
   lists: Record<string, { from: string; limit: number; fields: Record<string, Field> }>;
 };
 
@@ -49,8 +58,8 @@ const ownHeaders =
   /^(?:host|connection|content-.*|transfer-.*|upgrade|te|trailer|expect|proxy-.*|forwarded|x-forwarded-.*|cookie|origin|referer|accept.*)$/i;
 
 /** Names under which services take a key: "api_key", "accessToken", "appid". */
-const isKeyName = (name: string) =>
-  /(?:^|[^a-z])(?:key|apikey|appid|token|secret|password|passwd|passphrase|pwd|pass|auth|authorization|signature|sig|credentials?|session|sid|jwt|bearer)(?:$|[^a-z])/.test(
+export const isKeyName = (name: string) =>
+  /(?:^|[^a-z])(?:key|apikey|accesskey|authkey|userkey|appid|token|apitoken|accesstoken|authtoken|secret|password|passwd|passphrase|pwd|pass|auth|authorization|signature|sig|credentials?|session|sid|jwt|bearer)(?:$|[^a-z])/.test(
     name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase(),
   );
 /** Long, without a word in it: likely a key, though it can be the name of a thing as well. */
@@ -60,6 +69,23 @@ const looksLikeKey = (text: string) =>
   /[a-z]/i.test(text) &&
   !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text) &&
   !/[a-z]{12}/i.test(text);
+
+/** A key or password that somebody wrote into an address in this text, by the name it stands under. */
+export function writtenKey(text: string): string | undefined {
+  for (const [quoted] of text.matchAll(/"(?:[^"\\\n]|\\.)*"/g)) {
+    let value: string;
+    try {
+      value = JSON.parse(quoted);
+    } catch {
+      continue;
+    }
+    const url = /^(?:[a-z][a-z0-9+.-]*:\/)?\//i.test(value) ? URL.parse(value, 'https://app.invalid') : null;
+    if (url?.password || url?.username) return 'user name or password';
+    const named = [...(url?.searchParams ?? [])].find(([name, key]) => key && isKeyName(name));
+    if (named) return named[0];
+  }
+  return undefined;
+}
 
 /** Steps to a place in an answer: "data.items.0.price". */
 export const sourceSteps = (from: string) => (from ? from.split('.') : []);
@@ -92,7 +118,7 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
     if (node?.type === 'string' && matches(node.value)) return node.value;
     return node ? refuse(node, message, fix) : undefined;
   };
-  const source = object(root, 'source', ['address', 'app', 'path', 'every', 'secret', 'values', 'lists']);
+  const source = object(root, 'source', ['address', 'app', 'path', 'every', 'secret', 'values', 'lists', 'picks']);
   if (!source) return undefined;
   const at = (name: string) => source.get(name)?.node;
 
@@ -172,9 +198,10 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
     );
     const query = text(
       places[1],
-      (value) => /^[a-z][\w.-]{0,63}$/i.test(value) && !goes?.searchParams.has(value),
+      // The logs of an app can hold its addresses. Orbis hides those lines by the names it knows.
+      (value) => /^[a-z][\w.-]{0,63}$/i.test(value) && isKeyName(value) && !goes?.searchParams.has(value),
       '"query" cannot be used.',
-      'Name the value of the address that carries the key, for example "api_key", and leave it out of the address itself.',
+      'Name the value of the address that carries the key, for example "api_key", and leave it out of the address itself. Use "header" when the service takes one.',
     );
     const before = text(
       entries.get('before')?.node,
@@ -213,13 +240,17 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
         : 'Say where it stands in the answer, with a dot between the steps, for example "data.items.0.price".',
     );
   const field = (node: JsonNode, name: string): Field | undefined => {
-    const parts = object(node, name, ['type', 'from']);
+    const parts = object(node, name, ['type', 'from', 'times']);
     if (!parts) return undefined;
     const wanted = parts.get('type')?.node;
     const type = sourceTypes.find((known) => wanted?.type === 'string' && wanted.value === known);
     if (!type) refuse(wanted ?? node, `"${name}" needs a type.`, `Write "type" as one of ${sourceTypes.join(', ')}.`);
     const steps = from(parts.get('from')?.node, node, false);
-    return type && steps !== undefined ? { type, from: steps } : undefined;
+    const factor = parts.get('times')?.node;
+    const times = factor?.type === 'number' && Number.isFinite(factor.value) && factor.value !== 0 ? factor.value : undefined;
+    if (factor && (times === undefined || !type || !numeric.includes(type)))
+      refuse(factor, '"times" cannot be used here.', 'It is a number that numbers are multiplied with, for example 0.1.');
+    return type && steps !== undefined ? { type, from: steps, ...(times && { times }) } : undefined;
   };
   const values = named(at('values'), 'values', sourceLimits.values, field);
   const lists = named(at('lists'), 'lists', sourceLimits.lists, (node, name) => {
@@ -235,9 +266,49 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
       refuse(parts.get('fields')?.node ?? node, `"${name}" names nothing to read.`, 'Add "fields": { "title": { "type": "text", "from": "name" } }.');
     return steps === undefined ? undefined : { from: steps, limit, fields };
   });
+  const picks = named(at('picks'), 'picks', sourceLimits.values, (node, name): SourcePick | undefined => {
+    const parts = object(node, name, ['list', 'field', 'pick', 'by']);
+    if (!parts) return undefined;
+    const choose = (key: string, known: readonly string[]) => {
+      const written = parts.get(key)?.node;
+      const found = known.find((entry) => written?.type === 'string' && written.value === entry);
+      if (!found) refuse(written ?? node, `"${key}" of "${name}" is missing or not known.`, `Write one of ${known.join(', ')}.`);
+      return found;
+    };
+    const list = choose('list', Object.keys(lists));
+    const fields = lists[list ?? '']?.fields;
+    if (!list || !fields) return undefined;
+    const field = choose('field', Object.keys(fields));
+    const pick = sourcePicks.find((entry) => entry === choose('pick', sourcePicks));
+    const compared = Object.keys(fields).filter((key) =>
+      pick === 'now' ? ['time', 'hour'].includes(fields[key]?.type ?? '') : numeric.includes(fields[key]?.type ?? ''),
+    );
+    const by = parts.has('by')
+      ? choose('by', compared)
+      : pick === 'first' || pick === 'last' || (pick !== 'now' && field && compared.includes(field))
+        ? field
+        : compared[0];
+    if (pick && field && !by)
+      refuse(
+        node,
+        `Nothing in "${list}" says which entry is the ${pick === 'now' ? 'one for now' : pick}.`,
+        pick === 'now' ? 'Add a field of the type time or hour.' : 'Add a field with a number.',
+      );
+    const type = fields[field ?? '']?.type;
+    return field && pick && by && type ? { type, list, field, pick, by } : undefined;
+  });
   if (good && !Object.keys(values).length && !Object.keys(lists).length)
     refuse(root, 'This source names nothing to read.', 'Add "values" or "lists". Only what is named there leaves the server.');
   return good
-    ? { ...(address && { address }), ...(app && { app }), ...(path && { path }), every, ...(secret && { secret }), values, lists }
+    ? {
+        ...(address && { address }),
+        ...(app && { app }),
+        ...(path && { path }),
+        every,
+        ...(secret && { secret }),
+        values,
+        ...(Object.keys(picks).length && { picks }),
+        lists,
+      }
     : undefined;
 }

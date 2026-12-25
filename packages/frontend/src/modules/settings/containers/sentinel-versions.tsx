@@ -1,40 +1,42 @@
 import { SentinelSelect } from './sentinel-select';
+import { sentinelReason, sentinelRequest } from './sentinel-access';
 import { recoveryReleaseOperation, type OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { armStartedOperation, operationContinuityStorage } from '@/components/recovery-progress/operation-continuity';
-import { hostRequest, applyCoreUpdate } from '@/desktop/core-update-api';
-import { duringCoreUpdateRequest, forgetSubmittedCoreUpdate } from '@/desktop/core-update-request';
 import { validCoreUpdate, type CoreUpdateOperation } from '@/desktop/core-update-state';
 import { formatOrbisVersion, orbisRelease } from '@/desktop/orbis-version';
-import { useReviewExpired } from '@/desktop/use-review-expired';
 
 type Choice = { tag: string; operation: CoreUpdateOperation };
-type Catalog = { installed: string; channel: OrbisReleaseChannel; complete: boolean; minimum: string; versions: Choice[] };
-type Review = {
-  currentTag: string;
-  targetTag: string;
-  planId: string;
-  operation: CoreUpdateOperation;
-  expiresAt: number;
-  warnings: string[];
-  backupPolicy?: 'automatic' | 'none';
-  appsMustBeStopped: boolean;
-  forced: boolean;
-};
+type Catalog = { installed: string; channel: OrbisReleaseChannel; complete: boolean; offline: string | null; versions: Choice[] };
+type Review = { currentTag: string; targetTag: string; operation: CoreUpdateOperation; identity: string; warnings: string[] };
+
+/** One that was requested here and has not appeared yet, or did not appear at all. */
+export type Installation = 'starting' | 'missing' | null;
 
 export const versionQueryKey = ['sentinel-versions'];
 
-export function SentinelVersions({ token, blocked, onSubmitting }: { token: string; blocked: boolean; onSubmitting: (value: boolean) => void }) {
+type SentinelVersionsProps = {
+  token: string;
+  blocked: boolean;
+  dashboard: boolean;
+  installation: Installation;
+  onSubmitting: (value: boolean) => void;
+  onInstall: (jobId: string) => void;
+};
+
+export function SentinelVersions({ token, blocked, dashboard, installation, onSubmitting, onInstall }: SentinelVersionsProps) {
   const [tag, setTag] = useState('');
   const [uncertain, setUncertain] = useState(false);
   const lock = useRef(false);
+  const starting = installation === 'starting';
+  const control = <T,>(body: object, signal?: AbortSignal) => sentinelRequest<T>('control', { ...body, recoveryToken: token }, signal);
   const catalog = useQuery({
     queryKey: versionQueryKey,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
-    queryFn: ({ signal }) => hostRequest<Catalog>('versions', undefined, signal),
+    queryFn: ({ signal }) => control<Catalog>({ action: 'versions' }, signal),
   });
   const data = catalog.data;
   const choices = data?.versions.filter((entry) => entry.operation === recoveryReleaseOperation(entry.tag, data.installed, data.channel)) ?? [];
@@ -43,14 +45,12 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
     meta: { invalidates: false },
     retry: false,
     mutationFn: async (target: Choice) => {
-      const review = await hostRequest<Review>('versions/plan', { tag: target.tag });
+      const review = await control<Review>({ action: 'review-version', tag: target.tag });
       if (
         review.currentTag !== data?.installed ||
         review.targetTag !== target.tag ||
         review.operation !== target.operation ||
-        !validCoreUpdate(review.planId, target.tag) ||
-        !Number.isFinite(review.expiresAt) ||
-        review.forced !== false ||
+        typeof review.identity !== 'string' ||
         !Array.isArray(review.warnings)
       )
         throw new Error();
@@ -58,26 +58,22 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
     },
   });
   const review = plan.data;
-  const expired = useReviewExpired(review?.expiresAt);
   const apply = useMutation({
     retry: false,
-    mutationFn: async ({ planId, operation, targetTag }: Review) => {
-      await duringCoreUpdateRequest(
-        async (submitted) => {
-          submitted(planId);
-          const result = await applyCoreUpdate(planId, targetTag, 'versions/apply', token);
-          if (result.jobId !== planId) throw new Error();
-          const storage = operationContinuityStorage();
-          if (storage) armStartedOperation(planId, operation, storage, Date.now(), targetTag);
-          forgetSubmittedCoreUpdate(planId);
-          window.location.replace('/updates');
-        },
-        { operation, targetTag },
-      );
+    mutationFn: async ({ identity, operation, targetTag }: Review) => {
+      const { jobId } = await control<{ jobId: string }>({ action: 'install-version', tag: targetTag, identity });
+      if (!validCoreUpdate(jobId, targetTag)) throw new Error();
+      onSubmitting(false);
+      onInstall(jobId);
+      plan.reset();
+      lock.current = false;
+      if (!dashboard) return;
+      const storage = operationContinuityStorage();
+      if (storage) armStartedOperation(jobId, operation, storage, Date.now(), targetTag);
+      window.location.replace('/updates');
     },
-    onError: (error, attempt) => {
+    onError: (error) => {
       const rejected = 'status' in error && Number(error.status) >= 400 && Number(error.status) < 500;
-      if (rejected) forgetSubmittedCoreUpdate(attempt.planId);
       setUncertain(!rejected);
       lock.current = false;
       onSubmitting(false);
@@ -86,12 +82,13 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
   });
   const downgrade = choice?.operation === 'downgrade';
   const action = downgrade ? 'Downgrade' : 'Update';
-  const busy = apply.isPending || plan.isPending;
+  const busy = apply.isPending || starting || plan.isPending;
   const ready = review && choice && review.targetTag === choice.tag && review.currentTag === data?.installed && review.operation === choice.operation;
   return (
     <section className="control-review" aria-label="Switch Orbis version">
       <h2>Switch Orbis version</h2>
-      {blocked ? <output>Finish recovery in Controls before installing another version.</output> : null}
+      {blocked ? <output>Wait for the update to finish, or stop it, before installing another version.</output> : null}
+      {installation === 'missing' ? <p role="alert">The installation did not start. Check the system status, then try again.</p> : null}
       {uncertain ? (
         <>
           <output>Check whether the installation started before trying again.</output>
@@ -99,9 +96,11 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
             View updates
           </a>
         </>
+      ) : starting ? (
+        <output>The installation has started. Its progress appears here in a moment.</output>
       ) : catalog.isError ? (
         <>
-          <p role="alert">Versions could not be loaded.</p>
+          <p role="alert">{sentinelReason(catalog.error) ?? 'Versions could not be loaded.'}</p>
           <button type="button" disabled={catalog.isFetching} onClick={() => void catalog.refetch()}>
             Retry
           </button>
@@ -111,21 +110,21 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
           <p>
             {formatOrbisVersion(data.installed)} installed · {data.channel === 'stable' ? 'Stable' : 'Preview'}
           </p>
+          {data.offline ? (
+            <output>
+              {data.offline}
+              {choices.length ? ' These versions are already on this server.' : null}
+            </output>
+          ) : null}
           {ready ? (
             <>
               <strong>
                 {action} to {orbisRelease(tag)}?
               </strong>
-              <p>
-                Orbis will restart. {review.appsMustBeStopped ? 'Running apps will be stopped. ' : ''}
-                {review.backupPolicy === 'automatic'
-                  ? 'Orbis will make a recovery backup first.'
-                  : 'This change does not include an automatic backup.'}
-              </p>
+              <p>Orbis will restart. Orbis will make a recovery backup first.</p>
               {review.warnings.map((warning) => (
                 <p key={warning}>{warning}</p>
               ))}
-              {expired ? <output>This review expired. Review the version again.</output> : null}
             </>
           ) : (
             <>
@@ -148,13 +147,11 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
               ) : (
                 <p>No other eligible versions are available.</p>
               )}
-              {data.complete ? null : <output>Only part of the release history is available.</output>}
+              {data.complete || data.offline ? null : <output>Only part of the release history is available.</output>}
               {plan.isError ? (
-                <p role="alert">
-                  {'status' in plan.error ? plan.error.message : 'Orbis could not verify this version. Try again or choose another release.'}
-                </p>
+                <p role="alert">{sentinelReason(plan.error) ?? 'Orbis could not verify this version. Try again or choose another release.'}</p>
               ) : null}
-              {apply.isError ? <p role="alert">{apply.error.message || 'The installation was declined. Review the version again.'}</p> : null}
+              {apply.isError ? <p role="alert">{sentinelReason(apply.error) ?? 'The installation was declined. Review the version again.'}</p> : null}
             </>
           )}
           {downgrade ? <p>A downgrade removes newer features and security fixes.</p> : null}
@@ -162,7 +159,7 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
       ) : (
         <output>Checking available versions…</output>
       )}
-      {!uncertain && !blocked && !catalog.isError && choices.length > 0 ? (
+      {!uncertain && !blocked && !starting && !catalog.isError && choices.length > 0 ? (
         <div className="return-actions">
           {ready ? (
             <button type="button" className="quiet" disabled={apply.isPending} onClick={() => plan.reset()}>
@@ -174,7 +171,7 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
             disabled={!choice || busy || catalog.isFetching}
             onClick={() => {
               if (!choice || busy || lock.current) return;
-              if (!ready || expired || review.expiresAt <= Date.now()) {
+              if (!ready) {
                 plan.mutate(choice);
                 return;
               }
@@ -183,7 +180,7 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
               apply.mutate(review);
             }}
           >
-            {busy ? (apply.isPending ? 'Starting…' : 'Checking…') : ready && !expired ? action : 'Review version'}
+            {busy ? (apply.isPending ? 'Starting…' : 'Checking…') : ready ? action : 'Review version'}
           </button>
         </div>
       ) : null}

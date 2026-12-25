@@ -72,6 +72,9 @@ const started = () => start.start.mock.calls.map(([urn]) => urn);
 
 it('starts nothing and keeps the list for as long as the restore is not final', async () => {
   await write({ ready: false, apps: ['one:store'] });
+  await service.resumeUnfinished();
+  expect(queue.unfinishedRequests).not.toHaveBeenCalled();
+  expect(queue.start).not.toHaveBeenCalled();
   const running = service.startRestoredApps();
   await vi.advanceTimersByTimeAsync(24 * 60 * 60_000);
   expect(started()).toEqual([]);

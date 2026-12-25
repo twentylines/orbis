@@ -43,6 +43,7 @@ pub fn describe(docker: &Docker, units: &dyn Units, root: Option<PathBuf>, state
         .and_then(|package| package.manifest.product["images"]["core"]["reference"].as_str());
     let digest = reference.and_then(|reference| Some(reference.split_once('@')?.1.to_owned()));
     let image = image(docker, &core, reference);
+    let nobody = if core.is_ok() { "missing" } else { "unknown" };
     let core = core.ok().flatten().unwrap_or_default();
     let running = &core["State"];
     let version = package
@@ -55,7 +56,7 @@ pub fn describe(docker: &Docker, units: &dyn Units, root: Option<PathBuf>, state
         "imageState": image,
         "currentTag": version,
         "currentDigest": digest,
-        "coreState": running["Status"].as_str().unwrap_or("missing"),
+        "coreState": running["Status"].as_str().unwrap_or(nobody),
         "coreHealth": running["Health"]["Status"].as_str().unwrap_or("unknown"),
         "suspended": orbis.suspended(),
         "job": crate::launch::job(state, units, recent),

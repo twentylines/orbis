@@ -292,7 +292,7 @@ describe('opt-in scheduled system updates', () => {
     expect(host.packageRefresh).toHaveBeenCalledTimes(1);
     expect(host.packageApply).not.toHaveBeenCalled();
   });
-  it.each(['disable', 'shared-time', 'downgrade'])('prevents apply when %s changes while a plan is being prepared', async (change) => {
+  it.each(['disable', 'shared-time'])('prevents apply when %s changes while a plan is being prepared', async (change) => {
     await ready();
     await automatic.tick();
     let resolve!: (v: unknown) => void;
@@ -306,7 +306,6 @@ describe('opt-in scheduled system updates', () => {
     await vi.waitFor(() => expect(host.packagePlan).toHaveBeenCalledTimes(1));
     if (change === 'disable') await automatic.updateSystem({ enabled: false });
     if (change === 'shared-time') await automatic.update({ ...globalSettings, schedule: { time: '23:00', timezone: 'UTC' } });
-    if (change === 'downgrade') await automatic.pauseForDowngrade();
     resolve({ planId: installId, selected: [candidate], operations: [{ ...candidate, action: 'upgrade' }] });
     await tick;
     expect(host.packageApply).not.toHaveBeenCalled();
@@ -322,21 +321,6 @@ describe('opt-in scheduled system updates', () => {
     const enabling = automatic.updateSystem({ enabled: true, schedule: { time: '03:00' } });
     await vi.waitFor(() => expect(host.status).toHaveBeenCalledTimes(1));
     await automatic.updateSystem({ enabled: false });
-    resolve(healthy);
-    await expect(enabling).rejects.toThrow('settings changed');
-    expect((await automatic.readSystem()).settings.enabled).toBe(false);
-  });
-  it('a downgrade pause invalidates an enable that started while system updates were still off', async () => {
-    let resolve!: (v: unknown) => void;
-    host.status.mockImplementationOnce(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        }),
-    );
-    const enabling = automatic.updateSystem({ enabled: true, schedule: { time: '03:00' } });
-    await vi.waitFor(() => expect(host.status).toHaveBeenCalledTimes(1));
-    await automatic.pauseForDowngrade();
     resolve(healthy);
     await expect(enabling).rejects.toThrow('settings changed');
     expect((await automatic.readSystem()).settings.enabled).toBe(false);

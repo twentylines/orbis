@@ -3,7 +3,7 @@ import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } 
 import { restoreExportStage } from '@/modules/host-transfer/receiver-request-api';
 import { taskLabels, taskStates, taskIsActive } from './tasks';
 import type { SystemActivityRecord } from './system-task-activity';
-import { taskProgressLabel } from './task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { isLatestFailure } from './task-retry';
 
 export type TaskCentreBucket = 'active' | 'review' | 'recent';

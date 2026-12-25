@@ -46,7 +46,7 @@ const safeMessages = new Set([
   'A cluster supports up to 12 paired servers.',
   'This address is already paired.',
   'Enter the 24-character pairing code from the joining server.',
-  'Use HTTPS, or explicitly allow HTTP on a trusted private LAN. Enter the server origin without a path.',
+  'Use the https:// address of the other server, without a path.',
   'Pairing currently supports private LAN or VPN addresses. Loopback, link-local and public targets are refused.',
   'A confirmed peer certificate requires HTTPS.',
   'Upload one current public peer certificate and confirm its SHA-256 fingerprint on that server. Never upload a private key.',

@@ -2,21 +2,106 @@
   <if data="tasks.running" above="0"><span>Tasks running: {tasks.running}</span></if>
   <if data="tasks.running" is="0"><span>No tasks running</span></if>
 </if>
-<if data="widget.size" is="bar" not>
-  <h2>Tasks</h2>
-  <if data="widget.size" is="small">
-    <p class="figure">{tasks.running} running</p>
-    <if data="tasks.failed" above="0"><p>{tasks.failed} failed in the last day.</p></if>
+<if data="widget.size" is="small">
+  <if data="working" above="0">
+    <repeat items="working" limit="1">
+      <if data="title" is="Update"><part name="widget.header" icon="updates">{title}</part></if>
+      <if data="title" is="Update" not><part name="widget.header" icon="tasks">{title}</part></if>
+      <part name="group">
+          <part name="gauge" kind="ring" value="{percent}" icon="{icon}" label="{title} {name}" />
+          <if data="percent"><part name="value" value="{percent}" /></if>
+        </part>
+        <part name="widget.foot"><part name="name">{name}</part><part name="line">{step}</part></part>
+    </repeat>
   </if>
-  <if data="widget.size" is="medium">
-    <ul>
-      <repeat items="tasks">
+  <if data="working" is="0">
+    <part name="widget.header" icon="tasks">Tasks</part>
+    <if data="tasks" above="0">
+      <repeat items="tasks" limit="1">
+        <part name="icon" icon="{icon}" tone="{level}" />
+        <part name="widget.foot"><part name="name">{title}</part><part name="line">{status}, {time}</part></part>
+      </repeat>
+    </if>
+    <if data="tasks" is="0">
+    <part name="icon" icon="check" tone="success" />
+    <part name="widget.foot"><part name="name">Nothing running</part><part name="line">Installs and updates show here</part></part>
+    </if>
+  </if>
+</if>
+<if data="widget.size" is="medium">
+  <if data="working" above="0">
+    <part name="columns">
+      <repeat items="working" limit="1">
+        <part name="column">
+        <if data="title" is="Update"><part name="group"><part name="icon" icon="updates" /><part name="name">{title}</part></part></if>
+        <if data="title" is="Update" not><part name="group"><part name="icon" icon="tasks" /><part name="name">{title}</part></part></if>
+        <part name="group">
+          <part name="gauge" kind="ring" value="{percent}" icon="{icon}" label="{title} {name}" />
+          <if data="percent"><part name="value" value="{percent}" /></if>
+        </part>
+        <part name="widget.foot"><part name="name">{name}</part><part name="line">{step}</part></part>
+        </part>
+      </repeat>
+      <part name="column">
+        <part name="group"><part name="icon" icon="tasks" /><part name="name">Last tasks</part></part>
+        <ul>
+          <repeat items="tasks" limit="3">
+            <li>
+              <part name="group">
+                <part name="icon" icon="{icon}" tone="{level}" />
+                <div><part name="name">{title}</part><part name="line">{status}</part></div>
+              </part>
+            </li>
+          </repeat>
+        </ul>
+      </part>
+    </part>
+  </if>
+  <if data="working" is="0">
+    <part name="widget.header" icon="tasks">Tasks</part>
+    <if data="tasks" above="0">
+      <ul>
+        <repeat items="tasks" limit="3">
         <li>
-          <span class="line"><span>{title}</span><small>{time}</small></span>
-          <small>{status}</small>
+          <part name="group" kind="apart">
+            <part name="icon" icon="{icon}" tone="{level}" />
+            <div><part name="name">{title}</part><part name="line">{status}</part></div>
+            <part name="line">{time}</part>
+          </part>
+        </li>
+        </repeat>
+      </ul>
+    </if>
+    <if data="tasks" is="0">
+    <part name="icon" icon="check" tone="success" />
+    <part name="widget.foot"><part name="name">Nothing running</part><part name="line">Installs and updates show here</part></part>
+    </if>
+  </if>
+</if>
+<if data="widget.size" is="large">
+  <part name="widget.header" icon="tasks">Tasks</part>
+  <if data="tasks" above="0">
+    <ul>
+      <repeat items="working" limit="2">
+        <li>
+          <part name="group" kind="apart"><part name="name">{title} {name}</part><if data="percent"><part name="line">{percent}</part></if></part>
+          <part name="gauge" kind="bar" value="{percent}" label="{title} {name}" />
+          <part name="line">{step}</part>
+        </li>
+      </repeat>
+      <repeat items="tasks" limit="5">
+        <li>
+          <part name="group" kind="apart">
+            <part name="icon" icon="{icon}" tone="{level}" />
+            <div><part name="name">{title}</part><part name="line">{status}</part></div>
+            <part name="line">{time}</part>
+          </part>
         </li>
       </repeat>
     </ul>
   </if>
-  <part name="button" action="open-page" target="tasks">Open tasks</part>
+  <if data="tasks" is="0">
+    <part name="icon" icon="check" tone="success" />
+    <part name="widget.foot"><part name="name">Nothing running</part><part name="line">Installs and updates show here</part></part>
+  </if>
 </if>

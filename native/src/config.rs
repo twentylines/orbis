@@ -63,6 +63,7 @@ impl Config {
             grace: 30,
             certificates: "/run/orbis-guard/certificates.json".into(),
             place: Place::default(),
+            releases: crate::releases::Releases::new(self.releases),
         })
     }
 }

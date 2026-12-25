@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::change::{self, Change, LAST, State, Turn, now};
+use crate::change::{self, Change, LAST, Record, State, Turn, now};
 use crate::docker::Docker;
 use crate::files;
 use crate::hold;
@@ -20,12 +20,17 @@ use crate::install::{describe_change, rescue};
 use crate::package::Package;
 use crate::place::Place;
 use crate::power::Orbis;
+use crate::releases::compare;
+use crate::schedules;
 use crate::systemd::{Units, run};
 use crate::units::{self, Ports};
 use crate::update;
 
 /// How long a change may look abandoned before whoever waits for it takes it back.
 const UNATTENDED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
+
+const ROLLBACK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
+const STILL_RECOVERING: &str = "Orbis is still taking back the last change. Try again in a minute.";
 
 pub const BUSY: &str = "Wait for the current update or restore to finish.";
 
@@ -75,7 +80,7 @@ pub fn at_work(units: &dyn Units, change: &Change) -> io::Result<bool> {
 /// Takes back a change nobody works on any more, or whose worker is stuck. The identifier of one that goes on is
 /// returned instead.
 fn settled(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<Option<String>> {
-    rescue(place, docker, units, reason).or_else(|error| match leave_starts(place) {
+    rescue(place, docker, units, reason).or_else(|error| match leave_starts(place, None) {
         Ok(true) => Ok(None),
         _ => Err(error),
     })
@@ -83,11 +88,13 @@ fn settled(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> i
 
 /// A container that does not start is what starting Orbis or installing it again may be meant to repair, so it does not
 /// stand in the way of either. Everything else has to be back first.
-fn leave_starts(place: &Place) -> io::Result<bool> {
+fn leave_starts(place: &Place, id: Option<&str>) -> io::Result<bool> {
     let _admission = hold::admit(&place.state, hold::LONGEST)?;
     let turn = Turn::take(&place.state, Duration::from_secs(2))?;
     match turn.map(Turn::record).transpose()?.flatten() {
-        Some(mut record) if record.change.only_starts() => record.leave_starts().map(|()| true),
+        Some(mut record) if id.is_none_or(|id| id == record.change.id) && record.change.only_starts() => {
+            record.leave_starts().map(|()| true)
+        }
         _ => Ok(false),
     }
 }
@@ -96,7 +103,11 @@ fn leave_starts(place: &Place) -> io::Result<bool> {
 /// Its old settings come back first, but nobody waits until the proxy is well again.
 pub fn end_network_change(place: &Place, docker: &Docker, units: &dyn Units) -> io::Result<()> {
     let mut failures = 0;
+    let deadline = Instant::now() + ROLLBACK_WAIT;
     while let Some(change) = change::read(&place.state)?.filter(crate::network::is_network) {
+        if Instant::now() >= deadline {
+            return Err(refuse(STILL_RECOVERING));
+        }
         let ended = if change.only_starts() {
             let mut helpers = Vec::from_iter(change.worker.clone());
             helpers.push(watcher(&change.id));
@@ -106,7 +117,7 @@ pub fn end_network_change(place: &Place, docker: &Docker, units: &dyn Units) -> 
                     names.iter().for_each(|name| drop(docker.revive(name)));
                 }
             }
-            leave_starts(place).map(drop)
+            leave_starts(place, Some(&change.id)).map(drop)
         } else if at_work(units, &change)? {
             match change.state {
                 State::Changing => interrupt(place, units, &change.id),
@@ -201,12 +212,32 @@ pub fn start(
     let mut record = turn.begin(change)?;
     let started = watch_over(place, units, &id)
         .or_else(|_| watch_over(place, units, &id))
-        .and_then(|()| work(&unit));
+        .and_then(|()| {
+            if let Err(error) = keep_older(place, &mut record) {
+                eprintln!("Automatic updates could not be paused: {error}");
+            }
+            work(&unit)
+        });
     if let Err(error) = started {
         record.undo(docker, units, &format!("systemd could not start this: {error}"))?;
         return Err(error);
     }
     Ok(id)
+}
+
+/// Nothing may bring the newer release back by itself. This belongs to the change, so one that fails leaves them on, and
+/// the older release does not have to know about it. Failing at this is no reason not to go back.
+fn keep_older(place: &Place, record: &mut Record) -> io::Result<()> {
+    let change = &record.change;
+    let order = change.from.as_ref().and_then(|from| compare(&change.to, from));
+    let root = files::setting(&place.settings, "ORBIS_ROOT");
+    let (Some(std::cmp::Ordering::Less), Some(root)) = (order, root) else {
+        return Ok(());
+    };
+    for path in schedules::files(Path::new(&root)) {
+        record.keep(&path)?;
+    }
+    schedules::pause(Path::new(&root))
 }
 
 pub fn launch(
@@ -270,14 +301,21 @@ pub fn recover(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io::
 }
 
 /// Waits until an abandoned change is taken back. Whoever asks may be replaced by that, so it never happens here.
-pub fn recovered(place: &Place, units: &dyn Units) -> io::Result<()> {
-    if recover(place, units, None)?.is_none() {
+pub fn recovered(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io::Result<()> {
+    let Some(id) = recover(place, units, reviewed)? else {
         return Ok(());
-    }
+    };
+    let deadline = Instant::now() + ROLLBACK_WAIT;
     while let Some(change) = change::read(&place.state)? {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, STILL_RECOVERING));
+        }
+        if change.id != id {
+            return Err(refuse("The change to Orbis has moved on. Choose again."));
+        }
         if stranded(units, &change)
             && let Some(change) = change::read(&place.state)?
-            && !leave_starts(place)?
+            && !leave_starts(place, Some(&id))?
         {
             return Err(io::Error::other(format!(
                 "The last change could not be taken back. {}",
@@ -309,25 +347,28 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
         return Err(refuse("This is a restore, not an update. Cancel it from Backups."));
     }
     match change.state {
-        State::Changing => {
-            let _ = units.end(&Vec::from_iter(change.worker.clone()));
-            let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
-                Some(turn) => turn,
-                None => Turn::insist(&place.state)?,
-            };
-            let mut record = turn.record()?.ok_or_else(|| refuse("This update is over."))?;
-            if record.change.over() {
-                return Err(refuse("This update is over."));
-            }
-            // Should anything of the worker be left, it finds this and does not begin.
-            record.stop(&format!("The {} was stopped.", change.kind()))?;
-        }
+        State::Changing if stopped(place, units, &change, &format!("The {} was stopped.", change.kind()))? => {}
+        State::Changing => return Err(refuse("This update is over.")),
         State::Undoing if at_work(units, &change)? => return Ok(()),
         State::Undoing => {}
         State::Complete | State::Undone => return Err(refuse("This update is over.")),
     }
     drop(admission);
     recover(place, units, Some(id)).map(drop)
+}
+
+/// Whether the work on it ended before it was done. Only under admission. Whoever settles it takes it back.
+pub fn stopped(place: &Place, units: &dyn Units, change: &Change, reason: &str) -> io::Result<bool> {
+    let _ = units.end(&Vec::from_iter(change.worker.clone()));
+    let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
+        Some(turn) => turn,
+        None => Turn::insist(&place.state)?,
+    };
+    let Some(mut record) = turn.record()?.filter(|record| !record.change.over()) else {
+        return Ok(false);
+    };
+    // Should anything of the worker be left, it finds this and does not begin.
+    record.stop(reason).map(|()| true)
 }
 
 pub fn last(state: &Path) -> Option<Change> {

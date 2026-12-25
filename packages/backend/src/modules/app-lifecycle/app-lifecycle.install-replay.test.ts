@@ -369,6 +369,7 @@ describe('install reservation through queue delivery', () => {
       }
       expect(f.current()?.status).toBe('installing');
       await f.restart();
+      expect(f.factory.reconcileInstall).not.toHaveBeenCalled();
       expect(f.current()).toBeUndefined();
       expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
       await expect(f.service.installApp({ appUrn, form: {} })).resolves.toHaveProperty('requestId');
@@ -533,6 +534,75 @@ describe('install reservation through queue delivery', () => {
     expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
     expect(f.statusManager.emitEvent).toHaveBeenLastCalledWith({ appUrn, event: 'install_error', error: 'The registry refused.' });
     await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
+  describe('after a cut in the middle of an install', () => {
+    const cut = async () => {
+      const f = await fixture();
+      const data = await f.publish();
+      f.execute.mockReturnValue(new Promise(() => undefined));
+      void f.deliver(data);
+      await vi.waitFor(() => expect(f.execute).toHaveBeenCalled());
+      f.mutex.resourceLocks.clear();
+      await f.restart(data.requestId);
+      return { f, data };
+    };
+
+    it('undoes it if the app never started, and lets it be installed again', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      f.factory.reconcileInstall.mockResolvedValue({ success: true, alreadyCompleted: true, message: 'Started' });
+      const reply = vi.fn(async () => undefined);
+      await f.deliver(data, reply, true);
+      expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, statePreserved: true }));
+      expect(f.factory.reconcileInstall).not.toHaveBeenCalled();
+      expect(f.current()).toBeUndefined();
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+      expect((await f.tasks.read()).tasks[0]).toMatchObject({
+        status: 'failed',
+        error: expect.stringContaining('it was undone. Install the app again'),
+      });
+      await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+    });
+
+    it('undoes a spent install even when its queue entry was lost', async () => {
+      const { f } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      const handler = f.newHandler();
+      await handler.settleSpent(new Set(), async (urn, requestId) => {
+        await handler.takeBack(urn, requestId, () => f.factory.undoInstall({ appUrn: urn, requestId }), 'Interrupted');
+      });
+      expect(f.current()).toBeUndefined();
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+    });
+
+    it('finishes undoing it after another cut', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      f.replace(undefined);
+      await f.deliver(data, undefined, true);
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+    });
+
+    it('keeps an app that may have started, and says what to do', async () => {
+      const { f, data } = await cut();
+      await f.deliver(data, undefined, true);
+      expect(f.current()?.status).toBe('installing');
+      expect((await f.tasks.read()).tasks[0]).toMatchObject({
+        status: 'interrupted',
+        error: expect.stringContaining('Uninstall it, then install it again'),
+      });
+    });
+
+    it('never touches a later install of the same app', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      const later = createMockApp({ id: 43, createdAt: 1001, appName: 'demo', appStoreSlug: 'store', status: 'installing' });
+      f.replace(later);
+      await f.deliver(data, undefined, true);
+      expect(f.factory.undoInstall).not.toHaveBeenCalled();
+      expect(f.current()).toBe(later);
+    });
   });
 
   it('records why an install failed, and keeps what was entered out of the history but ready for another try', async () => {

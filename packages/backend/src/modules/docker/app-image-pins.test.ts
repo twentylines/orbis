@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   discardAppImagePinUpdate,
+  discardStagedUpdate,
   appUpdateStorage,
   requireAppImagePinUpdate,
   requireStagedAppUpdateActivation,
@@ -183,9 +184,9 @@ describe('retained update metadata barrier', () => {
     await fs.chmod(directory, 0o700);
     await fs.writeFile(path.join(staging, 'journal.json'), JSON.stringify({ ...guard, metadata: f.metadata, env: f.env }), { mode: 0o600 });
     await fs.writeFile(appUpdateStorage.updatePath(directory, source.appUrn), JSON.stringify(guard), { mode: 0o600 });
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('is not finished');
     await expect(begin(f)).rejects.toThrow('needs recovery');
-    await expect(discardAppImagePinUpdate(directory, source.appUrn, f.metadata, `${f.env}-other`)).rejects.toThrow('explicit recovery');
+    await expect(discardAppImagePinUpdate(directory, source.appUrn, f.metadata, `${f.env}-other`)).rejects.toThrow('is not finished');
     await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env);
     expect(await fs.readdir(directory)).toEqual([]);
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
@@ -195,7 +196,7 @@ describe('retained update metadata barrier', () => {
     const f = await staged();
     await fs.unlink(path.join(directory, `update-${f.transaction.id}`, 'journal.json'));
     await expect(discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env)).rejects.toThrow();
-    await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, null);
+    await discardStagedUpdate(directory, source.appUrn, f.metadata);
     await expect(requireAppImagePinUpdate(directory, source.appUrn)).resolves.toBeNull();
     await expect(fs.stat(f.transaction.targetDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await fs.readdir(directory)).toEqual([]);
@@ -231,7 +232,7 @@ describe('retained update metadata barrier', () => {
     await f.transaction.publishTarget();
     await f.transaction.activationAttempted();
     const altered = { ...binding, activationSha256: '7'.repeat(64) };
-    await expect(requireStagedAppUpdateActivation(directory, source.appUrn, f.transaction.id, altered)).rejects.toThrow('explicit recovery');
+    await expect(requireStagedAppUpdateActivation(directory, source.appUrn, f.transaction.id, altered)).rejects.toThrow('is not finished');
     await expect(requireStagedAppUpdateActivation(directory, source.appUrn, f.transaction.id, binding)).resolves.toBeUndefined();
   });
 
@@ -257,7 +258,7 @@ describe('retained update metadata barrier', () => {
     } finally {
       fault.mockRestore();
     }
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('is not finished');
     await f.transaction.restoreMetadata();
     await f.expectOriginal();
     expect(await pendingUpdates()).toEqual([]);
@@ -268,7 +269,7 @@ describe('retained update metadata barrier', () => {
     const target = f.transaction.targetDirectory;
     await fs.rename(target, `${target}-previous`);
     await fs.cp(`${target}-previous`, target, { recursive: true });
-    await expect(readStagedAppUpdate(directory, source.appUrn, f.transaction.id)).rejects.toThrow('explicit recovery');
+    await expect(readStagedAppUpdate(directory, source.appUrn, f.transaction.id)).rejects.toThrow('is not finished');
     await expect(f.transaction.publishTarget()).rejects.toThrow('needs recovery');
     await f.expectOriginal();
   });
@@ -292,7 +293,7 @@ describe('retained update metadata barrier', () => {
     await f.transaction.activationAttempted();
     await fs.writeFile(path.join(f.data, 'accepted-write'), 'accepted-new-data');
     await expect(f.transaction.restoreMetadata()).rejects.toThrow('needs recovery');
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('is not finished');
     expect(await pendingUpdates()).toHaveLength(1);
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('new-source');
     expect(await fs.readFile(f.env, 'utf8')).toBe('NEW_SETTING=fixture');
@@ -316,6 +317,6 @@ describe('retained update metadata barrier', () => {
     await fs.writeFile(path.join(f.metadata, 'source.json'), 'accepted-metadata-edit');
     await expect(f.transaction.restoreMetadata()).rejects.toThrow('needs recovery');
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('accepted-metadata-edit');
-    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('explicit recovery');
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).rejects.toThrow('is not finished');
   });
 });

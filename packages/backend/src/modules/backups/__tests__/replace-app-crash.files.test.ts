@@ -191,6 +191,8 @@ async function live(fault?: Fault) {
     const tasks = new TasksService(config, logger);
     const statuses = new StatusManagerService(repository, mock<SSEService>(), logger);
     const dockerService = mock<DockerService>();
+    dockerService.requireAppImagePinUpdate.mockResolvedValue(null);
+    dockerService.readAppImageUpdateGuard.mockResolvedValue(null);
     dockerService.composeApp.mockImplementation(composeApp as never);
     const marketplace = mock<MarketplaceService>();
     marketplace.copyDataDir.mockImplementation(() => fs.promises.writeFile(path.join(directories().data, 'record'), 'new'));
@@ -232,6 +234,7 @@ async function live(fault?: Fault) {
     const installs = mock<InstallAppHandler>();
     const jobs = mock<AppJobService>();
     jobs.hasUnsettledJob.mockResolvedValue(false);
+    jobs.cutOff.mockResolvedValue(null);
     const service = new AppLifecycleService(
       logger,
       queue,

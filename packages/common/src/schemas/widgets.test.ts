@@ -2,13 +2,14 @@ import { describe, expect, it } from 'bun:test';
 import { checkFolder } from './theme/check.js';
 import { lists, shellLists, widgetData } from './theme/registry.js';
 import { referenceText } from './theme/reference.js';
+import { writtenKey } from './theme/widget-source.js';
 import { sourcesFor, widgetSources } from './widgets.js';
 
 const widget = (manifest: object, template = '<p>{own.price}</p>', css?: string) =>
   checkFolder(
     new Map(
       Object.entries({
-        'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['small'], ...manifest }),
+        'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['bar'], ...manifest }),
         'template.html': template,
         ...(css ? { 'widget.css': css } : {}),
       }).map(([name, text]) => [name, new TextEncoder().encode(text)]),
@@ -72,6 +73,7 @@ describe('widget.json', () => {
       { ...source, address: 'https://api.example.com/?unit=1', secret: { label: 'Key', query: 'unit' } },
       '"query" cannot be used.',
     ],
+    ['a name for a key that logs would not hide', { ...source, secret: { label: 'Key', query: 'x' } }, '"query" cannot be used.'],
   ])('refuses %s', (_name, bad, message) => {
     expect(problems({ source: bad }, 'x')).toContain(message);
   });
@@ -88,6 +90,15 @@ describe('widget.json', () => {
     const hidden = widget({ source: { ...source, address: 'https://api.example.com/bot8412345678:AAE9xk2Pq7Rt5Vw/getMe' } });
     expect(hidden.ok).toBe(true);
     expect(hidden.messages.map(({ message }) => message)).toEqual(['Part of this address looks like a key.']);
+  });
+
+  it('finds keys that somebody wrote into an address', () => {
+    const text = (address: string) => `{ // mine\n "source": { "address": ${JSON.stringify(address)} }`;
+    expect(writtenKey(text('https://api.example.com/?q=1&apiKey=abc'))).toBe('apiKey');
+    expect(writtenKey(text('/status?access%5Ftoken=abc'))).toBe('access_token');
+    expect(writtenKey(text('https://me:word@example.com/'))).toBe('user name or password');
+    expect(writtenKey(text('https://example.com/?q=token&apikey='))).toBeUndefined();
+    expect(writtenKey('{"description": "What? key=yes"}')).toBeUndefined();
   });
 
   it('says which values of the source nothing shows', () => {
@@ -116,15 +127,53 @@ describe('widget.json', () => {
   });
 
   it('is explained in the reference', () => {
-    const example = referenceText().split('widget.json\n')[1]?.split('\n"data"')[0] ?? '';
+    const example = referenceText().split('widget.json\n')[1]?.split('\ntemplate.html')[0] ?? '';
     const { messages } = widget({}, '');
     expect(messages).toEqual([]);
     expect(
       checkFolder(
         new Map(
-          Object.entries({ 'widget.json': example, 'template.html': '{storage.free}' }).map(([name, text]) => [name, new TextEncoder().encode(text)]),
+          Object.entries({ 'widget.json': example, 'template.html': referenceText().split('template.html\n')[1]?.split('\n\n')[0] ?? '' }).map(
+            ([name, text]) => [name, new TextEncoder().encode(text)],
+          ),
         ),
       ).messages,
     ).toEqual([]);
+  });
+});
+
+describe('the look of a widget', () => {
+  const tile = (template: string, manifest: object = {}) =>
+    problems({ sizes: ['small'], icon: 'processor', data: ['cpu.percent', 'memory.percent', 'apps', 'disks'], ...manifest }, template);
+  const good = '<part name="value" value="{cpu.percent}"/>';
+
+  it('refuses a tile that is only words, and names what is missing', () => {
+    expect(tile(good)).toEqual([]);
+    expect(tile('<p>{cpu.percent}</p>')).toEqual(['The size small shows only words.']);
+    expect(tile(good, { icon: undefined })).toEqual(['"icon" is missing.']);
+    expect(tile(`<h2>Load</h2>${good}`)).toEqual(['The size small has a heading of its own.']);
+    expect(tile(`${good}<repeat items="disks"><p>{title}</p></repeat>`)).toEqual(['The list "disks" is only words in the size small.']);
+    expect(tile(`${good}<repeat items="disks"><part name="gauge" kind="bar" value="{percent}"/></repeat>`)).toEqual([]);
+  });
+
+  it('looks at every size on its own', () => {
+    const sizes = { sizes: ['bar', 'small', 'medium'] };
+    const only = (size: string, inside: string) => `<if data="widget.size" is="${size}">${inside}</if>`;
+    expect(tile(only('bar', '{cpu.percent}') + only('small', good) + only('medium', '{cpu.percent}'), sizes)).toEqual([
+      'The size medium shows only words.',
+    ]);
+    expect(tile(only('bar', '{cpu.percent}') + only('bar', good).replace('is="bar"', 'is="bar" not'), sizes)).toEqual([]);
+  });
+
+  it('lets a theme choose another form, but never other contents', () => {
+    const themed = (inside: string) => `${good}<if data="theme" is="orbis-xp">${inside}</if>`;
+    expect(tile(themed('<part name="gauge" kind="bar" value="{cpu.percent}"/>'))).toEqual([]);
+    expect(tile(themed('<part name="gauge" kind="bar" value="{memory.percent}"/>'))).toEqual(['Only one theme would show "memory.percent".']);
+    expect(tile(themed('<part name="button" action="open-page" target="monitor">Open</part>'))).toEqual(['Only one theme would offer "open-page".']);
+  });
+
+  it('counts the entries of a list by its name', () => {
+    expect(tile(`${good}<if data="disks" above="1">Several</if>`)).toEqual([]);
+    expect(tile(`${good}{updates}`)).toEqual(['This widget does not ask for the list "updates".']);
   });
 });

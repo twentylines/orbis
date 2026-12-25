@@ -29,10 +29,13 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
   gap: 12px 16px;
   padding: 12px 0;
 }
-.widget-library > ul:last-child > li:last-child {
+.widget-library > section:last-child li:last-child {
   padding-bottom: 0;
 }
-.widget-library :is(section + ul, li + li) {
+.widget-library section + section {
+  margin-block-start: 24px;
+}
+.widget-library li + li {
   border-block-start: 1px solid var(--desktop-line);
 }
 .widget-library li > div:first-child {
@@ -79,11 +82,17 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
   overflow-wrap: anywhere;
 }
 .widget-preview {
-  display: grid;
-  gap: 16px;
+  --tile-gap: 18px;
+  container-type: inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px var(--tile-gap);
 }
 .widget-preview figure {
+  --orbis-tile: min(230px, calc((100cqi - var(--tile-gap)) / 2));
+  inline-size: calc(var(--orbis-tile) * 2 + var(--tile-gap));
   display: grid;
+  align-content: start;
   gap: 8px;
   margin: 0;
   min-width: 0;
@@ -93,10 +102,14 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
   font-size: 0.8125rem;
 }
 .widget-preview figure[data-size="small"] {
-  max-width: 20rem;
+  inline-size: var(--orbis-tile);
+}
+.widget-preview figure[data-size="bar"] {
+  inline-size: 100%;
 }
 .widget-preview :is(.widget-card, .widget-preview-bar) {
-  border: 1px solid var(--desktop-line);
+  outline: 1px solid var(--desktop-line);
+  outline-offset: -1px;
 }
 .widget-preview-bar {
   display: flex;
@@ -124,8 +137,5 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
 @media (max-width: 48rem) {
   .widget-editor {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .widget-preview figure[data-size="small"] {
-    max-width: none;
   }
 }

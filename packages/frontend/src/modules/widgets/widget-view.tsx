@@ -1,18 +1,18 @@
-import { resolveTemplate, type TemplateScope } from '@runtipi/common/schemas/template-view';
+import { resolveTemplate, type TemplateScope, type ViewNode } from '@runtipi/common/schemas/template-view';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
-import type { WidgetContent } from '@runtipi/common/schemas/widgets';
-import { useMemo } from 'react';
+import type { ApprovedWidget, WidgetContent } from '@runtipi/common/schemas/widgets';
+import { IconAlertTriangle } from '@tabler/icons-react';
+import { type ReactNode, useMemo, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
-import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
 import { TemplateView } from './template-view';
 import { useWidgetContent, useWidgetFormat, useWidgetScope, type WidgetState } from './widget-data';
-import './widget-view.css';
+import { iconSource, WidgetPicture } from './widget-icons';
 
 /** Files of a widget by their path. The server and the editor keep them in different places. */
 type Assets = (path: string) => string | undefined;
-type ViewProps = { content: WidgetContent; size: WidgetSize; scope: TemplateScope; assets: Assets; draft?: boolean };
+type ViewProps = { content: WidgetContent; size: WidgetSize; scope: TemplateScope; assets: Assets; draft?: boolean; stale?: Stale | undefined };
 
 /** The checker writes these two exactly so. A draft gets a name of its own and leaves the active widget beside it alone. */
 export function widgetStyle({ css, manifest: { id } }: Pick<WidgetContent, 'css' | 'manifest'>, name: string, assets: Assets) {
@@ -21,53 +21,160 @@ export function widgetStyle({ css, manifest: { id } }: Pick<WidgetContent, 'css'
     .replace(/orbis-asset:(assets\/[A-Za-z0-9._/-]+)/g, (_whole, path: string) => assets(path) ?? '');
 }
 
-/** One widget with the values it is given. Nothing it draws reaches over the edge of its box. */
-export function WidgetView({ content, size, scope, assets, draft = false }: ViewProps) {
+const when = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+const foldedKey = 'orbis-widgets-folded';
+const foldedWidgets = (): string[] => {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(foldedKey) ?? '[]');
+    return Array.isArray(stored) ? stored.filter((entry) => typeof entry === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+/** Only a theme with a button for it folds widgets, so this stays with the browser like the theme itself. */
+function useFold(key: string) {
+  const [folded, setFolded] = useState(() => foldedWidgets().includes(key));
+  const fold = () => {
+    setFolded(!folded);
+    const others = foldedWidgets().filter((entry) => entry !== key);
+    try {
+      localStorage.setItem(foldedKey, JSON.stringify(folded ? others : [...others, key].slice(-100)));
+    } catch {
+      // Without storage it is unfolded again after the next load.
+    }
+  };
+  return { folded, fold };
+}
+
+type Header = { icon?: string | undefined; title: ReactNode; detail?: string | undefined; tint?: string | undefined; caption?: boolean };
+type Stale = { at?: number | undefined; reason?: string | undefined };
+type TileProps = { id: string; name: string; size: WidgetSize; header: Header; stale?: Stale | undefined; children: ReactNode };
+/** The frame every widget stands in. Nothing reaches over its edge, whatever the styles of the widget say. */
+function Tile({ id, name, size, header: { icon, title, detail, tint, caption }, stale, children }: TileProps) {
+  const { folded, fold } = useFold(`${id}:${size}`);
+  const [open, setOpen] = useState(false);
+  const from = stale?.at ? when(stale.at) : 'Old';
+  return (
+    <section
+      part="widget"
+      className="widget-card"
+      aria-label={name}
+      data-size={size}
+      data-stale={stale ? true : undefined}
+      data-folded={folded || undefined}
+      data-tint={tint}
+    >
+      <header part="widget.header" data-kind={caption ? 'caption' : undefined}>
+        {icon ? (
+          <span part="widget.icon" {...iconSource(icon)} aria-hidden="true">
+            <WidgetPicture name={icon} small />
+          </span>
+        ) : null}
+        <h2 part="widget.title">{title}</h2>
+        {detail ? <span part="widget.detail">{detail}</span> : null}
+        <button type="button" part="widget.fold" aria-expanded={!folded} aria-label={`Show ${name}`} onClick={fold} />
+      </header>
+      {children}
+      {stale ? (
+        <div part="widget.note" data-open={open || undefined}>
+          <button type="button" aria-expanded={open} aria-label={`${name}, ${stale.at ? `from ${from}` : 'old'}, why`} onClick={() => setOpen(!open)}>
+            <IconAlertTriangle size={14} aria-hidden="true" />
+            {from}
+          </button>
+          <p hidden={!open}>{stale.reason}</p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+type Head = Extract<ViewNode, { type: 'part' }>;
+const isHead = (node: ViewNode): node is Head => node.type === 'part' && node.name === 'widget.header';
+
+/** One widget with the values it is given. */
+export function WidgetView({ content, size, scope, assets, draft = false, stale }: ViewProps) {
   const format = useWidgetFormat();
   const nodes = useMemo(() => resolveTemplate(content.nodes, scope, format), [content.nodes, format, scope]);
   const { press, question } = useTemplateActions();
-  const name = draft ? `${content.manifest.id}:draft` : content.manifest.id;
+  const { id, name: label, icon, tint } = content.manifest;
+  const name = draft ? `${id}:draft` : id;
   const style = useMemo(() => widgetStyle(content, name, assets), [assets, content, name]);
-  return (
-    <div className="widget-view" data-widget={name} data-size={size}>
-      {style ? <style>{style}</style> : null}
-      <TemplateView nodes={nodes} host={{ asset: assets, press }} />
-      {question}
-    </div>
-  );
-}
-
-const when = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-
-/** The same few words for every widget that has nothing current to show. */
-export function WidgetMessage({ name, size, state, reason, at }: WidgetState & { name: string; size: WidgetSize }) {
-  if (state === 'ready') return null;
+  const host = { asset: assets, press };
+  const own = style ? <style>{style}</style> : null;
   if (size === 'bar')
-    return state === 'stale' ? null : <span>{state === 'loading' ? name : `${name}: ${state === 'failed' ? 'no answer' : 'not available'}`}</span>;
-  if (state === 'stale')
     return (
-      <p className="widget-note">
-        {at ? `From ${when(at)}. ` : ''}
-        {reason}
-      </p>
+      <div className="widget-view" data-widget={name} data-size={size}>
+        {own}
+        <TemplateView nodes={nodes} host={host} />
+        {question}
+      </div>
     );
+  const head = nodes.find(isHead);
   return (
-    <div className="widget-message">
-      <h2>{name}</h2>
-      {state === 'loading' ? <LoadingRows label={`Loading ${name}`} rows={2} /> : <p>{reason ?? 'This widget cannot be shown.'}</p>}
-    </div>
+    <Tile
+      id={name}
+      name={label}
+      size={size}
+      stale={stale}
+      header={{
+        icon: head?.block?.icon ?? icon,
+        title: head?.children.length ? <TemplateView nodes={head.children} host={host} /> : label,
+        detail: head?.block?.detail,
+        tint: head?.block?.tint ?? tint,
+        caption: !head,
+      }}
+    >
+      <div part="widget.body" className="widget-view" data-widget={name} data-size={size}>
+        {own}
+        <TemplateView nodes={nodes.filter((node) => node !== head)} host={host} />
+        {question}
+      </div>
+    </Tile>
   );
 }
 
-function LiveWidget({ content, size, assets }: Pick<ViewProps, 'content' | 'size' | 'assets'>) {
-  const { scope, ...state } = useWidgetScope(content, size);
-  const { name } = content.manifest;
+const troubles = { loading: '', ready: '', stale: '', failed: 'No answer', unavailable: 'Not available' };
+/** What stands in the place of a widget that has nothing to show. */
+export function WidgetMessage({
+  id,
+  name,
+  icon,
+  size,
+  state,
+  reason,
+}: WidgetState & { id: string; name: string; icon?: string | undefined; size: WidgetSize }) {
+  if (state === 'ready' || state === 'stale') return null;
+  if (size === 'bar') return <span>{state === 'loading' ? name : `${name}: ${troubles[state].toLowerCase()}`}</span>;
   return (
-    <>
-      {state.state === 'ready' || state.state === 'stale' ? <WidgetView content={content} size={size} scope={scope} assets={assets} /> : null}
-      <WidgetMessage name={name} size={size} {...state} />
-    </>
+    <Tile id={id} name={name} size={size} header={{ icon, title: name }}>
+      <div part="widget.body" className="widget-view" data-size={size}>
+        {state === 'loading' ? (
+          <>
+            <output className="visually-hidden">{`Loading ${name}`}</output>
+            <span className="orbis-skeleton widget-loading-value" />
+            <span className="orbis-skeleton widget-loading-line" />
+          </>
+        ) : (
+          <div part="widget.foot">
+            <span part="icon" data-level={state === 'failed' ? 'warning' : undefined} aria-hidden="true">
+              <WidgetPicture name={state === 'failed' ? 'alert' : (icon ?? 'alert')} />
+            </span>
+            <div part="name">{troubles[state]}</div>
+            <div part="line">{reason ?? 'This widget cannot be shown.'}</div>
+          </div>
+        )}
+      </div>
+    </Tile>
   );
+}
+
+function LiveWidget({ content, size, assets }: Pick<ViewProps, 'size' | 'assets'> & { content: ApprovedWidget }) {
+  const { scope, ...state } = useWidgetScope(content, size);
+  const { id, name, icon } = content.manifest;
+  if (state.state === 'ready' || state.state === 'stale')
+    return <WidgetView content={content} size={size} scope={scope} assets={assets} stale={state.state === 'stale' ? state : undefined} />;
+  return <WidgetMessage id={id} name={name} icon={icon} size={size} {...state} />;
 }
 
 const noFiles: string[] = [];
@@ -82,15 +189,30 @@ export function Widget({ id, size }: { id: string; size: WidgetSize }) {
   const assets = useWidgetFiles(id, data?.digest, data?.assets);
   if (!data)
     return (
-      <WidgetMessage name={id} size={size} state={content.error ? 'failed' : 'loading'} {...(content.error && { reason: content.error.message })} />
+      <WidgetMessage
+        id={id}
+        name={id}
+        size={size}
+        state={content.error ? 'failed' : 'loading'}
+        {...(content.error && { reason: content.error.message })}
+      />
     );
-  const { name, sizes } = data.manifest;
+  const { name, icon, sizes } = data.manifest;
   if (!sizes.includes(size))
-    return <WidgetMessage name={name} size={size} state="failed" reason="This widget no longer has this size. Remove it and add it again." />;
+    return (
+      <WidgetMessage
+        id={id}
+        name={name}
+        icon={icon}
+        size={size}
+        state="failed"
+        reason="This widget no longer has this size. Remove it and add it again."
+      />
+    );
   return (
     <ErrorBoundary
       resetKeys={[data.digest, size]}
-      fallback={<WidgetMessage name={name} size={size} state="failed" reason="This widget could not be drawn." />}
+      fallback={<WidgetMessage id={id} name={name} icon={icon} size={size} state="failed" reason="This widget could not be drawn." />}
     >
       <LiveWidget content={data} size={size} assets={assets} />
     </ErrorBoundary>

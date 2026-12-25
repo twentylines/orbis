@@ -4,10 +4,21 @@
   "name": "Tasks",
   "version": "1.0.0",
   "description": "What Orbis is doing and did last.",
-  "sizes": ["bar", "small", "medium"],
-  "data": ["tasks.running", "tasks.failed", "tasks"],
+  "icon": "tasks",
+  "sizes": ["bar", "small", "medium", "large"],
+  "data": ["tasks.running", "tasks.failed", "working", "tasks"],
   "attention": [
-    { "level": "warn", "data": "tasks.failed", "is": 1, "text": "A task failed in the last day" },
-    { "level": "warn", "data": "tasks.failed", "above": 1, "text": "{tasks.failed} tasks failed in the last day" }
+    {
+      "level": "warn",
+      "data": "tasks.failed",
+      "is": 1,
+      "text": "A task failed in the last day"
+    },
+    {
+      "level": "warn",
+      "data": "tasks.failed",
+      "above": 1,
+      "text": "{tasks.failed} tasks failed in the last day"
+    }
   ]
 }

@@ -98,6 +98,8 @@ pub struct Fake {
     pub images: Arc<Mutex<BTreeMap<String, String>>>,
     /// Why a container does not start or cannot be removed, or a program in it fails.
     pub refused: Arc<Mutex<BTreeMap<String, String>>>,
+    /// What programs in containers say, by a part of the command.
+    pub answers: Arc<Mutex<BTreeMap<String, String>>>,
     /// Nobody can say what runs.
     pub broken: Arc<AtomicBool>,
     pub volumes: Arc<Mutex<BTreeMap<String, Value>>>,
@@ -131,6 +133,7 @@ impl Fake {
             details: Arc::default(),
             images: Arc::default(),
             refused: Arc::default(),
+            answers: Arc::default(),
             broken: Arc::default(),
             volumes: Arc::default(),
             sentinel: Arc::new(AtomicBool::new(true)),
@@ -256,6 +259,16 @@ impl Fake {
         port
     }
 
+    fn said(&self) -> Response {
+        let calls = self.calls.lock().unwrap();
+        let answers = self.answers.lock().unwrap();
+        let known = calls.last().and_then(|call| {
+            let mut fitting = answers.iter().filter(|(part, _)| call.contains(*part));
+            fitting.next().map(|(_, text)| text.clone())
+        });
+        Response::new(200, "text/plain", known.unwrap_or_default())
+    }
+
     /// PostgreSQL's own tools, as far as they leave files.
     fn run_program(&self, id: &str, words: &[&str]) {
         let target = words.iter().position(|word| *word == "-f").map(|at| words[at + 1]);
@@ -307,6 +320,7 @@ impl Fake {
                 let failure = refused(program);
                 return ok(&match verb {
                     "json" => json!({ "ExitCode": i32::from(failure.is_some()) }),
+                    _ if failure.is_none() => return self.said(),
                     _ => json!(failure),
                 });
             }

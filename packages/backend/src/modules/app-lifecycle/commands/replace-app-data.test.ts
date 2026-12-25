@@ -43,6 +43,8 @@ beforeEach(() => {
   statuses.emitError.mockResolvedValue();
   tasks = mock<TasksService>();
   docker.listContainers.mockResolvedValue([]);
+  dockerService.requireAppImagePinUpdate.mockResolvedValue(null);
+  dockerService.readAppImageUpdateGuard.mockResolvedValue(null);
   dockerService.composeApp.mockImplementation(async (_urn, command) => {
     steps.push(command.split(' ')[0] ?? '');
     return { success: true, stdout: '', stderr: '' };
@@ -122,7 +124,12 @@ describe.each(['restore', 'reset'] as const)('%s', (action) => {
 
   it('keeps the data and brings the app back when Docker cannot stop it, with the error of Docker', async () => {
     dockerService.composeApp.mockRejectedValueOnce(new Error('container name conflict'));
-    expect(await run(action)).toMatchObject({ success: false, message: 'container name conflict' });
+    if (action === 'restore') docker.listContainers.mockRejectedValueOnce(new Error('Docker unavailable'));
+    expect(await run(action)).toMatchObject({
+      success: false,
+      message: action === 'restore' ? 'container name conflict. Docker unavailable' : 'container name conflict',
+    });
+    expect(backups.restoreApp).not.toHaveBeenCalled();
     expect(steps).toEqual(['up']);
   });
 

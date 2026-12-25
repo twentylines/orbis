@@ -1,6 +1,6 @@
 const storeQueries = new Set(['getAllAppStores', 'getEnabledAppStores', 'getInstalledApps', 'getGuestApps']);
 const catalogueQueries = new Set(['searchApps', 'getAppSources']);
-const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck']);
+const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck', 'appLifecycleGetUnfinishedUpdate']);
 const noUrns = new Set<string>();
 
 /** A failed installation can leave a stopped app behind, which the Store then shows as installed. */

@@ -107,8 +107,7 @@ pub fn send(stream: &UnixStream, listener: &TcpListener) -> io::Result<()> {
 /// Asks the guard for the listener that belongs to the proxy running now.
 pub fn request(guard: &Path) -> io::Result<TcpListener> {
     use std::io::Write;
-    let mut stream = UnixStream::connect(guard)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut stream = crate::http::connect(guard, std::time::Instant::now() + Duration::from_secs(10))?;
     stream.write_all(b"POST /entrance HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")?;
     let (mut control, mut bytes) = ([0; 4], [0; 1024]);
     let mut data = IoSliceMut::new(&mut bytes);

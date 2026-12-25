@@ -59,7 +59,9 @@ async function complete() {
     expect(backupMaintenanceActive()).toBe(false);
   });
 }
-function build() {
+function build(
+  users: { getFirstOperator: () => Promise<unknown>; onCredentialsCommitted?: () => Promise<void> } = { getFirstOperator: async () => records[0] },
+) {
   const cluster = { transaction: vi.fn(async (change) => change({ id: 'paired-host', invite: { ownerId: 7 } })) };
   const sync = { transaction: vi.fn(async (_id, change) => change({ revision: 1, receiving: { revision: 1 }, plans: [], receipts: {} })) };
   const config = { get: () => ({ dataDir: root }), setUserSettings: vi.fn() };
@@ -68,7 +70,7 @@ function build() {
     transaction,
   };
   return new ResetService(
-    ...([config, db, auth, passkeys, keys, sessions, cluster, sync, automatic, lifecycle, {}] as unknown as ConstructorParameters<
+    ...([config, db, auth, passkeys, keys, sessions, cluster, sync, automatic, lifecycle, users] as unknown as ConstructorParameters<
       typeof ResetService
     >),
   );
@@ -130,6 +132,8 @@ it('keeps account security, installed app data, app configs and host trust while
     'state/cluster.json',
     'state/host-authority/receipt.json',
     'state/desktop/99.json',
+    'state/widgets/places/99.json',
+    'state/widgets/own/clock.json',
     'backups/archive/retained.orbis',
     'backups/time-machine/retained-point/backup.orbis',
     'backups/keyring.json',
@@ -193,11 +197,13 @@ it('keeps account security, installed app data, app configs and host trust while
 });
 
 it('removes the accounts, their sign-ins and their passkeys, and leaves apps alone', async () => {
+  const widget = await file('state/widgets/own/clock.json');
   (await service.accept(request, body('remove'))).start();
   await complete();
   expect(records).toEqual([]);
   expect(sessions.destroyAllSessionsByUserId).toHaveBeenCalledWith(7);
   expect(keys.change).toHaveBeenCalledOnce();
+  await expect(fs.stat(widget)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(lifecycle.eraseResetApps).not.toHaveBeenCalled();
 });
 
@@ -281,6 +287,39 @@ it('finishes after a failure at the next start, and does not delete accounts twi
   expect(records).toEqual([]);
   expect(resetRecoveryHeld()).toBe(false);
   await build().resumePending();
+  expect(transaction).toHaveBeenCalledTimes(1);
+});
+
+it('keeps Sentinel open across a failed final write until setup can take over after restart', async () => {
+  const earlier = path.join(root, 'state/orbis-reset/earlier-accounts.json');
+  const owner = JSON.stringify({ version: 1, operators: [{ id: 7, password: 'owner' }] });
+  const current = await file('state/auth/recovery.json', owner);
+  const empty = JSON.stringify({ version: 1, operators: [] });
+  const save = ResetState.prototype.save;
+  const failure = vi.spyOn(ResetState.prototype, 'save').mockImplementation(async function (this: ResetState, value) {
+    if (value.phase === 'complete') throw new Error('disk full');
+    await save.call(this, value);
+  });
+  const running = build({ getFirstOperator: async () => records[0], onCredentialsCommitted: async () => fs.writeFile(current, empty) });
+  await running.afterListen();
+  (await running.accept(request, body('remove'))).start();
+  await vi.waitFor(async () => expect(await phase()).toBe('recovery'));
+  expect(resetRecoveryHeld()).toBe(true);
+  expect(await fs.readFile(current, 'utf8')).toBe(empty);
+  expect(await fs.readFile(earlier, 'utf8')).toBe(owner);
+  failure.mockRestore();
+  const next = build();
+  await next.resumePending();
+  expect(await phase()).toBe('complete');
+  expect(await fs.readFile(earlier, 'utf8')).toBe(owner);
+  await build({
+    getFirstOperator: async () => {
+      throw new Error('database down');
+    },
+  }).afterListen();
+  expect(await fs.readFile(earlier, 'utf8')).toBe(owner);
+  await next.afterListen();
+  await expect(fs.stat(earlier)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(transaction).toHaveBeenCalledTimes(1);
 });
 

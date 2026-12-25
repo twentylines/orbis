@@ -169,6 +169,28 @@ impl Change {
                 .all(|step| matches!(step, Undo::StartContainers { .. }))
     }
 
+    /// Where that is now which was at this path before the change, if there was something.
+    pub fn former(&self, path: &Path) -> Option<PathBuf> {
+        let covers = |step: &Undo| Some(path.strip_prefix(step.path()?).ok()?.to_owned());
+        let Some((step, rest)) = self.undo.iter().find_map(|step| Some((step, covers(step)?))) else {
+            return Some(path.to_owned());
+        };
+        let kept = match step {
+            Undo::Path { copy, .. } => copy.as_ref()?,
+            Undo::Move { kept, .. } => kept,
+            _ => return None,
+        };
+        // It was not moved yet, or is back already.
+        if matches!(step, Undo::Move { .. }) && matches!(exists(kept), Ok(false)) {
+            return Some(path.to_owned());
+        }
+        Some(if rest.as_os_str().is_empty() {
+            kept.clone()
+        } else {
+            kept.join(rest)
+        })
+    }
+
     /// Whether something that writes to this path must be stopped before it is put back.
     fn is_written(&self, step: &Undo) -> bool {
         !self.writers.is_empty()
@@ -686,6 +708,27 @@ impl Record {
         // If a power cut brings the record back, it is filed away once more.
         let _ = files::certain(&last);
         Ok(())
+    }
+
+    /// Whoever takes the rest back leaves this container gone. Returns the ones that were kept to come back under its name.
+    pub fn give_up(&mut self, name: &str) -> io::Result<Vec<String>> {
+        let kept = self.change.undo.iter().filter_map(|step| match step {
+            Undo::Container { name: one, id } if one == name => Some(id.clone()),
+            _ => None,
+        });
+        let kept = Vec::from_iter(kept);
+        let other = |one: &String| one != name && !kept.contains(one);
+        self.write(|change| {
+            change.undo.retain_mut(|step| match step {
+                Undo::Container { name: one, .. } | Undo::RemoveContainer { name: one } => one != name,
+                Undo::StartContainers { names } | Undo::StopContainers { names } => {
+                    names.retain(other);
+                    !names.is_empty()
+                }
+                _ => true,
+            });
+        })?;
+        Ok(kept)
     }
 
     /// Lets go of a change that is taken back except for containers that do not start.

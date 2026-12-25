@@ -81,7 +81,7 @@ export async function saveDraft(files: WidgetFiles): Promise<string> {
 
 export const readReview = (id: string, signal: AbortSignal) =>
   requestJson(`/api/widgets/drafts/${path(id)}`, { signal, timeout: 20_000, refused: refusal }) as Promise<WidgetReview>;
-export const approveDraft = (id: string, body: { digest: string; app?: string; secret?: string }) =>
+export const approveDraft = (id: string, body: { digest: string; app?: string; place?: string; secret?: string }) =>
   requestJson(`/api/widgets/drafts/${path(id)}/approve`, { body, timeout: 30_000, refused: refusal });
 export const discardDraft = (id: string) => requestJson(`/api/widgets/drafts/${path(id)}`, { method: 'DELETE', timeout: 20_000, refused: refusal });
 export const removeWidget = (id: string) => requestJson(`/api/widgets/own/${path(id)}`, { method: 'DELETE', timeout: 20_000, refused: refusal });

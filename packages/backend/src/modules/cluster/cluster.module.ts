@@ -3,6 +3,7 @@ import { ConfigurationModule } from '@/core/config/configuration.module';
 import { AppsModule } from '../apps/apps.module';
 import { AppLifecycleModule } from '../app-lifecycle/app-lifecycle.module';
 import { SystemModule } from '../system/system.module';
+import { HostTransferModule } from '../host-transfer/host-transfer.module';
 import { HostUpdatesModule } from '../host-updates/host-updates.module';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
 import { DockerModule } from '../docker/docker.module';
@@ -37,6 +38,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     AppsModule,
     AppLifecycleModule,
     SystemModule,
+    HostTransferModule,
     HostUpdatesModule,
     DockerModule,
     DockerAppsModule,

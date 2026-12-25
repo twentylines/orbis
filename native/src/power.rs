@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::docker::{Container, Docker};
+use crate::docker::{Container, Docker, found};
 use crate::files;
 use crate::guard::is_identifier;
 use crate::hold;
@@ -380,10 +380,11 @@ impl Orbis<'_> {
     }
 
     pub fn remove_dashboard(&self) -> io::Result<()> {
-        let stack = self.stack()?;
-        let core = stack.iter().find(|item| item.is(CORE)).ok_or(io::ErrorKind::NotFound)?;
-        self.halt(&[core]);
-        self.docker.remove(&core.id)
+        for core in self.stack()?.iter().filter(|item| item.is(CORE)) {
+            self.halt(&[core]);
+            found(self.docker.force_remove(&core.id))?;
+        }
+        Ok(())
     }
 
     pub fn proxy_down(&self) -> io::Result<bool> {
