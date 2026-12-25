@@ -23,6 +23,7 @@ import { ShellActionsContext, type ShellActions } from '@/modules/widgets/templa
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
+import { Assistant } from '@/modules/assistant/assistant';
 import type { Look } from '../active-look';
 import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
@@ -69,6 +70,7 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 <DesktopWallpaper />
                 <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut} />
                 <Windows look={look} workspace={workspace} windows={windows} />
+                {loggingOff ? null : <Assistant />}
                 {loggingOff ? null : <RestartUpdateCover />}
               </div>
             </AppLauncherProvider>

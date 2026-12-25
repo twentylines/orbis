@@ -187,6 +187,26 @@ TimeoutStartSec=3600
 WantedBy=multi-user.target docker.service
 ";
 
+/// Only on a server with its app data on another disk. `Before` makes Docker wait for it, but not depend on it.
+pub const DISK: &str = "orbis-app-data.service";
+pub const DISK_UNIT: &str = "\
+[Unit]
+Description=Orbis app data on another disk
+After=local-fs.target {mounts}
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh {script} start
+ExecStop=/bin/sh {script} stop
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=docker.service
+";
+
 pub struct Ports {
     pub http: u16,
     pub https: u16,
@@ -273,6 +293,14 @@ mod tests {
             std::fs::write(directory.join(name), text).unwrap();
             paths.push(directory.join(name));
         }
+        let (units, path) = (crate::fake::FakeUnits::default(), directory.join(DISK));
+        crate::disk::enable(&units, &directory, &path, std::path::Path::new("/mnt/my disk")).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("After=local-fs.target mnt-my\\x20disk.mount mnt.mount\n"),
+            "{text}"
+        );
+        paths.push(path);
         let output = std::process::Command::new("systemd-analyze")
             .args(["verify", "--man=no", "--recursive-errors=no"])
             .args(&paths)

@@ -6,6 +6,8 @@ export type ContainerReading = {
   service: string | null;
   state: string;
   health: 'healthy' | 'unhealthy' | 'starting' | 'not-configured' | 'unknown';
+  /** A helper of an app that did its work and ended well. */
+  finished?: true;
   readiness?: {
     failingStreak: number | null;
     lastCheckExitCode: number | null;

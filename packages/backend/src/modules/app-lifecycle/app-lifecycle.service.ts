@@ -22,7 +22,7 @@ import { AppEventsQueue, type AppEvent, type appEventResultSchema } from '../que
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { InstallAppHandler, type InstallAppParams } from './handlers/install-app.handler';
 import { AppStateHandler } from './handlers/app-state.handler';
-import { UpdateAppHandler } from './handlers/update-app.handler';
+import { AppAccessRequired, UpdateAppHandler, type UpdateAppParams } from './handlers/update-app.handler';
 import { UpdateConfigHandler } from './handlers/update-config.handler';
 import { BackupAppHandler } from './handlers/backup-app.handler';
 import { neverStarted, TasksService } from '../tasks/tasks.service';
@@ -217,7 +217,7 @@ export class AppLifecycleService {
         this.logger.warn('An app install receipt could not be verified. Its files were preserved.');
       }
       if (!install) {
-        const undone = await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE);
+        const undone = await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE, data.form);
         if (undone) {
           this.keepForm(data, refused(INSTALL_UNDONE));
           await this.tasks.finish(data, false, { error: INSTALL_UNDONE });
@@ -874,13 +874,14 @@ export class AppLifecycleService {
     if ((await this.appRepository.getApps()).length) throw new Error('App removal is incomplete.');
   }
 
-  public async resetApp(params: { appUrn: AppUrn }) {
+  public async resetApp(params: Asked) {
     return this.admitAppRequest(params, 'reset', () => this.appState.reset(params.appUrn));
   }
 
-  public async updateAppSettings(params: { appUrn: AppUrn; form: unknown; loaded?: string }) {
+  public async updateAppSettings(params: { appUrn: AppUrn; form: unknown; loaded?: string; installation?: AppInstallation }) {
     if (this.mutex.resourceLocks.has(params.appUrn)) throw new ConflictException('Wait for the current app operation to finish.');
     const pending = await this.admit(params.appUrn, 'generate_env', async () => {
+      if (params.installation) await this.requireInstallation(params.appUrn, params.installation);
       if (await this.backups.hasPendingRestore(params.appUrn))
         throw new ConflictException('Review the unfinished app operation before changing its settings.');
       return this.updateConfigHandler.prepare(params.appUrn, { form: params.form, loaded: params.loaded });
@@ -907,16 +908,23 @@ export class AppLifecycleService {
     }
   }
 
-  public async updateApp(params: Asked & { performBackup: boolean }) {
-    const { appUrn, performBackup } = params;
-    return this.admitAppRequest(params, 'update', () => this.updateAppHandler.execute(appUrn, { performBackup, ...originOf(params) }));
+  public async updateApp(params: Asked & Pick<UpdateAppParams, 'performBackup' | 'expected' | 'accessConfirmation'>) {
+    const { appUrn, performBackup, expected } = params;
+    return this.admitAppRequest(params, 'update', () =>
+      this.updateAppHandler.execute(appUrn, {
+        performBackup,
+        expected,
+        ...(params.accessConfirmation !== undefined && { accessConfirmation: params.accessConfirmation }),
+        ...originOf(params),
+      }),
+    );
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {
     return this.admitAppRequest(params, 'backup', () => this.backupAppHandler.execute(params.appUrn));
   }
 
-  public async restoreApp(params: { appUrn: AppUrn; filename: string }) {
+  public async restoreApp(params: Asked & { filename: string }) {
     return this.admitAppRequest(params, 'restore', () => this.appState.restore(params.appUrn, params.filename));
   }
 
@@ -941,7 +949,16 @@ export class AppLifecycleService {
 
   async updateAllApps() {
     const apps = (await this.getAppsWithAvailableUpdates()).map(({ app }) => createAppUrn(app.appName, app.appStoreSlug));
-    await this.forEach(apps, (appUrn) => this.updateApp({ appUrn, performBackup: true }));
+    const skipped: string[] = [];
+    await this.forEach(apps, async (appUrn) => {
+      try {
+        await this.updateApp({ appUrn, performBackup: true });
+      } catch (error) {
+        if (!(error instanceof AppAccessRequired)) throw error;
+        skipped.push(`${appUrn}: ${error.message}`);
+      }
+    });
+    return { skipped };
   }
 
   private async forApps(status: 'running' | 'stopped', operation: (appUrn: AppUrn) => Promise<unknown>) {

@@ -34,6 +34,15 @@ test('apps requiring central authentication always start with sign-in and a prot
     exposedLocal: false,
   });
   expect(catalogueInstallDefaults({}, draft)).toBe(draft);
+  const reviewed = { catalog_format: 'umbrel' as const, catalog_revision: 'current' };
+  for (const app of [reviewed, { ...reviewed, compatibility }])
+    expect(catalogueInstallDefaults(app, { umbrelRevision: 'previous' })).toMatchObject({ umbrelRevision: 'current' });
+});
+
+test('apps that only need a secure connection start with a local domain and keep the choice of sign-in', () => {
+  const secure = { supported: true, reasons: [], requires_auth: false, requires_https: true };
+  const draft = { enableAuth: false, openPort: true, exposedLocal: false, exposed: false };
+  expect(catalogueInstallDefaults({ compatibility: secure }, draft)).toEqual({ ...draft, openPort: false, exposedLocal: true });
 });
 
 test('gallery includes only actual HTTPS assets, rejects credential-bearing URLs, deduplicates and bounds remote image loads', () => {
@@ -113,7 +122,7 @@ test('central-auth install forms render locked authentication and direct-port sw
   expect(switchFor('APP_INSTALL_FORM_ENABLE_AUTH')).toMatch(/aria-checked="true".*disabled=""|disabled="".*aria-checked="true"/);
   expect(switchFor('APP_INSTALL_FORM_EXPOSE_LOCAL')).toContain('aria-checked="true"');
   expect(html).toContain('value="central-umbrel"');
-  expect(html).toContain('Direct port access is disabled.');
+  expect(html).toContain('Direct access to the web port is disabled.');
   client.clear();
 });
 

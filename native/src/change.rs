@@ -75,6 +75,14 @@ pub enum Undo {
     EnableUnits {
         units: Vec<String>,
     },
+    /// Shows the app data from the disk that is written down, instead of whatever is there now.
+    ShowDisk {
+        home: PathBuf,
+    },
+    /// Removes a folder in which no app can start, and never anything else.
+    RemoveClosed {
+        path: PathBuf,
+    },
     /// For anything this list cannot express. The program must be inside the change's own directory.
     Run {
         arguments: Vec<String>,
@@ -151,6 +159,8 @@ impl Change {
             "restore"
         } else if crate::network::is_network(self) {
             "change of the network settings"
+        } else if crate::relocate::is_move(self) {
+            "move of the app data"
         } else {
             "update"
         }
@@ -238,6 +248,16 @@ pub fn result(state: &Path, id: &str) -> Option<Change> {
     files::load(&state.join(RESULTS).join(format!("{id}.json")), 4 << 20)
         .or_else(|| files::load(&state.join(LAST), 4 << 20))
         .filter(|change: &Change| change.id == id)
+}
+
+/// For what only came out after everything was settled.
+pub fn add_note(state: &Path, id: &str, note: &str) -> io::Result<()> {
+    let path = state.join(LAST);
+    let mut last = files::known::<Change>(&path, 4 << 20)?.filter(|last| last.id == id);
+    last.as_mut().map_or(Ok(()), |last| {
+        last.notes.push(note.to_owned());
+        files::save(&path, last)
+    })
 }
 
 /// The right to write the record. One process has it at a time: whoever starts a change, then its worker, then its rescue.
@@ -431,7 +451,7 @@ fn vacate(docker: &Docker, name: &str) -> io::Result<()> {
 }
 
 impl Undo {
-    fn apply(&self, docker: &Docker, units: &dyn Units, directory: &Path) -> io::Result<()> {
+    fn apply(&self, docker: &Docker, units: &dyn Units, state: &Path, directory: &Path) -> io::Result<()> {
         match self {
             Self::Container { name, id } => {
                 let original = docker.inspect(id)?;
@@ -478,6 +498,12 @@ impl Undo {
                 stopped
             }
             Self::EnableUnits { units: names } => units.enable(names),
+            Self::ShowDisk { home } => match crate::disk::attach(units, state) {
+                // It can be gone by now, and then nothing is shown and nothing can be written.
+                Err(error) if crate::disk::is_mounted(home)? => Err(error),
+                _ => Ok(()),
+            },
+            Self::RemoveClosed { path } => crate::disk::remove_closed(path),
             Self::DisableUnits { units: names } => units.manage("disable", names),
             Self::Run { arguments } => {
                 let program = arguments.first().ok_or(io::ErrorKind::InvalidInput)?;
@@ -495,6 +521,7 @@ impl Undo {
     fn path(&self) -> Option<&Path> {
         match self {
             Self::Path { path, .. } | Self::Move { path, .. } => Some(path),
+            Self::ShowDisk { home } => Some(home),
             _ => None,
         }
     }
@@ -517,11 +544,14 @@ impl Undo {
             Self::RemoveContainer { name } => format!("The new container {name} could not be removed"),
             Self::StopContainers { names } => format!("{} could not be stopped", names.join(", ")),
             Self::StartContainers { names } => format!("{} did not start", names.join(", ")),
-            Self::Path { path, .. } | Self::Move { path, .. } => format!("{} could not be put back", path.display()),
+            Self::Path { path, .. } | Self::Move { path, .. } | Self::ShowDisk { home: path } => {
+                format!("{} could not be put back", path.display())
+            }
             Self::StartUnits { units }
             | Self::StopUnits { units }
             | Self::DisableUnits { units }
             | Self::EnableUnits { units } => format!("systemd could not change {}", units.join(", ")),
+            Self::RemoveClosed { path } => format!("{} could not be removed", path.display()),
             Self::Run { arguments } => format!("{} failed", arguments.join(" ")),
         }
     }
@@ -575,7 +605,7 @@ impl Record {
         }
     }
 
-    fn directory(&self) -> &Path {
+    pub fn directory(&self) -> &Path {
         &self.turn.directory
     }
 
@@ -673,8 +703,14 @@ impl Record {
 
     /// Makes the change final once everything on the disks behind `places` is certain to survive a power cut.
     pub fn complete(&mut self, places: &[&Path]) -> io::Result<()> {
+        self.complete_and(places, |_| ())
+    }
+
+    /// The same, together with what is only true from that moment on.
+    pub fn complete_and(&mut self, places: &[&Path], edit: impl FnOnce(&mut Change)) -> io::Result<()> {
         places.iter().try_for_each(|place| flush(place))?;
         self.write(|change| {
+            edit(change);
             change.state = State::Complete;
             change.undo.clear();
             change.until = now() + 900;
@@ -769,7 +805,7 @@ impl Record {
                 })?;
             }
         }
-        step.apply(docker, units, &self.copies())
+        step.apply(docker, units, self.directory(), &self.copies())
     }
 
     /// Starts what ran before and returns what did not start, to be tried again. Host takes care of apps from then on.
@@ -806,6 +842,10 @@ impl Record {
     /// Reverses the change, newest step first. What fails stays in the record for the next attempt, and Orbis does not
     /// start on data that is not back yet. Everything that does not depend on it still happens.
     pub fn undo(&mut self, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<()> {
+        // The apps may have written to the new folder already, so there is only the way forward.
+        if crate::relocate::is_ahead(&self.turn.directory, &self.change)? {
+            return crate::relocate::conclude(docker, units, self);
+        }
         // A full disk must not keep anything from coming back, so this can be ahead of the record. Every step before the
         // containers start can run again.
         let mut now = self.change.clone();
@@ -813,6 +853,8 @@ impl Record {
         now.until = self::now() + 900;
         now.reason.get_or_insert_with(|| reason.to_owned());
         let mut unsaved = self.save(&now).err();
+        // Its old folder was only ever read, so there apps can start whatever the record says.
+        let moving = crate::relocate::is_move(&now);
         let mut problems = Vec::new();
         let mut failed: Vec<Undo> = Vec::new();
         for at in (0..now.undo.len()).rev() {
@@ -824,7 +866,7 @@ impl Record {
             if let Undo::StartContainers { names } = &step {
                 // They write to the data, so from here on the record must not ask for it to be put back.
                 unsaved = self.save(&now).err();
-                if unsaved.is_some() {
+                if unsaved.is_some() && !moving {
                     continue;
                 }
                 let (left, reasons) = self.start_again(docker, names, &mut now);
@@ -968,7 +1010,11 @@ mod tests {
             path: root.join("data"),
             kept: unknown,
         };
-        assert!(moved.apply(&Docker::at(root.join("none")), &no_units(), &root).is_err());
+        assert!(
+            moved
+                .apply(&Docker::at(root.join("none")), &no_units(), &root, &root)
+                .is_err()
+        );
         assert!(root.join("data/inner/file").exists());
     }
 
@@ -1022,7 +1068,7 @@ mod tests {
         drop(record);
         let mut later = again(&root);
         undo(&mut later, &nothing, "It did not start.").unwrap();
-        step.apply(&nothing, &no_units(), &root).unwrap();
+        step.apply(&nothing, &no_units(), &root, &root).unwrap();
         assert_old(&root);
         assert!(!root.join("new").exists() && later.change.notes.is_empty());
     }
@@ -1033,7 +1079,8 @@ mod tests {
             let (root, mut record) = lab(&format!("cut{cut}"));
             change_everything(&root, &mut record);
             for step in record.change.undo.iter().rev().take(cut + 1) {
-                step.apply(&Docker::at("/nonexistent"), &no_units(), &root).unwrap();
+                step.apply(&Docker::at("/nonexistent"), &no_units(), &root, &root)
+                    .unwrap();
             }
             drop(record);
             let mut later = again(&root);

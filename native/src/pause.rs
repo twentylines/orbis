@@ -1,4 +1,4 @@
-//! Keeps the dashboard away from apps while a backup copies their data.
+//! Keeps the dashboard away from apps while a backup or a move copies their data.
 //!
 //! The dashboard marks every change to an app before it looks at the hold, and the hold is written before the marks are
 //! read. Whichever comes first, one of the two sees the other.
@@ -36,6 +36,8 @@ struct Stage {
     all: bool,
     waiting: Vec<String>,
     app: Option<String>,
+    /// For a move of the app data: `copy` while apps still run, `still` once nothing about them may change.
+    moving: Option<&'static str>,
     over: bool,
     failed: Option<String>,
 }
@@ -43,20 +45,29 @@ struct Stage {
 impl Stage {
     fn write(&self, path: &Path) -> io::Result<()> {
         let until = (files::clock() + LASTS).as_millis() as u64;
-        let hold =
+        let mut hold =
             json!({ "job": self.job, "until": until, "all": self.all, "waiting": self.waiting, "app": self.app });
+        if let Some(how) = self.moving {
+            hold["move"] = how.into();
+        }
         files::save(path, &hold).map_err(|error| {
             refuse(format!(
-                "Apps could not be kept from changing during the backup: {error}"
+                "Apps could not be kept from changing during the {}: {error}",
+                self.work()
             ))
         })
     }
 
+    fn work(&self) -> &'static str {
+        if self.moving.is_some() { "move" } else { "backup" }
+    }
+
     fn renew(&self, path: &Path) -> io::Result<()> {
         if !belongs_to(path, &self.job) {
-            return Err(refuse(
-                "Apps could be changed during the backup, because its hold is gone.",
-            ));
+            return Err(refuse(format!(
+                "Apps could be changed during the {}, because its hold is gone.",
+                self.work()
+            )));
         }
         self.write(path)
     }
@@ -86,13 +97,28 @@ impl<'a> Pause<'a> {
         Self::renewed_every(RENEWED, docker, root, job)
     }
 
+    /// The same for a move of the app data. Apps can still start and stop until [`Pause::still`].
+    pub fn moving(docker: &'a Docker, root: &Path, job: &str) -> io::Result<Self> {
+        let first = Stage {
+            job: job.to_owned(),
+            all: true,
+            moving: Some("copy"),
+            ..Stage::default()
+        };
+        Self::begin(RENEWED, docker, root, first)
+    }
+
     fn renewed_every(pause: Duration, docker: &'a Docker, root: &Path, job: &str) -> io::Result<Self> {
-        let path = root.join(HOLD);
         let first = Stage {
             job: job.to_owned(),
             all: true,
             ..Stage::default()
         };
+        Self::begin(pause, docker, root, first)
+    }
+
+    fn begin(pause: Duration, docker: &'a Docker, root: &Path, first: Stage) -> io::Result<Self> {
+        let path = root.join(HOLD);
         first.write(&path)?;
         let shared = Arc::new((Mutex::new(first), Condvar::new()));
         let own = Arc::clone(&shared);
@@ -133,6 +159,16 @@ impl<'a> Pause<'a> {
         app.map_or(Ok(()), |app| self.drain(Some(app)))
     }
 
+    /// From here on not even a start or stop happens any more.
+    pub fn still(&self) -> io::Result<()> {
+        self.check()?;
+        let mut stage = locked(&self.shared.0);
+        stage.moving = Some("still");
+        stage.renew(&self.root.join(HOLD))?;
+        drop(stage);
+        self.drain(None)
+    }
+
     /// A copy made while the hold may have ended is worth nothing.
     pub fn check(&self) -> io::Result<()> {
         locked(&self.shared.0)
@@ -168,9 +204,10 @@ impl<'a> Pause<'a> {
                 return Ok(());
             }
             if Instant::now() > deadline {
-                return Err(refuse(format!(
-                    "{busy} is still being changed. Make the backup again when that is done."
-                )));
+                return Err(refuse(match locked(&self.shared.0).work() {
+                    "move" => format!("{busy} is still being changed. Move the app data again when that is done."),
+                    _ => format!("{busy} is still being changed. Make the backup again when that is done."),
+                }));
             }
             self.check()?;
             std::thread::sleep(Duration::from_millis(300));

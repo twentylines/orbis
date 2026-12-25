@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DATA_DIR } from './constants';
+import { APP_DATA_DIR, DATA_DIR } from './constants';
 
 const state = path.join(DATA_DIR, 'state');
 const hold = (value: object | string) =>
@@ -66,6 +66,9 @@ describe('changes of an app while the server copies it', () => {
     [{ all: false, waiting: ['other:store'], app: null }, 'install', true],
     [{ all: false, waiting: [], app: 'other:store' }, 'install', false],
     [{ all: true, until: 1 }, 'install', false],
+    [{ all: true, move: 'copy' }, 'stop', false],
+    [{ all: true, move: 'copy' }, 'install', true],
+    [{ all: true, move: 'still' }, 'start', true],
     [{ all: false, waiting: 'demo:store' }, 'start', true],
     ['{"until"', 'start', true],
     ['{}', 'start', true],
@@ -75,6 +78,30 @@ describe('changes of an app while the server copies it', () => {
     if (held) await expect(entering).rejects.toMatchObject({ status: 409 });
     else await (await entering)();
     expect(await markers()).toEqual([]);
+  });
+
+  it('starts nothing in the place of a disk that is not there, and still stops apps', async () => {
+    const note = path.join(APP_DATA_DIR, '.orbis-disk-missing');
+    await fs.promises.mkdir(APP_DATA_DIR, { recursive: true });
+    await fs.promises.writeFile(note, '/mnt/disk/app-data\n');
+    for (const command of ['start', 'restart', 'install', 'restore', 'update'])
+      await expect(changes.enterAppChange(app, command)).rejects.toThrow('It belongs at /mnt/disk/app-data.');
+    await (await changes.enterAppChange(app, 'stop'))();
+    await fs.promises.rm(note);
+    await (await changes.enterAppChange(app, 'start'))();
+    expect(await markers()).toEqual([]);
+  });
+
+  it('knows the part of a move in which the server itself stops and starts the apps', async () => {
+    for (const [value, moved] of [
+      [{ all: true, move: 'still' }, true],
+      [{ all: true, move: 'copy' }, false],
+      [{ all: true, move: 'still', until: 1 }, false],
+      ['{"until"', false],
+    ] as const) {
+      await hold(value);
+      expect(await changes.appsAreMoved()).toBe(moved);
+    }
   });
 
   it('lets the worker of an admitted change pass a hold that came later, but no bigger change', async () => {

@@ -1,8 +1,10 @@
+import { isRecord } from '@/common/values';
 import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeAppDataWritable } from './app-data-permissions';
+import { addPackagedFiles, checkAppMounts, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from './app-data-permissions';
+import { UMBREL_FILES } from '../app-stores/umbrel-catalog';
 import { APP_GENERATED_COMPOSE_FILENAME, APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -12,6 +14,8 @@ import { Injectable } from '@nestjs/common';
 import { convertLegacyToYaml, dynamicComposeSchemaYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
+
+const isUmbrel = (compose: unknown) => isRecord(compose) && Boolean(compose['x-orbis-umbrel']);
 
 @Injectable()
 export class AppFilesManager {
@@ -184,6 +188,35 @@ export class AppFilesManager {
   public async setAppDataDirPermissions(appUrn: AppUrn) {
     const { appDataDir } = this.getAppPaths(appUrn);
     await makeAppDataWritable(this.filesystem.getSafeFilePath(appDataDir));
+    await this.prepareAppData(appUrn);
+  }
+
+  /** Umbrel apps: adds the files and folders that this version of an app needs and does not have yet. Returns how to take them back. */
+  public async prepareAppData(appUrn: AppUrn, directory = this.getAppPaths(appUrn).appInstalledDir) {
+    const root = this.filesystem.getSafeFilePath(this.getAppPaths(appUrn).appDataDir);
+    const added: (() => Promise<unknown>)[] = [];
+    const undo = async () => {
+      for (const step of added.reverse()) await step().catch((error) => this.logger.warn(`An added file of ${appUrn} could not be removed.`, error));
+    };
+    const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
+    if (!isUmbrel(content)) return undo;
+    await this.prepareSharedFolders(appUrn, directory, content);
+    try {
+      await addPackagedFiles(this.filesystem.getSafeFilePath(directory), root, UMBREL_FILES, added);
+      await prepareAppDataOwners(root, content, added);
+    } catch (error) {
+      await undo();
+      throw error;
+    }
+    return undo;
+  }
+
+  public async prepareSharedFolders(appUrn: AppUrn, directory = this.getAppPaths(appUrn).appInstalledDir, compose?: unknown) {
+    const content = compose ?? (await this.getSourceDockerComposeYaml(appUrn, directory)).content;
+    if (!isUmbrel(content)) return;
+    const media = path.join(this.configuration.getConfig().directories.dataDir, 'media');
+    await checkAppMounts(this.getAppPaths(appUrn).appDataDir, media, content);
+    await prepareSharedFolders(media, content);
   }
 
   public async getAppEnv(appUrn: AppUrn) {

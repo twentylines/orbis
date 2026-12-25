@@ -321,93 +321,101 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
           ) : null
         }
         overview={
-          showUpdate ? (
-            <section className="operation" aria-label="Orbis update" data-attention={stopped}>
-              <div className="operation-heading">
-                <h3>Orbis update</h3>
-                {job ? <output className="operation-phase">{phase}</output> : null}
-              </div>
-              {busy ? (
-                <>
-                  {updateDetail && <p className="description">{updateDetail}</p>}
-                  <UpdateStages phase={job?.state === 'recovering' ? 'recovering' : (job?.phase ?? 'preparing')} />
-                  {download?.totalBytes && !download.alreadyCached && download.phase === 'downloading' && job?.phase === 'downloading' ? (
-                    <progress aria-label="Download progress" max={download.totalBytes} value={download.currentBytes} />
-                  ) : null}
-                </>
-              ) : null}
-              {busy && job && validCoreUpdate(job.id, job.targetTag) ? (
-                <div className="controller-return">
-                  {review === `stop-${job.id}` ? (
-                    <>
-                      <p>Stopping an update brings back the version you had. Orbis is offline until that is done.</p>
-                      <div className="return-actions">
-                        <button type="button" className="quiet" disabled={interrupt.isPending} onClick={() => setReview(undefined)}>
-                          Cancel
-                        </button>
-                        <button type="button" disabled={!active || interrupt.isPending} onClick={() => interrupt.mutate(job.id)}>
-                          Confirm stop
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <button type="button" disabled={!active || interrupt.isPending} onClick={() => setReview(`stop-${job.id}`)}>
-                      Stop update
-                    </button>
-                  )}
-                  {interrupt.variables === job.id && interrupt.isError ? (
-                    <output>
-                      {sentinelReason(interrupt.error) ??
-                        'Stop could not be confirmed. To stop the update and Orbis, run orbis shutdown on the server.'}
-                    </output>
-                  ) : null}
-                  {interrupt.variables === job.id && interrupt.isSuccess ? <output>Stop requested. Waiting for the worker to exit.</output> : null}
+          <>
+            {current?.problem ? (
+              <section>
+                <h2>App data</h2>
+                <p>{current.problem}</p>
+              </section>
+            ) : null}
+            {showUpdate ? (
+              <section className="operation" aria-label="Orbis update" data-attention={stopped}>
+                <div className="operation-heading">
+                  <h3>Orbis update</h3>
+                  {job ? <output className="operation-phase">{phase}</output> : null}
                 </div>
-              ) : null}
-              {stopped && job?.message ? <p className="description">{job.message}</p> : null}
-              {interrupted ? (
-                <div className="controller-return">
+                {busy ? (
+                  <>
+                    {updateDetail && <p className="description">{updateDetail}</p>}
+                    <UpdateStages phase={job?.state === 'recovering' ? 'recovering' : (job?.phase ?? 'preparing')} />
+                    {download?.totalBytes && !download.alreadyCached && download.phase === 'downloading' && job?.phase === 'downloading' ? (
+                      <progress aria-label="Download progress" max={download.totalBytes} value={download.currentBytes} />
+                    ) : null}
+                  </>
+                ) : null}
+                {busy && job && validCoreUpdate(job.id, job.targetTag) ? (
+                  <div className="controller-return">
+                    {review === `stop-${job.id}` ? (
+                      <>
+                        <p>Stopping an update brings back the version you had. Orbis is offline until that is done.</p>
+                        <div className="return-actions">
+                          <button type="button" className="quiet" disabled={interrupt.isPending} onClick={() => setReview(undefined)}>
+                            Cancel
+                          </button>
+                          <button type="button" disabled={!active || interrupt.isPending} onClick={() => interrupt.mutate(job.id)}>
+                            Confirm stop
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <button type="button" disabled={!active || interrupt.isPending} onClick={() => setReview(`stop-${job.id}`)}>
+                        Stop update
+                      </button>
+                    )}
+                    {interrupt.variables === job.id && interrupt.isError ? (
+                      <output>
+                        {sentinelReason(interrupt.error) ??
+                          'Stop could not be confirmed. To stop the update and Orbis, run orbis shutdown on the server.'}
+                      </output>
+                    ) : null}
+                    {interrupt.variables === job.id && interrupt.isSuccess ? <output>Stop requested. Waiting for the worker to exit.</output> : null}
+                  </div>
+                ) : null}
+                {stopped && job?.message ? <p className="description">{job.message}</p> : null}
+                {interrupted ? (
+                  <div className="controller-return">
+                    <p className="description">
+                      The update to {orbisRelease(job.targetTag)} {job.state === 'failed' ? 'failed' : 'stopped before it finished'}.
+                    </p>
+                    {recoverNotice ? <output>{recoverNotice}</output> : null}
+                    {review === job.id ? (
+                      <>
+                        <p>
+                          {job.backupPolicy === 'none'
+                            ? 'No backup was made. Recovery can restart a verified installation, but cannot restore older data.'
+                            : 'Recovery checks the installed version before restarting Orbis. Restoring the previous version requires a verified rollback point.'}
+                        </p>
+                        <div className="return-actions">
+                          <button type="button" className="quiet" disabled={recover.isPending} onClick={() => setReview(undefined)}>
+                            Cancel
+                          </button>
+                          <button type="button" disabled={!active || recover.isPending || interrupt.isPending} onClick={() => recover.mutate(job.id)}>
+                            Confirm recovery
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <button type="button" disabled={!active || recover.isPending} onClick={() => setReview(job.id)}>
+                        Review recovery
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+                {recoverNotice && !interrupted ? (
+                  <div className="controller-return">
+                    <output>{recoverNotice}</output>
+                  </div>
+                ) : null}
+                {returned && job ? (
                   <p className="description">
-                    The update to {orbisRelease(job.targetTag)} {job.state === 'failed' ? 'failed' : 'stopped before it finished'}.
+                    The update to {orbisRelease(job.targetTag)} {job.state === 'failed' ? 'failed' : 'was undone'} and your previous version{' '}
+                    {current?.coreHealth === 'healthy' ? 'is running. You can switch versions or' : 'was put back. You can restart Orbis or'} use any
+                    recovery control below.
                   </p>
-                  {recoverNotice ? <output>{recoverNotice}</output> : null}
-                  {review === job.id ? (
-                    <>
-                      <p>
-                        {job.backupPolicy === 'none'
-                          ? 'No backup was made. Recovery can restart a verified installation, but cannot restore older data.'
-                          : 'Recovery checks the installed version before restarting Orbis. Restoring the previous version requires a verified rollback point.'}
-                      </p>
-                      <div className="return-actions">
-                        <button type="button" className="quiet" disabled={recover.isPending} onClick={() => setReview(undefined)}>
-                          Cancel
-                        </button>
-                        <button type="button" disabled={!active || recover.isPending || interrupt.isPending} onClick={() => recover.mutate(job.id)}>
-                          Confirm recovery
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <button type="button" disabled={!active || recover.isPending} onClick={() => setReview(job.id)}>
-                      Review recovery
-                    </button>
-                  )}
-                </div>
-              ) : null}
-              {recoverNotice && !interrupted ? (
-                <div className="controller-return">
-                  <output>{recoverNotice}</output>
-                </div>
-              ) : null}
-              {returned && job ? (
-                <p className="description">
-                  The update to {orbisRelease(job.targetTag)} {job.state === 'failed' ? 'failed' : 'was undone'} and your previous version{' '}
-                  {current?.coreHealth === 'healthy' ? 'is running. You can switch versions or' : 'was put back. You can restart Orbis or'} use any
-                  recovery control below.
-                </p>
-              ) : null}
-            </section>
-          ) : null
+                ) : null}
+              </section>
+            ) : null}
+          </>
         }
       />
     </>

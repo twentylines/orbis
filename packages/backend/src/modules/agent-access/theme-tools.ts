@@ -105,6 +105,7 @@ export const themeTools: Record<string, Tool> = {
   },
   save_theme_draft: {
     access: 'manage',
+    outside: true,
     title: 'Save a theme as a draft',
     description:
       'Saves a theme as a draft. gone names text files of the version before that were not sent and are no longer part of it. Nobody sees it until a person looks at it in Orbis and installs it. To change a draft a person saved, read it with get_theme and pass its digest as replaces.',
@@ -117,6 +118,7 @@ export const themeTools: Record<string, Tool> = {
   },
   publish_theme: {
     access: 'manage',
+    outside: true,
     right: 'publish-themes',
     title: 'Ask to publish a theme',
     description:

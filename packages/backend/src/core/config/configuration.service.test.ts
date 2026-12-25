@@ -3,8 +3,8 @@ import { EnvUtils } from '@/modules/env/env.utils';
 import fs from 'node:fs';
 import { ConfigurationService, isValidIpOrCidr, parseTrustedProxyIps } from './configuration.service';
 
-const { errorLog, warnLog, write } = vi.hoisted(() => ({ errorLog: vi.fn(), warnLog: vi.fn(), write: vi.fn() }));
-vi.mock('@/common/helpers/replace-file', () => ({ replaceFile: write }));
+const { errorLog, warnLog, write, overwrite } = vi.hoisted(() => ({ errorLog: vi.fn(), warnLog: vi.fn(), write: vi.fn(), overwrite: vi.fn() }));
+vi.mock('@/common/helpers/replace-file', () => ({ replaceFile: write, overwriteFile: overwrite }));
 vi.mock('../logger/logger.service', () => ({
   LOG_LEVEL_ENUM: { debug: 'debug', info: 'info', warn: 'warn', error: 'error' },
   LoggerService: class {
@@ -94,6 +94,19 @@ describe('the folder of the app data', () => {
       await config.setUserSettings({ appDataPath, guestDashboard: true });
     expect(JSON.parse(String(write.mock.lastCall?.[1]))).toEqual({ appDataPath: '/srv/orbis', guestDashboard: true });
     expect(config.get('userSettings')).toEqual({ appDataPath: '/srv/orbis', guestDashboard: true });
+  });
+
+  it('is settled for apps that start again, and written down only when all of them were asked', async () => {
+    vi.spyOn(fs.promises, 'readFile').mockResolvedValue('TZ=UTC\nRUNTIPI_APP_DATA_PATH=/mnt/disk\n');
+    const config = service({ appDataPath: '/mnt/disk' });
+    await expect(config.settleAppDataPath('/srv/orbis', () => Promise.reject(new Error('busy')))).rejects.toThrow('busy');
+    expect(config.get('userSettings')).toEqual({ appDataPath: '/mnt/disk' });
+    expect(overwrite).not.toHaveBeenCalled();
+    await config.settleAppDataPath('/srv/orbis', async () => {
+      expect(config.get('userSettings')).toEqual({ appDataPath: '/srv/orbis' });
+      expect(overwrite).not.toHaveBeenCalled();
+    });
+    expect(overwrite.mock.calls[0]?.[1]).toBe('TZ=UTC\nRUNTIPI_APP_DATA_PATH=/srv/orbis');
   });
 });
 

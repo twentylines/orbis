@@ -26,6 +26,7 @@ export type CoreUpdateStatus = {
   imageMatches?: boolean;
   imageState?: 'matches' | 'differs' | 'missing' | 'unknown';
   reason?: string;
+  problem?: string | null;
   job?: CoreUpdateJob | null;
 };
 export type CoreUpdateWatch = {

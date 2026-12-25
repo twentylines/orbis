@@ -3,10 +3,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesGuard } from './host-updates.guard';
-import { HostUpdatesService } from './host-updates.service';
+import { HostUpdatesService, type HostAppDataReview, type HostAppDataStatus } from './host-updates.service';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
+
+function only(body: unknown, field: string, problem: string) {
+  const value = isRecord(body) && Object.keys(body).length === 1 ? body[field] : undefined;
+  if (typeof value !== 'string' || !value.trim() || value.length > 4096) throw new BadRequestException(problem);
+  return { [field]: value };
+}
 
 @UseGuards(AuthGuard, HostUpdatesGuard)
 @Controller('host-updates')
@@ -15,6 +22,7 @@ export class HostUpdatesController {
     private readonly hostUpdates: HostUpdatesService,
     private readonly downgrades: OrbisDowngradeService,
     private readonly config: ConfigurationService,
+    private readonly apps: AppLifecycleService,
   ) {}
 
   @Put('channel')
@@ -144,6 +152,56 @@ export class HostUpdatesController {
       throw new BadRequestException('Choose one drive and a supported self-test.');
     }
     return this.hostUpdates.driveTest(body.id, body.kind);
+  }
+
+  @Get('app-data')
+  @Header('Cache-Control', 'private, no-store')
+  appData() {
+    return this.hostUpdates.appData<HostAppDataStatus>();
+  }
+
+  @Post('app-data/check')
+  @HttpCode(200)
+  appDataCheck(@Body() body: unknown) {
+    return this.hostUpdates.appData<HostAppDataReview>('/check', only(body, 'folder', 'Choose one folder for the app data.'));
+  }
+
+  @Post('app-data/move')
+  @HttpCode(202)
+  appDataMove(@Body() body: unknown) {
+    return this.hostUpdates.appData<HostAppDataStatus>('/move', only(body, 'folder', 'Choose one folder for the app data.'));
+  }
+
+  @Post('app-data/cancel')
+  @HttpCode(202)
+  appDataCancel(@Body() body: unknown) {
+    return this.hostUpdates.appData<HostAppDataStatus>('/cancel', only(body, 'id', 'Choose the running move.'));
+  }
+
+  @Post('app-data/old/remove')
+  @HttpCode(202)
+  appDataRemoveOld(@Body() body: unknown) {
+    return this.hostUpdates.appData<HostAppDataStatus>('/old/remove', only(body, 'path', 'Choose one old copy of the app data.'));
+  }
+
+  @Post('app-data/go-on')
+  @HttpCode(202)
+  appDataGoOn(@Body() body: unknown) {
+    if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.copy !== 'boolean')
+      throw new BadRequestException('Choose which data the apps go on with.');
+    return this.hostUpdates.appData<HostAppDataStatus>('/go-on', { copy: body.copy });
+  }
+
+  /** Older versions could give the apps another folder than the one Orbis itself uses. */
+  @Post('app-data/settle')
+  @HttpCode(202)
+  async appDataSettle(@Body() body: unknown) {
+    if (!isRecord(body) || Object.keys(body).length !== 0) throw new BadRequestException('This action takes no options.');
+    const { split, home } = await this.hostUpdates.appData<HostAppDataStatus>();
+    if (!split) throw new ConflictException('Orbis and the apps use the same folder already.');
+    if (path.basename(home) !== 'app-data') throw new ConflictException(`Orbis cannot use ${home} for the apps. The folder must be called app-data.`);
+    await this.config.settleAppDataPath(path.dirname(home), () => this.apps.restartAllApps());
+    return this.hostUpdates.appData<HostAppDataStatus>();
   }
 
   @Get('restart')

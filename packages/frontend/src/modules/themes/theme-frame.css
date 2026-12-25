@@ -1,0 +1,30 @@
+.theme-frame {
+  position: relative;
+  min-block-size: 160px;
+  overflow: clip;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+}
+.theme-frame > iframe {
+  display: block;
+  max-inline-size: none;
+  border: 0;
+}
+.theme-frame > p {
+  margin: 0;
+  padding: 16px;
+  color: var(--desktop-muted);
+}
+html[data-orbis-frame],
+html[data-orbis-frame] body {
+  min-block-size: 0;
+  block-size: auto;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+.theme-frame-ground {
+  padding: 16px;
+  background: var(--desktop-wallpaper-base) var(--desktop-wallpaper) center / cover;
+}

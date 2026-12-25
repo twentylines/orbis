@@ -37,6 +37,13 @@ test('exited containers cannot inherit stale starting or unhealthy check states'
   expect(appDockerHealth([container('starting', 'restarting')]).label).toBe('Restarting');
 });
 
+test('a helper that did its work does not make its app look stopped', () => {
+  const helper = { ...container('not-configured', 'exited'), finished: true } as ContainerReading;
+  expect(appDockerHealth([container('healthy'), helper])).toEqual(appDockerHealth([container('healthy')]));
+  expect(appDockerHealth([container('healthy'), helper, container('unknown', 'exited')]).state).toBe('partial');
+  expect(appDockerHealth([helper]).state).toBe('stopped');
+});
+
 test('live process state overrides an obsolete running app record without confusing readiness with lifecycle', () => {
   expect(displayedAppStatus('running', appDockerHealth([container('not-configured', 'restarting')]))).toBe('restarting');
   expect(displayedAppStatus('running', appDockerHealth([container('unhealthy', 'exited')]))).toBe('stopped');

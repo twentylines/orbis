@@ -3,6 +3,7 @@ import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppUpdateContext } from '../../docker/app-update-stage';
+import { awaitedHelpers, hasFinished } from '../../docker/finished-containers';
 import { migrationEngineRequest } from '../../docker/app-migration-engine';
 const recovery = () => new Error('The app update runtime could not be verified. Its saved files and any new writes were kept.');
 
@@ -51,9 +52,11 @@ export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
       throw recovery();
     values.push(value);
   }
+  const awaited = awaitedHelpers(values.map(({ Config }) => Config.Labels));
+  for (const value of values) value.finished = hasFinished(value, awaited);
   return values;
 }
-type Container = Dockerode.ContainerInspectInfo;
+type Container = Dockerode.ContainerInspectInfo & { finished?: boolean };
 type Original = AppUpdateContext['originalContainers'][number];
 const active = (state: { running: boolean; paused: boolean; restarting: boolean }) => state.running || state.paused || state.restarting;
 const busy = ({ State }: Container) => State.Running || State.Paused || State.Restarting;
@@ -91,18 +94,14 @@ function targetHealthy(values: Container[], context: AppUpdateContext, stageId: 
       value.Image !== images[service] ||
       value.Config.Labels?.['io.orbis.app-update.stage'] !== stageId ||
       context.originalContainers.some(({ id }) => id === value.Id) ||
-      !value.State.Running ||
-      value.State.Paused ||
-      value.State.Restarting ||
-      value.State.Dead ||
-      value.State.Pid <= 0
+      (!value.finished && (!value.State.Running || value.State.Paused || value.State.Restarting || value.State.Dead || value.State.Pid <= 0))
     )
       throw recovery();
-    if (value.State.Health?.Status === 'unhealthy') throw new UnhealthyApp();
-    if (value.State.Health && value.State.Health.Status !== 'healthy') throw recovery();
+    if (!value.finished && value.State.Health?.Status === 'unhealthy') throw new UnhealthyApp();
+    if (!value.finished && value.State.Health && value.State.Health.Status !== 'healthy') throw recovery();
     covered.add(service);
   }
-  if (!sameJson([...covered].sort(), Object.keys(images).sort())) throw recovery();
+  if (values.every(({ finished }) => finished) || !sameJson([...covered].sort(), Object.keys(images).sort())) throw recovery();
 }
 
 export async function verifyAppUpdateRuntime(
@@ -158,7 +157,7 @@ export async function stopOriginalUpdateRuntime(docker: Dockerode, appUrn: AppUr
 const originalIdentity = (values: Container[], context: AppUpdateContext) =>
   requireOriginals(values, context, ({ State }) => typeof State.StartedAt === 'string' && State.StartedAt !== '' && State.StartedAt.length <= 128);
 const desiredOriginal = (value: Container, wanted: Original) =>
-  active(wanted)
+  active(wanted) && !value.finished
     ? value.State.Running && value.State.Pid > 0 && !value.State.Restarting && value.State.Paused === wanted.paused && !value.State.Dead
     : stopped(value);
 const originalProof = (value: Container) =>

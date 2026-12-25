@@ -1,11 +1,15 @@
 import type { ReactNode } from 'react';
 import i18next from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { AppUpdateReview } from '../components/app-update-review/app-update-review';
 import AppUpdatePage from './app-update-page';
 
 const navigate = vi.fn();
+const mutate = vi.fn();
+let accessReview: { version: string; items: string[]; confirmation: string } | undefined;
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { mode: 'light' }, resolvedMode: 'light' }) }));
 
 vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
@@ -19,7 +23,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({
     isPending: false,
-    mutate: vi.fn(),
+    mutate,
   }),
   useQuery: ({ queryKey, initialData }: { queryKey: string[]; initialData?: unknown }) => {
     if (queryKey[0] === 'app') {
@@ -29,12 +33,14 @@ vi.mock('@tanstack/react-query', () => ({
     if (queryKey[0] === 'config-diff') {
       return {
         data: { current: '', new: '' },
+        isSuccess: true,
         isLoading: false,
       };
     }
 
     return {
-      data: { current: '{}', new: '{}' },
+      data: { current: '{}', new: '{}', accessReview },
+      isSuccess: true,
       isLoading: false,
     };
   },
@@ -52,6 +58,10 @@ vi.mock('react-router', async () => {
     useParams: () => ({ appId: 'app-id', storeId: 'store-id' }),
   };
 });
+
+vi.mock('@/components/ui/Dialog/AnchoredDialogContent', () => ({
+  AnchoredDialogContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 
 vi.mock('@/components/app-logo/app-logo', () => ({
   AppLogo: ({ alt }: { alt: string }) => <div>{alt}</div>,
@@ -81,9 +91,8 @@ vi.mock('@/components/ui/Switch/Switch', () => ({
   ),
 }));
 
-vi.mock('@uiw/react-codemirror', async (original) => ({
-  ...(await original<typeof import('@uiw/react-codemirror')>()),
-  default: () => <div />,
+vi.mock('@/components/code-editor/code-editor', () => ({
+  CodeEditor: () => <div />,
 }));
 
 vi.mock('framer-motion', () => ({
@@ -103,6 +112,8 @@ const i18n = i18next.createInstance();
 
 beforeEach(async () => {
   navigate.mockReset();
+  mutate.mockReset();
+  accessReview = undefined;
 
   if (!i18n.isInitialized) {
     await i18n.use(initReactI18next).init({
@@ -137,6 +148,60 @@ beforeEach(async () => {
 });
 
 describe('AppUpdatePage', () => {
+  it.each([false, true])('binds the update dialog to the displayed permissions, access change=%s', (changed) => {
+    if (changed) accessReview = { version: '1.2', items: ['Path without Orbis sign-in — /api/*'], confirmation: 'b'.repeat(64) };
+    render(
+      <MemoryRouter>
+        <I18nextProvider i18n={i18n}>
+          <AppUpdateReview
+            appName="Demo"
+            urn="demo:store"
+            currentVersion="1.0"
+            nextVersion="1.1"
+            anchor={{ current: null }}
+            open
+            reviewPath="/review"
+            returnPath="/apps"
+            onClose={vi.fn()}
+          />
+        </I18nextProvider>
+      </MemoryRouter>,
+    );
+    if (changed) {
+      expect(screen.getByText('Path without Orbis sign-in — /api/*')).toBeVisible();
+      expect(screen.getByText('1.0 to 1.2')).toBeVisible();
+    } else expect(screen.getByText('1.0 to 1.1')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: changed ? 'Allow and update' : 'Update' }));
+    expect(mutate).toHaveBeenCalledWith({
+      path: { urn: 'demo:store' },
+      body: { performBackup: true, ...(changed && { accessConfirmation: 'b'.repeat(64) }) },
+    });
+  });
+
+  it('shows the new access and sends its confirmation only when approved', () => {
+    accessReview = {
+      version: '1.2',
+      items: ['Extra port without Orbis sign-in — 2222:22', 'Shared files — downloads (read only)'],
+      confirmation: 'a'.repeat(64),
+    };
+    const loaderData = { info: { name: 'Demo', urn: 'demo:store', version: '1.0' }, metadata: { latestDockerVersion: '1.1' } };
+    render(
+      <I18nextProvider i18n={i18n}>
+        <AppUpdatePage {...({ loaderData } as unknown as Parameters<typeof AppUpdatePage>[0])} />
+      </I18nextProvider>,
+    );
+    expect(screen.getByText('New access for version 1.2')).toBeInTheDocument();
+    for (const item of accessReview.items) expect(screen.getByText(item)).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Next'));
+    fireEvent.click(screen.getByText('Next'));
+    expect(mutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('Allow and update'));
+    expect(mutate).toHaveBeenCalledWith({
+      path: { urn: 'demo:store' },
+      body: { performBackup: true, accessConfirmation: accessReview.confirmation },
+    });
+  });
+
   it('renders malicious update metadata as text instead of parsing it as HTML', () => {
     const maliciousVersion = '</strong><strong>pwned</strong><strong>';
     const appData = {

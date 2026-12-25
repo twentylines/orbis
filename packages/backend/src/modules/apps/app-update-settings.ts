@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { sha256Hex, canonicalJson } from '@/common/values';
 import { type } from 'arktype';
 import type { AppInfo } from '@runtipi/common/schemas';
@@ -35,6 +36,20 @@ export function appUpdateSettings(info: AppInfo, original: unknown, validated: t
   });
   appUpdateInputHash(result);
   return structuredClone(result);
+}
+
+/** Umbrel shows a password to its users that Orbis asks for. An app that already uses one keeps it. One that needs it for the first time gets a new one. */
+export async function keepSavedPasswords(info: AppInfo, form: typeof appFormSchema.infer, readEnvironment: () => Promise<{ content: string }>) {
+  if (info.catalog_format !== 'umbrel') return;
+  const missing = (info.form_fields ?? []).filter(
+    ({ type, required, env_variable }) => type === 'password' && required && [undefined, null, ''].includes(form[env_variable] as string),
+  );
+  if (!missing.length) return;
+  const saved = new Map((await readEnvironment()).content.split(/\r?\n/).map((line) => [line.split('=', 1)[0], line.slice(line.indexOf('=') + 1)]));
+  for (const { env_variable } of missing) {
+    const password = saved.get(env_variable) || randomBytes(18).toString('base64url');
+    form[env_variable] = password;
+  }
 }
 
 export function matchesAppUpdateSettings(row: object, settings: AppUpdateSettings, committed: boolean) {

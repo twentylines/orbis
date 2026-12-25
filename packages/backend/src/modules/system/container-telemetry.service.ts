@@ -4,6 +4,7 @@ import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schem
 import { orbisServiceLabel } from '@runtipi/common/schemas/container-telemetry';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
+import { awaitedHelpers, hasFinished } from '../docker/finished-containers';
 
 const safe = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 const safeInteger = (value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER) =>
@@ -218,6 +219,7 @@ export class ContainerTelemetryService {
     try {
       const { selected, omitted } = await inventory;
       const readings: ContainerReading[] = [];
+      const inspected = new Map<string, Dockerode.ContainerInspectInfo>();
       const inspectOptions = { size: false, abortSignal: signal };
       await sampleContainers(selected, async (info) => {
         const inspection = signal.aborted
@@ -226,6 +228,7 @@ export class ContainerTelemetryService {
               .getContainer(info.id)
               .inspect(inspectOptions)
               .catch(() => null);
+        if (inspection) inspected.set(info.id, inspection);
         const dockerHealth = inspection?.State.Health?.Status;
         const health =
           dockerHealth === 'healthy' || dockerHealth === 'unhealthy' || dockerHealth === 'starting'
@@ -242,6 +245,11 @@ export class ContainerTelemetryService {
           ...emptyUsage,
         });
       });
+      const awaited = awaitedHelpers([...inspected.values()].map(({ Config }) => Config?.Labels));
+      for (const reading of readings) {
+        const container = reading.appUrn && inspected.get(reading.id);
+        if (container && hasFinished(container, awaited)) reading.finished = true;
+      }
       return {
         sampledAt: new Date().toISOString(),
         available: true,

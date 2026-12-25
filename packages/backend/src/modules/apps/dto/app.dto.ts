@@ -53,6 +53,7 @@ const getRandomPortSchema = type({
 });
 
 const getComposeDiff = type({
+  'accessReview?': { version: 'string', items: 'string[]', confirmation: 'string' },
   current: 'string | null',
   new: 'string | null',
 });

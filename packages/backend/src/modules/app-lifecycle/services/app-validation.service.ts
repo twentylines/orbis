@@ -6,7 +6,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import validator from 'validator';
-import { assertUmbrelRuntimeAccess } from '../../app-stores/umbrel-catalog';
+import { assertUmbrelRuntimeAccess, UMBREL_CHANGED } from '../../app-stores/umbrel-catalog';
 import { AppsRepository } from '../../apps/apps.repository';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 
@@ -23,6 +23,8 @@ export class AppValidationService {
   private validateFieldValues(appInfo: AppInfo, form: ParsedForm) {
     for (const field of appInfo.form_fields ?? []) {
       const value = form[field.env_variable];
+      if (appInfo.catalog_format === 'umbrel' && field.type === 'password' && (typeof value !== 'string' || !/^[A-Za-z0-9._-]{12,64}$/.test(value)))
+        throw new ConflictException('Use 12 to 64 letters, digits, dots, dashes or underscores for the app password.');
       if (typeof value === 'string' && /[\r\n]/.test(value)) {
         throw new TranslatableError('APP_ERROR_VALUE_LINE_BREAK', { field: field.label || field.env_variable });
       }
@@ -132,6 +134,9 @@ export class AppValidationService {
   public async validateInstallSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId?: number) {
     assertUmbrelRuntimeAccess(appInfo, form);
     this.validateFieldValues(appInfo, form);
+    if (form.umbrelRevision !== undefined && (appInfo.catalog_format !== 'umbrel' || form.umbrelRevision !== appInfo.catalog_revision))
+      throw new ConflictException(UMBREL_CHANGED);
+    if (appInfo.catalog_format === 'umbrel') form.umbrelRevision = appInfo.catalog_revision;
     await this.validateDemoModeLimit(excludeAppId);
     this.validateDomainSettings(form);
     this.validateArchitecture(appUrn, appInfo);

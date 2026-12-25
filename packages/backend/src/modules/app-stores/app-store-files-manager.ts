@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
+import { REVIEW_ACCESS, umbrelAccess, umbrelRefusal, UMBREL_CHANGED } from '@/modules/app-stores/umbrel-catalog';
 import { readAppRepository, withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -56,7 +57,7 @@ export class AppStoreFilesManager {
       return directory;
     }
     const native = path.join(this.getAppStoreFolder(), appName);
-    if (await this.filesystem.isDirectory(native)) return native;
+    if (!this.isOfficialUmbrelStore() && (await this.filesystem.isDirectory(native))) return native;
     return path.join(this.getRepoRoot(), appName);
   }
 
@@ -65,6 +66,7 @@ export class AppStoreFilesManager {
   }
 
   private async isUmbrelPackage(directory: string) {
+    if (path.dirname(directory) === this.getRepoRoot()) return true;
     return (
       !(await this.filesystem.isFile(path.join(directory, 'config.json'))) && (await this.filesystem.isFile(path.join(directory, 'umbrel-app.yml')))
     );
@@ -162,12 +164,28 @@ export class AppStoreFilesManager {
     return await this.getAppInfoFromDirectory(appUrn, appInstalledDir);
   }
 
+  private async accessReview(appUrn: AppUrn, { info, compose }: UmbrelMetadata) {
+    const access = umbrelAccess(compose);
+    if (!access.size) return;
+    const installed = this.getAppPaths(appUrn).appInstalledDir;
+    const previous = await readPackageInfo(this, appUrn, installed, false);
+    if (previous?.catalog_format !== 'umbrel') return;
+    const current = umbrelAccess(await this.filesystem.readYamlFile(path.join(installed, APP_REL_COMPOSE_FILENAME)));
+    const added = [...access.keys()].filter((item) => !current.has(item) && !current.has(item.replace(/\(read only\)$/, '(read and write)'))).sort();
+    if (!added.length) return;
+    const items = added.map((item) => (access.get(item) ?? item).replaceAll('**', '').replaceAll('`', ''));
+    const decision = [appUrn, previous.catalog_revision, info.catalog_revision, info.tipi_version, info.version, added];
+    const confirmation = crypto.createHash('sha256').update(JSON.stringify(decision)).digest('hex');
+    return { version: info.version, items, confirmation };
+  }
+
   public async getSourceDockerComposeYaml(appUrn: AppUrn) {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     if (await this.isUmbrelPackage(appRepoDir)) {
       const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
-      if (!app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
-      return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
+      if (!app.compose) throw new Error(umbrelRefusal(app.info));
+      const accessReview = await this.accessReview(appUrn, app);
+      return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose, accessReview };
     }
 
     const appYamlPath = path.join(appRepoDir, APP_REL_COMPOSE_FILENAME);
@@ -181,11 +199,29 @@ export class AppStoreFilesManager {
     return { path: legacyPath, content: convertLegacyToYaml(legacy) };
   }
 
-  public async copyAppFromRepoToInstalled(appUrn: AppUrn) {
+  private async capturePackage(appUrn: AppUrn, source: string, target: string, revision?: unknown, accessConfirmation?: string) {
+    const installed = this.getAppPaths(appUrn).appInstalledDir;
+    if (await this.isUmbrelPackage(source)) {
+      const app = await this.readUmbrelPackage(appUrn, source);
+      if (revision !== undefined && revision !== app.info.catalog_revision) throw new Error(UMBREL_CHANGED);
+      const review = await this.accessReview(appUrn, app);
+      if (review?.confirmation !== accessConfirmation) throw new Error(REVIEW_ACCESS);
+      await materializeUmbrelPackage(target, app);
+      return;
+    }
+    if (accessConfirmation !== undefined) throw new Error(REVIEW_ACCESS);
+    if (revision !== undefined) throw new Error(UMBREL_CHANGED);
+    if (source !== installed && (await readPackageInfo(this, appUrn, installed, false))?.catalog_format === 'umbrel')
+      throw new Error('This store replaced an Umbrel app with a different package format. The installed app was kept.');
+    await copyAppPackage(this.filesystem.getSafeFilePath(source), this.filesystem.getSafeFilePath(target));
+  }
+
+  public async copyAppFromRepoToInstalled(appUrn: AppUrn, revision?: unknown) {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const { appDataDir, appInstalledDir } = this.getAppPaths(appUrn);
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
       if (!(await this.filesystem.isDirectory(appRepoDir))) {
+        if (revision !== undefined) throw new Error(UMBREL_CHANGED);
         if (await this.filesystem.isDirectory(appInstalledDir)) return;
         throw new Error('The app package is not available in its catalogue.');
       }
@@ -197,13 +233,7 @@ export class AppStoreFilesManager {
       const backup = `${appInstalledDir}.package-backup-${crypto.randomUUID()}`;
       let backedUp = false;
       try {
-        if (await this.isUmbrelPackage(appRepoDir)) {
-          const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-          if (!app.info.available || !app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
-          await materializeUmbrelPackage(staging, app);
-        } else {
-          await copyAppPackage(this.filesystem.getSafeFilePath(appRepoDir), this.filesystem.getSafeFilePath(staging));
-        }
+        await this.capturePackage(appUrn, appRepoDir, staging, revision);
         if (!(await this.filesystem.createDirectory(appDataDir))) throw new Error('The app data directory could not be created.');
         if (await this.filesystem.pathExists(appInstalledDir)) {
           await fs.promises.rename(appInstalledDir, backup);
@@ -228,17 +258,11 @@ export class AppStoreFilesManager {
     });
   }
 
-  public async stageAppUpdate(appUrn: AppUrn, destination: string) {
+  public async stageAppUpdate(appUrn: AppUrn, destination: string, revision?: unknown, accessConfirmation?: string) {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
-      if (await this.isUmbrelPackage(appRepoDir)) {
-        const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-        if (!app.info.available || !app.compose) throw new Error('The target Umbrel application is unavailable.');
-        await materializeUmbrelPackage(destination, app);
-        return;
-      }
       if (!(await this.filesystem.isDirectory(appRepoDir))) throw new Error('The target app package is unavailable.');
-      await copyAppPackage(this.filesystem.getSafeFilePath(appRepoDir), this.filesystem.getSafeFilePath(destination));
+      await this.capturePackage(appUrn, appRepoDir, destination, revision, accessConfirmation);
     });
   }
 
@@ -246,9 +270,10 @@ export class AppStoreFilesManager {
     const config = await this.getAppInfoFromAppStore(appUrn, { includeDescription: false });
     const paths = { ...this.getAppPaths(appUrn), appRepoDir: await this.getAppRepoDirectory(appUrn) };
 
-    if (config) {
+    if (config && config.compatibility?.supported !== false) {
       return {
         ...paths,
+        ...(config.catalog_format === 'umbrel' && { umbrel: true }),
         latestVersion: config.tipi_version,
         minTipiVersion: config.min_tipi_version ?? null,
         latestDockerVersion: config.version,
@@ -265,7 +290,7 @@ export class AppStoreFilesManager {
 
   public async getAvailableAppUrns() {
     const nativeFolder = this.getAppStoreFolder();
-    const appsRepoFolder = (await this.filesystem.isDirectory(nativeFolder)) ? nativeFolder : this.getRepoRoot();
+    const appsRepoFolder = !this.isOfficialUmbrelStore() && (await this.filesystem.isDirectory(nativeFolder)) ? nativeFolder : this.getRepoRoot();
 
     if (!(await this.filesystem.isDirectory(appsRepoFolder))) {
       this.logger.error(`Apps repo ${this.storeConfig.slug} not found. Make sure your repo is configured correctly.`);

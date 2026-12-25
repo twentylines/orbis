@@ -293,6 +293,19 @@ describe('AppHelpers', () => {
       await expect(appHelpers.generateEnvFile(testAppUrn, {})).rejects.toThrow('Variable Required Variable is required');
     });
 
+    it('does not let a submitted value replace an Umbrel seed on install or update', async () => {
+      const info: AppInfo = {
+        ...mockAppInfo,
+        catalog_format: 'umbrel',
+        form_fields: [{ env_variable: 'TOKEN', type: 'random', required: false, label: 'Seed' }],
+      };
+      vi.spyOn(envUtils, 'createRandomString').mockReturnValue('generated');
+      const render = async () => envUtils.envStringToMap(await appHelpers.renderAppEnv(testAppUrn, info, { TOKEN: 'guessable' })).get('TOKEN');
+      expect(await render()).toBe('generated');
+      appFilesManager.getAppEnv.mockResolvedValue({ path: testAppEnv, content: 'TOKEN=original' });
+      expect(await render()).toBe('original');
+    });
+
     it('should handle random type form fields', async () => {
       // Arrange
       const appInfoWithRandom = {

@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type Dockerode from 'dockerode';
 import { createAppUrn } from '@/common/helpers/app-helpers';
@@ -11,6 +11,9 @@ import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { createMockApp } from '@/tests/helpers/app-mocks';
 import { AppStatusSyncService } from './app-status-sync.service';
 import { AppJobService } from './services/app-job.service';
+import { appsAreMoved } from '@/common/app-changes';
+
+vi.mock('@/common/app-changes', () => ({ appsAreMoved: vi.fn(async () => false) }));
 
 const appUrn = 'fixture:store' as const;
 const repository = mock<AppsRepository>();
@@ -57,6 +60,14 @@ it.each(['updating', 'backing_up', 'restoring', 'installing', 'stopping'] as con
     }
   },
 );
+
+it('leaves every status as it is while a move of the app data stops and starts the apps', async () => {
+  app.status = 'running';
+  vi.mocked(appsAreMoved).mockResolvedValueOnce(true);
+  expect(await service.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1 });
+  expect(repository.updateAppById).not.toHaveBeenCalled();
+  expect(await service.syncAllAppStatuses()).toMatchObject({ syncedCount: 1 });
+});
 
 it('keeps a queued or interrupted durable operation unchanged after the live lock is gone', async () => {
   jobs.hasUnsettledJob.mockResolvedValue(true);
@@ -158,4 +169,41 @@ it('does not read durable jobs or individual rows for already synchronized apps 
   expect(jobs.hasUnsettledJob).not.toHaveBeenCalled();
   expect(repository.getAppByUrn).not.toHaveBeenCalled();
   expect(repository.updateAppById).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['running', 'a helper that ended well', { ExitCode: 0 }, 'no', true],
+  ['stopped', 'a worker that ended and nobody waited for', { ExitCode: 0 }, 'no', true, 'setup:service_started:false'],
+  ['stopped', 'a helper that failed', { ExitCode: 1 }, 'no', true],
+  ['stopped', 'a part of the app that ended', { ExitCode: 0 }, 'unless-stopped', true],
+  ['stopped', 'a helper of an app that was stopped', { ExitCode: 0 }, 'no', false],
+])('shows an app as %s with %s', async (status, _name, state, policy, webRuns, needs = 'setup:service_completed_successfully:false') => {
+  const labels = { 'runtipi.appurn': 'fixture:store', 'com.docker.compose.project': 'fixture_store' };
+  const web = {
+    Id: 'web',
+    State: webRuns ? 'running' : 'exited',
+    Labels: { ...labels, 'com.docker.compose.service': 'web', 'io.orbis.umbrel': 'true', 'com.docker.compose.depends_on': needs },
+  };
+  const setup = { Id: 'setup', State: 'exited', Labels: { ...labels, 'com.docker.compose.service': 'setup' } };
+  docker.listContainers.mockResolvedValue([web, setup] as unknown as Dockerode.ContainerInfo[]);
+  docker.getContainer.mockReturnValue({
+    inspect: async () => ({
+      Config: { Labels: setup.Labels },
+      HostConfig: { RestartPolicy: { Name: policy } },
+      State: { Status: 'exited', ...state },
+    }),
+  } as never);
+  await service.syncAllAppStatuses();
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status });
+});
+
+it('shows an app as stopped when its ended container cannot be read', async () => {
+  const labels = { 'runtipi.appurn': 'fixture:store' };
+  docker.listContainers.mockResolvedValue([
+    { Id: 'web', State: 'running', Labels: labels },
+    { Id: 'setup', State: 'exited', Labels: labels },
+  ] as never);
+  docker.getContainer.mockReturnValue({ inspect: () => Promise.reject(new Error('gone')) } as never);
+  await service.syncAllAppStatuses();
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status: 'stopped' });
 });

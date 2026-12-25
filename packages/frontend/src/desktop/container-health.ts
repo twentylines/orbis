@@ -1,8 +1,11 @@
 import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schemas';
 
-type HealthReading = Pick<ContainerReading, 'appUrn' | 'state' | 'health'>;
+type HealthReading = Pick<ContainerReading, 'appUrn' | 'state' | 'health' | 'finished'>;
 export function containerHealthView({ available, containers }: ContainerTelemetry) {
-  return { available, containers: containers.map(({ appUrn, state, health }) => ({ appUrn, state, health })) };
+  return {
+    available,
+    containers: containers.map(({ appUrn, state, health, finished }) => ({ appUrn, state, health, ...(finished && { finished }) })),
+  };
 }
 export type HealthView = ReturnType<typeof containerHealthView>;
 
@@ -55,7 +58,9 @@ export function displayedAppStatus<T extends string>(status: T, health: ReturnTy
   return health.state === 'stopped' || health.label === 'Container failed' ? 'stopped' : status;
 }
 
-export function appDockerHealth(containers: HealthReading[]): Health & { label: string; checked: number; total: number } {
+export function appDockerHealth(all: HealthReading[]): Health & { label: string; checked: number; total: number } {
+  const working = all.filter((item) => !item.finished);
+  const containers = working.length ? working : all;
   const coverage = {
     checked: containers.filter((item) => ['healthy', 'unhealthy', 'starting'].includes(item.health)).length,
     total: containers.length,

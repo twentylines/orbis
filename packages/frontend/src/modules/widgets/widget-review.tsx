@@ -7,7 +7,7 @@ import { PasswordInput } from '@/components/ui/PasswordInput/PasswordInput';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { approveDraft, readReview } from './widget-files';
-import { WidgetMessages, WidgetPreview } from './widget-preview';
+import { WidgetInThemes, WidgetMessages } from './widget-preview';
 import { useWidgetFiles } from './widget-view';
 
 type Source = NonNullable<Review['source']>;
@@ -97,7 +97,7 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
     <>
       <DialogSection>
         {data.from === 'ai' ? <p>An AI app wrote this draft. Look at it before you use it.</p> : null}
-        {data.content ? <WidgetPreview content={data.content} assets={assets} /> : null}
+        {data.content ? <WidgetInThemes content={data.content} assets={assets} /> : null}
         <WidgetMessages messages={data.messages} />
         <form id={form} className="widget-review" onSubmit={submit}>
           {source ? <p>{sourceSentence(source, app)}</p> : <p>It shows readings of Orbis and asks no other address.</p>}

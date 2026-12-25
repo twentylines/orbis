@@ -42,6 +42,8 @@ vi.mock('./app-volume-invocation', async (original) => ({
 }));
 const readFailedContainers = vi.hoisted(() => vi.fn());
 vi.mock('./container-logs', async (original) => ({ ...(await original<typeof import('./container-logs')>()), readFailedContainers }));
+const helpersSettled = vi.hoisted(() => vi.fn());
+vi.mock('./finished-containers', async (original) => ({ ...(await original<typeof import('./finished-containers')>()), helpersSettled }));
 const urn = 'app:test' as AppUrn;
 const image = `sha256:${'9'.repeat(64)}`;
 const manifest = `nginx@sha256:${'a'.repeat(64)}`;
@@ -72,6 +74,7 @@ beforeEach(async () => {
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
   readFailedContainers.mockReset().mockResolvedValue({ reason: '', text: '' });
+  helpersSettled.mockReset().mockImplementation(async (_urn, { composeFailed }) => !composeFailed);
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({
     args: ['--project-name', project, '--project-directory', projectDirectory, '--file', '/proc/self/fd/3'],
     fd: 71 + prepareFrozenUpdateInvocation.mock.calls.length,
@@ -98,6 +101,14 @@ const retain = () =>
     sourceSha256: source.sourceSha256,
     services: { web: image, worker: image },
   });
+
+it('redacts Umbrel credentials from app log output without changing native logs', async () => {
+  files.getAppEnv.mockResolvedValue({ path: '/app.env', content: 'UMBREL_DEMO_APP_SEED=generated-value' });
+  expect((await service.getBaseComposeArgsApp(urn)).redact).toBeUndefined();
+  apps.getApp.mockResolvedValue(fromPartial({ info: { catalog_format: 'umbrel' } }));
+  const { redact } = await service.getBaseComposeArgsApp(urn);
+  expect(redact?.('read generated-value in configuration')).toBe('read [hidden] in configuration');
+});
 
 describe('uninstall active-image cleanup', () => {
   async function installed() {
@@ -661,7 +672,7 @@ describe('exact activation reconstruction after a restart', () => {
     await stage?.close();
     stage = undefined;
   });
-  async function prepared(appUrn = urn, legacy = false) {
+  async function prepared(appUrn = urn, legacy = false, helper = false) {
     const installed = path.join(root, 'installed');
     const data = path.join(root, 'data');
     await fs.mkdir(installed, { mode: 0o750 });
@@ -674,11 +685,14 @@ describe('exact activation reconstruction after a restart', () => {
     await fs.writeFile(path.join(stage.targetDirectory, 'source.json'), 'new', { mode: 0o640 });
     await stage.stageTarget('services: {}', 'TARGET=prepared');
     const effective = {
+      ...(helper && { 'x-orbis-umbrel': {} }),
       name: appUrn.replace(':', '_'),
       [STAGED_UPDATE_DEFAULT_PLATFORM]: 'linux/arm64/v8',
       services: {
         web: {
           image: manifest,
+          restart: 'unless-stopped',
+          ...(helper && { depends_on: { setup: { condition: 'service_completed_successfully' } } }),
           labels: {
             'runtipi.managed': 'true',
             'runtipi.appurn': appUrn,
@@ -862,6 +876,68 @@ describe('exact activation reconstruction after a restart', () => {
     expect(await plan.isCurrent()).toBe(false);
     await expect(plan.activate()).rejects.toThrow();
     expect(spawn).not.toHaveBeenCalled();
+    await plan.release();
+  });
+  it('keeps staged Umbrel values out of a daemon refusal after restart', async () => {
+    const { local } = await prepared(urn, false, true);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    helpersSettled.mockResolvedValue(false);
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('Error response from daemon: cannot find user prepared'));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+    await expect(plan.activate()).rejects.toThrow('cannot find user [hidden]');
+    await plan.release();
+  });
+
+  it('checks Umbrel mounts again before a resumed start', async () => {
+    const { local } = await prepared(urn, false, true);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    files.prepareSharedFolders.mockRejectedValueOnce(new Error('The downloads path is a link.'));
+    spawn.mockClear();
+    await expect(plan.activate()).rejects.toThrow('downloads path is a link');
+    expect(spawn).not.toHaveBeenCalled();
+    await plan.release();
+  });
+
+  it.each([
+    [true, 'did its work', undefined, '600'],
+    [true, 'failed', { reason: 'setup stopped with an error (exit code 1).', text: 'no database' }, '600'],
+    [false, 'is not there', { reason: 'web stopped with an error (exit code 1).', text: 'broken' }, '120'],
+  ] as const)('decides about a failed start with a helper=%s that %s', async (helper, _name, failure, limit) => {
+    const { local } = await prepared(urn, false, helper);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    helpersSettled.mockResolvedValue(!failure);
+    if (failure) readFailedContainers.mockResolvedValue(failure);
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('container app_test-setup-1 exited (0)'));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+    if (failure) await expect(plan.activate()).rejects.toThrow(failure.reason);
+    else await plan.activate();
+    expect(helpersSettled).toHaveBeenCalledTimes(helper ? 1 : 0);
+    const args = spawn.mock.lastCall?.[1];
+    expect(args[args.indexOf('--wait-timeout') + 1]).toBe(limit);
+    const log = service.takeFailureLog(urn);
+    if (failure) expect(log).toContain(failure.text);
+    else expect(log).toBeUndefined();
     await plan.release();
   });
   it('reads only explicit sealed target and user environment values for selected migration definitions', async () => {

@@ -6,8 +6,9 @@ import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
-import { failureLog, failureReason } from '../tasks/task-failure';
-import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
+import { failureLog, failureReason, hideSecrets } from '../tasks/task-failure';
+import { hasHelpers, helpersSettled } from './finished-containers';
+import { followOrbisLogs, readFailedContainers, readOrbisLogs, redactLogStream } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
@@ -54,6 +55,11 @@ function updateAuthorityHash(value: unknown) {
 
 const readEnvironment = async (file?: string) => (file ? dotenv.parse(await appUpdateStorage.readOwned(file, 1024 * 1024)) : {});
 
+function umbrelRedactor(app: Record<string, string>, user: string | null | undefined) {
+  const overrides = dotenv.parse(user ?? '');
+  return (text: string) => hideSecrets(text, app, overrides);
+}
+
 /** The app's active services under its explicit app and user profiles. */
 async function readActiveServices(effective: Record<string, unknown>, appEnv: string, userEnv?: string) {
   const app = await readEnvironment(appEnv);
@@ -74,7 +80,7 @@ function matchesPlatform(image: { Os: unknown; Architecture: unknown; Variant?: 
 
 const frozenArgs = (args: string[], ...commands: string[]) => ['--env-file', '/dev/null', '--profile', '*', ...args, ...commands];
 
-function activationArgs(args: string[], imageIds: Record<string, string>, freshServices?: { active: unknown }) {
+function activationArgs(args: string[], imageIds: Record<string, string>, helpers: boolean, freshServices?: { active: unknown }) {
   const active = freshServices?.active ?? [];
   if (
     !Array.isArray(active) ||
@@ -88,7 +94,8 @@ function activationArgs(args: string[], imageIds: Record<string, string>, freshS
     '--detach',
     '--wait',
     '--wait-timeout',
-    '120',
+    // It also limits how long others wait for a helper, for example one that sets up a database.
+    helpers ? '600' : '120',
     ...(freshServices ? ['--no-recreate'] : ['--force-recreate', '--remove-orphans']),
     '--no-build',
     '--pull',
@@ -453,6 +460,7 @@ export class DockerService {
           const paths = { ...override, target: staged.target, targetEnv: staged.env, targetCompose: staged.compose };
           return readTargetCompose(project, paths, { fresh: options?.freshInstall, resolveImageDigests: true, signal: options?.signal });
         });
+    const redact = isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(staged.env), original.env) : undefined;
     if (!saved) repairMigratedTls(effective, appUrn);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
@@ -485,6 +493,7 @@ export class DockerService {
           await this.runCompose(frozenArgs(pull.args, 'pull', '--policy', 'always'), {
             fd: pull.fd,
             privateOperation: 'pull',
+            redact,
             pullEnvironment: { file: staged.env, user: original.env },
             localSocket: options?.freshInstall,
             signal: options?.signal,
@@ -539,6 +548,7 @@ export class DockerService {
           this.runCompose(frozenArgs(plan.args, 'create', '--no-build', '--pull', 'never'), {
             fd: plan.fd,
             privateOperation: 'activate',
+            redact,
             localSocket: options?.freshInstall,
           }),
         );
@@ -547,14 +557,7 @@ export class DockerService {
         if (!prepared) throw updateImageError();
         await requireStagedAppUpdateActivation(pinDirectory, appUrn, transactionId, prepared.binding);
         const { plan, binding } = prepared;
-        const activation = activationArgs(
-          plan.args,
-          binding.imageIds,
-          freshCreateIssued ? { active: prepared.effective['x-orbis-fresh-active-services'] } : undefined,
-        );
-        await this.starting(appUrn, () =>
-          this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
-        );
+        await this.activatePlan(appUrn, prepared.effective, binding.imageIds, plan, freshCreateIssued, options?.freshInstall, redact);
       },
     };
   }
@@ -590,7 +593,12 @@ export class DockerService {
     if (updateAuthorityHash(original) !== state.context.authoritySha256) throw updateImageError();
     const project = appUrn.replace(':', '_');
     // Saved per-service IDs replace refs below. A retry never resolves a newer registry tag.
-    const effective = await stage.withOverrides(original, (view) => readTargetCompose(project, view, { fresh: options?.freshInstall }));
+    const { effective, redact } = await stage.withOverrides(original, async (view) => {
+      const effective = await readTargetCompose(project, view, { fresh: options?.freshInstall });
+      const redact =
+        isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(view.targetEnv), original.env) : undefined;
+      return { effective, redact };
+    });
     const { configuration, servicesToPull } = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
     const signal = AbortSignal.timeout(30_000);
     for (const [, service] of servicesToPull) {
@@ -652,6 +660,7 @@ export class DockerService {
           this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
             fd: invocation.fd,
             privateOperation: 'activate',
+            redact,
             localSocket: true,
           }),
         );
@@ -661,13 +670,14 @@ export class DockerService {
         activationIssued = true;
         if (!(await isCurrent())) throw updateImageError();
         await requireStagedAppUpdateActivation(this.imagePinDirectory(), appUrn, state.id, state.pulledImages as PulledUpdateImages);
-        const activation = activationArgs(
-          invocation.args,
+        await this.activatePlan(
+          appUrn,
+          frozen,
           state.pulledImages?.imageIds ?? {},
-          options?.freshInstall ? { active: frozen['x-orbis-fresh-active-services'] } : undefined,
-        );
-        await this.starting(appUrn, () =>
-          this.runCompose(activation, { fd: invocation.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
+          invocation,
+          options?.freshInstall === true,
+          options?.freshInstall,
+          redact,
         );
       },
     };
@@ -685,7 +695,7 @@ export class DockerService {
     const appEnv = await this.appFilesManager.getAppEnv(appUrn);
     const args: string[] = ['--env-file', appEnv.path];
 
-    const { app } = await this.appsService.getApp(appUrn);
+    const { app, info } = await this.appsService.getApp(appUrn);
     const userConfigEnabled = app?.userConfigEnabled ?? true;
 
     const userEnvFile = await this.appFilesManager.getUserEnv(appUrn);
@@ -711,7 +721,8 @@ export class DockerService {
     if (options?.requiredImages && (!retained || canonicalJson(retained.pins.services) !== canonicalJson(options.requiredImages)))
       throw new Error('The images from before the update could not be verified.');
     if (retained) args.push('--file', retained.path);
-    return { args, isCustomConfig, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
+    const redact = info?.catalog_format === 'umbrel' ? umbrelRedactor(dotenv.parse(appEnv.content), userEnvFile.content) : undefined;
+    return { args, isCustomConfig, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
 
   private async prepareMigratedInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, migrated: AppUrn, signal?: AbortSignal) {
@@ -720,6 +731,29 @@ export class DockerService {
     signal?.throwIfAborted();
     if (!repairMigratedTls(effective, migrated)) return undefined;
     return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
+  }
+
+  private activatePlan(
+    appUrn: AppUrn,
+    effective: Record<string, unknown>,
+    imageIds: Record<string, string>,
+    plan: { args: string[]; fd: number },
+    fresh: boolean,
+    localSocket?: true,
+    redact?: (text: string) => string,
+  ) {
+    const helpers = hasHelpers(effective);
+    const active = fresh ? effective['x-orbis-fresh-active-services'] : undefined;
+    const activation = activationArgs(plan.args, imageIds, helpers, fresh ? { active } : undefined);
+    return this.starting(appUrn, async () => {
+      if (effective['x-orbis-umbrel']) await this.appFilesManager.prepareSharedFolders(appUrn);
+      const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket, redact }).then(
+        () => undefined,
+        (error: Error) => error,
+      );
+      if (helpers && (await helpersSettled(appUrn, { active, composeFailed: Boolean(failure) }))) return;
+      if (failure || helpers) throw failure ?? new Error(CANNOT_START);
+    });
   }
 
   /** What the containers of the last failed start printed. Read before a rollback or an undo removes them. */
@@ -779,6 +813,7 @@ export class DockerService {
           fd: frozen?.fd,
           signal: options?.signal,
           isCustomConfig,
+          redact: base.redact,
           appEnvironment: true,
         });
       if (operation[0] === 'up') return await this.starting(appUrn, run, options?.signal);
@@ -800,6 +835,7 @@ export class DockerService {
       privateOperation?: 'pull' | 'activate';
       pullEnvironment?: { file: string; user: string | null };
       appEnvironment?: true;
+      redact?: (text: string) => string;
       localSocket?: true;
     },
   ): Promise<{ success: boolean; stdout: string; stderr: string }> {
@@ -836,7 +872,7 @@ export class DockerService {
           if (output === stderr) output.splice(0, output.length, Buffer.concat([...output, chunk]).subarray(-16 * 1024));
           return;
         }
-        if (!args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);
+        if (!options.redact && !args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);
         output.push(chunk);
       };
       cmd.stdout?.on('data', receive(stdout));
@@ -857,7 +893,8 @@ export class DockerService {
     if (exitCode !== 0) {
       if (options.privateOperation) {
         // Only what Docker itself says. Everything else could show settings of the app.
-        const reason = dockerRefusal(Buffer.concat(stderr).toString());
+        const output = Buffer.concat(stderr).toString();
+        const reason = dockerRefusal(options.redact?.(output) ?? output);
         if (reason?.startsWith('Port ')) throw new Error(reason);
         const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : CANNOT_START;
         if (options.pullEnvironment && reason) {
@@ -868,7 +905,8 @@ export class DockerService {
       }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);
       if (options.isCustomConfig) this.logger.warn('User-config detected, please make sure your configuration is correct before opening an issue');
-      throw new Error(composeFailure(Buffer.concat(stderr).toString()));
+      const message = composeFailure(Buffer.concat(stderr).toString());
+      throw new Error(options.redact?.(message) ?? message);
     }
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
   }
@@ -879,7 +917,7 @@ export class DockerService {
       const text = await readOrbisLogs(lines);
       return { text: text.slice(-maximum), truncated: text.length > maximum };
     }
-    const { args } = await this.getBaseComposeArgsApp(appUrn);
+    const { args, redact } = await this.getBaseComposeArgsApp(appUrn);
     return new Promise<{ text: string; truncated: boolean }>((resolve, reject) => {
       const child = spawn('docker-compose', [...args, 'logs', '--no-color', '--timestamps', '--tail', String(lines)], {
         env: appComposeEnvironment(false),
@@ -902,7 +940,8 @@ export class DockerService {
       child.once('close', (code) => {
         if (code !== 0) return reject(new ServiceUnavailableException('The logs could not be read.'));
         const text = Buffer.concat(chunks).subarray(-maximum).toString('utf8');
-        resolve({ text: truncated ? text.slice(text.indexOf('\n') + 1) : text, truncated });
+        const lines = truncated && redact && !text.includes('\n') ? '' : truncated ? text.slice(text.indexOf('\n') + 1) : text;
+        resolve({ text: redact?.(lines) ?? lines, truncated });
       });
     });
   }
@@ -910,7 +949,7 @@ export class DockerService {
   public getLogsStream = async (maxLines: number, appUrn?: AppUrn) => {
     try {
       if (!appUrn) return await followOrbisLogs(maxLines);
-      const { args } = await this.getBaseComposeArgsApp(appUrn);
+      const { args, redact } = await this.getBaseComposeArgsApp(appUrn);
 
       args.push('logs', '--follow', '-n', maxLines.toString());
 
@@ -923,8 +962,9 @@ export class DockerService {
       });
       if (!logs.stdout) throw new Error('App log stream is unavailable.');
 
+      const output = redact ? redactLogStream(logs.stdout, redact) : logs.stdout;
       return {
-        on: logs.stdout.on.bind(logs.stdout),
+        on: output.on.bind(output),
         kill: () => logs.kill('SIGINT'),
       };
     } catch (error) {

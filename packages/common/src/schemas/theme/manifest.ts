@@ -554,7 +554,7 @@ export function mergeTokens(
   return { light: { ...tokens, ...chosen?.tokens }, dark: { ...dark, ...chosen?.dark } };
 }
 
-function luminance(value: unknown) {
+export function hexLuminance(value: unknown) {
   const digits = typeof value === 'string' ? /^#([\da-f]{3}|[\da-f]{6})$/i.exec(value)?.[1] : undefined;
   if (!digits) return null;
   const long = digits.length === 3 ? [...digits].map((digit) => digit + digit).join('') : digits;
@@ -566,12 +566,12 @@ function luminance(value: unknown) {
 }
 
 function checkContrast(tokens: Tokens, place: Place, mode: 'light' | 'dark', report: Report) {
-  const surface = luminance(tokens.surface);
+  const surface = hexLuminance(tokens.surface);
   for (const [name, least] of [
     ['ink', 4.5],
     ['muted', 3],
   ] as const) {
-    const text = luminance(tokens[name]);
+    const text = hexLuminance(tokens[name]);
     if (surface === null || text === null) continue;
     const ratio = (Math.max(surface, text) + 0.05) / (Math.min(surface, text) + 0.05);
     if (ratio < least)

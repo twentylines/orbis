@@ -15,7 +15,7 @@ import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'react-tooltip';
 import { useUnsavedWork } from '@/desktop/page-frame';
 import { hiddenTypes, installFieldDefault, validateAppConfig } from './form-validators';
-import { catalogueInstallDefaults } from '../../helpers/catalogue-compatibility';
+import { catalogueInstallDefaults, catalogueRequiresDomain } from '../../helpers/catalogue-compatibility';
 import { InstallFormField } from './install-form-field';
 
 interface IProps {
@@ -62,6 +62,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     const showError = useErrorToast();
     const { userSettings } = useAppContext();
     const requiresAuth = info.compatibility?.requires_auth === true;
+    const requiresDomain = catalogueRequiresDomain(info);
     const formDefaults = catalogueInstallDefaults(info, initialValues);
     const fieldPrefix = React.useId();
     const fieldId = (name: string) => `${fieldPrefix}-${name}`;
@@ -89,7 +90,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     const firstInvalidField = useRef<string | undefined>(undefined);
     const parentErrorFields = useRef(new Set<string>());
     const watchExposed = watch('exposed', Boolean(formDefaults?.exposed));
-    const watchOpenPort = watch('openPort', Boolean(formDefaults?.openPort ?? (!info.force_expose && !requiresAuth)));
+    const watchOpenPort = watch('openPort', Boolean(formDefaults?.openPort ?? (!info.force_expose && !requiresDomain)));
     const watchExposedLocal = watch('exposedLocal', Boolean(formDefaults?.exposedLocal));
 
     const { appName } = extractAppUrn(info.urn as AppUrn);
@@ -100,8 +101,8 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
           setValue(key, value as string);
         }
       }
-      if (requiresAuth) {
-        setValue('enableAuth', true);
+      if (requiresAuth) setValue('enableAuth', true);
+      if (requiresDomain) {
         setValue('openPort', false);
         if (!watchExposed) setValue('exposedLocal', true);
       }
@@ -109,7 +110,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         setValue('exposed', true);
         setValue('openPort', false);
       }
-    }, [initialValues, isDirty, setValue, info, requiresAuth, watchExposed]);
+    }, [initialValues, isDirty, setValue, info, requiresAuth, requiresDomain, watchExposed]);
 
     const randomPortMutation = useMutation({
       ...getRandomPortMutation(),
@@ -205,7 +206,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         {renderSwitch({
           name: 'exposedLocal',
           label: t('APP_INSTALL_FORM_EXPOSE_LOCAL'),
-          disabled: loading || (requiresAuth && !watchExposed),
+          disabled: loading || (requiresDomain && !watchExposed),
           hint: {
             id: 'expose-local-hint',
             text: t('APP_INSTALL_FORM_EXPOSE_LOCAL_HINT', {
@@ -221,7 +222,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
               groupPrefix="https://"
               groupSuffix={`.${localDomain}`}
               {...register('localSubdomain')}
-              defaultValue={requiresAuth ? info.urn.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 63) : undefined}
+              defaultValue={requiresDomain ? info.urn.replace(/[^a-zA-Z0-9-]/g, '-').slice(0, 63) : undefined}
               label={t('APP_INSTALL_FORM_LOCAL_SUBDOMAIN')}
               error={errors.localSubdomain?.message}
               disabled={loading}
@@ -295,7 +296,13 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         aria-busy={loading}
       >
         {requiresAuth ? (
-          <p className="form-text mb-4">This app uses Orbis sign-in. Access it through a local or public domain. Direct port access is disabled.</p>
+          <p className="form-text mb-4">
+            This app uses Orbis sign-in. Access it through a local or public domain. Direct access to the web port is disabled.
+          </p>
+        ) : requiresDomain ? (
+          <p className="form-text mb-4">
+            This app needs a secure connection. Access it through a local or public domain. Direct access to the web port is disabled.
+          </p>
         ) : null}
         {(guestDashboard || formFields.filter(typeFilter).length !== 0) && <h3>{t('APP_INSTALL_FORM_GENERAL')}</h3>}
         {formFields.filter(typeFilter).map(renderField)}
@@ -312,8 +319,8 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
             {renderSwitch({
               name: 'openPort',
               label: t('APP_INSTALL_FORM_OPEN_PORT'),
-              disabled: loading || info.force_expose || requiresAuth,
-              defaultValue: !info.force_expose && !requiresAuth,
+              disabled: loading || info.force_expose || requiresDomain,
+              defaultValue: !info.force_expose && !requiresDomain,
               hint: {
                 id: 'open-port-hint',
                 text: t('APP_INSTALL_FORM_OPEN_PORT_HINT', {

@@ -178,6 +178,34 @@ describe('UpdateAppHandler settings preservation', () => {
     expect(fixture.appEventsQueue.publish.mock.calls[0]?.[0]).toMatchObject({ performBackup: expected });
   });
 
+  it('leaves a running app untouched until the exact new access is confirmed and queues the confirmation separately', async () => {
+    const f = await createFixture(null, 'running');
+    const confirmation = 'a'.repeat(64);
+    f.marketplaceService.getAppUpdateInfo.mockResolvedValue(fromPartial({ latestVersion: 2, umbrel: true }));
+    f.marketplaceService.getSourceDockerComposeYaml.mockResolvedValue(fromPartial({ accessReview: { confirmation } }));
+    const update = (accessConfirmation?: string) => f.handler.execute(appUrn, { performBackup: true, accessConfirmation });
+    await expect(update()).rejects.toThrow('Open the app page');
+    await expect(update('b'.repeat(64))).rejects.toThrow('Open the app page');
+    expect(f.statusManager.transitionTo).not.toHaveBeenCalled();
+    expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
+    await update(confirmation);
+    expect(f.appEventsQueue.publish).toHaveBeenCalledWith(expect.objectContaining({ accessConfirmation: confirmation, form: f.original.config }));
+  });
+
+  it('refuses an update that is not the one somebody agreed to', async () => {
+    const fixture = await createFixture(null, 'running');
+    fixture.marketplaceService.getAppUpdateInfo.mockResolvedValue(fromPartial({ latestVersion: 2 }));
+    const update = (expected: { version: number; latestVersion: number }) => fixture.handler.execute(appUrn, { performBackup: true, expected });
+    await expect(update({ version: 1, latestVersion: 3 })).rejects.toThrow('not the update that was looked at');
+    await expect(update({ version: 0, latestVersion: 2 })).rejects.toThrow('not the update that was looked at');
+    fixture.config.get.calledWith('userSettings').mockReturnValue(fromPartial({ backupBeforeAppUpdate: false }));
+    await expect(update({ version: 1, latestVersion: 2 })).rejects.toThrow('not the update that was looked at');
+    expect(fixture.appEventsQueue.publish).not.toHaveBeenCalled();
+    fixture.config.get.calledWith('userSettings').mockReturnValue(fromPartial({ backupBeforeAppUpdate: true }));
+    await update({ version: 1, latestVersion: 2 });
+    expect(fixture.appEventsQueue.publish).toHaveBeenCalledOnce();
+  });
+
   it('reports an unresolved worker failure without making up a stopped deployment', async () => {
     const fixture = await createFixture(9, 'running');
     fixture.appEventsQueue.publish.mockResolvedValue({ success: false, message: 'NEW_REQUIRED must be configured' });

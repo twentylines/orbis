@@ -14,6 +14,7 @@ import type { AppUpdateSettings } from '../../apps/app-update-settings';
 import { AppsRepository } from '../../apps/apps.repository';
 import { AppMigrationJournal } from '../../backups/app-migration-journal';
 import { BackupManager } from '../../backups/backup.manager';
+import { awaitedHelpers, hasFinished } from '../../docker/finished-containers';
 import { appContainers, appResourceFilters, removeAppContainers, stopAppContainers } from '../../docker/app-containers';
 import {
   forgetGoingBack,
@@ -272,11 +273,14 @@ export class CutOffOperation {
         if (!(await this.inspected()).every(matches)) throw new Error('The installed images changed.');
         await this.service.composeApp(this.appUrn, 'up --detach --no-recreate', { imagePinUpdate: staged.id, requiredImages: images });
         const current = await this.inspected();
+        const awaited = awaitedHelpers(current.map(({ Config }) => Config.Labels));
         if (
           !current.every(matches) ||
           !Object.keys(images).every((name) =>
             current.some(
-              ({ Config, State }) => Config.Labels?.['com.docker.compose.service'] === name && State.Running && !State.Restarting && !State.Paused,
+              (item) =>
+                item.Config.Labels?.['com.docker.compose.service'] === name &&
+                ((item.State.Running && !item.State.Restarting && !item.State.Paused) || hasFinished(item, awaited)),
             ),
           )
         )
@@ -540,7 +544,12 @@ export class CutOffOperation {
 
   private async isRunning(every = false) {
     const { own } = await appContainers(this.docker, this.appUrn);
-    return own.length > 0 && own[every ? 'every' : 'some'](({ State }) => State === 'running');
+    if (!own.some(({ State }) => State === 'running')) return false;
+    if (!every) return true;
+    const awaited = awaitedHelpers(own.map(({ Labels }) => Labels));
+    for (const item of own)
+      if (item.State !== 'running' && (!awaited.size || !hasFinished(await this.docker.getContainer(item.Id).inspect(), awaited))) return false;
+    return true;
   }
 
   async rememberStopped() {

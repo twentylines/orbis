@@ -1,0 +1,17 @@
+.host-integrations .orbis-integration > .assistant-settings {
+  gap: 1rem;
+  margin-top: 0.5rem;
+}
+.assistant-settings > div:first-child {
+  display: grid;
+  gap: 0.3rem;
+}
+.assistant-settings :is(h3, p, ul) {
+  margin: 0;
+}
+.assistant-settings li:first-child {
+  padding-top: 0;
+}
+.assistant-settings li:last-child {
+  padding-bottom: 0;
+}

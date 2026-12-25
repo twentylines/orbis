@@ -2,6 +2,7 @@ import { type Request, type Response } from 'express';
 import { All, Body, Controller, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { AgentKeysService } from './agent-keys.service';
+import { conversationKeys } from './conversation-keys';
 import { MCP_VERSIONS, McpService } from './mcp.service';
 
 const problem = (code: number, message: string) => ({ jsonrpc: '2.0', id: null, error: { code, message } });
@@ -17,8 +18,9 @@ export class McpController {
   @ApiExcludeEndpoint()
   async message(@Req() request: Request, @Res() response: Response, @Body() body: unknown) {
     response.setHeader('Cache-Control', 'no-store');
-    const agent = await this.keys.verify(request.headers.authorization);
-    if (!agent) {
+    const answering = conversationKeys.find(request.headers.authorization);
+    const agent = answering ?? (await this.keys.verify(request.headers.authorization));
+    if (!agent || (answering && !(await this.keys.isOperator(answering.userId)))) {
       response.setHeader('WWW-Authenticate', 'Bearer realm="Orbis"');
       response.status(401).json(problem(-32001, 'This key is not valid any more. Connect the app again in Orbis, under Settings, Integrations.'));
       return;

@@ -1,4 +1,5 @@
-import { appUpdateSettings } from '../../apps/app-update-settings';
+import fs from 'node:fs/promises';
+import { appUpdateSettings, keepSavedPasswords } from '../../apps/app-update-settings';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import { AppValidationService } from '../services/app-validation.service';
 import type { ModuleRef } from '@nestjs/core';
@@ -65,6 +66,7 @@ export async function resumeExistingAppBaseline(input: {
     ]);
     if (!info) throw recovery();
     const targetForm = appFormSchema.assert(structuredClone(input.form));
+    await keepSavedPasswords(info, targetForm, async () => ({ content: await fs.readFile(target.env, 'utf8') }));
     await input.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(input.appUrn, info, targetForm, app.id);
     const settings = appUpdateSettings(info, input.form, targetForm);
     if (!state.updateSettings || JSON.stringify(state.updateSettings) !== JSON.stringify(settings)) throw recovery();

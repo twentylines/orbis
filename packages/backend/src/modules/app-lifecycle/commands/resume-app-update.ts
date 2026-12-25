@@ -9,6 +9,7 @@ import type { ModuleRef } from '@nestjs/core';
 import type { AppUrn } from '@runtipi/common/types';
 import type { TaskPhase } from '@runtipi/common/schemas/task-history';
 import type Dockerode from 'dockerode';
+import { AppFilesManager } from '../../apps/app-files-manager';
 import { AppsRepository } from '../../apps/apps.repository';
 import { DockerService } from '../../docker/docker.service';
 import type { AppUpdateStage } from '../../docker/app-update-stage';
@@ -116,6 +117,8 @@ export async function resumeAppUpdate(input: {
       originalStopped(await currentContainers(input.docker, input.appUrn), context);
       if (!(await plan.isCurrent())) throw recovery();
       await input.report('publishing');
+      if (state.phase === 'target-ready')
+        await input.moduleRef.get(AppFilesManager, { strict: false }).prepareAppData(input.appUrn, (await stage.readTarget()).target);
       await stage.publishTarget();
     }
     if ((await stage.read()).phase === 'prepared') {

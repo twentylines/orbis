@@ -1,6 +1,6 @@
 import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
-import { useSyncExternalStore } from 'react';
+import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { ColourMode } from '@/desktop/colour-mode';
 import type { CategoryView } from '@/desktop/page-frame';
 import type { PageArrangement } from '@/desktop/page-modules';
@@ -64,7 +64,13 @@ export function setLook(look: Look | null) {
 const read = () => active;
 export const currentLook = read;
 const none = () => null;
-export const useLook = () => useSyncExternalStore(subscribe, read, none);
+/** The look inside a frame of its own, where it is not the one of the page. */
+export const FramedLook = createContext<{ look: Look | null } | null>(null);
+export const useLook = () => {
+  const framed = useContext(FramedLook);
+  const shown = useSyncExternalStore(subscribe, read, none);
+  return framed ? framed.look : shown;
+};
 
 let ended = new AbortController();
 /** Aborted when the session it was read in is over, so that nothing of one account appears in the next. */

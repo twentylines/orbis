@@ -780,6 +780,7 @@ mod tests {
         let person = |name: &str| Account {
             name: name.to_owned(),
             id: 1000,
+            group: 1000,
             home: "/home/x".into(),
         };
         let counting = || Ok(json!({ "tools": [], "counting": true }));

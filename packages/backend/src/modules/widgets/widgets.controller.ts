@@ -23,20 +23,19 @@ import {
 } from '@nestjs/common';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
-import { createFormat, resolveTemplate, viewText } from '@runtipi/common/schemas/template-view';
-import { referenceText } from '@runtipi/common/schemas/theme/reference';
-import { data as valueShapes, lists as listShapes } from '@runtipi/common/schemas/theme/registry';
-import { sampleScope } from '@runtipi/common/schemas/widget-preview';
-import { isWidgetSource, sourceInfo, type WidgetContent, widgetSources } from '@runtipi/common/schemas/widgets';
+import { guideTopics, isGuideTopic, widgetGuide } from '@runtipi/common/schemas/theme/widget-guide';
+import { widgetLooks } from '@runtipi/common/schemas/widget-looks';
+import { isWidgetSource, sourceInfo, type WidgetContent } from '@runtipi/common/schemas/widgets';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
 import { OwnSourcesService } from './own-sources.service';
 import { checkWidget, contentOf, type WidgetFiles, widgetFolderLimits, WidgetLibraryService } from './widget-library.service';
 import { WidgetPlacesService } from './widget-places.service';
 import { WidgetSourcesService } from './widget-sources.service';
+import { WidgetThemesService } from './widget-themes.service';
 import { WidgetApproverGuard, WidgetAuthorGuard } from './widgets.guard';
 
-const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string' }).onUndeclaredKey('reject');
+const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string', 'continues?': 'string' }).onUndeclaredKey('reject');
 const approval = type({ digest: /^[a-f0-9]{64}$/, 'app?': 'string <= 200', 'place?': 'string <= 200', 'secret?': 'string <= 2000' }).onUndeclaredKey(
   'reject',
 );
@@ -56,15 +55,6 @@ const versionOf = (request: Request, version?: string) => {
   return 'draft' as const;
 };
 
-/** What a widget says with made-up values, in each of its sizes. */
-export const previewText = (content: WidgetContent) =>
-  Object.fromEntries(
-    content.manifest.sizes.map((size) => [
-      size,
-      viewText(resolveTemplate(content.nodes, sampleScope(content.manifest, size, Date.now()), createFormat({ hour12: false, locale: 'en' }))),
-    ]),
-  );
-
 @Controller('widgets')
 @UseGuards(AuthGuard)
 export class WidgetsController {
@@ -73,6 +63,7 @@ export class WidgetsController {
     private readonly sources: WidgetSourcesService,
     private readonly own: OwnSourcesService,
     private readonly places: WidgetPlacesService,
+    private readonly themes: WidgetThemesService,
   ) {}
 
   @Get()
@@ -82,27 +73,17 @@ export class WidgetsController {
     return { widgets: await this.library.list(operator), manage: operator };
   }
 
-  @Get('sources')
+  /** One topic of what an AI has to know. The first one also names the themes, because a widget has to look right in all of them. */
+  @Get('guide')
+  @UseGuards(WidgetAuthorGuard)
   @Header('Cache-Control', 'private, no-store')
-  describeSources() {
-    const values: Record<string, object> = valueShapes;
-    const lists: Record<string, object> = listShapes;
-    const pick = (from: Record<string, object>, names: readonly string[]) =>
-      Object.fromEntries(names.flatMap((name) => (Object.hasOwn(from, name) ? [[name, from[name]]] : [])));
-    return {
-      sources: Object.keys(widgetSources)
-        .filter(isWidgetSource)
-        .map((name) => {
-          const { label, every, operator, names } = sourceInfo(name);
-          return { name, label, every, operatorsOnly: Boolean(operator), values: pick(values, names), lists: pick(lists, names) };
-        }),
-    };
-  }
-
-  @Get('reference')
-  @Header('Content-Type', 'text/plain; charset=utf-8')
-  reference() {
-    return referenceText();
+  async guide(@Req() request: Request, @Query('topic') topic = 'start') {
+    if (!isGuideTopic(topic)) throw new BadRequestException(`The guide has the topics ${Object.keys(guideTopics).join(', ')}.`);
+    const text = widgetGuide(topic);
+    if (topic !== 'start') return { text };
+    const { start: _read, ...topics } = guideTopics;
+    const looks = await this.themes.looks(person(request).id);
+    return { text, topics, themes: looks.map(({ id, name, active, about }) => ({ id, name, ...(active && { active }), about })) };
   }
 
   @Get('sources/:name')
@@ -128,18 +109,24 @@ export class WidgetsController {
   @Post('check')
   @UseGuards(WidgetAuthorGuard)
   @UseInterceptors(folder)
-  async check(@Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
+  async check(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     const checked = checkWidget(await this.files(body, uploads));
     const content = contentOf(checked);
-    return { ok: checked.ok, messages: checked.messages, content, ...(content ? { preview: previewText(content) } : {}) };
+    return { ok: checked.ok, messages: checked.messages, content, ...(content ? { looks: await this.looks(request, content) } : {}) };
   }
 
   @Post('drafts')
   @UseGuards(WidgetAuthorGuard)
   @UseInterceptors(folder)
   async saveDraft(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    const replaces = isRecord(body) && typeof body.replaces === 'string' ? body.replaces : undefined;
-    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces);
+    const known = (name: 'replaces' | 'continues') => {
+      const digest = isRecord(body) ? body[name] : undefined;
+      return typeof digest === 'string' ? { [name]: digest } : {};
+    };
+    const files = await this.files(body, uploads);
+    const saved = await this.library.saveDraft(files, request.dashboardSessionId ? 'person' : 'ai', { ...known('replaces'), ...known('continues') });
+    const content = saved.saved ? contentOf(checkWidget(files)) : null;
+    return { ...saved, ...(content ? { looks: await this.looks(request, content) } : {}) };
   }
 
   @Get('drafts/:id')
@@ -212,6 +199,11 @@ export class WidgetsController {
     await this.library.remove(id);
     this.own.forget(id);
     return { removed: true };
+  }
+
+  /** What it says in every theme here, and what does not fit there. This never keeps a person from using it. */
+  private async looks(request: Request, content: WidgetContent) {
+    return widgetLooks(content, await this.themes.looks(person(request).id), Date.now());
   }
 
   /** Text alone can come as JSON. Pictures that the widget already has stay then, because JSON cannot carry them. */

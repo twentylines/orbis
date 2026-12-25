@@ -52,6 +52,7 @@ import { ThemesModule } from './modules/themes/themes.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
 import { WidgetsModule } from './modules/widgets/widgets.module';
 import { AgentAccessModule } from './modules/agent-access/agent-access.module';
+import { AssistantModule } from './modules/assistant/assistant.module';
 
 const DEFAULT_THROTTLE_TTL = 60_000;
 const DEFAULT_THROTTLE_LIMIT = 300;
@@ -99,6 +100,7 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   SettingsBackupsModule,
   AgentAccessModule,
   WidgetsModule,
+  AssistantModule,
 ];
 
 if (process.env.NODE_ENV === 'production') {

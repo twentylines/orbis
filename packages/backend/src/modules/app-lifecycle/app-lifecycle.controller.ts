@@ -16,13 +16,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
-import { AppLifecycleService } from './app-lifecycle.service';
+import { MeantInstallation } from './app-installation.decorator';
+import { type AppInstallation, AppLifecycleService } from './app-lifecycle.service';
 import {
   AppFormBody,
   AppJobDto,
   FinishUpdateBody,
   LifecycleRequestDto,
   UnfinishedUpdateDto,
+  RestoreAppBody,
   UninstallAppBody,
   UpdateAppBody,
 } from './dto/app-lifecycle.dto';
@@ -106,43 +108,50 @@ export class AppLifecycleController {
 
   @Post(':urn/start')
   @ApiResponse({ type: LifecycleRequestDto })
-  async startApp(@Param('urn') urn: string) {
-    const res = await this.appLifecycleService.startApp({ appUrn: castAppUrn(urn) });
+  async startApp(@Param('urn') urn: string, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.startApp({ appUrn: castAppUrn(urn), installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Post(':urn/stop')
   @ApiResponse({ type: LifecycleRequestDto })
-  async stopApp(@Param('urn') urn: string) {
-    const res = await this.appLifecycleService.stopApp({ appUrn: castAppUrn(urn) });
+  async stopApp(@Param('urn') urn: string, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.stopApp({ appUrn: castAppUrn(urn), installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Post(':urn/restart')
   @ApiResponse({ type: LifecycleRequestDto })
-  async restartApp(@Param('urn') urn: string) {
-    const res = await this.appLifecycleService.restartApp({ appUrn: castAppUrn(urn) });
+  async restartApp(@Param('urn') urn: string, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.restartApp({ appUrn: castAppUrn(urn), installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Delete(':urn/uninstall')
   @ApiResponse({ type: LifecycleRequestDto })
-  async uninstallApp(@Param('urn') urn: string, @Body() body: UninstallAppBody) {
-    const res = await this.appLifecycleService.uninstallApp({ appUrn: castAppUrn(urn), removeBackups: body.removeBackups });
+  async uninstallApp(@Param('urn') urn: string, @Body() body: UninstallAppBody, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.uninstallApp({ appUrn: castAppUrn(urn), removeBackups: body.removeBackups, installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Post(':urn/reset')
   @ApiResponse({ type: LifecycleRequestDto })
-  async resetApp(@Param('urn') urn: string) {
-    const res = await this.appLifecycleService.resetApp({ appUrn: castAppUrn(urn) });
+  async resetApp(@Param('urn') urn: string, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.resetApp({ appUrn: castAppUrn(urn), installation });
+    return LifecycleRequestDto.parse(res, { reportOnly: true });
+  }
+
+  @Post(':urn/restore')
+  @ApiResponse({ type: LifecycleRequestDto })
+  async restoreApp(@Param('urn') urn: string, @Body() { filename }: RestoreAppBody, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.restoreApp({ appUrn: castAppUrn(urn), filename, installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Patch(':urn/update')
   @ApiResponse({ type: LifecycleRequestDto })
-  async updateApp(@Param('urn') urn: string, @Body() body: UpdateAppBody) {
-    const res = await this.appLifecycleService.updateApp({ appUrn: castAppUrn(urn), performBackup: body.performBackup });
+  async updateApp(@Param('urn') urn: string, @Body() body: UpdateAppBody, @MeantInstallation() installation?: AppInstallation) {
+    const res = await this.appLifecycleService.updateApp({ appUrn: castAppUrn(urn), ...body, installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
@@ -164,12 +173,21 @@ export class AppLifecycleController {
   @Patch(':urn/update-config')
   @ApiHeader({ name: 'if-match', required: false, description: 'The revision the editor began with.' })
   @ApiResponse({ type: LifecycleRequestDto })
-  async updateAppSettings(@Param('urn') urn: string, @Body() body: AppFormBody, @Headers('if-match') loaded?: string) {
-    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body, loaded });
+  async updateAppSettings(
+    @Param('urn') urn: string,
+    @Body() body: AppFormBody,
+    @Headers('if-match') loaded?: string,
+    @MeantInstallation() installation?: AppInstallation,
+  ) {
+    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body, loaded, installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 
   @Patch('update-all')
+  @ApiResponse({
+    status: 200,
+    schema: { type: 'object', required: ['skipped'], properties: { skipped: { type: 'array', items: { type: 'string' } } } },
+  })
   async updateAllApps() {
     return this.appLifecycleService.updateAllApps();
   }

@@ -4,6 +4,7 @@ import { ToolError } from './agent-input';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Query = Record<string, string | number | undefined>;
+type Headers = Record<string, string>;
 
 /** Fills in a route such as /apps/:urn. A value can never add a path segment of its own. */
 export function apiPath(route: string, values: Record<string, unknown> = {}, query: Query = {}) {
@@ -26,13 +27,14 @@ export class AgentApi {
   ) {}
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
-  async call(method: Method, path: string, body?: unknown): Promise<unknown> {
+  async call(method: Method, path: string, body?: unknown, extra: Headers = {}): Promise<unknown> {
     const origin = `http://127.0.0.1:${this.port}`;
     const response = await fetch(origin + path, {
       method,
       headers: {
         authorization: agentTickets.issue(this.userId, method, path, this.agent),
         origin,
+        ...extra,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -54,16 +56,16 @@ export class AgentApi {
   get(route: string, values?: Record<string, unknown>, query?: Query) {
     return this.call('GET', apiPath(route, values, query));
   }
-  post(route: string, values?: Record<string, unknown>, body: unknown = {}, query?: Query) {
-    return this.call('POST', apiPath(route, values, query), body);
+  post(route: string, values?: Record<string, unknown>, body: unknown = {}, headers?: Headers, query?: Query) {
+    return this.call('POST', apiPath(route, values, query), body, headers);
   }
-  put(route: string, values: Record<string, unknown> | undefined, body: unknown) {
-    return this.call('PUT', apiPath(route, values), body);
+  put(route: string, values: Record<string, unknown> | undefined, body: unknown, headers?: Headers) {
+    return this.call('PUT', apiPath(route, values), body, headers);
   }
-  patch(route: string, values?: Record<string, unknown>, body: unknown = {}) {
-    return this.call('PATCH', apiPath(route, values), body);
+  patch(route: string, values?: Record<string, unknown>, body: unknown = {}, headers?: Headers) {
+    return this.call('PATCH', apiPath(route, values), body, headers);
   }
-  remove(route: string, values?: Record<string, unknown>, body?: unknown) {
-    return this.call('DELETE', apiPath(route, values), body);
+  remove(route: string, values?: Record<string, unknown>, body?: unknown, headers?: Headers) {
+    return this.call('DELETE', apiPath(route, values), body, headers);
   }
 }

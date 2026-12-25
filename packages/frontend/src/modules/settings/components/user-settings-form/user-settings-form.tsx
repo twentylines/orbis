@@ -18,6 +18,7 @@ import type { useGeneralSettingToggles } from '../../hooks/use-general-setting-t
 import type { TranslatableError } from '@/types/error.types';
 import { isNetworkField } from '../../helpers/network-change';
 import { WaitingApps } from '../waiting-apps/waiting-apps';
+import { AppDataFolder } from '../app-data-folder/app-data-folder';
 import { AutosavedSettingSwitch } from '../autosaved-setting-switch';
 
 const TimeZoneSelector = lazy(() =>
@@ -45,7 +46,6 @@ const settingsSchema = type({
   maxBackups: '0 <= number.integer <= 100?',
   persistTraefikConfig: 'boolean?',
   domain: 'string?',
-  appDataPath: 'string?',
   forwardAuthUrl: 'string.url?',
   trustedProxyIps: 'string?',
   logLevel: type.enumerated(...logLevels).optional(),
@@ -167,7 +167,7 @@ export const UserSettingsForm = (props: IProps) => {
       <span className={`ms-1 form-help ${name}-hint`}>?</span>
     </>
   );
-  const textSetting = <K extends Exclude<Field, 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig'>>(
+  const textSetting = <K extends Exclude<Field, 'appDataPath' | 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig'>>(
     field: K,
     label: ReturnType<typeof hinted>,
     placeholder: string,
@@ -313,12 +313,10 @@ export const UserSettingsForm = (props: IProps) => {
               })}
             </div>
             <div className="mb-3">
-              {textSetting(
-                'appDataPath',
-                hinted('app-data-path', t('SETTINGS_GENERAL_APP_DATA_PATH'), t('SETTINGS_GENERAL_APP_DATA_PATH_HINT')),
-                '/path/to/app/data',
-                { disabled: true },
-              )}
+              <AppDataFolder
+                label={hinted('app-data-path', t('SETTINGS_GENERAL_APP_DATA_PATH'), t('SETTINGS_GENERAL_APP_DATA_PATH_HINT'))}
+                saved={initialValues?.appDataPath}
+              />
             </div>
             <div className="mb-3">
               {textSetting(

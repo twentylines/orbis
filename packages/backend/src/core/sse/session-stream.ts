@@ -1,3 +1,4 @@
+import type { CanActivate } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Transform } from 'node:stream';
 import {
@@ -164,3 +165,10 @@ export function requestStream<T>(
     return (authorize ? sessionStream(active, accepting) : active).pipe(takeUntil(disconnected));
   });
 }
+
+export const prepareTransport: CanActivate = {
+  canActivate(context) {
+    prepareStreamResponse(context.switchToHttp().getResponse<Response>());
+    return true;
+  },
+};

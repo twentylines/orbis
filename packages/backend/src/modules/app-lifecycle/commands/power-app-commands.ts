@@ -1,9 +1,11 @@
 import type { AppUrn } from '@runtipi/common/types';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { DockerService } from '@/modules/docker/docker.service';
 import type { AppEventFormInput } from '@/modules/queue/entities/app-events';
+import { hasHelpers } from '@/modules/docker/finished-containers';
 import { AppLifecycleCommand } from './command';
 
 abstract class PowerAppCommand extends AppLifecycleCommand {
@@ -13,12 +15,15 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
     const logger = this.moduleRef.get(LoggerService, { strict: false });
     const docker = this.moduleRef.get(DockerService, { strict: false });
     try {
-      const config = await this.moduleRef.get(AppFilesManager, { strict: false }).getInstalledAppInfo(appUrn);
+      const files = this.moduleRef.get(AppFilesManager, { strict: false });
+      const config = await files.getInstalledAppInfo(appUrn);
       if (!config && this.action !== 'stop')
         return { success: false, message: `The installed configuration of ${appUrn} is missing or unreadable, so it was not started.` };
 
       const down = () => docker.composeApp(appUrn, 'down --remove-orphans');
       await this.ensureAppDir(appUrn, form);
+      const compose = this.action !== 'stop' && config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
+      if (compose) await files.prepareSharedFolders(appUrn, undefined, compose.content);
       if (this.action === 'restart') {
         await down().catch((error) => logger.error(`Failed to stop app ${appUrn}:`, error));
         await this.ensureAppDir(appUrn, form);
@@ -29,7 +34,15 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
         await down();
       } else {
         const forcePull = !form.skipPull && (form.forcePull ?? config?.force_pull);
-        await docker.composeApp(appUrn, `up --detach --force-recreate --remove-orphans ${forcePull ? '--pull always' : ''}`);
+        // Compose waits for a helper as long as it takes, and nothing else can be done with the app meanwhile, not even removing it.
+        // This ends well before the request itself does, which may have waited for its turn, so the reason is still told.
+        const minutes = () => this.moduleRef.get(ConfigurationService, { strict: false }).get('userSettings').eventsTimeout;
+        const options = hasHelpers(compose?.content) ? { signal: AbortSignal.timeout(minutes() * 48_000) } : undefined;
+        await docker
+          .composeApp(appUrn, `up --detach --force-recreate --remove-orphans ${forcePull ? '--pull always' : ''}`, options)
+          .catch((error) => {
+            throw options?.signal.aborted ? new Error('A helper of this app did not finish its work in time, so the app was not started.') : error;
+          });
       }
 
       const message = `App ${appUrn} ${{ start: 'started', stop: 'stopped', restart: 'restarted' }[this.action]} successfully`;

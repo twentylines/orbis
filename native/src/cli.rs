@@ -13,7 +13,7 @@ use crate::files;
 use crate::hold;
 use crate::http::refuse;
 use crate::install;
-use crate::launch::{at_work, end_network_change, explain, follow, mend, quiet, silence};
+use crate::launch::{self, at_work, end_network_change, explain, follow, mend, quiet, silence};
 use crate::network::{Network, Order};
 use crate::package::Package;
 use crate::place::Place;
@@ -206,8 +206,8 @@ fn network(words: &[String], config: &Config) -> io::Result<i32> {
             return Ok(1);
         }
         // The dashboard only reads them when it starts.
-        let held = begin(&docker)?;
         let orbis = Orbis::here(config, &docker, 60);
+        let held = begin(&orbis)?;
         orbis.restart(progress)?;
         drop(held);
         settings = network.now()?;
@@ -219,9 +219,24 @@ fn network(words: &[String], config: &Config) -> io::Result<i32> {
     Ok(0)
 }
 
+/// Power actions win over a move of the app data.
+fn make_way(orbis: &Orbis, cut: bool) -> io::Result<()> {
+    if orbis.moving().is_none() {
+        return Ok(());
+    }
+    progress("Stopping the move of the app data");
+    let result = launch::make_way(&Place::default(), &Systemd, launch::WAY, cut);
+    if let (Err(error), true) = (&result, cut) {
+        eprintln!("{error}");
+        return Ok(());
+    }
+    result
+}
+
 /// An update that was cut short is taken back before anything starts.
-fn begin(docker: &Docker) -> io::Result<File> {
-    let place = Place::default();
+fn begin(orbis: &Orbis) -> io::Result<File> {
+    make_way(orbis, true)?;
+    let (place, docker) = (Place::default(), orbis.docker);
     if let Some(change) = change::read(&place.state)?
         && !at_work(&Systemd, &change)?
         && !change.over()
@@ -284,8 +299,11 @@ fn run(command: &str, config: &Config) -> io::Result<i32> {
                 }
             }
         }
+        "start" | "resume" if orbis.moving().is_some() && orbis.is_up() => {
+            println!("Orbis runs. Its app data is still being moved.");
+        }
         "start" | "resume" | "restart" => {
-            let held = begin(&docker)?;
+            let held = begin(&orbis)?;
             let result = match command {
                 "restart" => orbis.restart(progress),
                 _ => orbis.start(progress),
@@ -295,6 +313,7 @@ fn run(command: &str, config: &Config) -> io::Result<i32> {
         }
         "suspend" => {
             end_network_change(&Place::default(), &docker, &Systemd)?;
+            make_way(&orbis, false)?;
             orbis.can_suspend()?;
             let _held = hold::wait(&config.state, waiting)?;
             orbis.suspend(progress)?;
@@ -303,6 +322,7 @@ fn run(command: &str, config: &Config) -> io::Result<i32> {
             );
         }
         "shutdown" => {
+            make_way(&orbis, true)?;
             let _held = silence(&orbis, waiting);
             let outcome = orbis.shut_down(progress);
             for note in &outcome.notes {

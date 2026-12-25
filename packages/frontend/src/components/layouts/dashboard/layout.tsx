@@ -19,6 +19,7 @@ import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
 import { RouteSurface } from '@/desktop/route-surface';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
+import { Assistant } from '@/modules/assistant/assistant';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -431,6 +432,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 <MinimizedApps />
                 <DockBack />
               </nav>
+              {loggingOff ? null : <Assistant />}
               {loggingOff ? null : <RestartUpdateCover />}
             </div>
           </AppLauncherProvider>

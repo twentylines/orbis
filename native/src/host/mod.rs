@@ -2,6 +2,9 @@
 
 mod ai_programs;
 pub mod ai_usage;
+pub mod assistant;
+mod assistant_gate;
+mod assistant_sign_in;
 mod battery;
 pub mod counters;
 mod dbus;
@@ -31,8 +34,10 @@ use crate::http::{Request, Response, refuse};
 use crate::json::Json;
 use crate::network::{self, Network};
 use crate::place::Place;
+use crate::relocate::Desk;
 use crate::systemd::Systemd;
 use ai_usage::AiUsage;
+use assistant::Assistant;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
@@ -46,6 +51,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    assistant: Assistant,
     ai_usage: AiUsage,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
@@ -57,6 +63,7 @@ pub struct Host {
     tailscale: Arc<Tailscale>,
     updates: Updates,
     backups: Option<Backups>,
+    app_data: Option<Desk>,
     config: Config,
 }
 
@@ -91,7 +98,12 @@ impl Host {
             Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
         let restart = Restart::new(state, Box::new(Systemd));
+        let app_data = config.root.as_deref().map(|root| {
+            let docker = Docker::context(&config.context);
+            Desk::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
+        });
         Arc::new(Self {
+            assistant: Assistant::new(&config, &program),
             ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
@@ -102,6 +114,7 @@ impl Host {
             packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
             restart,
             backups,
+            app_data,
             tailscale: Tailscale::new(&config, Box::new(Systemd)),
             config,
         })
@@ -173,12 +186,21 @@ impl Host {
             ("POST", "/v1/download") => answered(200, self.updates.download(field("planId"))),
             ("POST", "/v1/apply") => answered(202, self.updates.apply(field("planId"))),
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
+            ("GET", "/v1/assistant") => answer(self.assistant.programs()),
+            ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
+            ("POST", "/v1/assistant/clear") => answer(self.assistant.clear()),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
             ("POST", "/v1/restart/apply") => answered(202, self.restart.apply(field("planId"))),
             (method, path) if path.starts_with("/v1/backups") => {
                 let good = if method == "GET" { 200 } else { 202 };
                 answered(good, self.backup(method, path, &body))
+            }
+            (method, path) if path.starts_with("/v1/app-data") => {
+                let unknown =
+                    || packages::refuse("Orbis does not know where its data is. Run the Orbis install command.");
+                let desk = self.app_data.as_ref().ok_or_else(unknown);
+                answered(200, desk.and_then(|desk| desk.answer(method, path, &body)))
             }
             _ => Response::json(404, &json!({ "error": "This server cannot do that." })),
         }
@@ -245,6 +267,18 @@ impl Host {
     fn serve(&self, mut stream: UnixStream) {
         let limit = || Instant::now() + Duration::from_secs(10);
         let response = match Request::read(&mut stream, BODY, limit()) {
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/answer") => {
+                match self.assistant.answer(&request.json().unwrap_or_default(), &mut stream) {
+                    Ok(()) => return,
+                    Err(error) => answered(200, Err(error)),
+                }
+            }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/check") => {
+                answered(
+                    200,
+                    self.assistant.signed_in(&request.json().unwrap_or_default(), &stream),
+                )
+            }
             Ok(request) => self.respond(&request),
             Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),
         };
@@ -257,6 +291,12 @@ impl Host {
         std::thread::Builder::new().spawn(move || {
             if let Some(backups) = &own.backups {
                 backups.keep();
+            }
+        })?;
+        let own = Arc::clone(self);
+        std::thread::Builder::new().spawn(move || {
+            if let Some(app_data) = &own.app_data {
+                app_data.keep();
             }
         })?;
         let tailscale = Arc::clone(&self.tailscale);
@@ -319,5 +359,76 @@ mod tests {
         assert_eq!(ask("GET", "/v1/packages/job", None).json().unwrap()["job"], Value::Null);
         assert_eq!(ask("GET", "/v1/unknown", None).status, 404);
         assert_eq!(decoded("libstdc%2B%2B6%3Aamd64%"), "libstdc++6:amd64%");
+    }
+
+    /// The tests of Core read the same file, so neither side can change what they say to each other alone.
+    #[test]
+    fn the_assistant_speaks_as_core_expects() {
+        if unsafe { libc::geteuid() } < 1000 {
+            return;
+        }
+        let root = crate::fake::Folder::new("host-assistant");
+        std::fs::create_dir_all(root.join("state")).unwrap();
+        let (assistant, home) = assistant::tests::person(&root);
+        let program = home.join(".local/share/claude/versions/2.1.9");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        let locks = assistant::tests::can_lock();
+        if locks {
+            assistant::tests::build(&root, &program);
+        } else {
+            std::fs::write(&program, b"\x7fELF").unwrap();
+            std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
+        std::os::unix::fs::symlink(&program, home.join(".local/bin/claude")).unwrap();
+        let hash = <sha2::Sha256 as sha2::Digest>::digest(std::fs::read(&program).unwrap());
+        let said = include_str!("../../tests/fixtures/assistant.json")
+            .replace(&"a".repeat(64), &crate::package::hex(hash))
+            .replace("/home/anna", home.to_str().unwrap());
+        let said: Value = serde_json::from_str(&said).unwrap();
+
+        let config = Config {
+            root: None,
+            context: "default".to_owned(),
+            state: root.clone(),
+            releases: None,
+            denied: false,
+        };
+        let mut host = Host::new(config, "/bin/true".into());
+        Arc::get_mut(&mut host).unwrap().assistant = assistant;
+        let own = root.join("host.sock");
+        let listener = UnixListener::bind(&own).unwrap();
+        std::thread::spawn(move || host.run(&listener));
+        let ask = |path: &str| {
+            let body = said[path].get("body");
+            let method = if body.is_some() { "POST" } else { "GET" };
+            http::call(&own, method, path, &[], body, BODY, Duration::from_secs(20)).unwrap()
+        };
+        let exact = |path: &str| {
+            let reply = ask(path);
+            assert_eq!(
+                (reply.status, reply.json().unwrap()),
+                (200, said[path]["answer"].clone()),
+                "{path}"
+            );
+        };
+        exact("/v1/assistant");
+        exact("/v1/assistant/identify");
+        let answer = "/v1/assistant/answer";
+        if locks {
+            exact("/v1/assistant/check");
+            let reply = ask(answer);
+            let text = String::from_utf8(reply.body).unwrap();
+            let lines: Vec<Value> = text.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+            assert_eq!((reply.status, json!(lines)), (200, said[answer]["lines"].clone()));
+        }
+        exact("/v1/assistant/clear");
+        std::fs::remove_file(&program).unwrap();
+        std::fs::write(&program, b"\x7fELF other").unwrap();
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let reply = ask(answer);
+        assert_eq!(
+            (reply.status, reply.json().unwrap()),
+            (409, said[answer]["refused"].clone())
+        );
     }
 }

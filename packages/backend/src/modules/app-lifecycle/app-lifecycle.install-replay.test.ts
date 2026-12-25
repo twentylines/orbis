@@ -173,6 +173,7 @@ describe('install reservation through queue delivery', () => {
       Object.assign(service, { installAppHandler: next });
     };
     return {
+      handler,
       sentEvent: () => queue.publish.mock.lastCall?.[0],
       restart,
       current,
@@ -328,6 +329,32 @@ describe('install reservation through queue delivery', () => {
     expect(f.backups.hasPendingRestore).not.toHaveBeenCalled();
     expect(f.current()).toBe(original);
   });
+
+  it.each(['never started', 'possible writes', 'different request', 'pending restore'])(
+    'recovers a spent Umbrel install after restart with %s',
+    async (state) => {
+      const f = await fixture();
+      await f.service.installApp({ appUrn, form: { umbrelRevision: 'a'.repeat(64) } });
+      const data = appEventSchema.assert(f.sentEvent());
+      expect(await f.handler.claim(appUrn, data.requestId, false)).toBeDefined();
+      await f.restart(data.requestId);
+      f.factory.undoInstall.mockResolvedValue(state !== 'possible writes');
+      if (state === 'different request') data.form.umbrelRevision = 'b'.repeat(64);
+      if (state === 'pending restore') f.backups.hasPendingRestore.mockResolvedValue(true);
+      await f.deliver(data, undefined, true);
+      expect(f.execute).not.toHaveBeenCalled();
+      expect(f.factory.undoInstall).toHaveBeenCalledTimes(['never started', 'possible writes'].includes(state) ? 1 : 0);
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(state !== 'never started');
+      if (state === 'never started') {
+        expect(f.current()).toBeUndefined();
+        expect((await f.tasks.read()).tasks[0]).toMatchObject({
+          status: 'failed',
+          error: expect.stringContaining('cut off'),
+        });
+        await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+      } else expect(f.current()?.status).toBe('installing');
+    },
+  );
 
   it('rejects old messages and avoids replaying a redelivered reservation', async () => {
     const f = await fixture();

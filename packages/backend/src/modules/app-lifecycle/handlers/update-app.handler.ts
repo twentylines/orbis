@@ -11,8 +11,20 @@ import { StatusManagerService } from '../services/status-manager.service';
 import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 import { AppJobService, type JobEvent } from '../services/app-job.service';
+import { REVIEW_ACCESS } from '../../app-stores/umbrel-catalog';
 
-export type UpdateAppParams = RequestOrigin & { performBackup: boolean };
+export class AppAccessRequired extends ConflictException {
+  constructor() {
+    super(REVIEW_ACCESS);
+  }
+}
+
+export type UpdateAppParams = RequestOrigin & {
+  performBackup: boolean;
+  accessConfirmation?: string;
+  /** The update that somebody looked at and agreed to. */
+  expected?: { version: number; latestVersion: number };
+};
 
 @Injectable()
 export class UpdateAppHandler {
@@ -39,16 +51,38 @@ export class UpdateAppHandler {
 
     const version = this.config.get('version');
 
-    const { minTipiVersion } = await this.marketplaceService.getAppUpdateInfo(appUrn);
+    const update = await this.marketplaceService.getAppUpdateInfo(appUrn);
+    const { minTipiVersion, latestVersion } = update;
+    const accessConfirmation = params?.accessConfirmation;
+    if ('umbrel' in update && update.umbrel) {
+      const source = await this.marketplaceService.getSourceDockerComposeYaml(appUrn);
+      const review = 'accessReview' in source ? source.accessReview : undefined;
+      if (review?.confirmation !== accessConfirmation) throw new AppAccessRequired();
+    } else if (accessConfirmation !== undefined) throw new AppAccessRequired();
     const problem = minimumVersionProblem(version, minTipiVersion);
     if (problem === 'unreadable') throw new ConflictException(UNREADABLE_MINIMUM);
     if (minTipiVersion && problem) {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
 
+    if (
+      params?.expected &&
+      (app.version !== params.expected.version || latestVersion !== params.expected.latestVersion || performBackup !== params.performBackup)
+    )
+      throw new ConflictException('This is not the update that was looked at any more, so nothing was changed. Look at it again first.');
+
     const requestId = params?.requestId ?? randomUUID();
     const pairing = params?.pairing ? { pairing: params.pairing } : {};
-    const event: JobEvent = { command: 'update', appUrn, requestId, form: app.config, performBackup, jobVersion: 1, ...pairing };
+    const event: JobEvent = {
+      command: 'update',
+      appUrn,
+      requestId,
+      form: app.config,
+      performBackup,
+      jobVersion: 1,
+      ...(accessConfirmation && { accessConfirmation }),
+      ...pairing,
+    };
     await this.jobs.admit(event, app);
     try {
       await this.statusManager.transitionTo(app.id, appUrn, 'updating');

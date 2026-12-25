@@ -1,6 +1,7 @@
 export type CatalogueCompatibility = {
   catalog_format?: 'orbis' | 'umbrel';
-  compatibility?: { supported: boolean; reasons: string[]; requires_auth: boolean };
+  catalog_revision?: string;
+  compatibility?: { supported: boolean; reasons: string[]; requires_auth: boolean; requires_https?: boolean };
   gallery?: string[];
   release_notes?: string;
 };
@@ -14,11 +15,15 @@ export function catalogueOffers(app: { available: boolean; sources?: { refusal?:
   return app.available || Boolean(app.sources?.some(({ refusal }) => refusal === undefined));
 }
 
+export const catalogueRequiresDomain = ({ compatibility }: CatalogueCompatibility) =>
+  Boolean(compatibility?.requires_auth || compatibility?.requires_https);
+
 export function catalogueInstallDefaults(app: CatalogueCompatibility, initialValues?: Record<string, unknown>) {
-  if (!app.compatibility?.requires_auth) return initialValues;
+  const values = app.catalog_format === 'umbrel' && app.catalog_revision ? { ...initialValues, umbrelRevision: app.catalog_revision } : initialValues;
+  if (!catalogueRequiresDomain(app)) return values;
   return {
-    ...initialValues,
-    enableAuth: true,
+    ...values,
+    ...(app.compatibility?.requires_auth && { enableAuth: true }),
     openPort: false,
     exposedLocal: Boolean(initialValues?.exposedLocal || !initialValues?.exposed),
   };

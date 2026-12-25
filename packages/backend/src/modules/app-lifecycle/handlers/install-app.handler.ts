@@ -16,7 +16,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
-import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
+import { AppEventsQueue, type AppEventFormInput, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import {
   forgetInstallRequests,
@@ -145,10 +145,17 @@ export class InstallAppHandler {
   }
 
   /** For an install whose worker was cut off. Its own receipt tells it from a later install of the same app. The caller holds the app. */
-  async takeBack(appUrn: AppUrn, requestId: string, undo: () => Promise<boolean>, error: string) {
+  async takeBack(appUrn: AppUrn, requestId: string, undo: () => Promise<boolean>, error: string, form?: AppEventFormInput) {
     const spent = await reopenSpentInstallRequest(this.config.get('directories').dataDir, appUrn, requestId).catch(() => undefined);
     const row = await this.appRepository.getAppByUrn(appUrn);
     if (!spent?.reservation || (row && (row.status !== 'installing' || !sameReservation(row, spent.reservation)))) return;
+    if (
+      row &&
+      form &&
+      (typeof form.umbrelRevision === 'string' || typeof row.config.umbrelRevision === 'string') &&
+      (spent.skipRun !== (form.skipRun === true) || requestInputHash({ ...row.config, skipRun: spent.skipRun }) !== requestInputHash(form))
+    )
+      return false;
     if (!(await undo()) || !(await this.retire(() => spent.retire(), spent.reservation))) return false;
     const { preserveExisting } = spent.reservation;
     this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });

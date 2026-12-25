@@ -3,13 +3,14 @@ import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConflictException, Logger } from '@nestjs/common';
-import { DATA_DIR } from './constants';
+import { APP_DATA_DIR, DATA_DIR } from './constants';
 import { validateAppUrn } from './helpers/app-helpers';
 
-type Change = { small: boolean; install: boolean };
+type Change = { small: boolean; install: boolean; stop: boolean };
 
 const small = new Set(['start', 'stop', 'restart']);
 const holdFile = path.join(DATA_DIR, 'state', 'app-hold.json');
+const missingNote = path.join(APP_DATA_DIR, '.orbis-disk-missing');
 const directory = path.join(DATA_DIR, 'state', 'app-changes');
 const marker = (appUrn: string) => path.join(directory, validateAppUrn(appUrn));
 const admitted = new Map<string, Set<Change>>();
@@ -29,9 +30,31 @@ export function forgetAppChanges() {
   return cleared;
 }
 
+/** In the last part of a move the server itself stops and starts the apps, so what Docker shows of them says nothing. */
+export async function appsAreMoved() {
+  try {
+    const hold = JSON.parse(await fs.promises.readFile(holdFile, 'utf8'));
+    return hold.move === 'still' && hold.until > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+/** The server puts an empty folder with a note in the place of a disk that is not there, and an app must not begin anew in it. */
+async function diskMissing() {
+  try {
+    const place = (await fs.promises.readFile(missingNote, 'utf8')).trim();
+    return `The disk with the data of the apps is not there. It belongs at ${place}. Connect it again, and the apps start by themselves.`;
+  } catch (error) {
+    return isMissing(error) ? undefined : 'The disk with the data of the apps does not answer. Connect it again, and the apps start by themselves.';
+  }
+}
+
 /** While the server makes a backup it says which apps have to stay as they are, and until when at the latest. */
 async function heldBecause(appUrn: string, change: Change) {
-  let hold: { until?: unknown; all?: unknown; waiting?: string[]; app?: unknown };
+  const missing = change.stop ? undefined : await diskMissing();
+  if (missing) return missing;
+  let hold: { until?: unknown; all?: unknown; waiting?: string[]; app?: unknown; move?: unknown };
   try {
     hold = JSON.parse(await fs.promises.readFile(holdFile, 'utf8'));
     if (typeof hold?.until !== 'number') throw new Error('The hold has no end.');
@@ -41,6 +64,9 @@ async function heldBecause(appUrn: string, change: Change) {
     return `Orbis cannot tell whether a backup is copying this app, because ${holdFile} is unreadable. Nothing was changed.`;
   }
   if ((hold.until as number) <= Date.now()) return;
+  if (hold.move === 'still') return 'The app data is being moved and this moment needs all apps to stay as they are. Try again in a few minutes.';
+  if (hold.move)
+    return change.small ? undefined : 'The app data is being moved to another folder. This app can be changed again when that is finished.';
   if (hold.app === appUrn) return 'This app is being copied for a backup. Try again in a moment.';
   // The backup knows every app that it still has to copy, so none may be added meanwhile.
   if (!change.small && (hold.all || (change.install ? hold.waiting?.length : hold.waiting?.includes(appUrn))))
@@ -49,7 +75,7 @@ async function heldBecause(appUrn: string, change: Change) {
 
 /** Tells the server that this app is changing. A backup copies it only once every change was left again. */
 export function enterAppChange(appUrn: string, command: string): Promise<() => Promise<void>> {
-  const change = { small: small.has(command), install: command === 'install' };
+  const change = { small: small.has(command), install: command === 'install', stop: command === 'stop' };
   return turns.run(appUrn, async () => {
     await forgetAppChanges();
     const changes = admitted.get(appUrn) ?? new Set<Change>();

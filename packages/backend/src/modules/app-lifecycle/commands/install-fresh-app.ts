@@ -141,7 +141,7 @@ export async function installFreshApp(input: {
     });
     if ((await selected.read()).retainedPinsSha256 !== null) throw fail();
     stage = selected;
-    await input.moduleRef.get(MarketplaceService, { strict: false }).stageAppUpdate(input.appUrn, stage.targetDirectory);
+    await input.moduleRef.get(MarketplaceService, { strict: false }).stageAppUpdate(input.appUrn, stage.targetDirectory, input.form.umbrelRevision);
     const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
     const source = await files.getSourceDockerComposeYaml(input.appUrn, stage.targetDirectory);
     const compose = dynamicComposeSchemaYaml(source.content);
@@ -197,6 +197,7 @@ export async function installFreshApp(input: {
     await storage.seed(stage, new Map(Object.entries(dotenv.parse(environment))));
     await owned();
     if (!(await plan.isCurrent())) throw fail();
+    await files.prepareSharedFolders(input.appUrn, stage.targetDirectory);
     await input.report('publishing');
     await stage.publishTarget();
     // A failed client reply does not establish whether Compose created the containers.

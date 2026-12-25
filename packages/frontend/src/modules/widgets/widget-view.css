@@ -221,7 +221,8 @@ section h2:where([part="widget.title"]) {
       + [part="chart"][data-kind="bars"]
       > [part="chart.plot"]
   ) {
-  block-size: calc(56 * var(--orbis-u));
+  /* Text stays readable in a small tile and needs more than its share there. The bars give that room. */
+  block-size: max(calc(28 * var(--orbis-u)), calc(56 * var(--orbis-u) - 3.6 * (max(0.75rem, 13 * var(--orbis-u)) - 13 * var(--orbis-u))));
 }
 :where(.widget-card[data-size="large"]) :where([part="column"], [part="widget.body"]) > :where([part="chart"][data-kind="bars"]) {
   flex: 1;

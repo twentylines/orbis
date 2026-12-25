@@ -15,6 +15,7 @@ import { redirect, useLocation, useNavigate, useNavigation, useParams } from 're
 import type { Route } from './+types/app-update-page';
 import { getApp } from '@/api-client';
 import yaml from 'yaml';
+import { AppUpdateAccess } from '../components/app-update-review/app-update-access';
 import { useAppUpdateRequest, useAppUpdateReview } from '../components/app-update-review/use-app-update';
 import './app-update-page.css';
 
@@ -91,10 +92,8 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
     }
   });
 
-  const newVersionLabel = useMemo(
-    () => buildVersionLabel(metadata?.latestDockerVersion, metadata?.latestVersion),
-    [metadata?.latestDockerVersion, metadata?.latestVersion],
-  );
+  const targetVersion = review.access?.version ?? metadata.latestDockerVersion;
+  const newVersionLabel = useMemo(() => buildVersionLabel(targetVersion, metadata?.latestVersion), [targetVersion, metadata?.latestVersion]);
 
   const steps = useMemo(() => {
     return [
@@ -117,7 +116,7 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
               <div className="app-update-versions text-muted">
                 <span className="badge bg-muted text-white">{info.version}</span>
                 <IconArrowRight size={16} />
-                <span className="badge bg-success text-white">{metadata.latestDockerVersion}</span>
+                <span className="badge bg-success text-white">{targetVersion}</span>
               </div>
             </div>
           </div>
@@ -192,6 +191,7 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
               </Button>
             </div>
           )}
+          {!update.isSuccess && <AppUpdateAccess access={review.access} />}
           <div className="app-update-footer pt-3 border-top">
             <Button onClick={() => navigate(location.state?.from || '/apps')} disabled={update.isPending}>
               {update.isSuccess ? t('APP_ACTION_DONE', { defaultValue: 'Done' }) : t('APP_ACTION_CANCEL')}
@@ -212,14 +212,14 @@ export default function AppUpdatePage({ loaderData }: Route.ComponentProps) {
                   onClick={() =>
                     update.mutate({
                       path: { urn: info.urn },
-                      body: { performBackup: true },
+                      body: review.body,
                     })
                   }
                   intent="success"
                   loading={update.isPending}
                   disabled={!review.ready || update.isSuccess || app?.status === 'updating'}
                 >
-                  {t('APP_UPDATE_FORM_SUBMIT')}
+                  {review.submitLabel}
                 </Button>
               )}
             </div>

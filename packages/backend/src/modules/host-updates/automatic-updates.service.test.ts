@@ -1,3 +1,4 @@
+import { AppAccessRequired } from '../app-lifecycle/handlers/update-app.handler';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -695,6 +696,19 @@ describe('server automatic update scheduling', () => {
     expect(releases.latest).not.toHaveBeenCalled();
     await automatic.tick();
     expect(host.apply).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an access skip and continues to the next scheduled app', async () => {
+    await automatic.updateApp('adguard:tipi', { mode: 'global' });
+    await automatic.updateApp('crafty:tipi', { mode: 'global' });
+    lifecycle.updateApp.mockRejectedValueOnce(new AppAccessRequired());
+    quiet();
+    await automatic.tick();
+    expect((await automatic.readApp('adguard:tipi')).lastAttempt).toMatchObject({
+      state: 'deferred',
+      message: expect.stringContaining('Open the app page'),
+    });
+    expect((await automatic.readApp('crafty:tipi')).lastAttempt).toMatchObject({ state: 'accepted' });
   });
 
   it('updates only explicitly opted-in apps with a backup and never replays the same failed or accepted target version', async () => {

@@ -12,6 +12,18 @@ interface TraefikLabelsArgs {
   storeId: string;
   enableAuth?: boolean;
   localSubdomain?: string;
+  publicPaths?: string[];
+}
+
+// The app must read a path exactly as the proxy did, so an address that some servers rewrite always needs the sign-in.
+const ambiguousPath = '(?i)//|/\\.\\.?(/|$$)|[;\\\\\\x00-\\x1f\\x7f]|%(2e|2f|5c|3b|3f|23|25|00)';
+
+function publicPathRule(paths: string[]) {
+  const rules = paths.map((path) => {
+    if (!/^\/[A-Za-z0-9._~/-]*\*?$/.test(path) || /^\/?\*?\*$/.test(path)) throw new Error('Invalid public path of the app.');
+    return path.endsWith('*') ? `PathPrefix(\`${path.slice(0, -1)}\`)` : `Path(\`${path}\`)`;
+  });
+  return `(${rules.join(' || ')}) && !PathRegexp(\`${ambiguousPath}\`)`;
 }
 
 export class TraefikLabelsBuilder {
@@ -42,6 +54,14 @@ export class TraefikLabelsBuilder {
       [`${router}.service`]: service,
       ...Object.fromEntries(Object.entries(tls).map(([key, value]) => [`${router}.${key}`, value])),
       ...(this.params.enableAuth && { [`${router}.middlewares`]: 'runtipi' }),
+    });
+    if (!this.params.enableAuth || !this.params.publicPaths?.length) return;
+    const open = `${router}-public`;
+    Object.assign(this.labels, {
+      [`${open}.rule`]: `${rule} && ${publicPathRule(this.params.publicPaths)}`,
+      [`${open}.entrypoints`]: 'websecure',
+      [`${open}.service`]: service,
+      ...Object.fromEntries(Object.entries(tls).map(([key, value]) => [`${open}.${key}`, value])),
     });
   }
 

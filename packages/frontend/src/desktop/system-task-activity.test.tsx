@@ -139,6 +139,28 @@ test('polling stops for hidden/closed views, failures and settled jobs', () => {
   expect(systemActivityPollInterval(true, true, true)).toBe(false);
 });
 
+test('a move of the app data shows its step, then its result without asking for a review', () => {
+  const move = {
+    id: id(1),
+    step: 'copy',
+    percent: 40,
+    reason: null,
+    notes: [],
+    failed: [],
+    from: '/a/app-data',
+    to: '/b/app-data',
+    started: 5,
+    changed: 9,
+  };
+  const show = (extra: object) => systemActivityRecords({ move: { ...move, state: 'changing', ...extra } })[0];
+  expect(show({})).toMatchObject({ bucket: 'active', status: 'Copying the app data', completed: 40, total: 100, time: 5000 });
+  expect(show({ state: 'undoing', percent: null })).not.toHaveProperty('completed');
+  expect(show({ state: 'complete' })).toMatchObject({ bucket: 'recent', status: 'App data moved', time: 9000 });
+  const undone = show({ state: 'undone', reason: 'The disk is full.' });
+  expect(undone).toMatchObject({ bucket: 'recent', status: 'App data not moved', message: 'The disk is full.' });
+  expect(taskCentreRecords({ tasks: [], system: undone ? [undone] : [] })[0]).toMatchObject({ outcome: 'failed', source: 'App data' });
+});
+
 test('stale core status retains a last-reported label and suppresses progress animation', () => {
   const records = systemActivityRecords({
     coreStale: true,

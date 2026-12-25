@@ -39,6 +39,7 @@ export type AppContextDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         gallery?: Array<string>;
@@ -212,6 +213,7 @@ export type MyAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
+                requires_https?: boolean;
                 supported: boolean;
             };
             gallery?: Array<string>;
@@ -301,6 +303,7 @@ export type GuestAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
+                requires_https?: boolean;
                 supported: boolean;
             };
             gallery?: Array<string>;
@@ -375,6 +378,7 @@ export type GetAppDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         gallery?: Array<string>;
@@ -422,6 +426,11 @@ export type GetAppDto = {
 export type GetComposeDiffDto = {
     current: string | null;
     new: string | null;
+    accessReview?: {
+        version: string;
+        items: Array<string>;
+        confirmation: string;
+    };
 };
 
 export type GetConfigDiffDto = {
@@ -444,6 +453,7 @@ export type SearchAppsDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         installed?: boolean;
@@ -774,6 +784,7 @@ export type UninstallAppBody = {
 
 export type UpdateAppBody = {
     performBackup: boolean;
+    accessConfirmation?: string;
 };
 
 export type UnfinishedUpdateDto = {
@@ -2282,8 +2293,12 @@ export type UpdateAllAppsData = {
 };
 
 export type UpdateAllAppsResponses = {
-    200: unknown;
+    200: {
+        skipped: Array<string>;
+    };
 };
+
+export type UpdateAllAppsResponse = UpdateAllAppsResponses[keyof UpdateAllAppsResponses];
 
 export type StartAllAppsData = {
     body?: never;
@@ -2848,6 +2863,83 @@ export type HostUpdatesDriveTestData = {
 };
 
 export type HostUpdatesDriveTestResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data';
+};
+
+export type HostUpdatesAppDataResponses = {
+    200: unknown;
+};
+
+export type HostUpdatesAppDataCheckData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/check';
+};
+
+export type HostUpdatesAppDataCheckResponses = {
+    200: unknown;
+};
+
+export type HostUpdatesAppDataMoveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/move';
+};
+
+export type HostUpdatesAppDataMoveResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataCancelData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/cancel';
+};
+
+export type HostUpdatesAppDataCancelResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataRemoveOldData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/old/remove';
+};
+
+export type HostUpdatesAppDataRemoveOldResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataGoOnData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/go-on';
+};
+
+export type HostUpdatesAppDataGoOnResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataSettleData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/settle';
+};
+
+export type HostUpdatesAppDataSettleResponses = {
     202: unknown;
 };
 

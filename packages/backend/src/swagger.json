@@ -2274,7 +2274,25 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "skipped"
+                  ],
+                  "properties": {
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3388,6 +3406,104 @@
     "/api/host-updates/drives/test": {
       "post": {
         "operationId": "hostUpdatesDriveTest",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data": {
+      "get": {
+        "operationId": "hostUpdatesAppData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/check": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/move": {
+      "post": {
+        "operationId": "hostUpdatesAppDataMove",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/cancel": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCancel",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/old/remove": {
+      "post": {
+        "operationId": "hostUpdatesAppDataRemoveOld",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/go-on": {
+      "post": {
+        "operationId": "hostUpdatesAppDataGoOn",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/settle": {
+      "post": {
+        "operationId": "hostUpdatesAppDataSettle",
         "parameters": [],
         "responses": {
           "202": {
@@ -5540,6 +5656,9 @@
                     "requires_auth": {
                       "type": "boolean"
                     },
+                    "requires_https": {
+                      "type": "boolean"
+                    },
                     "supported": {
                       "type": "boolean"
                     }
@@ -6381,6 +6500,9 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
+                        "requires_https": {
+                          "type": "boolean"
+                        },
                         "supported": {
                           "type": "boolean"
                         }
@@ -6832,6 +6954,9 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
+                        "requires_https": {
+                          "type": "boolean"
+                        },
                         "supported": {
                           "type": "boolean"
                         }
@@ -7171,6 +7296,9 @@
                   "requires_auth": {
                     "type": "boolean"
                   },
+                  "requires_https": {
+                    "type": "boolean"
+                  },
                   "supported": {
                     "type": "boolean"
                   }
@@ -7433,6 +7561,28 @@
                 "type": "null"
               }
             ]
+          },
+          "accessReview": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "confirmation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "items",
+              "confirmation"
+            ]
           }
         },
         "required": [
@@ -7546,6 +7696,9 @@
                       }
                     },
                     "requires_auth": {
+                      "type": "boolean"
+                    },
+                    "requires_https": {
                       "type": "boolean"
                     },
                     "supported": {
@@ -9197,6 +9350,10 @@
         "properties": {
           "performBackup": {
             "type": "boolean"
+          },
+          "accessConfirmation": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [

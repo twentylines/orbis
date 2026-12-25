@@ -3,7 +3,7 @@ import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
 import { UnhealthyApp, verifyAppUpdateRuntime } from './app-update-runtime';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { appUpdateInputHash, appUpdateSettings } from '../../apps/app-update-settings';
+import { appUpdateInputHash, appUpdateSettings, keepSavedPasswords } from '../../apps/app-update-settings';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import { AppValidationService } from '../services/app-validation.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
@@ -62,6 +62,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     docker: Dockerode,
     private readonly performBackup: boolean,
     private readonly requestId: string,
+    private readonly accessConfirmation?: string,
   ) {
     super(moduleRef, docker);
   }
@@ -80,6 +81,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     let plan: Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>> | undefined;
     let migrations: AppUpdateMigrations | undefined;
     let runtimeTouched = false;
+    let undoData: (() => Promise<void>) | undefined;
     let recoveryRequired = false;
     let refused: string | undefined;
     let activated = false;
@@ -92,7 +94,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const update = await dockerService.beginStagedAppUpdate(appUrn, this.requestId);
       stage = update;
 
-      await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
+      if (this.accessConfirmation) await marketplace.stageAppUpdate(appUrn, update.targetDirectory, undefined, this.accessConfirmation);
+      else await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
       const [targetInfo, targetSource] = await Promise.all([
         appFilesManager.getInstalledAppInfo(appUrn, update.targetDirectory),
         appFilesManager.getSourceDockerComposeYaml(appUrn, update.targetDirectory),
@@ -101,6 +104,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (!targetInfo || target instanceof type.errors) throw new Error('The target app package is invalid.');
 
       const targetForm = appFormSchema.assert(structuredClone(form));
+      await keepSavedPasswords(targetInfo, targetForm, () => appFilesManager.getAppEnv(appUrn));
       await this.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(appUrn, targetInfo, targetForm, installed.id);
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);
@@ -225,6 +229,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       await this.reportProgress('publishing');
       await this.job?.seal();
+      undoData = await appFilesManager.prepareAppData(appUrn, update.targetDirectory);
       await update.publishTarget();
       if (updateStatus === 'running') {
         recoveryRequired = true;
@@ -271,6 +276,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (recoveryRequired) return { ...(await this.handleAppError(recovery(refused))), ...(activated && { startFailed: true }) };
       try {
         await this.reportProgress('recovering');
+        await undoData?.();
         if (migrations && stage) {
           await rollbackMigratingAppUpdate({ stage, migrations, repository, docker: this.docker, appUrn });
         } else {

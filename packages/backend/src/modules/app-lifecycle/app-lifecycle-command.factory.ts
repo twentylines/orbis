@@ -169,7 +169,7 @@ export class AppLifecycleCommandFactory {
       case 'generate_env':
         return new GenerateAppEnvCommand(this.moduleRef, this.docker, eventData.settingsBinding);
       case 'update':
-        return new UpdateAppCommand(this.moduleRef, this.docker, eventData.performBackup, eventData.requestId);
+        return new UpdateAppCommand(this.moduleRef, this.docker, eventData.performBackup, eventData.requestId, eventData.accessConfirmation);
       default:
         throw new Error(`Unknown command: ${command}`);
     }

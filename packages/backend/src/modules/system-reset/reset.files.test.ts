@@ -43,6 +43,7 @@ const keys = { change: vi.fn() };
 const sessions = { destroyAllSessionsByUserId: vi.fn() };
 const automatic = { resetOrbisPreferences: vi.fn() };
 const lifecycle = { resetInventory: vi.fn(), eraseResetApps: vi.fn() };
+const assistant = { forget: vi.fn() };
 const passkeys = { verifySensitive: vi.fn(), sensitiveOptions: vi.fn() };
 const transaction = vi.fn();
 
@@ -70,7 +71,7 @@ function build(
     transaction,
   };
   return new ResetService(
-    ...([config, db, auth, passkeys, keys, sessions, cluster, sync, automatic, lifecycle, users] as unknown as ConstructorParameters<
+    ...([config, db, auth, passkeys, keys, sessions, cluster, sync, automatic, lifecycle, users, assistant] as unknown as ConstructorParameters<
       typeof ResetService
     >),
   );
@@ -198,8 +199,12 @@ it('keeps account security, installed app data, app configs and host trust while
 
 it('removes the accounts, their sign-ins and their passkeys, and leaves apps alone', async () => {
   const widget = await file('state/widgets/own/clock.json');
+  const conversation = await file('state/assistant/one.json');
+  assistant.forget.mockImplementation(async () => expect(await fs.readFile(conversation, 'utf8')).toBe('unchanged'));
   (await service.accept(request, body('remove'))).start();
   await complete();
+  expect(assistant.forget).toHaveBeenCalledOnce();
+  await expect(fs.stat(conversation)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(records).toEqual([]);
   expect(sessions.destroyAllSessionsByUserId).toHaveBeenCalledWith(7);
   expect(keys.change).toHaveBeenCalledOnce();

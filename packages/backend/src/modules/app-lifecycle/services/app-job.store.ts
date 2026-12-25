@@ -28,7 +28,12 @@ const jobRecordSchema = type({
 export type AppJobRecord = typeof jobRecordSchema.infer;
 export const jobStoreError = () => new Error('The app operation record could not be verified. Review the operation before retrying.');
 export function jobInputHash(event: AppEvent & { command: 'backup' | 'update' }) {
-  const body = canonicalJson({ form: event.form, ...(event.command === 'update' ? { performBackup: event.performBackup } : {}) });
+  const body = canonicalJson({
+    form: event.form,
+    ...(event.command === 'update'
+      ? { performBackup: event.performBackup, ...(event.accessConfirmation && { accessConfirmation: event.accessConfirmation }) }
+      : {}),
+  });
   if (!body || Buffer.byteLength(body) > 2 * 1024 * 1024) throw jobStoreError();
   return sha256Hex(body);
 }
