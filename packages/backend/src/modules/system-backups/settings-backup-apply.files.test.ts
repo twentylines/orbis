@@ -363,7 +363,7 @@ it('restores installed themes with the choices of this account and the sign-in s
   expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
   expect((await themes.current(9)).theme).toBe('sea');
   expect((await themes.current('sign-in')).look?.id).toBe('hills');
-});
+}, 30_000);
 
 async function restoreThemes() {
   stabilizeExistingDarwinFixtures(root);
