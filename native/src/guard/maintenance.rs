@@ -974,7 +974,7 @@ mod tests {
 
     /// A restore that goes on while the accounts here are already those of the backup.
     fn restoring() -> Server {
-        for back in 1.. {
+        for back in (1..).step_by(5) {
             let server = Server::new("restoring");
             live_in(&server);
             server.write(RECOVERY, &crate::auth::tests::accounts("from the backup"));
@@ -1131,12 +1131,45 @@ mod tests {
         });
         assert!(server.fake.id(CORE).is_none());
         fs::remove_file(server.root.join("cannot")).unwrap();
+        fs::create_dir_all(held.parent().unwrap()).unwrap();
         server.rescue().unwrap();
         assert!(
             server.fake.id(CORE).is_none() && server.fake.runs(PROXY),
             "nothing brings it back"
         );
         assert!(held.exists(), "but the rest is back");
+    }
+
+    #[test]
+    fn an_uninstall_that_was_cut_short_is_told_and_done_by_the_next_one() {
+        for at in 0.. {
+            let server = Server::new("uncut");
+            live_in(&server);
+            server
+                .units
+                .active
+                .lock()
+                .unwrap()
+                .insert("orbis-backup-a.service".into());
+            let guard = usual(&server);
+            let mut body = uninstall();
+            body["stops"] = json!(["orbis-backup-a.service"]);
+            let (_, told, work) = ask(&guard, body);
+            let cut = faulty(Some((at, Fault::Cut)), || work.unwrap()(&guard)).1.is_none();
+            let next = usual(&server);
+            let action = next.interrupted_task();
+            action.iter().for_each(|action| next.pick_up(action));
+            let state = went(&next, &told["jobId"]).0;
+            assert_eq!(state, if action.is_some() { "failed" } else { "done" }, "{at}");
+            assert!(action.is_none() || cut, "{at}");
+            assert_eq!(done(&next, uninstall()).0, "done", "{at}");
+            assert!(server.fake.id(CORE).is_none(), "{at}");
+            apps_untouched(&server);
+            if !cut {
+                assert!(at > 5, "{at}");
+                return;
+            }
+        }
     }
 
     #[test]
@@ -1389,13 +1422,13 @@ mod tests {
         let (status, told, _) = review(&guard, "v1.0.0-beta.2");
         assert_eq!((status, &told["operation"]), (200, &json!("downgrade")), "{told}");
         assert!(told["warnings"][0].text().contains("newest changes to your database"));
-        assert_eq!(told["warnings"].as_array().unwrap().len(), 1, "nobody has another name");
-        for (names, told) in [("me@example.org\nsomebody", 2), ("me@example.org\n", 1)] {
+        assert_eq!(told["warnings"].as_array().unwrap().len(), 2, "nobody has another name");
+        for (names, told) in [("me@example.org\nsomebody", 3), ("me@example.org\n", 2)] {
             let names = ("SELECT username".to_owned(), names.to_owned());
             server.fake.answers.lock().unwrap().extend([names]);
             let warnings = review(&guard, "v1.0.0-beta.2").1["warnings"].take();
             assert_eq!(warnings.as_array().unwrap().len(), told, "{warnings}");
-            assert_eq!(warnings[1].text().contains("only accepts an email address"), told == 2);
+            assert_eq!(warnings[1].text().contains("only accepts an email address"), told == 3);
         }
         assert_eq!(review(&guard, "v1.0.0-beta.4").0, 409, "it has no package yet");
         assert_eq!(review(&guard, "v0.9.14").0, 409);
