@@ -2,8 +2,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
-import { UUID_V4, isRecord } from '@/common/values';
+import { SHA256, UUID_V4, isRecord } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
+import type { Effect } from '../agent-access/agent-effects';
 import type { AssistantConversation } from '@runtipi/common/schemas/assistant';
 
 export const maximumConversation = 1024 * 1024;
@@ -13,9 +14,17 @@ export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
   /** What each open suggestion would do. Only the server ever reads this. */
-  suggestions: Record<string, { tool: string; input: Record<string, unknown> }>;
+  suggestions: Record<string, { tool: string; input: Record<string, unknown>; effects: Effect[]; era: string }>;
 };
-type Settings = { version: 1; enabled: boolean; program: string | null };
+/** The installation that a person allowed, down to the exact file. */
+export type ChosenProgram = { id: string; sha256: string };
+type Settings = {
+  version: 1;
+  /** New each time it is switched on, and gone when it is off. A suggestion counts only in its own era. */
+  era: string | null;
+  program: string | null;
+  chosen: Record<string, ChosenProgram>;
+};
 
 const isConversation = (value: unknown): value is SavedConversation =>
   isRecord(value) &&
@@ -33,21 +42,35 @@ export class AssistantStore {
   private folder = () => path.join(this.state(), 'assistant');
   private file = (id: string) => path.join(this.folder(), `${id}.json`);
 
-  async settings(): Promise<Settings> {
+  /** Waits for a write in progress, because a file that is just being replaced counts as unsafe to read. */
+  settings = () => this.writes.run('settings', () => this.load());
+
+  private async load(): Promise<Settings> {
     const file = await readPrivateFile(path.join(this.state(), 'assistant.json'), { maximum: 4096 }).catch(absent);
     const saved: unknown = file ? JSON.parse(file.bytes.toString()) : null;
-    if (!isRecord(saved)) return { version: 1, enabled: false, program: null };
-    return { version: 1, enabled: saved.enabled === true, program: typeof saved.program === 'string' ? saved.program : null };
+    const { era, program, chosen } = isRecord(saved) ? saved : {};
+    return {
+      version: 1,
+      era: typeof era === 'string' && UUID_V4.test(era) ? era : null,
+      program: typeof program === 'string' ? program : null,
+      chosen: Object.fromEntries(
+        Object.entries(isRecord(chosen) ? chosen : {}).flatMap(([kind, one]) =>
+          isRecord(one) && typeof one.id === 'string' && typeof one.sha256 === 'string' && SHA256.test(one.sha256)
+            ? [[kind, { id: one.id, sha256: one.sha256 }]]
+            : [],
+        ),
+      ),
+    };
   }
 
-  change(edit: Partial<Omit<Settings, 'version'>>) {
+  change(edit: (saved: Settings) => Partial<Omit<Settings, 'version'>> | null) {
     return this.writes.run('settings', async () => {
-      const next = { ...(await this.settings()), ...edit };
-      await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(next));
+      const saved = await this.load();
+      const next = edit(saved);
+      if (next) await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify({ ...saved, ...next }));
     });
   }
 
-  /** Waits for a write in progress, because a file that is just being replaced counts as unsafe to read. */
   read(id: string, userId: number): Promise<SavedConversation | null> {
     if (!UUID_V4.test(id)) return Promise.resolve(null);
     return this.writes.run(id, async () => {

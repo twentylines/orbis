@@ -1,6 +1,7 @@
 import type { AssistantAction, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { isRecord } from '@/common/values';
-import type { ToolInput } from '../agent-access/agent-input';
+import { shown } from '../agent-access/agent-effects';
+import { hideCredentials } from '../agent-access/agent-secrets';
 import { agentTools } from '../agent-access/agent-tools';
 import type { SavedConversation } from './assistant-store';
 
@@ -19,14 +20,17 @@ export const programs: Record<string, { name: string; company: string }> = {
   codex: { name: 'Codex', company: 'OpenAI' },
 };
 
+/** What a person needs to know about one AI tool on this server. */
 export const programHint = (state: AssistantProgram['state'], name: string, account?: string, reason?: string) => {
   switch (state) {
     case 'ready':
-      return `Uses the account of ${account}.`;
+      return `Uses the installation and sign-in of ${account}.`;
+    case 'found':
+      return reason || `Belongs to ${account}. Answers would use the sign-in and limits of ${account}.`;
     case 'missing':
       return '';
     case 'blocked':
-      return reason || `Orbis cannot lock ${name} in on this server, so it is not offered.`;
+      return reason || `Orbis cannot lock ${name} in on this server, so it is not used.`;
     default:
       if (reason === 'root') return `Only root is signed in, and Orbis never runs ${name} as root. Sign in with a normal account.`;
       return account
@@ -59,26 +63,6 @@ export function programProblem(kind: string, name: string, said?: string) {
   }
 }
 
-const label = (name: string) => {
-  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').replaceAll('_', ' ');
-  return /^[A-Z0-9 ]+$/.test(words) ? name : words[0]?.toUpperCase() + words.slice(1).toLowerCase();
-};
-const shown = (value: unknown): string => {
-  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
-  if (Array.isArray(value)) return value.map(shown).join(', ');
-  return isRecord(value) ? JSON.stringify(value, null, 2) : String(value);
-};
-
-/** Made by the server from what would really be sent, never from the words of the AI. */
-export function describeInput(input: Record<string, unknown>, fields: ToolInput = {}): AssistantAction['details'] {
-  return Object.entries(input).flatMap(([name, value]) => {
-    if (value === undefined || name === 'plan' || name === 'review') return [];
-    if (fields[name]?.type === 'object' && isRecord(value))
-      return Object.entries(value).map(([key, one]) => ({ label: label(key), value: shown(one) }));
-    return [{ label: label(name), value: shown(value) }];
-  });
-}
-
 /** Names what it is about: "Restart an app" becomes "Restart Jellyfin". */
 const about = (title: string, name?: string) => {
   if (!name) return title;
@@ -87,27 +71,31 @@ const about = (title: string, name?: string) => {
 };
 
 export function describeAction(tool: string, input: Record<string, unknown>, name?: string) {
-  const { title = tool, input: fields } = agentTools[tool] ?? {};
+  const { title = tool } = agentTools[tool] ?? {};
   const action = typeof input.action === 'string' ? input.action : undefined;
-  if (!action || !title.startsWith('Start, stop or restart ')) return { title: about(title, name), details: describeInput(input, fields) };
-  const { action: _, ...rest } = input;
-  return {
-    title: about(title.replace('Start, stop or restart', action[0]?.toUpperCase() + action.slice(1)), name),
-    details: describeInput(rest, fields),
-  };
+  const does = action ? title.replace('Start, stop or restart', action[0]?.toUpperCase() + action.slice(1)) : title;
+  return about(does, name);
 }
 
 /** What a review found. The confirmation shows it, because the plan itself is only a number. */
 export function describeReview(tool: string, input: Record<string, unknown>, value: Record<string, unknown>): AssistantAction['details'] {
   const names = (list: unknown, key = 'name') =>
     Array.isArray(list) ? list.flatMap((one) => (isRecord(one) && one[key] ? [String(one[key])] : [])) : [];
-  if (tool === 'review_system_updates') return [{ label: 'Packages', value: names(value.operations).join(', ') || shown(input.packages) }];
+  if (tool === 'review_system_updates') {
+    const packages = (Array.isArray(value.operations) ? value.operations : []).filter(isRecord);
+    const listed = (action: string) =>
+      packages.flatMap((one) => (one.action === action ? [`${one.name} ${one.candidateVersion ?? ''}`.trim()] : [])).join(', ') || 'None';
+    return [
+      { label: 'Updated packages', value: listed('upgrade') },
+      { label: 'New packages', value: listed('install') },
+    ];
+  }
   if (tool === 'review_orbis_update') return [{ label: 'Version', value: shown(input.tag) }];
   if (tool !== 'review_docker_app_removal') return [];
   const app = isRecord(value.app) ? value.app : {};
   return [
     { label: 'App', value: String(app.name) },
-    { label: 'Containers', value: names(app.containers).join(', ') },
+    { label: 'Containers that are deleted', value: names(app.containers).join(', ') },
     { label: 'Data that stays', value: names(value.storage).join(', ') || 'None' },
   ];
 }
@@ -130,7 +118,8 @@ export function question(conversation: Pick<SavedConversation, 'messages'>) {
         if (part.type === 'text') return [part.text];
         if (part.type === 'tool') return [];
         const details = part.details.map((detail) => `${detail.label}: ${detail.value}`).join('; ');
-        return [`[Suggested: ${part.title}. ${details}. Outcome: ${outcomes[part.state]}${part.result ? `: ${part.result.slice(0, 2000)}` : ''}]`];
+        const result = part.result ? `: ${part.result.slice(0, 2000)}` : '';
+        return [hideCredentials(`[Suggested: ${part.title}. ${details}. Outcome: ${outcomes[part.state]}${result}]`)];
       })
       .join('\n\n');
     return { from: role === 'person' ? 'user' : 'you', text };

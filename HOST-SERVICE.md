@@ -33,7 +33,13 @@ Shutdown and restart always win. They end a stuck update or command instead of w
 
 ## Ask Orbis
 
-Ask Orbis uses Claude Code or Codex if it is installed on this server and someone is signed in to it. It is off until you switch it on under Settings, Integrations. Host starts the tool for one answer, as the account that is signed in and never as root, and it ends with the answer. The tool sees no files, commands or web pages of this server, only what Orbis shows it, and it changes nothing until you confirm it. Your questions and what it looks up go to the company behind the tool. If Host cannot lock a tool in, it does not start it.
+Ask Orbis uses Claude Code or Codex if it is installed on this server and someone is signed in to it. It is off until you switch it on under Settings, Integrations. While it is off, Orbis neither looks for these tools nor starts them, and switching it off ends answers, keys and open suggestions.
+
+You choose whose tool answers. Orbis lists the accounts that have one and never picks one by itself. It accepts a tool only if an administrator installed it for everyone, or if its file matches the checksum that its maker publishes for that version. It remembers the file and checks again when it changes, so the tool can update itself, but nothing else can take its place. This check needs the internet.
+
+Host starts the tool for one answer, as the account you chose and never as root, and it ends with the answer. The tool runs in an empty home that disappears afterwards, with only its own sign-in in it. If the tool renews that sign-in, Host checks the new one and saves it for the account. The tool has no network of its own: it reaches Orbis and the addresses of its company through Host, and nothing else on the server, your network or the internet. If Host cannot lock a tool in like this, it does not start it.
+
+The tool sees only what Orbis shows it, without passwords and without the secret parts of addresses. It changes nothing until you confirm it, and the confirmation lists everything that would happen, including the settings that nobody named. Your questions and what it looks up go to the company behind the tool. AI apps that you connect with a key cannot use the parts that need such a confirmation.
 
 ## Sentinel
 

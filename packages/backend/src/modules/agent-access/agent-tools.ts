@@ -1,6 +1,7 @@
 import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
+import type { FormField } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
@@ -25,6 +26,8 @@ type Tool = {
   destructive?: boolean;
   /** Whether it only makes the plan that another tool carries out. */
   prepares?: boolean;
+  /** Only for Ask Orbis, where a person confirms each change. Keys of other AI apps were given without it. */
+  inside?: boolean;
   run: (input: Input, context: Context) => Promise<unknown>;
 };
 
@@ -37,7 +40,7 @@ const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id 
 const plan = { type: 'string', maxLength: 128, description: 'planId from the review' } as const;
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Daily time as HH:MM in the server time zone' } as const;
 
-const generalSettings: ToolInput = {
+export const generalSettings: ToolInput = {
   timeZone: { type: 'string', maxLength: 64, description: 'Such as Europe/Paris' },
   guestDashboard: { type: 'boolean', description: 'Shows chosen apps to visitors who are not signed in' },
   backupBeforeAppUpdate: { type: 'boolean' },
@@ -46,7 +49,7 @@ const generalSettings: ToolInput = {
   advancedSettings: { type: 'boolean', description: 'Shows the advanced options of apps' },
 };
 
-const settingNames = [
+export const settingNames = [
   'port',
   'openPort',
   'exposed',
@@ -62,13 +65,14 @@ const settings = {
   description: `Values by name. Orbis settings are ${settingNames.join(', ')}. Everything else must be a field listed for the app by get_app.`,
 } as const;
 
-type InstalledApp = { app: Input | null; info: Input & { form_fields?: { env_variable: string; type: string }[] }; metadata: Input };
-const readApp = async (api: AgentApi, urn: unknown) => (await api.get('/apps/:urn', { urn })) as InstalledApp;
+export type AppField = Partial<FormField> & Pick<FormField, 'env_variable' | 'type'>;
+export type InstalledApp = { app: Input | null; info: Input & { form_fields?: AppField[] }; metadata: Input };
+export const readApp = async (api: AgentApi, urn: unknown) => (await api.get('/apps/:urn', { urn })) as InstalledApp;
 
-const pick = (value: unknown, keys: readonly string[]) =>
+export const pick = (value: unknown, keys: readonly string[]) =>
   isRecord(value) ? Object.fromEntries(keys.filter((key) => value[key] !== undefined && value[key] !== null).map((key) => [key, value[key]])) : {};
 
-function requireKnownSettings(values: unknown, info: InstalledApp['info']) {
+export function requireKnownSettings(values: unknown, info: InstalledApp['info']) {
   const known = new Set<string>([...settingNames, ...(info.form_fields ?? []).map((field) => field.env_variable)]);
   const given = isRecord(values) ? values : {};
   for (const [name, value] of Object.entries(given)) {
@@ -100,7 +104,7 @@ function summary({ app: installed, info, metadata }: InstalledApp) {
 }
 
 type DockerApp = { id: string; name: string; powerKey?: string; containers: { id: string; name: string }[] };
-async function readDockerApp(api: AgentApi, id: unknown) {
+export async function readDockerApp(api: AgentApi, id: unknown) {
   const { apps } = (await api.get('/docker-apps')) as { apps: DockerApp[] };
   const found = apps.find((item) => item.id === id);
   if (!found) throw new ToolError('This Docker app is no longer there. Read list_docker_apps again.');
@@ -119,6 +123,22 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
   }
 }
 
+export async function readSettings(api: AgentApi) {
+  const answer = (await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' })) as { userSettings: Input };
+  return answer.userSettings;
+}
+
+/** The settings of an app as they would be saved with these changes. */
+export async function changedSettings(input: Input, api: AgentApi) {
+  const { app: installed, info } = await readApp(api, input.app);
+  if (!installed) throw new ToolError('This app is not installed.');
+  const changes = requireKnownSettings(input.settings, info);
+  if (!Object.keys(changes).length) throw new ToolError('Name at least one setting to change.');
+  const config = isRecord(installed.config) ? installed.config : {};
+  const saved: Input = { ...pick(installed, settingNames), ...pick(config, Object.keys(config)) };
+  return { info, saved, next: { ...saved, ...changes } as Input };
+}
+
 /** The name of what a change is about, so that a person never has to recognise an id. */
 export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: string; app?: string } | undefined> {
   const named = (name: unknown, app?: string) => {
@@ -129,12 +149,37 @@ export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: st
     return text ? { name: text, ...(app ? { app } : {}) } : undefined;
   };
   if (typeof input.app === 'string') return named((await readApp(api, input.app)).info.name, input.app);
-  if (typeof input.id === 'number') {
-    const { links } = (await api.get('/links')) as { links: { id: number; title: string }[] };
-    return named(links.find((link) => link.id === input.id)?.title);
-  }
+  if (typeof input.id === 'number') return named((await readLink(input.id, api)).title);
   if (typeof input.id === 'string') return named((await readDockerApp(api, input.id)).name);
   return undefined;
+}
+
+type SavedLink = {
+  id: number;
+  title: string;
+  url: string;
+  description?: string | null;
+  iconUrl?: string | null;
+  isVisibleOnGuestDashboard?: boolean;
+};
+export async function readLink(id: unknown, api: AgentApi) {
+  const { links } = (await api.get('/links')) as { links: SavedLink[] };
+  const found = links.find((link) => link.id === id);
+  if (!found) throw new ToolError('This link is no longer there. Read list_links again.');
+  return found;
+}
+
+export async function changedLink({ id, title, url, description, icon_url, on_guest_dashboard }: Input, api: AgentApi) {
+  const saved = id === undefined ? undefined : await readLink(id, api);
+  const next = {
+    title: title ?? saved?.title,
+    url: url ?? saved?.url,
+    description,
+    iconUrl: icon_url,
+    isVisibleOnGuestDashboard: on_guest_dashboard,
+  };
+  if (!next.title || !next.url) throw new ToolError('A new link needs a title and a url.');
+  return { saved, next };
 }
 
 export const startedAsTask = 'Started as a task.';
@@ -334,18 +379,17 @@ export const agentTools: Record<string, Tool> = {
 
   get_settings: {
     access: 'view',
+    inside: true,
     title: 'Settings',
     description: 'General Orbis settings, how apps are backed up before updates, and the update channel.',
     run: async (_input, { api }) => {
-      const [{ userSettings }, channel] = (await Promise.all([
-        api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' }),
-        api.get('/system/orbis-release-channels'),
-      ])) as [{ userSettings: Input }, { current: string }];
-      return { ...pick(userSettings, Object.keys(generalSettings)), updateChannel: channel.current === 'nightly' ? 'preview' : 'stable' };
+      const [saved, channel] = (await Promise.all([readSettings(api), api.get('/system/orbis-release-channels')])) as [Input, { current: string }];
+      return { ...pick(saved, Object.keys(generalSettings)), updateChannel: channel.current === 'nightly' ? 'preview' : 'stable' };
     },
   },
   get_app_automatic_updates: {
     access: 'view',
+    inside: true,
     title: 'Automatic updates of an app',
     description: 'Whether and when one app updates by itself.',
     input: { app },
@@ -394,17 +438,13 @@ export const agentTools: Record<string, Tool> = {
     input: { app, settings },
     required: ['app', 'settings'],
     run: async (input, { api }) => {
-      const { app: installed, info } = await readApp(api, input.app);
-      if (!installed) throw new ToolError('This app is not installed.');
-      const changes = requireKnownSettings(input.settings, info);
-      if (!Object.keys(changes).length) throw new ToolError('Name at least one setting to change.');
-      const config = isRecord(installed.config) ? installed.config : {};
-      const saved = { ...pick(installed, settingNames), ...pick(config, Object.keys(config)) };
-      return started(await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, { ...saved, ...changes }));
+      const { next } = await changedSettings(input, api);
+      return started(await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next));
     },
   },
   control_all_apps: {
     access: 'manage',
+    inside: true,
     title: 'Start, stop or restart all apps',
     description: 'Start, stop or restart every installed app. Follow it with list_tasks.',
     input: { action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
@@ -416,6 +456,7 @@ export const agentTools: Record<string, Tool> = {
   },
   cancel_task: {
     access: 'manage',
+    inside: true,
     title: 'Cancel a task',
     description: 'Cancel an app task that has not started yet or can still be stopped.',
     input: { app, task: { type: 'string', pattern: '^[a-f0-9-]{36}$' } },
@@ -424,6 +465,7 @@ export const agentTools: Record<string, Tool> = {
   },
   skip_app_update: {
     access: 'manage',
+    inside: true,
     title: 'Skip an app update',
     description: 'Stop offering the current update of an app, or offer it again with skip set to false.',
     input: { app, skip: { type: 'boolean' } },
@@ -435,6 +477,7 @@ export const agentTools: Record<string, Tool> = {
   },
   set_app_automatic_updates: {
     access: 'manage',
+    inside: true,
     title: 'Change automatic updates of an app',
     description: 'Let one app update by itself at the shared time, at its own time, or not at all.',
     input: { app, mode: { type: 'string', enum: ['shared time', 'own time', 'off'] }, time },
@@ -447,6 +490,7 @@ export const agentTools: Record<string, Tool> = {
   },
   change_settings: {
     access: 'manage',
+    inside: true,
     title: 'Change settings',
     description: 'Change general Orbis settings from get_settings. What is left out stays as it is.',
     input: generalSettings,
@@ -458,6 +502,7 @@ export const agentTools: Record<string, Tool> = {
   },
   test_drive: {
     access: 'manage',
+    inside: true,
     title: 'Test a drive',
     description: 'Start or stop the self-test of one drive from get_server with drives. Its data is not touched.',
     input: {
@@ -495,7 +540,7 @@ export const agentTools: Record<string, Tool> = {
   save_link: {
     access: 'manage',
     title: 'Add or change a link',
-    description: 'Add a link to the dashboard, or change the one with this id.',
+    description: 'Add a link to the dashboard with a title and url, or change the one with this id. What is left out stays as it is.',
     input: {
       id: { type: 'integer', minimum: 1 },
       title: { type: 'string', maxLength: 20 },
@@ -504,10 +549,9 @@ export const agentTools: Record<string, Tool> = {
       icon_url: { type: 'string', maxLength: 2048 },
       on_guest_dashboard: { type: 'boolean' },
     },
-    required: ['title', 'url'],
-    run: async ({ id, title, url, description, icon_url, on_guest_dashboard }, { api }) => {
-      const body = { title, url, description, iconUrl: icon_url, isVisibleOnGuestDashboard: on_guest_dashboard };
-      return id === undefined ? api.post('/links', {}, body) : api.patch('/links/:id', { id }, body);
+    run: async (input, { api }) => {
+      const { next } = await changedLink(input, api);
+      return input.id === undefined ? api.post('/links', {}, next) : api.patch('/links/:id', { id: input.id }, next);
     },
   },
   remove_link: {
@@ -549,7 +593,7 @@ export const agentTools: Record<string, Tool> = {
         });
       }
       if (input.system !== undefined || input.system_time !== undefined) {
-        const saved = (await api.get('/host-updates/automatic/system')) as { enabled: boolean };
+        const { settings: saved } = (await api.get('/host-updates/automatic/system')) as { settings: { enabled: boolean } };
         result.automaticSystem = await api.put('/host-updates/automatic/system', undefined, {
           enabled: input.system ?? saved.enabled,
           ...(input.system_time === undefined ? {} : { schedule: { time: input.system_time } }),
@@ -592,6 +636,7 @@ export const agentTools: Record<string, Tool> = {
   },
   create_custom_app: {
     access: 'full',
+    inside: true,
     title: 'Create a custom app',
     description: 'Add an own app from a Compose file in the format that Orbis uses for apps. Install it afterwards with install_app.',
     input: {

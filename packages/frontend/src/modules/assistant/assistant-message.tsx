@@ -25,8 +25,9 @@ function Action({ action, pending, onDecide, onLeave }: { action: AssistantActio
       </div>
       {details.length ? (
         <dl>
-          {details.map(({ label, value }) => (
-            <div key={label}>
+          {details.map(({ label, value }, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
+            <div key={index}>
               <dt>{label}</dt>
               <dd tabIndex={value.length > 400 ? 0 : undefined}>{value}</dd>
             </div>

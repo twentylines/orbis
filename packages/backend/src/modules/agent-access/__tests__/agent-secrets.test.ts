@@ -1,13 +1,31 @@
 import { expect, it } from 'vitest';
 import { apiPath } from '../agent-api';
 import { checkInput } from '../agent-input';
-import { hideSecretLines, hideSecretsDeep, hideSecretSettings, restoreSecretLines } from '../agent-secrets';
+import { hideCredentials, hideSecretLines, hideSecretsDeep, hideSecretSettings, restoreSecretLines } from '../agent-secrets';
 
 it('hides settings by declared type and by name, and leaves the rest readable', () => {
   expect(
     hideSecretSettings({ PIN: 'a', API_TOKEN: 'b', USER: 'c', EMPTY_PASSWORD: '', port: 80 }, [{ env_variable: 'PIN', type: 'password' }]),
   ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '', port: 80 });
   expect(hideSecretsDeep({ a: [{ password: 'x', name: 'y' }], seed: 1 })).toEqual({ a: [{ password: '[hidden]', name: 'y' }], seed: 1 });
+});
+
+it.each([
+  ['https://me:pw@nas.test/a', 'https://[hidden]@nas.test/a'],
+  ['https://token@nas.test', 'https://[hidden]@nas.test'],
+  ['postgres://me:p/w?x@db:5432/orbis', 'postgres://[hidden]@db:5432/orbis'],
+  ['See https://nas.test:8443/view?token=abc&x=1 now', 'See https://nas.test:8443/view?[hidden] now'],
+  ['https://nas.test/#access=abc', 'https://nas.test/#[hidden]'],
+  ['https://discord.test/api/webhooks/1234/aB3dE6gH9jK2mN5pQ8sT', 'https://discord.test/api/webhooks/1234/[hidden]'],
+  ['https://hc.test/ping/3f2b8c1e-0a1b-4c2d-8e3f-1234567890ab', 'https://hc.test/ping/[hidden]'],
+  ['GET /api/x?api_key=abc&page=2', 'GET /api/x?api_key=[hidden]&page=2'],
+  ['https://github.com/ibuildthecloud/some-app-with-a-long-name-2', 'https://github.com/ibuildthecloud/some-app-with-a-long-name-2'],
+  ['https://medium.test/@author/post', 'https://medium.test/@author/post'],
+  ['nginx:1.27@sha256:abc // plain text', 'nginx:1.27@sha256:abc // plain text'],
+])('keeps the place and hides the secret of %s', (text, hidden) => {
+  expect(hideCredentials(text)).toBe(hidden);
+  expect(hideCredentials(hidden)).toBe(hidden);
+  expect(hideSecretsDeep([{ url: text }])).toEqual([{ url: hidden }]);
 });
 
 it('hides secret lines and puts them back after an edit', () => {

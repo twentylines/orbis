@@ -20,6 +20,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AgentAccessController } from '../agent-access.controller';
 import { AgentKeysService } from '../agent-keys.service';
+import { agentTools } from '../agent-tools';
 import { agentTickets } from '../agent-tickets';
 import { McpController } from '../mcp.controller';
 import { McpService } from '../mcp.service';
@@ -162,6 +163,18 @@ it('offers only the tools of the granted access and refuses the others', async (
   expect(received).not.toHaveBeenCalled();
   expect((await call(full, 'uninstall_app', { app: 'demo:store' })).text).toContain('task-2');
   expect(received).toHaveBeenCalledWith({ removeBackups: false });
+});
+
+it('gives existing keys nothing of what only Ask Orbis may do', async () => {
+  const { key } = await keys.create(user, 'Claude', 'full', 30);
+  const list = (await (await send(key, request('tools/list'))).json()) as { result: { tools: { name: string }[] } };
+  const inside = Object.entries(agentTools).flatMap(([name, tool]) => (tool.inside ? [name] : []));
+  expect(inside).toEqual(expect.arrayContaining(['change_settings', 'get_settings', 'test_drive', 'create_custom_app', 'control_all_apps']));
+  expect(list.result.tools.filter(({ name }) => inside.includes(name))).toEqual([]);
+  for (const name of inside)
+    expect(await (await send(key, request('tools/call', { name, arguments: {} }))).json()).toMatchObject({
+      error: { message: expect.stringContaining('no tool named') },
+    });
 });
 
 it('hides secrets from the AI app', async () => {

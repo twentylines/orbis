@@ -27,16 +27,38 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AssistantController } from '../assistant.controller';
 import { AssistantService } from '../assistant.service';
+import { describeReview } from '../assistant-text';
 
 const received = vi.fn();
+const realFetch = globalThis.fetch;
 
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
-    if (urn !== 'photos:store') throw new NotFoundException();
-    return { app: null, info: { urn, name: 'Photos\n of   mine' }, metadata: {} };
+    if (urn !== 'photos:store' && urn !== 'music:store') throw new NotFoundException();
+    return {
+      app: urn === 'music:store' ? null : installed,
+      info: { urn, name: urn === 'photos:store' ? 'Photos\n of   mine' : 'Music', version: '2.1', port: 8300, form_fields: fields },
+      metadata: { latestVersion: 2 },
+    };
+  }
+
+  @Get('app-context')
+  settings() {
+    return { userSettings: { localDomain: 'home.test', maxBackups: 3 } };
+  }
+
+  @Get('links')
+  links() {
+    return { links: [{ id: 1, title: 'Camera', url: 'https://me:hunter2@cam.test/hook/Ab3dEf6hIj9lMn2pQr5t?token=abc#x' }] };
+  }
+
+  @Post('app-lifecycle/:urn/install')
+  install(@Param('urn') urn: string, @Body() body: unknown) {
+    received(urn, body);
+    return { requestId: 'task-3' };
   }
 
   @Post('app-lifecycle/:urn/:action')
@@ -63,7 +85,7 @@ class DashboardRoutes {
   }
 }
 
-type Question = { program: string; key: string; rules: string; question: string };
+type Question = { program: string; sha256: string; key: string; rules: string; question: string };
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
 const user = { id: 3, username: 'me', password: 'hash', operator: true };
@@ -73,24 +95,56 @@ let base: string;
 let host: http.Server;
 let program: Program;
 let questions: Question[];
+let installed: Record<string, unknown> | null;
+let fields: unknown[];
+let hash: string;
+let everyone: boolean;
+let published: string[];
+let asked: string[];
+let operator: boolean;
 const docker = mock<DockerService>();
 const session = { cookie: 'session=browser' };
 
 beforeEach(async () => {
   received.mockReset();
   questions = [];
+  installed = { status: 'running', version: 1, config: {} };
+  fields = [];
+  hash = 'a'.repeat(64);
+  everyone = false;
+  published = [hash];
+  asked = [];
+  operator = true;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (!url.startsWith('https://')) return realFetch(input, init);
+    asked.push(url);
+    if (!published.length) throw new Error('offline');
+    const [checksum] = published;
+    return Response.json({ platforms: { [`linux-${process.arch}`]: { checksum } } });
+  });
   program = async (_question, say) => say({ done: true });
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-assistant-'));
   await fs.mkdir(path.join(folder, 'state'));
   host = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    asked.push(String(request.url));
+    if (request.url === '/v1/assistant/identify') {
+      response.end(JSON.stringify({ account: 'anna', sha256: hash, version: '2.1.9', everyone }));
+      return;
+    }
+    if (request.url === '/v1/assistant/check') {
+      response.end(JSON.stringify({ state: 'ready', reason: '' }));
+      return;
+    }
     if (request.url === '/v1/assistant') {
       response.end(
         JSON.stringify({
           programs: [
-            { id: 'claude:anna', program: 'claude', account: 'anna', state: 'ready' },
-            { id: 'codex', program: 'codex', state: 'signed-out', reason: 'root' },
+            { id: 'claude:anna', program: 'claude', account: 'anna' },
+            { id: 'claude:ben', program: 'claude', account: 'ben' },
+            { id: 'codex', program: 'codex', reason: 'root' },
           ],
         }),
       );
@@ -110,7 +164,7 @@ beforeEach(async () => {
   const config = mock<ConfigurationService>();
   config.get.mockImplementation((key) => fromAny(key === 'directories' ? { dataDir: folder } : undefined));
   const users = mock<UserRepository>();
-  users.getUserById.mockResolvedValue(fromPartial(user));
+  users.getUserById.mockImplementation(async () => fromPartial({ ...user, operator }));
   users.getUserDtoById.mockResolvedValue(fromPartial(user));
   const cache = mock<CacheService>();
   cache.get.mockImplementation((key) => (key === 'session:browser' ? '3' : undefined));
@@ -149,6 +203,7 @@ afterEach(async () => {
   host.closeAllConnections();
   await new Promise((resolve) => host.close(resolve));
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   await fs.rm(folder, { recursive: true });
 });
@@ -169,7 +224,11 @@ const use = async (key: string, name: string, input: unknown = {}) => {
   const { result } = (await response.json()) as { result: { isError?: boolean; content: { text: string }[] } };
   return { status: 200, text: result.content[0]?.text ?? '', error: result.isError === true };
 };
-const enable = () => send('PUT', '', { enabled: true });
+const choose = (id: string, use = true) => send('PUT', '/programs', { program: id, use });
+const enable = async () => {
+  await send('PUT', '', { enabled: true });
+  return choose('claude:anna');
+};
 const ask = async (text: string, conversation?: string) =>
   (await (
     await send('POST', '/messages', { text, program: 'claude:anna', ...(conversation ? { conversation } : {}) })
@@ -186,19 +245,75 @@ const decide = (id: string, action: string, confirm: boolean, headers = session 
   send('POST', `/conversations/${id}/actions/${action}`, { confirm }, headers);
 
 it('is off until a signed-in person switches it on', async () => {
-  expect(await (await send('GET', '')).json()).toMatchObject({
-    enabled: false,
-    programs: [
-      { id: 'claude:anna', name: 'Claude Code', company: 'Anthropic', state: 'ready' },
-      { id: 'codex', state: 'signed-out', hint: expect.stringContaining('never runs Codex as root') },
-    ],
-  });
+  expect(await (await send('GET', '')).json()).toEqual({ enabled: false, program: null, programs: [] });
+  expect(await (await send('GET', '/enabled')).json()).toEqual({ enabled: false });
+  expect((await choose('claude:anna')).status).toBe(409);
   expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(409);
   expect(questions).toHaveLength(0);
   const own = { authorization: agentTickets.issue(3, 'PUT', '/api/assistant') };
   expect((await send('PUT', '', { enabled: true }, own)).status).toBe(403);
-  expect((await enable()).status).toBe(200);
-  expect(await (await send('GET', '')).json()).toMatchObject({ enabled: true });
+  expect(asked).toEqual([]);
+  expect((await send('PUT', '', { enabled: true })).status).toBe(200);
+  expect(await (await send('GET', '/enabled')).json()).toEqual({ enabled: true });
+  expect(asked).toEqual([]);
+});
+
+it('never picks the program of an account by itself', async () => {
+  await send('PUT', '', { enabled: true });
+  expect(await (await send('GET', '')).json()).toMatchObject({
+    program: null,
+    programs: [
+      {
+        id: 'claude:anna',
+        name: 'Claude Code',
+        company: 'Anthropic',
+        state: 'found',
+        chosen: false,
+        hint: expect.stringContaining('Belongs to anna'),
+      },
+      { id: 'claude:ben', state: 'found', hint: expect.stringContaining('Belongs to ben') },
+      { id: 'codex', state: 'signed-out', hint: expect.stringContaining('never runs Codex as root') },
+    ],
+  });
+  expect(asked).toEqual(['/v1/assistant']);
+  expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(400);
+  expect(await (await choose('claude:anna')).json()).toMatchObject({
+    programs: [{ id: 'claude:anna', state: 'ready', chosen: true }, { id: 'claude:ben', state: 'found' }, { id: 'codex' }],
+  });
+  await ended((await ask('Hello')).id);
+  expect(questions).toMatchObject([{ program: 'claude:anna', sha256: hash }]);
+  expect((await send('POST', '/messages', { text: 'hi', program: 'claude:ben' })).status).toBe(400);
+  await choose('claude:anna', false);
+  expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(400);
+  expect(questions).toHaveLength(1);
+});
+
+it('gives a conversation only to what the maker published, also after a change', async () => {
+  await send('PUT', '', { enabled: true });
+  published = ['b'.repeat(64)];
+  const refused = await choose('claude:anna');
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ message: expect.stringContaining('not the Claude Code that Anthropic publishes') });
+  published = [];
+  expect(await (await choose('claude:anna')).json()).toMatchObject({ message: expect.stringContaining('Check the internet connection') });
+  published = [hash];
+  expect((await choose('claude:anna')).status).toBe(200);
+  expect(asked.filter((one) => one.startsWith('https:'))).toEqual(
+    Array(3).fill('https://downloads.claude.ai/claude-code-releases/2.1.9/manifest.json'),
+  );
+
+  hash = 'c'.repeat(64);
+  expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'failed', problem: expect.stringContaining('not the Claude Code') });
+  expect(await (await send('GET', '')).json()).toMatchObject({ programs: [{ state: 'blocked', chosen: true }, {}, {}] });
+  expect(questions).toHaveLength(0);
+  published = [hash];
+  expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'done' });
+  expect(questions).toMatchObject([{ sha256: hash }]);
+  published = [];
+  expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'done' });
+  hash = 'd'.repeat(64);
+  everyone = true;
+  expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'done' });
 });
 
 it('streams the answer, remembers it and sends the conversation along', async () => {
@@ -266,7 +381,9 @@ it('an instruction in an app log cannot change anything, even if the AI obeys it
       state: 'waiting',
       details: [
         { label: 'App', value: 'photos:store' },
-        { label: 'Remove backups', value: 'Yes' },
+        { label: 'App data', value: 'Is deleted' },
+        { label: 'Settings', value: 'Are deleted' },
+        { label: 'Backups', value: 'Are deleted' },
       ],
     },
     { title: 'Stop Photos of mine', destructive: false, state: 'waiting', details: [{ label: 'App', value: 'photos:store' }] },
@@ -298,7 +415,7 @@ it('carries out exactly what the person confirms, once', async () => {
 it('keeps both results when two suggestions are confirmed at the same time', async () => {
   await enable();
   program = async ({ key }, say) => {
-    for (const app of ['photos:store', 'music:store']) await use(key, 'control_app', { app, action: 'stop' });
+    for (const action of ['stop', 'restart']) await use(key, 'control_app', { app: 'photos:store', action });
     say({ done: true });
   };
   const { id } = await ask('Stop both');
@@ -306,7 +423,7 @@ it('keeps both results when two suggestions are confirmed at the same time', asy
   await Promise.all(both.map((action) => decide(id, action.id, true)));
   expect(actions(await ended(id))).toMatchObject([
     { title: 'Stop Photos of mine', state: 'done' },
-    { title: 'Stop an app', state: 'done' },
+    { title: 'Restart Photos of mine', state: 'done' },
   ]);
   expect(received).toHaveBeenCalledTimes(2);
   const statuses = await Promise.all(both.map(async (action) => (await decide(id, action.id, true)).status));
@@ -324,6 +441,91 @@ it('forgets a suggestion after an hour', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 });
   expect((await decide(id, String(action?.id), true)).status).toBe(409);
   expect(received).not.toHaveBeenCalled();
+});
+
+it('shows everything an install would really do, and installs only that', async () => {
+  await enable();
+  fields = [
+    { env_variable: 'ADMIN', type: 'text', label: 'Name', required: true },
+    { env_variable: 'MODE', type: 'text', label: 'Mode', default: 'a', options: [{ label: 'Open to all', value: 'a' }] },
+    { env_variable: 'SECRET', type: 'random', label: 'Key' },
+    { env_variable: 'NOTE', type: 'text', label: 'Note' },
+  ];
+  const answers: string[] = [];
+  program = async ({ key }, say) => {
+    for (const settings of [{}, { ADMIN: 'root', exposed: true, domain: 'music.test' }])
+      answers.push((await use(key, 'install_app', { app: 'music:store', settings })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Install Music');
+  const [action, other] = actions(await ended(id));
+  expect(answers[0]).toContain('"ADMIN" (Name) is needed');
+  expect(other).toBeUndefined();
+  expect(action?.title).toBe('Install Music');
+  expect(action?.details.map(({ label, value }) => `${label}: ${value}`)).toEqual([
+    'App: music:store',
+    'Version: 2.1',
+    'Port open on this network: 8300',
+    'Internet address: music.test',
+    'Local address: None',
+    'Orbis sign-in first: No',
+    'On the guest dashboard: No',
+    'Backups that are kept: The last 3, older ones are deleted',
+    'Name: root',
+    'Mode: Open to all',
+    'Key: Made by Orbis',
+    'Note: Empty',
+  ]);
+  fields.push({ env_variable: 'ACCESS', type: 'text', label: 'Access', default: 'everyone' });
+  await decide(id, String(action?.id), true);
+  expect(received).not.toHaveBeenCalled();
+  expect(actions(await ended(id))).toMatchObject([{ state: 'failed', result: expect.stringContaining('has changed meanwhile') }]);
+  await ask('Again', id);
+  const again = actions(await ended(id))[0];
+  await decide(id, String(again?.id), true);
+  expect(received).toHaveBeenCalledExactlyOnceWith('music:store', { ADMIN: 'root', exposed: true, domain: 'music.test' });
+});
+
+it('sends no secret from an address to the AI company', async () => {
+  await enable();
+  let links = '';
+  program = async ({ key }, say) => {
+    links = (await use(key, 'list_links')).text;
+    await use(key, 'remove_link', { id: 1 });
+    expect((await use(key, 'save_link', { id: 1, title: 'New', url: 'https://[hidden]@cam.test' })).error).toBe(true);
+    say({ done: true });
+  };
+  const { id } = await ask('Remove the camera');
+  const [action] = actions(await ended(id));
+  expect(links).toContain('https://[hidden]@cam.test/hook/[hidden]?[hidden]#[hidden]');
+  expect(action?.details[1]?.value).toContain('me:hunter2@cam.test');
+  await ask('And now?', id);
+  await ended(id);
+  expect(questions[1]?.question).toContain('[hidden]@cam.test');
+  expect(questions[1]?.question).not.toMatch(/hunter2|Ab3dEf6|token=abc/);
+});
+
+it('ends answers and keys before accounts are deleted, and writes nothing afterwards', async () => {
+  await enable();
+  let key = '';
+  program = async (question, say, gone) => {
+    key = question.key;
+    say({ text: 'I am still' });
+    await gone;
+  };
+  const { id } = await ask('Tell me a long story');
+  await vi.waitFor(async () => expect((await read(id)).messages.at(-1)?.parts).toHaveLength(1));
+  expect((await use(key, 'get_app_logs')).status).toBe(200);
+  operator = false;
+  expect((await use(key, 'get_app_logs')).status).toBe(401);
+  operator = true;
+  const state = path.join(folder, 'state');
+  await app.get(AssistantService).forget();
+  await fs.rm(path.join(state, 'assistant'), { recursive: true });
+  await fs.rm(path.join(state, 'assistant.json'));
+  expect((await use(key, 'get_app_logs')).status).toBe(401);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  expect(await fs.readdir(state)).toEqual([]);
 });
 
 it('switching off ends answers, keys and suggestions at once and keeps the text', async () => {
@@ -346,6 +548,8 @@ it('switching off ends answers, keys and suggestions at once and keeps the text'
   expect((await use(key, 'get_app_logs')).status).toBe(401);
   const message = await ended(id);
   expect(message).toMatchObject({ state: 'stopped', parts: [{ type: 'action' }, { type: 'text', text: 'I am still' }, { type: 'tool' }] });
+  expect(message.parts[0]).toMatchObject({ state: 'expired' });
+  await enable();
   expect((await decide(id, String(actions(message)[0]?.id), true)).status).toBe(409);
   expect(received).not.toHaveBeenCalled();
 });
@@ -392,4 +596,15 @@ it('knows after a restart that an answer or a change was cut off', async () => {
     problem: expect.stringContaining('restarted'),
     parts: [{ state: 'unsure' }],
   });
+});
+
+it('names every package and version that a system update brings, also new ones', () => {
+  const operations = [
+    { name: 'openssl', candidateVersion: '3.4', action: 'upgrade' },
+    { name: 'libnew', candidateVersion: '1.0', action: 'install' },
+  ];
+  expect(describeReview('review_system_updates', { packages: ['openssl'] }, { operations })).toEqual([
+    { label: 'Updated packages', value: 'openssl 3.4' },
+    { label: 'New packages', value: 'libnew 1.0' },
+  ]);
 });

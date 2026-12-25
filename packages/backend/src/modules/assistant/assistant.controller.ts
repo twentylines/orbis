@@ -21,6 +21,10 @@ class AskAssistantDto extends createArkDto(askSchema, { name: 'AskAssistantDto',
 class AssistantSettingsDto extends createArkDto(type({ enabled: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantSettingsDto' }) {}
 class DecideAssistantActionDto extends createArkDto(type({ confirm: 'boolean' }).onUndeclaredKey('reject'), { name: 'DecideAssistantActionDto' }) {}
 
+class ChooseAssistantProgramDto extends createArkDto(type({ program: 'string <= 80', use: 'boolean' }).onUndeclaredKey('reject'), {
+  name: 'ChooseAssistantProgramDto',
+}) {}
+
 const person = (request: Request) => requirePerson(request, 'use the assistant');
 
 const prepareTransport: CanActivate = {
@@ -51,6 +55,22 @@ export class AssistantController {
     person(request);
     await this.assistant.enable(body.enabled);
     return { enabled: body.enabled };
+  }
+
+  /** For places that only need to know whether to offer it. Runs nothing. */
+  @Get('enabled')
+  @Header('Cache-Control', 'private, no-store')
+  async assistantEnabled(@Req() request: Request) {
+    person(request);
+    return { enabled: await this.assistant.isEnabled() };
+  }
+
+  @Put('programs')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async chooseAssistantProgram(@Req() request: Request, @Body() body: ChooseAssistantProgramDto) {
+    person(request);
+    await this.assistant.choose(body.program, body.use);
+    return this.assistant.status();
   }
 
   @Get('conversations')

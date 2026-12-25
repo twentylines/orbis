@@ -30,7 +30,8 @@ const claude = {
   company: 'Anthropic',
   account: 'one',
   state: 'ready' as const,
-  hint: 'Uses the account of one.',
+  chosen: true,
+  hint: 'Uses the installation and sign-in of one.',
 };
 const codex = { ...claude, id: 'codex:one', name: 'Codex', company: 'OpenAI' };
 const action: AssistantAction = {
@@ -43,6 +44,8 @@ const action: AssistantAction = {
   at: 0,
 };
 let full = false;
+let refusal = '';
+let installed: AssistantStatus['programs'];
 let status: AssistantStatus;
 let saved: AssistantConversation | undefined;
 const answer = () => saved?.messages.at(-1) as AssistantConversation['messages'][number];
@@ -55,11 +58,23 @@ const sent = (method: string, part: string) => request.mock.calls.filter(([url, 
 
 beforeEach(() => {
   saved = undefined;
+  refusal = '';
+  installed = [claude, codex];
   status = { enabled: true, program: null, programs: [claude, codex] };
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   request.mockImplementation(async (url, init) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (url === '/api/assistant' && init?.method === 'PUT') return Response.json(body);
+    if (url === '/api/assistant' && init?.method === 'PUT') {
+      status = { enabled: body.enabled, program: null, programs: installed };
+      return Response.json(body);
+    }
+    if (url === '/api/assistant/programs') {
+      if (refusal) return Response.json({ message: refusal }, { status: 409 });
+      status.programs = status.programs.map((one) =>
+        one.id === body.program ? { ...one, chosen: body.use, state: body.use ? 'ready' : 'found' } : one,
+      );
+      return Response.json(status);
+    }
     if (url === '/api/assistant') return Response.json(status);
     if (full && url.endsWith('/messages')) return Response.json({ message: 'Two answers are being written already.' }, { status: 409 });
     if (url.endsWith('/messages')) {
@@ -186,16 +201,34 @@ it('deletes a conversation after a confirmation and starts empty', async () => {
   expect(await screen.findByText(/Nothing on this server changes/)).toBeInTheDocument();
 });
 
-it('says that it is off or that no tool is ready, and can be switched on in the settings', async () => {
-  status = { enabled: false, program: null, programs: [{ ...claude, state: 'signed-out', hint: 'Sign in to Claude Code as one on the server.' }] };
+it('says that it is off, and uses an AI tool only after a person chose whose it is', async () => {
+  installed = [
+    { ...claude, state: 'found', chosen: false, hint: 'Belongs to one.' },
+    { ...claude, id: 'claude:two', account: 'two', state: 'found', chosen: false, hint: 'Belongs to two.' },
+    { ...codex, id: 'codex', account: undefined, state: 'missing', chosen: false, hint: '' },
+  ];
+  status = { enabled: false, program: null, programs: [] };
   show();
   expect(await screen.findByText('Ask Orbis is off. Switch it on in the settings.')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-  expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  expect(screen.queryByText('Claude Code of one')).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('switch', { name: 'Allow questions' }));
   await waitFor(() => expect(sent('PUT', '/api/assistant').map(([, init]) => init?.body)).toEqual(['{"enabled":true}']));
+  expect(await screen.findByText('Claude Code of one')).toBeInTheDocument();
   expect(screen.getByRole('switch', { name: 'Allow questions' })).toBeChecked();
   expect(screen.queryByRole('button', { name: 'Ask Orbis' })).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /^Use / })).toHaveLength(2);
   act(() => openAssistant());
-  expect(await screen.findByText(/No AI tool on this server is ready/)).toBeInTheDocument();
+  expect(await screen.findByText(/Choose in the settings which AI tool/)).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
+
+  refusal = 'This is not the Claude Code that Anthropic publishes.';
+  await userEvent.click(screen.getByRole('button', { name: 'Use Claude Code of two' }));
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+  refusal = '';
+  await userEvent.click(screen.getByRole('button', { name: 'Use Claude Code of two' }));
+  expect(await screen.findByRole('button', { name: 'Stop using Claude Code of two' })).toBeInTheDocument();
+  expect(screen.queryByText(/not the Claude Code/)).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Ask Orbis' }));
+  expect(await screen.findByText(/Claude Code of two answers/)).toBeInTheDocument();
 });

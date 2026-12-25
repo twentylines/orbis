@@ -32,7 +32,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { assistantStatus, openAssistant } from '@/modules/assistant/assistant-access';
+import { assistantEnabled, openAssistant } from '@/modules/assistant/assistant-access';
 import { desktopSearchSections } from './navigation';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
@@ -217,7 +217,7 @@ export function CommandSearchDialog({
   const searchApps = scope === 'all' || scope === 'apps';
   const includeDocker = open && searchApps && !utilityQuery;
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
-  const assistant = useQuery({ ...assistantStatus, enabled: open && !closing && settingsAccess.operator, staleTime: 60_000 });
+  const assistant = useQuery({ ...assistantEnabled, enabled: open && !closing && settingsAccess.operator, staleTime: 60_000 });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
     enabled: open && !closing && !utilityQuery && debounced.length > 0 && (scope === 'all' || scope === 'store'),

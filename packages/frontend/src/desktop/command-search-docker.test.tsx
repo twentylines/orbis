@@ -45,7 +45,9 @@ it('searches the shared Docker inventory in All and Apps and navigates to the ex
     running: 0,
     containers: [{ name: 'test-calendar', service: 'scheduler', image: 'example/agenda', state: 'exited' }],
   };
-  vi.mocked(dashboardFetch).mockImplementation(async (url) => Response.json(String(url) === '/api/assistant' ? { enabled: true } : { apps: [app] }));
+  vi.mocked(dashboardFetch).mockImplementation(async (url) =>
+    Response.json(String(url) === '/api/assistant/enabled' ? { enabled: true } : { apps: [app] }),
+  );
   const asked = vi.fn();
   window.addEventListener('orbis-open-assistant', (event) => asked((event as CustomEvent).detail.question));
   const view = render(

@@ -1,12 +1,14 @@
 import http from 'node:http';
 import path from 'node:path';
 import { isRecord } from '@/common/values';
+import type { FoundProgram } from './assistant-origin';
 
 const maximumLine = 256 * 1024;
 
-type HostProgram = { id: string; program: string; account?: string; state: string; reason?: string };
+/** One that is installed for an account, or why there is none. */
+type HostProgram = { id: string; program: string; account?: string; reason?: string };
 export type HostEvent = { text?: string; paragraph?: true; done?: true; failed?: string; said?: string };
-export type HostQuestion = { program: string; key: string; rules: string; question: string };
+export type HostQuestion = { program: string; sha256: string; key: string; rules: string; question: string };
 
 export class HostProblem extends Error {}
 
@@ -47,6 +49,24 @@ async function whole(response: http.IncomingMessage) {
 export async function readHostPrograms(): Promise<HostProgram[]> {
   const answer = await whole(await open('/v1/assistant', undefined, AbortSignal.timeout(45_000)));
   return isRecord(answer) && Array.isArray(answer.programs) ? (answer.programs as HostProgram[]) : [];
+}
+
+export async function identifyProgram(program: string): Promise<FoundProgram> {
+  const { account, sha256, version, everyone } = (await whole(
+    await open('/v1/assistant/identify', { program }, AbortSignal.timeout(45_000)),
+  )) as Record<string, unknown>;
+  if (typeof account !== 'string' || typeof sha256 !== 'string') throw new HostProblem('Update the Orbis host service to use the assistant.');
+  return { account, sha256, version: typeof version === 'string' ? version : null, everyone: everyone === true };
+}
+
+/** Starts the program locked in, without a question, to see whether it is signed in and stays locked in. */
+export async function checkProgram(program: string, sha256: string) {
+  const answer = await whole(await open('/v1/assistant/check', { program, sha256 }, AbortSignal.timeout(60_000)));
+  const { state, reason } = isRecord(answer) ? answer : {};
+  return {
+    state: (['ready', 'signed-out'] as const).find((one) => one === state) ?? ('blocked' as const),
+    reason: typeof reason === 'string' ? reason : '',
+  };
 }
 
 /** The program lives as long as this connection, so whoever stops reading also stops the program. */

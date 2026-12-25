@@ -122,6 +122,10 @@ export class AgentKeysService implements OnModuleDestroy {
     });
   }
 
+  async isOperator(userId: number) {
+    return (await this.users.getUserById(userId))?.operator === true;
+  }
+
   async verify(authorization: string | undefined) {
     const secret = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (!secret || !token.test(secret)) return undefined;

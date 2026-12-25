@@ -8,15 +8,37 @@ const secretLine = /^(\s*(?:-\s*)?["']?[\w.-]*(?:pass|secret|token|credential|ke
 
 const holdsValue = (value: unknown) => value !== undefined && value !== null && value !== '' && typeof value !== 'boolean';
 
+export const hidesSetting = (field: { env_variable: string; type: string }) =>
+  field.type === 'password' || field.type === 'random' || secretName.test(field.env_variable);
+
 /** Hides the values of an app's secret settings, by the type the app declares and by name. */
 export function hideSecretSettings(config: Record<string, unknown>, fields: { env_variable: string; type: string }[]) {
-  const declared = new Set(fields.filter((field) => field.type === 'password' || field.type === 'random').map((field) => field.env_variable));
+  const declared = new Set(fields.filter(hidesSetting).map((field) => field.env_variable));
   return Object.fromEntries(
     Object.entries(config).map(([key, value]) => [key, holdsValue(value) && (declared.has(key) || secretName.test(key)) ? HIDDEN : value]),
   );
 }
 
-const hideCredentials = (text: string) => text.replace(/(\w+:\/\/[^\s:/@]*):[^\s@/]+@/g, `$1:${HIDDEN}@`);
+const address = /((?:\b[a-z][a-z0-9+.-]*:)?\/\/)([^\s"'<>`\\]+)/gi;
+const secretOption = /([?&;][^=\s&#?]*(?:pass|secret|token|credential|key|auth|sig|session|sid|code)[^=\s&#?]*=)[^\s&#"'<>]+/gi;
+const uuid = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/i;
+/** Addresses for webhooks and shared pages carry their secret in the path. */
+const isRandom = (part: string) => uuid.test(part) || (part.match(/[a-z0-9]{16,}/gi) ?? []).some((run) => /\d/.test(run) && /[a-z]/i.test(run));
+
+function hideInAddress(scheme: string, rest: string) {
+  const at = rest.lastIndexOf('@');
+  const authority = /^[^/?#]*/.exec(rest)?.[0] ?? '';
+  // A password may hold an unescaped slash, so a colon without a port also starts one.
+  const signsIn = authority.includes('@') || (at > 0 && /:(?!\d*$)/.test(authority));
+  const place = signsIn ? rest.slice(at + 1) : rest;
+  const [, path = '', query, fragment] = /^([^?#]*)(\?[^#]*)?(#.*)?$/.exec(place) ?? [];
+  const parts = path.split('/').map((part, index) => (index && isRandom(part) ? HIDDEN : part));
+  return `${scheme}${signsIn ? `${HIDDEN}@` : ''}${parts.join('/')}${query && query.length > 1 ? `?${HIDDEN}` : (query ?? '')}${fragment ? `#${HIDDEN}` : ''}`;
+}
+
+/** Keeps where an address leads, and hides what could let somebody in there. */
+export const hideCredentials = (text: string) =>
+  text.replace(address, (_match, scheme: string, rest: string) => hideInAddress(scheme, rest)).replace(secretOption, `$1${HIDDEN}`);
 
 export const hideSecretLines = (text: string) =>
   text

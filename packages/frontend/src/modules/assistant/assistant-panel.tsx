@@ -130,8 +130,6 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
 
   const ready = status.data?.programs.filter(({ state }) => state === 'ready') ?? [];
   const program = ready.find((one) => one.id === (chosen ?? status.data?.program)) ?? ready[0];
-  const shared = new Set(ready.map(({ name }) => name)).size < ready.length;
-  const programLabel = (one: (typeof ready)[number]) => (shared ? `${one.name} (${one.account})` : one.name);
 
   const ask = useMutation({
     meta: { invalidates: false },
@@ -198,7 +196,9 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
     : status.data && !status.data.enabled
       ? 'Ask Orbis is off. Switch it on in the settings.'
       : (status.data?.unavailable ??
-        (status.data && !program ? 'No AI tool on this server is ready. The settings say what each one needs.' : undefined));
+        (status.data && !program
+          ? (status.data.programs.find(({ chosen: allowed }) => allowed)?.hint ?? 'Choose in the settings which AI tool of this server answers.')
+          : undefined));
   const failure = ask.error ?? decide.error ?? stop.error ?? conversation.error;
 
   return (
@@ -318,13 +318,13 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
                         <SelectContent>
                           {ready.map((one) => (
                             <SelectItem key={one.id} value={one.id}>
-                              {programLabel(one)}
+                              {one.name}
                             </SelectItem>
                           ))}
                         </SelectContent>
                       </Select>
                     ) : null}
-                    <p>{`${program.name} answers. This conversation and what it looks up here go to ${program.company}.`}</p>
+                    <p>{`${program.name} of ${program.account} answers. This conversation and what it looks up here go to ${program.company}.`}</p>
                   </div>
                 ) : null}
               </form>

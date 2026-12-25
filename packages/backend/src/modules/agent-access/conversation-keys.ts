@@ -12,6 +12,8 @@ export const conversationKeys = {
     return { key, revoke: () => void grants.delete(key) };
   },
 
+  revokeAll: () => grants.clear(),
+
   find(authorization: string | undefined) {
     const grant = grants.get(/^Bearer (\S+)$/i.exec(authorization ?? '')?.[1] ?? '');
     return grant && grant.expires > Date.now() ? grant.agent : undefined;

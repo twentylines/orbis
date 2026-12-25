@@ -18,8 +18,9 @@ export class McpController {
   @ApiExcludeEndpoint()
   async message(@Req() request: Request, @Res() response: Response, @Body() body: unknown) {
     response.setHeader('Cache-Control', 'no-store');
-    const agent = conversationKeys.find(request.headers.authorization) ?? (await this.keys.verify(request.headers.authorization));
-    if (!agent) {
+    const answering = conversationKeys.find(request.headers.authorization);
+    const agent = answering ?? (await this.keys.verify(request.headers.authorization));
+    if (!agent || (answering && !(await this.keys.isOperator(answering.userId)))) {
       response.setHeader('WWW-Authenticate', 'Bearer realm="Orbis"');
       response.status(401).json(problem(-32001, 'This key is not valid any more. Connect the app again in Orbis, under Settings, Integrations.'));
       return;

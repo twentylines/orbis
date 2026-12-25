@@ -16,6 +16,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { DATABASE, type Database } from '@/core/database/database.module';
 import { link, orbisResetReceipt, user } from '@/core/database/drizzle/schema';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
+import { AssistantService } from '../assistant/assistant.service';
 import { AuthService } from '../auth/auth.service';
 import { credentialWriters } from '../auth/credential-writers';
 import { PasskeyService } from '../auth/passkey.service';
@@ -60,6 +61,7 @@ export class ResetService {
     private readonly automatic: AutomaticUpdatesService,
     private readonly lifecycle: AppLifecycleService,
     private readonly users: UserRepository,
+    private readonly assistant: AssistantService,
   ) {
     this.store = new ResetState(config.get('directories').dataDir);
   }
@@ -193,6 +195,7 @@ export class ResetService {
         themeColor: 'blue',
       });
       await this.store.save({ ...journal, phase: 'preferences' });
+      if (journal.accounts === 'remove') await this.assistant.forget();
       await this.store.erasePreferences(journal);
       if (journal.accounts === 'remove') {
         setResetStep('sessions');

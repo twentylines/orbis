@@ -32,7 +32,9 @@ export type AssistantProgram = {
   name: string;
   company: string;
   account?: string;
-  state: 'ready' | 'signed-out' | 'missing' | 'blocked';
+  /** Found is there, but nobody has chosen it, so it gets nothing. */
+  state: 'ready' | 'found' | 'signed-out' | 'missing' | 'blocked';
+  chosen: boolean;
   hint: string;
 };
 export type AssistantStatus = {
