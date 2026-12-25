@@ -405,6 +405,10 @@ input::placeholder {
   padding: 1.15rem 1.35rem;
   border-radius: 1rem;
 }
+.workspace > .operation {
+  max-width: 40rem;
+  margin-bottom: 2.25rem;
+}
 .operation[data-attention="true"] {
   background: #362b28;
 }
