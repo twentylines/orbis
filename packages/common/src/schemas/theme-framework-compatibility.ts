@@ -4,7 +4,7 @@ import { validateThemeFrameworkDocument } from './theme-framework-validation.js'
 import { orbisVersionOrder, parseOrbisVersion } from './orbis-release-channel.js';
 
 export function evaluateThemeFrameworkCompatibility(document: ThemeFrameworkDocument, host: { api: number; release: string }) {
-  if (!validateThemeFrameworkDocument(document).valid) throw new TypeError('Invalid theme framework document.');
+  if (!validateThemeFrameworkDocument(document).valid) throw new TypeError('Invalid Daymoon Engine theme document.');
   const reasons: Array<'host-api' | 'host-release'> = [];
   if (host.api !== document.requires.api) reasons.push('host-api');
   if (!parseOrbisVersion(host.release) || !document.requires.releases.some((release) => orbisVersionOrder(release, host.release) === 0))

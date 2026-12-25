@@ -19,7 +19,11 @@ type Change = (String, Option<String>, String);
 
 fn read(program: &str, arguments: &[&str], most: usize) -> io::Result<String> {
     let text = output(program, arguments, most, QUIET)?.good(program);
-    let text = text.map_err(|error| refuse(format!("APT cannot work out these packages. {error}")))?;
+    let text = text.map_err(|error| {
+        refuse(super::presentable(&format!(
+            "APT cannot work out these packages. {error}"
+        )))
+    })?;
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 

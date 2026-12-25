@@ -756,6 +756,15 @@ fn data_on_other_disks_goes_back_wherever_that_is_cut() {
 
 /// The same backup as an earlier version made it: a link instead of what it leads to.
 fn with_link(server: &Server, id: &str, key: &Key, part: &str, target: &Path) -> Key {
+    repack(server, id, key, part, Some(target))
+}
+
+/// The same backup, made while this was not there.
+fn without(server: &Server, id: &str, key: &Key, part: &str) -> Key {
+    repack(server, id, key, part, None)
+}
+
+fn repack(server: &Server, id: &str, key: &Key, part: &str, target: Option<&Path>) -> Key {
     let path = Store::new(&server.root).of(id).join(crate::backup::FILE);
     let mut contents = crate::backup::Contents::open(fs::File::open(&path).unwrap(), key).unwrap();
     let lock = crate::seal::Lock::new(false).unwrap();
@@ -766,7 +775,7 @@ fn with_link(server: &Server, id: &str, key: &Key, part: &str, target: &Path) ->
             let text = serde_json::to_vec(contents.summary.as_ref().unwrap()).unwrap();
             entry.size = text.len() as u64;
             packer.add(&entry, &text[..]).unwrap();
-        } else if entry.path == Path::new(part) {
+        } else if let Some(target) = target.filter(|_| entry.path == Path::new(part)) {
             entry.kind = crate::archive::Kind::Link;
             entry.target = target.to_owned();
             packer.add(&entry, io::empty()).unwrap();
@@ -903,6 +912,71 @@ fn host_starts_what_a_backup_could_not_for_as_long_as_it_takes() {
     assert!(files::wait_for(Duration::from_secs(5), 20, || server
         .fake
         .runs("photos")));
+}
+
+#[test]
+fn a_backup_without_the_data_of_an_app_is_not_made() {
+    let server = Server::new("without");
+    let (data, away) = (server.root.join("app-data"), server.folder.join("away"));
+    let make = || {
+        let backups = server.backups();
+        let id = backups.make(&Server::order()).unwrap().id;
+        let made = server.worker().run("make", &id).map_err(|error| error.to_string());
+        server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+        let kept = Store::new(&server.root).read(&id).unwrap();
+        assert_eq!(made.is_ok(), kept.state == crate::backup::State::Ready);
+        made
+    };
+    server.write("apps/store/left/config.json", "{}");
+    make().unwrap();
+
+    // The disk is not mounted, and Docker made the folders of the apps anew.
+    fs::rename(&data, &away).unwrap();
+    fs::create_dir_all(data.join("store/photos/cache")).unwrap();
+    let error = make().unwrap_err();
+    assert!(error.contains("The data of left, notes, photos is not in"), "{error}");
+    assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
+
+    // Only one app is on a disk of its own, and stopped apps have no containers.
+    fs::remove_dir_all(&data).unwrap();
+    fs::rename(&away, &data).unwrap();
+    server.docker.remove(&server.fake.id("notes").unwrap()).unwrap();
+    fs::rename(data.join("store/notes"), &away).unwrap();
+    std::os::unix::fs::symlink(server.folder.join("nowhere"), data.join("store/notes")).unwrap();
+    assert!(make().unwrap_err().contains("notes"));
+    fs::remove_file(data.join("store/notes")).unwrap();
+    fs::rename(&away, data.join("store/notes")).unwrap();
+    make().unwrap();
+}
+
+#[test]
+fn a_disk_that_goes_away_during_a_backup_spoils_it() {
+    let server = Server::new("vanish");
+    let data = server.root.join("app-data");
+    let photos = server.fake.id("photos").unwrap();
+    *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+        if call == format!("start {photos}") {
+            fs::remove_dir_all(data.join("store")).unwrap();
+        }
+    }));
+    let id = server.backups().make(&Server::order()).unwrap().id;
+    let error = server.worker().run("make", &id).unwrap_err().to_string();
+    assert!(error.contains("The data of"), "{error}");
+}
+
+#[test]
+fn a_backup_that_lacks_the_data_of_an_app_deletes_none() {
+    let server = Server::new("lacks");
+    let (id, key) = server.back_up();
+    let key = without(&server, &id, &key, "app-data/store/photos");
+    let before = server.see();
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("does not hold the data of photos:store"), "{error}");
+    server.rescue().unwrap();
+    assert_eq!(server.see().0, before.0);
+    // Where nothing can be lost, it is as good as any other.
+    fs::remove_dir_all(server.root.join("app-data/store/photos")).unwrap();
+    server.restore(&id, &key).unwrap();
 }
 
 #[test]

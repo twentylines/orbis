@@ -28,16 +28,20 @@ export function packageRestartRequired(
 }
 
 export async function startPackageUpdate(
-  selected: readonly PackageCandidate[],
+  selected: readonly PackageCandidate[] | { fullUpgradeCount: number; packages: readonly PackageCandidate[] },
   request: PackageUpdateRequest,
   stage: (value: 'checking' | 'starting') => void = () => undefined,
   now: () => number = Date.now,
 ): Promise<StartedPackageUpdate | PackageReview> {
-  const wanted = new Map(selected.map((item) => [item.name, { ...item }]));
-  if (!wanted.size || wanted.size > packageUpdateLimit || wanted.size !== selected.length)
+  const full = 'fullUpgradeCount' in selected;
+  const visible = full ? selected.packages : selected;
+  const count = full ? selected.fullUpgradeCount : visible.length;
+  const wanted = new Map(visible.map((item) => [item.name, { ...item }]));
+  if (!full && (!wanted.size || wanted.size > packageUpdateLimit || wanted.size !== count))
     throw new Error(`Choose between 1 and ${packageUpdateLimit} distinct package updates.`);
   stage('checking');
-  const plan = await request<PackagePlan>('packages/plan', { names: [...wanted.keys()] });
+  const plan = await request<PackagePlan>('packages/plan', full ? { fullUpgrade: true } : { names: [...wanted.keys()] });
+  const changed = 'The package list changed and was refreshed. Try again.';
   if (
     !plan ||
     !identifier.test(plan.planId) ||
@@ -48,26 +52,29 @@ export async function startPackageUpdate(
     plan.expiresAt - plan.createdAt > 900 ||
     plan.expiresAt * 1000 <= now() ||
     !Array.isArray(plan.selected) ||
-    plan.selected.length !== wanted.size ||
-    new Set(plan.selected.map((item) => item?.name)).size !== wanted.size ||
-    !plan.selected.every((item) => {
-      const expected = wanted.get(item?.name);
-      return expected && item.installedVersion === expected.installedVersion && item.candidateVersion === expected.candidateVersion;
-    }) ||
+    !count ||
+    plan.selected.length !== count ||
+    !plan.selected.every((item) => item?.name && item.installedVersion && item.candidateVersion && (!full || item.ready === true)) ||
     !Array.isArray(plan.operations) ||
     !plan.operations.length ||
     !plan.operations.every(
       (item) => item && typeof item.name === 'string' && typeof item.candidateVersion === 'string' && ['install', 'upgrade'].includes(item.action),
-    ) ||
-    !plan.selected.every((item) =>
-      plan.operations.some(
-        (operation) => operation.name === item.name && operation.action === 'upgrade' && operation.candidateVersion === item.candidateVersion,
-      ),
     )
   )
-    throw new Error('The package list changed and was refreshed. Try again.');
-  const extras = plan.operations.filter((item) => item.action === 'install' || !wanted.has(item.name));
-  if (extras.length) return { planId: plan.planId, expiresAt: plan.expiresAt, extras, selectedCount: wanted.size };
+    throw new Error(changed);
+  const reviewed = new Map(plan.selected.map((item) => [item.name, item]));
+  const upgrades = new Map(plan.operations.filter((item) => item.action === 'upgrade').map((item) => [item.name, item.candidateVersion]));
+  if (
+    reviewed.size !== count ||
+    ![...wanted.values()].every((item) => {
+      const candidate = reviewed.get(item.name);
+      return candidate && candidate.installedVersion === item.installedVersion && candidate.candidateVersion === item.candidateVersion;
+    }) ||
+    !plan.selected.every((item) => upgrades.get(item.name) === item.candidateVersion)
+  )
+    throw new Error(changed);
+  const extras = plan.operations.filter((item) => item.action === 'install' || !reviewed.has(item.name));
+  if (extras.length) return { planId: plan.planId, expiresAt: plan.expiresAt, extras, selectedCount: count };
   stage('starting');
   return applyPackageUpdate(plan, request, now);
 }

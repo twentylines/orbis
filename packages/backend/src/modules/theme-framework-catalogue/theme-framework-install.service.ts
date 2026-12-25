@@ -466,7 +466,7 @@ export class ThemeFrameworkInstallService implements OnApplicationBootstrap {
     if (!frameworkSelectionUpdateSchema.allows(input)) throw new BadRequestException('Choose a valid theme and the displayed revision.');
     const { selection } = input;
     if (selection.kind === 'framework' && !themeFrameworkRuntimeAvailable)
-      throw new ServiceUnavailableException('Framework theme application is unavailable in this build.');
+      throw new ServiceUnavailableException('Daymoon Engine can’t apply themes in this version.');
     await this.mutateRegistry(userId, true, async (folder, registry) => {
       const profile = preferences(registry);
       const revision = nextRevision(profile, input.expectedRevision);

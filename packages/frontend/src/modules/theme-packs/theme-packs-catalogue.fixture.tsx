@@ -29,7 +29,7 @@ const render = (search = '') =>
 for (const saved of ['inherit', 'default']) {
   mode = saved;
   const markup = render();
-  expect(markup).toContain('Using Default.');
+  expect(markup).toContain('Daymoon Engine · Default');
   expect(markup).toContain('No themes are available. Default is active.');
   expect(markup).toContain('theme-framework-store');
   expect(markup).not.toContain('Use Default');
@@ -41,6 +41,6 @@ expect(render()).not.toContain('Refresh');
 expect(render()).toContain('Default is active.');
 operator = true;
 mode = 'framework';
-expect(render()).toContain('A theme is applied.');
+expect(render()).toContain('Daymoon Engine · Custom theme');
 expect(render()).toContain('Use Default');
 process.stdout.write('theme catalogue passed');
