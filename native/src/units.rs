@@ -1,5 +1,7 @@
 //! What systemd runs for Orbis.
 
+use std::net::SocketAddr;
+
 pub const RESCUE: &str = "orbis-rescue.service";
 /// Started at boot, and the last one with Docker too. Sentinel goes first so there is always a way in.
 pub const ENABLED: [&str; 6] = [
@@ -190,6 +192,14 @@ pub struct Ports {
     pub https: u16,
     /// The addresses the proxy uses, such as `80` or `127.0.0.1:80`.
     pub listen: Vec<String>,
+}
+
+impl Ports {
+    /// Where the dashboard answers without encryption, as seen from this server.
+    pub fn address(&self) -> SocketAddr {
+        let first = self.listen.first().and_then(|one| one.parse().ok());
+        first.unwrap_or(SocketAddr::from(([127, 0, 0, 1], self.http)))
+    }
 }
 
 pub fn files(program: &str, rescue: &str, ports: &Ports) -> Vec<(&'static str, String)> {

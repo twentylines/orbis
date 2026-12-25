@@ -19,9 +19,9 @@ const connectSchema = type({
 class ConnectAgentDto extends createArkDto(connectSchema, { name: 'ConnectAgentDto', input: true }) {}
 
 /** Only a person signed in through the dashboard can hand out access, never an AI app itself. */
-function requirePerson(request: Request) {
+export function requirePerson(request: Request, purpose = 'connect AI apps') {
   if (request.authMethod !== 'session' || !request.dashboardSessionId || request.user?.operator !== true)
-    throw new ForbiddenException('Sign in to Orbis as an operator to connect AI apps.');
+    throw new ForbiddenException(`Sign in to Orbis as an operator to ${purpose}.`);
   return request.user.id;
 }
 

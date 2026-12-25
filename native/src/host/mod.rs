@@ -1,5 +1,6 @@
 //! What the dashboard may ask of the server itself.
 
+pub mod assistant;
 mod battery;
 pub mod counters;
 mod dbus;
@@ -28,6 +29,7 @@ use crate::docker::Docker;
 use crate::http::{Request, Response};
 use crate::json::Json;
 use crate::systemd::Systemd;
+use assistant::Assistant;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
@@ -41,6 +43,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    assistant: Assistant,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
@@ -86,6 +89,7 @@ impl Host {
         });
         let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
+            assistant: Assistant::new(&config, &program),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
@@ -160,6 +164,7 @@ impl Host {
             ("POST", "/v1/download") => answered(200, self.updates.download(field("planId"))),
             ("POST", "/v1/apply") => answered(202, self.updates.apply(field("planId"))),
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
+            ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
             ("POST", "/v1/restart/apply") => answered(202, self.restart.apply(field("planId"))),
@@ -208,6 +213,12 @@ impl Host {
     fn serve(&self, mut stream: UnixStream) {
         let limit = || Instant::now() + Duration::from_secs(10);
         let response = match Request::read(&mut stream, BODY, limit()) {
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/answer") => {
+                match self.assistant.answer(&request.json().unwrap_or_default(), &mut stream) {
+                    Ok(()) => return,
+                    Err(error) => answered(200, Err(error)),
+                }
+            }
             Ok(request) => self.respond(&request),
             Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),
         };

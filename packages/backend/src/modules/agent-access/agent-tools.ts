@@ -23,6 +23,8 @@ type Tool = {
   required?: string[];
   /** Whether it can remove or replace something that Orbis cannot bring back by itself. */
   destructive?: boolean;
+  /** Whether it only makes the plan that another tool carries out. */
+  prepares?: boolean;
   run: (input: Input, context: Context) => Promise<unknown>;
 };
 
@@ -34,6 +36,15 @@ const app = {
 const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id from list_docker_apps' } as const;
 const plan = { type: 'string', maxLength: 128, description: 'planId from the review' } as const;
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Daily time as HH:MM in the server time zone' } as const;
+
+const generalSettings: ToolInput = {
+  timeZone: { type: 'string', maxLength: 64, description: 'Such as Europe/Paris' },
+  guestDashboard: { type: 'boolean', description: 'Shows chosen apps to visitors who are not signed in' },
+  backupBeforeAppUpdate: { type: 'boolean' },
+  maxBackups: { type: 'integer', minimum: 0, maximum: 100, description: 'How many backups to keep for each app' },
+  eventsTimeout: { type: 'integer', minimum: 1, maximum: 120, description: 'Minutes an app task may take' },
+  advancedSettings: { type: 'boolean', description: 'Shows the advanced options of apps' },
+};
 
 const settingNames = [
   'port',
@@ -299,6 +310,27 @@ export const agentTools: Record<string, Tool> = {
     run: async (_input, { api }) => ((await api.get('/links')) as { links: unknown[] }).links,
   },
 
+  get_settings: {
+    access: 'view',
+    title: 'Settings',
+    description: 'General Orbis settings, how apps are backed up before updates, and the update channel.',
+    run: async (_input, { api }) => {
+      const [{ userSettings }, channel] = (await Promise.all([
+        api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' }),
+        api.get('/system/orbis-release-channels'),
+      ])) as [{ userSettings: Input }, { current: string }];
+      return { ...pick(userSettings, Object.keys(generalSettings)), updateChannel: channel.current === 'nightly' ? 'preview' : 'stable' };
+    },
+  },
+  get_app_automatic_updates: {
+    access: 'view',
+    title: 'Automatic updates of an app',
+    description: 'Whether and when one app updates by itself.',
+    input: { app },
+    required: ['app'],
+    run: (input, { api }) => api.get('/host-updates/automatic/apps/:urn', { urn: input.app }),
+  },
+
   install_app: {
     access: 'manage',
     title: 'Install an app',
@@ -348,6 +380,68 @@ export const agentTools: Record<string, Tool> = {
       const saved = { ...pick(installed, settingNames), ...pick(config, Object.keys(config)) };
       return started(await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, { ...saved, ...changes }));
     },
+  },
+  control_all_apps: {
+    access: 'manage',
+    title: 'Start, stop or restart all apps',
+    description: 'Start, stop or restart every installed app. Follow it with list_tasks.',
+    input: { action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
+    required: ['action'],
+    run: async (input, { api }) =>
+      (await api.post('/app-lifecycle/:action', { action: `${input.action}-all` })) ?? { next: 'Started. Use list_tasks to see how it ends.' },
+  },
+  cancel_task: {
+    access: 'manage',
+    title: 'Cancel a task',
+    description: 'Cancel an app task that has not started yet or can still be stopped.',
+    input: { app, task: { type: 'string', pattern: '^[a-f0-9-]{36}$' } },
+    required: ['app', 'task'],
+    run: (input, { api }) => api.post('/app-lifecycle/:urn/jobs/:task/cancel', { urn: input.app, task: input.task }),
+  },
+  skip_app_update: {
+    access: 'manage',
+    title: 'Skip an app update',
+    description: 'Stop offering the current update of an app, or offer it again with skip set to false.',
+    input: { app, skip: { type: 'boolean' } },
+    required: ['app'],
+    run: async (input, { api }) =>
+      (await api.patch('/apps/:urn/:change', { urn: input.app, change: input.skip === false ? 'unignore-version' : 'ignore-version' })) ?? {
+        saved: true,
+      },
+  },
+  set_app_automatic_updates: {
+    access: 'manage',
+    title: 'Automatic updates of an app',
+    description: 'Let one app update by itself at the shared time, at its own time, or not at all.',
+    input: { app, mode: { type: 'string', enum: ['shared time', 'own time', 'off'] }, time },
+    required: ['app', 'mode'],
+    run: (input, { api }) => {
+      if ((input.mode === 'own time') !== (input.time !== undefined)) throw new ToolError('Give a time only together with the mode "own time".');
+      const mode = { 'shared time': 'global', 'own time': 'custom', off: 'disabled' }[String(input.mode)];
+      return api.put('/host-updates/automatic/apps/:urn', { urn: input.app }, mode === 'custom' ? { mode, time: input.time } : { mode });
+    },
+  },
+  change_settings: {
+    access: 'manage',
+    title: 'Change settings',
+    description: 'Change general Orbis settings from get_settings. What is left out stays as it is.',
+    input: generalSettings,
+    run: async (input, { api }) => {
+      if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
+      await api.patch('/user-settings', {}, input);
+      return { saved: input };
+    },
+  },
+  test_drive: {
+    access: 'manage',
+    title: 'Test a drive',
+    description: 'Start or stop the self-test of one drive from get_server with drives. Its data is not touched.',
+    input: {
+      drive: { type: 'string', pattern: '^drive:[a-f0-9]{24}$', description: 'Id from get_server with drives' },
+      test: { type: 'string', enum: ['short', 'extended', 'abort'] },
+    },
+    required: ['drive', 'test'],
+    run: (input, { api }) => api.post('/host-updates/drives/test', {}, { id: input.drive, kind: input.test }),
   },
   back_up_app: {
     access: 'manage',
@@ -472,6 +566,17 @@ export const agentTools: Record<string, Tool> = {
       return { saved: true };
     },
   },
+  create_custom_app: {
+    access: 'full',
+    title: 'Create a custom app',
+    description: 'Add an own app from a Compose file in the format that Orbis uses for apps. Install it afterwards with install_app.',
+    input: {
+      name: { type: 'string', maxLength: 50, pattern: '^[a-z0-9-]+$', description: 'Small letters, digits and hyphens' },
+      compose: { type: 'string', maxLength: 65_536 },
+    },
+    required: ['name', 'compose'],
+    run: (input, { api }) => api.post('/custom-apps', {}, { name: input.name, config: input.compose }),
+  },
   uninstall_app: {
     access: 'full',
     title: 'Uninstall an app',
@@ -536,6 +641,7 @@ export const agentTools: Record<string, Tool> = {
   },
   review_docker_app_removal: {
     access: 'full',
+    prepares: true,
     title: 'Review removing a Docker app',
     description: 'Shows what remove_docker_app would delete, and the reviewId it needs. Changes nothing.',
     input: { id: dockerApp },
@@ -553,6 +659,7 @@ export const agentTools: Record<string, Tool> = {
   },
   review_system_updates: {
     access: 'full',
+    prepares: true,
     title: 'Review system updates',
     description: 'Plans the update of the named packages from list_system_updates. Changes nothing.',
     input: { packages: { type: 'array', maxItems: 500, items: { type: 'string', maxLength: 200 } } },
@@ -570,6 +677,7 @@ export const agentTools: Record<string, Tool> = {
   },
   review_server_restart: {
     access: 'full',
+    prepares: true,
     title: 'Review a server restart',
     description: 'Shows what a restart of the whole server would interrupt. Changes nothing.',
     run: (_input, { api }) => api.post('/host-updates/restart/plan'),
@@ -585,6 +693,7 @@ export const agentTools: Record<string, Tool> = {
   },
   review_orbis_update: {
     access: 'full',
+    prepares: true,
     title: 'Review an Orbis update',
     description: 'Checks an update to the release tag shown by get_updates. Changes nothing.',
     input: { tag: { type: 'string', maxLength: 80 } },

@@ -144,7 +144,8 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   // Reset acquires the same gate itself. Counting its own request would make it wait for itself.
   if (request.method === 'POST' && /^\/api\/system-reset(?:\/(?:recover|passkey-options))?\/?$/.test(pathname)) return next();
   // Event streams stay open for the browser session.
-  if (request.method === 'GET' && /^\/api\/sse\/(?:app|app-logs|runtipi-logs)\/?$/.test(pathname)) return next();
+  if (request.method === 'GET' && /^\/api\/(?:sse\/(?:app|app-logs|runtipi-logs)|assistant\/conversations\/[^/]+\/live)\/?$/.test(pathname))
+    return next();
   if (
     (resetRecoveryRequired || settingsRestoreRecoveryRequired) &&
     !held &&
@@ -152,7 +153,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   )
     return next();
   // An AI request makes its own requests, and each of those passes this gate.
-  if (/^\/api\/mcp\/?$/.test(pathname)) return next();
+  if (/^\/api\/(?:mcp|assistant\/conversations\/[^/]+\/actions\/[^/]+)\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.
   if (
     !held &&

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::TcpStream;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -200,8 +200,7 @@ fn is_old_sentinel(container: &Container) -> bool {
 }
 
 pub fn answers(ports: &Ports, page: Page) -> bool {
-    let address = ports.listen.first().and_then(|one| one.parse::<SocketAddr>().ok());
-    let address = address.unwrap_or(SocketAddr::from(([127, 0, 0, 1], ports.http)));
+    let address = ports.address();
     let ask = || -> io::Result<bool> {
         let limit = Duration::from_secs(5);
         let mut stream = TcpStream::connect_timeout(&address, limit)?;

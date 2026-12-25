@@ -145,6 +145,7 @@ fn main() -> ExitCode {
         Some("door") => run_door(),
         Some("host") => run_host(),
         Some("backup-work") => run_backup(&arguments[1..]),
+        Some("assistant-work") => Err(orbis::host::assistant::work().into()),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
         _ => return ExitCode::from(cli::main(&arguments) as u8),
     };

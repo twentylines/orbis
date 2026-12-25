@@ -1,0 +1,332 @@
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { isRecord } from '@/common/values';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { LoggerService } from '@/core/logger/logger.service';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
+import type {
+  AssistantAction,
+  AssistantConversation,
+  AssistantLive,
+  AssistantMessage,
+  AssistantProgram,
+  AssistantStatus,
+} from '@runtipi/common/schemas/assistant';
+import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
+import { ToolError } from '../agent-access/agent-input';
+import { agentTools } from '../agent-access/agent-tools';
+import { conversationKeys } from '../agent-access/conversation-keys';
+import { McpService } from '../agent-access/mcp.service';
+import { HostProblem, askHost, readHostPrograms } from './assistant-host';
+import { AssistantStore, type SavedConversation, maximumConversation, maximumConversations } from './assistant-store';
+import { describeAction, describeReview, programHint, programProblem, programs, question, rules } from './assistant-text';
+
+const atOnce = 2;
+const maximumAnswer = 200_000;
+const maximumSuggestions = 5;
+const suggestionLife = 60 * 60_000;
+const saveEvery = 2_000;
+
+type Run = { conversation: SavedConversation; message: AssistantMessage; changed: Subject<void>; stop: AbortController; over: Promise<void> };
+type Asked = { conversation?: string; program: string; text: string };
+
+@Injectable()
+export class AssistantService implements OnModuleDestroy {
+  private readonly store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'));
+  private readonly runs = new Map<string, Run>();
+  /** Everyone who works on a conversation shares one copy, so nobody saves over the change of another. */
+  private readonly held = new Map<string, { conversation: Promise<SavedConversation | null>; users: number }>();
+  private readonly deciding = new Set<string>();
+  private starting = 0;
+  /** Changes whenever the assistant is switched off, so nothing that began before can go on. */
+  private era = 0;
+
+  constructor(
+    private readonly config: ConfigurationService,
+    private readonly mcp: McpService,
+    private readonly logger: LoggerService,
+  ) {}
+
+  async onModuleDestroy() {
+    await this.stopAll();
+  }
+
+  private async stopAll() {
+    this.era += 1;
+    const running = [...this.runs.values()];
+    for (const run of running) run.stop.abort();
+    await Promise.all(running.map((run) => run.over));
+  }
+
+  async status(): Promise<AssistantStatus> {
+    const { enabled, program } = await this.store.settings();
+    try {
+      const list = (await readHostPrograms()).flatMap((one): AssistantProgram[] => {
+        const known = programs[one.program];
+        if (!known) return [];
+        const state = (['ready', 'signed-out', 'missing'] as const).find((item) => item === one.state) ?? 'blocked';
+        return [{ id: one.id, ...known, account: one.account, state, hint: programHint(state, known.name, one.account, one.reason) }];
+      });
+      return { enabled, program: list.find((one) => one.id === program && one.state === 'ready')?.id ?? null, programs: list };
+    } catch (error) {
+      if (!(error instanceof HostProblem)) this.logger.warn(`The AI tools of this server could not be read: ${String(error)}`);
+      const unavailable = error instanceof HostProblem ? error.message : 'The AI tools on this server could not be read. Try again.';
+      return { enabled, program: null, programs: [], unavailable };
+    }
+  }
+
+  async enable(enabled: boolean) {
+    await this.store.change({ enabled });
+    if (!enabled) await this.stopAll();
+  }
+
+  private async requireEnabled() {
+    if (!(await this.store.settings()).enabled) throw new ConflictException('The assistant is off. Switch it on in Settings, Integrations, Orbis.');
+  }
+
+  list(userId: number) {
+    return this.store.list(userId);
+  }
+
+  private async hold<T>(id: string, userId: number, work: (conversation: SavedConversation) => Promise<T> | T, fresh?: SavedConversation) {
+    const entry = this.held.get(id) ?? { conversation: fresh ? Promise.resolve(fresh) : this.store.read(id, userId), users: 0 };
+    this.held.set(id, entry);
+    entry.users += 1;
+    try {
+      const conversation = await entry.conversation;
+      if (conversation?.userId !== userId) throw new NotFoundException('This conversation is no longer there.');
+      this.settle(conversation);
+      return await work(conversation);
+    } finally {
+      entry.users -= 1;
+      if (!entry.users && this.held.get(id) === entry) this.held.delete(id);
+    }
+  }
+
+  /** Whatever says that it is running but is not was cut off by a restart. */
+  private settle(conversation: SavedConversation) {
+    for (const message of conversation.messages) {
+      if (message.state === 'running' && this.runs.get(conversation.id)?.message !== message) {
+        message.state = 'stopped';
+        message.problem = 'Orbis restarted before this answer was finished. Ask again to continue.';
+      }
+      for (const part of message.parts) {
+        if (part.type !== 'action') continue;
+        if (part.state === 'waiting' && part.at + suggestionLife <= Date.now()) part.state = 'expired';
+        if (part.state === 'running' && !this.deciding.has(part.id)) part.state = 'unsure';
+        if (part.state !== 'waiting') delete conversation.suggestions[part.id];
+      }
+    }
+  }
+
+  read(id: string, userId: number): Promise<AssistantConversation> {
+    return this.hold(id, userId, (conversation) => this.visible(conversation));
+  }
+
+  private visible({ id, title, createdAt, updatedAt, messages }: SavedConversation): AssistantConversation {
+    return { id, title, createdAt, updatedAt, messages };
+  }
+
+  remove(id: string, userId: number) {
+    return this.hold(id, userId, async () => {
+      await this.stop(id, userId);
+      await this.store.remove(id);
+      this.held.delete(id);
+    });
+  }
+
+  async stop(id: string, userId: number) {
+    const run = this.runs.get(id);
+    if (run?.conversation.userId !== userId) return;
+    run.stop.abort();
+    await run.over;
+  }
+
+  /** Always sends the whole answer so far. A phone that was away continues without a gap. */
+  live(id: string, userId: number): Observable<{ data: AssistantLive }> {
+    return defer(() => {
+      const run = this.runs.get(id);
+      if (run?.conversation.userId !== userId) return of({ data: { running: false, message: null } });
+      const now = () => ({ data: { running: run.message.state === 'running', message: run.message } });
+      return concat(
+        run.changed.pipe(auditTime(80), startWith(undefined), map(now)),
+        defer(() => from([now()])),
+      );
+    });
+  }
+
+  async ask(userId: number, { conversation: id, program, text }: Asked): Promise<AssistantConversation> {
+    const era = this.era;
+    await this.requireEnabled();
+    const known = programs[program.split(':')[0] ?? ''];
+    if (!known) throw new BadRequestException('Choose one of the AI tools on this server.');
+    if (id && this.runs.has(id)) throw new ConflictException('Wait for the answer, or stop it first.');
+    if (this.runs.size + this.starting >= atOnce) throw new ConflictException('Two answers are being written already. Wait for one of them.');
+    this.starting += 1;
+    const now = Date.now();
+    const title = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+    const fresh: SavedConversation | undefined = id
+      ? undefined
+      : { version: 1, id: randomUUID(), userId, title, createdAt: now, updatedAt: now, messages: [], suggestions: {} };
+    try {
+      return await this.hold(
+        fresh?.id ?? String(id),
+        userId,
+        async (conversation) => {
+          if (JSON.stringify(conversation).length > maximumConversation) throw new ConflictException('This conversation is full. Start a new one.');
+          await this.store.change({ program });
+          if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
+          const message: AssistantMessage = { id: randomUUID(), role: 'assistant', at: now, parts: [], state: 'running' };
+          conversation.messages.push({ id: randomUUID(), role: 'person', at: now, parts: [{ type: 'text', text }] });
+          const asked = question(conversation);
+          conversation.messages.push(message);
+          conversation.updatedAt = now;
+          const run: Run = { conversation, message, changed: new Subject(), stop: new AbortController(), over: Promise.resolve() };
+          this.runs.set(conversation.id, run);
+          run.over = this.hold(conversation.id, userId, () => this.answer(run, program, known.name, asked));
+          return this.visible(conversation);
+        },
+        fresh,
+      );
+    } finally {
+      this.starting -= 1;
+    }
+  }
+
+  /** A conversation that was deleted meanwhile stays deleted. */
+  private async save(conversation: SavedConversation) {
+    if (this.held.has(conversation.id)) await this.store.save(conversation);
+  }
+
+  private async forgetOldest(userId: number) {
+    const old = (await this.store.list(userId)).slice(maximumConversations);
+    await Promise.all(old.filter(({ id }) => !this.runs.has(id)).map(({ id }) => this.store.remove(id)));
+  }
+
+  private async answer(run: Run, program: string, name: string, asked: string) {
+    const { conversation, message, stop } = run;
+    const grant = conversationKeys.issue({ userId: conversation.userId, name: 'Assistant', access: 'full', person: this.person(run) });
+    stop.signal.addEventListener('abort', grant.revoke);
+    let saved = Date.now();
+    let size = 0;
+    let finished = false;
+    try {
+      await this.save(conversation);
+      if (conversation.messages.length === 2) await this.forgetOldest(conversation.userId);
+      for await (const event of askHost({ program, key: grant.key, rules, question: asked }, stop.signal)) {
+        if (event.failed) {
+          message.problem = programProblem(event.failed, name, event.said);
+          break;
+        }
+        finished ||= event.done === true;
+        const last = message.parts.at(-1);
+        if (event.paragraph && last?.type === 'text' && last.text) last.text += '\n\n';
+        if (event.text) {
+          size += event.text.length;
+          if (size > maximumAnswer) {
+            message.problem = 'This answer became too long and was stopped here.';
+            break;
+          }
+          if (last?.type === 'text') last.text += event.text;
+          else message.parts.push({ type: 'text', text: event.text });
+        }
+        run.changed.next();
+        if (Date.now() - saved > saveEvery) {
+          saved = Date.now();
+          await this.save(conversation);
+        }
+      }
+      if (!finished) message.problem ??= programProblem('crashed', name);
+    } catch (error) {
+      if (!stop.signal.aborted) {
+        if (!(error instanceof HostProblem)) this.logger.error('The assistant could not answer', error);
+        message.problem = error instanceof HostProblem ? error.message : programProblem('crashed', name);
+      }
+    } finally {
+      grant.revoke();
+      stop.abort();
+      if (finished) message.problem = undefined;
+      message.state = finished ? 'done' : message.problem ? 'failed' : 'stopped';
+      conversation.updatedAt = Date.now();
+      await this.save(conversation).catch((error) => {
+        message.problem = 'This answer could not be saved. Check the free space of this server.';
+        this.logger.error('A conversation with the assistant could not be saved', error);
+      });
+      this.runs.delete(conversation.id);
+      run.changed.complete();
+    }
+  }
+
+  /** What the program is allowed to do with its key: read, and suggest. */
+  private person({ conversation, message, changed, stop }: Run) {
+    const reviews = new Map<string, AssistantAction['details']>();
+    return {
+      used: (tool: string, input: Record<string, unknown>, value: unknown) => {
+        const title = agentTools[tool]?.title ?? tool;
+        if (!message.parts.some((part) => part.type === 'tool' && part.title === title)) message.parts.push({ type: 'tool', title });
+        const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
+        if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
+        changed.next();
+      },
+      suggest: async (tool: string, input: Record<string, unknown>) => {
+        if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
+        const plan = input.plan ?? input.review;
+        const review = typeof plan === 'string' ? reviews.get(plan) : [];
+        if (!review) throw new ToolError('Review this first in the same answer, then use the plan from that review.');
+        const waiting = Object.values(conversation.suggestions);
+        if (waiting.some((one) => one.tool === tool && JSON.stringify(one.input) === JSON.stringify(input)))
+          return 'The user already sees this suggestion and has not decided yet.';
+        if (message.parts.filter((part) => part.type === 'action').length >= maximumSuggestions)
+          throw new ToolError(`Suggest at most ${maximumSuggestions} changes in one answer. Wait for the user.`);
+        const { title, details } = describeAction(tool, input);
+        const id = randomUUID();
+        conversation.suggestions[id] = { tool, input };
+        message.parts.push({
+          type: 'action',
+          id,
+          title,
+          details: review.length ? review : details,
+          destructive: agentTools[tool]?.destructive === true,
+          state: 'waiting',
+          at: Date.now(),
+        });
+        await this.save(conversation);
+        changed.next();
+        return 'The user now sees this suggestion in Orbis. Nothing has been changed yet. Do not suggest it again.';
+      },
+    };
+  }
+
+  /** Runs a suggestion exactly as it was saved. The decision comes from the signed-in person, never from the program. */
+  async decide(userId: number, port: number, id: string, actionId: string, confirm: boolean): Promise<AssistantConversation> {
+    await this.requireEnabled();
+    return this.hold(id, userId, async (conversation) => {
+      const action = conversation.messages.flatMap(({ parts }) => parts).find((part) => part.type === 'action' && part.id === actionId);
+      const suggestion = conversation.suggestions[actionId];
+      if (action?.type !== 'action') throw new NotFoundException('This suggestion is no longer there.');
+      if (action.state === 'expired') throw new ConflictException('This suggestion is too old. Ask for it again.');
+      if (action.state !== 'waiting' || !suggestion) throw new ConflictException('This was already decided.');
+      this.deciding.add(actionId);
+      const save = async () => {
+        this.runs.get(id)?.changed.next();
+        await this.save(conversation);
+      };
+      try {
+        delete conversation.suggestions[actionId];
+        action.state = confirm ? 'running' : 'declined';
+        await save();
+        if (!confirm) return this.visible(conversation);
+        const answer = await this.mcp.run(suggestion.tool, suggestion.input, { userId, name: 'Assistant', access: 'full', port });
+        action.state = answer.isError ? 'failed' : 'done';
+        action.result = answer.content
+          .map(({ text }) => text)
+          .join('\n')
+          .slice(0, 4000);
+        await save();
+        return this.visible(conversation);
+      } finally {
+        this.deciding.delete(actionId);
+      }
+    });
+  }
+}

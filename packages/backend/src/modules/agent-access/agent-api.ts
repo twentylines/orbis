@@ -25,13 +25,14 @@ export class AgentApi {
   ) {}
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
-  async call(method: Method, path: string, body?: unknown): Promise<unknown> {
+  async call(method: Method, path: string, body?: unknown, extra: Record<string, string> = {}): Promise<unknown> {
     const origin = `http://127.0.0.1:${this.port}`;
     const response = await fetch(origin + path, {
       method,
       headers: {
         authorization: agentTickets.issue(this.userId, method, path),
         origin,
+        ...extra,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),

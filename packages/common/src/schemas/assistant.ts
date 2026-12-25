@@ -1,0 +1,41 @@
+/** An action waits for the person, and only Orbis itself changes its state. */
+export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'expired' | 'unsure';
+export type AssistantAction = {
+  type: 'action';
+  id: string;
+  title: string;
+  details: { label: string; value: string }[];
+  destructive: boolean;
+  state: AssistantActionState;
+  at: number;
+  /** What Orbis answered, in the words of its tool. */
+  result?: string;
+};
+export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction;
+export type AssistantMessage = {
+  id: string;
+  role: 'person' | 'assistant';
+  at: number;
+  parts: AssistantPart[];
+  /** Only for answers. */
+  state?: 'running' | 'done' | 'stopped' | 'failed';
+  problem?: string;
+};
+export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };
+export type AssistantConversation = AssistantConversationSummary & { createdAt: number; messages: AssistantMessage[] };
+export type AssistantProgram = {
+  id: string;
+  name: string;
+  company: string;
+  account?: string;
+  state: 'ready' | 'signed-out' | 'missing' | 'blocked';
+  hint: string;
+};
+export type AssistantStatus = {
+  enabled: boolean;
+  /** The one that was used last, if it is still ready. */
+  program: string | null;
+  programs: AssistantProgram[];
+  unavailable?: string;
+};
+export type AssistantLive = { running: boolean; message: AssistantMessage | null };
