@@ -3,6 +3,8 @@ import i18next from 'i18next';
 import { I18nextProvider, initReactI18next } from 'react-i18next';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { AppUpdateReview } from '../components/app-update-review/app-update-review';
 import AppUpdatePage from './app-update-page';
 
 const navigate = vi.fn();
@@ -56,6 +58,10 @@ vi.mock('react-router', async () => {
     useParams: () => ({ appId: 'app-id', storeId: 'store-id' }),
   };
 });
+
+vi.mock('@/components/ui/Dialog/AnchoredDialogContent', () => ({
+  AnchoredDialogContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 
 vi.mock('@/components/app-logo/app-logo', () => ({
   AppLogo: ({ alt }: { alt: string }) => <div>{alt}</div>,
@@ -142,6 +148,36 @@ beforeEach(async () => {
 });
 
 describe('AppUpdatePage', () => {
+  it.each([false, true])('binds the update dialog to the displayed permissions, access change=%s', (changed) => {
+    if (changed) accessReview = { version: '1.2', items: ['Path without Orbis sign-in — /api/*'], confirmation: 'b'.repeat(64) };
+    render(
+      <MemoryRouter>
+        <I18nextProvider i18n={i18n}>
+          <AppUpdateReview
+            appName="Demo"
+            urn="demo:store"
+            currentVersion="1.0"
+            nextVersion="1.1"
+            anchor={{ current: null }}
+            open
+            reviewPath="/review"
+            returnPath="/apps"
+            onClose={vi.fn()}
+          />
+        </I18nextProvider>
+      </MemoryRouter>,
+    );
+    if (changed) {
+      expect(screen.getByText('Path without Orbis sign-in — /api/*')).toBeVisible();
+      expect(screen.getByText('1.0 to 1.2')).toBeVisible();
+    } else expect(screen.getByText('1.0 to 1.1')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: changed ? 'Allow and update' : 'Update' }));
+    expect(mutate).toHaveBeenCalledWith({
+      path: { urn: 'demo:store' },
+      body: { performBackup: true, ...(changed && { accessConfirmation: 'b'.repeat(64) }) },
+    });
+  });
+
   it('shows the new access and sends its confirmation only when approved', () => {
     accessReview = {
       version: '1.2',

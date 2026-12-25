@@ -75,7 +75,7 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         {review.access || (currentVersion && nextVersion) ? (
           <DialogDescription className="app-update-action-versions">
             {currentVersion && `${currentVersion} to ${review.access?.version ?? nextVersion}`}
-            <AppUpdateAccess access={review.access} />
+            {review.access && <AppUpdateAccess access={review.access} />}
           </DialogDescription>
         ) : null}
         <ActionConfirmationChoices
