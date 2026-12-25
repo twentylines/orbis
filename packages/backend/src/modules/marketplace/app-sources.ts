@@ -21,6 +21,9 @@ export const OTHER_APP_IDS = [
   ['umami-analytics', 'umami'],
 ] as const;
 
+/** Projects that moved to another owner, checked by hand. */
+const MOVED_PROJECTS = new Map([['github.com/hoarder-app/hoarder', 'github.com/karakeep-app/karakeep']]);
+
 const compact = (value: string) => normaliseSearch(value).replaceAll(' ', '');
 const otherIds = new Map(OTHER_APP_IDS.flatMap(([first, ...others]) => [first, ...others].map((id) => [compact(id), compact(first)] as const)));
 
@@ -29,8 +32,10 @@ function address(value: string | undefined) {
   try {
     const url = new URL(value ?? '');
     const host = url.hostname.toLowerCase().replace(/^www\./, '');
-    const [owner = '', repository = ''] = url.pathname.toLowerCase().split('/').filter(Boolean);
-    return { host, owner, repository: compact(repository.replace(/\.git$/, '')), code: codeHosts.test(host) };
+    const [first = '', second = ''] = url.pathname.toLowerCase().split('/').filter(Boolean);
+    const project = `${host}/${first}/${second.replace(/\.git$/, '')}`;
+    const [, owner = '', repository = ''] = (MOVED_PROJECTS.get(project) ?? project).split('/');
+    return { host, owner, repository: compact(repository), code: codeHosts.test(host) };
   } catch {
     return;
   }
@@ -63,8 +68,6 @@ const agrees = (a: Identity, b: Identity) =>
   a.sites.some((site) => b.sites.some((other) => sameSite(site, other))) ||
   Boolean(a.author && a.author === b.author);
 
-/** A name like "Hoarder (Karakeep)" tells the other id itself. */
-const mentions = (a: Identity, b: Identity) => !a.id.includes(b.id) && a.name.includes(b.id);
 /** Without a pair of owners or a pair of websites, nothing speaks against two apps with one id and one name. */
 const comparable = (a: Identity, b: Identity) => Boolean((a.owner && b.owner) || (a.sites.length && b.sites.length));
 
@@ -75,7 +78,7 @@ function likeness(a: Identity, b: Identity) {
   const known = a.known === b.known && !id;
   if (a.store === b.store || (!id && !name && !known)) return 0;
   const unopposed = id && name && !comparable(a, b);
-  if (!agrees(a, b) && !unopposed && !(known && (mentions(a, b) || mentions(b, a)))) return 0;
+  if (!agrees(a, b) && !unopposed) return 0;
   return (sameProject(a, b) ? 8 : 0) + (name ? 4 : 0) + (known ? 2 : 0) + (id ? 1 : 0);
 }
 

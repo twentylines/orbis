@@ -151,6 +151,7 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...summary(found),
         installed: Boolean(found.app),
+        repository: found.metadata.repository,
         ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
         fields,
         defaultPort: found.info.port,
@@ -310,12 +311,12 @@ export const agentTools: Record<string, Tool> = {
     access: 'manage',
     title: 'Install an app',
     description:
-      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs. It never changes an installed app.',
-    input: { app, settings },
-    required: ['app'],
+      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
+    input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
+    required: ['app', 'repository'],
     run: async (input, { api }) => {
-      const { info, metadata } = await readApp(api, input.app);
-      const query = { requireNew: 'true', repository: metadata.repository as string | undefined };
+      const { info } = await readApp(api, input.app);
+      const query = { requireNew: 'true', repository: input.repository as string };
       return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), query));
     },
   },

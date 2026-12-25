@@ -2,11 +2,13 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createAppQueryClient } from '@/lib/query-client';
+import { InstallDialog } from '@/modules/app/components/dialogs/install-dialog/install-dialog';
 import { ClusterInstallDialog } from './cluster-install';
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock('./cluster', () => ({
   clusterRequest: request,
+  useOptionalCluster: () => undefined,
   useCluster: () => ({
     data: {
       role: 'admin',
@@ -25,6 +27,7 @@ vi.mock('./cluster-rack', () => ({
   ),
 }));
 vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Here' } }) }));
+vi.mock('@/modules/app/helpers/use-app-status', () => ({ useAppStatus: () => ({ setOptimisticStatus: () => undefined }) }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('@/modules/app/components/install-form/install-form', () => ({
   InstallForm: ({ formId, info, onSubmit }: { formId: string; info: { urn: string }; onSubmit: (values: object) => void }) => (
@@ -52,10 +55,11 @@ const context = (urn: string, more: object = {}) => ({
   ...more,
 });
 let answer: (server: string, params: URLSearchParams) => object;
-const show = (sources: Source[]) =>
+const close = vi.fn();
+const show = (sources: Source[], client = createAppQueryClient()) =>
   render(
-    <QueryClientProvider client={createAppQueryClient()}>
-      <ClusterInstallDialog urn="hoarder:runtipi" sources={sources} serverId="first" name="Hoarder" isOpen onClose={() => undefined} />
+    <QueryClientProvider client={client}>
+      <ClusterInstallDialog urn="hoarder:runtipi" sources={sources} serverId="first" name="Hoarder" isOpen onClose={close} />
     </QueryClientProvider>,
   );
 const sent = () => request.mock.calls.find(([, method]) => method === 'POST')?.[2]?.payload;
@@ -98,15 +102,10 @@ it('sends an older server the reviewed store, because it names no repository', a
 });
 
 it('offers no other store when the app is installed there or only one store can install it', async () => {
-  for (const sources of [
-    [hoarder, { ...karakeep, installed: true }],
-    [hoarder, { ...karakeep, refusal: 'Needs a device.' }],
-  ]) {
-    const view = show(sources);
-    await view.findByTestId('hoarder:runtipi');
-    expect(view.queryByRole('button', { name: 'Umbrel' })).toBeNull();
-    view.unmount();
-  }
+  const refused = show([hoarder, { ...karakeep, refusal: 'Needs a device.' }]);
+  await refused.findByTestId('hoarder:runtipi');
+  expect(refused.queryByRole('button', { name: 'Umbrel' })).toBeNull();
+  refused.unmount();
   answer = () => context('hoarder:runtipi', { installed: true });
   const view = show([hoarder, karakeep]);
   await view.findByText(/already installed on Hades/);
@@ -133,4 +132,45 @@ it('counts the stores of the server that was changed to', async () => {
   fireEvent.click(await second.findByRole('button', { name: 'Big' }));
   fireEvent.submit(await second.findByTestId('karakeep:big'));
   await waitFor(() => expect(sent()).toMatchObject({ urn: 'karakeep:big' }));
+});
+
+it('trusts the stores of the server over the list, and offers no second copy', async () => {
+  answer = () => context('hoarder:runtipi', { sources: [hoarder, { ...karakeep, installed: true }] });
+  const view = show([hoarder, karakeep]);
+  await view.findByText(/already installed on Hades/);
+  expect(view.queryByTestId('hoarder:runtipi')).toBeNull();
+  expect(view.queryByRole('button', { name: 'Umbrel' })).toBeNull();
+  expect(view.container.ownerDocument.querySelector('button[type=submit]')).toBeNull();
+});
+
+it.each([
+  { first: { repository: 'a:main' }, second: { repository: 'b:main' } },
+  { first: { repository: undefined }, second: { repository: undefined, source: { ...source('hoarder:runtipi'), branch: 'other' } } },
+])('closes an open form when another store took its place: $first', async ({ first, second }) => {
+  const client = createAppQueryClient();
+  answer = () => context('hoarder:runtipi', first);
+  const view = show([], client);
+  await view.findByTestId('hoarder:runtipi');
+  await client.refetchQueries();
+  expect(close).not.toHaveBeenCalled();
+  answer = () => context('hoarder:runtipi', second);
+  await client.refetchQueries();
+  await waitFor(() => expect(close).toHaveBeenCalled());
+});
+
+it('closes the form of this server as well, and starts afresh when it is opened again', async () => {
+  const client = createAppQueryClient();
+  const dialog = (isOpen: boolean, repository: string) => (
+    <QueryClientProvider client={client}>
+      <InstallDialog info={context('hoarder:runtipi').info as never} isOpen={isOpen} repository={repository} onClose={close} />
+    </QueryClientProvider>
+  );
+  const view = render(dialog(true, 'a:main'));
+  view.rerender(dialog(true, 'a:main'));
+  expect(close).not.toHaveBeenCalled();
+  view.rerender(dialog(true, 'b:main'));
+  expect(close).toHaveBeenCalledTimes(1);
+  view.rerender(dialog(false, 'b:main'));
+  view.rerender(dialog(true, 'b:main'));
+  expect(close).toHaveBeenCalledTimes(1);
 });

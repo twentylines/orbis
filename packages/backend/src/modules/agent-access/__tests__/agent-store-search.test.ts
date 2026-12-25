@@ -37,9 +37,12 @@ it('gives an AI app one result per app with the stores that offer it', async () 
 
 it('installs only new apps, from the store that was read', async () => {
   const post = vi.fn(async () => ({ requestId: 'task' }));
-  const read = { app: { status: 'running' }, info: { form_fields: [] }, metadata: { repository: 'reviewed:main' } };
+  const read = { app: null, info: { urn: 'hoarder:runtipi', form_fields: [] }, metadata: { repository: 'reviewed:main' } };
   const context = { api: { get: async () => read, post } } as never;
-  await agentTools.install_app?.run({ app: 'hoarder:runtipi', settings: { port: 8080 } }, context);
+  const { repository } = (await agentTools.get_app?.run({ app: 'hoarder:runtipi' }, context)) as { repository: string };
+  read.metadata.repository = 'replaced:main';
+  expect(agentTools.install_app?.required).toContain('repository');
+  await agentTools.install_app?.run({ app: 'hoarder:runtipi', repository, settings: { port: 8080 } }, context);
   expect(post).toHaveBeenCalledExactlyOnceWith(
     '/app-lifecycle/:urn/install',
     { urn: 'hoarder:runtipi' },
