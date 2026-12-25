@@ -3,7 +3,7 @@ import { StartupSurface } from '@/components/startup/startup-surface';
 import { SentinelShutdown } from './sentinel-shutdown';
 import { SentinelControls } from './sentinel-controls';
 import { UpdateStages } from '@/components/recovery-progress/update-stages';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SentinelUnlock, sentinelReason, sentinelRequest, type RecoveryGrant } from './sentinel-access';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -60,6 +60,7 @@ function SessionTimer({ expires }: { expires: number }) {
 /** The change that is there now, when a request was refused because of it. */
 const refusedFor = (error: unknown) => (error as { job?: CoreUpdateStatus['job'] | null } | null)?.job;
 
+const installationPatience = 90_000;
 const outcomes: Record<string, string | undefined> = {
   complete: 'Installed',
   failed: 'Failed',
@@ -90,7 +91,12 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
   const [grant, setGrant] = useState<RecoveryGrant>();
   const [returning, setReturning] = useState(false);
   const [review, setReview] = useState<string>();
+  const working = useRef(false);
+  const [awaited, setAwaited] = useState<string>();
+  const [overdue, setOverdue] = useState(false);
   const lock = useCallback(() => {
+    // A reset can remove the account this was unlocked with. How it went still has to be told.
+    if (working.current) return;
     setReview(undefined);
     setGrant(undefined);
     if (grant) void sentinelRequest('lock', { recoveryToken: grant.recoveryToken }).catch(() => undefined);
@@ -146,14 +152,25 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         return { ...(await hostRequest<CoreUpdateStatus>('status', undefined, signal)), dashboard: 'ready' };
       } catch (error) {
         const { status } = error as { status?: number };
-        const value = await sentinelRequest<CoreUpdateStatus>('status', grant && { recoveryToken: grant.recoveryToken }, signal);
+        const value = await sentinelRequest<CoreUpdateStatus>('status', grant && { recoveryToken: grant.recoveryToken }, signal).catch((refused) => {
+          if (!grant || (refused.status !== 401 && refused.status !== 403)) throw refused;
+          return sentinelRequest<CoreUpdateStatus>('status', undefined, signal);
+        });
         return { ...value, dashboard: status === 401 || status === 403 ? 'signed-out' : 'down' };
       }
     },
     enabled: active,
     retry: false,
-    refetchInterval: ({ state }) => (state.error || coreJobIsActive(state.data?.job) ? 2000 : 10000),
+    refetchInterval: ({ state }) =>
+      state.error || coreJobIsActive(state.data?.job) || (awaited && !overdue && state.data?.job?.id !== awaited) ? 2000 : 10000,
   });
+  const appeared = !!awaited && host.data?.job?.id === awaited;
+  const waiting = !!awaited && !appeared && !overdue;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setOverdue(true), installationPatience);
+    return () => clearTimeout(timer);
+  }, [waiting]);
   const authorized = active && host.isSuccess && unlocked;
   const connected = authorized && host.data.dashboard === 'ready';
   const sentinel = useQuery(sentinelStatusOptions(connected));
@@ -192,48 +209,40 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     },
   });
   if (returning) return <StartupSurface overlay appearance={null} />;
-  if (host.isPending) {
-    return (
-      <div className="unlock-stage">
-        <section className="unlock-panel" aria-busy="true">
-          <h1>Unlock Sentinel</h1>
-          <p>Enter your Orbis password to access recovery.</p>
-          <div className="pending-password" aria-hidden="true" />
-          <button type="button" disabled>
-            Connecting…
-          </button>
-        </section>
-      </div>
-    );
-  }
-  if (!host.data || host.isError) {
+  if (!grant || !unlocked) {
     const update = host.data?.job;
     const failedUpdate = update?.state === 'failed' || update?.state === 'interrupted';
     return (
-      <section className="sign-in">
-        <h2>{failedUpdate ? 'Recovery required' : 'Orbis recovery'}</h2>
-        {!failedUpdate && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
-        {update ? (
-          <p>
-            {orbisRelease(update.targetTag)} ·{' '}
-            {outcomes[update.state] ? `Update ${outcomes[update.state]?.toLowerCase()}` : coreUpdatePhaseMessage(update.phase) || update.state}
-          </p>
-        ) : null}
-        <p>
-          On the server, run <code>orbis</code> to repair and start Orbis. To stop it, run <code>orbis shutdown</code>.
-        </p>
-        {failedUpdate ? null : (
-          <a className="btn" href="/updates">
-            View update progress
-          </a>
-        )}
-      </section>
+      <SentinelUnlock
+        onUnlock={setGrant}
+        unreachable={
+          host.isError ? (
+            <section className="sign-in">
+              <h2>{failedUpdate ? 'Recovery required' : 'Orbis recovery'}</h2>
+              {!failedUpdate && <output>Waiting for the Orbis controller. This page will reconnect automatically.</output>}
+              {update ? (
+                <p>
+                  {orbisRelease(update.targetTag)} ·{' '}
+                  {outcomes[update.state] ? `Update ${outcomes[update.state]?.toLowerCase()}` : coreUpdatePhaseMessage(update.phase) || update.state}
+                </p>
+              ) : null}
+              <p>
+                On the server, run <code>orbis</code> to repair and start Orbis. To stop it, run <code>orbis shutdown</code>.
+              </p>
+              {failedUpdate ? null : (
+                <a className="btn" href="/updates">
+                  View update progress
+                </a>
+              )}
+            </section>
+          ) : null
+        }
+      />
     );
   }
-  if (!grant || !unlocked) return <SentinelUnlock onUnlock={setGrant} />;
   const slot = document.getElementById('lock-slot');
   const hostSlot = document.getElementById('host-slot');
-  const current = host.data.available ? host.data : undefined;
+  const current = host.isSuccess && host.data.available ? host.data : undefined;
   const job = current?.job;
   const busy = coreJobIsActive(job);
   const updateDetail = coreUpdatePhaseMessage(job?.phase) ?? 'Following the update on your server…';
@@ -263,10 +272,18 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         onShutdown={onShutdown}
         token={grant.recoveryToken}
         onLock={lock}
-        blocked={powerBlocked || !connected || current?.coreHealth !== 'healthy'}
-        unavailable={host.data.dashboard === 'signed-out' ? 'Sign in to Orbis first. This action needs the dashboard.' : undefined}
+        onWorking={(value) => {
+          working.current = value;
+        }}
+        onInstall={(jobId) => {
+          setAwaited(jobId);
+          setOverdue(false);
+          void host.refetch();
+        }}
+        installation={waiting ? 'starting' : awaited && !appeared ? 'missing' : null}
+        dashboard={connected && current?.coreHealth === 'healthy'}
         suspendBlocked={powerBlocked}
-        recoveryRequired={busy || interrupted}
+        recoveryRequired={busy}
         services={
           <div className="components">
             <ComponentStatus
@@ -286,7 +303,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
             />
             <ComponentStatus
               name="Sentinel"
-              version={companion?.installedVersion ?? host.data.sentinelVersion}
+              version={companion?.installedVersion ?? current?.sentinelVersion}
               state={connected ? (sentinel.isPending ? 'Checking…' : sentinelStatusLabel(companion)) : 'Running'}
             />
           </div>

@@ -3,7 +3,7 @@ import { placeSizes, type WidgetEntry, type WidgetPlace } from '@runtipi/common/
 import { useMutation } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { useWidgetList } from './widget-data';
@@ -58,6 +58,9 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
         <DialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{steps.step ? stepTitles[steps.step.name] : 'Add widget'}</DialogTitle>
+            {!steps.step && canAdd && place === 'home' && !list.isError ? (
+              <DialogDescription>Choose a size to add it to Home.</DialogDescription>
+            ) : null}
           </DialogHeader>
           {steps.step || steps.error ? <WidgetSteps steps={steps} onLeave={() => steps.go()} /> : null}
           {steps.step ? null : (
@@ -93,53 +96,56 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
                       </ul>
                     </section>
                   ) : null}
-                  <ul>
-                    {ready.map((widget) => {
-                      const title = titleOf(widget);
-                      const offered = sizes(widget);
-                      return (
-                        <li key={widget.id}>
-                          <div>
-                            <strong>{title}</strong>
-                            <small>{about(widget, offered.length > 0)}</small>
-                          </div>
-                          <div className="widget-library-actions">
-                            {offered.map((size) => (
-                              <Button
-                                key={size}
-                                type="button"
-                                disabled={!canAdd}
-                                aria-label={`Add ${title}, ${sizeNames[size].toLowerCase()}`}
-                                onClick={() => onAdd(widget.id, size)}
-                              >
-                                {offered.length === 1 ? 'Add' : sizeNames[size]}
-                              </Button>
-                            ))}
-                            {manage && !widget.builtin ? (
-                              <>
-                                {widget.active ? (
+                  <section aria-labelledby={drafts.length ? 'widget-ready' : undefined}>
+                    {drafts.length ? <h3 id="widget-ready">Widgets</h3> : null}
+                    <ul>
+                      {ready.map((widget) => {
+                        const title = titleOf(widget);
+                        const offered = sizes(widget);
+                        return (
+                          <li key={widget.id}>
+                            <div>
+                              <strong>{title}</strong>
+                              <small>{about(widget, offered.length > 0)}</small>
+                            </div>
+                            <div className="widget-library-actions">
+                              {offered.map((size) => (
+                                <Button
+                                  key={size}
+                                  type="button"
+                                  disabled={!canAdd}
+                                  aria-label={`Add ${title}, ${sizeNames[size].toLowerCase()}`}
+                                  onClick={() => onAdd(widget.id, size)}
+                                >
+                                  {offered.length === 1 ? 'Add' : sizeNames[size]}
+                                </Button>
+                              ))}
+                              {manage && !widget.builtin ? (
+                                <>
+                                  {widget.active ? (
+                                    <Button
+                                      type="button"
+                                      aria-label={`Edit ${title}`}
+                                      onClick={() => steps.openFiles(() => loadFiles(widget.id, widget.draft ? 'draft' : 'active'))}
+                                    >
+                                      Edit
+                                    </Button>
+                                  ) : null}
                                   <Button
                                     type="button"
-                                    aria-label={`Edit ${title}`}
-                                    onClick={() => steps.openFiles(() => loadFiles(widget.id, widget.draft ? 'draft' : 'active'))}
+                                    aria-label={`Remove ${title}`}
+                                    onClick={() => setRemoval({ id: widget.id, name: title, draft: false })}
                                   >
-                                    Edit
+                                    Remove
                                   </Button>
-                                ) : null}
-                                <Button
-                                  type="button"
-                                  aria-label={`Remove ${title}`}
-                                  onClick={() => setRemoval({ id: widget.id, name: title, draft: false })}
-                                >
-                                  Remove
-                                </Button>
-                              </>
-                            ) : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                                </>
+                              ) : null}
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
                 </>
               )}
             </DialogSection>

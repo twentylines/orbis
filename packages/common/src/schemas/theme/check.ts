@@ -16,7 +16,7 @@ import {
   type ValueType,
 } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
-import { usedSource, widgetNames } from './widget-names.js';
+import { checkLook, usedSource, widgetNames } from './widget-names.js';
 
 export { widgetNames };
 export const isDocumentation = (path: string) => /^(?:README|LICEN[CS]E)(?:\.(?:md|txt))?$/i.test(path);
@@ -161,8 +161,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   };
   if (manifest) {
     manifest.screenshots.forEach(missing);
-    if (manifest.icon) missing(manifest.icon);
     if ('sounds' in manifest) {
+      if (manifest.icon) missing(manifest.icon);
       for (const path of Object.values(manifest.sounds)) missing(path);
       for (const path of new Set(Object.values(manifest.icons).flatMap(({ small, large }) => [small, large]))) missing(path);
       for (const path of [manifest.wallpaper, ...manifest.schemes.map(({ wallpaper }) => wallpaper)]) if (path) missing(path);
@@ -198,11 +198,19 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     for (const entry of template.assets) used.add(entry);
   }
 
+  if (manifest && 'sizes' in manifest && templates.widget)
+    checkLook(
+      manifest,
+      templates.widget,
+      (message, fix) => note('template.html', message, fix),
+      (message, fix) => note('widget.json', message, fix),
+    );
   if (manifest && 'sizes' in manifest && manifest.source && templates.widget) {
-    const { values, lists } = manifest.source;
+    const { values, picks = {}, lists } = manifest.source;
     const shown = usedSource(manifest.source, templates.widget, manifest.attention);
     const unused = [
       ...Object.keys(values).filter((name) => !Object.hasOwn(shown.values, name)),
+      ...Object.keys(picks).filter((name) => !Object.hasOwn(shown.picks ?? {}, name)),
       ...Object.entries(lists).flatMap(([name, { fields }]) =>
         Object.hasOwn(shown.lists, name)
           ? Object.keys(fields).flatMap((field) => (Object.hasOwn(shown.lists[name]?.fields ?? {}, field) ? [] : [`${name}.${field}`]))

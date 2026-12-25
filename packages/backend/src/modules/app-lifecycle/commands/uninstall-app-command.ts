@@ -29,7 +29,8 @@ export class UninstallAppCommand extends AppLifecycleCommand {
     const dockerService = this.moduleRef.get(DockerService, { strict: false });
 
     try {
-      const finish = await dockerService.prepareAppUninstallCleanup(appUrn);
+      const preserveData = this.unfinishedSince !== undefined && !resetOperationActive();
+      const finish = await dockerService.prepareAppUninstallCleanup(appUrn, preserveData);
       // Runs only after the worker's app, backup/recovery and image-pin guards.
       // Queueing a request alone must never remove its recovery archives.
       if (this.removeBackups) await this.moduleRef.get(BackupManager, { strict: false }).deleteAppBackupsByUrn(appUrn);
@@ -79,7 +80,7 @@ export class UninstallAppCommand extends AppLifecycleCommand {
         throw new Error('App containers could not be confirmed removed. App files were preserved.');
       logger.info(`Successfully cleaned up all Docker resources for ${appUrn}`);
 
-      await appFilesManager.deleteAppDataDir(appUrn);
+      if (!preserveData) await appFilesManager.deleteAppDataDir(appUrn);
       await appFilesManager.deleteAppFolder(appUrn);
       await finish();
 
@@ -92,7 +93,7 @@ export class UninstallAppCommand extends AppLifecycleCommand {
   /** Networks and volumes only carry the name of the project, so they are removed only when all its containers are of the app. */
   private async removeResources(appUrn: AppUrn) {
     const { own, shared } = await appContainers(this.docker, appUrn);
-    for (const { Id } of own) await this.docker.getContainer(Id).remove({ force: true, v: true });
+    for (const { Id } of own) await this.docker.getContainer(Id).remove({ force: true, v: this.unfinishedSince === undefined });
     if (!own.length || shared) return;
     for (const { Id } of await this.docker.listNetworks({ filters: appResourceFilters(appUrn) })) await this.docker.getNetwork(Id).remove();
     await this.removeVolumes(appUrn);

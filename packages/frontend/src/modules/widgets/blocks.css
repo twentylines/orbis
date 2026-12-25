@@ -1,0 +1,530 @@
+@property --orbis-value {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+@property --orbis-from {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+/* One unit is a pixel of a tile of 230. Everything in a tile grows and shrinks with it, text only down to a size that can be read. */
+@property --orbis-u {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 1px;
+}
+:where(:root) {
+  --orbis-tint: var(--desktop-accent);
+  --orbis-groove: color-mix(in srgb, var(--desktop-ink) 13%, transparent);
+  --orbis-tint-blue: #2f68b0;
+  --orbis-tint-teal: #17736f;
+  --orbis-tint-green: #23774f;
+  --orbis-tint-yellow: #a67200;
+  --orbis-tint-orange: #b85a14;
+  --orbis-tint-red: #b8402f;
+  --orbis-tint-pink: #a83a78;
+  --orbis-tint-purple: #6b4bb8;
+  --orbis-tint-grey: #5a6677;
+  --orbis-tint-claude: #c05a36;
+  --orbis-tint-openai: #29303b;
+}
+:where(html[data-desktop-mode="dark"]) {
+  --orbis-tint-blue: #8fb8f0;
+  --orbis-tint-teal: #7fd0cb;
+  --orbis-tint-green: #8fd1af;
+  --orbis-tint-yellow: #f0c56b;
+  --orbis-tint-orange: #f0a26b;
+  --orbis-tint-red: #f0897c;
+  --orbis-tint-pink: #f0a0c8;
+  --orbis-tint-purple: #bda7f0;
+  --orbis-tint-grey: #becce0;
+  --orbis-tint-claude: #e08a68;
+  --orbis-tint-openai: #e6ebf3;
+}
+:where([data-tint="blue"]) {
+  --orbis-tint: var(--orbis-tint-blue);
+}
+:where([data-tint="teal"]) {
+  --orbis-tint: var(--orbis-tint-teal);
+}
+:where([data-tint="green"]) {
+  --orbis-tint: var(--orbis-tint-green);
+}
+:where([data-tint="yellow"]) {
+  --orbis-tint: var(--orbis-tint-yellow);
+}
+:where([data-tint="orange"]) {
+  --orbis-tint: var(--orbis-tint-orange);
+}
+:where([data-tint="red"]) {
+  --orbis-tint: var(--orbis-tint-red);
+}
+:where([data-tint="pink"]) {
+  --orbis-tint: var(--orbis-tint-pink);
+}
+:where([data-tint="purple"]) {
+  --orbis-tint: var(--orbis-tint-purple);
+}
+:where([data-tint="grey"]) {
+  --orbis-tint: var(--orbis-tint-grey);
+}
+:where([data-tint="mark:claude"]) {
+  --orbis-tint: var(--orbis-tint-claude);
+}
+:where([data-tint="mark:openai"]) {
+  --orbis-tint: var(--orbis-tint-openai);
+}
+:where([part="gauge"], [part="chart"], [part="chart.bar"], [part="icon"], [part="value"], [part="status"]):where([data-level="success"]) {
+  --orbis-tint: var(--desktop-positive);
+}
+:where([part="gauge"], [part="chart"], [part="chart.bar"], [part="icon"], [part="value"], [part="status"]):where([data-level="warning"]) {
+  --orbis-tint: var(--desktop-warning);
+}
+:where([part="gauge"], [part="chart"], [part="chart.bar"], [part="icon"], [part="value"], [part="status"]):where([data-level="error"]) {
+  --orbis-tint: var(--desktop-negative);
+}
+
+:where([part="value"]) {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+}
+:where(.block-figure) {
+  --size: 44;
+  --room: 186;
+  font-size: min(max(1.75rem, calc(var(--size) * var(--orbis-u))), calc(var(--room) * 2.05 / var(--orbis-length, 1) * var(--orbis-u)));
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+:where([part="value"][data-level]) :where([part="value.number"]) {
+  color: var(--orbis-tint);
+}
+:where([part="value.unit"]) {
+  margin-inline-start: 0.02em;
+  color: var(--desktop-muted);
+  font-size: 0.5em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  white-space: pre;
+}
+:where([part="value.detail"], [part="line"], [part="fact.label"]) {
+  color: var(--desktop-muted);
+}
+:where([part="name"]) {
+  font-size: max(0.9375rem, calc(17 * var(--orbis-u)));
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+}
+:where([part="fact"]) {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+:where([part="gauge"] > [part="fact"]) {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+:where([part="gauge"], [part="chart.bar"]) {
+  transition: --orbis-value 0.7s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+:where([part="gauge"]) {
+  --side: calc(104 * var(--orbis-u));
+  position: relative;
+  flex: none;
+  inline-size: var(--side);
+}
+:where([part="gauge"]:not([data-double], [data-second])) {
+  --side: calc(92 * var(--orbis-u));
+}
+:where([part="gauge"][data-second]) {
+  position: absolute;
+  inset: 0;
+  inline-size: auto;
+}
+:where([part="gauge.value"], [part="gauge.track"]) {
+  display: none;
+}
+:where([part="gauge.drawing"] > svg) {
+  display: block;
+  inline-size: 100%;
+  overflow: visible;
+}
+:where(.block-groove, .block-amount) {
+  fill: none;
+  stroke: var(--orbis-groove);
+}
+:where([part="gauge"][data-kind="arc"] .block-groove) {
+  stroke-linecap: round;
+}
+:where(.block-amount) {
+  stroke: var(--orbis-tint);
+  stroke-dasharray: calc(var(--orbis-value) * 1px) 200px;
+  stroke-linecap: round;
+}
+:where([part="gauge"][data-second]) :where(.block-amount) {
+  stroke: color-mix(in srgb, var(--orbis-tint) 62%, transparent);
+}
+:where([part="gauge"][data-empty]) :where(.block-amount) {
+  stroke: none;
+}
+:where([part="gauge.icon"]) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--orbis-tint);
+}
+:where([part="gauge.icon"] > :is(svg, img)) {
+  --app-logo-size: calc(56 * var(--orbis-u));
+  inline-size: calc(36 * var(--orbis-u));
+  block-size: calc(36 * var(--orbis-u));
+}
+:where([part="gauge.icon"][data-source="app"] > img) {
+  border-radius: calc(16 * var(--orbis-u));
+}
+:where([part="gauge"][data-kind="arc"]) {
+  inline-size: calc(100% + 8 * var(--orbis-u));
+  margin-inline: calc(-4 * var(--orbis-u));
+}
+:where([part="gauge"][data-kind="arc"] > [part="value"]) {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(2 * var(--orbis-u));
+  justify-items: center;
+}
+:where([part="gauge"][data-kind="fill"]) {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  inline-size: auto;
+  overflow: clip;
+}
+:where([part="gauge"][data-kind="fill"]) :where([part="gauge.drawing"]) {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: calc(100% - var(--level, var(--orbis-value)) * 1%);
+  block-size: 100%;
+  margin-block-start: calc(-12 * var(--orbis-u));
+  animation: orbis-wave-settle 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+}
+:where([part="gauge"][data-kind="fill"]) :where(svg) {
+  block-size: 100%;
+}
+/* Beside each other, nearly equal levels meet at the divider and others are clearly apart. Never a step of a few pixels. */
+:where([part="column"] > [part="gauge"][data-kind="fill"]) {
+  --level: round(var(--orbis-value), 5);
+}
+:where([part="column"]:nth-child(even) > [part="gauge"][data-kind="fill"]) :where(svg) {
+  scale: -1 1;
+}
+:where(.block-wave-back) {
+  fill: var(--orbis-wave);
+  fill-opacity: 0.28;
+}
+:where(.block-wave-top) {
+  stop-color: var(--orbis-wave);
+  stop-opacity: 0.66;
+}
+:where(.block-wave-bottom) {
+  stop-color: var(--orbis-wave-deep);
+  stop-opacity: 0.5;
+}
+:where([part="gauge"]) {
+  --orbis-wave: color-mix(in srgb, var(--orbis-tint) 45%, transparent);
+  --orbis-wave-deep: color-mix(in srgb, var(--orbis-tint) 60%, transparent);
+}
+:where(html[data-desktop-mode="dark"] [part="gauge"]) {
+  --orbis-wave: oklch(from var(--orbis-tint) calc(l * 0.87) min(c * 2, 0.12) h);
+  --orbis-wave-deep: oklch(from var(--orbis-tint) calc(l * 0.56) min(c * 2, 0.1) h);
+}
+@keyframes orbis-wave-settle {
+  from {
+    transform: translateY(18px) scaleY(0.94);
+  }
+}
+:where([part="gauge"][data-kind="bar"]) {
+  inline-size: auto;
+  align-self: stretch;
+}
+:where([part="gauge"][data-kind="bar"]) > :where([part="gauge.track"]) {
+  display: block;
+  block-size: calc(8 * var(--orbis-u));
+  overflow: clip;
+  border-radius: 99px;
+  background: var(--orbis-groove);
+}
+:where([part="gauge"][data-kind="bar"]) > :where([part="gauge.drawing"]) {
+  display: none;
+}
+:where([part="gauge.bar"]) {
+  inline-size: calc(var(--orbis-value) * 1%);
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--orbis-tint);
+}
+
+:where([part="chart"]) {
+  display: grid;
+  gap: calc(8 * var(--orbis-u));
+  align-self: stretch;
+}
+:where([part="chart.plot"]) {
+  position: relative;
+  block-size: calc(68 * var(--orbis-u));
+}
+:where([part="chart"][data-kind="line"]) :where([part="chart.plot"]) {
+  block-size: calc(104 * var(--orbis-u));
+}
+:where([part="chart.plot"] > svg) {
+  position: absolute;
+  inset: calc(8 * var(--orbis-u)) 0 0;
+  inline-size: 100%;
+  block-size: calc(100% - 8 * var(--orbis-u));
+  overflow: visible;
+}
+:where([part="chart.curve"]) {
+  stroke: var(--orbis-tint);
+  stroke-width: 2.5;
+}
+:where([part="chart.line"]) {
+  visibility: hidden;
+}
+:where(.block-area-top) {
+  stop-color: var(--orbis-tint);
+  stop-opacity: 0.5;
+}
+:where(.block-area-bottom) {
+  stop-color: var(--orbis-tint);
+  stop-opacity: 0.04;
+}
+:where([part="chart"][data-kind="bars"]) :where([part="chart.plot"]) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: end;
+  column-gap: min(calc(5 * var(--orbis-u)), calc(34% / var(--orbis-count)));
+}
+:where([part="chart.bar"]) {
+  position: relative;
+  inset-block-end: calc(var(--orbis-from) * 1%);
+  block-size: calc(var(--orbis-value) * 1%);
+  min-block-size: 3px;
+  border-radius: calc(4 * var(--orbis-u));
+  background: var(--orbis-tint);
+}
+:where([part="chart"][data-picked]) :where([part="chart.bar"]:not([data-marked])) {
+  opacity: 0.42;
+}
+:where([part="chart"][data-empty]) :where([part="chart.plot"]) {
+  block-size: calc(44 * var(--orbis-u));
+  border-block-start: 2px dashed var(--orbis-groove);
+}
+:where([part="chart.labels"]) {
+  display: flex;
+  justify-content: space-between;
+  color: var(--desktop-muted);
+  font-size: max(0.6875rem, calc(12 * var(--orbis-u)));
+  line-height: 1.17;
+  font-variant-numeric: tabular-nums;
+}
+:where([part="chart.labels"][data-each]) {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  text-align: center;
+}
+
+:where([part="icon"]) {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: calc(var(--size, 32) * var(--orbis-u));
+  block-size: calc(var(--size, 32) * var(--orbis-u));
+  color: var(--orbis-tint);
+}
+:where([part="icon"] > :is(svg, img)) {
+  --app-logo-size: 100%;
+  inline-size: 100%;
+  block-size: 100%;
+}
+:where([part="icon"][data-source="app"] > img) {
+  border-radius: 27%;
+}
+/* Logos have a shadow by their class, which counts more than a rule without weight. */
+[data-status="stopped"] > .app-logo,
+:where([part="icon"][data-status="stopped"] > :first-child) {
+  filter: grayscale(1) brightness(0.62);
+}
+:where([part="icon.mark"]) {
+  position: absolute;
+  inset-block-start: calc(-5 * var(--orbis-u));
+  inset-inline-end: calc(-5 * var(--orbis-u));
+  display: grid;
+  place-items: center;
+  inline-size: calc(20 * var(--orbis-u));
+  block-size: calc(20 * var(--orbis-u));
+  border-radius: 50%;
+  background: var(--orbis-tint);
+  color: var(--desktop-surface);
+  box-shadow: 0 0 0 calc(3 * var(--orbis-u)) var(--desktop-surface);
+}
+:where([part="icon.mark"] > svg) {
+  inline-size: 62%;
+  block-size: 62%;
+}
+:where([part="icons"]) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(14 * var(--orbis-u));
+}
+:where([part="icons"][data-kind="grid"]) {
+  --size: 52;
+  display: grid;
+  grid-template-columns: repeat(5, calc(52 * var(--orbis-u)));
+  justify-content: space-between;
+}
+:where([part="icons"][data-kind="stack"]) {
+  --size: 48;
+  flex-wrap: nowrap;
+  gap: 0;
+}
+:where([part="icons"][data-kind="stack"] > [part="icon"] + *) {
+  margin-inline-start: calc(-14 * var(--orbis-u));
+}
+:where([part="icons"][data-kind="stack"] > [part="icon"] > img) {
+  box-shadow: 0 0 0 calc(3 * var(--orbis-u)) var(--desktop-surface);
+}
+:where([part="icons.more"]) {
+  display: grid;
+  place-items: center;
+  inline-size: calc(var(--size, 32) * var(--orbis-u));
+  block-size: calc(var(--size, 32) * var(--orbis-u));
+  border-radius: 27%;
+  background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-surface));
+  font-weight: 600;
+}
+:where([part="clock"]) {
+  position: relative;
+}
+:where([part="clock"][data-kind="dial"]) {
+  container-type: inline-size;
+  align-self: center;
+  inline-size: 100%;
+  aspect-ratio: 1;
+}
+:where([part="clock.drawing"] > svg) {
+  display: block;
+  inline-size: 100%;
+}
+:where([part="clock.drawing"] line) {
+  stroke: var(--desktop-ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+:where([part="clock.drawing"] .block-minute) {
+  stroke: var(--desktop-muted);
+  stroke-width: 1.25;
+  stroke-opacity: 0.45;
+}
+:where([part="clock.drawing"] text) {
+  fill: var(--desktop-ink);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-anchor: middle;
+}
+:where([part="clock"][data-kind="dial"] > [part="clock.date"]) {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 63.4%;
+  color: var(--desktop-muted);
+  font-size: max(0.6875rem, 6.2cqi);
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+:where([part="clock.hour"], [part="clock.minute"], [part="clock.second"]) {
+  position: absolute;
+  inset-block-end: calc(50% - var(--back, 0cqi) - var(--wide) / 2);
+  inset-inline-start: calc(50% - var(--wide) / 2);
+  inline-size: var(--wide);
+  block-size: calc(var(--long) + var(--back, 0cqi) + var(--wide));
+  border-radius: 99px;
+  background: var(--desktop-ink);
+  rotate: calc(var(--orbis-angle) * 1deg);
+  transform-origin: 50% calc(100% - var(--back, 0cqi) - var(--wide) / 2);
+}
+:where([part="clock.hour"]) {
+  --orbis-angle: var(--orbis-hour);
+  --wide: 2.97cqi;
+  --long: 21.8cqi;
+}
+:where([part="clock.minute"]) {
+  --orbis-angle: var(--orbis-minute);
+  --wide: 2.23cqi;
+  --long: 33.7cqi;
+}
+:where([part="clock.second"]) {
+  --orbis-angle: var(--orbis-second);
+  --wide: 0.87cqi;
+  --long: 37.6cqi;
+  --back: 8.9cqi;
+  background: var(--orbis-tint);
+}
+:where([part="clock"][data-kind="dial"])::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 2.48cqi);
+  border: 1.49cqi solid var(--orbis-tint);
+  border-radius: 50%;
+  background: var(--desktop-surface);
+}
+:where([part="clock.time"]) {
+  display: block;
+  font-size: calc(44 * var(--orbis-u));
+  font-weight: 640;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+:where([part="clock"][data-kind="digits"] > [part="clock.date"]) {
+  color: var(--desktop-muted);
+}
+:where([part="icons"][data-kind="stack"] > [part="icons.more"]) {
+  padding-inline-start: calc(14 * var(--orbis-u));
+}
+:where(.widget-view [part="status"]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 2em;
+  padding: 0 11px 0 9px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--orbis-tint) 20%, transparent);
+  color: var(--orbis-tint);
+  font-weight: 600;
+}
+:where(.widget-view [part="status.icon"]) {
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where([part="gauge"], [part="chart.bar"]) {
+    transition: none;
+  }
+  :where([part="gauge"][data-kind="fill"]) :where([part="gauge.drawing"]) {
+    animation: none;
+  }
+}

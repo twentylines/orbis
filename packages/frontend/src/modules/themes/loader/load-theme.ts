@@ -45,10 +45,12 @@ export const screenClass = (): 'phone' | 'tablet' | 'desktop' => {
   return fits(760) ? 'phone' : fits(1099) ? 'tablet' : 'desktop';
 };
 
+const widgetIcons = ({ icons }: ThemeManifest) => Object.entries(icons ?? {}).filter(([name]) => name.startsWith('widget.'));
 function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | null) {
   const used = new Set<string>();
   for (const [, path] of css.matchAll(/orbis-asset:(assets\/[\w./-]+)/g)) if (path) used.add(path);
   for (const [, path] of JSON.stringify(templates).matchAll(/"src":"(assets\/[\w./-]+)"/g)) if (path) used.add(path);
+  for (const { small, large } of widgetIcons(manifest).map(([, icon]) => icon)) used.add(small).add(large);
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const font = mergeTokens(manifest, scheme).light.font;
   for (const path of [chosen?.wallpaper ?? manifest.wallpaper, font]) if (typeof path === 'string' && path.startsWith('assets/')) used.add(path);
@@ -146,6 +148,12 @@ export async function loadTheme(
   const sounds = Object.fromEntries(
     Object.entries(manifest.sounds).flatMap(([event, path]) => (files.assets[path] ? [[event, files.assets[path]]] : [])),
   );
+  const icons = Object.fromEntries(
+    widgetIcons(manifest).flatMap(([name, icon]) => {
+      const [small, large] = [asset(icon.small), asset(icon.large)];
+      return small && large ? [[name, { small, large }]] : [];
+    }),
+  );
   const sheets: HTMLStyleElement[] = [];
   const { theme, mode, scheme } = choice;
   return {
@@ -177,6 +185,7 @@ export async function loadTheme(
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(Object.keys(sounds).length ? { sounds } : {}),
+        ...(Object.keys(icons).length ? { icons } : {}),
       },
     },
     show() {

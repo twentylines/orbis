@@ -167,6 +167,7 @@ it.each([
     expect(engine.getNetwork).toHaveBeenCalledExactlyOnceWith('network');
   }
   expect(engine.getVolume.mock.calls.flat()).toEqual(removed);
+  expect(files.deleteAppDataDir).toHaveBeenCalledTimes(finished ? 1 : 0);
   expect(files.deleteAppFolder).toHaveBeenCalledOnce();
   expect(finish).toHaveBeenCalledOnce();
 });

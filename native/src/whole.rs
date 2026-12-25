@@ -460,7 +460,16 @@ fn everywhere(name: &str, run: fn(&Server) -> Work<'_>, new: fn(&Server)) {
         let server = Server::new(name);
         let work = run(&server);
         let before = server.see();
+        let mut gate = crate::auth::Gate::new(&server.root, &server.place.state);
+        let grant = gate.accounts().ok().map(|_| gate.open());
         let (passed, result) = faulty(fault, work);
+        if let Some(token) = grant {
+            let committed = change::read(&server.place.state)
+                .unwrap()
+                .or_else(|| change::result(&server.place.state, "a"))
+                .is_some_and(|change| change.state == State::Complete);
+            assert_eq!(gate.granted(&token), !committed, "{name} {fault:?}");
+        }
         server
             .rescue()
             .unwrap_or_else(|error| panic!("{name} {fault:?}: {error}"));
@@ -830,7 +839,16 @@ fn spread(server: &Server) {
 
 fn restore_spread(server: &Server) -> Work<'_> {
     spread(server);
+    crate::fake::mount(&server.root.join("state"));
+    server.write(
+        "state/auth/recovery.json",
+        r#"{"version":1,"operators":[{"id":2,"password":"backup"}]}"#,
+    );
     let work = restore(server);
+    server.write(
+        "state/auth/recovery.json",
+        include_str!("../tests/fixtures/recovery.json"),
+    );
     for path in SPREAD {
         server.write(path, "after");
     }

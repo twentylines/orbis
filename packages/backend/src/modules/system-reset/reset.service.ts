@@ -6,6 +6,7 @@ import { eq, inArray, sql } from 'drizzle-orm';
 import {
   acquireBackupMaintenance,
   BackupDrainBusyError,
+  enterBackupMutation,
   resetOperationActive,
   setResetOperationActive,
   setResetRecoveryRequired,
@@ -48,6 +49,7 @@ function fields(body: unknown, allowed: string[]) {
 export class ResetService {
   private readonly logger = new Logger(ResetService.name);
   private readonly store: ResetState;
+  private listening = false;
   constructor(
     private readonly config: ConfigurationService,
     @Inject(DATABASE) private readonly db: Database,
@@ -152,6 +154,26 @@ export class ResetService {
     }
   }
 
+  async afterListen() {
+    this.listening = true;
+    await this.releaseRecovery();
+  }
+
+  private async releaseRecovery() {
+    if (!this.listening) return;
+    const release = enterBackupMutation('Checking registration after reset');
+    if (!release) return;
+    try {
+      const journal = await this.store.read();
+      if (journal?.phase !== 'complete' || journal.accounts !== 'remove') return;
+      if (!(await this.users.getFirstOperator())) await this.store.forgetAccounts();
+    } catch (error) {
+      this.logger.error('Could not check registration after reset.', error);
+    } finally {
+      release();
+    }
+  }
+
   private async finish(journal: ResetJournal, unlock: () => void) {
     try {
       await credentialWriters.run(() => this.run(journal));
@@ -165,6 +187,7 @@ export class ResetService {
       setResetOperationActive(false);
       notifyClientStatusChanged();
     }
+    await this.releaseRecovery();
   }
 
   private async run(journal: ResetJournal) {
@@ -202,6 +225,7 @@ export class ResetService {
         });
       }
       await this.store.save({ ...journal, phase: 'accounts' });
+      if (journal.accounts === 'remove') await this.store.keepAccounts();
       await this.db.transaction(async (tx) => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(7301001)`);
         setResetStep(journal.accounts === 'remove' ? 'accounts' : 'links');

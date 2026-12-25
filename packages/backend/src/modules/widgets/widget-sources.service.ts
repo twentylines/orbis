@@ -9,14 +9,32 @@ import { OrbisReleaseService } from '@/modules/system/orbis-release.service';
 import { SystemService } from '@/modules/system/system.service';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { HttpException, Injectable, Optional } from '@nestjs/common';
-import { taskIsActive, taskLabels, taskStates } from '@runtipi/common/schemas/task-labels';
-import { lists as listShapes } from '@runtipi/common/schemas/theme/registry';
+import { taskIsActive, taskLabels, taskProgressLabel, taskStates } from '@runtipi/common/schemas/task-labels';
+import { lists as listShapes, markPrefix } from '@runtipi/common/schemas/theme/registry';
 import { type WidgetReading, type WidgetRow, type WidgetSourceName, type WidgetValue, widgetSources } from '@runtipi/common/schemas/widgets';
 import { gt, valid } from 'semver';
+import { MetricHistoryService } from '@/modules/system/metric-history.service';
 import { readAiUsage } from './ai-usage';
 import { type Contents, PlainFailure, SharedReading } from './shared-reading';
 
 const day = 86_400_000;
+const historyMinutes = 30;
+const hostSteps: Record<string, string> = {
+  downloading: 'Downloading',
+  stopping: 'Stopping Orbis',
+  snapshotting: 'Saving a copy',
+  installing: 'Installing',
+  starting: 'Starting',
+  verifying: 'Checking',
+  recovering: 'Going back',
+};
+/** "/mnt/media" is the "Media disk", and "/mnt/usb-drive" already says that it is one. */
+const diskName = (mount: string) => {
+  const name = mount.split('/').filter(Boolean).at(-1);
+  if (!name) return 'System disk';
+  const title = name[0]?.toUpperCase() + name.slice(1);
+  return /dis[ck]|drive|nas|raid|usb|ssd|hdd/i.test(name) ? title : `${title} disk`;
+};
 /** A value that is not known is left out. A template can ask for that, and nobody sees a made-up zero. */
 const known = (values: Record<string, WidgetValue | null | undefined>) =>
   Object.fromEntries(
@@ -48,11 +66,13 @@ export class WidgetSourcesService {
     private readonly channels: OrbisReleaseChannelsService,
     @Optional() private readonly hostUpdates?: HostUpdatesService,
     @Optional() private readonly preferences?: DesktopPreferencesService,
+    @Optional() private readonly history?: MetricHistoryService,
   ) {
     const shared = (name: ServerSource, load: () => Promise<Contents>) =>
       new SharedReading(widgetSources[name].every, load, (error) => this.explain(name, error));
     this.readings = {
       system: shared('system', () => this.readSystem()),
+      history: shared('history', () => this.readHistory()),
       disks: shared('disks', () => this.readDisks()),
       apps: shared('apps', () => this.readApps()),
       tasks: shared('tasks', () => this.readTasks()),
@@ -101,6 +121,26 @@ export class WidgetSourcesService {
     };
   }
 
+  /** What the server writes down anyway. Nothing is measured for a widget. */
+  private async readHistory(): Promise<Contents> {
+    const points = (await this.history?.read('1h'))?.points ?? [];
+    const minutes = points.map((point) => ({ minute: Math.round(Date.parse(point.at) / 60_000), point }));
+    // A line across a time without readings would be made up, so it begins behind the last gap.
+    const gap = minutes.reduce((last, { minute }, at) => (at > 0 && minute - (minutes[at - 1]?.minute ?? 0) > 2 ? at : last), 0);
+    const recent = minutes.slice(gap).slice(-historyMinutes);
+    const line = (field: 'cpu' | 'memory' | 'download' | 'upload') =>
+      recent.flatMap(({ point }) => (point[field].average === null ? [] : [Math.round(point[field].average * 10) / 10]));
+    return {
+      values: {
+        'cpu.history': recent.every(({ point }) => point.cpuScope === 'host-proc') ? line('cpu') : [],
+        'memory.history': line('memory'),
+        'download.history': line('download'),
+        'upload.history': line('upload'),
+      },
+      lists: {},
+    };
+  }
+
   private async readDisks(): Promise<Contents> {
     const host = await this.host.read().catch(() => null);
     const found = host?.available && !host.stale && host.filesystems.length ? host.filesystems : (await this.system.getTelemetry()).filesystems;
@@ -114,7 +154,7 @@ export class WidgetSourcesService {
     return {
       values: known({ 'storage.percent': main.percent, 'storage.used': main.used, 'storage.free': main.free, 'storage.total': main.total }),
       lists: {
-        disks: disks.slice(0, listShapes.disks.limit).map(({ mount, ...disk }) => known({ title: mount === '/' ? 'System' : mount, ...disk })),
+        disks: disks.slice(0, listShapes.disks.limit).map(({ mount, ...disk }) => known({ title: diskName(mount), ...disk })),
       },
     };
   }
@@ -147,7 +187,12 @@ export class WidgetSourcesService {
         ...(containers?.available ? { 'apps.failing': apps.filter(failure).length } : {}),
       },
       lists: {
-        apps: apps.slice(0, listShapes.apps.limit).map((entry) => ({ ...row(entry), status: entry.app.status })),
+        apps: apps.slice(0, listShapes.apps.limit).map((entry) => ({
+          ...row(entry),
+          status: entry.app.status,
+          off: entry.app.status !== 'running' || failure(entry) === 'Not running',
+          ...(failure(entry) ? { level: 'warning' } : entry.app.status === 'running' ? { level: 'success' } : {}),
+        })),
         attention: attention.slice(0, listShapes.attention.limit),
       },
     };
@@ -169,7 +214,7 @@ export class WidgetSourcesService {
     const updates = apps.filter(hasUpdate);
     const system = packages?.available ? (packages.packageCount ?? packages.packages?.length) : undefined;
     const rows: WidgetRow[] = [
-      ...(orbis && release ? [{ title: 'Orbis', version: release.name || release.tag }] : []),
+      ...(orbis && release ? [{ title: 'Orbis', icon: `${markPrefix}orbis`, version: release.name || release.tag }] : []),
       ...updates.map(({ info, metadata }) => ({ title: info.name, icon: info.urn, version: metadata.latestDockerVersion })),
     ];
     return {
@@ -183,7 +228,29 @@ export class WidgetSourcesService {
   }
 
   private async readTasks(): Promise<Contents> {
-    const { tasks } = await this.tasks.read();
+    const [{ tasks }, host] = await Promise.all([this.tasks.read(), this.hostUpdates?.status().catch(() => null)]);
+    const job = host?.available ? host.job : null;
+    const download = job?.phase === 'downloading' ? job.download : undefined;
+    const nameOf = (task: (typeof tasks)[number]) => task.displayName ?? task.appUrn.split(':')[0] ?? '';
+    const working: WidgetRow[] = [
+      ...(job && ['queued', 'running', 'recovering'].includes(job.state)
+        ? [
+            known({
+              title: 'Update',
+              name: 'Orbis',
+              icon: `${markPrefix}orbis`,
+              step: hostSteps[job.phase ?? ''] ?? 'Preparing',
+              percent: share(download?.currentBytes, download?.totalBytes),
+            }),
+          ]
+        : []),
+      ...tasks.filter(taskIsActive).map((task) => ({
+        title: taskLabels[task.action],
+        name: nameOf(task),
+        icon: task.appUrn,
+        step: taskProgressLabel(task) ?? taskStates[task.status],
+      })),
+    ];
     const failed = (status: (typeof tasks)[number]['status']) => ['failed', 'interrupted', 'unconfirmed'].includes(status);
     return {
       values: {
@@ -191,10 +258,12 @@ export class WidgetSourcesService {
         'tasks.failed': tasks.filter(({ status, updatedAt }) => failed(status) && Date.now() - Date.parse(updatedAt) < day).length,
       },
       lists: {
+        working: working.slice(0, listShapes.working.limit),
         tasks: tasks.slice(0, listShapes.tasks.limit).map((task) => ({
-          title: `${taskLabels[task.action]} ${task.displayName ?? task.appUrn.split(':')[0]}`,
+          icon: task.appUrn,
+          title: `${taskLabels[task.action]} ${nameOf(task)}`,
           status: taskStates[task.status],
-          level: failed(task.status) ? 'error' : task.status === 'succeeded' ? 'success' : 'warning',
+          ...(failed(task.status) ? { level: 'error' } : task.status === 'succeeded' ? { level: 'success' } : {}),
           time: Date.parse(task.updatedAt),
         })),
       },

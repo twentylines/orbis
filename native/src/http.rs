@@ -1,4 +1,6 @@
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -327,6 +329,34 @@ impl<R: BufRead> Answer<R> {
     }
 }
 
+pub fn connect(socket: &Path, deadline: Instant) -> io::Result<UnixStream> {
+    let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    address.sun_family = libc::AF_UNIX as _;
+    let name = socket.as_os_str().as_bytes();
+    if name.is_empty() || name.contains(&0) || name.len() >= address.sun_path.len() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    for (to, byte) in address.sun_path.iter_mut().zip(name) {
+        *to = *byte as _;
+    }
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stream = unsafe { UnixStream::from_raw_fd(fd) };
+    arm(&stream, deadline)?;
+    let size = std::mem::size_of_val(&address) as libc::socklen_t;
+    if unsafe { libc::connect(stream.as_raw_fd(), (&raw const address).cast(), size) } < 0 {
+        let error = io::Error::last_os_error();
+        return Err(if error.kind() == io::ErrorKind::WouldBlock {
+            io::ErrorKind::TimedOut.into()
+        } else {
+            error
+        });
+    }
+    Ok(stream)
+}
+
 /// One bounded HTTP request over a local Unix socket.
 pub fn call(
     socket: &Path,
@@ -338,7 +368,7 @@ pub fn call(
     timeout: Duration,
 ) -> io::Result<Reply> {
     let deadline = Instant::now() + timeout;
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = connect(socket, deadline)?;
     let body = body.map(Value::to_string).unwrap_or_default();
     let mut request = format!("{method} {target} HTTP/1.1\r\nConnection: close\r\n");
     if !headers.iter().any(|(name, _)| *name == "Host") {
@@ -385,7 +415,7 @@ pub fn follow(
     silence: Duration,
     mut each: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<u16> {
-    let mut stream = UnixStream::connect(socket)?;
+    let mut stream = connect(socket, Instant::now() + silence)?;
     stream.set_read_timeout(Some(silence))?;
     stream.set_write_timeout(Some(silence))?;
     let length = file.map_or(Ok(0), |file| file.metadata().map(|info| info.len()))?;
@@ -411,6 +441,28 @@ pub fn follow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_deadline_includes_waiting_for_room_on_a_unix_socket() {
+        let folder = crate::fake::Folder::new("backlog");
+        let socket = folder.join("full.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+        let _first = UnixStream::connect(&socket).unwrap();
+        std::thread::scope(|scope| {
+            let (send, receive) = std::sync::mpsc::channel();
+            let waiting = scope.spawn(move || {
+                let error = call(&socket, "GET", "/", &[], None, 0, Duration::from_millis(100))
+                    .err()
+                    .unwrap();
+                let _ = send.send(error.kind());
+            });
+            let result = receive.recv_timeout(Duration::from_secs(2));
+            drop(listener);
+            waiting.join().unwrap();
+            assert_eq!(result.unwrap(), io::ErrorKind::TimedOut);
+        });
+    }
 
     fn parse(raw: &str) -> io::Result<Request> {
         let (mut client, mut server) = UnixStream::pair()?;

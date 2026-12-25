@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
-import { verifyAppUpdateRuntime } from './app-update-runtime';
+import { UnhealthyApp, verifyAppUpdateRuntime } from './app-update-runtime';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { appUpdateInputHash, appUpdateSettings } from '../../apps/app-update-settings';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -27,16 +27,18 @@ import { AppLifecycleCommand } from './command';
 
 type RuntimeStatus = 'running' | 'stopped';
 const inspectionError = () => new Error('The current app containers could not be verified for update.');
-const recovery = (reason = '') => new Error(`${reason}App update requires explicit recovery. Its metadata and any new app writes were preserved.`);
+const recovery = (reason = '') => new Error(`${reason}The new version did not start properly.`);
 export const requestInputHash = appUpdateInputHash;
 
 async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
   const project = appUrn.replace(':', '_');
   const listed = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`] } });
+  let hasVolumes = false;
   const entries: (AppContainerSnapshot & { service?: string; image: string })[] = [];
   for (const item of listed) {
     const container = docker.getContainer(item.Id);
     const inspected = await container.inspect();
+    if (!Array.isArray(inspected.Mounts) || inspected.Mounts.some(({ Type }) => Type === 'volume')) hasVolumes = true;
     const labels = inspected.Config.Labels;
     if (
       inspected.Id !== item.Id ||
@@ -51,7 +53,7 @@ async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
   const ids = listed.map(({ Id }) => Id).sort();
   if (new Set(ids).size !== ids.length) throw inspectionError();
   const status: RuntimeStatus = entries.some(({ state }) => isActiveAppContainer(state)) ? 'running' : 'stopped';
-  return { entries, ids, status };
+  return { entries, ids, status, hasVolumes };
 }
 
 export class UpdateAppCommand extends AppLifecycleCommand {
@@ -80,6 +82,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     let runtimeTouched = false;
     let recoveryRequired = false;
     let refused: string | undefined;
+    let activated = false;
     try {
       this.job?.check();
       const installed = await repository.getAppByUrn(appUrn);
@@ -178,6 +181,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         previousLedger,
         targetMigrationIds,
         updateStatus,
+        hasVolumes: previous.hasVolumes || plan.hasVolumes !== false,
         originalContainers,
       });
       if (targetMigrationIds.some((id) => !previousLedger.migrationIds.includes(id))) {
@@ -207,7 +211,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (stopped.status !== 'stopped' || stopped.ids.join('|') !== previous.ids.join('|')) throw inspectionError();
       if (this.performBackup) {
         await this.reportProgress('backing_up');
-        await this.captureStoppedAppBackup(appUrn);
+        await this.captureStoppedAppBackup(appUrn, { stage: update });
       }
 
       if (migrations) {
@@ -227,11 +231,12 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         await migrations?.activationAttempted();
         await update.activationAttempted();
         await this.reportProgress('starting');
+        activated = true;
         try {
           await plan.activate();
         } catch (error) {
-          if (migrations || this.job?.signal.aborted) throw error;
           if (error instanceof Error) refused = `${error.message} `;
+          if (migrations || this.job?.signal.aborted) throw error;
           // Compose can lose its reply after starting the target. The recorded
           // stage must pass the runtime proof below before the update can commit.
         }
@@ -262,7 +267,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       return { success: true, message: `App ${appUrn} updated successfully`, updateStatus };
     } catch (error) {
-      if (recoveryRequired) return this.handleAppError(recovery(refused));
+      if (error instanceof UnhealthyApp) return this.handleAppError(new Error(`${refused ?? ''}${error.message}`));
+      if (recoveryRequired) return { ...(await this.handleAppError(recovery(refused))), ...(activated && { startFailed: true }) };
       try {
         await this.reportProgress('recovering');
         if (migrations && stage) {
@@ -272,7 +278,9 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           if (runtimeTouched && previous) await resumeAppContainers(previous.entries);
         }
       } catch (rollbackError) {
-        return this.handleAppError(rollbackError);
+        const failure = await this.handleAppError(error);
+        const rollback = await this.handleAppError(rollbackError);
+        return { ...failure, message: `${failure.message} ${rollback.message}` };
       }
       const failure = await this.handleAppError(error);
       return { ...failure, statePreserved: true, updateStatus: previous?.status };

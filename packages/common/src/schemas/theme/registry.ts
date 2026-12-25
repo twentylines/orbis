@@ -18,7 +18,21 @@ export function readEngine(written: string | number): Engine | null {
 export const engineHere = readEngine(engineVersion) as Engine;
 export const isNewer = (left: Engine, right: Engine = engineHere) => left.main > right.main || (left.main === right.main && left.minor > right.minor);
 
-export type ValueType = 'text' | 'number' | 'percent' | 'bytes' | 'rate' | 'duration' | 'temperature' | 'date' | 'time' | 'flag' | 'image' | 'level';
+export type ValueType =
+  | 'text'
+  | 'number'
+  | 'percent'
+  | 'bytes'
+  | 'rate'
+  | 'duration'
+  | 'temperature'
+  | 'date'
+  | 'time'
+  | 'hour'
+  | 'flag'
+  | 'image'
+  | 'level'
+  | 'series';
 export type StateName = keyof typeof states;
 type Part = {
   about: string;
@@ -31,8 +45,15 @@ type Part = {
   /** What browsers or libraries draw themselves. Each gets a rule of its own, because one unknown name drops the whole rule. */
   selectors?: readonly string[];
   /** Orbis gives it its behaviour in a template. Without it the part is for theme.css only. */
-  template?: { in: readonly TemplateName[]; within?: ListName; once?: true; control?: true; attributes?: readonly ('action' | 'target' | 'value')[] };
+  template?: { in: readonly TemplateName[]; within?: ListName; once?: true; control?: true; attributes?: readonly PartAttribute[] };
+  /** What kind="..." can say. Each is a state too. The first one counts when nothing is written, unless the part also exists without a kind. */
+  kinds?: readonly StateName[];
+  plain?: true;
+  /** What a widget is made of. */
+  block?: true;
 };
+/** `action` and `target` belong to controls, the rest to the blocks of widgets. */
+export type PartAttribute = 'action' | 'target' | (typeof blockAttributes)[number];
 export type TemplateName = (typeof templateNames)[number];
 export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
 export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
@@ -54,6 +75,26 @@ export const templateNames = [
   'page.settings',
   'page.tasks',
   'widget',
+] as const;
+
+export const blockAttributes = [
+  'value',
+  'icon',
+  'label',
+  'detail',
+  'unit',
+  'tint',
+  'tone',
+  'success',
+  'warning',
+  'error',
+  'off',
+  'full',
+  'items',
+  'marked',
+  'first',
+  'middle',
+  'last',
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
@@ -78,6 +119,24 @@ export const pieces = {
   actions: 'The buttons that belong to it.',
   bar: 'The filled piece.',
   thumb: 'The piece that moves.',
+  number: 'The number itself.',
+  unit: 'The unit behind the number.',
+  track: 'What gets filled. Plain and empty, with var(--value).',
+  drawing: 'What Orbis draws itself. A theme that draws its own hides it.',
+  mark: 'The small sign that says it needs somebody.',
+  line: 'A straight line from reading to reading, for a theme that wants it instead of the soft one.',
+  curve: 'The soft line.',
+  area: 'The face below the soft line.',
+  labels: 'The labels below it.',
+  plot: 'The box around the bars or the line, without the labels.',
+  more: 'How many more there are.',
+  hour: 'The hand or number for the hour, with var(--hour) in degrees.',
+  minute: 'The same for the minute.',
+  second: 'The same for the second.',
+  time: 'The time in digits.',
+  date: 'The day.',
+  note: 'Why it shows something old.',
+  fold: 'Folds the widget to its header and back.',
 } as const;
 export type PieceName = keyof typeof pieces;
 
@@ -108,6 +167,31 @@ export const states = {
   error: ':is([data-level="error"])',
   today: ':is([data-today="true"])',
   outside: ':is([data-outside="true"])',
+  small: ':is([data-size="small"])',
+  medium: ':is([data-size="medium"])',
+  large: ':is([data-size="large"])',
+  stale: ':is([data-stale="true"])',
+  folded: ':is([data-folded="true"])',
+  caption: ':is([data-kind="caption"])',
+  brand: ':is([data-source="brand"])',
+  app: ':is([data-source="app"])',
+  marked: ':is([data-marked="true"])',
+  unknown: ':is([data-unknown="true"])',
+  apart: ':is([data-kind="apart"])',
+  ring: ':is([data-kind="ring"])',
+  arc: ':is([data-kind="arc"])',
+  bar: ':is([data-kind="bar"])',
+  fill: ':is([data-kind="fill"])',
+  line: ':is([data-kind="line"])',
+  bars: ':is([data-kind="bars"])',
+  row: ':is([data-kind="row"])',
+  grid: ':is([data-kind="grid"])',
+  stack: ':is([data-kind="stack"])',
+  round: ':is([data-kind="round"])',
+  dial: ':is([data-kind="dial"])',
+  digits: ':is([data-kind="digits"])',
+  used: ':is([data-kind="used"])',
+  free: ':is([data-kind="free"])',
 } as const;
 
 const shell = ['shell'] as const;
@@ -118,6 +202,8 @@ const anywhere = templateNames;
 const item = ['icon', 'label', 'detail'] as const;
 const status = ['running', 'stopped', 'busy', 'paused', 'failed'] as const;
 const levels = ['success', 'warning', 'error'] as const;
+const tones = ['tone', ...levels] as const;
+const inWidget = ['widget'] as const;
 
 const named = {
   session: { about: 'All of Orbis, for the font and the colour of text.', essential: true },
@@ -238,11 +324,13 @@ const named = {
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
-    about: 'Every ordinary button.',
-    states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected'],
+    about: 'Every ordinary button. Round ones only show an icon and have their words in label.',
+    states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected', 'round'],
+    kinds: ['round'],
+    plain: true,
     pieces: ['icon', 'label'],
     essential: true,
-    template: { in: [...signedIn, 'startup', 'shutdown'], control: true, attributes: ['action', 'target'] },
+    template: { in: [...signedIn, 'startup', 'shutdown'], control: true, attributes: ['action', 'target', 'icon', 'label'] },
   },
   link: { about: 'A link in text.', essential: true },
   'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
@@ -276,7 +364,12 @@ const named = {
   'list.item': { about: 'One entry of a list.', states: ['selected', 'disabled', 'warning', ...status], pieces: item },
   empty: { about: 'Shown when there is nothing to list.' },
   facts: { about: 'Names with their values, such as version and author.', pieces: ['name', 'value'] },
-  status: { about: 'A short state, such as Running.', states: [...status, ...levels], pieces: ['icon', 'label'] },
+  status: {
+    about: 'A short state, such as Running.',
+    states: [...status, ...levels],
+    pieces: ['icon', 'label'],
+    template: { in: anywhere, attributes: ['tone'] },
+  },
   notice: { about: 'A remark inside a page.', states: levels, pieces: ['icon', 'title', 'text'] },
   progress: {
     about: 'A bar that fills up.',
@@ -309,6 +402,89 @@ const named = {
   section: { about: 'A titled part of a page.', pieces: ['title'] },
   card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['title'], template: { in: anywhere } },
 
+  widget: {
+    about:
+      'One widget as a tile. var(--tint) is its colour. Orbis hides widget.fold. A theme that shows it hides widget.body in [part="widget"][folded] too.',
+    states: ['small', 'medium', 'large', 'stale', 'folded', ...levels],
+    pieces: ['icon', 'title', 'detail', 'fold', 'body', 'note'],
+  },
+  'widget.header': {
+    about: 'The heading of a widget. [caption] is one the widget did not write: only a theme with title bars shows it.',
+    states: ['caption'],
+    template: { in: inWidget, attributes: ['icon', 'detail', 'tint'] },
+  },
+  'widget.foot': { about: 'What stands at the bottom of a widget.', template: { in: inWidget } },
+  group: {
+    about: 'Blocks beside each other. [apart] puts the last one at the other edge.',
+    states: ['apart'],
+    kinds: ['apart'],
+    plain: true,
+    template: { in: anywhere },
+  },
+  columns: { about: 'Equal columns.', template: { in: anywhere } },
+  column: { about: 'One of them, with a var(--tint) of its own.', template: { in: anywhere, attributes: ['tint'] } },
+  name: { about: 'The name of what is shown.', template: { in: anywhere } },
+  line: { about: 'One line of smaller text.', template: { in: anywhere } },
+  fact: {
+    about: 'A name with its value. Inside a gauge it is for the legend a theme may draw.',
+    states: ['used', 'free'],
+    kinds: ['used', 'free'],
+    plain: true,
+    pieces: ['label', 'value'],
+    block: true,
+    template: { in: anywhere, attributes: ['label'] },
+  },
+  icon: {
+    about: 'An icon of Orbis, the logo of an app [app] or the mark of a provider [brand]. A mark and an icon of Orbis have the colour of text.',
+    states: ['brand', 'app', ...levels, 'stopped'],
+    pieces: ['mark'],
+    block: true,
+    template: { in: anywhere, attributes: ['icon', 'label', 'tint', 'tone', 'off'] },
+  },
+  value: {
+    about: 'One large value.',
+    states: levels,
+    pieces: ['number', 'unit', 'detail'],
+    block: true,
+    template: { in: anywhere, attributes: ['value', 'unit', 'detail', ...tones] },
+  },
+  gauge: {
+    about: 'How much of something. var(--value) goes from 0 to 100. A gauge inside a gauge is a second ring.',
+    states: ['ring', 'arc', 'bar', 'fill', 'unknown', ...levels],
+    kinds: ['ring', 'arc', 'bar', 'fill'],
+    pieces: ['track', 'bar', 'drawing', 'icon', 'value'],
+    block: true,
+    template: { in: anywhere, attributes: ['value', 'full', 'icon', 'label', 'tint', ...tones] },
+  },
+  chart: {
+    about: 'Several numbers as a line or bars. var(--from) is where zero lies, from 0 to 100.',
+    states: ['line', 'bars'],
+    kinds: ['line', 'bars'],
+    pieces: ['plot', 'line', 'curve', 'area', 'labels', 'label'],
+    block: true,
+    template: { in: anywhere, attributes: ['value', 'full', 'items', 'label', 'marked', 'first', 'middle', 'last', 'tint', ...tones] },
+  },
+  'chart.bar': {
+    about: 'One bar. var(--value) is its height and var(--from) where it starts, both from 0 to 100.',
+    states: ['marked', ...levels],
+  },
+  icons: {
+    about: 'Several icons together.',
+    states: ['row', 'grid', 'stack'],
+    kinds: ['row', 'grid', 'stack'],
+    pieces: ['more'],
+    block: true,
+    template: { in: anywhere, attributes: ['label'] },
+  },
+  clock: {
+    about: 'The time where the viewer is.',
+    states: ['dial', 'digits'],
+    kinds: ['dial', 'digits'],
+    pieces: ['drawing', 'hour', 'minute', 'second', 'time', 'date'],
+    block: true,
+    template: { in: anywhere },
+  },
+
   login: { about: 'The sign-in page.', pieces: ['picture', 'title', 'text'] },
   'login.form': { about: 'The sign-in form.', states: ['busy'], essential: true },
   power: { about: 'The question to log out, restart or turn off.', pieces: ['title', 'text'], essential: true },
@@ -338,7 +514,11 @@ export const parts = Object.fromEntries(
     [name, info],
     ...(info.pieces ?? []).map((piece): [string, Part] => [
       `${name}.${piece}`,
-      { about: pieces[piece], ...(info.template && { template: { in: info.template.in } }) },
+      {
+        about: pieces[piece],
+        ...(info.template && !info.block && { template: { in: info.template.in } }),
+        ...(piece === 'icon' && ['widget', 'gauge'].includes(name) && { states: ['brand', 'app'] as const }),
+      },
     ]),
   ]),
 ) as Record<PartName, Part>;
@@ -464,7 +644,9 @@ export const data = {
   'session.problem': { type: 'text', in: sequences, about: 'Why an update was undone, or why it takes longer.' },
   'session.failed': { type: 'flag', in: sequences, about: 'Orbis has stopped trying. Without it Orbis still waits, also beside a problem.' },
   'cpu.percent': { type: 'percent', about: 'Processor use.' },
+  'cpu.history': { type: 'series', about: 'Processor use of the last half hour in percent, one number per minute.' },
   'memory.percent': { type: 'percent', about: 'Memory use.' },
+  'memory.history': { type: 'series', about: 'Memory use of the last half hour in percent, one number per minute.' },
   'memory.used': { type: 'bytes', about: 'Memory in use.' },
   'memory.total': { type: 'bytes', about: 'Memory installed.' },
   'storage.percent': { type: 'percent', about: 'Use of the main disk.' },
@@ -473,6 +655,8 @@ export const data = {
   'storage.total': { type: 'bytes', about: 'Size of the main disk.' },
   'network.download': { type: 'rate', about: 'Incoming traffic now.' },
   'network.upload': { type: 'rate', about: 'Outgoing traffic now.' },
+  'download.history': { type: 'series', about: 'Incoming traffic of the last half hour in bytes per second, one number per minute.' },
+  'upload.history': { type: 'series', about: 'Outgoing traffic of the last half hour in bytes per second, one number per minute.' },
   'battery.percent': { type: 'percent', about: 'Battery level. Absent without a battery.' },
   'battery.charging': { type: 'flag', about: 'The battery is charging.' },
   'uptime.seconds': { type: 'duration', about: 'Time since the server started.' },
@@ -492,6 +676,7 @@ export const data = {
   'ai.week': { type: 'number', about: 'Tokens they used in the last 7 days, counted the same way.' },
   'ai.left': { type: 'percent', about: 'What is left of the limit that runs out first. Absent when no limit is known.' },
   'ai.resets': { type: 'duration', about: 'Time until that limit starts again.' },
+  'ai.days': { type: 'series', about: 'Tokens of each of the last 7 days, today last.' },
 } as const satisfies Record<string, Value>;
 export type DataName = keyof typeof data;
 /** Without `in` a value belongs to everything that shows after signing in. */
@@ -505,12 +690,25 @@ export const widgetData = (Object.keys(data) as DataName[]).filter((name) => bel
 export const lists = {
   windows: { about: 'Open windows, in the order they were opened.', limit: 40, fields: { title: 'text', icon: 'image' } },
   pages: { about: 'The Orbis pages.', limit: 12, fields: { title: 'text', icon: 'image', detail: 'text' } },
-  apps: { about: 'Installed apps that can be opened.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
+  apps: {
+    about: 'Installed apps that can be opened.',
+    limit: 60,
+    fields: { title: 'text', icon: 'image', status: 'text', detail: 'text', level: 'level', off: 'flag' },
+  },
   results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
   pinned: { about: 'Apps the account has pinned.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
   attention: { about: 'Apps that need attention, and why.', limit: 20, fields: { title: 'text', icon: 'image', reason: 'text' } },
   updates: { about: 'What can be updated.', limit: 30, fields: { title: 'text', icon: 'image', version: 'text' } },
-  tasks: { about: 'The latest operations, newest first.', limit: 20, fields: { title: 'text', status: 'text', level: 'level', time: 'time' } },
+  tasks: {
+    about: 'The latest operations, newest first.',
+    limit: 20,
+    fields: { title: 'text', icon: 'image', status: 'text', level: 'level', time: 'time' },
+  },
+  working: {
+    about: 'What Orbis is doing now: {title} is "Update", {name} is what it is about. {percent} is only there while Orbis knows it.',
+    limit: 10,
+    fields: { title: 'text', name: 'text', icon: 'image', step: 'text', percent: 'percent' },
+  },
   disks: {
     about: 'Disks of the server, the main one first.',
     limit: 16,
@@ -521,12 +719,14 @@ export const lists = {
     limit: 8,
     fields: {
       title: 'text',
+      icon: 'image',
       today: 'number',
       week: 'number',
       sessionLeft: 'percent',
       sessionResets: 'duration',
       weekLeft: 'percent',
       weekResets: 'duration',
+      days: 'series',
       note: 'text',
     },
   },
@@ -603,6 +803,12 @@ export const shellValues = {
   'safe-right': 'The same on the right.',
   'safe-bottom': 'The same at the bottom.',
   'safe-left': 'The same on the left.',
+  value: 'How much, from 0 to 100, on gauge and chart.bar with everything inside them. width: calc(var(--value) * 1%).',
+  from: 'Where a chart.bar starts, and where zero lies in a chart, from 0 to 100. 0 unless some numbers are negative.',
+  tint: 'The colour of a widget, column, gauge, chart or icon: chosen by the widget, or that of a provider.',
+  hour: 'The angle of the hour hand on clock, from 0 to 360. transform: rotate(calc(var(--hour) * 1deg)).',
+  minute: 'The same for the minute hand.',
+  second: 'The same for the second hand.',
 } as const;
 
 export const sounds = {
@@ -631,6 +837,77 @@ export const sounds = {
 } as const;
 export type SoundName = keyof typeof sounds;
 
+/** What <part name="icon"> and icon="..." can show, beside the logo of an app or the mark of a provider. A theme replaces one as "widget.power". */
+export const widgetIcons = [
+  'processor',
+  'memory',
+  'disk',
+  'network',
+  'apps',
+  'updates',
+  'tasks',
+  'clock',
+  'ai',
+  'power',
+  'sun',
+  'moon',
+  'cloud',
+  'rain',
+  'snow',
+  'wind',
+  'temperature',
+  'water',
+  'fire',
+  'leaf',
+  'battery',
+  'plug',
+  'car',
+  'train',
+  'bike',
+  'plane',
+  'home',
+  'location',
+  'calendar',
+  'bell',
+  'mail',
+  'chat',
+  'phone',
+  'people',
+  'heart',
+  'star',
+  'play',
+  'music',
+  'film',
+  'book',
+  'picture',
+  'game',
+  'download',
+  'upload',
+  'speed',
+  'wifi',
+  'world',
+  'server',
+  'container',
+  'backup',
+  'code',
+  'money',
+  'cart',
+  'chart',
+  'shield',
+  'lock',
+  'bin',
+  'recycle',
+  'tools',
+  'alert',
+  'check',
+  'next',
+] as const;
+export type WidgetIcon = (typeof widgetIcons)[number];
+/** Before the name of a provider's mark where the logo of an app could stand too. */
+export const markPrefix = 'mark:';
+export const widgetTints = ['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'grey'] as const;
+export type WidgetTint = (typeof widgetTints)[number];
+
 /** Icons a folder may replace: the pages, their modules and the window and bar controls. */
 export const iconNames: readonly string[] = [
   ...pages.map((page) => `page.${page}`),
@@ -657,6 +934,7 @@ export const iconNames: readonly string[] = [
   'message.success',
   'message.warning',
   'message.error',
+  ...widgetIcons.map((name) => `widget.${name}`),
 ];
 
 export const limits = {

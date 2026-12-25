@@ -3,7 +3,7 @@ import { type } from 'arktype';
 import { taskRecordSchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { taskProgressLabel } from './task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { desktopActivity } from './desktop-activity-state';
 import { taskCentreRecords } from './task-centre-model';
 import { TaskDetails } from './desktop-task-panel';

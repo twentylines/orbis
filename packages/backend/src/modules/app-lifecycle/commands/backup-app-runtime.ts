@@ -23,7 +23,11 @@ export async function resumeAppContainers(snapshots: AppContainerSnapshot[]) {
       if (original.Paused && !current.Paused) await container.pause();
       else if (!original.Paused && current.Paused) await container.unpause();
       const restored = (await container.inspect()).State;
-      if (isActiveAppContainer(original) !== isActiveAppContainer(restored) || Boolean(original.Paused) !== Boolean(restored.Paused)) {
+      if (
+        restored.Restarting ||
+        isActiveAppContainer(original) !== isActiveAppContainer(restored) ||
+        Boolean(original.Paused) !== Boolean(restored.Paused)
+      ) {
         throw new Error('Container did not return to its previous state');
       }
     } catch (error) {
@@ -65,6 +69,9 @@ export async function backupAppWithRuntime({
       const container = docker.getContainer(info.Id);
       snapshots.push({ container, state: (await container.inspect()).State });
     }
+    await job?.rememberActive?.(
+      snapshots.filter(({ state }) => isActiveAppContainer(state)).map(({ container, state }) => ({ id: container.id, paused: state.Paused })),
+    );
     await reportProgress?.('stopping');
     job?.check();
     stopAttempted = true;

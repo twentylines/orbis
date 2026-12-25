@@ -298,6 +298,23 @@ describe('a paired server that does not answer', () => {
     expect(task).not.toHaveProperty('error');
   });
 
+  it('follows a choice on the member without blocking Stop', async () => {
+    await run('update');
+    const { id } = await only();
+    const update = event(id, 'update');
+    await memberTasks.start(update);
+    await memberTasks.interrupt(update, { error: 'Port 8123 is in use.' });
+    unfinished.delete(id);
+    lifecycle.unfinishedUpdate.mockResolvedValue({ requestId: id, keep: true, back: null });
+    await ask();
+    expect(await only()).toMatchObject({ status: 'interrupted', finishedAt: null, error: expect.stringContaining('Open the app on Attic') });
+    await run('stop');
+    expect(lifecycle.stopApp).toHaveBeenCalledOnce();
+    await memberTasks.finish(update, true);
+    await ask();
+    expect((await adminTasks.read()).tasks.find((task) => task.id === id)).toMatchObject({ status: 'succeeded', finishedAt: expect.any(String) });
+  });
+
   it('reports an operation that a restart there interrupted', async () => {
     await run('restart');
     const { id } = await only();

@@ -59,7 +59,7 @@ export function clusterOrigin(input: unknown, insecureLan = false): URL {
     url.hash ||
     url.pathname !== '/'
   )
-    throw new BadRequestException('Use HTTPS, or explicitly allow HTTP on a trusted private LAN. Enter the server origin without a path.');
+    throw new BadRequestException('Use the https:// address of the other server, without a path.');
   return url;
 }
 

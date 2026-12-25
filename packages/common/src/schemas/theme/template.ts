@@ -16,15 +16,20 @@ import {
   slots,
   suggest,
   widgetSizes,
+  widgetIcons,
+  widgetTints,
   type ActionName,
   type ListName,
   type ModuleName,
   type PartName,
   type SlotName,
+  type StateName,
   type TemplateName,
   valueInfo,
   type ValueType,
+  type WidgetIcon,
   type WidgetSize,
+  type WidgetTint,
 } from './registry.js';
 
 export const plainTags = ['div', 'span', 'p', 'strong', 'small', 'h2', 'h3', 'ul', 'li', 'img'] as const;
@@ -32,10 +37,36 @@ export const moduleViews = ['card', 'list', 'icon', 'window'] as const;
 export type PlainTag = (typeof plainTags)[number];
 export type Text = (string | { value: string })[];
 type Common = { classes?: string[]; children: TemplateNode[] };
+export const toneNames = ['success', 'warning', 'error'] as const;
+export type Tone = (typeof toneNames)[number];
+/** Something written down, or the {value} that holds it. */
+type Known<Written> = Written | { value: string };
+export const markedEntries = ['first', 'last', 'lowest', 'highest', 'now'] as const;
+/** What a widget says about a block. How it looks is up to Orbis and the theme. */
+export type Block = {
+  kind?: StateName;
+  icon?: Known<WidgetIcon>;
+  tint?: Known<WidgetTint>;
+  tone?: Known<Tone>;
+  /** The most serious one that holds counts. */
+  tones?: { tone: Tone; test: 'above' | 'below'; than: number }[];
+  off?: { value: string };
+  /** The number that counts as full. */
+  full?: Known<number>;
+  /** The list a chart draws. Its value and label are fields of it. */
+  items?: string;
+  marked?: Known<(typeof markedEntries)[number]>;
+  label?: Text;
+  detail?: Text;
+  unit?: Text;
+  first?: Text;
+  middle?: Text;
+  last?: Text;
+};
 export type TemplateNode =
   | { type: 'text'; text: Text }
   | ({ type: 'element'; tag: PlainTag; src?: string; alt?: Text } & Common)
-  | ({ type: 'part'; name: PartName; action?: ActionName; target?: Text; value?: string } & Common)
+  | ({ type: 'part'; name: PartName; action?: ActionName; target?: Text; value?: string; block?: Block } & Common)
   | { type: 'module'; name: ModuleName | (string & {}); as?: (typeof moduleViews)[number]; size?: WidgetSize; classes?: string[] }
   | { type: 'slot'; name: SlotName; classes?: string[] }
   | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number } & Common)
@@ -92,6 +123,8 @@ const allowedAttributes: Record<string, readonly string[]> = {
   if: ['data', 'is', 'above', 'below', 'not'],
 };
 const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if'];
+const amounts: readonly ValueType[] = ['percent', 'number', 'bytes', 'rate', 'duration', 'temperature'];
+const moments: readonly ValueType[] = ['time', 'hour'];
 const openable = ['pages', 'apps', 'pinned', 'results'];
 const replacements: Record<string, string> = {
   script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
@@ -214,15 +247,22 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     return result();
   }
 
-  const fields = () => {
-    const list = stack.findLast(({ repeat }) => repeat)?.repeat;
-    return list ? (lists[list]?.fields ?? {}) : {};
-  };
-  const checkValue = (value: string, place: Place): string | null => {
+  const around = () => stack.findLast(({ repeat }) => repeat)?.repeat;
+  const fields = (list = around()) => (list ? (lists[list]?.fields ?? {}) : {});
+  const typeOf = (value: string, list?: string) => own(fields(list), value) ?? own(values, value)?.type;
+  const checkValue = (value: string, place: Place, within?: string): string | null => {
     const current = Object.hasOwn(values, value) ? value : currentName('data', value, api);
-    if (Object.hasOwn(fields(), current) || Object.hasOwn(values, current)) return current;
-    if (name === 'widget' && Object.hasOwn(knownData, value)) {
-      report(place, `This widget does not ask for "${value}".`, `Add "${value}" to "data" in widget.json.`);
+    if (Object.hasOwn(fields(within), current) || (!within && Object.hasOwn(values, current))) return current;
+    if (name === 'widget' && !within && (Object.hasOwn(knownData, value) || Object.hasOwn(knownLists, value))) {
+      report(
+        place,
+        `This widget does not ask for ${Object.hasOwn(knownData, value) ? '' : 'the list '}"${value}".`,
+        `Add "${value}" to "data" in widget.json.`,
+      );
+      return null;
+    }
+    if (within) {
+      report(place, `The list "${within}" has no field "${value}".`, `It has ${Object.keys(fields(within)).join(', ')}.`);
       return null;
     }
     const near = suggest(value, [...Object.keys(fields()), ...Object.keys(values)]);
@@ -243,7 +283,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     );
     return null;
   };
-  const readText = (raw: string, place: Place): Text => {
+  const readText = (raw: string, place: Place, within?: string): Text => {
     const text: Text = [];
     const add = (value: string) => {
       const written = value.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|[a-z]+);/gi, (whole, code: string) => {
@@ -267,8 +307,10 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const before = raw.slice(last, match.index);
       add(before);
       move(before);
-      const value = checkValue((match[1] ?? '').trim(), { line, column });
-      if (value) text.push({ value });
+      const value = checkValue((match[1] ?? '').trim(), { line, column }, within);
+      if (value && typeOf(value, within) === 'series')
+        report({ line, column }, `{${value}} is a row of numbers.`, `Draw it: <part name="chart" kind="line" value="{${value}}"/>.`);
+      else if (value) text.push({ value });
       move(match[0]);
       last = match.index + match[0].length;
     }
@@ -279,8 +321,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     const value = attribute.value ?? '';
     if (/^\{[^{}]+\}$/.test(value)) {
       const field = value.slice(1, -1).trim();
-      const type = own(fields(), field) ?? own(values, field)?.type;
-      if (type === 'image') return `{${field}}`;
+      if (typeOf(field) === 'image') return `{${field}}`;
       if (checkValue(field, attribute)) report(attribute, `{${field}} is not a picture.`, 'Use a value that is a picture, such as {icon}.');
       return undefined;
     }
@@ -302,11 +343,124 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     return path;
   };
 
+  const single = (value: string) => /^\{([^{}]+)\}$/.exec(value.trim())?.[1]?.trim();
+  /** What is written on a block, attribute by attribute. Null when it cannot be used. */
+  const readBlock = (part: PartName, tag: Tag, given: ReadonlyMap<string, Attribute>): (Block & { shown?: string }) | null => {
+    const { kinds = [], plain } = partInfo(part) ?? {};
+    const block: Block & { shown?: string } = {};
+    let good = true;
+    const refuse = (place: Place, message: string, fix: string) => {
+      good = false;
+      report(place, message, fix);
+    };
+    const field = (place: Attribute, name: string, types: readonly ValueType[], what: string, within?: string) => {
+      const found = checkValue(name, place, within);
+      const type = found ? typeOf(found, within) : undefined;
+      if (found && type && types.includes(type)) return found;
+      if (found) refuse(place, `{${found}} is not ${what}.`, `Use a value of the type ${types.join(' or ')}.`);
+      else good = false;
+      return undefined;
+    };
+    const choose = <Name extends string>(entry: Attribute, names: readonly Name[]) => {
+      const found = names.find((name) => name === entry.value);
+      if (found) return found;
+      const near = suggest(entry.value ?? '', names);
+      refuse(entry, `${entry.name}="${entry.value ?? ''}" is not known.`, near ? `Did you mean "${near}"?` : `It can be ${names.join(', ')}.`);
+      return undefined;
+    };
+    const kind = given.get('kind');
+    if (kind) block.kind = choose(kind, kinds);
+    else if (kinds.length && !plain) block.kind = kinds[0];
+    const items = given.get('items');
+    if (items) {
+      if (around()) refuse(items, 'A list cannot stand inside another list.', 'Use a value of the type series: value="{days}".');
+      block.items = choose(items, Object.keys(lists));
+    }
+    for (const [name, entry] of given) {
+      const written = entry.value?.trim() ?? '';
+      const value = single(written);
+      switch (name) {
+        case 'label':
+        case 'detail':
+        case 'unit':
+        case 'first':
+        case 'middle':
+        case 'last':
+          if (written) block[name] = readText(written, entry, name === 'label' ? block.items : undefined);
+          break;
+        case 'icon': {
+          const found = value ? field(entry, value, ['image'], 'a picture') : choose(entry, widgetIcons);
+          if (found) block.icon = value ? { value: found } : (found as WidgetIcon);
+          break;
+        }
+        case 'tint': {
+          const found = value ? field(entry, value, ['image'], 'the logo of an app or the mark of a provider') : choose(entry, widgetTints);
+          if (found) block.tint = value ? { value: found } : (found as WidgetTint);
+          break;
+        }
+        case 'tone': {
+          const found = value ? field(entry, value, ['level'], 'a level') : choose(entry, toneNames);
+          if (found) block.tone = value ? { value: found } : (found as Tone);
+          break;
+        }
+        case 'success':
+        case 'warning':
+        case 'error': {
+          const rule = /^(above|below) (-?\d+(?:\.\d+)?)$/.exec(written);
+          if (rule) block.tones = [...(block.tones ?? []), { tone: name, test: rule[1] as 'above' | 'below', than: Number(rule[2]) }];
+          else refuse(entry, `${name} needs above or below and a number.`, `Write for example ${name}="above 90".`);
+          break;
+        }
+        case 'off': {
+          const found = field(entry, value ?? written, ['flag'], 'yes or no');
+          if (found) block.off = { value: found };
+          break;
+        }
+        case 'full': {
+          const number = Number(written);
+          if (value) {
+            const found = field(entry, value, amounts, 'a number');
+            if (found) block.full = { value: found };
+          } else if (written && number > 0) block.full = number;
+          else refuse(entry, 'full is a number above 0.', 'Write the number that counts as full, for example full="5000".');
+          break;
+        }
+        case 'marked': {
+          const found = value ? field(entry, value, ['flag'], 'yes or no', block.items) : choose(entry, markedEntries);
+          if (found) block.marked = value ? { value: found } : (found as (typeof markedEntries)[number]);
+          if (found === 'now' && !Object.values(fields(block.items)).some((type) => moments.includes(type)))
+            refuse(entry, 'Without times nobody knows which entry is now.', 'Use a list with a field of the type time or hour.');
+          break;
+        }
+      }
+    }
+    const entry = given.get('value');
+    if (entry && part !== 'progress') {
+      const name = single(entry.value ?? '');
+      if (!name) refuse(entry, `"${part}" needs one {value}.`, 'Write for example value="{cpu.percent}".');
+      else if (part === 'chart')
+        block.shown = field(entry, name, block.items ? amounts : ['series'], block.items ? 'a number' : 'a row of numbers', block.items);
+      else if (part === 'gauge') {
+        block.shown = field(entry, name, amounts, 'a number');
+        if (block.shown && typeOf(block.shown) !== 'percent' && block.full === undefined)
+          refuse(entry, `{${name}} is not a percentage.`, 'Use one, or say what counts as full: full="5000" or full="{memory.total}".');
+      } else block.shown = field(entry, name, [...amounts, ...moments, 'date', 'text'], 'something to write down');
+    } else if (part === 'gauge' || part === 'chart')
+      refuse(entry ?? tag, `"${part}" needs value="...".`, `Write for example value="{${part === 'gauge' ? 'cpu.percent' : 'cpu.history'}}".`);
+    if (part === 'icon' && !block.icon)
+      refuse(tag, '"icon" needs icon="...".', 'Write a name such as icon="power", or icon="{icon}" for the logo of an app.');
+    if (part === 'button' && block.icon && !block.label)
+      refuse(tag, 'This button only shows an icon, so nobody hears what it does.', 'Add label="...".');
+    if (part === 'button' && block.kind === 'round' && !block.icon) refuse(tag, 'A round button shows an icon.', 'Add icon="next".');
+    return good ? block : null;
+  };
+
   const start = (tag: Tag): Omit<Open, 'tag' | 'children' | 'nodes'> | null => {
     const given = new Map<string, Attribute>();
     const part = tag.name === 'part' ? currentName('part', tag.attributes.find((entry) => entry.name === 'name')?.value ?? '', api) : null;
     const partRules = part ? partInfo(part)?.template : undefined;
-    const allowed = [...(own(allowedAttributes, tag.name) ?? ['class']), ...(partRules?.attributes ?? [])];
+    const kinds = part ? partInfo(part)?.kinds : undefined;
+    const allowed = [...(own(allowedAttributes, tag.name) ?? ['class']), ...(partRules?.attributes ?? []), ...(kinds ? ['kind'] : [])];
     for (const attribute of tag.attributes) {
       if (given.has(attribute.name)) report(attribute, `${attribute.name} is written twice.`, 'Remove one.');
       else if (allowed.includes(attribute.name)) given.set(attribute.name, attribute);
@@ -434,7 +588,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         }
       }
       let value: string | undefined;
-      if (partRules.attributes?.includes('value')) {
+      if (part === 'progress') {
         const written = given.get('value');
         const wanted = written?.value?.replace(/^\{\s*|\s*\}$/g, '');
         if (written && !wanted) {
@@ -448,14 +602,17 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         if (written && wanted) {
           const found = checkValue(wanted, written);
           if (!found) return null;
-          const type = own(fields(), found) ?? own(values, found)?.type;
-          if (type !== 'percent') {
+          if (typeOf(found) !== 'percent') {
             report(written, `{${found}} is not a percentage.`, 'Use a value from 0 to 100, such as {memory.percent}.');
             return null;
           }
           value = found;
         }
       }
+      const read = readBlock(part as PartName, tag, given);
+      if (!read) return null;
+      const { shown, ...block } = read;
+      value ??= shown;
       return {
         control: Boolean(partRules.control),
         progress: part === 'progress',
@@ -467,6 +624,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           ...(action && { action }),
           ...(target && { target }),
           ...(value && { value }),
+          ...(Object.keys(block).length && { block }),
           children,
         }),
       };
@@ -676,7 +834,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     if (node) (stack.at(-1)?.children ?? top).push(node);
     if (open.repeat && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
-    if (open.control && !open.named && node?.type === 'part' && !hasText(node.children))
+    if (open.control && !open.named && node?.type === 'part' && !node.block?.label && !hasText(node.children))
       report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
   };
 

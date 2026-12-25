@@ -7,12 +7,14 @@ import { isRecord } from '@/common/values';
 import { ownPrefix, sourceLimits, sourceSteps, type WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
 import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
 import { isPublicAddress } from './public-address';
-import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
+import { type Contents, NotAsked, NotAvailable, PlainFailure } from './shared-reading';
 
 /** Where a source leads right now. `address` is set for an app of this server, whose place Orbis knows by itself. */
 export type Destination = { url: URL; address?: string };
 /** `value` is what the person entered. It goes out in `header` or as the value `query` of the address, behind `before`. */
 export type Secret = { label: string; value: string; before?: string } & ({ header: string; query?: never } | { query: string; header?: never });
+/** A shorter one could stand in an answer by chance or as part of a longer text, where nobody can tell it apart. */
+export const shortestSecret = 8;
 type Limits = { timeout: number; bytes: number };
 type Resolve = (hostname: string) => Promise<LookupAddress[]>;
 
@@ -42,12 +44,12 @@ async function publicTarget(hostname: string, resolve: Resolve, signal: AbortSig
     ? [{ address: literal, family }]
     : await within(resolve(hostname), signal).catch((error: Error) => {
         if (signal.aborted) throw error;
-        throw new PlainFailure(`${hostname} cannot be found on the internet. ${again}`);
+        throw new NotAsked(`${hostname} cannot be found on the internet. ${again}`);
       });
   const [target] = found;
-  if (!target) throw new PlainFailure(`${hostname} cannot be found on the internet. ${again}`);
+  if (!target) throw new NotAsked(`${hostname} cannot be found on the internet. ${again}`);
   if (found.some(({ address }) => !isPublicAddress(address)))
-    throw new PlainFailure(
+    throw new NotAsked(
       `${hostname} leads to a device in a private network, not to the internet. Orbis did not ask it. Use "app" for an app on this server.`,
     );
   return target;
@@ -67,7 +69,7 @@ export async function fetchOwnSource(
   const signal = AbortSignal.timeout(timeout);
   const name = address ? 'The app' : url.hostname;
   try {
-    if (!address && url.protocol !== 'https:') throw new PlainFailure('Orbis only asks https:// addresses on the internet.');
+    if (!address && url.protocol !== 'https:') throw new NotAsked('Orbis only asks https:// addresses on the internet.');
     const target = address ? { address, family: isIP(address) } : await publicTarget(url.hostname, resolve, signal);
     const secret = await within(unlock(), signal);
     const sent = `${secret?.before ?? ''}${secret?.value ?? ''}`;
@@ -150,8 +152,12 @@ function follow(answer: unknown, from: string): unknown {
 const levels = ['success', 'warning', 'error'];
 
 /** Turns what was found into the promised type. What does not fit is not known, so it is left out. */
-export function typed(value: unknown, type: string): WidgetValue | undefined {
+export function typed(value: unknown, type: string, times = 1): WidgetValue | undefined {
   switch (type) {
+    case 'series': {
+      const numbers = Array.isArray(value) ? value.slice(0, sourceLimits.series).map((entry) => typed(entry, 'number', times)) : [];
+      return numbers.filter((number) => typeof number === 'number');
+    }
     case 'text':
       if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return undefined;
       return String(value)
@@ -163,7 +169,8 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
     case 'level':
       return typeof value === 'string' && levels.includes(value) ? value : undefined;
     case 'date':
-    case 'time': {
+    case 'time':
+    case 'hour': {
       // Seconds since 1970 are common too. As milliseconds they would all lie in January 1970.
       const moment =
         typeof value === 'number' ? (Math.abs(value) < 1e11 ? value * 1000 : value) : typeof value === 'string' ? Date.parse(value) : Number.NaN;
@@ -171,7 +178,8 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
     }
     default: {
       const number = typeof value === 'string' && /^\s*-?\d{1,20}(\.\d{1,20})?\s*$/.test(value) ? Number(value) : value;
-      return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+      // Multiplying leaves tails such as 8.120000000000001 behind.
+      return typeof number === 'number' && Number.isFinite(number) ? (times === 1 ? number : Number((number * times).toPrecision(12))) : undefined;
     }
   }
 }
@@ -196,23 +204,23 @@ export function secretFinder({ value, before = '' }: Pick<Secret, 'value' | 'bef
   return (found) => {
     if (typeof found !== 'string' && typeof found !== 'number') return false;
     const text = visible(String(found));
-    // A few letters are part of many words, so a very short secret counts only as a whole.
-    return wanted.some((form) => (form.length < 6 ? text === form : text.includes(form)));
+    // What a person enters is never this short. Only the password inside "name:password" can be, and one or two letters are part of every word.
+    return wanted.some((form) => (form.length < 3 ? text === form : text.includes(form)));
   };
 }
 
 /** Keeps the named values and drops everything else, so no other part of an answer can reach a browser or an AI. */
 export function pickValues(source: Pick<WidgetSource, 'values' | 'lists'>, answer: unknown, secret?: Secret): Contents {
   const repeats = secret ? secretFinder(secret) : () => false;
-  const read = (from: unknown, fields: Record<string, { type: string; from: string }>, prefix = '') => {
+  const read = (from: unknown, fields: Record<string, { type: string; from: string; times?: number }>, prefix = '') => {
     const row: WidgetRow = {};
     for (const [name, field] of Object.entries(fields)) {
       const found = follow(from, field.from);
-      if (repeats(found))
+      if (Array.isArray(found) ? found.some(repeats) : repeats(found))
         throw new PlainFailure(
           `The answer repeats your "${secret?.label}" under "${field.from}", so Orbis shows none of it. Take that value out of the widget.`,
         );
-      const value = typed(found, field.type);
+      const value = typed(found, field.type, field.times);
       if (value !== undefined) row[prefix + name] = value;
     }
     return row;

@@ -6,6 +6,7 @@ import { referenceText } from './reference.js';
 import { actions, currentName, data, lists, modules, partInfo, parts, sounds, tokens } from './registry.js';
 import { checkTemplate } from './template.js';
 import { compareVersions, parseVersion } from './version.js';
+import { widgetExamples } from './widget-examples';
 
 const css = (source: string, options = {}) => checkCss(source, options);
 const problems = (source: string, options = {}) => css(source, options).messages.map(({ line, message }) => `${line} ${message}`);
@@ -320,10 +321,15 @@ describe('theme.json', () => {
 
   it('reads the store page the reference shows', () => {
     const page = JSON.parse(/## Store page.*\n(\{[\s\S]*?\n\})\n/.exec(referenceText())?.[1] ?? '');
-    for (const kind of ['theme', 'widget'] as const)
-      expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], ...page }), kind as 'theme')).toMatchObject({
+    // The icon of a widget is not a picture but a name.
+    for (const [kind, icon] of [
+      ['theme', page.icon],
+      ['widget', 'power'],
+    ])
+      expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], ...page, icon }), kind as 'theme')).toMatchObject({
         manifest: {
           ...page,
+          icon,
           screenshots: ['assets/desktop.webp', 'assets/phone.webp'],
           views: { 'assets/phone.webp': { on: 'phone', mode: 'dark' } },
         },
@@ -471,8 +477,16 @@ describe('a whole folder', () => {
 
   it('checks a widget with the same rules', () => {
     const checked = folder({
-      'widget.json': JSON.stringify({ api: 1, id: 'load', name: 'Load', version: '1.0.0', sizes: ['bar', 'small'], data: ['cpu.percent'] }),
-      'template.html': '<p class="value">{cpu.percent}</p><part name="progress" value="{cpu.percent}"/>',
+      'widget.json': JSON.stringify({
+        api: 1,
+        id: 'load',
+        name: 'Load',
+        version: '1.0.0',
+        sizes: ['bar', 'small'],
+        icon: 'processor',
+        data: ['cpu.percent'],
+      }),
+      'template.html': '<p class="value">{cpu.percent}</p><part name="gauge" kind="bar" value="{cpu.percent}"/>',
       'widget.css': '.value { font-weight: 700 }',
     });
     expect(checked).toMatchObject({ ok: true, messages: [], kind: 'widget', manifest: { sizes: ['bar', 'small'] } });
@@ -480,11 +494,15 @@ describe('a whole folder', () => {
   });
 });
 
+it.each(Object.entries(widgetExamples))('gives %s as an example without a mistake', (_id, files) => {
+  expect(checkFolder(new Map(Object.entries(files).map(([path, text]) => [path, bytes(text)])))).toMatchObject({ ok: true, messages: [] });
+});
+
 it('shows a widget only what it asks for', () => {
   const widget = (data: string[], template: string, options = {}) =>
     checkFolder(
       new Map(
-        Object.entries({ 'widget.json': JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], data }), 'template.html': template }).map(
+        Object.entries({ 'widget.json': JSON.stringify({ ...JSON.parse(minimal), sizes: ['bar'], data }), 'template.html': template }).map(
           ([path, text]) => [path, bytes(text)],
         ),
       ),

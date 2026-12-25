@@ -243,7 +243,7 @@ it('shows nothing of an answer that repeats the secret, in whatever form', () =>
 
   const basic = secretFinder({ value: base64('anna:open sesame') });
   expect([basic('open sesame'), basic('anna:open sesame'), basic('anna')]).toEqual([true, true, false]);
-  const pin = secretFinder({ value: '12' });
-  expect([pin(12), pin('12'), pin('12 June'), pin(120)]).toEqual([true, true, false, false]);
+  const short = secretFinder({ value: base64('anna:4821') });
+  expect([short(4821), short('PIN 4821 accepted'), short('482')]).toEqual([true, true, false]);
   expect(secretFinder({ value: '48213377' })(48213377)).toBe(true);
 });

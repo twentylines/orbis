@@ -70,6 +70,9 @@
 .app-workspace-controls-paired {
   align-items: center;
 }
+.app-workspace > .app-job-progress {
+  margin-block: 0 28px;
+}
 .app-workspace-facts {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

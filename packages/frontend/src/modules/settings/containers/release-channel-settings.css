@@ -27,6 +27,17 @@
   min-width: 0;
 }
 
+.release-channel-versions {
+  margin-block-start: 16px;
+}
+
+.release-channel-versions > .btn {
+  flex: 0 1 18rem;
+  justify-content: center;
+  min-height: 44px;
+  margin: 0;
+}
+
 .release-channel-state {
   display: grid;
   gap: 16px;

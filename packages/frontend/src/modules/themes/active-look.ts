@@ -27,6 +27,8 @@ export type ThemeOfLook = {
   suspended?: () => void;
   /** Where its sounds are. They are only read for an account that wants to hear them. */
   sounds?: Partial<Record<SoundName, string>>;
+  /** Its own pictures for icons of widgets, by their name in the contract. */
+  icons?: Record<string, { small: string; large: string }>;
 };
 export type Look = {
   id: string;

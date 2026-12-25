@@ -36,8 +36,10 @@ mod ports;
 pub mod power;
 pub mod prerequisites;
 pub mod releases;
+pub mod reset;
 pub mod restore;
 pub mod saved;
+pub mod schedules;
 pub mod seal;
 pub mod sentinel;
 pub mod setup;
@@ -48,6 +50,7 @@ pub mod telemetry;
 pub mod tls;
 pub mod units;
 pub mod update;
+pub mod versions;
 pub mod web;
 #[cfg(test)]
 mod whole;

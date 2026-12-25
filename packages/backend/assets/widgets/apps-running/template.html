@@ -3,18 +3,48 @@
   <if data="apps.attention" above="0"><span>{apps.attention} need attention</span></if>
 </if>
 <if data="widget.size" is="bar" not>
-  <h2>Running apps</h2>
-  <p class="figure">{apps.running} of {apps.installed}</p>
-  <if data="apps.attention" is="0"><p>Nothing needs attention.</p></if>
-  <if data="widget.size" is="small">
-    <if data="apps.attention" above="0"><p>{apps.attention} need attention.</p></if>
+  <if data="apps.installed" is="0">
+    <part name="widget.header" icon="apps">Apps</part>
+    <part name="icon" icon="apps" />
+    <part name="widget.foot">
+      <part name="group" kind="apart">
+        <div><part name="name">No apps yet</part><part name="line">Find some in the Store</part></div>
+        <part name="button" kind="round" icon="next" label="Open the Store" action="open-page" target="store" />
+      </part>
+    </part>
   </if>
-  <if data="widget.size" is="medium">
-    <ul>
-      <repeat items="attention">
-        <li><span class="line"><span>{title}</span><small>{reason}</small></span></li>
-      </repeat>
-    </ul>
+  <if data="apps.installed" above="0">
+    <if data="widget.size" is="small">
+      <part name="widget.header" icon="apps">Apps</part>
+      <part name="icons" kind="stack"><repeat items="apps" limit="4"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+      <part name="widget.foot">
+        <part name="value" value="{apps.running}" detail="of {apps.installed} running" />
+      </part>
+    </if>
+    <if data="widget.size" is="medium">
+      <part name="widget.header" icon="apps" detail="{apps.running} of {apps.installed} running">Apps</part>
+      <part name="icons" kind="grid"><repeat items="apps" limit="10"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+    </if>
+    <if data="widget.size" is="large">
+      <part name="widget.header" icon="apps">Apps</part>
+      <part name="icons" kind="grid"><repeat items="apps" limit="20"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+      <if data="apps.attention" above="0">
+        <part name="widget.foot">
+          <ul>
+            <repeat items="attention" limit="2">
+              <li>
+                <part name="group">
+                  <part name="icon" icon="{icon}" />
+                  <div><part name="name">{title}</part><part name="line">{reason}</part></div>
+                </part>
+              </li>
+            </repeat>
+          </ul>
+        </part>
+      </if>
+      <if data="apps.attention" is="0">
+        <part name="widget.foot"><part name="value" value="{apps.running}" detail="of {apps.installed} running" /></part>
+      </if>
+    </if>
   </if>
-  <part name="button" action="open-page" target="apps">Open apps</part>
 </if>

@@ -6,9 +6,10 @@ import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
-import { failureLog } from '../tasks/task-failure';
+import { failureLog, failureReason } from '../tasks/task-failure';
 import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
@@ -28,7 +29,9 @@ import {
   readAppImagePins,
   removeAppImagePins,
   discardAppImagePinUpdate,
+  discardStagedUpdate,
   withStagedUpdateOverrides,
+  writeAppImagePins,
   appUpdateStorage,
 } from './app-image-pins';
 import { backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
@@ -38,7 +41,7 @@ import { prepareFrozenUpdateInvocation, readEffectiveAppCompose } from './app-vo
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
 
-type AppComposeOptions = { imagePins?: 'explicit-update'; imagePinUpdate?: string; signal?: AbortSignal };
+type AppComposeOptions = { requiredImages?: Record<string, string>; imagePins?: 'explicit-update'; imagePinUpdate?: string; signal?: AbortSignal };
 
 const digestReference = /^[^@\s]+@sha256:[a-f0-9]{64}$/;
 const updateImageError = () => new Error('Every staged app service requires a pullable image with a verifiable immutable identity.');
@@ -217,7 +220,7 @@ export function portInUse(reason: string) {
 }
 
 function dockerRefusal(output: string) {
-  const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim().slice(0, 400);
+  const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim();
   return (reason && portInUse(reason)) || reason;
 }
 
@@ -246,6 +249,10 @@ export class DockerService {
 
   public async getAppImagePinSource(appUrn: AppUrn, transactionId?: string) {
     await requireAppImagePinUpdate(this.imagePinDirectory(), appUrn, transactionId);
+    return this.imagePinSource(appUrn);
+  }
+
+  private async imagePinSource(appUrn: AppUrn) {
     const { app } = await this.appsService.getApp(appUrn);
     const source = await this.appFilesManager.getSourceDockerComposeYaml(appUrn);
     const user = await this.appFilesManager.getUserComposeFile(appUrn);
@@ -294,6 +301,13 @@ export class DockerService {
     return stored;
   }
 
+  /** Runs the app on exactly these images, whatever their names mean by now. */
+  public async pinAppImages(appUrn: AppUrn, services: Record<string, string>) {
+    await this.requirePinnedServices(appUrn, services);
+    const source = await this.imagePinSource(appUrn);
+    await writeAppImagePins(this.imagePinDirectory(), source, { version: 1, pointId: randomUUID(), sourceSha256: source.sourceSha256, services });
+  }
+
   public readAppImageUpdateGuard(appUrn: AppUrn) {
     return appUpdateStorage.updateGuard(this.imagePinDirectory(), appUrn);
   }
@@ -308,13 +322,14 @@ export class DockerService {
     return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'));
   }
 
-  /** Only for an app that is being removed, once no worker can continue its update. */
-  public discardFailedAppUpdate(appUrn: AppUrn) {
-    return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, this.appFilesManager.getAppPaths(appUrn).appInstalledDir, null);
+  /** Only once no worker can continue it, and its files are in place or the app itself is removed. */
+  public discardFailedAppUpdate(appUrn: AppUrn, requestId?: string) {
+    const { directory, metadata } = this.stagedAppUpdate(appUrn);
+    return discardStagedUpdate(directory, appUrn, metadata, requestId);
   }
 
   /** Retire only this deployment's active pins after a successful, guarded uninstall. Backup inventories are separate. */
-  public async prepareAppUninstallCleanup(appUrn: AppUrn) {
+  public async prepareAppUninstallCleanup(appUrn: AppUrn, preserveData = false) {
     const directory = this.imagePinDirectory();
     await this.requireAppImagePinUpdate(appUrn);
     const source = { appUrn, project: appUrn.replace(':', '_') };
@@ -322,7 +337,7 @@ export class DockerService {
     const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
     return async () => {
       await this.requireAppImagePinUpdate(appUrn);
-      for (const target of [appInstalledDir, appDataDir]) {
+      for (const target of preserveData ? [appInstalledDir] : [appInstalledDir, appDataDir]) {
         try {
           await fs.lstat(target);
         } catch (error) {
@@ -348,7 +363,7 @@ export class DockerService {
     return AppUpdateStage.open({ ...this.stagedAppUpdate(appUrn, requestId), stageId });
   }
 
-  private stagedAppUpdate(appUrn: AppUrn, requestId: string) {
+  public stagedAppUpdate(appUrn: AppUrn, requestId = '') {
     const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
     return { directory: this.imagePinDirectory(), appUrn, metadata: appInstalledDir, env: path.join(appDataDir, 'app.env'), requestId };
   }
@@ -449,6 +464,10 @@ export class DockerService {
     let freshCreateIssued = false;
     return {
       inputsSha256,
+      hasVolumes: servicesToPull.some(([, service]) => {
+        const mounts = Reflect.get(service, 'volumes');
+        return mounts !== undefined && (!Array.isArray(mounts) || mounts.some((mount) => mount?.type === 'volume' || !mount?.type));
+      }),
       release: async () => {
         await Promise.allSettled([pull.release(), prepared?.plan.release()]);
       },
@@ -466,6 +485,7 @@ export class DockerService {
           await this.runCompose(frozenArgs(pull.args, 'pull', '--policy', 'always'), {
             fd: pull.fd,
             privateOperation: 'pull',
+            pullEnvironment: { file: staged.env, user: original.env },
             localSocket: options?.freshInstall,
             signal: options?.signal,
           });
@@ -514,11 +534,14 @@ export class DockerService {
         await stage.readTarget();
         await stage.freshCreationAttempted();
         freshCreateIssued = true;
-        await this.runCompose(frozenArgs(prepared.plan.args, 'create', '--no-build', '--pull', 'never'), {
-          fd: prepared.plan.fd,
-          privateOperation: 'activate',
-          localSocket: options?.freshInstall,
-        });
+        const { plan } = prepared;
+        await this.starting(appUrn, () =>
+          this.runCompose(frozenArgs(plan.args, 'create', '--no-build', '--pull', 'never'), {
+            fd: plan.fd,
+            privateOperation: 'activate',
+            localSocket: options?.freshInstall,
+          }),
+        );
       },
       activate: async () => {
         if (!prepared) throw updateImageError();
@@ -625,11 +648,13 @@ export class DockerService {
           throw updateImageError();
         await stage.freshCreationAttempted();
         createIssued = true;
-        await this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
-          fd: invocation.fd,
-          privateOperation: 'activate',
-          localSocket: true,
-        });
+        await this.starting(appUrn, () =>
+          this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
+            fd: invocation.fd,
+            privateOperation: 'activate',
+            localSocket: true,
+          }),
+        );
       },
       activate: async () => {
         if (activationIssued) throw updateImageError();
@@ -683,6 +708,8 @@ export class DockerService {
     const guard = await requireAppImagePinUpdate(this.imagePinDirectory(), appUrn, options?.imagePinUpdate);
     if (options?.imagePins === 'explicit-update' && !guard) throw new Error('Explicit image replacement needs a retained app update transaction.');
     const retained = options?.imagePins === 'explicit-update' ? null : await this.readAppImagePins(appUrn, options?.imagePinUpdate);
+    if (options?.requiredImages && (!retained || canonicalJson(retained.pins.services) !== canonicalJson(options.requiredImages)))
+      throw new Error('The images from before the update could not be verified.');
     if (retained) args.push('--file', retained.path);
     return { args, isCustomConfig, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
@@ -709,18 +736,23 @@ export class DockerService {
       return await start();
     } catch (error) {
       if (signal?.aborted) throw error;
-      const failed = await this.explainFailedStart(appUrn, since).catch(() => undefined);
-      if (failed && error instanceof Error && error.message === CANNOT_START) throw new Error(`${CANNOT_START} ${failed}`);
-      throw error;
+      const failed = await readFailedContainers(appUrn, since).catch(() => undefined);
+      const message = error instanceof Error ? error.message : CANNOT_START;
+      const reason = message === CANNOT_START && failed?.reason ? `${message} ${failed.reason}` : message;
+      throw new Error(await this.filteredFailure(appUrn, reason, failed?.text));
     }
   }
 
-  private async explainFailedStart(appUrn: AppUrn, since: number) {
-    const { reason, text } = await readFailedContainers(appUrn, since);
-    const [app, user] = await Promise.all([this.appFilesManager.getAppEnv(appUrn), this.appFilesManager.getUserEnv(appUrn)]);
-    const log = failureLog(text, dotenv.parse(app.content), dotenv.parse(user.content ?? ''));
-    if (log) this.failureLogs.set(appUrn, log);
-    return reason;
+  private async filteredFailure(appUrn: AppUrn, reason: string, text?: string) {
+    try {
+      const [app, user] = await Promise.all([this.appFilesManager.getAppEnv(appUrn), this.appFilesManager.getUserEnv(appUrn)]);
+      const values = [dotenv.parse(app.content), dotenv.parse(user.content ?? '')];
+      const log = text && failureLog(text, ...values);
+      if (log) this.failureLogs.set(appUrn, log);
+      return failureReason(reason, ...values) ?? CANNOT_START;
+    } catch {
+      return /^Port \d+ is already in use\.$/.test(reason) ? reason : CANNOT_START;
+    }
   }
 
   public async composeApp(appUrn: AppUrn, command: string, options?: AppComposeOptions) {
@@ -749,7 +781,11 @@ export class DockerService {
           isCustomConfig,
           appEnvironment: true,
         });
-      return await (operation[0] === 'up' ? this.starting(appUrn, run, options?.signal) : run());
+      if (operation[0] === 'up') return await this.starting(appUrn, run, options?.signal);
+      return await run().catch(async (error: unknown) => {
+        if (options?.signal?.aborted || !(error instanceof Error)) throw error;
+        throw new Error(await this.filteredFailure(appUrn, error.message));
+      });
     } finally {
       await frozen?.release();
     }
@@ -762,6 +798,7 @@ export class DockerService {
       signal?: AbortSignal;
       isCustomConfig?: boolean;
       privateOperation?: 'pull' | 'activate';
+      pullEnvironment?: { file: string; user: string | null };
       appEnvironment?: true;
       localSocket?: true;
     },
@@ -823,6 +860,10 @@ export class DockerService {
         const reason = dockerRefusal(Buffer.concat(stderr).toString());
         if (reason?.startsWith('Port ')) throw new Error(reason);
         const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : CANNOT_START;
+        if (options.pullEnvironment && reason) {
+          const values = await readEnvironment(options.pullEnvironment.file).catch(() => undefined);
+          throw new Error(values ? failureReason(`${what} ${reason}`, values, dotenv.parse(options.pullEnvironment.user ?? '')) : what);
+        }
         throw new Error(reason ? `${what} ${reason}` : what);
       }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);

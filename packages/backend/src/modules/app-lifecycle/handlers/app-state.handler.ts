@@ -79,6 +79,12 @@ export class AppStateHandler {
     });
   }
 
+  /** For an operation whose caller may not wait any more. */
+  async show(appUrn: AppUrn, status: AppStatus) {
+    const app = await this.appRepository.getAppByUrn(appUrn);
+    if (app && app.status !== status) await this.statusManager.transitionTo(app.id, appUrn, status);
+  }
+
   private async change(appUrn: AppUrn, { command, during, success, failure, payload, pairing, requestId = randomUUID() }: StateChange) {
     const app = await this.appRepository.getAppByUrn(appUrn);
     if (!app) throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);

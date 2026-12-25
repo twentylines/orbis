@@ -23,7 +23,9 @@ import {
   hasInstallRequestHold,
   installRequestDirectory,
   onlySpentInstallRequests,
+  readInstallHold,
   readUnclaimedInstallRequests,
+  reopenSpentInstallRequest,
   reserveInstallRequest,
   takeInstallRequestReceipt,
 } from '../install-request-receipt';
@@ -142,6 +144,17 @@ export class InstallAppHandler {
     this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
   }
 
+  /** For an install whose worker was cut off. Its own receipt tells it from a later install of the same app. The caller holds the app. */
+  async takeBack(appUrn: AppUrn, requestId: string, undo: () => Promise<boolean>, error: string) {
+    const spent = await reopenSpentInstallRequest(this.config.get('directories').dataDir, appUrn, requestId).catch(() => undefined);
+    const row = await this.appRepository.getAppByUrn(appUrn);
+    if (!spent?.reservation || (row && (row.status !== 'installing' || !sameReservation(row, spent.reservation)))) return;
+    if (!(await undo()) || !(await this.retire(() => spent.retire(), spent.reservation))) return false;
+    const { preserveExisting } = spent.reservation;
+    this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
+    return true;
+  }
+
   /** What a killed Orbis had only reserved goes on with its request if that still waits, and is given back otherwise. Runs before any command. */
   async settleUnclaimed(queued: ReadonlySet<string>) {
     const receipts = await this.unclaimed();
@@ -160,6 +173,22 @@ export class InstallAppHandler {
         this.logger.warn('An app install that never began could not be given back. Its records were kept.', error);
       } finally {
         release?.();
+      }
+    }
+  }
+
+  async settleSpent(queued: ReadonlySet<string>, settle: (urn: AppUrn, requestId: string) => Promise<void>) {
+    for (const app of await this.appRepository.getApps()) {
+      if (app.status !== 'installing') continue;
+      const urn = createAppUrn(app.appName, app.appStoreSlug);
+      const release = await this.mutex.acquire(urn);
+      try {
+        const hold = await readInstallHold(this.config.get('directories').dataDir, urn);
+        if (hold?.phase === 'spent' && !queued.has(hold.requestId)) await settle(urn, hold.requestId);
+      } catch (error) {
+        this.logger.warn('An interrupted install could not be undone. Its files were kept.', error);
+      } finally {
+        release();
       }
     }
   }
@@ -275,8 +304,10 @@ export class InstallAppHandler {
       const app = await this.appRepository.getAppByUrn(appUrn);
       if (app) {
         // A custom app that is not installed has its draft here.
-        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (app.status === 'installing') throw new ConflictException('Wait for the current app install to finish.');
+        if (requireNew && app.status === 'uninstalling')
+          throw new ConflictException('This app is being removed. Install it again when that is done.');
+        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (appStoreId === '_user' && app.status === 'missing') {
           if (app.migrationsBaselined) throw new ConflictException('Review the existing app storage before installing this app again.');
           const appInfo = await this.marketplaceService.getAppInfoFromAppStoreOrInstalled(appUrn);

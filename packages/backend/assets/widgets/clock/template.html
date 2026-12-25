@@ -1,5 +1,9 @@
 <if data="widget.size" is="bar"><span>{clock.time}</span></if>
-<if data="widget.size" is="small">
-  <p class="time">{clock.time}</p>
-  <p>{clock.date}</p>
+<if data="widget.size" is="small"><part name="clock" kind="dial" /></if>
+<if data="widget.size" is="medium">
+  <part name="columns">
+    <part name="column"><part name="clock" kind="dial" /></part>
+    <part name="column"><part name="value" value="{clock.time}" detail="{clock.date}" /></part>
+  </part>
 </if>
+<if data="widget.size" is="large"><part name="clock" kind="dial" /></if>
