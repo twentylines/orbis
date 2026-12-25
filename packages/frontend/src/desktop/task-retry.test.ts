@@ -47,8 +47,8 @@ test('unfinished, unknown and foreign operations are never offered again', () =>
 });
 
 test('the present state of the app decides', () => {
-  const state = (status?: string, version = 1, latestVersion = 2) => ({
-    app: status ? ({ status, version } as AppDetails) : null,
+  const state = (status?: string, version = 1, latestVersion = 2, ignoredVersion: number | null = null) => ({
+    app: status ? ({ status, version, ignoredVersion } as AppDetails) : null,
     info: { available: true } as AppInfo,
     metadata: { latestVersion } as AppMetadata,
   });
@@ -58,6 +58,8 @@ test('the present state of the app decides', () => {
   expect(canTryAgain('stop', state('stopped'))).toBe(false);
   expect(canTryAgain('update', state('running'))).toBe(true);
   expect(canTryAgain('update', state('running', 2))).toBe(false);
+  expect(canTryAgain('update', state('running', 1, 3, 3))).toBe(false);
+  expect(canTryAgain('update', state('running', 1, 3, 2))).toBe(true);
   expect(canTryAgain('install', state('running'))).toBe(false);
   for (const action of ['restart', 'backup', 'uninstall'] as const) {
     expect(canTryAgain(action, state('stopped'))).toBe(true);

@@ -30,7 +30,7 @@ export function canTryAgain(action: TaskAction, { app, info, metadata }: { app?:
     case 'stop':
       return status === 'running';
     case 'update':
-      return settled && Number(app?.version ?? 0) < Number(metadata.latestVersion || 0);
+      return settled && Number(app?.version ?? 0) < Number(metadata.latestVersion || 0) && app?.ignoredVersion !== metadata.latestVersion;
     case 'restart':
     case 'backup':
     case 'uninstall':
