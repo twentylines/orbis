@@ -1,6 +1,52 @@
 import fs from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
+import { isRecord } from '@/common/values';
+
+/** Databases such as PostgreSQL only use a folder that belongs to the user their container runs as. */
+export function containerOwner(user: unknown) {
+  const [, uid, gid] = /^(\d{1,9})(?::(\d{1,9}))?$/.exec(String(user ?? '')) ?? [];
+  return Number(uid) > 0 ? { uid: Number(uid), gid: Number(gid ?? 0) } : undefined;
+}
+
+/** Creates a folder in the data of an app without following a link that the app may have placed there. */
+export async function createDataFolder(root: string, relative: string) {
+  let directory = root;
+  for (const part of relative.split('/').filter(Boolean)) {
+    if (part === '..') throw new Error('App data must stay in the folder of the app.');
+    directory = path.join(directory, part);
+    const created = await fs.mkdir(directory).then(
+      () => true,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'EEXIST') throw error;
+        return false;
+      },
+    );
+    if (created) await fs.chmod(directory, 0o777);
+    else if (!(await fs.lstat(directory)).isDirectory()) throw new Error(`${directory} is not a normal folder. Replace it with one, then try again.`);
+  }
+  return directory;
+}
+
+const appDataMount = /^\$\{APP_DATA_DIR\}\/([^:$]+):[^:]+(?::(.*))?$/;
+
+/** Docker would create a missing folder for root only. Folders that already belong to a user stay as they are. */
+export async function prepareAppDataOwners(root: string, services: Record<string, unknown>) {
+  for (const service of Object.values(services)) {
+    if (!isRecord(service) || !Array.isArray(service.volumes)) continue;
+    const owner = containerOwner(service.user);
+    if (!owner) continue;
+    for (const mount of service.volumes) {
+      const [, relative, options = ''] = appDataMount.exec(String(mount)) ?? [];
+      if (!relative || options.split(',').includes('ro')) continue;
+      const target = path.join(root, relative);
+      const existing = await fs.lstat(target).catch(() => undefined);
+      if (existing && (!existing.isDirectory() || existing.uid !== process.geteuid?.())) continue;
+      await createDataFolder(root, relative);
+      await fs.lchown(target, owner.uid, owner.gid);
+    }
+  }
+}
 
 /** Do not follow app-controlled links or open devices while preparing seeded data. */
 export async function makeAppDataWritable(root: string): Promise<void> {

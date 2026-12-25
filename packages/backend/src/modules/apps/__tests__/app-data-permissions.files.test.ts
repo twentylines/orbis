@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { makeAppDataWritable } from '../app-data-permissions';
+import { makeAppDataWritable, prepareAppDataOwners } from '../app-data-permissions';
 import { AppFilesManager } from '../app-files-manager';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -117,4 +117,28 @@ it.skipIf(process.platform !== 'linux')('keeps Linux traversal on the opened dir
   await makeAppDataWritable(root);
   expect((await fs.stat(path.join(moved, 'seed'))).mode & 0o777).toBe(0o777);
   expect((await fs.stat(path.join(external, 'kept'))).mode & 0o777).toBe(0o600);
+});
+
+it('gives missing and new data folders to the user of their container, and leaves everything else alone', async () => {
+  const owners = vi.spyOn(fs, 'lchown').mockResolvedValue();
+  const root = path.join(directory, 'data');
+  const other = path.join(directory, 'other');
+  await fs.mkdir(path.join(root, 'seeded'), { recursive: true });
+  await fs.mkdir(other);
+  await fs.symlink(other, path.join(root, 'link'));
+  const volumes = ['db/files:/db', 'seeded:/seeded:rw', 'read:/read:ro', 'link:/link'].map((item) => `\${APP_DATA_DIR}/${item}`);
+  await prepareAppDataOwners(root, {
+    db: { user: '1000:1001', volumes: [...volumes, '/etc:/etc'] },
+    web: { user: 'node', volumes: ['${APP_DATA_DIR}/web:/web'] },
+  });
+  expect(owners.mock.calls).toEqual([
+    [path.join(root, 'db/files'), 1000, 1001],
+    [path.join(root, 'seeded'), 1000, 1001],
+  ]);
+  expect((await fs.stat(path.join(root, 'db'))).mode & 0o777).toBe(0o777);
+  expect((await fs.readdir(root)).sort()).toEqual(['db', 'link', 'seeded']);
+  await expect(prepareAppDataOwners(root, { db: { user: '1000', volumes: ['${APP_DATA_DIR}/link/new:/x'] } })).rejects.toThrow(
+    'is not a normal folder',
+  );
+  expect(await fs.readdir(other)).toEqual([]);
 });

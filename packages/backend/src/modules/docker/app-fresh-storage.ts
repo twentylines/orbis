@@ -2,6 +2,7 @@ import { createPrivateFile } from '@/common/write-private-file';
 import { syncExactDirectory } from '@/common/sync-directory';
 import { SHA256, sha256Hex, isRecord } from '@/common/values';
 import { absent, isMissing } from '@/common/read-private-file';
+import { containerOwner } from '../apps/app-data-permissions';
 import { appUpdateStorage } from './app-image-pins';
 import { resolvePackageLink } from '../app-stores/app-package-links';
 import { readAppContainerInventory as containers, appContainerMounts as mounts, requireAppStorageOwners } from './app-storage-inventory';
@@ -34,7 +35,7 @@ const plain = (value: unknown) => (typeof value === 'string' && value.length > 1
 const neverStarted = (state: unknown) =>
   migrationStopped(state) && isRecord(state) && typeof state.StartedAt === 'string' && /^0001-01-01T00:00:00(?:\.0+)?Z$/.test(state.StartedAt);
 
-async function prepareWritableBind(root: string, relative: string, createHostPath: boolean) {
+async function prepareWritableBind(root: string, relative: string, createHostPath: boolean, owner: ReturnType<typeof containerOwner>) {
   const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
   let handle = await fs.open(root, directoryFlags);
   let name = root;
@@ -63,6 +64,7 @@ async function prepareWritableBind(root: string, relative: string, createHostPat
       if (before.dev !== actual.dev || before.ino !== actual.ino) throw fail();
     }
     await handle.chmod(0o777);
+    if (owner && parts.length && (await handle.stat()).uid === process.geteuid?.()) await handle.chown(owner.uid, owner.gid);
     await handle.sync();
   } finally {
     await handle.close();
@@ -406,7 +408,7 @@ export class FreshAppStorage {
       const ids = new Set<string>();
       const rows: FreshInstallState['containers'] = [];
       const ownVolumes = new Set(Object.keys(fresh.allocations));
-      const writableBinds: { relative: string; createHostPath: boolean }[] = [];
+      const writableBinds: { relative: string; createHostPath: boolean; owner: ReturnType<typeof containerOwner> }[] = [];
       for (const value of owned) {
         if (
           typeof value.Id !== 'string' ||
@@ -459,6 +461,7 @@ export class FreshAppStorage {
             if (mount.writable && within(observed.hostPath, mount.source))
               writableBinds.push({
                 relative: mount.source.slice(observed.hostPath.length),
+                owner: containerOwner(value.Config.User),
                 // Compose keeps the bind object when omitting the default true value.
                 createHostPath:
                   isRecord(configured.bind) && (configured.bind.create_host_path === undefined || configured.bind.create_host_path === true),
@@ -504,7 +507,8 @@ export class FreshAppStorage {
         });
       }
       await noForeignWriters(docker, observed, ids, ownVolumes);
-      for (const { relative, createHostPath } of writableBinds) await prepareWritableBind(this.localDirectory, relative, createHostPath);
+      for (const { relative, createHostPath, owner } of writableBinds)
+        await prepareWritableBind(this.localDirectory, relative, createHostPath, owner);
       await stage.preparedFreshStorage(rows);
     });
   }

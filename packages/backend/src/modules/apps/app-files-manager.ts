@@ -1,8 +1,9 @@
+import { isRecord } from '@/common/values';
 import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeAppDataWritable } from './app-data-permissions';
+import { makeAppDataWritable, prepareAppDataOwners } from './app-data-permissions';
 import { APP_GENERATED_COMPOSE_FILENAME, APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -184,6 +185,8 @@ export class AppFilesManager {
   public async setAppDataDirPermissions(appUrn: AppUrn) {
     const { appDataDir } = this.getAppPaths(appUrn);
     await makeAppDataWritable(this.filesystem.getSafeFilePath(appDataDir));
+    const { content } = await this.getSourceDockerComposeYaml(appUrn);
+    if (isRecord(content) && isRecord(content.services)) await prepareAppDataOwners(this.filesystem.getSafeFilePath(appDataDir), content.services);
   }
 
   public async getAppEnv(appUrn: AppUrn) {
