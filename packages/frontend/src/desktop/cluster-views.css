@@ -40,8 +40,12 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.cluster-app-tile[data-opens] .app-tile-copy {
+.desktop-installed-grid .cluster-app-tile[data-opens] .card-body > .app-tile-copy.d-flex {
+  min-width: 0;
   margin-inline-end: 76px;
+}
+.installed-app-split .cluster-server-apps .desktop-installed-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
 }
 .cluster-app-tile > .cluster-app-open {
   position: absolute;
