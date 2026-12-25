@@ -9,6 +9,8 @@ import { useReducedTransparency } from '@/desktop/motion-preferences';
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PropsWithChildren, type ReactNode } from 'react';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { hasActiveSessionMorph, noSessionMorph, subscribeSessionMorph } from '@/components/startup/session-morph';
+import { ErrorBoundary } from 'react-error-boundary';
+import { useLook } from '@/modules/themes/active-look';
 import './layout.css';
 
 export function authLayoutScene(setup: boolean, scene?: ReactNode) {
@@ -91,6 +93,38 @@ export const AuthLayout = ({
     (material.transparency === 'glass' || (material.transparency === 'system' && !reducedTransparency));
   const glass = setup && glassAllowed;
   const signInOpacity = material.materialMode === 'custom' ? (material.surfaceOpacity ?? 90) / 100 : 0.9;
+  const look = useLook();
+  const Login = setup ? undefined : look?.theme?.login;
+  const card = (
+    <div ref={container} className="container container-tight desktop-auth-container" inert={setup && busy}>
+      {setup ? (
+        <>
+          <header className="desktop-auth-identity">
+            <div className="desktop-auth-brand">
+              <OrbisLogo size={36} plain />
+              <span className="desktop-auth-product">Orbis</span>
+            </div>
+          </header>
+          {progress}
+        </>
+      ) : null}
+      <div part="card" className="card card-md">
+        {glass && !setup ? <RefractiveScene /> : null}
+        {setup ? null : (
+          <header className="desktop-auth-identity">
+            <div className="desktop-auth-brand">
+              <OrbisLogo part="login.picture" size={42} plain animated />
+              <span className="desktop-auth-product">Orbis</span>
+            </div>
+            <p part="login.text" className="desktop-auth-server">
+              {preferences.serverName}
+            </p>
+          </header>
+        )}
+        <div className="card-body">{children}</div>
+      </div>
+    </div>
+  );
   return (
     <div
       {...(setup ? undefined : { part: 'login' })}
@@ -105,34 +139,19 @@ export const AuthLayout = ({
       onFocusCapture={(event) => revealAuthFocus(event.target)}
     >
       {authLayoutScene(setup, scene)}
-      <div ref={container} className="container container-tight desktop-auth-container" inert={setup && busy}>
-        {setup ? (
-          <>
-            <header className="desktop-auth-identity">
-              <div className="desktop-auth-brand">
-                <OrbisLogo size={36} plain />
-                <span className="desktop-auth-product">Orbis</span>
-              </div>
-            </header>
-            {progress}
-          </>
-        ) : null}
-        <div part="card" className="card card-md">
-          {glass && !setup ? <RefractiveScene /> : null}
-          {setup ? null : (
-            <header className="desktop-auth-identity">
-              <div className="desktop-auth-brand">
-                <OrbisLogo part="login.picture" size={42} plain animated />
-                <span className="desktop-auth-product">Orbis</span>
-              </div>
-              <p part="login.text" className="desktop-auth-server">
-                {preferences.serverName}
-              </p>
-            </header>
-          )}
-          <div className="card-body">{children}</div>
-        </div>
-      </div>
+      {Login ? (
+        <ErrorBoundary
+          key={look?.theme?.identity}
+          fallback={card}
+          onError={(error) => console.error('The sign-in page of this theme broke, so Orbis draws its own.', error)}
+        >
+          <div ref={container} className="desktop-auth-theme">
+            <Login server={preferences.serverName}>{children}</Login>
+          </div>
+        </ErrorBoundary>
+      ) : (
+        card
+      )}
     </div>
   );
 };

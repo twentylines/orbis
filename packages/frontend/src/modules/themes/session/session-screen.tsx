@@ -129,7 +129,7 @@ export function createSessionScreen(
       <Button
         ref={wakeButton}
         type="button"
-        part={node ? 'power.wake' : 'button'}
+        part={node ? 'button power.wake' : 'button'}
         aria-label={waking ? 'Waking Orbis' : 'Wake Orbis'}
         aria-busy={waking || undefined}
         {...own(node?.classes)}

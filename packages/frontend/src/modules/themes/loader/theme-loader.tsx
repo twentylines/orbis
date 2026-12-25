@@ -35,7 +35,13 @@ let waiting = new AbortController();
 const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
 function guard() {
-  if (shown) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, mark: shown.placesWayBack, toOrbis: () => void returnToOrbis() });
+  if (shown)
+    showWayBack({
+      name: shown.look.theme?.name ?? '',
+      sentinel: manages,
+      mark: shown.placesWayBack && whose === 'mine',
+      toOrbis: () => void returnToOrbis(),
+    });
   else hideWayBack();
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */
@@ -188,7 +194,7 @@ export async function followChoice(choice: ThemeChoice & { manage?: boolean }, {
   offerLook({ ...choice, look }, `${look.name} ${look.version} is ready.`, 'Show it');
 }
 /** What the look of Orbis is, in the terms of a theme. Changing to it takes nothing off the screen. */
-const plainShape = JSON.stringify([false, null, '[]']);
+const plainShape = JSON.stringify([false, null, '[]', null]);
 
 /** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. False when somebody stays because of unsaved work. */
 export async function returnToOrbis() {

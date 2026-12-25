@@ -6,6 +6,7 @@ import type { CategoryView } from '@/desktop/page-frame';
 import type { PageArrangement } from '@/desktop/page-modules';
 import type { ComponentType } from 'react';
 import type { Cover, SessionTemplate } from './session/session-cover';
+import type { LoginScreenProps } from './session/login-screen';
 import type { ShellProps } from './shell/theme-shell';
 import type { FrameProps } from './workspace/window-parts';
 
@@ -27,6 +28,8 @@ export type ThemeOfLook = {
   shell?: ComponentType<ShellProps>;
   /** The title bar and everything else between the edge of a page window and its page. */
   window?: ComponentType<FrameProps>;
+  /** What stands around the sign-in form. */
+  login?: ComponentType<LoginScreenProps>;
   /** What covers the screen while a session, the server or an update begins or ends. */
   screens?: Partial<Record<SessionTemplate, ComponentType<{ cover: Cover }>>>;
   /** Shows that Orbis is suspended, with the button that wakes it. Without it the page leaves for the screen of Orbis. */

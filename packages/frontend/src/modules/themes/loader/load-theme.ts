@@ -22,7 +22,7 @@ type Arrangement = {
   source: { asset: (path: string) => string | undefined };
 };
 /** What covers the screen while a session begins or ends. */
-type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended'>;
+type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
 /** What stands around the windows. */
 type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window'>;
 export type LoadedTheme = {
@@ -153,13 +153,16 @@ export async function loadTheme(
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
   const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
-  let session: SessionScreens = { text: JSON.stringify(covering), source: { asset } };
+  let session: SessionScreens = { text: JSON.stringify([covering, templates.login]), source: { asset } };
   if (before?.session.text === session.text) session = before.session;
-  else if (covering.length) {
-    const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
+  else {
     const { source } = session;
-    session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
-    if (templates.shutdown) session.suspended = showSuspended;
+    if (templates.login) session.login = (await import('../session/login-screen')).createLoginScreen(templates.login, (path) => source.asset(path));
+    if (covering.length) {
+      const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
+      session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
+      if (templates.shutdown) session.suspended = showSuspended;
+    }
   }
   const css = [
     valueSheet(tokens, asset),
@@ -183,7 +186,7 @@ export async function loadTheme(
     chrome,
     session,
     placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
-    shape: JSON.stringify([windows, presentation.categories ?? null, text]),
+    shape: JSON.stringify([windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
       windows,
@@ -208,6 +211,7 @@ export async function loadTheme(
         ...(chrome.window && { window: chrome.window }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
+        ...(session.login && { login: session.login }),
         ...(Object.keys(sounds).length ? { sounds } : {}),
         ...(Object.keys(icons).length ? { icons } : {}),
       },
