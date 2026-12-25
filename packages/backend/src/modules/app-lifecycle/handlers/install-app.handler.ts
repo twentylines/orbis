@@ -19,8 +19,10 @@ import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import {
+  forgetInstallRequests,
   hasInstallRequestHold,
   installRequestDirectory,
+  readInstallHold,
   readUnclaimedInstallRequests,
   reserveInstallRequest,
   takeInstallRequestReceipt,
@@ -83,6 +85,7 @@ export class InstallAppHandler {
       releaseApp = await this.mutex.acquire(appUrn);
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before installing or starting this app.');
+      await this.forgetOrphan(appUrn);
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
       const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
@@ -166,11 +169,26 @@ export class InstallAppHandler {
     }
   }
 
+  forgetRequests(appUrn: AppUrn) {
+    return forgetInstallRequests(this.config.get('directories').dataDir, appUrn);
+  }
+
+  /** A worker keeps the app for as long as it needs its receipt. One without a worker and without an app holds nothing. */
+  private async forgetOrphan(appUrn: AppUrn) {
+    const hold = await readInstallHold(this.config.get('directories').dataDir, appUrn).catch(() => null);
+    if (hold?.phase === 'spent' && !(await this.appRepository.getAppByUrn(appUrn))) await this.forgetRequests(appUrn);
+  }
+
   async requireNoInstallHold(appUrn: AppUrn) {
     if (await hasPendingDockerAdoption(this.config.get('directories').dataDir, appUrn))
       throw new ConflictException('Finish the pending Docker adoption first.');
     if (await hasInstallRequestHold(this.config.get('directories').dataDir, appUrn)) {
-      throw new ConflictException('An app install is still running or needs review. Check its task before retrying.');
+      const app = await this.appRepository.getAppByUrn(appUrn);
+      throw new ConflictException(
+        app && app.status !== 'installing'
+          ? 'The install of this app did not finish. Uninstall it, then install it again.'
+          : 'This app is still being installed. Check its task before retrying.',
+      );
     }
   }
 

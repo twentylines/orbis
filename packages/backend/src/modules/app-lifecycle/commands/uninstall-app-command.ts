@@ -11,7 +11,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { AppLifecycleCommand } from './command';
 
 export class UninstallAppCommand extends AppLifecycleCommand {
-  /** Its first install failed and is already gone from Docker, and it may have no Compose file yet. */
+  /** Its first install never finished, so volumes it did not make may be older and stay. */
   unfinished = false;
 
   constructor(
@@ -57,7 +57,13 @@ export class UninstallAppCommand extends AppLifecycleCommand {
       try {
         await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
       } catch (error) {
-        if (!this.unfinished) throw error;
+        // An app whose files are gone or damaged must not stay forever. Docker knows what belongs to it as well.
+        logger.warn(`${appUrn} is removed without its Compose file.`, error);
+        try {
+          await this.removeResources(filters);
+        } catch {
+          throw error;
+        }
       }
       const remaining = await this.docker.listContainers({
         all: true,
@@ -74,6 +80,14 @@ export class UninstallAppCommand extends AppLifecycleCommand {
     } catch (err) {
       return this.handleAppError(err);
     }
+  }
+
+  private async removeResources(filters: { label: string[] }) {
+    for (const { Id } of await this.docker.listContainers({ all: true, filters }))
+      await this.docker.getContainer(Id).remove({ force: true, v: true });
+    for (const { Id } of await this.docker.listNetworks({ filters })) await this.docker.getNetwork(Id).remove();
+    if (this.unfinished) return;
+    for (const { Name } of (await this.docker.listVolumes({ filters })).Volumes) await this.docker.getVolume(Name).remove();
   }
 }
 

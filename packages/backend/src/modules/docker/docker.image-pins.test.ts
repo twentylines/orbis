@@ -487,13 +487,16 @@ describe('retained update with actual metadata, pin validation and normal start'
           Object.assign(container, { id: '2'.repeat(64) });
         }
         if ((failure === 'pull' && argv.includes('pull')) || (failure === 'activation' && newStart)) {
-          child.stderr.emit('data', Buffer.from('candidate failed'));
+          const said = failure === 'pull' ? 'manifest unknown' : 'listen tcp4 0.0.0.0:8123: bind: address already in use';
+          child.stderr.emit('data', Buffer.from(`PRIVATE=setting\nError response from daemon: ${said}\n`));
           child.emit('close', 1);
         } else child.emit('close', 0);
       });
       return child;
     });
     const updated = await new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull', randomUUID()).execute(urn, {});
+    if (failure === 'pull') expect(updated.message).toBe('The app could not be downloaded. manifest unknown');
+    if (failure === 'activation') expect(updated.message).toMatch(/^Port 8123 is already in use\. App update requires/);
     if (failure === 'override-after-stop' || failure === 'retag-after-pull') {
       expect(updated).toMatchObject({ success: true, updateStatus: 'running' });
       expect(await fs.readFile(userEnv, 'utf8')).toBe(failure === 'override-after-stop' ? 'SETTING=late-edit' : 'SETTING=kept');
@@ -680,7 +683,8 @@ describe('exact activation reconstruction after a restart', () => {
     const target = stage.targetDirectory;
     await stage.close();
     stage = undefined;
-    const ref = { get: () => service } as unknown as ModuleRef;
+    const config = { get: () => ({ dataDir: path.join(target, 'none') }) };
+    const ref = { get: (key: unknown) => (key === ConfigurationService ? config : service) } as unknown as ModuleRef;
     const factory = new AppLifecycleCommandFactory(ref, mock<Dockerode>());
     expect(() => factory.discardResetAppUpdate(urn)).toThrow('maintenance');
     const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));

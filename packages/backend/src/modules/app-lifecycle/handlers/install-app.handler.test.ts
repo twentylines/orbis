@@ -376,7 +376,7 @@ it.each([true, false])('preserves the draft origin through worker ownership and 
   } else {
     expect(f.appRepository.deleteInstallReservation).not.toHaveBeenCalled();
     expect(f.appRepository.finishInstallReservation).toHaveBeenCalledWith(expect.objectContaining({ preserveExisting: true }), 'stopped');
-    await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow('needs review');
+    await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow(/still being installed|did not finish/);
   }
 });
 
@@ -402,7 +402,7 @@ it('preserves a provisional hold if the draft reservation reply is lost', async 
   await expect(f.handler.execute(f.urn, { form: {} })).rejects.toThrow('custom app changed');
   expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
   expect(f.appState.start).not.toHaveBeenCalled();
-  await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow('needs review');
+  await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow(/still being installed|did not finish/);
 });
 
 it('does not reinstall an existing migrated custom app as an uninstalled draft', async () => {

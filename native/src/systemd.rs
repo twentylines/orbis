@@ -10,6 +10,39 @@ pub fn run(program: &str, arguments: &[&str], timeout: Duration) -> io::Result<S
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
+/// The first thing that went wrong with a unit, in the words of its journal and without what systemd says every time.
+fn told(unit: &str, journal: &str) -> Option<String> {
+    const USUAL: [&str; 14] = [
+        "Starting ",
+        "Started ",
+        "Stopping ",
+        "Stopped ",
+        "Listening on ",
+        "Closed ",
+        "Finished ",
+        "Failed to start ",
+        "Failed to listen on ",
+        "Failed with result ",
+        "Main process exited",
+        "Scheduled restart job",
+        "Deactivated successfully",
+        "Consumed ",
+    ];
+    let own = format!("{unit}: ");
+    let lines = journal.lines().map(str::trim).filter(|line| !line.is_empty());
+    let system = |line: &&str| line.starts_with(&own);
+    let useful = |line: &&str| {
+        !USUAL
+            .iter()
+            .any(|usual| line.trim_start_matches(&own).starts_with(usual))
+    };
+    let lines: Vec<&str> = lines.filter(useful).collect();
+    // A program says at the end why it gave up. systemd says the reason first and what follows from it later.
+    let line = lines.iter().rev().find(|line| !system(line)).or(lines.first())?;
+    let words = crate::command::last_words(line.trim_start_matches(&own).as_bytes());
+    Some(words.trim_end_matches('.').to_owned())
+}
+
 pub trait Units: Send + Sync {
     fn active(&self, pattern: &str) -> io::Result<Vec<String>>;
     /// Whether any of them certainly works right now.
@@ -62,7 +95,43 @@ impl Systemd {
         }
         let mut arguments = verb.to_vec();
         arguments.extend(units.iter().map(String::as_str));
-        run("systemctl", &arguments, Duration::from_secs(seconds)).map(drop)
+        let since = format!("@{}", crate::change::now());
+        run("systemctl", &arguments, Duration::from_secs(seconds))
+            .map(drop)
+            .map_err(|error| {
+                if verb == ["start"] || verb == ["restart"] {
+                    Self::reason(units, &since, error)
+                } else {
+                    error
+                }
+            })
+    }
+
+    /// systemctl only says where to look, so this looks there.
+    fn reason(units: &[String], since: &str, error: io::Error) -> io::Error {
+        let limit = Duration::from_secs(5);
+        let failed = |unit: &&String| run("systemctl", &["is-active", "--quiet", unit], limit).is_err();
+        let said = units.iter().filter(failed).find_map(|unit| {
+            let arguments = [
+                "--unit",
+                unit,
+                "--since",
+                since,
+                "--output=cat",
+                "--no-pager",
+                "--lines=60",
+            ];
+            let reason = told(unit, &run("journalctl", &arguments, limit).ok()?)?;
+            Some(format!("{unit} did not start: {reason}"))
+        });
+        let Some(mut said) = said else {
+            return error;
+        };
+        let enforced = || std::fs::read("/sys/fs/selinux/enforce").is_ok_and(|value| value == b"1");
+        if said.contains("Permission denied") && enforced() {
+            said.push_str(". SELinux is on and may have refused it");
+        }
+        refuse(said)
     }
 
     fn transient(unit: &str, options: &[&str], program: &[String]) -> io::Result<()> {
@@ -70,7 +139,10 @@ impl Systemd {
         arguments.extend(options);
         arguments.push("--");
         arguments.extend(program.iter().map(String::as_str));
-        run("systemd-run", &arguments, Duration::from_secs(30)).map(drop)
+        let since = format!("@{}", crate::change::now());
+        run("systemd-run", &arguments, Duration::from_secs(30))
+            .map(drop)
+            .map_err(|error| Self::reason(&[unit.to_owned()], &since, error))
     }
 }
 
@@ -203,6 +275,22 @@ pub fn notify(state: &str) {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn a_unit_that_does_not_start_says_why() {
+        let socket = "orbis-host.socket: Failed to create listening socket (/run/orbis/host.sock): Permission denied\n\
+            orbis-host.socket: Failed to listen on sockets: Permission denied\n\
+            orbis-host.socket: Failed with result 'resources'.\n\
+            Failed to listen on orbis-host.socket - Orbis Host.\n";
+        let expected = "Failed to create listening socket (/run/orbis/host.sock): Permission denied";
+        assert_eq!(told("orbis-host.socket", socket).as_deref(), Some(expected));
+        let service = "Starting docker.service - Docker...\nloading configuration\nThe disk is full.\n\
+            docker.service: Main process exited, code=exited, status=1/FAILURE\n\
+            docker.service: Failed with result 'exit-code'.\nFailed to start docker.service - Docker.\n\
+            docker.service: Start request repeated too quickly.\n";
+        assert_eq!(told("docker.service", service).as_deref(), Some("The disk is full"));
+        assert_eq!(told("a.service", "Starting a.service - A...\n"), None);
+    }
 
     #[test]
     fn tools_cannot_hang_or_fail_silently() {

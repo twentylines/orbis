@@ -1,4 +1,6 @@
 import { resumeFreshPreparation } from './resume-fresh-preparation';
+import fs from 'node:fs/promises';
+import { absent } from '@/common/read-private-file';
 import dotenv from 'dotenv';
 import { appUpdateStorage } from '../../docker/app-image-pins';
 import { TasksService } from '../../tasks/tasks.service';
@@ -13,7 +15,7 @@ import { freshInstallFailure, freshInstallResultBinding, type FreshInstallResult
 import { BackupManager } from '../../backups/backup.manager';
 import { DockerService } from '../../docker/docker.service';
 import { AppUpdateStage } from '../../docker/app-update-stage';
-import { FreshAppStorage } from '../../docker/app-fresh-storage';
+import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { hasInstallRequestHold, reopenSpentInstallRequest } from '../install-request-receipt';
 import { readFreshInstallResult, retainFreshInstallResult } from '../install-result';
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
@@ -83,12 +85,19 @@ export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: D
   }
 }
 
-/** Otherwise a failed install could never be removed or tried again. */
-export async function abandonFailedInstall(moduleRef: ModuleRef, docker: Dockerode, appUrn: AppUrn, requestId: string, stageId: string) {
+/** Otherwise a failed install could never be removed or tried again. Says how far its storage had got. */
+export async function abandonFailedInstall(
+  moduleRef: ModuleRef,
+  docker: Dockerode,
+  appUrn: AppUrn,
+  requestId: string,
+  stageId: string,
+  status: 'uninstalling' | 'installing' = 'uninstalling',
+) {
   const stage = await moduleRef.get(DockerService, { strict: false }).reopenStagedAppUpdate(appUrn, requestId, stageId);
   try {
-    const { freshPreparation } = await stage.read();
-    if (!freshPreparation) return false;
+    const { freshPreparation, freshInstall } = await stage.read();
+    if (!freshPreparation) return undefined;
     const custody = await reopenSpentInstallRequest(
       moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir,
       appUrn,
@@ -96,7 +105,7 @@ export async function abandonFailedInstall(moduleRef: ModuleRef, docker: Dockero
     );
     const app = await moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn);
     if (
-      app?.status !== 'uninstalling' ||
+      app?.status !== status ||
       [custody?.reservation?.id, freshPreparation.appId].some((id) => id !== app.id) ||
       [custody?.reservation?.createdAt, freshPreparation.appCreatedAt].some((time) => time !== app.createdAt)
     )
@@ -108,11 +117,45 @@ export async function abandonFailedInstall(moduleRef: ModuleRef, docker: Dockero
       if (!freshPreparation.initialVolumes.includes(Name)) await docker.getVolume(Name).remove();
     }
     await stage.abandonFreshInstall();
-    await custody?.retire();
-    return true;
+    // The worker of a running install gives its own receipt back.
+    if (status === 'uninstalling') await custody?.retire();
+    return { filled: freshInstall !== undefined };
   } finally {
     await stage.close();
   }
+}
+
+/** Docker creates all containers first. A port that is taken then keeps them from starting. */
+async function neverStarted(docker: Dockerode, appUrn: AppUrn) {
+  const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
+  const containers = await docker.listContainers({ all: true, filters });
+  const states = await Promise.all(containers.map(async ({ Id }) => (await docker.getContainer(Id).inspect()).State));
+  return states.length > 0 && states.every(({ Running, StartedAt }) => !Running && StartedAt.startsWith('0001-01-01T00:00:00'));
+}
+
+/** An app that never started has nothing worth keeping, so its failed install leaves nothing behind and can be tried again. */
+export async function undoFailedInstall(moduleRef: ModuleRef, docker: Dockerode, appUrn: AppUrn, requestId: string) {
+  const service = moduleRef.get(DockerService, { strict: false });
+  const files = moduleRef.get(AppFilesManager, { strict: false });
+  const guard = await service.readAppImageUpdateGuard(appUrn);
+  if (guard) {
+    if (guard.version !== 2 || guard.requestId !== requestId) return false;
+    const before = ['staged', 'target-ready', 'switching', 'prepared'].includes(guard.phase);
+    if (!before && !(guard.phase === 'activation-attempted' && (await neverStarted(docker, appUrn)))) return false;
+    const abandoned = await abandonFailedInstall(moduleRef, docker, appUrn, requestId, guard.id, 'installing');
+    if (!abandoned) return false;
+    if (abandoned.filled) {
+      const finish = await service.prepareAppUninstallCleanup(appUrn);
+      await files.deleteAppDataDir(appUrn);
+      await files.deleteAppFolder(appUrn);
+      await finish();
+      return true;
+    }
+  }
+  const { appInstalledDir, appDataDir } = files.getAppPaths(appUrn);
+  if (!(await freshInstallCandidate([appInstalledDir, appDataDir]))) return false;
+  for (const directory of [appInstalledDir, appDataDir]) await fs.rmdir(directory).catch(absent);
+  return true;
 }
 
 export async function completeFreshInstall(input: {

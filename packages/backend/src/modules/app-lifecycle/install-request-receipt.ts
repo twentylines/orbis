@@ -267,6 +267,14 @@ export async function reopenSpentInstallRequest(dataDir: string, appUrn: AppUrn,
   });
 }
 
+/** The app is gone and the caller holds it, so none of its requests can still be at work. */
+export async function forgetInstallRequests(dataDir: string, appUrn: AppUrn) {
+  const directory = installRequestDirectory(dataDir, appUrn);
+  if (!(await exists(directory))) return;
+  await fs.rm(directory, { recursive: true, force: true });
+  await syncExactDirectory(path.dirname(directory));
+}
+
 /** Describes the hold on an app for a review. It authorizes nothing. */
 export async function readInstallHold(dataDir: string, appUrn: AppUrn) {
   const fail = () => new Error('The install recovery record is invalid or changed.');

@@ -726,8 +726,11 @@ export class DockerService {
         if (escalation) clearTimeout(escalation);
       };
       const receive = (output: Buffer[]) => (data: unknown) => {
-        if (options.privateOperation) return;
         const chunk = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
+        if (options.privateOperation) {
+          if (output === stderr) output.splice(0, output.length, Buffer.concat([...output, chunk]).subarray(-16 * 1024));
+          return;
+        }
         if (!args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);
         output.push(chunk);
       };
@@ -747,8 +750,24 @@ export class DockerService {
     });
 
     if (exitCode !== 0) {
-      if (options.privateOperation === 'pull') throw new Error('Docker Compose could not pull the staged app images.');
-      if (options.privateOperation === 'activate') throw new Error('Docker Compose could not activate the staged app.');
+      if (options.privateOperation) {
+        // Only what Docker itself says. Everything else could show settings of the app.
+        const reason = [
+          ...Buffer.concat(stderr)
+            .toString()
+            .matchAll(/Error response from daemon: ([^\r\n]+)/g),
+        ]
+          .at(-1)?.[1]
+          ?.trim()
+          .slice(0, 400);
+        const port =
+          reason &&
+          /(?:address already in use|port is already allocated)/.test(reason) &&
+          /(?:listen tcp[46]? |Bind for |host port for )(?:\[[^\]]*\]|[\d.]+):(\d+)/.exec(reason)?.[1];
+        if (port) throw new Error(`Port ${port} is already in use.`);
+        const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : 'The app could not be started.';
+        throw new Error(reason ? `${what} ${reason}` : what);
+      }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);
       if (options.isCustomConfig) this.logger.warn('User-config detected, please make sure your configuration is correct before opening an issue');
       throw new Error(Buffer.concat(stderr).toString().trim());

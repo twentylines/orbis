@@ -121,6 +121,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
           (item) => (
             <AppNotification
               message={t(key, { id: appName })}
+              reason={kind === 'error' ? error?.slice(0, 300) : undefined}
               event={event}
               urn={appUrn}
               path={path}

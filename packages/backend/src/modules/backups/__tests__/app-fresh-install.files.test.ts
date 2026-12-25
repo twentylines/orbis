@@ -169,7 +169,7 @@ async function fixture(
   const calls: string[] = [];
   const docker = {
     listContainers: async () => [...children.values()].filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store'),
-    getContainer: (id: string) => ({ remove: async () => children.delete(id) }),
+    getContainer: (id: string) => ({ remove: async () => children.delete(id), inspect: async () => children.get(id) }),
     listNetworks: async () => [],
     listVolumes: async () => ({ Volumes: [...volumes.values()] }),
     getVolume: (name: string) => ({ remove: async () => volumes.delete(name) }),
@@ -399,7 +399,7 @@ async function fixture(
       },
     ],
     [AppHelpers, { renderAppEnv: async () => `APP_DATA_DIR=${host}\nVALUE=prepared` }],
-    [LoggerService, { error: () => {}, info: () => {} }],
+    [LoggerService, { error: () => {}, info: () => {}, warn: () => {} }],
   ]);
   const ref = { get: (token: unknown) => services.get(token) } as ModuleRef;
   const factory = new AppLifecycleCommandFactory(ref, docker);
@@ -413,6 +413,7 @@ async function fixture(
       return releaseNeverStartedInstall(ref, docker, urn, request.requestId, stage.id);
     },
     execute: () => command.execute(urn, form),
+    undo: () => factory.undoInstall({ appUrn: urn, requestId: request.requestId }),
     uninstall: () => factory.createCommand({ command: 'uninstall', requestId: randomUUID(), appUrn: urn, form: {} }).execute(urn, {}),
     containers: () => docker.listContainers(),
     async redeliver(selectedForm = form) {
@@ -630,6 +631,33 @@ it.each(['download', 'changed-input', 'create-partial', 'already-started', 'star
     await expect(fs.stat(f.metadata)).rejects.toThrow('ENOENT');
   },
 );
+it.each(['witness', 'download', 'changed-input', 'create-partial', 'already-started', 'never-started'])(
+  'leaves nothing behind when an install fails before the app starts: %s',
+  async (fault) => {
+    const f = await fixture({ fault, named: true, readonlyVolume: true });
+    if (fault === 'witness') vi.mocked(AppStorageWitness.open).mockRejectedValue(new AppStorageWitnessError());
+    expect(await f.execute()).toMatchObject({ success: false, statePreserved: false });
+    await stage?.close();
+    expect(await f.undo()).toBe(true);
+    await requireAppImagePinUpdate(f.pins, urn);
+    expect(await f.containers()).toEqual([]);
+    expect([...f.volumes.keys()]).toEqual(['demo_store_db']);
+    for (const directory of [f.data, f.metadata]) await expect(fs.stat(directory)).rejects.toThrow('ENOENT');
+    await f.claim();
+    expect(await hasInstallRequestHold(root, urn)).toBe(false);
+  },
+);
+it('keeps an app that may have started for its logs', async () => {
+  const f = await fixture({ fault: 'start-partial' });
+  expect((await f.execute()).success).toBe(false);
+  await stage?.close();
+  expect(await f.undo()).toBe(false);
+  expect(await fs.readdir(f.metadata)).toContain('config.json');
+});
+it('says what Docker refused instead of what was missing afterwards', async () => {
+  const f = await fixture({ fault: 'never-started' });
+  expect(await f.execute()).toMatchObject({ success: false, message: 'Port unavailable' });
+});
 it.each([{ oldVolume: true }, { foreign: true }, { fault: 'already-started' }, { fault: 'changed-input' }])(
   'refuses unqualified state before baseline or first start: %j',
   async (options) => {

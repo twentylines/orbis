@@ -8,6 +8,7 @@ import { useNavigate } from 'react-router';
 
 type Props = {
   message: string;
+  reason?: string;
   event: string;
   urn: string;
   path: string;
@@ -15,7 +16,7 @@ type Props = {
   onDismiss: () => void;
 };
 
-export function AppNotification({ message, event, urn, path, addresses, onDismiss }: Props) {
+export function AppNotification({ message, reason, event, urn, path, addresses, onDismiss }: Props) {
   const failed = event.endsWith('_error');
   const openable = ['install_success', 'start_success', 'restart_success', 'update_success', 'reset_success', 'restore_success'].includes(event);
   const app = useQuery({ ...getAppOptions({ path: { urn } }), enabled: failed || openable, retry: false, staleTime: 0 });
@@ -29,6 +30,7 @@ export function AppNotification({ message, event, urn, path, addresses, onDismis
   return (
     <>
       <p>{message}</p>
+      {reason ? <p>{reason}</p> : null}
       {event !== 'uninstall_success' ? (
         <div className="orbis-notification-actions">
           {openable && url && entry ? (

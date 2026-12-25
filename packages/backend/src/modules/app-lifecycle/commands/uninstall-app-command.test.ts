@@ -5,9 +5,10 @@ import { acquireBackupMaintenance, setResetOperationActive } from '@/common/back
 import type { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
 import { type } from 'arktype';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { createAppUrn } from '@/common/helpers/app-helpers';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppsRepository } from '@/modules/apps/apps.repository';
@@ -18,6 +19,7 @@ import { TasksService } from '@/modules/tasks/tasks.service';
 import { createMockApp } from '@/tests/helpers/app-mocks';
 import { AppLifecycleCommandFactory } from '../app-lifecycle-command.factory';
 import { AppStateHandler } from '../handlers/app-state.handler';
+import { installRequestDirectory } from '../install-request-receipt';
 import { StatusManagerService } from '../services/status-manager.service';
 
 const appUrn = createAppUrn('demo', 'store');
@@ -30,9 +32,12 @@ let queue: ReturnType<typeof mock<AppEventsQueue>>;
 let status: ReturnType<typeof mock<StatusManagerService>>;
 let factory: AppLifecycleCommandFactory;
 let engine: ReturnType<typeof mock<Dockerode>>;
+let root: string;
 let finish: ReturnType<typeof vi.fn<() => Promise<void>>>;
 
-beforeEach(() => {
+afterEach(() => fs.rm(root, { recursive: true, force: true }));
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-uninstall-'));
   files = mock<AppFilesManager>();
   backups = mock<BackupManager>();
   docker = mock<DockerService>();
@@ -51,6 +56,7 @@ beforeEach(() => {
     [DockerService, docker],
     [LoggerService, mock<LoggerService>()],
     [TasksService, mock<TasksService>()],
+    [ConfigurationService, { get: () => ({ dataDir: root }) }],
   ]);
   const ref = { get: (key: unknown) => providers.get(key) } as unknown as ModuleRef;
   factory = new AppLifecycleCommandFactory(ref, engine);
@@ -114,12 +120,31 @@ it('validates the opt-in as a boolean in the queue contract', () => {
 
 it('preserves app files and active pins when Docker shutdown fails', async () => {
   docker.composeApp.mockRejectedValue(new Error('Engine connection lost.'));
+  engine.listContainers.mockRejectedValue(new Error('Engine unavailable.'));
   expect(await factory.createCommand(event()).execute(appUrn, {})).toMatchObject({ success: false, message: 'Engine connection lost.' });
-  expect(engine.listContainers).not.toHaveBeenCalled();
   expect(files.deleteAppFolder).not.toHaveBeenCalled();
   expect(files.deleteAppDataDir).not.toHaveBeenCalled();
   expect(finish).not.toHaveBeenCalled();
   expect(backups.deleteAppBackupsByUrn).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('removes an app without its Compose file, and only its own volumes: install finished %s', async (finished) => {
+  const directory = installRequestDirectory(root, appUrn);
+  if (!finished) await fs.mkdir(path.join(directory, 'spent-abcdef'), { recursive: true, mode: 0o700 });
+  docker.composeApp.mockRejectedValue(new Error("couldn't find env file"));
+  const remove = vi.fn().mockResolvedValue(undefined);
+  engine.listContainers.mockResolvedValueOnce([{ Id: 'left' }] as never).mockResolvedValue([]);
+  engine.listNetworks.mockResolvedValue([{ Id: 'network' }] as never);
+  engine.listVolumes.mockResolvedValue({ Volumes: [{ Name: 'volume' }], Warnings: [] } as never);
+  engine.getContainer.mockReturnValue({ remove } as never);
+  engine.getNetwork.mockReturnValue({ remove } as never);
+  engine.getVolume.mockReturnValue({ remove } as never);
+  expect((await factory.createCommand(event()).execute(appUrn, {})).success).toBe(true);
+  expect(engine.getContainer).toHaveBeenCalledExactlyOnceWith('left');
+  expect(engine.getNetwork).toHaveBeenCalledExactlyOnceWith('network');
+  expect(engine.getVolume).toHaveBeenCalledTimes(finished ? 1 : 0);
+  expect(files.deleteAppFolder).toHaveBeenCalledOnce();
+  expect(finish).toHaveBeenCalledOnce();
 });
 
 it.each(['remaining', 'unavailable', 'invalid'])('preserves files and active pins when container removal is %s', async (state) => {

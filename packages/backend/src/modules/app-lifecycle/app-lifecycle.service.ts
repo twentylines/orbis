@@ -216,13 +216,20 @@ export class AppLifecycleService {
         replaced,
       });
       result = await command.execute(data.appUrn, install?.form ?? data.form);
-      if (result.success && uninstallId !== undefined) await this.appRepository.deleteAppById(uninstallId);
+      if (result.success && uninstallId !== undefined) {
+        // Receipts first: without its row nothing could remove them, and the app could not be installed again.
+        await this.installAppHandler.forgetRequests(data.appUrn);
+        await this.appRepository.deleteAppById(uninstallId);
+      }
     } catch (err) {
       this.logger.error('Error invoking command:', err);
       result = refused(String(err));
     }
     if (install) {
-      if (!result.success && !result.cancelled && result.statePreserved !== true) result = (await this.reconcileInstall(data)) ?? result;
+      if (!result.success && result.statePreserved !== true) {
+        if (!result.cancelled) result = (await this.reconcileInstall(data)) ?? result;
+        if (!result.success && (await this.undoInstall(data))) result = { ...result, statePreserved: true };
+      }
       try {
         await install.settle(result);
       } catch (err) {
@@ -270,6 +277,16 @@ export class AppLifecycleService {
 
   private reconcileInstall(data: Pick<AppEvent, 'appUrn' | 'requestId' | 'form'>) {
     return this.committed(() => this.commandFactory.reconcileInstall(data));
+  }
+
+  private async undoInstall(data: Pick<AppEvent, 'appUrn' | 'requestId'>) {
+    try {
+      if (await this.backups.hasPendingRestore(data.appUrn)) return false;
+      return (await this.commandFactory.undoInstall(data)) === true;
+    } catch (error) {
+      this.logger.warn(`The failed install of ${data.appUrn} could not be undone. It can still be uninstalled.`, error);
+      return false;
+    }
   }
 
   private reconcileUpdate(data: UpdateEvent) {

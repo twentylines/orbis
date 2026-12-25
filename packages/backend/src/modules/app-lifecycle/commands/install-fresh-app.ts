@@ -25,7 +25,7 @@ import { verifyInstallRequestOwnership, type InstallRequestOwnership } from '../
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { requestInputHash } from './update-app-command';
 
-const fail = () => new Error('The fresh app install needs verified recovery. Its package, data and operation records were kept.');
+const fail = () => new Error('The app or its files changed while it was being installed.');
 async function directory(name: string, mode: number) {
   if (!path.isAbsolute(name) || path.resolve(name) !== name) throw fail();
   const handles: { name: string; handle: Awaited<ReturnType<typeof fs.open>> }[] = [];
@@ -74,6 +74,10 @@ export async function installFreshApp(input: {
   const config = input.moduleRef.get(ConfigurationService, { strict: false });
   const subnets = input.moduleRef.get(SubnetManagerService, { strict: false });
   let changed = false;
+  let refused: unknown;
+  const refuse = (error: unknown) => {
+    refused = error;
+  };
   let stage: AppUpdateStage | undefined;
   let storage: FreshAppStorage | undefined;
   let plan: Awaited<ReturnType<DockerService['prepareStagedAppUpdate']>> | undefined;
@@ -165,7 +169,7 @@ export async function installFreshApp(input: {
         await stage.restoreMetadata();
         return { success: false, cancelled: true, statePreserved: true, message: 'Download cancelled.' };
       } catch {
-        return { success: false, cancelled: true, message: 'Download stopped. Install cleanup needs review.' };
+        return { success: false, cancelled: true, message: 'The download was stopped, but its files could not be removed.' };
       }
     }
     await owned();
@@ -197,9 +201,10 @@ export async function installFreshApp(input: {
     await stage.publishTarget();
     // A failed client reply does not establish whether Compose created the containers.
     // Verify the exact recorded allocation once; never issue create again.
-    await plan.createFresh(stage).catch(() => undefined);
+    await plan.createFresh(stage).catch(refuse);
     await storage.prepared(stage, effective);
     await storage.verify(stage, false);
+    refused = undefined;
     await owned();
     if (!(await plan.isCurrent())) throw fail();
     await stage.beginFreshBaseline();
@@ -215,10 +220,11 @@ export async function installFreshApp(input: {
       await stage.activationAttempted();
       // The runtime readback below decides the outcome even if the client lost its reply.
       // The durable start intent prevents an uncertain start from being repeated.
-      await plan.activate().catch(() => undefined);
+      await plan.activate().catch(refuse);
     }
     await input.report('verifying');
     await storage.verify(stage, !input.form.skipRun);
+    refused = undefined;
     await owned();
     if (!(await plan.isCurrent())) throw fail();
     await input.report('committing');
@@ -239,7 +245,7 @@ export async function installFreshApp(input: {
     };
   } catch (error) {
     // No rollback/deletion can manufacture a fresh baseline after an uncertain SQL or first-start effect.
-    return { ...(await input.error(error)), statePreserved: !changed };
+    return { ...(await input.error(refused ?? error)), statePreserved: !changed };
   } finally {
     await plan?.release().catch(() => undefined);
     await storage?.close().catch(() => undefined);

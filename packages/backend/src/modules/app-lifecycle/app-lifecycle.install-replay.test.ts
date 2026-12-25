@@ -75,6 +75,7 @@ describe('install reservation through queue delivery', () => {
     const factory = mock<AppLifecycleCommandFactory>();
     const execute = vi.fn<() => Promise<AppResult>>().mockResolvedValue({ success: true, message: 'Installed' });
     factory.createCommand.mockReturnValue({ execute });
+    factory.undoInstall.mockResolvedValue(false);
     store.getAppStoreBySlug.mockResolvedValue(createMockAppStore({ slug: 'store' }));
     marketplace.getAppInfoFromAppStoreOrInstalled.mockResolvedValue(createMockAppInfo({ tipi_version: 1 }));
     backups.hasPendingRestore.mockResolvedValue(false);
@@ -180,6 +181,7 @@ describe('install reservation through queue delivery', () => {
       service,
       tasks,
       execute,
+      factory,
       publish,
       deliver,
       rpc,
@@ -260,7 +262,7 @@ describe('install reservation through queue delivery', () => {
     await expect(fs.stat(f.receiptFile(data))).rejects.toHaveProperty('code', 'ENOENT');
     expect(await f.reconcile()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1 });
     expect(f.current()?.status).toBe('installing');
-    await expect(f.service.startApp({ appUrn })).rejects.toThrow('still running or needs review');
+    await expect(f.service.startApp({ appUrn })).rejects.toThrow('still being installed');
     release.settle({ success: true, message: 'Installed' });
     await expect(delivery).rejects.toThrow('Reply channel lost');
 
@@ -467,7 +469,7 @@ describe('install reservation through queue delivery', () => {
     expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
     expect(f.repository.deleteInstallReservation).not.toHaveBeenCalled();
     expect(f.execute).not.toHaveBeenCalled();
-    await expect(f.service.installApp({ appUrn, form: {} })).rejects.toThrow('still running or needs review');
+    await expect(f.service.installApp({ appUrn, form: {} })).rejects.toThrow('still being installed');
   });
 
   it('serializes simultaneous deliveries and only the exact claim executes', async () => {
@@ -520,6 +522,45 @@ describe('install reservation through queue delivery', () => {
     expect((await f.tasks.read()).tasks[0]?.status).toBe('failed');
   });
 
+  it('undoes an install that failed before the app started, says why, and lets it be installed again', async () => {
+    const f = await fixture();
+    const data = await f.publish();
+    f.execute.mockResolvedValueOnce({ success: false, message: 'The registry refused.', statePreserved: false });
+    f.factory.undoInstall.mockResolvedValue(true);
+    await f.deliver(data);
+    expect(f.current()).toBeUndefined();
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+    expect(f.statusManager.emitEvent).toHaveBeenLastCalledWith({ appUrn, event: 'install_error', error: 'The registry refused.' });
+    await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
+  it('can install an app again after removing one whose install failed', async () => {
+    const f = await fixture();
+    f.repository.deleteAppById.mockImplementation(async () => {
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+      f.replace(undefined);
+    });
+    const data = await f.publish();
+    f.execute.mockResolvedValueOnce({ success: false, message: 'Started and failed', statePreserved: false });
+    await f.deliver(data);
+    const failed = f.current();
+    if (!failed) throw new Error('Missing app');
+    f.replace({ ...failed, status: 'uninstalling' });
+    await f.deliver(appEventSchema.assert({ command: 'uninstall', appUrn, form: {}, requestId: randomUUID() }));
+    expect(f.current()).toBeUndefined();
+    await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
+  it('forgets a finished request whose app is gone, and no other', async () => {
+    const f = await fixture();
+    const data = await f.publish();
+    f.execute.mockResolvedValueOnce({ success: false, message: 'Failed', statePreserved: false });
+    await f.deliver(data);
+    f.replace(undefined);
+    expect(await hasInstallRequestHold(directory, appUrn)).toBe(true);
+    await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+  });
+
   it('blocks start, restart, and reinstall after an uncertain install, including already queued starts', async () => {
     const f = await fixture();
     const data = await f.publish();
@@ -527,13 +568,13 @@ describe('install reservation through queue delivery', () => {
     await f.deliver(data);
     expect(f.current()?.status).toBe('stopped');
 
-    await expect(f.service.startApp({ appUrn })).rejects.toThrow('still running or needs review');
-    await expect(f.service.restartApp({ appUrn })).rejects.toThrow('still running or needs review');
-    await expect(f.service.installApp({ appUrn, form: {} })).rejects.toThrow('still running or needs review');
+    await expect(f.service.startApp({ appUrn })).rejects.toThrow('did not finish. Uninstall it');
+    await expect(f.service.restartApp({ appUrn })).rejects.toThrow('did not finish. Uninstall it');
+    await expect(f.service.installApp({ appUrn, form: {} })).rejects.toThrow('did not finish. Uninstall it');
 
     const reply = vi.fn().mockResolvedValue(undefined);
     await f.deliver({ command: 'start', appUrn, form: {}, requestId: randomUUID() }, reply);
-    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, message: expect.stringContaining('needs review') }));
+    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, message: expect.stringContaining('did not finish') }));
     expect(f.execute).toHaveBeenCalledOnce();
     expect(f.current()?.status).toBe('stopped');
 

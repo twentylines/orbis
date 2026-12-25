@@ -1,6 +1,7 @@
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
+use std::time::Duration;
 
 use crate::change::{self, State};
 use crate::config::Config;
@@ -8,6 +9,7 @@ use crate::docker::Docker;
 use crate::files;
 use crate::hold;
 use crate::http::refuse;
+use crate::install;
 use crate::launch::{at_work, follow, mend, quiet, silence};
 use crate::package::Package;
 use crate::place::Place;
@@ -176,7 +178,16 @@ fn ready(result: io::Result<()>, orbis: &Orbis) -> io::Result<i32> {
     } else {
         result?;
     }
-    println!("Orbis is ready.");
+    // The proxy needs a moment after its container started.
+    let proxy = orbis.docker.inspect(PROXY).ok();
+    let ports = install::ports(orbis.root.as_deref().unwrap_or(Path::new("/")), proxy.as_ref());
+    if files::wait_for(Duration::from_secs(20), 100, || {
+        install::answers(&ports, install::Page::Dashboard)
+    }) {
+        println!("Orbis is ready.");
+    } else {
+        println!("Orbis runs, but its page does not answer yet. Look for the reason with: orbis doctor");
+    }
     Ok(0)
 }
 

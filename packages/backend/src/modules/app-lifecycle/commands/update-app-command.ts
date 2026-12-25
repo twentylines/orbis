@@ -27,7 +27,7 @@ import { AppLifecycleCommand } from './command';
 
 type RuntimeStatus = 'running' | 'stopped';
 const inspectionError = () => new Error('The current app containers could not be verified for update.');
-const recovery = () => new Error('App update requires explicit recovery. Its metadata and any new app writes were preserved.');
+const recovery = (reason = '') => new Error(`${reason}App update requires explicit recovery. Its metadata and any new app writes were preserved.`);
 export const requestInputHash = appUpdateInputHash;
 
 async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
@@ -79,6 +79,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     let migrations: AppUpdateMigrations | undefined;
     let runtimeTouched = false;
     let recoveryRequired = false;
+    let refused: string | undefined;
     try {
       this.job?.check();
       const installed = await repository.getAppByUrn(appUrn);
@@ -230,6 +231,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           await plan.activate();
         } catch (error) {
           if (migrations || this.job?.signal.aborted) throw error;
+          if (error instanceof Error) refused = `${error.message} `;
           // Compose can lose its reply after starting the target. The recorded
           // stage must pass the runtime proof below before the update can commit.
         }
@@ -260,7 +262,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       return { success: true, message: `App ${appUrn} updated successfully`, updateStatus };
     } catch (error) {
-      if (recoveryRequired) return this.handleAppError(recovery());
+      if (recoveryRequired) return this.handleAppError(recovery(refused));
       try {
         await this.reportProgress('recovering');
         if (migrations && stage) {

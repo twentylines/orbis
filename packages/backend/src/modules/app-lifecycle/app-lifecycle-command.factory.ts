@@ -1,4 +1,4 @@
-import { abandonFailedInstall, releaseNeverStartedInstall, reconcileFreshInstall } from './commands/resume-fresh-install';
+import { abandonFailedInstall, releaseNeverStartedInstall, reconcileFreshInstall, undoFailedInstall } from './commands/resume-fresh-install';
 import { Inject, Injectable } from '@nestjs/common';
 import { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
@@ -17,7 +17,8 @@ import { StopAppCommand } from './commands/power-app-commands';
 import { UninstallAppCommand } from './commands/uninstall-app-command';
 import { UpdateAppCommand } from './commands/update-app-command';
 import { TasksService } from '../tasks/tasks.service';
-import type { InstallRequestOwnership } from './install-request-receipt';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { hasInstallRequestHold, type InstallRequestOwnership } from './install-request-receipt';
 import { reconcileAppUpdateCommit, resumeAppUpdate } from './commands/resume-app-update';
 import type { AppJobContext } from './services/app-job.service';
 
@@ -46,6 +47,11 @@ export class AppLifecycleCommandFactory {
       execute: async (appUrn: typeof eventData.appUrn, form: typeof eventData.form) => {
         const service = this.moduleRef.get(DockerService, { strict: false });
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
+          if (command instanceof UninstallAppCommand)
+            command.unfinished = await hasInstallRequestHold(
+              this.moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir,
+              appUrn,
+            ).catch(() => true);
           const guard = await service.readAppImageUpdateGuard(appUrn);
           if (guard?.version === 2) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
@@ -55,7 +61,7 @@ export class AppLifecycleCommandFactory {
                 () => true,
                 () => false,
               ));
-            if (!released && (await abandonFailedInstall(...install)) && command instanceof UninstallAppCommand) command.unfinished = true;
+            if (!released) await abandonFailedInstall(...install);
           }
         }
         await service.requireAppImagePinUpdate(appUrn);
@@ -66,6 +72,10 @@ export class AppLifecycleCommandFactory {
 
   reconcileInstall(eventData: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId' | 'form'>) {
     return reconcileFreshInstall({ moduleRef: this.moduleRef, docker: this.docker, ...eventData });
+  }
+
+  undoInstall({ appUrn, requestId }: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId'>) {
+    return undoFailedInstall(this.moduleRef, this.docker, appUrn, requestId);
   }
 
   reconcileUpdate(eventData: Extract<typeof appEventSchema.infer, { command: 'update' }>) {

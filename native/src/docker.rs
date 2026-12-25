@@ -14,6 +14,8 @@ use crate::json::Json;
 use crate::package::hex;
 
 const LIST_LIMIT: usize = 16 * 1024 * 1024;
+/// Half seconds that a port of Orbis may still be in use.
+const PORT_WAIT: usize = if cfg!(test) { 2 } else { 20 };
 
 pub struct Docker {
     socket: PathBuf,
@@ -46,6 +48,31 @@ impl Container {
             "exited" | "created" | "dead" | "configured" | "initialized"
         )
     }
+}
+
+/// The port that kept a container from starting, in the words of every Docker since version 20.
+fn taken_port(message: &str) -> Option<u16> {
+    if !["address already in use", "port is already allocated"]
+        .iter()
+        .any(|end| message.contains(end))
+    {
+        return None;
+    }
+    let start = [
+        "failed to bind host port for ",
+        "Bind for ",
+        "listen tcp4 ",
+        "listen tcp6 ",
+        "listen tcp ",
+    ];
+    let (_, rest) = start.iter().find_map(|start| message.split_once(start))?;
+    let address = rest.split([' ', '/']).next()?;
+    // It can be followed by where it leads to: 0.0.0.0:443:172.18.0.3:443
+    let address = match address.strip_prefix('[') {
+        Some(rest) => rest.split_once("]:")?.1,
+        None => address.split_once(':')?.1,
+    };
+    address.split(':').next()?.parse().ok()
 }
 
 /// Something that Docker does not have is not a failure.
@@ -132,8 +159,40 @@ impl Docker {
 
     /// Afterwards it runs and reaches Docker, even if it ran before.
     pub fn revive(&self, id: &str) -> io::Result<()> {
-        self.start(id)?;
+        let mut result = self.start(id);
+        // Whatever used the port may just be ending, like the program or container that had it before.
+        for _ in 0..PORT_WAIT {
+            if !matches!(&result, Err(error) if taken_port(&error.to_string()).is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            result = self.start(id);
+        }
+        result.map_err(|error| self.port_holder(error))?;
         self.reconnect(id, 30)
+    }
+
+    /// Docker only says that a port is in use, not by whom.
+    fn port_holder(&self, error: io::Error) -> io::Error {
+        let Some(port) = taken_port(&error.to_string()) else {
+            return error;
+        };
+        let containers = self.get("/containers/json", 20).unwrap_or_default();
+        let container = containers.each().find(|one| {
+            let mut ports = one["Ports"].each();
+            ports.any(|open| open["PublicPort"].as_u64() == Some(port.into()))
+        });
+        let holder = match container {
+            Some(one) => Some(format!(
+                "the container {}",
+                one["Names"][0].text().trim_start_matches('/')
+            )),
+            None => crate::ports::holder(port),
+        };
+        refuse(match holder {
+            Some(holder) => format!("Port {port} is used by {holder}. Stop that and try again."),
+            None => format!("Port {port} is used by another program. Stop that and try again."),
+        })
     }
 
     /// Docker can restart without its containers. They then keep a socket that leads nowhere.
@@ -489,6 +548,53 @@ mod tests {
         assert!(lost_socket(&line("/docker.sock//deleted")));
         assert!(!lost_socket(&line("/docker.sock")));
         assert!(!lost_socket(&line("/notes//deleted")));
+    }
+
+    #[test]
+    fn a_port_in_use_is_waited_for_and_then_explained() {
+        let start =
+            "failed to set up container networking: driver failed programming external connectivity on endpoint ";
+        for (said, port) in [
+            (
+                "proxy (d1e): failed to bind host port for 0.0.0.0:443:172.18.0.3:443/tcp: address already in use",
+                443,
+            ),
+            (
+                "proxy (d1e): failed to bind host port for [::]:443:[fd00::3]:443/tcp: address already in use",
+                443,
+            ),
+            (
+                "proxy (d1e): Bind for 0.0.0.0:8080 failed: port is already allocated",
+                8080,
+            ),
+            (
+                "proxy (d1e): Error starting userland proxy: listen tcp4 0.0.0.0:80: bind: address already in use",
+                80,
+            ),
+        ] {
+            assert_eq!(taken_port(&format!("{start}{said}")), Some(port), "{said}");
+        }
+        assert_eq!(taken_port("no such image"), None);
+        assert_eq!(taken_port("something: address already in use"), None);
+
+        let root = crate::fake::Folder::new("ports");
+        let fake = crate::fake::Fake::whole(&root);
+        let docker = fake.docker();
+        fake.add("proxy", &json!({}));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let taken = format!("Bind for 0.0.0.0:{port} failed: port is already allocated");
+        fake.refuse("proxy", &taken);
+        let said = docker.revive("proxy").unwrap_err().to_string();
+        assert!(
+            said.starts_with(&format!("Port {port} is used by ")) && !said.contains("another program"),
+            "{said}"
+        );
+        fake.refuse("proxy", "no space left on device");
+        assert_eq!(
+            docker.revive("proxy").unwrap_err().to_string(),
+            "no space left on device"
+        );
     }
 
     #[test]

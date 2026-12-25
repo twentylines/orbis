@@ -586,8 +586,8 @@ describe('staged app update', () => {
 
   it('holds recovery without restarting originals after possible new writes', async () => {
     const f = fixture();
-    f.plan.activate.mockRejectedValueOnce(new Error('Target failed'));
-    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: expectedRecovery });
+    f.plan.activate.mockRejectedValueOnce(new Error('Target failed.'));
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: `Target failed. ${expectedRecovery}` });
     expect(f.transaction.activationAttempted).toHaveBeenCalledOnce();
     expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
     expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
