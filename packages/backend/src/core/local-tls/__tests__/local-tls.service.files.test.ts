@@ -89,6 +89,12 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect((await cert('ca.pem')).fingerprint256).toBe(root.fingerprint256);
   });
 
+  it('covers the old name too while the new one is tried', async () => {
+    await service.ensure('tipi.lan');
+    await service.ensure('new.lan', 'tipi.lan');
+    expect((await cert('cert.pem')).subjectAltName).toBe('DNS:new.lan, DNS:*.new.lan, DNS:tipi.lan, DNS:*.tipi.lan');
+  });
+
   it('preserves legacy trust without a marker, even when changing domains', async () => {
     const original = await legacy();
     await service.ensure('new.lan');

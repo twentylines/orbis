@@ -13,6 +13,11 @@ const execute = promisify(execFile);
 const openssl = (file: string, args: string[]) => execute(file, args, { timeout: 30_000, maxBuffer: 1024 * 1024 });
 const DAY = 86_400_000;
 
+const isTlsName = (name: string) =>
+  name.length <= 253 &&
+  name.split('.').every((label) => label.length <= 63) &&
+  /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(name);
+
 @Injectable()
 export class LocalTlsService {
   private writes: Promise<void> = Promise.resolve();
@@ -22,21 +27,17 @@ export class LocalTlsService {
     private readonly logger: LoggerService,
   ) {}
 
-  public ensure(localDomain?: string) {
-    const operation = this.writes.then(() => this.ensureSerial(localDomain));
+  /** With `alsoFor`, a certificate that has to be made covers that name too. */
+  public ensure(localDomain?: string, alsoFor?: string) {
+    const operation = this.writes.then(() => this.ensureSerial(localDomain, alsoFor));
     this.writes = operation.catch(() => undefined);
     return operation;
   }
 
-  private async ensureSerial(localDomain?: string) {
+  private async ensureSerial(localDomain?: string, alsoFor?: string) {
     if (!localDomain) return;
-    if (
-      localDomain.length > 253 ||
-      localDomain.split('.').some((label) => label.length > 63) ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(localDomain)
-    ) {
-      throw new Error('Invalid local TLS domain');
-    }
+    if (!isTlsName(localDomain)) throw new Error('Invalid local TLS domain');
+    const names = alsoFor && alsoFor !== localDomain && isTlsName(alsoFor) ? [localDomain, alsoFor] : [localDomain];
 
     const { dataDir } = this.configuration.get('directories');
     const folder = this.filesystem.getSafeFilePath(path.join(dataDir, 'traefik', 'tls'));
@@ -104,7 +105,7 @@ export class LocalTlsService {
           'basicConstraints=critical,CA:FALSE',
           'keyUsage=critical,digitalSignature,keyEncipherment',
           'extendedKeyUsage=serverAuth',
-          `subjectAltName=DNS:${localDomain},DNS:*.${localDomain}`,
+          `subjectAltName=${names.map((name) => `DNS:${name},DNS:*.${name}`).join(',')}`,
         ].join('\n'),
       );
 

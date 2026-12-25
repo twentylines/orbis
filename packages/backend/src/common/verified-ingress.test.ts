@@ -15,7 +15,7 @@ async function withIngress(
 ) {
   const module = await Test.createTestingModule({}).compile();
   const app = module.createNestApplication<NestExpressApplication>();
-  installVerifiedIngress(app, configured, checkManaged);
+  installVerifiedIngress(app, () => configured, checkManaged);
   app.use((req: Request, res: Response) =>
     res.json({
       client: req.ip,
@@ -112,4 +112,20 @@ it('keeps a managed proof on its own TCP connection and refuses duplicate forwar
     await request(app.getHttpServer()).get('/').set(headers).expect(200);
     expect(proxy).toHaveBeenCalledTimes(2);
   });
+});
+
+it('trusts another proxy as soon as the setting changes', async () => {
+  let trusted: string[] = [];
+  const module = await Test.createTestingModule({}).compile();
+  const app = module.createNestApplication<NestExpressApplication>();
+  installVerifiedIngress(app, () => trusted, noManagedProxy);
+  app.use((req: Request, res: Response) => res.json({ client: req.ip }));
+  await app.listen(0, '127.0.0.1');
+  try {
+    await request(app.getHttpServer()).get('/').set(headers).expect(200, { client: '127.0.0.1' });
+    trusted = ['127.0.0.1'];
+    await request(app.getHttpServer()).get('/').set(headers).expect(200, { client: '203.0.113.14' });
+  } finally {
+    await app.close();
+  }
 });

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from '@/common/constants';
+import { FORWARD_AUTH_COOKIE_NAME, INTERNAL_FORWARD_AUTH_URL, SESSION_COOKIE_NAME } from '@/common/constants';
 import { Test } from '@nestjs/testing';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { ArkValidationPipe } from 'nestjs-arktype';
@@ -101,6 +101,7 @@ describe('AuthController reset-password security', () => {
     cache.getByPrefix.mockReset();
     platformAccess.privateAppRoute.mockReset();
     config.get.mockReset();
+    config.get.mockReturnValue({ forwardAuthUrl: INTERNAL_FORWARD_AUTH_URL } as never);
   });
 
   it('issues negotiated dashboard authorization without setting a live session cookie', async () => {

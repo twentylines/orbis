@@ -13,6 +13,7 @@ import {
   type OrbisReleaseChannel,
 } from '@runtipi/common/schemas/orbis-release-channel';
 import { isRecord } from '@/common/values';
+import type { NetworkSettings } from '@/core/config/configuration.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { DriveHealthService } from '../system/drive-health.service';
 
@@ -34,7 +35,7 @@ const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/packages/plan') return 300_000;
   if (endpoint === '/v1/packages') return 200_000;
   if (/^\/v1\/(?:packages\/(?:apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
-  if (endpoint === '/v1/drives/test') return 35_000;
+  if (endpoint === '/v1/drives/test' || endpoint === '/v1/network') return 35_000;
   if (endpoint.startsWith('/v1/backups/')) return 120_000;
   if (endpoint === '/v1/backups') return 30_000;
   if (endpoint.startsWith('/v1/packages/changelog')) return 25_000;
@@ -226,6 +227,8 @@ export class HostUpdatesService {
       | '/v1/restart/apply'
       | '/v1/drives/test'
       | '/v1/tailscale/setup'
+      | '/v1/network'
+      | `/v1/network?id=${string}`
       | `/v1/backups${string}`
       | '/v1/drives/tools/plan'
       | '/v1/drives/tools/apply'
@@ -325,6 +328,16 @@ export class HostUpdatesService {
 
   backups<T>(action: string, body?: object): Promise<T> {
     return this.call<T>(`/v1/backups${action}`, body);
+  }
+
+  async changeNetwork(settings: NetworkSettings, proxyFile: string | null): Promise<string> {
+    const { id } = await this.call<{ id: unknown }>('/v1/network', { settings, proxyFile });
+    if (typeof id !== 'string') throw new ServiceUnavailableException('The Orbis host service did not say how the change goes on.');
+    return id;
+  }
+
+  networkStatus(id: string): Promise<{ id: string; state: 'running' | 'complete' | 'undone'; reason: string | null }> {
+    return this.call(`/v1/network?id=${id}`);
   }
 
   packages(): Promise<HostPackageInventory> {

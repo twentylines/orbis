@@ -3,6 +3,7 @@ import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
 import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_MAX_AGE, SESSION_COOKIE_NAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import {
   BadRequestException,
@@ -30,6 +31,7 @@ import {
   BROWSER_SESSION_TRANSPORT_HEADER,
   readForwardAuthAccount,
 } from './browser-session';
+import { askForwardAuth, isExternalForwardAuth } from './external-forward-auth';
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
@@ -81,6 +83,7 @@ export class AuthController {
     private readonly logger: LoggerService,
     private readonly cache: CacheService,
     private readonly passkeys: PasskeyService,
+    private readonly config: ConfigurationService,
     @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
 
@@ -432,6 +435,8 @@ export class AuthController {
     }
     const redirectUrl = new URL(uri, target);
     const tailnet = isTailnetHost(target.hostname);
+    const { forwardAuthUrl } = this.config.get('userSettings');
+    if (!tailnet && isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
     const privateRoute = tailnet ? await this.platformAccess?.privateAppRoute(target.origin) : null;
     if (tailnet && !privateRoute) throw new UnauthorizedException();
     if (tailnet) {

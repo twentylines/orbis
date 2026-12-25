@@ -59,7 +59,12 @@ async function bootstrap() {
   await appService.bootstrap();
 
   const ingress = app.get(TransferIngress);
-  installVerifiedIngress(app, app.get(ConfigurationService).get('traefik').trustedProxyIps, (address) => ingress.addresses(address));
+  const configuration = app.get(ConfigurationService);
+  installVerifiedIngress(
+    app,
+    () => configuration.get('traefik').trustedProxyIps,
+    (address) => ingress.addresses(address),
+  );
   app.setGlobalPrefix('/api');
   app.enableCors();
   app.use(cookieParser());

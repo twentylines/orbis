@@ -1,0 +1,71 @@
+import type { Request, Response } from 'express';
+import { INTERNAL_FORWARD_AUTH_URL } from '@/common/constants';
+
+const PATIENCE = 10_000;
+const MAXIMUM_BODY = 8192;
+/** An address that leads back here would otherwise ask itself forever. */
+const LOOP_HEADER = 'x-orbis-forward-auth';
+const PASSED_ON = ['cookie', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-method', 'x-forwarded-port', 'x-forwarded-proto', 'x-forwarded-uri'];
+const NOT_RETURNED = new Set([
+  'connection',
+  'content-encoding',
+  'content-length',
+  'keep-alive',
+  'location',
+  'set-cookie',
+  'transfer-encoding',
+  'upgrade',
+]);
+
+export const isExternalForwardAuth = (url: string) => URL.canParse(url) && new URL(url).host !== new URL(INTERNAL_FORWARD_AUTH_URL).host;
+
+const ask = (url: string, headers: Record<string, string>) =>
+  fetch(url, { headers: { ...headers, [LOOP_HEADER]: '1' }, redirect: 'manual', signal: AbortSignal.timeout(PATIENCE) });
+
+/** Lets another service decide about a visitor of an app. Without an answer nobody gets in. */
+export async function askForwardAuth(url: string, req: Request, res: Response) {
+  if (req.headers[LOOP_HEADER]) return res.status(508).send('The forward auth URL leads back to Orbis.');
+  const headers: Record<string, string> = {};
+  for (const name of PASSED_ON) {
+    const value = req.headers[name];
+    if (typeof value === 'string') headers[name] = value;
+  }
+  let answer: globalThis.Response;
+  let body: Buffer;
+  try {
+    answer = await ask(url, headers);
+    body = Buffer.from(await answer.arrayBuffer());
+  } catch {
+    return res.status(503).send('The sign-in service of this server does not answer.');
+  }
+  for (const [name, value] of answer.headers) if (!NOT_RETURNED.has(name)) res.setHeader(name, value);
+  const cookies = answer.headers.getSetCookie();
+  if (cookies.length) res.setHeader('set-cookie', cookies);
+  const location = answer.headers.get('location');
+  if (location && URL.canParse(location, url)) res.setHeader('location', new URL(location, url).toString());
+  return res.status(answer.status).send(answer.ok || body.length > MAXIMUM_BODY ? undefined : body);
+}
+
+/** Why this address cannot decide who may use an app, or nothing. */
+export async function forwardAuthProblem(url: string, domain: string) {
+  try {
+    const answer = await ask(url, {
+      'x-forwarded-for': '127.0.0.1',
+      'x-forwarded-host': `orbis-check.${domain}`,
+      'x-forwarded-method': 'GET',
+      'x-forwarded-proto': 'https',
+      'x-forwarded-uri': '/',
+    });
+    await answer.body?.cancel();
+    if (answer.status === 508) return 'This forward auth URL leads back to Orbis.';
+    if (answer.ok)
+      return 'This forward auth URL lets everybody in without signing in. Use the address for forward auth from your sign-in service, not its sign-in page.';
+    return answer.status >= 500 ? `The forward auth URL answered with error ${answer.status}.` : undefined;
+  } catch (error) {
+    const code = error instanceof Error && isErrorWithCode(error.cause) ? ` (${error.cause.code})` : '';
+    return `The forward auth URL does not answer${code}. Check the address and that the service is running.`;
+  }
+}
+
+const isErrorWithCode = (value: unknown): value is { code: string } =>
+  typeof value === 'object' && value !== null && 'code' in value && typeof value.code === 'string';

@@ -14,6 +14,7 @@ import { LoggerService } from '../core/logger/logger.service';
 import { UserRepository } from '../modules/user/user.repository';
 import { AppsService } from '../modules/apps/apps.service';
 import { MarketplaceService } from '../modules/marketplace/marketplace.service';
+import { NetworkSettingsService } from '../modules/network-settings/network-settings.service';
 import { AuthGuard } from '../modules/auth/auth.guard';
 import { DesktopPreferencesController } from '../modules/desktop-preferences/desktop-preferences.controller';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../modules/desktop-preferences/desktop-preferences.service';
@@ -23,6 +24,7 @@ describe('shared server settings authorization', () => {
   let app: INestApplication;
   let directory: string;
   const configuration = mock<ConfigurationService>();
+  const network = mock<NetworkSettingsService>();
   const change = { localDomain: 'orbis.private.test', domain: 'orbis.example.net', sslPort: 8443, trustedProxyIps: '192.168.5.2' };
   beforeAll(async () => {
     directory = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-settings-authorization-'));
@@ -36,6 +38,7 @@ describe('shared server settings authorization', () => {
         { provide: AppService, useValue: mock<AppService>() },
         { provide: UserRepository, useValue: mock<UserRepository>() },
         { provide: ConfigurationService, useValue: configuration },
+        { provide: NetworkSettingsService, useValue: network },
         { provide: AppsService, useValue: mock<AppsService>() },
         { provide: MarketplaceService, useValue: mock<MarketplaceService>() },
         { provide: LoggerService, useValue: mock<LoggerService>() },
@@ -53,7 +56,7 @@ describe('shared server settings authorization', () => {
     app.useGlobalPipes(new ArkValidationPipe());
     await app.init();
   });
-  beforeEach(() => configuration.setUserSettings.mockClear());
+  beforeEach(() => network.save.mockClear());
   afterAll(async () => {
     await app.close();
     await fs.rm(directory, { recursive: true, force: true });
@@ -67,15 +70,22 @@ describe('shared server settings authorization', () => {
     expect((await patch('member')).status).toBe(403);
     expect((await patch('cli')).status).toBe(403);
     expect((await patch('forward')).status).toBe(401);
-    expect(configuration.setUserSettings).not.toHaveBeenCalled();
+    expect(network.save).not.toHaveBeenCalled();
   });
   it('retains the same-origin check for an operator session', async () => {
     expect((await patch('operator', 'https://another.example.test')).status).toBe(403);
-    expect(configuration.setUserSettings).not.toHaveBeenCalled();
+    expect(network.save).not.toHaveBeenCalled();
   });
   it('allows the operator browser to save validated shared HTTPS settings', async () => {
     expect((await patch('operator')).status).toBe(200);
-    expect(configuration.setUserSettings).toHaveBeenCalledExactlyOnceWith(change);
+    expect(network.save).toHaveBeenCalledExactlyOnceWith(change);
+  });
+  it('tells only an operator session how a network change goes', async () => {
+    network.status.mockResolvedValue({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
+    const ask = (identity: string) => request(app.getHttpServer()).get('/user-settings/network/a').set('Authorization', `Bearer ${identity}`);
+    expect((await ask('member')).status).toBe(403);
+    expect((await ask('cli')).status).toBe(403);
+    expect((await ask('operator')).body).toEqual({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
   });
   it('preserves nonoperator account-local preference persistence and account isolation', async () => {
     const own = { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'forest', serverName: 'My workspace' };
@@ -91,6 +101,6 @@ describe('shared server settings authorization', () => {
     expect(ownRead.body.serverName).toBe('My workspace');
     const otherRead = await request(app.getHttpServer()).get('/desktop-preferences').set('Authorization', 'Bearer operator');
     expect(otherRead.body.preset).toBe(DEFAULT_DESKTOP_PREFERENCES.preset);
-    expect(configuration.setUserSettings).not.toHaveBeenCalled();
+    expect(network.save).not.toHaveBeenCalled();
   });
 });
