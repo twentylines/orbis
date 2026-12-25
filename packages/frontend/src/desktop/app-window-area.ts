@@ -8,8 +8,14 @@ const sameArea = (left: WindowArea, right: WindowArea) =>
 export function useAppWindowArea() {
   const [area, setArea] = useState<WindowArea>({ x: 24, y: 104, width: 1000, height: 600 });
   useLayoutEffect(() => {
-    const slot = document.querySelector<HTMLElement>('[data-window-area]');
+    const find = () => document.querySelector<HTMLElement>('[data-window-area]');
+    let slot = find();
     const measure = () => {
+      // Another look puts the windows somewhere else.
+      if (slot && !slot.isConnected) {
+        slot = find();
+        if (slot) observer.observe(slot);
+      }
       if (slot) {
         const { left, top, width, height } = slot.getBoundingClientRect();
         const next = { x: Math.round(left), y: Math.round(top), width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
@@ -27,8 +33,8 @@ export function useAppWindowArea() {
       const next = { x, y, width, height: Math.max(1, Math.round(dockTop - y - 12)) };
       setArea((previous) => (sameArea(previous, next) ? previous : next));
     };
-    measure();
     const observer = new ResizeObserver(measure);
+    measure();
     for (const element of slot ? [slot] : document.querySelectorAll('.desktop-system-bar,.desktop-dock')) observer.observe(element);
     window.addEventListener('resize', measure);
     return () => {

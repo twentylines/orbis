@@ -14,6 +14,8 @@ export type TemplateHost = {
   /** Answers what a click does, or nothing when the action cannot be done here. Its button is then left out. */
   press: (action: ViewAction) => (() => void) | undefined;
   module?: (node: Extract<ViewNode, { type: 'module' }>) => ReactNode;
+  /** Draws a named picture, such as the icon of a page. Without an answer it is the logo of an app. */
+  picture?: (name: string, alt: string, classes: string[]) => ReactNode | undefined;
   slot?: (node: Extract<ViewNode, { type: 'slot' }>) => ReactNode;
   /** Scenes beside each other play one after the other. */
   scenes?: (scenes: Scene[]) => ReactNode;
@@ -82,7 +84,8 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
     default: {
       if (!node.image) return createElement(node.tag, own(node.classes), <TemplateView nodes={node.children} host={host} />);
       const { src, alt } = node.image;
-      if (!src.startsWith('assets/')) return <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;
+      if (!src.startsWith('assets/'))
+        return host.picture?.(src, alt, node.classes) ?? <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;
       const address = host.asset(src);
       return address ? <img src={address} alt={alt} {...own(node.classes)} draggable={false} /> : null;
     }

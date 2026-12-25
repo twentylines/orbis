@@ -98,7 +98,7 @@ export const blockAttributes = [
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
-export const templatesToCome: readonly TemplateName[] = ['shell', 'start', 'window', 'login', 'question', 'page.home', 'page.apps'];
+export const templatesToCome: readonly TemplateName[] = ['window', 'login', 'question', 'page.home', 'page.apps'];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
@@ -618,7 +618,6 @@ export const data = {
   'server.address': { type: 'text', in: themeOnly, about: 'The address this server is opened with.' },
   'server.version': { type: 'text', in: themeOnly, about: 'The version of Orbis.' },
   'user.name': { type: 'text', in: templateNames.filter((name) => name !== 'login'), about: 'The signed-in account.' },
-  'user.picture': { type: 'image', in: templateNames.filter((name) => name !== 'login' && name !== 'widget'), about: 'The picture of the account.' },
   'clock.time': { type: 'time', in: templateNames, about: 'The time, in the format of the viewer.' },
   'clock.date': { type: 'date', in: templateNames, about: 'The date, in the format of the viewer.' },
   'window.title': { type: 'text', in: frame, about: 'The name of the page or app in the window.' },

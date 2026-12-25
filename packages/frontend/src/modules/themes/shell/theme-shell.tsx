@@ -1,0 +1,297 @@
+import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
+import type { WidgetRow } from '@runtipi/common/schemas/widgets';
+import { IconLogout } from '@tabler/icons-react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { MinimizedApps, useOpenApps, type OpenApp } from '@/desktop/app-launcher';
+import { useAppWindowArea } from '@/desktop/app-window-area';
+import { ClusterConnection, ClusterSwitcher } from '@/desktop/cluster';
+import { CommandSearch } from '@/desktop/command-search';
+import { DesktopTaskLink } from '@/desktop/desktop-task-link';
+import { useTopWindow } from '@/desktop/window-stack';
+import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
+import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
+import { useFormat } from '../templates/page-arrangement';
+import { useThemeScope } from '../templates/theme-scope';
+import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
+import { createPictures, SmallPictures, type Icons } from './pictures';
+import { pressOf, StartItem, statusOf, type Part } from './shell-parts';
+import { SearchField, useSearchRows } from './shell-search';
+import { defaultStart, StartMenu } from './start-menu';
+import './shell.css';
+
+export type ShellProps = { workspace: PageWorkspace; windows: readonly PageWindow[]; ending: boolean };
+type Task = { id: string; title: string; icon: string; active: boolean; minimised: boolean; app?: OpenApp; press: () => void };
+
+const usesPart = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
+  nodes.some((node) => (node.type === 'part' && names.includes(node.name)) || ('children' in node && usesPart(node.children, ...names)));
+const usesSlot = (nodes: readonly TemplateNode[], name: string): boolean =>
+  nodes.some((node) => (node.type === 'slot' && node.name === name) || ('children' in node && usesSlot(node.children, name)));
+const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
+  nodes.some((node) => (node.type === 'part' && names.includes(node.action ?? '')) || ('children' in node && usesAction(node.children, ...names)));
+/** Pages and apps in the order they were opened. */
+function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Task[] {
+  const { apps } = useOpenApps();
+  const top = useTopWindow();
+  const seen = useRef(new Map<string, number>());
+  const count = useRef(0);
+  return useMemo(() => {
+    const tasks: Task[] = [
+      ...windows.map(
+        ({ key, title, page, category, minimised }): Task => ({
+          id: `window:${stackId(key)}`,
+          title,
+          icon: category ? `${page}.${category}` : `page.${page}`,
+          active: top === stackId(key),
+          minimised,
+          press: () => workspace.toggle(key),
+        }),
+      ),
+      ...apps.map((app): Task => {
+        const active = app.visible && top === `app:${app.urn}`;
+        const press = active ? app.minimise : app.show;
+        return { id: `window:app:${app.urn}`, title: app.name, icon: app.urn, active, minimised: !app.visible, app, press };
+      }),
+    ];
+    const known = new Map(tasks.map(({ id }) => [id, seen.current.get(id) ?? ++count.current]));
+    seen.current = known;
+    return tasks.sort((left, right) => (known.get(left.id) ?? 0) - (known.get(right.id) ?? 0));
+  }, [windows, apps, top, workspace]);
+}
+
+/** Minimises everything, and the next time brings back what it took away. */
+function useShowDesktop(tasks: readonly Task[], workspace: PageWorkspace) {
+  const taken = useRef<string[]>([]);
+  const now = useRef(tasks);
+  now.current = tasks;
+  return useCallback(() => {
+    const open = now.current.filter(({ minimised }) => !minimised);
+    const back = now.current.filter(({ id }) => taken.current.includes(id));
+    taken.current = open.map(({ id }) => id);
+    for (const { id, app } of open.length ? open : back) {
+      const key = id.slice('window:page:'.length);
+      if (open.length) app ? app.minimise() : workspace.minimise(key);
+      else app ? app.show() : workspace.focus(key);
+    }
+  }, [workspace]);
+}
+
+function DesktopIcon({ node, twice, open, children }: { node: Part; twice: boolean; open: () => void; children: ReactNode }) {
+  const [chosen, setChosen] = useState(false);
+  const touched = useRef(false);
+  return (
+    <button
+      type="button"
+      part="desktop.icon"
+      className="shell-control"
+      data-state={chosen ? 'active' : undefined}
+      {...statusOf(node.row)}
+      {...own(node.classes)}
+      onPointerDown={({ pointerType }) => {
+        touched.current = pointerType === 'touch';
+      }}
+      onBlur={() => setChosen(false)}
+      onClick={({ detail }) => {
+        if (!twice || touched.current || detail === 0) open();
+        else setChosen(true);
+      }}
+      onDoubleClick={() => {
+        if (twice && !touched.current) open();
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Switcher({ node, tasks, children }: { node: Part; tasks: readonly Task[]; children: ReactNode }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          part="taskbar.switcher"
+          className="shell-control"
+          aria-label={`Open windows, ${tasks.length}`}
+          disabled={!tasks.length}
+          {...own(node.classes)}
+        >
+          {children}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {tasks.map(({ id, title, active, press }) => (
+          <DropdownMenuItem key={id} onSelect={() => (active ? undefined : press())}>
+            {title}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function TrayControls({ listed, logOut }: { listed: boolean; logOut?: (() => void) | undefined }) {
+  return (
+    <>
+      {listed ? null : <MinimizedApps />}
+      <DesktopTaskLink />
+      <ClusterConnection />
+      <ClusterSwitcher />
+      {logOut ? (
+        <button type="button" part="tray.item" className="shell-control" aria-label="Log out" onClick={logOut}>
+          <IconLogout part="tray.item.icon" size={16} aria-hidden="true" />
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** Turns shell.html and start.html into the workspace around the windows. The windows themselves never stand inside it, so a template that breaks takes nothing with it. */
+export function createThemeShell({
+  shell,
+  start = defaultStart,
+  asset,
+  icons,
+  twice,
+}: {
+  shell: readonly TemplateNode[];
+  start?: readonly TemplateNode[] | undefined;
+  asset: TemplateHost['asset'];
+  icons: Icons;
+  /** Icons on the desktop open with two clicks. */
+  twice: boolean;
+}): ComponentType<ShellProps> {
+  const picture = createPictures(icons, asset);
+  const listsWindows = usesPart(shell, 'taskbar.task');
+  const hasStart = usesPart(shell, 'taskbar.start');
+  const hasSwitcher = usesPart(shell, 'taskbar.switcher');
+  const endsSession = usesAction(hasStart ? [...shell, ...start] : shell, 'log-out', 'power');
+
+  return function ThemeShell({ workspace, windows, ending }) {
+    const tasks = useTasks(workspace, windows);
+    const { place } = useOpenApps();
+    const area = useAppWindowArea();
+    const small = area.width < 760;
+    const [open, setOpen] = useState(false);
+    const starter = useRef<HTMLButtonElement>(null);
+    const outer = useContext(ShellActionsContext);
+    const showDesktop = useShowDesktop(tasks, workspace);
+    const actions = useMemo(() => ({ ...outer, 'show-desktop': showDesktop }), [outer, showDesktop]);
+    const search = useSearchRows();
+    const given = {
+      lists: { windows: tasks.map(({ id, title, icon }): WidgetRow => ({ id, title, icon })), results: search.rows },
+    };
+    const scope = useThemeScope(shell, given);
+    const format = useFormat();
+    const { press, question } = useTemplateActions(actions);
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    // The windows stand elsewhere now.
+    useLayoutEffect(() => {
+      window.dispatchEvent(new Event('resize'));
+    }, []);
+
+    const host: TemplateHost = {
+      asset,
+      picture,
+      press,
+      slot: ({ name }) => {
+        if (name === 'windows') return <div className="page-window-area shell-windows" data-window-area id="desktop-content" />;
+        if (name === 'tray') return <TrayControls listed={listsWindows} logOut={endsSession ? undefined : outer['log-out']} />;
+        return null;
+      },
+      part: (node, children) => {
+        const shared = { type: 'button' as const, part: node.name, className: 'shell-control', ...own(node.classes) };
+        switch (node.name) {
+          case 'desktop.icon': {
+            const press = pressOf(node, host);
+            return press ? (
+              <DesktopIcon node={node} twice={twice} open={press}>
+                {children}
+              </DesktopIcon>
+            ) : null;
+          }
+          case 'start.item':
+            return (
+              <StartItem node={node} open={pressOf(node, host)}>
+                {children}
+              </StartItem>
+            );
+          case 'taskbar.start':
+            return (
+              <button
+                {...shared}
+                ref={starter}
+                aria-label={node.children.length ? undefined : 'Start'}
+                aria-haspopup="menu"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+              >
+                {children}
+              </button>
+            );
+          case 'taskbar.tasks':
+            return small && hasSwitcher ? null : undefined;
+          case 'taskbar.task': {
+            const task = byId.get(String(node.row?.id));
+            if (!task || (small && hasSwitcher)) return null;
+            return (
+              <button
+                {...shared}
+                data-active={task.active}
+                data-minimised={task.minimised || undefined}
+                data-minimized-app={task.app && task.minimised ? task.app.urn : undefined}
+                aria-pressed={task.active}
+                onClick={task.press}
+              >
+                <SmallPictures>{children}</SmallPictures>
+              </button>
+            );
+          }
+          case 'taskbar.switcher':
+            return small ? (
+              <Switcher node={node} tasks={tasks}>
+                {children}
+              </Switcher>
+            ) : null;
+          case 'taskbar.switcher.count':
+            return (
+              <span part="taskbar.switcher.count" {...own(node.classes)}>
+                {tasks.length}
+              </span>
+            );
+          case 'search.field':
+            return <SearchField search={search} classes={node.classes} open={(row) => pressOf({ ...node, press: undefined, row }, host)?.()} />;
+          case 'button':
+            return node.press && !press(node.press) ? null : undefined;
+          default:
+            return undefined;
+        }
+      },
+    };
+    return (
+      <ShellActionsContext value={actions}>
+        <div
+          ref={listsWindows ? place : undefined}
+          className="theme-shell"
+          inert={ending}
+          style={
+            {
+              '--shell-left': `${area.x}px`,
+              '--shell-top': `${area.y}px`,
+              '--shell-width': `${area.width}px`,
+              '--shell-height': `${area.height}px`,
+            } as React.CSSProperties
+          }
+        >
+          <TemplateView nodes={resolveTemplate(shell, scope, format)} host={host} />
+        </div>
+        {hasStart && open ? <StartMenu nodes={start} trigger={starter} asset={asset} picture={picture} close={() => setOpen(false)} /> : null}
+        <div className="shell-search-place" data-search-place inert>
+          <CommandSearch />
+        </div>
+        {question}
+      </ShellActionsContext>
+    );
+  };
+}

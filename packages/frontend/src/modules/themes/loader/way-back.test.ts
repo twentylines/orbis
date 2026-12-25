@@ -72,3 +72,10 @@ test('stands above the controls at the edge, and stays put where everything is o
   expect(freeHeight(at(50))).toBe(44);
   expect(freeHeight(at(10_000))).toBe(0);
 });
+
+test('only a small mark is left when the theme has its own button for it', () => {
+  showWayBack({ name: 'Hills', mark: true, toOrbis: () => undefined, sentinel: true });
+  expect(shadow.querySelector('.handle.mark')).toBeTruthy();
+  press('Change the look');
+  expect(shadow.querySelector('a')?.getAttribute('href')).toBe('/recovery/');
+});

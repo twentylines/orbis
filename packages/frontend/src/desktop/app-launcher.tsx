@@ -23,6 +23,7 @@ import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { useDesktopWindows } from './window-viewport';
+import { raiseWindow } from './window-stack';
 import { dockNavigationFocusTarget } from './dock';
 import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
@@ -54,6 +55,13 @@ const OpenedAppsContext = createContext<OpenedApps>({});
 export const useOpenedApps = () => useContext(OpenedAppsContext);
 export const useAppLauncher = () => useContext(AppLauncherContext);
 export const MinimizedApps = () => useContext(AppTrayContext);
+export type OpenApp = { urn: string; name: string; logoUrl?: string | undefined; visible: boolean; show: () => void; minimise: () => void };
+/** For a theme that lists windows itself. `place` holds the buttons that minimised windows go to, marked with data-minimized-app. */
+const OpenAppsContext = createContext<{ apps: readonly OpenApp[]; place: (element: HTMLElement | null) => void }>({
+  apps: [],
+  place: () => undefined,
+});
+export const useOpenApps = () => useContext(OpenAppsContext);
 
 /** `workspace` keeps every app in one place, for desktops that do not change when another page is shown. */
 export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChildren<{ workspace?: string }>) {
@@ -114,7 +122,10 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
   }, []);
   const latestState = useRef(state);
   latestState.current = state;
-  const launchableWindows = restricted ? state.windows.filter(({ request }) => permitsFrame(request)) : state.windows;
+  const launchableWindows = useMemo(
+    () => (restricted ? state.windows.filter(({ request }) => permitsFrame(request)) : state.windows),
+    [restricted, state.windows, permitsFrame],
+  );
   const workspace = appWorkspace(state);
   const split =
     workspace.split && launchableWindows.some(({ request, status }) => request.urn === workspace.split?.anchor && status === 'visible')
@@ -314,12 +325,39 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
       ) : null,
     [desktop, minimized, trayButton, openApp, planRestore],
   );
+  const openApps = useMemo(
+    () => ({
+      place: setTray,
+      apps: launchableWindows
+        .filter(({ status }) => status !== 'closing')
+        .map(({ request, status }): OpenApp => {
+          const visible = status === 'visible';
+          return {
+            urn: request.urn,
+            name: request.name,
+            logoUrl: request.logoUrl,
+            visible,
+            show: () => {
+              if (!visible) return void openApp(request);
+              raiseWindow(`app:${request.urn}`);
+              dispatch({ type: 'focus', urn: request.urn });
+            },
+            minimise: () => {
+              if (!visible) return;
+              publishThemeSound('window.minimise');
+              dispatch({ type: 'minimize', urn: request.urn });
+            },
+          };
+        }),
+    }),
+    [launchableWindows, openApp],
+  );
   return (
     <AppEmbeddingProvider>
       <OpenedAppsContext.Provider value={opened}>
         <AppLauncherContext.Provider value={openApp}>
           <AppTrayContext.Provider value={minimizedApps}>
-            {children}
+            <OpenAppsContext.Provider value={openApps}>{children}</OpenAppsContext.Provider>
             {confirmation}
             {launchableWindows.length > 0 && typeof document !== 'undefined' ? (
               <Suspense fallback={null}>

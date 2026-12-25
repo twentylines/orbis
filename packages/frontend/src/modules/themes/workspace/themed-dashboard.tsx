@@ -18,6 +18,8 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { useTabFocus } from '@/desktop/use-tab-focus';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
+import { ErrorBoundary } from 'react-error-boundary';
+import { ShellActionsContext, type ShellActions } from '@/modules/widgets/template-actions';
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
@@ -25,6 +27,7 @@ import type { Look } from '../active-look';
 import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
+import { PowerQuestion } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { soundOfChange } from './window-sounds';
 import { followSheets } from './responsive-windows';
@@ -64,8 +67,8 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 data-desktop-wallpaper={preferences.wallpaper}
               >
                 <DesktopWallpaper />
+                <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut} />
                 <Windows look={look} workspace={workspace} windows={windows} />
-                <Taskbar workspace={workspace} disabled={loggingOff} onLogout={() => void logOut()} />
                 {loggingOff ? null : <RestartUpdateCover />}
               </div>
             </AppLauncherProvider>
@@ -159,12 +162,52 @@ function Windows({ look, workspace, windows }: { look: Look; workspace: PageWork
     window.addEventListener('beforeunload', hold);
     return () => window.removeEventListener('beforeunload', hold);
   }, [unsaved]);
+  return windows.map((window) => (
+    <PageWindow key={window.instance} window={window} workspace={workspace} area={area} categories={views[window.page]} />
+  ));
+}
+
+/** The bars around the windows. When those of a theme break, the plain ones take their place and every window stays as it is. */
+export function Around({
+  look,
+  workspace,
+  windows,
+  ending,
+  logOut,
+}: {
+  look: Look;
+  workspace: PageWorkspace;
+  windows: readonly PageWindowState[];
+  ending: boolean;
+  logOut: () => Promise<void>;
+}) {
+  const [asked, ask] = useState(false);
+  const [broken, setBroken] = useState<unknown>();
+  const leave = useRef(logOut);
+  leave.current = logOut;
+  const actions = useMemo<ShellActions>(() => ({ 'log-out': () => void leave.current(), power: () => ask(true) }), []);
+  const Shell = look.theme?.shell;
   return (
-    <div className="page-window-area" data-window-area id="desktop-content">
-      {windows.map((window) => (
-        <PageWindow key={window.instance} window={window} workspace={workspace} area={area} categories={views[window.page]} />
-      ))}
-    </div>
+    <ShellActionsContext value={actions}>
+      {Shell && broken !== Shell ? (
+        <ErrorBoundary
+          key={look.theme?.identity}
+          fallback={null}
+          onError={(error) => {
+            console.error('The bars of this theme broke, so Orbis draws its own.', error);
+            setBroken(() => Shell);
+          }}
+        >
+          <Shell workspace={workspace} windows={windows} ending={ending} />
+        </ErrorBoundary>
+      ) : (
+        <>
+          <div className="page-window-area" data-window-area id="desktop-content" />
+          <Taskbar workspace={workspace} disabled={ending} onLogout={() => void logOut()} />
+        </>
+      )}
+      {asked ? <PowerQuestion close={() => ask(false)} logOut={() => void logOut()} /> : null}
+    </ShellActionsContext>
   );
 }
 

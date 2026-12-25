@@ -1,6 +1,6 @@
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -23,14 +23,20 @@ export function pageAddress(target: string) {
   return `${path}?${page === 'settings' ? 'tab' : 'section'}=${encodeURIComponent(category)}`;
 }
 
+/** What only a shell can do. Without one these buttons are left out. */
+export type ShellActions = Partial<Record<'log-out' | 'power' | 'show-desktop', () => void>>;
+export const ShellActionsContext = createContext<ShellActions>({});
+
 /** What the buttons of a template do. `question` has to stand on the page, because apps are only started and stopped after asking. */
-export function useTemplateActions(): { press: (action: ViewAction) => (() => void) | undefined; question: ReactNode } {
+export function useTemplateActions(given?: ShellActions): { press: (action: ViewAction) => (() => void) | undefined; question: ReactNode } {
   const navigate = useNavigate();
   const client = useQueryClient();
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
   const { user, userSettings } = useAppContext();
   const { update, resolvedMode } = useDesktopPreferences();
+  const around = useContext(ShellActionsContext);
+  const shell = given ?? around;
   const [asked, ask] = useState<SearchAppAction>();
   const press = useMemo(() => {
     // An app may be written with its store or without it.
@@ -70,10 +76,14 @@ export function useTemplateActions(): { press: (action: ViewAction) => (() => vo
           return () => void import('@/modules/themes/loader/theme-loader').then(({ returnToOrbis }) => returnToOrbis());
         case 'open-sentinel':
           return user.operator ? () => window.location.assign('/recovery/') : undefined;
+        case 'log-out':
+        case 'power':
+        case 'show-desktop':
+          return shell[action];
         default:
           return undefined;
       }
     };
-  }, [access, client, navigate, openApp, resolvedMode, update, user.operator, userSettings]);
+  }, [access, client, navigate, openApp, resolvedMode, shell, update, user.operator, userSettings]);
   return { press, question: asked ? <SearchAppActionDialog request={asked} onClose={() => ask(undefined)} /> : null };
 }

@@ -35,7 +35,7 @@ let waiting = new AbortController();
 const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
 function guard() {
-  if (shown) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, toOrbis: () => void returnToOrbis() });
+  if (shown) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, mark: shown.placesWayBack, toOrbis: () => void returnToOrbis() });
   else hideWayBack();
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */

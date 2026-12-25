@@ -6,6 +6,7 @@ import type { CategoryView } from '@/desktop/page-frame';
 import type { PageArrangement } from '@/desktop/page-modules';
 import type { ComponentType } from 'react';
 import type { Cover, SessionTemplate } from './session/session-cover';
+import type { ShellProps } from './shell/theme-shell';
 
 export type ThemeOfLook = {
   name: string;
@@ -21,6 +22,8 @@ export type ThemeOfLook = {
   /** Null is the plain background colour, undefined leaves the wallpaper of the account. */
   wallpaper?: string | null;
   pages: Partial<Record<PageName, PageArrangement>>;
+  /** Bars, icons and the start menu around the windows. Without it Orbis draws a plain taskbar. */
+  shell?: ComponentType<ShellProps>;
   /** What covers the screen while a session, the server or an update begins or ends. */
   screens?: Partial<Record<SessionTemplate, ComponentType<{ cover: Cover }>>>;
   /** Shows that Orbis is suspended, with the button that wakes it. Without it the page leaves for the screen of Orbis. */

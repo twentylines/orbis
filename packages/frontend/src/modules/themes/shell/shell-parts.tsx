@@ -1,0 +1,26 @@
+import type { ViewNode } from '@runtipi/common/schemas/template-view';
+import type { WidgetRow } from '@runtipi/common/schemas/widgets';
+import type { ReactNode } from 'react';
+import { own, type TemplateHost } from '@/modules/widgets/template-view';
+
+export type Part = Extract<ViewNode, { type: 'part' }>;
+
+/** What a click on an entry opens: its own action, or what its line of the list stands for. */
+export function pressOf({ press, row }: Pick<Part, 'press' | 'row'>, host: Pick<TemplateHost, 'press'>): (() => void) | undefined {
+  if (press) return host.press(press);
+  const id = typeof row?.id === 'string' ? row.id : '';
+  const target = id.slice(id.indexOf(':') + 1);
+  if (id.startsWith('page:')) return host.press({ action: 'open-page', target });
+  return id.startsWith('app:') ? host.press({ action: 'open-app', target }) : undefined;
+}
+
+export const statusOf = (row?: WidgetRow) => (typeof row?.status === 'string' ? { 'data-status': row.status } : {});
+
+/** An entry that cannot be used here is left out. */
+export function StartItem({ node, open, children }: { node: Part; open: (() => void) | undefined; children: ReactNode }) {
+  return open ? (
+    <button type="button" part="start.item" className="shell-control" {...statusOf(node.row)} {...own(node.classes)} onClick={open}>
+      {children}
+    </button>
+  ) : null;
+}

@@ -1,0 +1,184 @@
+import { checkTemplate } from '@runtipi/common/schemas/theme/template';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { Look } from '../active-look';
+import type { PageWindow, PageWorkspace } from '../workspace/page-workspace';
+import { Around } from '../workspace/themed-dashboard';
+import { menuPlace } from './start-menu';
+import { createThemeShell } from './theme-shell';
+
+const world = vi.hoisted(() => ({
+  top: null as string | null,
+  apps: [] as { urn: string; name: string; visible: boolean; show: () => void; minimise: () => void }[],
+  width: 1280,
+  broken: false,
+  press: vi.fn(),
+}));
+vi.mock('@/desktop/app-launcher', () => ({
+  AppLauncherProvider: () => null,
+  MinimizedApps: () => <i>minimised apps</i>,
+  useOpenApps: () => ({ apps: world.apps, place: () => undefined }),
+}));
+vi.mock('@/desktop/app-window-area', () => ({ useAppWindowArea: () => ({ x: 0, y: 0, width: world.width, height: 700 }) }));
+vi.mock('@/desktop/window-stack', () => ({ useTopWindow: () => world.top, startWindowStack: () => undefined }));
+vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, ClusterSwitcher: () => null, ClusterProvider: () => null }));
+vi.mock('@/desktop/command-search', () => ({ CommandSearch: () => null }));
+vi.mock('@/desktop/desktop-task-link', () => ({ DesktopTaskLink: () => null }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: false } }) }));
+vi.mock('./shell-search', () => ({ useSearchRows: () => ({ text: '', type: () => undefined, rows: [] }), SearchField: () => <input /> }));
+vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
+vi.mock('../templates/theme-scope', () => ({
+  useThemeScope: (_: unknown, { lists = {} }: { lists?: Record<string, { id: string }[]> } = {}) => {
+    if (world.broken) throw new Error('A value nobody expected');
+    const names = {
+      windows: { id: 'text', title: 'text', icon: 'image' },
+      pages: { id: 'text', title: 'text', icon: 'image' },
+      apps: { title: 'text' },
+    };
+    return {
+      types: { values: { 'user.name': 'text' }, lists: names },
+      values: { 'user.name': 'Ada' },
+      lists: { pages: [{ id: 'page:store', title: 'Store', icon: 'page.store' }], apps: [], ...lists },
+    };
+  },
+}));
+vi.mock('@/modules/widgets/template-actions', async () => {
+  const { createContext, useContext } = await import('react');
+  const ShellActionsContext = createContext<Record<string, () => void>>({});
+  return {
+    ShellActionsContext,
+    useTemplateActions: (given?: Record<string, () => void>) => {
+      const around = useContext(ShellActionsContext);
+      return {
+        question: null,
+        press: ({ action, target }: { action: string; target?: string }) => (given ?? around)[action] ?? (() => world.press(action, target)),
+      };
+    },
+  };
+});
+
+const bar = `<slot name="windows"/><part name="taskbar"><part name="taskbar.start">Go</part>
+<part name="taskbar.tasks"><repeat items="windows"><part name="taskbar.task">{title}</part></repeat></part>
+<part name="taskbar.switcher">Windows</part><part name="button" action="show-desktop">Desktop</part><part name="tray"><slot name="tray"/></part></part>`;
+const page = (key: string, title: string, minimised = false) => ({ key, title, page: 'monitor', minimised, instance: 1 }) as unknown as PageWindow;
+const workspace = { toggle: vi.fn(), minimise: vi.fn(), focus: vi.fn(), subscribe: () => () => undefined, read: () => none, openPage: vi.fn() };
+const none: PageWindow[] = [];
+const shellOf = (shell = bar, start?: string) => {
+  const parsed = checkTemplate(shell, 'shell');
+  expect(parsed.messages.filter(({ level }) => level === 'error')).toEqual([]);
+  return createThemeShell({
+    shell: parsed.nodes,
+    start: start ? checkTemplate(start, 'start').nodes : undefined,
+    asset: () => undefined,
+    icons: {},
+    twice: false,
+  });
+};
+const around = (Shell: ReturnType<typeof shellOf> | undefined, windows: PageWindow[] = none, logOut = vi.fn(async () => undefined)) => (
+  <Around
+    look={{ id: 'hills', theme: { identity: 'hills@1', shell: Shell } } as unknown as Look}
+    workspace={workspace as unknown as PageWorkspace}
+    windows={windows}
+    ending={false}
+    logOut={logOut}
+  />
+);
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+beforeEach(() => {
+  Object.assign(world, { top: null, apps: [], width: 1280, broken: false });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+test('pages and apps stand in one row, and a click on the one in front puts it away', () => {
+  const app = { urn: 'gitea:store', name: 'Gitea', visible: true, show: vi.fn(), minimise: vi.fn() };
+  Object.assign(world, { apps: [app], top: 'app:gitea:store' });
+  const Shell = shellOf();
+  const { rerender } = render(around(Shell, [page('monitor', 'Monitor')]));
+  press('Monitor');
+  expect(workspace.toggle).toHaveBeenCalledWith('monitor');
+  expect(screen.getByRole('button', { name: 'Gitea' }).getAttribute('aria-pressed')).toBe('true');
+  press('Gitea');
+  expect(app.minimise).toHaveBeenCalledOnce();
+  world.apps = [{ ...app, visible: false }];
+  rerender(around(Shell, [page('monitor', 'Monitor')]));
+  press('Gitea');
+  expect(app.show).toHaveBeenCalledOnce();
+  expect(screen.queryByText('minimised apps')).toBeNull();
+});
+
+test('the desktop button brings back only what it put away', () => {
+  const Shell = shellOf();
+  const { rerender } = render(around(Shell, [page('monitor', 'Monitor'), page('store', 'Store', true)]));
+  press('Desktop');
+  expect(workspace.minimise.mock.calls).toEqual([['monitor']]);
+  rerender(around(Shell, [page('monitor', 'Monitor', true), page('store', 'Store', true)]));
+  press('Desktop');
+  expect(workspace.focus.mock.calls).toEqual([['monitor']]);
+});
+
+test('a small screen lists the windows behind one button', () => {
+  world.width = 390;
+  render(around(shellOf(), [page('monitor', 'Monitor')]));
+  expect(screen.queryByRole('button', { name: 'Monitor' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open windows, 1' })).toBeTruthy();
+});
+
+test('a theme with a start button and no menu of its own gets one that reaches every page and logs out', () => {
+  const logOut = vi.fn(async () => undefined);
+  render(around(shellOf(), none, logOut));
+  press('Go');
+  press('Store');
+  expect(world.press).toHaveBeenCalledWith('open-page', 'store');
+  expect(screen.queryByRole('navigation', { name: 'Start' })).toBeNull();
+  press('Go');
+  press('Log out');
+  expect(logOut).toHaveBeenCalledOnce();
+});
+
+test('Escape closes the menu and gives the keyboard back', () => {
+  render(around(shellOf()));
+  press('Go');
+  expect(document.activeElement?.closest('[part~="start.menu"]')).toBeTruthy();
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Go' }));
+});
+
+test('a theme that offers no way to log out gets one from Orbis', () => {
+  const logOut = vi.fn(async () => undefined);
+  render(around(shellOf('<slot name="windows"/><part name="taskbar"><part name="search.field"/><slot name="tray"/></part>'), none, logOut));
+  press('Log out');
+  expect(logOut).toHaveBeenCalledOnce();
+  cleanup();
+  render(around(shellOf(bar, '<part name="start.item" action="power">Off</part>')));
+  expect(screen.queryByRole('button', { name: 'Log out' })).toBeNull();
+});
+
+test('bars that break are replaced by plain ones, now or later, and the place of the windows stays', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const Shell = shellOf();
+  const { container, rerender } = render(around(Shell));
+  world.broken = true;
+  act(() => rerender(around(Shell, [page('monitor', 'Monitor')])));
+  expect(screen.queryByRole('button', { name: 'Go' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Open Store' })).toBeTruthy();
+  expect(container.querySelectorAll('[data-window-area]')).toHaveLength(1);
+});
+
+test('the menu stays inside the screen, above a bar at the bottom and below one at the top', () => {
+  const view = { width: 1000, height: 800 };
+  expect(menuPlace({ left: 900, right: 950, top: 760, bottom: 800 }, { width: 300 }, view)).toEqual({ left: 700, bottom: 40, maxHeight: 756 });
+  expect(menuPlace({ left: 0, right: 50, top: 0, bottom: 30 }, { width: 1200 }, view)).toEqual({ left: 0, top: 30, maxHeight: 766 });
+});

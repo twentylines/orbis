@@ -23,12 +23,17 @@ type Arrangement = {
 };
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended'>;
+/** What stands around the windows. */
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
+  chrome: Chrome;
   session: SessionScreens;
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
+  /** It has a button of its own that goes back to Orbis. */
+  placesWayBack: boolean;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
   show: () => void;
@@ -53,6 +58,9 @@ function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | nu
   for (const { small, large } of widgetIcons(manifest).map(([, icon]) => icon)) used.add(small).add(large);
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const font = mergeTokens(manifest, scheme).light.font;
+  if (templates.shell || templates.window)
+    for (const [name, icon] of Object.entries(manifest.icons))
+      if (name.startsWith('page.')) for (const path of [icon.small, icon.large]) used.add(path);
   for (const path of [chosen?.wallpaper ?? manifest.wallpaper, font]) if (typeof path === 'string' && path.startsWith('assets/')) used.add(path);
   return [...used];
 }
@@ -75,7 +83,7 @@ export async function loadTheme(
   }: {
     signal: AbortSignal;
     complete: boolean;
-    before?: Pick<LoadedTheme, 'arrangement' | 'session'> | undefined;
+    before?: Pick<LoadedTheme, 'arrangement' | 'chrome' | 'session'> | undefined;
     onPageFailed: (page: PageName, error: unknown) => void;
   },
 ): Promise<LoadedTheme> {
@@ -132,6 +140,17 @@ export async function loadTheme(
         (error) => onPageFailed(page, error),
       );
   }
+  const { shell, start, window: frame } = templates;
+  const twice = presentation.open === 'double-click';
+  let chrome: Chrome = { text: JSON.stringify([shell, start, frame, manifest.icons, twice]), source: { asset } };
+  if (before?.chrome.text === chrome.text) chrome = before.chrome;
+  else if (shell && windows) {
+    const { createThemeShell } = await import('../shell/theme-shell');
+    const { source } = chrome;
+    // The icons of categories are many and small, so they only come when they are shown.
+    const find = (path: string) => source.asset(path) ?? files.assets[path];
+    chrome.shell = createThemeShell({ shell, start, asset: find, icons: manifest.icons, twice });
+  }
   const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
   let session: SessionScreens = { text: JSON.stringify(covering), source: { asset } };
   if (before?.session.text === session.text) session = before.session;
@@ -160,7 +179,9 @@ export async function loadTheme(
     address: choice.look,
     choice: { theme, mode, scheme },
     arrangement,
+    chrome,
     session,
+    placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
     shape: JSON.stringify([windows, presentation.categories ?? null, text]),
     look: {
       id: manifest.id,
@@ -182,6 +203,7 @@ export async function loadTheme(
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
+        ...(chrome.shell && { shell: chrome.shell }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(Object.keys(sounds).length ? { sounds } : {}),
@@ -190,6 +212,7 @@ export async function loadTheme(
     },
     show() {
       arrangement.source.asset = asset;
+      chrome.source.asset = asset;
       session.source.asset = asset;
       if (sheets.length) return;
       for (const text of css) {

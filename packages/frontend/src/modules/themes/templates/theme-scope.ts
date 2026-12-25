@@ -63,7 +63,10 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const { preferences } = useDesktopPreferences();
   const names = useMemo(() => namesIn(nodes), [nodes]);
   const sources = useMemo(
-    () => sourcesFor([...names].filter((name) => name !== 'apps')).filter((name): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer'),
+    () =>
+      sourcesFor([...names].filter((name) => name !== 'apps' && name !== 'server.name')).filter(
+        (name): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer',
+      ),
     [names],
   );
   const readings = useQueries({
@@ -98,6 +101,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'clock.time': now,
       'clock.date': now,
       'user.name': user.username,
+      'server.name': preferences.serverName,
       'server.address': window.location.host,
       'server.version': version.current,
       ...known(given.values),
