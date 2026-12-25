@@ -441,6 +441,10 @@ impl Backup {
         self.resume = left.into_keys().collect();
     }
 
+    fn failed(&self) -> bool {
+        matches!(self.state, State::Failed | State::Cancelled)
+    }
+
     fn drop_copies(&mut self) {
         for path in std::mem::take(&mut self.copies) {
             let _ = fs::remove_dir_all(path);
@@ -498,7 +502,12 @@ impl Store {
         }
         let known = self.list();
         if known.len() >= MOST {
-            return Err(refuse("Remove an older backup first."));
+            let useless = known
+                .iter()
+                .rev()
+                .find(|backup| backup.failed() && backup.resume.is_empty());
+            let useless = useless.ok_or_else(|| refuse("Remove an older backup first."))?;
+            fs::remove_dir_all(self.of(&useless.id))?;
         }
         let mut backup = Backup {
             id: identifier(),
@@ -656,19 +665,30 @@ impl Backups {
     fn look(&self, apps: bool) {
         let expired = |backup: &Backup| {
             let old = match backup.origin {
-                Origin::Made => backup.expires,
                 // Brought files are only a step on the way to a restore.
                 Origin::Brought => Some(backup.changed + 24 * HOUR),
+                Origin::Made if backup.failed() => Some(backup.changed + 24 * 7 * HOUR),
+                Origin::Made => backup.expires,
             };
             backup.state != State::Working && old.is_some_and(|old| old < now())
+        };
+        // However old it is, the newest one stays until there is a newer one.
+        let expired_now = || {
+            let all = self.store.list();
+            let good = |backup: &&Backup| backup.origin == Origin::Made && backup.state == State::Ready;
+            let newest = all.iter().find(good).map(|backup| backup.id.clone());
+            Vec::from_iter(
+                all.into_iter()
+                    .filter(|one| expired(one) && Some(&one.id) != newest.as_ref()),
+            )
         };
         let Ok(active) = self.units.active(UNITS) else { return };
         let open = |backup: &Backup| match backup.state {
             State::Working => !active.contains(&unit(&backup.id)),
-            _ => expired(backup) || !backup.resume.is_empty(),
+            _ => !backup.resume.is_empty(),
         };
         let apps = apps && self.state.join(crate::power::WAITING_APPS).exists();
-        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) {
+        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) && expired_now().is_empty() {
             return;
         }
         // Whoever has the lock does this, or it is done the next time.
@@ -678,8 +698,8 @@ impl Backups {
         let Ok(active) = self.units.active(UNITS) else { return };
         self.store.adopt();
         settle(&self.store, &self.docker, &active);
-        for backup in self.store.list().iter().filter(|backup| expired(backup)) {
-            let _ = self.discard(backup);
+        for backup in expired_now() {
+            let _ = self.discard(&backup);
         }
         if apps {
             crate::power::start_waiting_apps(&self.docker, &*self.units, &self.state);
@@ -1391,6 +1411,45 @@ mod tests {
     use super::*;
     use crate::fake::{Fake, FakeUnits, Folder};
     use crate::power::{WAITING_APPS, start_waiting_apps};
+
+    #[test]
+    fn what_failed_goes_away_and_the_newest_good_one_stays() {
+        let folder = Folder::new("expiry");
+        let fake = Fake::new(&folder, &[]);
+        let units = Box::new(FakeUnits::default());
+        let backups = Backups::new(&folder, folder.join("host"), fake.docker(), units, "/x".into());
+        let store = &backups.store;
+        let day = 24 * HOUR;
+        let add = |state: State, age: u64| {
+            let mut backup = store.create(Origin::Made, 1).unwrap();
+            backup.state = state;
+            backup.created = now() - age * day;
+            backup.changed = backup.created;
+            backup.expires = (state == State::Ready).then_some(backup.created + 7 * day);
+            // Saving would say that it changed just now.
+            files::save(&store.of(&backup.id).join(RECORD), &backup).unwrap();
+            backup.id
+        };
+        let old = [add(State::Ready, 30), add(State::Failed, 8), add(State::Cancelled, 9)];
+        let kept = [add(State::Ready, 20), add(State::Failed, 1)];
+        backups.tidy();
+        assert!(old.iter().all(|id| !store.of(id).exists()));
+        assert!(
+            kept.iter().all(|id| store.of(id).exists()),
+            "the only good one is late but stays"
+        );
+
+        let newer = add(State::Ready, 0);
+        backups.tidy();
+        assert!(!store.of(&kept[0]).exists() && store.of(&newer).exists());
+
+        while store.list().len() < MOST {
+            add(State::Ready, 1);
+        }
+        store.create(Origin::Made, 1).unwrap();
+        assert!(!store.of(&kept[1]).exists(), "it makes room for a new one");
+        assert!(store.create(Origin::Made, 1).is_err());
+    }
 
     #[test]
     fn a_backup_that_was_deleted_in_the_meantime_ends_quietly() {
