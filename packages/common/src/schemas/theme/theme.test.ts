@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'bun:test';
+import { checkCss } from './css.js';
+import { checkFolder } from './check.js';
+import { checkManifest } from './manifest.js';
+import { referenceText } from './reference.js';
+import { actions, currentName, data, lists, modules, partInfo, parts, sounds, tokens } from './registry.js';
+import { checkTemplate } from './template.js';
+
+const css = (source: string, options = {}) => checkCss(source, options);
+const problems = (source: string, options = {}) => css(source, options).messages.map(({ line, message }) => `${line} ${message}`);
+const bytes = (text: string) => new TextEncoder().encode(text);
+const png = (width = 4, height = 4) => {
+  const file = new Uint8Array(33);
+  file.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  new DataView(file.buffer).setUint32(16, width);
+  new DataView(file.buffer).setUint32(20, height);
+  return file;
+};
+const folder = (files: Record<string, string | Uint8Array>) =>
+  checkFolder(new Map(Object.entries(files).map(([path, value]) => [path, typeof value === 'string' ? bytes(value) : value])));
+const minimal = JSON.stringify({ api: 1, id: 'plain', name: 'Plain', version: '1.0.0' });
+
+describe('theme css', () => {
+  it('accepts every public part with its states and writes the attribute Orbis uses', () => {
+    for (const name of Object.keys(parts)) {
+      const info = partInfo(name);
+      for (const state of ['', ...(info?.states ?? [])]) {
+        const { messages, css } = checkCss(`[part="${name}"]${state && `[${state}]`} { color: red }`);
+        expect(messages, `${name} ${state}`).toEqual([]);
+        expect(css).toContain(info?.selector ?? `[part~="${name}"]`);
+      }
+    }
+  });
+
+  it('keeps ordinary styling working', () => {
+    const { messages, css } = checkCss(`
+      :root[dark] { --glow: #123 }
+      [part="dialog"] [part="button"][primary]:not([disabled]):hover, [part="button"]:first-child { background: linear-gradient(var(--accent), var(--glow)) }
+      [part="page"][page="settings"] [part="card"]::before { content: "» "; }
+      @media (max-width: 700px) { [part="window"] { border-radius: 0 } }
+      @keyframes rise { from { transform: translateY(8px); opacity: 0 } }
+      [part="window"] { animation: rise .2s ease-out }
+      [part="wallpaper"] { background: url(assets/hills.jpg) center / cover }`);
+    expect(messages).toEqual([]);
+    expect(css).toContain(':root[data-desktop-mode="dark"]{--t-glow:#123}');
+    expect(css).toContain('var(--theme-accent)');
+    expect(css).toContain('[data-page="settings"]');
+    expect(css).toContain('animation:t-rise .2s ease-out');
+    expect(css).toContain('url("orbis-asset:assets/hills.jpg")');
+  });
+
+  it.each([
+    ['[part="window"] { background: url(https://example.com/a.png) }', 'A theme cannot load anything from outside its folder.'],
+    ['[part="window"] { background: url("//example.com/a.png") }', 'A theme cannot load anything from outside its folder.'],
+    ['[part="window"] { background: url(assets/../../secret.png) }', '"assets/../../secret.png" is not a file in assets.'],
+    ['[part="window"] { background: \\75rl(https://example.com) }', 'A backslash is only allowed inside quotes.'],
+    ['[part="window"] { background: image-set("https://example.com/a.png" 1x) }', 'image-set() is not allowed.'],
+    ['@import "https://example.com/a.css";', '@import is not allowed.'],
+    ['[part="window"] { position: fixed }', 'position: fixed could cover the way back to the default look.'],
+    ['[part="window"] { position: var(--p) }', '"position" needs a plain value.'],
+    ['[part="window"] { z-index: 2147483647 }', 'Orbis keeps the order of windows and messages.'],
+    ['[part="button"] { display: none }', '"button" cannot be hidden, because people need it.'],
+    ['[part="login.form"] { opacity: 0 }', '"login.form" cannot be hidden, because people need it.'],
+    ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops.'],
+    ['[part="window"] { animation: spin 5s 100 }', 'This animation runs longer than 10 seconds.'],
+    ['[part="window"] { animation: spin calc(1s * 9999) }', 'The length of an animation has to be a plain number.'],
+    ['@keyframes a { to { left: 9px } }', '"left" cannot be animated.'],
+    ['[part="window"] { backdrop-filter: blur(900px) }', 'A blur of 900px is too slow for many devices.'],
+    ['[part="window"] { color: red !important }', '!important is not needed.'],
+    ['[part="field"]::before { content: attr(value) }', 'attr() is not allowed.'],
+    ['* { color: red }', '* would reach pieces of Orbis that have no public name.'],
+    ['.btn { color: red }', 'No template in this folder uses class="btn".'],
+    ['#orbis-escape { color: red }', '"#orbis-escape" is not allowed in a selector.'],
+    ['[data-secret="1"] { color: red }', '[data-secret] needs a part.'],
+    ['[part="window"][minimised] { color: red }', '"window" has no state called "minimised".'],
+    ['[part="windw"] { color: red }', 'There is no part called "windw".'],
+    ['[part="window"] { color: red', 'This rule is never closed.'],
+    [':root { color: red }', ':root only holds own variables, not "color".'],
+    ['[part="window"] { &:hover { color: red } }', 'Rules inside rules are not supported.'],
+    [
+      '@media (prefers-color-scheme: dark) { [part="window"] { color: red } }',
+      'The colours follow the choice made in Orbis, not the one of the device.',
+    ],
+  ])('explains %s', (source, message) => {
+    const { messages } = css(source);
+    expect(messages[0]).toMatchObject({ level: 'error', file: 'theme.css', line: 1, message });
+    expect(messages[0]?.fix).toBeTruthy();
+  });
+
+  it('cannot be left through a string, a comment or a closing tag', () => {
+    const { css } = checkCss('[part="card"]::before { content: "</style><script>alert(1)</script>\\"}" } /* } [part="window"] { color: red } */');
+    expect(css).not.toContain('</style');
+    expect(css).not.toContain('color:red');
+    expect(css.match(/[{}]/g)).toHaveLength(3);
+  });
+
+  it('drops only the broken rule', () => {
+    const { css, messages } = checkCss('[part="nothing"] { color: red }\n[part="card"] { colour: var(--x; }\n[part="card"] { color: blue }');
+    expect(messages.map(({ line }) => line)).toEqual([1, 2]);
+    expect(css).toContain('{color:blue}');
+  });
+
+  it('keeps a widget inside itself', () => {
+    const { css } = checkCss(':root[dark] { --a: #000 } [part="card"], .line { color: red }', { scope: '[data-widget="load"]', classes: ['line'] });
+    for (const selector of css.split('\n').flatMap((rule) => rule.slice(0, rule.indexOf('{')).split(/,(?=:is\(:root)/)))
+      expect(selector).toContain('[data-widget="load"]');
+  });
+
+  it('refuses huge files without reading them', () => {
+    expect(problems('a'.repeat(300_000))).toEqual(['1 The file is larger than 256 KB.']);
+  });
+});
+
+describe('templates', () => {
+  const shell = `<div class="screen">
+  <slot name="windows"/>
+  <part name="taskbar">
+    <part name="taskbar.start">Start</part>
+    <repeat items="windows"><part name="taskbar.task"><img src="{icon}" alt=""> {title}</part></repeat>
+    <part name="tray"><part name="tray.clock"/></part>
+  </part>
+</div>`;
+
+  it('reads a shell into plain data', () => {
+    const { messages, nodes, classes } = checkTemplate(shell, 'shell');
+    expect(messages).toEqual([]);
+    expect(classes).toEqual(['screen']);
+    expect(nodes[0]).toMatchObject({
+      type: 'element',
+      children: [
+        { type: 'slot', name: 'windows' },
+        {
+          type: 'part',
+          children: [
+            { type: 'part', name: 'taskbar.start', children: [{ type: 'text', text: ['Start'] }] },
+            { type: 'repeat', items: 'windows' },
+            {},
+          ],
+        },
+      ],
+    });
+  });
+
+  it.each([
+    ['<script>alert(1)</script>', '<script> is not allowed.'],
+    ['<div onclick="alert(1)">x</div>', '<div> has no attribute "onclick".'],
+    ['<div style="position:fixed">x</div>', '<div> has no attribute "style".'],
+    ['<img src="https://example.com/x.png" alt="">', 'A picture cannot be loaded from outside the folder.'],
+    ['<img src="javascript:alert(1)" alt="">', 'A picture cannot be loaded from outside the folder.'],
+    ['<part name="login.form"/>', '"login.form" is drawn by Orbis and cannot be placed.'],
+    ['<part name="button" action="delete-everything">x</part>', '"delete-everything" is not known here.'],
+    ['<part name="button" action="open-page" target="setings">x</part>', 'There is no page called "setings".'],
+    ['<part name="button" action="stop-app" target="../x">x</part>', '"../x" is not the id of an app.'],
+    ['<module name="settings.security"/>', '"settings.security" belongs to the page "settings".'],
+    ['<p>{user.password}</p>', 'There is no value called "user.password" here.'],
+    ['<p>{title}</p>', 'There is no value called "title" here.'],
+    ['<p>open', '<p> is never closed.'],
+    ['<p>x</div></p>', '</div> closes nothing.'],
+    ['<repeat items="apps"><repeat items="apps">{title}</repeat></repeat>', 'A list cannot stand inside another list.'],
+    ['<part name="button" action="search"><part name="button" action="search">x</part></part>', 'A button cannot stand inside another button.'],
+    ['<part name="progress" value="{server.name}"/>', '{server.name} is not a percentage.'],
+    [`${'<div>'.repeat(40)}`, 'Elements are nested more than 16 deep.'],
+    ['<p>x</p>'.repeat(700), 'There are more than 600 elements.'],
+  ])('explains %s', (source, message) => {
+    const { messages } = checkTemplate(source, 'page.home');
+    expect(messages.map((entry) => entry.message)).toContain(message);
+    expect(messages.every(({ fix, line }) => fix && line === 1)).toBe(true);
+  });
+
+  it('says when a shell would lock people in', () => {
+    const { messages } = checkTemplate('<div>Hello</div>', 'shell');
+    expect(messages.filter(({ level }) => level === 'error').map(({ message }) => message)).toEqual([
+      'The slot "windows" is missing.',
+      'This shell has no way to open the pages of Orbis.',
+    ]);
+  });
+
+  it('never offers markup as text', () => {
+    expect(checkTemplate('<p>&lt;b&gt; {server.name}</p>', 'page.home').nodes).toEqual([
+      { type: 'element', tag: 'p', children: [{ type: 'text', text: ['<b> ', { value: 'server.name' }] }] },
+    ]);
+  });
+
+  it('gives lines inside longer text', () => {
+    expect(checkTemplate('<p>one\n two {nothing}</p>', 'page.home').messages[0]).toMatchObject({ line: 2, column: 6 });
+  });
+});
+
+describe('theme.json', () => {
+  it('needs four values', () => {
+    expect(checkManifest('{}', 'theme').messages.map(({ message }) => message)).toEqual([
+      '"api" is missing.',
+      '"id" is missing.',
+      '"version" is missing.',
+      '"name" is missing.',
+    ]);
+    expect(checkManifest(minimal, 'theme')).toMatchObject({ messages: [], manifest: { id: 'plain', presentation: {} } });
+  });
+
+  it('points to the line and suggests the name', () => {
+    const { messages } = checkManifest(
+      '{\n  "api": 1, "id": "x", "name": "X", "version": "1.0.0",\n  "tokens": {\n    "acent": "#fff"\n  }\n}',
+      'theme',
+    );
+    expect(messages).toMatchObject([{ line: 4, column: 5, fix: 'Did you mean "accent"?' }]);
+  });
+
+  it.each([
+    ['{ "api": 1 "id": "x" }', 'A comma is missing before this.'],
+    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for a newer Orbis (api 2, here 1).'],
+    ['{ "api": 1, "id": "default", "name": "X", "version": "1.0.0" }', '"default" is a name Orbis uses itself.'],
+    ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "website": "javascript:alert(1)" }', 'This is not a web address.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "tokens": { "accent": "red;}" } }', '"accent" is not a colour.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "presentation": { "pages": "windows" } }', '"pages" cannot be "windows".'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "sounds": { "navigation": "http://x/a.mp3" } }', 'This is not a file in assets.'],
+  ])('explains %s', (source, message) => {
+    expect(checkManifest(source, 'theme').messages.map((entry) => entry.message)).toContain(message);
+  });
+
+  it('accepts one choice per page', () => {
+    const source = JSON.stringify({ ...JSON.parse(minimal), presentation: { pages: 'window', categories: { settings: 'windows', home: 'icons' } } });
+    expect(checkManifest(source, 'theme')).toMatchObject({
+      messages: [],
+      manifest: { presentation: { categories: { settings: 'windows', home: 'icons' } } },
+    });
+  });
+});
+
+describe('a whole folder', () => {
+  it('works with five lines', () => {
+    expect(folder({ 'theme.json': minimal, 'theme.css': '[part="button"] { border-radius: 0 }' })).toMatchObject({
+      ok: true,
+      messages: [],
+      kind: 'theme',
+    });
+  });
+
+  it('connects files with each other', () => {
+    const checked = folder({
+      'theme.json': minimal,
+      'theme.css': '.logo { background: url(assets/logo.png) } .lgo { color: red }',
+      'templates/page.home.html': '<div class="logo">x</div>',
+      'assets/logo.png': png(),
+      'assets/spare.png': png(),
+    });
+    expect(checked.assets).toEqual(['assets/logo.png']);
+    expect(checked.messages.map(({ file, message }) => `${file} ${message}`)).toEqual([
+      'assets/spare.png Nothing uses this file.',
+      'theme.css No template in this folder uses class="lgo".',
+    ]);
+  });
+
+  it.each([
+    [{ 'run.js': 'alert(1)' }, 'Orbis does not use this file.'],
+    [{ 'assets/a.svg': '<svg onload="alert(1)"/>' }, 'Files of the type .svg are not allowed.'],
+    [{ 'assets/a.png': '<html>' }, 'This is not a .png file.'],
+    [{ 'assets/a.png': png(60000, 60000) }, 'This picture is 60000 × 60000 pixels.'],
+    [{ 'assets/../a.png': png() }, 'The name of this file cannot be used.'],
+    [{ 'assets/a.png': new Uint8Array(9 * 1024 * 1024) }, 'This file is larger than 8 MB.'],
+  ])('refuses %#', (files, message) => {
+    const checked = folder({ 'theme.json': minimal, ...files });
+    expect(checked.ok).toBe(false);
+    expect(checked.messages.map((entry) => entry.message)).toContain(message);
+  });
+
+  it('checks a widget with the same rules', () => {
+    const checked = folder({
+      'widget.json': JSON.stringify({ api: 1, id: 'load', name: 'Load', version: '1.0.0', sizes: ['bar', 'small'], data: ['cpu.percent'] }),
+      'template.html': '<p class="value">{cpu.percent}</p><part name="progress" value="{cpu.percent}"/>',
+      'widget.css': '.value { font-weight: 700 }',
+    });
+    expect(checked).toMatchObject({ ok: true, messages: [], kind: 'widget', manifest: { sizes: ['bar', 'small'] } });
+    expect(checked.css).toContain('[data-widget="load"]');
+  });
+});
+
+describe('the contract', () => {
+  it('mentions every public name in the reference', () => {
+    const text = referenceText();
+    for (const name of [parts, modules, data, lists, actions, tokens, sounds].flatMap((group) => Object.keys(group))) expect(text).toContain(name);
+  });
+
+  it('follows renamed names from the version a folder was written for', () => {
+    const table = [
+      { api: 2, kind: 'part' as const, from: 'bar', to: 'taskbar' },
+      { api: 3, kind: 'part' as const, from: 'taskbar', to: 'dock' },
+    ];
+    expect(currentName('part', 'bar', 1, table)).toBe('dock');
+    expect(currentName('part', 'taskbar', 2, table)).toBe('dock');
+    expect(currentName('part', 'taskbar', 3, table)).toBe('taskbar');
+  });
+});
