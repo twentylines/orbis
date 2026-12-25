@@ -328,6 +328,15 @@ describe('persistent lifecycle history', () => {
     expect(restarted.tasks.filter(({ status }) => status === 'queued')).toHaveLength(300);
   });
 
+  it('does not bring a finished task back that was dropped in the meantime', async () => {
+    const service = new TasksService(config, logger);
+    const gone = event();
+    await service.setCancellable(gone, false);
+    await service.cancelling(gone);
+    await service.unconfirmed(gone);
+    expect((await service.read()).tasks).toEqual([]);
+  });
+
   it('only says that a task is saved once it would survive a power loss', async () => {
     const service = new TasksService(config, logger);
     const synced = vi.spyOn(directorySync, 'syncDirectory');

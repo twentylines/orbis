@@ -14,7 +14,7 @@ import { appStoreLockKey } from '@/modules/app-stores/app-store-lock';
 import { ConflictException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
-import { AppsRepository, type InstallAppReservation } from '../../apps/apps.repository';
+import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -32,15 +32,10 @@ import { resetInstallReceipt } from '../services/install-recovery-review.service
 import { AppJobService } from '../services/app-job.service';
 import { StatusManagerService } from '../services/status-manager.service';
 import { AppStateHandler } from './app-state.handler';
-import type { HandlerResult } from './app-state.handler';
+import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 
-export type InstallAppParams = {
-  form: unknown;
-  skipRun?: boolean;
-  requireNew?: boolean;
-  requestId?: string;
-};
+export type InstallAppParams = RequestOrigin & { form: unknown; skipRun?: boolean; requireNew?: boolean };
 
 const sameReservation = (row: InstallAppReservation, app: InstallAppReservation) =>
   row.id === app.id && row.createdAt === app.createdAt && row.version === app.version;
@@ -79,6 +74,7 @@ export class InstallAppHandler {
     if (!release) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     let releaseApp: (() => void) | undefined;
     const requestId = params?.requestId ?? randomUUID();
+    const origin = params?.pairing ? { pairing: params.pairing } : {};
     try {
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before installing or starting this app.');
@@ -90,10 +86,10 @@ export class InstallAppHandler {
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
       const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
-      if (!createdApp) return await this.appState.start(appUrn, params?.requestId ? { requestId } : undefined);
+      if (!createdApp) return await this.appState.start(appUrn, { requestId, ...origin });
 
       const finished = this.appEventsQueue
-        .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun } })
+        .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun }, ...origin })
         .catch(() => ({ success: false, message: 'The app install outcome could not be confirmed.' }))
         .then(async (result) => {
           const { success, message } = result;
@@ -310,6 +306,8 @@ export class InstallAppHandler {
           enableAuth,
           localSubdomain,
           maxBackups,
+          // It can be a draft that was never installed, although it no longer looks like one.
+          ...(appStoreId === '_user' && !app.migrationsBaselined ? { createdAt: newInstallation(app) } : {}),
         });
         return undefined;
       }

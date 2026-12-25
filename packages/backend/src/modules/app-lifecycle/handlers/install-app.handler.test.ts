@@ -405,6 +405,21 @@ it('preserves a provisional hold if the draft reservation reply is lost', async 
   await expect(f.handler.requireNoInstallHold(f.urn)).rejects.toThrow(/still being installed|did not finish/);
 });
 
+it.each([true, false])(
+  'gives a custom app that may only be a draft a new identity when it is installed, baselined=%s',
+  async (migrationsBaselined) => {
+    const f = savedDraftFixture();
+    const row = { ...f.row(), status: 'stopped' as const, createdAt: 5, migrationsBaselined };
+    f.appRepository.getAppByUrn.mockResolvedValue(row);
+    f.appState.start.mockResolvedValue({ requestId: 'id', finished: Promise.resolve() });
+    await f.handler.execute(f.urn, { form: {}, pairing: 'lasting' });
+    const [, change] = f.appRepository.updateAppById.mock.lastCall ?? [];
+    if (migrationsBaselined) expect(change).not.toHaveProperty('createdAt');
+    else expect(change?.createdAt).toBeGreaterThan(5);
+    expect(f.appState.start).toHaveBeenCalledExactlyOnceWith(f.urn, expect.objectContaining({ pairing: 'lasting' }));
+  },
+);
+
 it('does not reinstall an existing migrated custom app as an uninstalled draft', async () => {
   const f = savedDraftFixture();
   f.appRepository.getAppByUrn.mockResolvedValue({ ...f.row(), migrationsBaselined: true });

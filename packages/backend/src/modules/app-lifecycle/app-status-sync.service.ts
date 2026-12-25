@@ -6,7 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
-import { AppsRepository } from '../apps/apps.repository';
+import { AppsRepository, newInstallation } from '../apps/apps.repository';
 import type { AppStatus } from '@/core/database/drizzle/types';
 import { SystemEventsQueue } from '../queue/entities/system-events';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -99,7 +99,8 @@ export class AppStatusSyncService {
         // proposed change needs the durable job and row checks under lock.
         const dockerStatus = dockerStatusMap.get(appUrn);
         const newStatus: AppStatus = dockerStatus && dockerStatus.running === dockerStatus.total ? 'running' : 'stopped';
-        if (app.status === newStatus) continue;
+        // A custom app that is not installed has no containers.
+        if (app.status === newStatus || (app.status === 'missing' && !dockerStatus)) continue;
 
         const release = await this.mutex.acquire(appUrn);
         try {
@@ -144,7 +145,10 @@ export class AppStatusSyncService {
               continue;
             }
           } else {
-            await this.appRepository.updateAppById(app.id, { status: newStatus });
+            await this.appRepository.updateAppById(app.id, {
+              status: newStatus,
+              ...(app.status === 'missing' ? { createdAt: newInstallation(app) } : {}),
+            });
           }
           this.sseService.emit('app', { event: 'status_change', appUrn, appStatus: newStatus });
           this.logger.info(`Synced ${appUrn}: '${app.status}' -> '${newStatus}'`);

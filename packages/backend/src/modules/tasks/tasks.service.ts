@@ -129,14 +129,16 @@ export class TasksService implements OnModuleInit {
     }
   }
 
-  private async change(event: TaskEvent, update: (task: TaskRecord) => void, requireStarted = false) {
+  private async change(event: TaskEvent, update: (task: TaskRecord) => void, only?: 'known' | 'started') {
     await this.load();
     this.writes = this.writes
       .catch(() => undefined)
       .then(async () => {
         let task = this.tasks.find((item) => item.id === event.requestId);
+        // It can have been finished and dropped in the meantime.
+        if (only && !task) return;
         if (
-          requireStarted &&
+          only === 'started' &&
           (!task ||
             !task.startedAt ||
             !['running', 'cancelling', 'unconfirmed'].includes(task.status) ||
@@ -208,7 +210,7 @@ export class TasksService implements OnModuleInit {
         task.phase = phase;
         task.updatedAt = new Date().toISOString();
       },
-      true,
+      'started',
     );
   }
 
@@ -247,9 +249,13 @@ export class TasksService implements OnModuleInit {
   }
 
   setCancellable(event: TaskEvent, value: boolean) {
-    return this.change(event, (task) => {
-      task.cancellable = value && ['queued', 'running', 'unconfirmed'].includes(task.status);
-    });
+    return this.change(
+      event,
+      (task) => {
+        task.cancellable = value && ['queued', 'running', 'unconfirmed'].includes(task.status);
+      },
+      'known',
+    );
   }
 
   /** What an earlier process queued only waits as long as the queue still has it. */
@@ -266,21 +272,29 @@ export class TasksService implements OnModuleInit {
   }
 
   requeue(task: TaskRecord) {
-    return this.change({ requestId: task.id, appUrn: task.appUrn, command: task.action }, (current) => {
-      if (!neverStarted(current)) return;
-      current.status = 'queued';
-      current.cancellable = true;
-      current.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      { requestId: task.id, appUrn: task.appUrn, command: task.action },
+      (current) => {
+        if (!neverStarted(current)) return;
+        current.status = 'queued';
+        current.cancellable = true;
+        current.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
   cancelling(event: TaskEvent) {
-    return this.change(event, (task) => {
-      if (!active.has(task.status)) return;
-      this.transition(task, 'cancelling');
-      task.cancellable = false;
-      task.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      event,
+      (task) => {
+        if (!active.has(task.status)) return;
+        this.transition(task, 'cancelling');
+        task.cancellable = false;
+        task.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
   cancelled(event: TaskEvent) {
@@ -293,11 +307,15 @@ export class TasksService implements OnModuleInit {
   }
 
   unconfirmed(event: TaskEvent) {
-    return this.change(event, (task) => {
-      if (!active.has(task.status)) return;
-      this.transition(task, 'unconfirmed');
-      task.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      event,
+      (task) => {
+        if (!active.has(task.status)) return;
+        this.transition(task, 'unconfirmed');
+        task.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
   interrupt(event: TaskEvent, failure?: TaskFailure) {

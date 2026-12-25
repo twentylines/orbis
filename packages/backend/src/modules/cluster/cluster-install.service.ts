@@ -12,6 +12,7 @@ import { AppsRepository } from '../apps/apps.repository';
 import { AppsService } from '../apps/apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
+import type { RequestOrigin } from '../app-lifecycle/handlers/app-state.handler';
 import { appFormSchema } from '../app-lifecycle/dto/app-lifecycle.dto';
 
 const baseFields = new Set([
@@ -188,11 +189,11 @@ export class ClusterInstallService {
     return parsed;
   }
 
-  async install(payload: Record<string, unknown>, requestId?: string) {
+  async install(payload: Record<string, unknown>, origin?: RequestOrigin) {
     const { urn, info } = await this.resolve(payload);
     const form = this.form(info, payload.form);
     try {
-      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true, requestId });
+      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true, ...origin });
       return { ...result, urn, accepted: true as const };
     } catch (error) {
       if (error instanceof ConflictException) return { accepted: false as const, message: error.message };

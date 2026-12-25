@@ -71,7 +71,7 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
     private readonly logger: LoggerService,
     private readonly state: ClusterStateService,
   ) {
-    this.lifecycle.refuseRequests((id) => this.outdated(id));
+    this.lifecycle.checkPairings((pairing) => this.outdated(pairing));
   }
 
   onApplicationBootstrap() {
@@ -141,7 +141,7 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
     });
     if (known) return;
     try {
-      await this.carryOut(id, command);
+      await this.carryOut(id, command, pairing);
     } catch (error) {
       const refused = refusal(error, command);
       this.logger.warn(`The admin server asked to ${command.action} ${command.urn}, which was refused: ${refused}`);
@@ -153,19 +153,18 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
   }
 
   /** A request can wait in the queue for longer than its pairing lasts. */
-  private async outdated(id: string) {
-    await this.queue;
-    const entry = await this.load().then(
-      (ledger) => ledger?.requests.find((request) => request.id === id),
-      (error) => void this.logger.warn('The requests of the admin server could not be read. This server goes on with its own.', error),
-    );
-    if (!entry) return undefined;
-    const { id: memberId, admin } = await this.state.read();
-    if (admin && entry.pairing === pairingId(admin.id, memberId, admin.secret)) return undefined;
-    return 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
+  private async outdated(pairing: string) {
+    try {
+      const { id, admin } = await this.state.read();
+      if (admin && pairing === pairingId(admin.id, id, admin.secret)) return undefined;
+      return 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
+    } catch (error) {
+      this.logger.error('The pairing with the admin server could not be read.', error);
+      return 'This server could not read whether it is still paired with the server that asked for this, so nothing was changed.';
+    }
   }
 
-  private async carryOut(requestId: string, command: ClusterAppCommand) {
+  private async carryOut(requestId: string, command: ClusterAppCommand, pairing: string) {
     const { action, urn: appUrn } = command;
     if ((await this.tasks.read()).tasks.some(({ id }) => id === requestId)) throw new ConflictException('This request is already in use.');
     const app = await this.apps.getAppByUrn(appUrn);
@@ -178,20 +177,20 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
     this.logger.info(`The admin server asked to ${action} ${appUrn}`);
     switch (command.action) {
       case 'install': {
-        const result = await this.installs.install({ urn: appUrn, form: command.form }, requestId);
+        const result = await this.installs.install({ urn: appUrn, form: command.form }, { requestId, pairing });
         if (!result.accepted) throw new ConflictException(result.message);
         return;
       }
       case 'start':
-        return this.lifecycle.startApp({ appUrn, requestId, installation: command.installation });
+        return this.lifecycle.startApp({ appUrn, requestId, pairing, installation: command.installation });
       case 'stop':
-        return this.lifecycle.stopApp({ appUrn, requestId, installation: command.installation });
+        return this.lifecycle.stopApp({ appUrn, requestId, pairing, installation: command.installation });
       case 'restart':
-        return this.lifecycle.restartApp({ appUrn, requestId, installation: command.installation });
+        return this.lifecycle.restartApp({ appUrn, requestId, pairing, installation: command.installation });
       case 'update':
-        return this.lifecycle.updateApp({ appUrn, performBackup: true, requestId, installation: command.installation });
+        return this.lifecycle.updateApp({ appUrn, performBackup: true, requestId, pairing, installation: command.installation });
       case 'uninstall':
-        return this.lifecycle.uninstallApp({ appUrn, removeBackups: command.removeBackups, requestId, installation: command.installation });
+        return this.lifecycle.uninstallApp({ appUrn, removeBackups: command.removeBackups, requestId, pairing, installation: command.installation });
     }
   }
 

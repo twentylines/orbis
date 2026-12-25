@@ -8,14 +8,11 @@ import { AppsRepository } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue } from '../../queue/entities/app-events';
 import { StatusManagerService } from '../services/status-manager.service';
-import type { HandlerResult } from './app-state.handler';
+import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 import { AppJobService, type JobEvent } from '../services/app-job.service';
 
-export type UpdateAppParams = {
-  performBackup: boolean;
-  requestId?: string;
-};
+export type UpdateAppParams = RequestOrigin & { performBackup: boolean };
 
 @Injectable()
 export class UpdateAppHandler {
@@ -48,7 +45,8 @@ export class UpdateAppHandler {
     }
 
     const requestId = params?.requestId ?? randomUUID();
-    const event: JobEvent = { command: 'update', appUrn, requestId, form: app.config, performBackup, jobVersion: 1 };
+    const pairing = params?.pairing ? { pairing: params.pairing } : {};
+    const event: JobEvent = { command: 'update', appUrn, requestId, form: app.config, performBackup, jobVersion: 1, ...pairing };
     await this.jobs.admit(event, app);
     try {
       await this.statusManager.transitionTo(app.id, appUrn, 'updating');

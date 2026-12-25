@@ -108,7 +108,7 @@ export class ClusterService {
     if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
-    if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload));
+    if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload), pairing);
     throw new BadRequestException('Unsupported cluster request.');
   }
 
@@ -211,16 +211,16 @@ export class ClusterService {
     }
   }
 
-  private async localCommand(action: string, payload: Record<string, unknown>) {
+  private async localCommand(action: string, payload: Record<string, unknown>, pairing?: string) {
     switch (action) {
       case 'install-app':
-        return this.installs.install(payload);
+        return this.installs.install(payload, { pairing });
       case 'update-apps': {
         const apps = await this.lifecycle.getAppsWithAvailableUpdates();
         const results: { urn: string; accepted: boolean }[] = [];
         for (const { info } of apps) {
           try {
-            await this.lifecycle.updateApp({ appUrn: castAppUrn(info.urn), performBackup: true });
+            await this.lifecycle.updateApp({ appUrn: castAppUrn(info.urn), performBackup: true, pairing });
             results.push({ urn: info.urn, accepted: true });
           } catch {
             results.push({ urn: info.urn, accepted: false });

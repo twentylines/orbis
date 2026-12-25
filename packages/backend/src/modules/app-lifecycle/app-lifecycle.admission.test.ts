@@ -139,9 +139,8 @@ describe('a request that must not begin any more', () => {
   };
 
   it.each(['start', 'uninstall', 'install', 'update'])('gives back what a waiting %s had reserved', async (command) => {
-    const data = event(command, command === 'update' ? { jobVersion: 1 } : {});
-    const refusal = vi.fn(async (id: string) => (id === data.requestId ? reason : undefined));
-    service.refuseRequests(refusal);
+    const data = event(command, { pairing: 'ended', ...(command === 'update' ? { jobVersion: 1 } : {}) });
+    service.checkPairings(async (pairing) => (pairing === 'ended' ? reason : undefined));
     const { begin, result } = await invoke(data);
     expect(result).toEqual({ success: false, statePreserved: true, message: reason });
     expect(begin).not.toHaveBeenCalled();
@@ -155,9 +154,30 @@ describe('a request that must not begin any more', () => {
 
   it('is finished all the same once it had begun', async () => {
     const refusal = vi.fn(async () => reason);
-    service.refuseRequests(refusal);
-    expect((await invoke(event('stop'), true)).begin).toHaveBeenCalledOnce();
+    service.checkPairings(refusal);
+    expect((await invoke(event('stop', { pairing: 'ended' }), true)).begin).toHaveBeenCalledOnce();
     expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it('never keeps what this server asked for itself from beginning', async () => {
+    const refusal = vi.fn(async () => reason);
+    service.checkPairings(refusal);
+    expect((await invoke(event('stop'))).begin).toHaveBeenCalledOnce();
+    expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it('is refused as long as nobody can check its pairing', async () => {
+    expect((await invoke(event('stop', { pairing: 'any' }))).result).toMatchObject({ success: false });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['start', 'stop', 'restart', 'uninstall'] as const)('carries its pairing through the queue: %s', async (action) => {
+    const params = { appUrn: urn, requestId: randomUUID(), pairing: 'lasting', removeBackups: false };
+    await service[`${action}App`](params);
+    expect(queue.publish).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: params.requestId, pairing: 'lasting' }));
+    expect(appEventSchema.assert(queue.publish.mock.lastCall?.[0])).toMatchObject({ pairing: 'lasting' });
+    await request(action);
+    expect(appEventSchema.assert(queue.publish.mock.lastCall?.[0])).not.toHaveProperty('pairing');
   });
 
   it('leaves the app in the state that it had', async () => {

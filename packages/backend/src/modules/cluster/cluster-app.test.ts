@@ -148,7 +148,7 @@ beforeEach(async () => {
   lifecycle.restartApp.mockImplementation(accept('restart'));
   lifecycle.updateApp.mockImplementation(accept('update'));
   lifecycle.uninstallApp.mockImplementation(accept('uninstall'));
-  installs.install.mockImplementation(async (_payload, id) => ({ ...(await accept('install')({ requestId: id })), urn, accepted: true }));
+  installs.install.mockImplementation(async (_payload, origin) => ({ ...(await accept('install')(origin ?? {})), urn, accepted: true }));
   inventory.getInstalledApps.mockResolvedValue([]);
   wire = deliver;
   vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => wire(body as Body, headers as Body) as Promise<never>);
@@ -168,7 +168,13 @@ describe('an app command for a paired server', () => {
       displayName: 'Photos',
       server: { id: memberId, name: 'Attic', pairing: expect.any(String) },
     });
-    expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: urn, performBackup: true, requestId: task.id, installation });
+    expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({
+      appUrn: urn,
+      performBackup: true,
+      requestId: task.id,
+      pairing: task.server?.pairing,
+      installation,
+    });
 
     await memberTasks.start(event(task.id, 'update'));
     await memberTasks.progress(event(task.id, 'update'), 'pulling_images');
@@ -349,9 +355,11 @@ describe('a server that is paired again', () => {
 
   it('begins nothing any more that was still waiting there from the pairing before', async () => {
     await run();
-    const { id } = await only();
-    const refusal = () => lifecycle.refuseRequests.mock.lastCall?.[0](id);
+    const { pairing } = lifecycle.startApp.mock.lastCall?.[0] ?? {};
+    expect(pairing).toBe((await only()).server?.pairing);
+    const refusal = () => lifecycle.checkPairings.mock.lastCall?.[0](pairing as string);
     expect(await refusal()).toBeUndefined();
+    await fs.writeFile(ledger(), 'damaged');
     await member.leave();
     expect(await refusal()).toContain('no longer paired in the same way');
     await joinCluster(member, { id: (await admin.read()).id, name: 'Hades', secret });
@@ -359,9 +367,20 @@ describe('a server that is paired again', () => {
     await pairAgain();
     await startMember();
     expect(await refusal()).toContain('nothing was changed');
-    expect(await lifecycle.refuseRequests.mock.lastCall?.[0](randomUUID())).toBeUndefined();
-    await fs.chmod(ledger(), 0o644);
-    expect(await lifecycle.refuseRequests.mock.lastCall?.[0](randomUUID())).toBeUndefined();
+    await fs.writeFile(path.join(roots[1] as string, 'state', 'cluster.json'), 'damaged');
+    await startMember();
+    expect(await refusal()).toContain('could not read whether it is still paired');
+  });
+
+  it.each([
+    ['install-app', { urn, form: {} }],
+    ['update-apps', {}],
+  ])('marks what an older admin server asks for with its pairing as well: %s', async (command, payload) => {
+    lifecycle.getAppsWithAvailableUpdates.mockResolvedValue(fromAny([{ info: { urn } }]));
+    await admin.send(memberId, { action: 'command', command, payload });
+    const pairing = pairingId((await admin.read()).id, memberId, secret);
+    if (command === 'install-app') expect(installs.install).toHaveBeenCalledExactlyOnceWith(payload, { pairing });
+    else expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: urn, performBackup: true, pairing });
   });
 
   it('does not answer for requests of the pairing before', async () => {
@@ -478,7 +497,13 @@ describe('uninstalling from a paired server', () => {
   it.each([true, false])('passes on whether the backups go as well: %s', async (removeBackups) => {
     expect(await run('uninstall', { removeBackups })).toMatchObject({ accepted: true });
     const { id } = await only();
-    expect(lifecycle.uninstallApp).toHaveBeenCalledExactlyOnceWith({ appUrn: urn, removeBackups, requestId: id, installation });
+    expect(lifecycle.uninstallApp).toHaveBeenCalledExactlyOnceWith({
+      appUrn: urn,
+      removeBackups,
+      requestId: id,
+      pairing: expect.any(String),
+      installation,
+    });
     await memberTasks.finish(event(id, 'uninstall'), true);
     unfinished.delete(id);
     apps.getAppByUrn.mockResolvedValue(undefined);
@@ -570,7 +595,7 @@ describe('installing on a paired server', () => {
   it('is followed to its real end, and keeps the submitted values out of every record', async () => {
     expect(await install()).toMatchObject({ accepted: true, followed: true });
     const { id } = await only();
-    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, id);
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, { requestId: id, pairing: expect.any(String) });
     await memberTasks.start(event(id, 'install'));
     await memberTasks.finish(event(id, 'install'), false, { error: 'The image could not be downloaded.' });
     unfinished.delete(id);
@@ -591,7 +616,7 @@ describe('installing on a paired server', () => {
     installs.context.mockResolvedValue(fromAny({ info: { urn } }));
     expect(await service.command(memberId, 'install-app', { ...source, form })).toMatchObject({ accepted: true, followed: true, urn });
     expect(installs.context).toHaveBeenCalledExactlyOnceWith(source);
-    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, (await only()).id);
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, { requestId: (await only()).id, pairing: expect.any(String) });
 
     installs.context.mockRejectedValue(new ConflictException('The app’s store is not enabled on the selected server.'));
     await expect(service.command(memberId, 'install-app', { ...source, form })).rejects.toThrow('store is not enabled');

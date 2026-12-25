@@ -20,7 +20,7 @@ import { AppsService } from '../apps/apps.service';
 import { getMigrationProjectName } from '../backups/runtipi-recovery';
 import { AppEventsQueue, type AppEvent, type appEventResultSchema } from '../queue/entities/app-events';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
-import { InstallAppHandler } from './handlers/install-app.handler';
+import { InstallAppHandler, type InstallAppParams } from './handlers/install-app.handler';
 import { AppStateHandler } from './handlers/app-state.handler';
 import { UpdateAppHandler } from './handlers/update-app.handler';
 import { UpdateConfigHandler } from './handlers/update-config.handler';
@@ -30,7 +30,7 @@ import { failureReason, type TaskFailure } from '../tasks/task-failure';
 import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
 import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
-import type { HandlerResult } from './handlers/app-state.handler';
+import type { HandlerResult, RequestOrigin } from './handlers/app-state.handler';
 import type { QueueDelivery } from '../queue/pg-queue';
 
 type Delivery = Partial<Pick<QueueDelivery, 'redelivered' | 'begin' | 'checkpoint' | 'saveCheckpoint'>>;
@@ -50,7 +50,8 @@ export const hasAvailableUpdate = ({ app, metadata }: Updatable) =>
 
 /** The installation that an action was meant for. The same app installed again is another one. */
 export type AppInstallation = Pick<App, 'id' | 'createdAt'>;
-type Asked = { appUrn: AppUrn; requestId?: string; installation?: AppInstallation };
+type Asked = RequestOrigin & { appUrn: AppUrn; installation?: AppInstallation };
+const originOf = ({ requestId, pairing }: RequestOrigin): RequestOrigin => ({ requestId, pairing });
 
 @Injectable()
 export class AppLifecycleService {
@@ -58,7 +59,7 @@ export class AppLifecycleService {
   private readonly failedInstalls = new Map<AppUrn, { requestId: string; form: AppEvent['form'] }>();
   private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
   private readonly publishing = new Set<string>();
-  private refusal?: (requestId: string) => Promise<string | undefined>;
+  private pairingRefusal: (pairing: string) => Promise<string | undefined> = async () => 'This server cannot check its pairing.';
 
   constructor(
     private readonly logger: LoggerService,
@@ -81,9 +82,9 @@ export class AppLifecycleService {
     this.appEventsQueue.onEvent((data, reply, delivery) => this.invokeCommand(data, reply, delivery));
   }
 
-  /** Asked right before a request begins. An answer says why it must not begin any more. */
-  refuseRequests(refusal: (requestId: string) => Promise<string | undefined>) {
-    this.refusal = refusal;
+  /** Asked right before a request of a paired server begins. An answer says why it must not begin any more. */
+  checkPairings(refusal: (pairing: string) => Promise<string | undefined>) {
+    this.pairingRefusal = refusal;
   }
 
   async invokeCommand(
@@ -130,7 +131,7 @@ export class AppLifecycleService {
     const matches = !previous || (previous.appUrn === data.appUrn && previous.action === data.command);
     const fresh = !redelivered && neverStarted(previous);
     // What had already begun is finished in any case.
-    const refusal = redelivered ? undefined : await this.refusal?.(data.requestId);
+    const refusal = !redelivered && 'pairing' in data && data.pairing ? await this.pairingRefusal(data.pairing) : undefined;
     if (refusal) return this.withdraw(data, refusal);
     if (await hasPendingDockerAdoption(DATA_DIR, data.appUrn)) {
       return this.refuse(data, 'Finish the pending Docker adoption first.', { operationBlocked: true, statePreserved: true });
@@ -532,11 +533,11 @@ export class AppLifecycleService {
   }
 
   async startApp(params: Asked & { skipPull?: boolean }) {
-    const { appUrn, skipPull, requestId } = params;
-    return this.admitAppRequest(params, 'start', () => this.appState.start(appUrn, { skipPull, requestId }));
+    const { appUrn, skipPull } = params;
+    return this.admitAppRequest(params, 'start', () => this.appState.start(appUrn, { skipPull, ...originOf(params) }));
   }
 
-  async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; requestId?: string; userId?: number }) {
+  async installApp(params: InstallAppParams & { appUrn: AppUrn; userId?: number }) {
     const { appUrn, userId, ...rest } = params;
     const accepted = this.accepted(await withAppChange(appUrn, () => this.installAppHandler.execute(appUrn, rest), 'install'));
     this.installers.set(appUrn, { requestId: accepted.requestId, userId });
@@ -544,16 +545,16 @@ export class AppLifecycleService {
   }
 
   public async stopApp(params: Asked) {
-    return this.admitAppRequest(params, 'stop', () => this.appState.stop(params.appUrn, params.requestId), true);
+    return this.admitAppRequest(params, 'stop', () => this.appState.stop(params.appUrn, originOf(params)), true);
   }
 
   public async restartApp(params: Asked & { skipPull?: boolean }) {
-    return this.admitAppRequest(params, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, params.requestId));
+    return this.admitAppRequest(params, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, originOf(params)));
   }
 
   public async uninstallApp(params: Asked & { removeBackups: boolean }) {
-    const { appUrn, removeBackups, requestId } = params;
-    return this.admitAppRequest(params, 'uninstall', () => this.appState.uninstall(appUrn, removeBackups, requestId), true);
+    const { appUrn, removeBackups } = params;
+    return this.admitAppRequest(params, 'uninstall', () => this.appState.uninstall(appUrn, removeBackups, originOf(params)), true);
   }
 
   /** Only installed Orbis rows can enter a reset. Never discover targets by enumerating Docker or storage. */
@@ -642,8 +643,8 @@ export class AppLifecycleService {
   }
 
   public async updateApp(params: Asked & { performBackup: boolean }) {
-    const { appUrn, performBackup, requestId } = params;
-    return this.admitAppRequest(params, 'update', () => this.updateAppHandler.execute(appUrn, { performBackup, requestId }));
+    const { appUrn, performBackup } = params;
+    return this.admitAppRequest(params, 'update', () => this.updateAppHandler.execute(appUrn, { performBackup, ...originOf(params) }));
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {

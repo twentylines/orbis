@@ -97,7 +97,7 @@ it('queues only apps admitted by the shared bulk update selection and retains ba
     failed: 0,
     results: [{ urn: info.urn, accepted: true }],
   });
-  expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: info.urn, performBackup: true });
+  expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: info.urn, performBackup: true, pairing: 'pairing' });
 });
 
 it('renews remote sampling only after peer authentication and valid monitoring parameters', async () => {
