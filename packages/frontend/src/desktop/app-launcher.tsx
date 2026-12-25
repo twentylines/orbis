@@ -1,3 +1,4 @@
+import { discardThen } from './open-pages';
 import { endDesktopSessionEvent } from '@/components/startup/auth-session-navigation';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import {
@@ -53,13 +54,15 @@ export const useOpenedApps = () => useContext(OpenedAppsContext);
 export const useAppLauncher = () => useContext(AppLauncherContext);
 export const MinimizedApps = () => useContext(AppTrayContext);
 
-export function AppLauncherProvider({ children }: PropsWithChildren) {
+/** `workspace` keeps every app in one place, for desktops that do not change when another page is shown. */
+export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChildren<{ workspace?: string }>) {
   const access = usePlatformAccess();
   const { restricted, apps, appsPending, appsFailed, status } = access;
   const desktop = useDesktopWindows();
   useIdlePreload(appWindowLayer.preload, desktop);
   const location = useLocation();
-  const section = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
+  const visited = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
+  const section = fixed ?? visited;
   const { preferences, update } = useDesktopPreferences();
   const windowsEnabled = desktop && preferences.appLaunch.mode !== 'tab';
   const latestPreferences = useRef(preferences);
@@ -286,17 +289,19 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                     className="app-tray-close"
                     size="icon"
                     aria-label={`Close ${names}`}
-                    onClick={() => {
-                      const next = minimized[index + 1] ?? minimized[index - 1];
-                      const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
-                      const urns = members.map((item) => item.request.urn);
-                      dispatch({ type: 'remove-group', urns });
-                      for (const urn of urns) {
-                        origins.current.delete(urn);
-                        openers.current.delete(urn);
-                      }
-                      target?.focus({ preventScroll: true });
-                    }}
+                    onClick={() =>
+                      discardThen(requests, () => {
+                        const next = minimized[index + 1] ?? minimized[index - 1];
+                        const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
+                        const urns = members.map((item) => item.request.urn);
+                        dispatch({ type: 'remove-group', urns });
+                        for (const urn of urns) {
+                          origins.current.delete(urn);
+                          openers.current.delete(urn);
+                        }
+                        target?.focus({ preventScroll: true });
+                      })
+                    }
                   >
                     <IconX size={12} stroke={2.6} aria-hidden="true" />
                   </Button>

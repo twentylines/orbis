@@ -9,28 +9,34 @@ export function SentinelStatus({ active, children }: PropsWithChildren<{ active:
   const current = status.isError ? undefined : status.data;
   const state = status.isError ? 'error' : current?.state;
   return (
-    <section className="desktop-updates-card desktop-updates-sentinel" aria-labelledby={heading}>
+    <section part="card" className="desktop-updates-card desktop-updates-sentinel" aria-labelledby={heading}>
       <div className="desktop-sentinel-readings" data-state={state}>
         <div className="desktop-sentinel-product">
           <span className="desktop-updates-artwork">
             <SentinelLogo />
           </span>
           <div className="desktop-sentinel-identity">
-            <h2 id={heading}>Sentinel</h2>
-            <dl>
-              <dt>Version</dt>
-              <dd>{status.isPending ? 'Reading…' : (current?.installedVersion ?? 'Not reported')}</dd>
+            <h2 part="card.title" id={heading}>
+              Sentinel
+            </h2>
+            <dl part="facts">
+              <dt part="facts.name">Version</dt>
+              <dd part="facts.value">{status.isPending ? 'Reading…' : (current?.installedVersion ?? 'Not reported')}</dd>
             </dl>
           </div>
         </div>
         <div className="desktop-sentinel-health">
-          <dl aria-label="Sentinel status">
-            <dt>Status</dt>
-            <dd>
+          <dl part="facts" aria-label="Sentinel status">
+            <dt part="facts.name">Status</dt>
+            <dd part="facts.value">
               {status.isError ? (
-                <span role="alert">{status.error instanceof SentinelStatusError ? status.error.message : 'Sentinel status could not be read.'}</span>
+                <span part="status" data-level="error" role="alert">
+                  {status.error instanceof SentinelStatusError ? status.error.message : 'Sentinel status could not be read.'}
+                </span>
               ) : (
-                <output>{status.isPending ? 'Checking…' : sentinelStatusLabel(current)}</output>
+                <output part="status" {...(status.isPending ? { 'data-status': 'busy' } : undefined)}>
+                  {status.isPending ? 'Checking…' : sentinelStatusLabel(current)}
+                </output>
               )}
             </dd>
           </dl>
@@ -38,9 +44,9 @@ export function SentinelStatus({ active, children }: PropsWithChildren<{ active:
         </div>
       </div>
       {current?.availableVersion ? (
-        <dl className="desktop-sentinel-notice">
-          <dt>Available version</dt>
-          <dd>{current.availableVersion}</dd>
+        <dl part="facts" className="desktop-sentinel-notice">
+          <dt part="facts.name">Available version</dt>
+          <dd part="facts.value">{current.availableVersion}</dd>
         </dl>
       ) : null}
     </section>

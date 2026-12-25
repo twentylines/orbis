@@ -102,11 +102,6 @@
   color-scheme: light;
 }
 
-html[data-orbis-framework] body,
-html[data-orbis-framework] [data-bs-theme] {
-  --orbis-font-ui: var(--orbis-framework-font);
-}
-
 @media (max-width: 1099px), (max-height: 639px) {
   .orbis-theme,
   body:has(.orbis-theme),

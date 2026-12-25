@@ -1,0 +1,195 @@
+.desktop.page-workspace {
+  isolation: auto;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  box-sizing: border-box;
+  height: var(--orbis-tab-height, 100dvh);
+  min-height: 0;
+  overflow: hidden;
+  --orbis-dock-height: 0px;
+  --orbis-dock-bottom: 0px;
+  --orbis-bar-bottom: 0px;
+  --orbis-viewport-lift: 0px;
+}
+.page-window-area {
+  position: relative;
+  min-height: 0;
+}
+.page-window {
+  container: orbis-window / size;
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+  border: 1px solid var(--desktop-line);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+  outline: none;
+}
+.page-window[hidden] {
+  display: none;
+}
+.page-window-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  min-height: 38px;
+  padding: 0 7px 0 12px;
+  color: var(--desktop-chrome-ink);
+  background: var(--desktop-chrome);
+  border-radius: 9px 9px 0 0;
+  touch-action: none;
+  user-select: none;
+}
+.page-window-title h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-window:not([data-active="true"]) .page-window-title h2 {
+  opacity: 0.65;
+}
+.page-window-icon {
+  display: grid;
+}
+.page-window-title button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.page-window-title button:hover {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.page-window-body {
+  container: orbis-window / size;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 0 0 9px 9px;
+}
+.page-window .desktop-main {
+  --desktop-main-top-gap: 0px;
+  --orbis-tab-height: 100cqh;
+  min-height: 0;
+  max-width: none;
+  padding: 0;
+}
+.page-window .desktop-main:has(> .desktop-view-home) {
+  padding: 24px;
+}
+.page-window .desktop-route-page {
+  border-radius: 0;
+}
+.page-window-resize {
+  position: absolute;
+  touch-action: none;
+}
+.page-window-resize:is([data-edge="n"], [data-edge="s"]) {
+  inset-inline: 10px;
+  height: 7px;
+  cursor: ns-resize;
+}
+.page-window-resize:is([data-edge="e"], [data-edge="w"]) {
+  inset-block: 10px;
+  width: 7px;
+  cursor: ew-resize;
+}
+.page-window-resize:is([data-edge="ne"], [data-edge="nw"], [data-edge="se"], [data-edge="sw"]) {
+  width: 14px;
+  height: 14px;
+}
+.page-window-resize[data-edge^="n"] {
+  top: -4px;
+}
+.page-window-resize[data-edge^="s"] {
+  bottom: -4px;
+}
+.page-window-resize[data-edge$="e"] {
+  right: -4px;
+}
+.page-window-resize[data-edge$="w"] {
+  left: -4px;
+}
+.page-window-resize:is([data-edge="nw"], [data-edge="se"]) {
+  cursor: nwse-resize;
+}
+.page-window-resize:is([data-edge="ne"], [data-edge="sw"]) {
+  cursor: nesw-resize;
+}
+.page-taskbar {
+  position: relative;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 46px;
+  padding: 0 12px;
+  color: var(--desktop-chrome-ink);
+  background: var(--desktop-chrome);
+}
+.page-taskbar ul {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.page-taskbar li > button,
+.page-taskbar-tray > button {
+  display: flex;
+  align-items: center;
+  height: 34px;
+  padding: 0 9px;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
+.page-taskbar li > button:hover,
+.page-taskbar li > button[data-active="true"] {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+.page-taskbar-tasks {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+}
+.page-taskbar-tasks button {
+  max-width: 11rem;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.page-taskbar-tray {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+/* A window with one category, or with all of them as icons, has no list beside it at any width. */
+.page-window .settings-workspace[data-compact] .settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.page-window .settings-index {
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+}
+.page-window .settings-index > .settings-search {
+  grid-column: 1 / -1;
+}

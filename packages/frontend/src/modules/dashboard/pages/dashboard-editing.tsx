@@ -2,23 +2,23 @@ import { useContext, useEffect, useRef } from 'react';
 import { IconPin } from '@tabler/icons-react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Switch } from '@/components/ui/Switch/Switch';
-import type { WorkspacePreferences, WidgetId } from '@/desktop/preferences';
+import type { WorkspacePreferences } from '@/desktop/preferences';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { pairedPinIsGone, type ClusterServerApps } from '@/desktop/paired-apps';
 import { maximumHomePins } from '@/desktop/workspace-apps';
+import { homeCards } from '@/modules/widgets/home-cards';
 
-const labels: Record<WidgetId, string> = {
-  applications: 'Applications',
-  activity: 'System status',
-  storage: 'Recent operations',
-  attention: 'Needs attention',
-};
 type EditingProps = {
   workspace: WorkspacePreferences;
   save: (next: WorkspacePreferences) => void;
 };
 
-export function DashboardEditing({ workspace, save, reset }: Pick<EditingProps, 'workspace' | 'save'> & { reset: () => void }) {
+export function DashboardEditing({
+  workspace,
+  save,
+  reset,
+  addWidget,
+}: Pick<EditingProps, 'workspace' | 'save'> & { reset: () => void; addWidget: () => void }) {
   const options = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -48,13 +48,23 @@ export function DashboardEditing({ workspace, save, reset }: Pick<EditingProps, 
         {workspace.order.map((id) => (
           <Switch
             key={id}
-            label={labels[id]}
+            label={homeCards[id].label}
             checked={!workspace.hidden.includes(id)}
             onCheckedChange={(checked) =>
               save({ ...workspace, hidden: checked ? workspace.hidden.filter((item) => item !== id) : [...workspace.hidden, id] })
             }
           />
         ))}
+        <button
+          type="button"
+          className="workspace-reset-layout"
+          onClick={() => {
+            if (options.current) options.current.open = false;
+            addWidget();
+          }}
+        >
+          Add widget
+        </button>
         <button type="button" className="workspace-reset-layout" onClick={reset}>
           Reset layout
         </button>

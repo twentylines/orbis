@@ -21,16 +21,18 @@ const Switch = ({ className, label, id, ...props }: SwitchProps) => {
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: The switch keeps native keyboard handling; hint clicks only suppress label activation.
     <label
+      {...(label != null ? { part: 'form.row' } : undefined)}
+      data-disabled={(label != null && props.disabled) || undefined}
       htmlFor={controlId}
       className={clsx('form-check form-switch form-check-sigle orbis-switch', className)}
       onClick={(event) => {
         if (event.target instanceof Element && event.target.closest('.form-help') && !event.target.closest('button,a')) event.preventDefault();
       }}
     >
-      <SwitchPrimitives.Root id={controlId} aria-labelledby={labelId} className="switch-root" {...props}>
-        <SwitchPrimitives.Thumb className="switch-thumb" />
+      <SwitchPrimitives.Root part="switch" id={controlId} aria-labelledby={labelId} className="switch-root" {...props}>
+        <SwitchPrimitives.Thumb part="switch.thumb" className="switch-thumb" />
       </SwitchPrimitives.Root>
-      <span id={labelId} className="form-check-label text-muted">
+      <span {...(label != null ? { part: 'form.label' } : undefined)} id={labelId} className="form-check-label text-muted">
         {label}
       </span>
     </label>

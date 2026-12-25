@@ -7,6 +7,7 @@ import { Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppFilesManager } from './app-files-manager';
+import { appSettingsRevision } from './app-settings-binding';
 import { AppsRepository } from './apps.repository';
 
 type AppList = Awaited<ReturnType<AppsRepository['getApps']>>;
@@ -147,7 +148,7 @@ export class AppsService {
       ...(repository && { repository }),
     };
 
-    return { app: app ?? null, info, metadata };
+    return { app: app ? { ...app, settingsRevision: appSettingsRevision(app) } : null, info, metadata };
   }
 
   public async getRandomPort(tries = 3): Promise<number> {

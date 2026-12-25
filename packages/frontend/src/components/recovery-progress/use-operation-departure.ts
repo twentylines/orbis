@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import {
@@ -90,6 +91,7 @@ export function useOperationDeparture(job: OperationJob | null | undefined, reco
         }
         reloaded.current = true;
         onReload.current?.(departure.jobId);
+        leaveForGood();
         window.location.assign(claimed ? '/' : `/${operationBootFragment}`);
       },
       reduced || document.documentElement.dataset.orbisEffects === 'low' ? 0 : Math.max(0, operationDepartureMs - (Date.now() - departure.savedAt)),

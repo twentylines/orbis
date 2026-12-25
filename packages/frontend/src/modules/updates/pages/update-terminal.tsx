@@ -16,11 +16,11 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
     if (text && following && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
   }, [text, following]);
   return (
-    <section className="desktop-update-terminal" aria-label="System update output" data-state={state} data-dock-scroll-ignore>
+    <section part="section" className="desktop-update-terminal" aria-label="System update output" data-state={state} data-dock-scroll-ignore>
       <header>
         <div>
           <span className="desktop-terminal-status" aria-hidden="true" />
-          <strong>{live ? 'Live output' : 'Update output'}</strong>
+          <strong part="section.title">{live ? 'Live output' : 'Update output'}</strong>
         </div>
         <div className="desktop-terminal-tools">
           <span>{output?.updatedAt ? new Date(output.updatedAt * 1000).toLocaleTimeString() : live && !text ? 'Waiting for output' : ''}</span>
@@ -31,6 +31,7 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
         </div>
       </header>
       <pre
+        part="log"
         ref={terminal}
         role="log"
         data-dock-scroll-ignore
@@ -56,6 +57,7 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
         </span>
         {following ? null : (
           <button
+            part="button"
             type="button"
             onClick={() => {
               setFollowing(true);

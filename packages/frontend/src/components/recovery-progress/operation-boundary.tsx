@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
@@ -590,13 +591,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   }, []);
   // Leave only once the old workspace is gone, so its unsaved work cannot hold the page.
   useEffect(() => {
-    if (replaced) window.location.replace('/');
+    if (!replaced) return;
+    leaveForGood();
+    window.location.replace('/');
   }, [replaced]);
   const authRoute = pathname === '/login' || pathname === '/reset-password';
   useEffect(() => {
     if (!signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
     const storage = operationContinuityStorage();
     if (storage && readOperationContinuity(storage)?.jobId === startedId.current) clearOperationContinuity(storage);
+    leaveForGood();
     window.location.replace('/login');
   }, [signInRequired, snapshot, authRoute]);
   useEffect(() => {
@@ -846,13 +850,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
         progressContent={
           interrupted && core ? (
-            <dl className="recovery-report">
-              <dt>Last step</dt>
-              <dd>{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
-              <dt>Stop code</dt>
-              <dd>{[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}</dd>
-              <dt>Update ID</dt>
-              <dd>{core.id}</dd>
+            <dl part="facts" className="recovery-report">
+              <dt part="facts.name">Last step</dt>
+              <dd part="facts.value">{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
+              <dt part="facts.name">Stop code</dt>
+              <dd part="facts.value">
+                {[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}
+              </dd>
+              <dt part="facts.name">Update ID</dt>
+              <dd part="facts.value">{core.id}</dd>
             </dl>
           ) : download ? (
             <UpdateDownloadProgress value={download} />

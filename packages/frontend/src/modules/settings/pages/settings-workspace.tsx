@@ -21,6 +21,8 @@ import {
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { DialogVisibilityContext } from '@/components/ui/Dialog/Dialog';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { usePageFrame } from '@/desktop/page-frame';
+import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
 import { useDockBack } from '@/desktop/dock-back';
 import { useDockSections } from '@/desktop/dock-sections';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
@@ -213,6 +215,18 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
   );
 }
 
+export function settingsModules(access: SettingsAccess, panels: Record<SettingsSection, ReactNode>): PageModule<SettingsSection>[] {
+  return settingsSections.map(({ id, label, detail }) => ({
+    id,
+    label,
+    description: detail,
+    Icon: sectionIcons[id],
+    available: (id !== 'https' || access.http === true) && (id !== 'time-machine' || access.operator),
+    disabled: id === 'time-machine',
+    render: () => panels[id],
+  }));
+}
+
 const compactWidth = 43;
 
 // Narrow windows show the categories as their own page of cards.
@@ -253,8 +267,13 @@ export function SettingsWorkspace({
   panels: Record<SettingsSection, ReactNode>;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const compact = useCompactSettings(root);
-  const index = compact && browsing;
+  const frame = usePageFrame();
+  const single = frame?.only !== undefined;
+  const separate = frame?.categories === 'windows' && !single;
+  const arrangement = usePageArrangement('settings');
+  const narrow = useCompactSettings(root);
+  const compact = narrow || single || separate || arrangement !== null;
+  const index = compact && !single && (browsing || arrangement?.shows(current) === true);
   // The page sliding away keeps its category instead of falling back to the first.
   const shown = useRef(current);
   if (!index) shown.current = current;
@@ -264,18 +283,18 @@ export function SettingsWorkspace({
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
   }, [active]);
-  const docked = useDockBack(compact && !index && onBrowse ? 'All settings' : null, () => onBrowse?.());
+  const docked = useDockBack(compact && !index && !single && onBrowse ? 'All settings' : null, () => onBrowse?.());
   const ActiveIcon = sectionIcons[active];
-  const sections = settingsSections.filter(
-    (entry) => (entry.id !== 'https' || access.http === true) && (entry.id !== 'time-machine' || access.operator),
-  );
+  const Index = arrangement ? 'div' : 'nav';
+  const modules = settingsModules(access, panels);
+  const sections = modules.filter(({ available }) => available);
   useDockSections(
     index
       ? null
       : {
           path: '/settings',
           label: 'Settings',
-          items: sections.map(({ id, label }) => ({ id, label, disabled: id === 'time-machine' })),
+          items: sections.map(({ id, label, disabled }) => ({ id, label, disabled })),
           current: active,
           choose: (id) => {
             const chosen = sections.find((entry) => entry.id === id);
@@ -286,7 +305,7 @@ export function SettingsWorkspace({
   return (
     <div ref={root} className="settings-workspace" data-compact={compact || undefined}>
       <RouteHeaderToolbar>
-        {compact && !index ? (
+        {compact && !index && !single ? (
           <div className={`settings-mobile-heading${docked ? ' desktop-page-title' : ''}`}>
             {docked ? (
               <span className="desktop-window-icon" aria-hidden="true">
@@ -309,53 +328,45 @@ export function SettingsWorkspace({
         {compact ? null : (
           <nav className="settings-sidebar" aria-label="Settings categories">
             <SelectionGroup className="settings-category-list">
-              {sections.map((entry) => {
-                const Icon = sectionIcons[entry.id];
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    disabled={entry.id === 'time-machine'}
-                    aria-pressed={active === entry.id}
-                    onClick={() => onSection(entry.id)}
-                  >
-                    <Icon size={20} stroke={1.75} aria-hidden="true" />
-                    <strong>{entry.label}</strong>
-                  </button>
-                );
-              })}
+              {sections.map(({ id, label, disabled, Icon = IconSettings }) => (
+                <button key={id} type="button" disabled={disabled} aria-pressed={active === id} onClick={() => onSection(id)}>
+                  <Icon size={20} stroke={1.75} aria-hidden="true" />
+                  <strong>{label}</strong>
+                </button>
+              ))}
             </SelectionGroup>
           </nav>
         )}
         {compact ? (
-          <nav className="settings-index" aria-label="Settings categories" hidden={!index}>
+          <Index className="settings-index" {...(arrangement ? { 'data-arranged': true } : { 'aria-label': 'Settings categories' })} hidden={!index}>
             <SettingsSearch access={access} onSetting={onSetting} />
-            {sections.map((entry) => {
-              const Icon = sectionIcons[entry.id];
-              return (
+            {arrangement ? (
+              <arrangement.View modules={modules} current={browsing ? null : current} open={(id) => onSection(id as SettingsSection)} />
+            ) : (
+              sections.map(({ id, label, description, disabled, Icon = IconSettings }) => (
                 <button
-                  key={entry.id}
+                  key={id}
                   type="button"
                   className="settings-index-card"
-                  data-settings-section={entry.id}
-                  disabled={entry.id === 'time-machine'}
-                  onClick={() => onSection(entry.id)}
+                  data-settings-section={id}
+                  disabled={disabled}
+                  onClick={() => onSection(id)}
                 >
                   <span className="settings-index-icon">
                     <Icon size={20} stroke={1.75} aria-hidden="true" />
                   </span>
                   <span>
-                    <strong>{entry.label}</strong>
-                    <small>{entry.detail}</small>
+                    <strong>{label}</strong>
+                    <small>{description}</small>
                   </span>
                 </button>
-              );
-            })}
-          </nav>
+              ))
+            )}
+          </Index>
         ) : null}
         <div className="settings-content" hidden={index}>
-          {settingsSections
-            .filter((entry) => visited.has(entry.id) || entry.id === active)
+          {modules
+            .filter(({ id }) => !(index && separate) && !arrangement?.shows(id) && (visited.has(id) || id === active))
             .map((entry) => (
               <SettingsPanel
                 entering={!visited.has(entry.id)}
@@ -365,7 +376,7 @@ export function SettingsWorkspace({
                 label={entry.label}
                 active={active === entry.id}
               >
-                {panels[entry.id]}
+                {entry.render()}
               </SettingsPanel>
             ))}
         </div>

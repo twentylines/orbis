@@ -6,6 +6,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  Headers,
   Header,
   Param,
   Patch,
@@ -17,7 +18,7 @@ import {
 import { AuthGuard } from '../auth/auth.guard';
 import { AppLifecycleService } from './app-lifecycle.service';
 import { AppFormBody, AppJobDto, LifecycleRequestDto, UninstallAppBody, UpdateAppBody } from './dto/app-lifecycle.dto';
-import { ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiHeader, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { AppJobService } from './services/app-job.service';
 import type { Request } from 'express';
 import { InstallRecoveryReviewService } from './services/install-recovery-review.service';
@@ -137,9 +138,10 @@ export class AppLifecycleController {
   }
 
   @Patch(':urn/update-config')
+  @ApiHeader({ name: 'if-match', required: false, description: 'The revision the editor began with.' })
   @ApiResponse({ type: LifecycleRequestDto })
-  async updateAppSettings(@Param('urn') urn: string, @Body() body: AppFormBody) {
-    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body });
+  async updateAppSettings(@Param('urn') urn: string, @Body() body: AppFormBody, @Headers('if-match') loaded?: string) {
+    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body, loaded });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 

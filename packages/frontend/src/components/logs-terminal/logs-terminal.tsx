@@ -18,7 +18,7 @@ type Props = {
 
 const LogLine = memo(function LogLine({ text }: { text: string }) {
   // biome-ignore lint/security/noDangerouslySetInnerHtml: each line is sanitized before rendering
-  return <span dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(text) }} />;
+  return <span part="log.line" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(text) }} />;
 });
 
 export const LogsTerminal = (props: Props) => {
@@ -47,23 +47,38 @@ export const LogsTerminal = (props: Props) => {
   return (
     <div className="log-terminal-shell" data-dock-scroll-ignore>
       <div className="log-terminal-controls">
-        <label className="form-check form-switch log-terminal-toggle" htmlFor={`${id}-follow`}>
-          <input id={`${id}-follow`} className="form-check-input" type="checkbox" checked={follow} onChange={() => setFollow(!follow)} />
-          <span className="form-check-label">
+        <label part="form.row" className="form-check form-switch log-terminal-toggle" htmlFor={`${id}-follow`}>
+          <input
+            part="switch"
+            id={`${id}-follow`}
+            className="form-check-input"
+            type="checkbox"
+            checked={follow}
+            onChange={() => setFollow(!follow)}
+          />
+          <span part="form.label" className="form-check-label">
             <WrapWords text={t('APP_LOGS_TAB_FOLLOW')} />
           </span>
         </label>
-        <label className="form-check form-switch log-terminal-toggle" htmlFor={`${id}-wrap`}>
-          <input id={`${id}-wrap`} className="form-check-input" type="checkbox" checked={wrapLines} onChange={() => setWrapLines(!wrapLines)} />
-          <span className="form-check-label">
+        <label part="form.row" className="form-check form-switch log-terminal-toggle" htmlFor={`${id}-wrap`}>
+          <input
+            part="switch"
+            id={`${id}-wrap`}
+            className="form-check-input"
+            type="checkbox"
+            checked={wrapLines}
+            onChange={() => setWrapLines(!wrapLines)}
+          />
+          <span part="form.label" className="form-check-label">
             <WrapWords text={t('APP_LOGS_TAB_WRAP_LINES')} />
           </span>
         </label>
-        <label className="log-terminal-limit" htmlFor={`${id}-max-lines`}>
-          <span>
+        <label part="form.row" className="log-terminal-limit" htmlFor={`${id}-max-lines`}>
+          <span part="form.label">
             <WrapWords text={t('APP_LOGS_TAB_MAX_LINES')} />
           </span>
           <input
+            part="field"
             id={`${id}-max-lines`}
             aria-label={t('APP_LOGS_TAB_MAX_LINES')}
             min={1}
@@ -87,6 +102,7 @@ export const LogsTerminal = (props: Props) => {
       </div>
       <pre
         id="log-terminal"
+        part="log"
         className={clsx('mt-2 log-terminal', {
           'wrap-lines': wrapLines,
         })}

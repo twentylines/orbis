@@ -1,0 +1,137 @@
+.theme-packs-store {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.theme-packs-content {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  justify-items: start;
+}
+.theme-packs-content > * {
+  min-width: 0;
+  margin: 0;
+}
+.theme-packs-content > :not(.btn) {
+  width: 100%;
+}
+.theme-packs-message:empty {
+  display: none;
+}
+.theme-packs-toolbar,
+.theme-pack-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.theme-packs-toolbar > span {
+  flex: 1 1 12rem;
+}
+.theme-packs-empty {
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.theme-packs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+  gap: 20px;
+}
+.theme-pack-card {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--desktop-line);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-surface));
+}
+.theme-pack-body {
+  display: grid;
+  flex: 1;
+  grid-auto-rows: max-content;
+  gap: 14px;
+  padding: 20px;
+}
+.theme-pack-body :is(p, h3) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.theme-pack-body > p {
+  line-height: 1.6;
+}
+.theme-pack-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.theme-pack-heading h3 {
+  min-width: 0;
+  font-size: 1.2rem;
+}
+.theme-pack-heading > span,
+.theme-pack-version {
+  color: var(--desktop-muted);
+  font-size: 0.9rem;
+}
+.theme-packs-store .theme-packs-content button {
+  min-height: 2.75rem;
+  height: auto;
+  max-width: 100%;
+  padding: 0.65rem 0.9rem;
+  border: 1px solid var(--desktop-line);
+  border-radius: 11px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: normal;
+  cursor: pointer;
+}
+.theme-packs-store .theme-packs-content button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
+}
+.theme-packs-store .theme-packs-content button:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+.theme-picture {
+  aspect-ratio: 16 / 10;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
+}
+.theme-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.theme-problems pre {
+  max-height: 16rem;
+  margin: 8px 0 0;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+.appearance .theme-packs-settings > .theme-setting-line {
+  flex: 1 0 100%;
+  max-width: none;
+}
+@container (max-width: 28em) {
+  .theme-packs-toolbar > span {
+    flex-basis: 100%;
+  }
+}
+@container (max-width: 17em) {
+  .theme-pack-body {
+    padding: 16px;
+  }
+  .theme-packs-store .theme-pack-actions > button {
+    flex: 1 1 100%;
+  }
+}

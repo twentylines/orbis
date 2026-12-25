@@ -96,11 +96,13 @@ test('partial counts stay plain and failures share one collapsed warning with a 
       incomplete: true,
     },
   });
-  expect(markup).toContain('<strong>1</strong><span>Needs attention</span>');
-  expect(markup).toContain('<strong>2</strong><span>History</span>');
+  expect(markup).toContain('<strong part="category.detail">1</strong><span part="category.label">Needs attention</span>');
+  expect(markup).toContain('<strong part="category.detail">2</strong><span part="category.label">History</span>');
   expect(markup.match(/class="task-centre-warning"/g)).toHaveLength(1);
   expect(markup).toContain('Counts are partial.');
-  expect(markup).toMatch(/aria-hidden="true" inert=""><div class="task-centre-disclosure-content"><ul class="task-centre-warning-details">/);
+  expect(markup).toMatch(
+    /aria-hidden="true" inert=""><div class="task-centre-disclosure-content"><ul part="notice.text" class="task-centre-warning-details">/,
+  );
   expect(markup).toContain('aria-label="Retry unavailable activity sources"');
   expect(markup).toContain('Orbis update status is unavailable.');
   expect(markup).toContain('Task history could not be refreshed.');

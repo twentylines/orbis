@@ -23,6 +23,7 @@ pub mod http;
 pub mod install;
 pub mod json;
 pub mod launch;
+pub mod look;
 pub mod observer;
 pub mod operate;
 pub mod package;

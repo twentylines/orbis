@@ -101,7 +101,7 @@ export function AppWindowLayer({
             return button?.querySelector<HTMLElement>(trayMemberSelector(item.request.urn)) ?? button;
           }}
           onPlace={(mode) => {
-            if (mode === 'maximized' && item.mode !== mode) publishThemeSound('window.maximize');
+            if (mode === 'maximized' && item.mode !== mode) publishThemeSound('window.maximise');
             const partner = [...launchableWindows]
               .reverse()
               .find(
@@ -117,7 +117,7 @@ export function AppWindowLayer({
           onFocus={() => dispatch({ type: 'focus', urn: item.request.urn })}
           onDetachChange={(detached) => setDetachedWindow((current) => (detached ? item.request.urn : current === item.request.urn ? null : current))}
           onMinimize={() => {
-            publishThemeSound('window.minimize');
+            publishThemeSound('window.minimise');
             dispatch({ type: 'minimize', urn: item.request.urn });
           }}
           onMinimized={() => {

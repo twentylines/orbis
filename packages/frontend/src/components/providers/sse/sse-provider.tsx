@@ -9,6 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 import { useConnectionStore } from '@/stores/connection-store';
 import { preferenceChangeEvent } from '@/desktop/appearance-cache';
+import { openPages } from '@/desktop/open-pages';
 import { appEventAffectsQuery, eventChangesCatalogue } from '@/desktop/app-event-cache';
 import { useBrowserPresence } from '@/desktop/browser-presence';
 import { useAppContext } from '@/context/app-context';
@@ -140,8 +141,10 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
         details: event !== 'status_change',
       });
 
-      if (appStoreId === '_user' && event === 'uninstall_success' && location.pathname === `/apps/${appName}`) {
-        navigate('/apps', { replace: true });
+      if (appStoreId === '_user' && event === 'uninstall_success') {
+        const pages = openPages();
+        if (pages) pages.leave(`/apps/${appName}`, '/apps');
+        else if (location.pathname === `/apps/${appName}`) navigate('/apps', { replace: true });
       }
 
       switch (event) {

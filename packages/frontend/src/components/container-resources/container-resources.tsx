@@ -8,7 +8,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useContainerTelemetry } from '@/desktop/containers';
-import { appDockerHealth, containerHealthReason } from '@/desktop/container-health';
+import { appDockerHealth, containerHealthReason, healthMark } from '@/desktop/container-health';
 import { useAppContext } from '@/context/app-context';
 import { useServerPath } from '@/desktop/cluster-data';
 import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecycle-dialog';
@@ -68,11 +68,15 @@ export function ResourceSort({ label, className = '', sort, onChange }: Resource
         Sort by
       </span>
       <SelectionGroup>
-        <button type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => onChange('cpuPercent')}>
-          <span className="orbis-control-label">CPU</span>
+        <button part="button" type="button" aria-pressed={sort === 'cpuPercent'} onClick={() => onChange('cpuPercent')}>
+          <span part="button.label" className="orbis-control-label">
+            CPU
+          </span>
         </button>
-        <button type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => onChange('memoryBytes')}>
-          <span className="orbis-control-label">Memory</span>
+        <button part="button" type="button" aria-pressed={sort === 'memoryBytes'} onClick={() => onChange('memoryBytes')}>
+          <span part="button.label" className="orbis-control-label">
+            Memory
+          </span>
         </button>
       </SelectionGroup>
     </fieldset>
@@ -145,6 +149,7 @@ export const ContainerResources = memo(function ContainerResources({
     <OrbisMotionConfig>
       <section
         ref={panel}
+        part="section"
         tabIndex={-1}
         data-dialog-focus-fallback
         className={`container-resources ${compact ? 'is-compact' : ''}`}
@@ -153,7 +158,7 @@ export const ContainerResources = memo(function ContainerResources({
       >
         <div className="container-resources-toolbar">
           <div className="container-resources-heading">
-            <h2 ref={heading} tabIndex={-1}>
+            <h2 part="section.title" ref={heading} tabIndex={-1}>
               <IconBrandDocker size={20} aria-hidden="true" />
               <span className="orbis-control-label">{compact ? 'Usage' : 'Container health and usage'}</span>
             </h2>
@@ -163,38 +168,41 @@ export const ContainerResources = memo(function ContainerResources({
         {compact ? null : (
           <SelectionGroup as="fieldset" className="container-health-overview">
             <legend className="visually-hidden">Container status</legend>
-            <button type="button" aria-pressed={filter === 'all'} onClick={() => changeFilter('all')}>
-              <span>All</span>
+            <button part="button" type="button" aria-pressed={filter === 'all'} onClick={() => changeFilter('all')}>
+              <span part="button.label">All</span>
               <strong>{containers.length}</strong>
             </button>
             <button
+              part="button"
               type="button"
               aria-pressed={filter === 'attention'}
               onClick={() => {
                 changeFilter(filter === 'attention' ? 'all' : 'attention');
               }}
             >
-              <span>Needs attention</span>
+              <span part="button.label">Needs attention</span>
               <strong>{counts.attention}</strong>
             </button>
             <button
+              part="button"
               type="button"
               aria-pressed={filter === 'running'}
               onClick={() => {
                 changeFilter(filter === 'running' ? 'all' : 'running');
               }}
             >
-              <span>Running</span>
+              <span part="button.label">Running</span>
               <strong>{counts.running}</strong>
             </button>
             <button
+              part="button"
               type="button"
               aria-pressed={filter === 'stopped'}
               onClick={() => {
                 changeFilter(filter === 'stopped' ? 'all' : 'stopped');
               }}
             >
-              <span>Stopped</span>
+              <span part="button.label">Stopped</span>
               <strong>{counts.stopped}</strong>
             </button>
           </SelectionGroup>
@@ -202,6 +210,7 @@ export const ContainerResources = memo(function ContainerResources({
         {compact ? null : (
           <div className="container-resource-filters">
             <input
+              part="field"
               type="search"
               className="form-control"
               aria-label="Find a container"
@@ -244,9 +253,12 @@ export const ContainerResources = memo(function ContainerResources({
           </details>
         )}
         {unavailable ? (
-          <div className="container-resources-notice">
-            <p role="alert">Docker readings are unavailable. {telemetry.data?.containers.length ? 'Previous readings may be stale.' : ''}</p>
+          <div part="notice" data-level="error" className="container-resources-notice">
+            <p part="notice.text" role="alert">
+              Docker readings are unavailable. {telemetry.data?.containers.length ? 'Previous readings may be stale.' : ''}
+            </p>
             <button
+              part="button"
               type="button"
               className="container-resource-action container-resource-retry"
               aria-busy={telemetry.isFetching}
@@ -258,7 +270,7 @@ export const ContainerResources = memo(function ContainerResources({
         ) : null}
         {telemetry.isPending ? <LoadingRows label="Reading Docker containers" rows={compact ? 3 : 5} /> : null}
         {!telemetry.isPending && !unavailable && !visible.length ? (
-          <output className="container-resources-empty">
+          <output part="empty" className="container-resources-empty">
             {searchTerm
               ? 'No containers match your search and status filter.'
               : filter === 'attention' && !compact
@@ -274,7 +286,7 @@ export const ContainerResources = memo(function ContainerResources({
         ) : null}
         <ContainerResourceFocus list={list} fallback={heading} scope={panel}>
           <Accordion.Root type="multiple" value={expanded} onValueChange={setExpanded} asChild>
-            <ol className="container-resource-list" ref={list} {...ranking.interaction}>
+            <ol part="list" className="container-resource-list" ref={list} {...ranking.interaction}>
               {visible.map((item) => {
                 const label = labelFor(item);
                 const health = appDockerHealth([item]);
@@ -294,39 +306,39 @@ export const ContainerResources = memo(function ContainerResources({
                 const reading = (
                   <>
                     <span className="container-resource-name">
-                      <strong>{label}</strong>
-                      <span className="container-resource-meta">
+                      <strong part="list.item.label">{label}</strong>
+                      <span part="list.item.detail" className="container-resource-meta">
                         {item.appUrn && label !== item.name ? <small>{item.name}</small> : null}
                         {compact ? null : (
-                          <span className="docker-health" data-health={health.state}>
-                            <i aria-hidden="true" />
-                            <span>{health.label}</span>
+                          <span part="status" {...healthMark(health)} className="docker-health" data-health={health.state}>
+                            <i part="status.icon" aria-hidden="true" />
+                            <span part="status.label">{health.label}</span>
                           </span>
                         )}
                       </span>
                     </span>
-                    <span className="container-resource-values">
+                    <span part="facts" className="container-resource-values">
                       <span>
-                        <small>CPU</small>
-                        <b>{cpu}</b>
+                        <small part="facts.name">CPU</small>
+                        <b part="facts.value">{cpu}</b>
                       </span>
                       <span>
-                        <small>Memory</small>
-                        <b>{memory}</b>
+                        <small part="facts.name">Memory</small>
+                        <b part="facts.value">{memory}</b>
                       </span>
                     </span>
-                    <span className="container-resource-bar" aria-hidden="true">
-                      <i style={{ width: `${(Math.max(0, item[sort] ?? 0) / maximum) * 100}%` }} />
+                    <span part="meter" className="container-resource-bar" aria-hidden="true">
+                      <i part="meter.bar" style={{ width: `${(Math.max(0, item[sort] ?? 0) / maximum) * 100}%` }} />
                     </span>
                   </>
                 );
                 return compact ? (
-                  <li key={item.id} data-container={item.name}>
+                  <li key={item.id} part="list.item" {...healthMark(health)} data-container={item.name}>
                     {reading}
                   </li>
                 ) : (
                   <Accordion.Item key={item.id} value={item.id} asChild>
-                    <li className="container-resource-entry" data-container={item.name}>
+                    <li part="list.item" {...healthMark(health)} className="container-resource-entry" data-container={item.name}>
                       <Accordion.Header className="container-resource-row-heading" aria-label={label}>
                         <Accordion.Trigger className="container-resource-toggle">
                           {reading}
@@ -346,28 +358,28 @@ export const ContainerResources = memo(function ContainerResources({
                                     <time dateTime={item.readiness.lastCheckAt}>{new Date(item.readiness.lastCheckAt).toLocaleTimeString()}</time>
                                   </p>
                                 ) : null}
-                                <dl>
+                                <dl part="facts">
                                   <div>
-                                    <dt>State</dt>
-                                    <dd>{item.state}</dd>
+                                    <dt part="facts.name">State</dt>
+                                    <dd part="facts.value">{item.state}</dd>
                                   </div>
                                   <div>
-                                    <dt>Healthcheck</dt>
-                                    <dd>{item.health === 'not-configured' ? 'Not configured' : health.label}</dd>
+                                    <dt part="facts.name">Healthcheck</dt>
+                                    <dd part="facts.value">{item.health === 'not-configured' ? 'Not configured' : health.label}</dd>
                                   </div>
                                   <div>
-                                    <dt>Memory limit</dt>
-                                    <dd>{formatBytes(item.memoryLimitBytes)}</dd>
+                                    <dt part="facts.name">Memory limit</dt>
+                                    <dd part="facts.value">{formatBytes(item.memoryLimitBytes)}</dd>
                                   </div>
                                   <div>
-                                    <dt>Network received / sent</dt>
-                                    <dd>
+                                    <dt part="facts.name">Network received / sent</dt>
+                                    <dd part="facts.value">
                                       {formatBytes(item.receivedBytes)} / {formatBytes(item.transmittedBytes)}
                                     </dd>
                                   </div>
                                   <div>
-                                    <dt>Disk read / written</dt>
-                                    <dd>
+                                    <dt part="facts.name">Disk read / written</dt>
+                                    <dd part="facts.value">
                                       {formatBytes(item.blockReadBytes)} / {formatBytes(item.blockWriteBytes)}
                                     </dd>
                                   </div>
@@ -376,6 +388,7 @@ export const ContainerResources = memo(function ContainerResources({
                                   <div className="container-resource-actions">
                                     {canOpen ? (
                                       <Link
+                                        part="button"
                                         className="container-resource-action"
                                         to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}`}
                                       >
@@ -384,15 +397,19 @@ export const ContainerResources = memo(function ContainerResources({
                                     ) : null}
                                     {canOpen && needsAttention ? (
                                       <Link
+                                        part="button"
                                         className="container-resource-action"
                                         to={`/apps/${encodeURIComponent(urn.split(':')[1] ?? '')}/${encodeURIComponent(urn.split(':')[0] ?? '')}?tab=logs`}
                                       >
-                                        <IconFileText size={17} aria-hidden="true" />
-                                        <span className="orbis-control-label">View logs</span>
+                                        <IconFileText part="button.icon" size={17} aria-hidden="true" />
+                                        <span part="button.label" className="orbis-control-label">
+                                          View logs
+                                        </span>
                                       </Link>
                                     ) : null}
                                     {canRestart ? (
                                       <button
+                                        part="button"
                                         type="button"
                                         className="container-resource-action"
                                         onClick={(event) => {
@@ -400,8 +417,10 @@ export const ContainerResources = memo(function ContainerResources({
                                           setRestartReview({ urn, point: confirmationPointer(event, event.currentTarget), open: true });
                                         }}
                                       >
-                                        <IconRefresh size={17} aria-hidden="true" />
-                                        <span className="orbis-control-label">Restart app</span>
+                                        <IconRefresh part="button.icon" size={17} aria-hidden="true" />
+                                        <span part="button.label" className="orbis-control-label">
+                                          Restart app
+                                        </span>
                                       </button>
                                     ) : null}
                                   </div>
@@ -419,7 +438,7 @@ export const ContainerResources = memo(function ContainerResources({
           </Accordion.Root>
         </ContainerResourceFocus>
         {!compact && ordered.length > visible.length ? (
-          <button type="button" className="container-retry" onClick={() => setLimit((value) => value + 12)}>
+          <button part="button" type="button" className="container-retry" onClick={() => setLimit((value) => value + 12)}>
             Show 12 more · {ordered.length - visible.length} remaining
           </button>
         ) : null}

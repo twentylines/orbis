@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import type { ComponentProps, ReactNode } from 'react';
 
-type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'className'> & {
+type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'className' | 'busy'> & {
   title: ReactNode;
   submitLabel: string;
   intent: ComponentProps<typeof Button>['intent'];
@@ -14,7 +14,7 @@ type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'class
 
 export const ConfirmDialog = ({ title, submitLabel, intent, isOpen, onClose, onConfirm, children, ...content }: Props) => (
   <Dialog open={isOpen} onOpenChange={onClose}>
-    <DialogContent {...content}>
+    <DialogContent kind="question" data-destructive={intent === 'danger' || intent === 'warning' || undefined} {...content}>
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>

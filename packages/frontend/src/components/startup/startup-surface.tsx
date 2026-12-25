@@ -32,6 +32,10 @@ import './startup-space.css';
 import './session-morph.css';
 
 const resetTitle = 'Inducing amnesia';
+const screens = {
+  startup: { whole: { part: 'startup' }, icon: { part: 'startup.icon' }, title: { part: 'startup.title' }, text: { part: 'startup.text' } },
+  shutdown: { whole: { part: 'shutdown' }, icon: { part: 'shutdown.icon' }, title: { part: 'shutdown.title' }, text: { part: 'shutdown.text' } },
+};
 const viewportGutterProperty = '--orbis-startup-viewport-gutter';
 
 export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
@@ -197,9 +201,11 @@ export function StartupSurface({
       : loggingOff || resumingLogout
         ? 'Closing this session safely.'
         : 'Preparing your workspace and wallpaper.');
+  const screen = loggingOff || resumingLogout ? screens.shutdown : screens.startup;
   const content = (
     <div
       ref={surface}
+      {...screen.whole}
       className={`orbis-startup orbis-startup-redesigned orbis-startup-loading-space${morph ? ' orbis-startup-session' : ''}${current ? ' orbis-theme' : ''}${setupSpace || setupHandoff ? ' orbis-startup-setup-space' : ''}${loggingOff ? ' orbis-logout-surface' : signingIn ? ' orbis-login-surface' : ''}${overlay ? ' orbis-startup-overlay' : ''}`}
       data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn || setupSigningIn ? 'signing-in' : status ? 'updating' : 'loading'}
       data-first-boot={firstBoot || undefined}
@@ -237,7 +243,7 @@ export function StartupSurface({
       data-desktop-wallpaper={current ? resolveWallpaperKey(current) : undefined}
     >
       {morph?.backdrop ? (
-        <div className="desktop-wallpaper-layer" data-wallpaper-state="ready" aria-hidden="true">
+        <div part="wallpaper" className="desktop-wallpaper-layer" data-wallpaper-state="ready" aria-hidden="true">
           <img src={morph.backdrop.src} alt="" decoding="async" style={{ ...morph.backdrop.style, opacity: 1 } as CSSProperties} />
           <div className="desktop-wallpaper-shade" />
           <div className="desktop-wallpaper-dim" />
@@ -265,6 +271,7 @@ export function StartupSurface({
         >
           {resetting || textOnly ? null : (
             <StartupMark
+              {...screen.icon}
               ready={morphVisible}
               label={title}
               formationOwner={morph ?? formationOwner}
@@ -275,7 +282,7 @@ export function StartupSurface({
           )}
         </div>
         <div className="orbis-startup-copy">
-          <h1 className="orbis-startup-title" id={titleId}>
+          <h1 {...screen.title} className="orbis-startup-title" id={titleId}>
             <span className="orbis-startup-message-loading">{title}</span>
             <span className="orbis-startup-message-reset">{resetTitle}</span>
           </h1>
@@ -286,9 +293,15 @@ export function StartupSurface({
             </div>
           ) : null}
           {resetting && !needsDetail ? (
-            <output className="orbis-reset-step">{resetLabel ?? (resetPhase === 'handoff' ? 'Preparing setup' : '')}</output>
+            <output {...screen.text} className="orbis-reset-step">
+              {resetLabel ?? (resetPhase === 'handoff' ? 'Preparing setup' : '')}
+            </output>
           ) : null}
-          {needsDetail ? <p className="orbis-startup-detail">{message}</p> : null}
+          {needsDetail ? (
+            <p {...screen.text} className="orbis-startup-detail">
+              {message}
+            </p>
+          ) : null}
         </div>
         {children ? <div className="orbis-startup-actions">{children}</div> : null}
       </div>

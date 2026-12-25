@@ -76,6 +76,7 @@ export const TablePagination = ({ totalPages, currentPage, delta = 2, onPageChan
               <Button
                 size="sm"
                 variant="ghost"
+                data-state={page === currentPage ? 'active' : undefined}
                 className="page-link cursor-pointer pagination-link page-button"
                 onClick={(e) => {
                   e.preventDefault();

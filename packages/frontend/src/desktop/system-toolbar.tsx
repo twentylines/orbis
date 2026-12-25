@@ -21,7 +21,7 @@ export function SystemToolbar({ actions, children }: { actions: Record<ToolbarAc
     16,
   );
   return (
-    <div className="desktop-system-actions" data-toolbar-editing={enabled || undefined}>
+    <div part="tray" className="desktop-system-actions" data-toolbar-editing={enabled || undefined}>
       {children}
       {sortable.order.map((id) => (
         <div className="desktop-toolbar-action" data-action={id} key={id} {...sortable.itemProps(id)}>

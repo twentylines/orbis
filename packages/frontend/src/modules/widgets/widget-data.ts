@@ -1,0 +1,329 @@
+import { type Attention, attentionOf, createFormat, type TemplateScope } from '@runtipi/common/schemas/template-view';
+import type { WidgetManifest } from '@runtipi/common/schemas/theme/manifest';
+import { type WidgetSize, widgetSizes } from '@runtipi/common/schemas/theme/registry';
+import { ownPrefix } from '@runtipi/common/schemas/theme/widget-source';
+import {
+  sourceInfo,
+  sourcesFor,
+  type WidgetContent,
+  type WidgetEntry,
+  type WidgetPlace,
+  type WidgetPlaceContent,
+  type WidgetPlacement,
+  type WidgetPlaces,
+  type WidgetReading,
+  type WidgetSourceName,
+  type WidgetValue,
+  widgetPlaces,
+} from '@runtipi/common/schemas/widgets';
+import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useAppContext } from '@/context/app-context';
+import { useDesktopPreferences } from '@/desktop/preferences';
+import { useWindowVisible } from '@/desktop/window-visibility';
+import { requestJson } from '@/lib/dashboard-json';
+
+/** The server says what is wrong in words for people. Only when it says nothing, this does. */
+export async function refusal(response: Response) {
+  const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
+  const message = typeof body?.message === 'string' && /\s/.test(body.message) ? body.message : 'Orbis did not answer. Try again.';
+  return Object.assign(new Error(message), { status: response.status });
+}
+/** The server refused it or no longer has it. What was read before is not for this person any more. */
+const isWithdrawn = (error: Error | null) => [401, 403, 404, 410].includes((error as { status?: number } | null)?.status ?? 0);
+const read = <Answer>(url: string, signal: AbortSignal, timeout = 20_000) =>
+  requestJson(url, { signal, timeout, refused: refusal, unreadable: 'Orbis did not answer. Try again.' }) as Promise<Answer>;
+
+export const widgetListKey = ['widgets'] as const;
+export const useWidgetList = (enabled = true) =>
+  useQuery({
+    queryKey: widgetListKey,
+    queryFn: ({ signal }) => read<{ widgets: WidgetEntry[]; manage: boolean }>('/api/widgets', signal),
+    enabled: useWindowVisible() && enabled,
+    staleTime: 60_000,
+  });
+
+const contentOptions = (id: string) =>
+  queryOptions({
+    queryKey: ['widgets', 'content', id],
+    queryFn: ({ signal }) => read<WidgetContent & { digest: string }>(`/api/widgets/own/${encodeURIComponent(id)}`, signal),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+export function useWidgetContent(id: string) {
+  const { data, error } = useQuery(contentOptions(id));
+  return { data: isWithdrawn(error) ? undefined : data, error };
+}
+
+const placesKey = ['widgets', 'places'] as const;
+type Places = Partial<Record<WidgetPlace, WidgetPlaceContent>>;
+type Loaded = { places: Places; revisions: Partial<WidgetPlaces['revisions']> };
+const nothing: WidgetPlaceContent = { widgets: [] };
+
+/** Kept in the browser too, so Home opens with its widgets in place instead of moving everything a moment later. */
+const placesCache = (userId: number) => `orbis-widget-places-v1:${userId}`;
+const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isPlacement = (value: unknown): value is WidgetPlacement =>
+  record(value) && typeof value.key === 'string' && typeof value.widget === 'string' && widgetSizes.some((size) => size === value.size);
+/** The storage of a browser can hold anything. Only what has the right shape is drawn. */
+export function cachedPlaces(userId: number): Places | undefined {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(placesCache(userId)) ?? 'null');
+    if (!record(stored)) return undefined;
+    return Object.fromEntries(
+      widgetPlaces.flatMap((place) => {
+        const content = stored[place];
+        if (!record(content) || !Array.isArray(content.widgets)) return [];
+        const { order } = content;
+        const known = Array.isArray(order) && order.every((item) => typeof item === 'string');
+        return [[place, { widgets: content.widgets.filter(isPlacement), ...(known && { order }) }]];
+      }),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/** How often a change was refused because another window had changed the same place. Changes that waited behind it began with the old list too. */
+let conflicts = 0;
+type PlaceChange = { content: WidgetPlaceContent; conflicts: number };
+const changedElsewhere = (message = 'They were changed in another window meanwhile. This is how they are now.') =>
+  Object.assign(new Error(message), { status: 412 });
+
+/** One widget in its place. A place that folds it away still knows its name, its sizes and whether it needs somebody. */
+export type PlacedWidget = WidgetPlacement & { name: string; sizes: readonly WidgetSize[]; attention: Attention };
+
+/** The widgets this account has put somewhere, and a way to change them. */
+export function useWidgetPlace(place: WidgetPlace) {
+  const client = useQueryClient();
+  const { user } = useAppContext();
+  const places = useQuery({
+    queryKey: placesKey,
+    queryFn: ({ signal }) => read<Loaded>('/api/widgets/places', signal),
+    staleTime: 5 * 60_000,
+    placeholderData: () => {
+      const cached = cachedPlaces(user.id);
+      return cached && { places: cached, revisions: {} };
+    },
+  });
+  const { data, isPlaceholderData } = places;
+  useEffect(() => {
+    if (!data || isPlaceholderData) return;
+    try {
+      localStorage.setItem(placesCache(user.id), JSON.stringify(data.places));
+    } catch {
+      // Without storage the widgets come a moment later.
+    }
+  }, [data, isPlaceholderData, user.id]);
+  const change = useMutation({
+    meta: { invalidates: false },
+    // One after the other, so a slow answer cannot bring an older arrangement back.
+    scope: { id: `widget-place-${place}` },
+    mutationFn: async ({ content, conflicts: before }: PlaceChange) => {
+      if (before !== conflicts) throw changedElsewhere();
+      const { revision } = (await requestJson(`/api/widgets/places/${place}`, {
+        method: 'PUT',
+        body: content,
+        ifMatch: client.getQueryData<Loaded>(placesKey)?.revisions[place],
+        timeout: 20_000,
+        refused: async (response) => (response.status === 412 ? changedElsewhere() : refusal(response)),
+      })) as { revision: string };
+      return revision;
+    },
+    onMutate: async ({ content }) => {
+      await client.cancelQueries({ queryKey: placesKey });
+      client.setQueryData<Loaded>(placesKey, (before) => ({ places: { ...before?.places, [place]: content }, revisions: { ...before?.revisions } }));
+    },
+    onSuccess: (revision) =>
+      client.setQueryData<Loaded>(placesKey, (before) => before && { ...before, revisions: { ...before.revisions, [place]: revision } }),
+    // What could not be sent stays on the screen, so that it can be saved again.
+    onError: (error, { conflicts: before }) => {
+      if ((error as { status?: number }).status !== 412) return;
+      if (before === conflicts) conflicts++;
+      return client.invalidateQueries({ queryKey: placesKey });
+    },
+  });
+  const { mutate } = change;
+  const save = useCallback((content: WidgetPlaceContent) => mutate({ content, conflicts }), [mutate]);
+  const content = data?.places[place] ?? nothing;
+  /** Changing a list that was never read would drop what is in it. */
+  const ready = Boolean(data) && !isPlaceholderData;
+  return {
+    content,
+    placed: usePlacedWidgets(content.widgets),
+    ready,
+    /** Why the list could not be read. */
+    problem: ready ? null : places.error,
+    save: { mutate: save, isPending: change.isPending, isError: change.isError, error: change.error },
+  };
+}
+
+/**
+ * One request per source and turn for the whole browser window, however many widgets show it. Nothing is asked while the
+ * window is hidden or no such widget is on the page.
+ */
+export const sourceOptions = (key: readonly string[], url: string, every: number, enabled: boolean) =>
+  queryOptions({
+    queryKey: ['widget-source', ...key],
+    queryFn: async ({ signal }) => {
+      // Reading the limits of the AI tools can take a while on a busy server.
+      const answer = await read<WidgetReading | { reading: WidgetReading | null }>(url, signal, 60_000);
+      return 'reading' in answer ? answer.reading : answer;
+    },
+    enabled,
+    staleTime: every * 900,
+    refetchInterval: every * 1000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  });
+
+/** The clock moves at the start of a minute and stands still while nobody looks. */
+export function useMinute(enabled: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const next = () => {
+      const time = Date.now();
+      setNow(time);
+      timer = setTimeout(next, 60_000 - (time % 60_000) + 20);
+    };
+    next();
+    return () => clearTimeout(timer);
+  }, [enabled]);
+  return now;
+}
+
+type Sources = { data?: WidgetReading | null | undefined; error: Error | null; isPending: boolean };
+export type WidgetState = { state: 'loading' | 'ready' | 'stale' | 'failed' | 'unavailable'; reason?: string; at?: number };
+
+/** One answer for a widget that reads several sources: it is as good as its worst source, and shows whatever there is. */
+export function combineReadings(sources: readonly Sources[]): WidgetState & Pick<TemplateScope, 'values' | 'lists'> {
+  const readings = sources.map(({ data, error }): WidgetReading | null | undefined => {
+    if (!error) return data;
+    const reason = error.message;
+    const usable = data && !isWithdrawn(error) && Object.keys(data.values).length + Object.keys(data.lists).length > 0;
+    return usable
+      ? { ...data, state: 'stale', reason }
+      : {
+          state: [401, 403].includes((error as { status?: number }).status ?? 0) ? 'unavailable' : 'failed',
+          reason,
+          at: null,
+          every: 0,
+          values: {},
+          lists: {},
+        };
+  });
+  const values = Object.assign({}, ...readings.map((reading) => reading?.values));
+  const lists = Object.assign({}, ...readings.map((reading) => reading?.lists));
+  const found = readings.filter((reading) => reading !== null);
+  const known = found.filter((reading) => reading !== undefined);
+  const shows = known.some(({ state }) => state === 'ready' || state === 'stale');
+  if (found.length && known.length < found.length && !shows) return { state: 'loading', values, lists };
+  const problem =
+    known.find(({ state }) => state === 'failed') ??
+    known.find(({ state }) => state === 'stale') ??
+    known.find(({ state }) => state === 'unavailable');
+  if (!problem) return { state: 'ready', values, lists };
+  const details = { ...(problem.reason && { reason: problem.reason }), ...(problem.at && { at: problem.at }), values, lists };
+  if (!shows) return { state: problem.state, ...details };
+  // Part of it is missing, but the rest is current. The template says itself what it does without a value.
+  return problem.state === 'unavailable' ? { state: 'ready', values, lists } : { state: 'stale', ...details };
+}
+
+const isRead = (name: WidgetSourceName): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer';
+/** What has to be asked for these names. The clock and the account are known in the browser. */
+const sourceQueries = (names: readonly string[], { id, source }: WidgetManifest, visible: boolean) => [
+  ...sourcesFor(names)
+    .filter(isRead)
+    .map((name) => sourceOptions([name], `/api/widgets/sources/${name}`, sourceInfo(name).every, visible)),
+  ...(source && names.some((name) => name.startsWith(ownPrefix))
+    ? [sourceOptions(['own', id], `/api/widgets/own/${encodeURIComponent(id)}/data`, source.every, visible)]
+    : []),
+];
+const ownNames = ({ source }: WidgetManifest) => (source ? [ownPrefix] : []);
+const useViewer = (names: readonly string[], visible: boolean): Record<string, WidgetValue> => {
+  const { user } = useAppContext();
+  const wanted = sourcesFor(names).includes('viewer');
+  const now = useMinute(wanted && visible);
+  return useMemo((): Record<string, WidgetValue> => {
+    if (!wanted) return {};
+    return { 'clock.time': now, 'clock.date': now, 'user.name': user.username };
+  }, [now, user.username, wanted]);
+};
+export function useWidgetFormat() {
+  const { timeFormat } = useDesktopPreferences().preferences.appearance;
+  return useMemo(() => createFormat({ hour12: timeFormat === '12h' }), [timeFormat]);
+}
+
+/** Everything the template of a widget may name, kept current while somebody looks. */
+export function useWidgetScope({ manifest, types }: WidgetContent, size: WidgetSize): WidgetState & { scope: TemplateScope } {
+  const visible = useWindowVisible();
+  const readings = useQueries({ queries: sourceQueries([...manifest.data, ...ownNames(manifest)], manifest, visible), combine: combineReadings });
+  const viewer = useViewer(manifest.data, visible);
+  const { values, lists, ...state } = readings;
+  const scope = useMemo(() => ({ types, lists, values: { ...viewer, ...values, 'widget.size': size } }), [types, lists, size, values, viewer]);
+  return { ...state, scope };
+}
+
+const none: Attention = { level: 'none' };
+type Answer = { data?: WidgetReading | null | undefined; error: Error | null; dataUpdatedAt: number };
+/** Only what was read just now may raise attention. A server that does not answer is no reason to alarm anybody about old numbers. */
+const currentOf = ({ data, error, dataUpdatedAt }: Answer): WidgetReading[] =>
+  !error && data?.state === 'ready' && Date.now() - dataUpdatedAt < Math.max(60, data.every * 3) * 1000 ? [data] : [];
+
+const rulesOf = ({ attention = [] }: WidgetManifest) => attention;
+const ruleNames = (manifest: WidgetManifest) =>
+  rulesOf(manifest).flatMap(({ items, data, text }) => [
+    ...(items === undefined ? [] : [items]),
+    data,
+    ...text.flatMap((piece) => (typeof piece === 'string' ? [] : [piece.value])),
+  ]);
+const contentsOf = (answers: { data: WidgetContent | undefined; error: Error | null }[]) =>
+  answers.map(({ data, error }) => (isWithdrawn(error) ? undefined : data));
+
+/** The one place that says which widgets need somebody. It asks only for what their rules look at, and shares it with the widgets on the page. */
+function usePlacedWidgets(widgets: readonly WidgetPlacement[]): PlacedWidget[] {
+  const visible = useWindowVisible();
+  const format = useWidgetFormat();
+  const ids = useMemo(() => [...new Set(widgets.map(({ widget }) => widget))], [widgets]);
+  const contents = useQueries({ queries: ids.map(contentOptions), combine: contentsOf });
+  const { queries, wanted, names } = useMemo(() => {
+    const queries = new Map<string, ReturnType<typeof sourceOptions>>();
+    const wanted = contents.map((content) =>
+      (content ? sourceQueries(ruleNames(content.manifest), content.manifest, visible) : []).map((options) => {
+        const key = options.queryKey.join('/');
+        if (!queries.has(key)) queries.set(key, options);
+        return key;
+      }),
+    );
+    return { queries, wanted, names: contents.flatMap((content) => (content ? ruleNames(content.manifest) : [])) };
+  }, [contents, visible]);
+  const viewer = useViewer(names, visible);
+  const levels = useCallback(
+    (answers: Answer[]) => {
+      const readings = new Map([...queries.keys()].map((key, at) => [key, answers[at]]));
+      return contents.map((content, at): Attention => {
+        if (!content) return none;
+        const current = (wanted[at] ?? []).flatMap((key) => {
+          const answer = readings.get(key);
+          return answer ? currentOf(answer) : [];
+        });
+        const values = Object.assign({}, viewer, ...current.map((reading) => reading.values));
+        const lists = Object.assign({}, ...current.map((reading) => reading.lists));
+        return attentionOf(rulesOf(content.manifest), { types: content.types, values, lists }, format);
+      });
+    },
+    [contents, format, queries, viewer, wanted],
+  );
+  const attention = useQueries({ queries: [...queries.values()], combine: levels });
+  return useMemo(
+    () =>
+      widgets.map((placed) => {
+        const at = ids.indexOf(placed.widget);
+        const manifest = contents[at]?.manifest;
+        return { ...placed, name: manifest?.name ?? placed.widget, sizes: manifest?.sizes ?? [], attention: attention[at] ?? none };
+      }),
+    [attention, contents, ids, widgets],
+  );
+}

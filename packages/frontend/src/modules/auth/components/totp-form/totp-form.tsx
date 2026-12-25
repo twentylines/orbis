@@ -33,9 +33,13 @@ export const TotpForm = (props: Props) => {
 
   return (
     <>
-      <h2 className="desktop-auth-heading">{t('AUTH_TOTP_TITLE')}</h2>
-      <form ref={form} onSubmit={(e) => e.preventDefault()}>
-        <p className="text-secondary">{t('AUTH_TOTP_INSTRUCTIONS')}</p>
+      <h2 part="login.title" className="desktop-auth-heading">
+        {t('AUTH_TOTP_TITLE')}
+      </h2>
+      <form ref={form} part="login.form" data-status={loading ? 'busy' : undefined} onSubmit={(e) => e.preventDefault()}>
+        <p part="login.text" className="text-secondary">
+          {t('AUTH_TOTP_INSTRUCTIONS')}
+        </p>
         <div className="desktop-auth-code-controls">
           <OtpInput
             valueLength={6}
@@ -53,9 +57,11 @@ export const TotpForm = (props: Props) => {
             }}
           />
           {loading && (
-            <output className="desktop-auth-verifying">
-              <IconLoader2 size={16} aria-hidden="true" />
-              <span className="orbis-control-label">Verifying code…</span>
+            <output part="status" data-status="busy" className="desktop-auth-verifying">
+              <IconLoader2 part="status.icon" size={16} aria-hidden="true" />
+              <span part="status.label" className="orbis-control-label">
+                Verifying code…
+              </span>
             </output>
           )}
           <AuthError id="authenticator-feedback" message={error} />

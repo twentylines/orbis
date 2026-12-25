@@ -39,8 +39,8 @@ test('shows the independently reported version and service status in a labelled 
   const markup = render({ value: healthy });
   expect(markup).toContain('>Sentinel</h2>');
   expect(markup).toContain('aria-label="Sentinel status"');
-  expect(markup).toContain('<dd>0.1.0-dev.11</dd>');
-  expect(markup).toContain('<output>Running</output>');
+  expect(markup).toContain('<dd part="facts.value">0.1.0-dev.11</dd>');
+  expect(markup).toContain('<output part="status">Running</output>');
   expect(markup).not.toContain('<button');
   expect(markup).not.toContain('Available version');
   expect(markup).not.toContain('Up to date');
@@ -48,16 +48,18 @@ test('shows the independently reported version and service status in a labelled 
 
 test('missing observations remain unknown rather than claiming the service is absent or healthy', () => {
   const markup = render({ value: { available: false, installedVersion: null, availableVersion: null, state: 'unknown' } });
-  expect(markup).toContain('<dd>Not reported</dd>');
-  expect(markup).toContain('<output>Status unavailable</output>');
+  expect(markup).toContain('<dd part="facts.value">Not reported</dd>');
+  expect(markup).toContain('<output part="status">Status unavailable</output>');
   expect(markup).not.toContain('Not installed');
   expect(markup).not.toContain('Running');
 });
 
 test('failed refreshes replace cached health with an explicit error and hide private diagnostics', () => {
   const markup = render({ value: healthy, error: new Error('/private/runtime/diagnostic') });
-  expect(markup).toContain('<dt>Status</dt><dd><span role="alert">Sentinel status could not be read.</span></dd>');
-  expect(markup).not.toContain('<output>Status unavailable</output>');
+  expect(markup).toContain(
+    '<dt part="facts.name">Status</dt><dd part="facts.value"><span part="status" data-level="error" role="alert">Sentinel status could not be read.</span></dd>',
+  );
+  expect(markup).not.toContain('<output part="status">Status unavailable</output>');
   expect(markup).not.toContain('Running');
   expect(markup).not.toContain('0.1.0-dev.11');
   expect(markup).not.toContain('/private');
@@ -66,15 +68,15 @@ test('failed refreshes replace cached health with an explicit error and hide pri
 
 test('loading and inactive states retain the status labels without a manual refresh control', () => {
   const markup = render({ active: false });
-  expect(markup).toContain('<dd>Reading…</dd>');
-  expect(markup).toContain('<output>Checking…</output>');
+  expect(markup).toContain('<dd part="facts.value">Reading…</dd>');
+  expect(markup).toContain('<output part="status" data-status="busy">Checking…</output>');
   expect(markup).not.toContain('<button');
 });
 
 test('an available version is shown only when it was actually reported', () => {
   const markup = render({ value: { ...healthy, availableVersion: '0.2.0-beta.1' } });
-  expect(markup).toContain('<dt>Available version</dt>');
-  expect(markup).toContain('<dd>0.2.0-beta.1</dd>');
+  expect(markup).toContain('<dt part="facts.name">Available version</dt>');
+  expect(markup).toContain('<dd part="facts.value">0.2.0-beta.1</dd>');
   expect(markup).not.toContain('Install update');
 });
 

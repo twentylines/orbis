@@ -91,6 +91,9 @@
 .workspace[data-editing] .workspace-widget-editbar + .workspace-widget-content > section {
   padding-block-start: 70px;
 }
+.workspace[data-editing] .workspace-widget-editbar + .workspace-widget-content > .widget-card {
+  padding-block-start: 42px;
+}
 .workspace-widget-hide {
   margin-inline-start: auto;
 }

@@ -59,6 +59,7 @@ export function CoreInstallChoicesPortal({
         {open ? (
           <InstallChoices>
             <fieldset
+              part="notice"
               className="core-install-inline"
               aria-label={title}
               onKeyDown={(event) => {
@@ -68,13 +69,13 @@ export function CoreInstallChoicesPortal({
                 }
               }}
             >
-              <strong>{title}</strong>
+              <strong part="notice.title">{title}</strong>
               {detail}
               <div>
-                <button type="button" ref={dismiss} onClick={cancel}>
+                <button part="button" type="button" ref={dismiss} onClick={cancel}>
                   Cancel
                 </button>
-                <button type="button" disabled={disabled} onClick={submit}>
+                <button part="button" type="button" disabled={disabled} onClick={submit}>
                   Update
                 </button>
               </div>

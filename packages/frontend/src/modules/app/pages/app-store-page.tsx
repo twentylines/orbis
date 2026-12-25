@@ -31,7 +31,7 @@ import { nextStorePreviewHistory, type StorePreviewHistory } from './store-previ
 import { useStorePreview } from './store-preview-context';
 import { useDockSections } from '@/desktop/dock-sections';
 import './app-store-page.css';
-import { ThemeStore } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeStore } from '@/modules/themes/library/theme-store';
 import { InstallDialog } from '../components/dialogs/install-dialog/install-dialog';
 import toast from 'react-hot-toast';
 import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';

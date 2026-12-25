@@ -118,7 +118,7 @@ test('app edits stay local, while updating all apps also refreshes their version
     expect(local(key)).toBe(false);
     expect(batchUpdateChanged(key)).toBe(true);
   }
-  for (const key of [['host-telemetry'], ['theme-packs'], [{ _id: 'getGuestLinks' }]]) {
+  for (const key of [['host-telemetry'], ['themes'], [{ _id: 'getGuestLinks' }]]) {
     expect(local(key)).toBe(false);
     expect(batchUpdateChanged(key)).toBe(false);
   }

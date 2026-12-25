@@ -673,6 +673,9 @@ export function ClusterSettings() {
         }}
       >
         <DialogContent
+          kind="question"
+          data-destructive
+          busy={busy}
           size="sm"
           className="cluster-remove-dialog"
           onFocusCapture={(event) => {
