@@ -199,7 +199,7 @@ describe('Interrupted restore lifecycle guards', () => {
     expect(factory.createCommand).not.toHaveBeenCalled();
     expect(reply).toHaveBeenCalledExactlyOnceWith({
       success: false,
-      message: 'Error: Original directories are retained; recovery storage is unavailable',
+      message: 'Original directories are retained; recovery storage is unavailable',
     });
     expect(release).toHaveBeenCalledOnce();
   });

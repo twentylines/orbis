@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
 import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_MAX_AGE, SESSION_COOKIE_NAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
@@ -461,7 +462,9 @@ export class AuthController {
       return res.status(302).redirect(grantRedirectUrl);
     }
 
-    const [app, ...domain] = target.hostname.split('.');
+    const [name, ...domain] = target.hostname.split('.');
+    // Private addresses of apps can share the name of the server.
+    const app = privateRoute ? extractAppUrn(castAppUrn(privateRoute.urn)).appName : name;
     const dashboard = privateRoute?.dashboardOrigin ?? `${target.protocol}//${domain.join('.')}${target.port ? `:${target.port}` : ''}`;
     if (!app || !parseForwardAuthUrl(dashboard)) throw new UnauthorizedException();
     redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);

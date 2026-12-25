@@ -3,11 +3,13 @@ import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DockerApp } from '@runtipi/common/schemas';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import toast from 'react-hot-toast';
 import { DockerPower, dockerAppsKey } from './docker-power';
 import { DockerManagement } from './docker-management';
 import { DockerAppsSection } from './docker-apps';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
+vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: vi.fn() }));
 vi.mock('@/desktop/containers', () => ({
@@ -59,6 +61,20 @@ it.each(['Start', 'Stop', 'Restart'])('shows %s progress on only the clicked act
   done(Response.json(app));
   await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false));
   expect(button.querySelector('.docker-busy')).toBeNull();
+  client.clear();
+});
+it('says why Docker refused', async () => {
+  const client = new QueryClient();
+  vi.mocked(dashboardFetch).mockResolvedValue(
+    Response.json({ message: 'Docker could not stop the whole app. Port 8080 is already in use.' }, { status: 503 }),
+  );
+  const view = render(
+    <QueryClientProvider client={client}>
+      <DockerPower app={app} />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Stop Photos' }));
+  await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Docker could not stop the whole app. Port 8080 is already in use.'));
   client.clear();
 });
 it('shows readings and only fetches logs for the selected container on demand', async () => {

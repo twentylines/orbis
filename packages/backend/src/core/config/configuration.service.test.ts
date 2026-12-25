@@ -68,6 +68,35 @@ it('persists the app backup preference without changing unrelated settings', asy
   }
 });
 
+describe('the folder of the app data', () => {
+  const service = (userSettings: object): ConfigurationService =>
+    Object.assign(Object.create(ConfigurationService.prototype), { config: { userSettings } });
+  const stored = (settings: object) => vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify(settings));
+  beforeEach(() => write.mockClear());
+  afterEach(() => vi.restoreAllMocks());
+
+  it('is never changed by saving settings, and nothing else of that request is saved', async () => {
+    stored({});
+    const config = service({ appDataPath: '/srv/orbis', guestDashboard: false });
+    for (const appDataPath of ['/mnt/disk', '/srv/orbis2', '/srv', '', '/'])
+      await expect(config.setUserSettings({ appDataPath, guestDashboard: true })).rejects.toMatchObject({
+        status: 409,
+        response: { message: 'SETTINGS_GENERAL_APP_DATA_PATH_KEPT', intlParams: { path: '/srv/orbis' } },
+      });
+    expect(write).not.toHaveBeenCalled();
+    expect(config.get('userSettings')).toEqual({ appDataPath: '/srv/orbis', guestDashboard: false });
+  });
+
+  it('may be sent along unchanged, however it is written', async () => {
+    stored({ appDataPath: '/from/an/import' });
+    const config = service({ appDataPath: '/srv/orbis', guestDashboard: false });
+    for (const appDataPath of ['/srv/orbis', ' /srv/orbis/ ', '/srv/orbis/app-data', '/srv/orbis/app-data/app-data/'])
+      await config.setUserSettings({ appDataPath, guestDashboard: true });
+    expect(JSON.parse(String(write.mock.lastCall?.[1]))).toEqual({ appDataPath: '/srv/orbis', guestDashboard: true });
+    expect(config.get('userSettings')).toEqual({ appDataPath: '/srv/orbis', guestDashboard: true });
+  });
+});
+
 describe('isValidIpOrCidr', () => {
   it('accepts valid IPv4 and IPv6 addresses', () => {
     expect(isValidIpOrCidr('192.0.2.10')).toBe(true);

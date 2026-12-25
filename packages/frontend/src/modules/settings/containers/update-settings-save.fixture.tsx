@@ -207,9 +207,16 @@ function findTimeCommit(node: ReactNode): typeof commitTime {
     if (nested) return nested;
   }
 }
+let shownText = '';
+function textOf(node: ReactNode): string {
+  return Children.toArray(node)
+    .map((child) => (isValidElement<{ children?: ReactNode }>(child) ? textOf(child.props.children) : String(child)))
+    .join(' ');
+}
 function ScheduleProbe() {
   const view = kind === 'system' ? SystemUpdatesSettings() : AutomaticUpdatesSettings({ mode: kind === 'apps' ? 'apps' : 'all' });
   commitTime = findTimeCommit(view);
+  shownText = textOf(view);
   const toggle = childToggle(view);
   if (toggle) switches.set('schedule', toggle);
   return null;
@@ -353,6 +360,23 @@ try {
         expect(required(switches.get('search')).checked).toBe(false);
       }
     }
+  } else if (scenario === 'system-unsupported') {
+    const show = async (enabled: boolean) => {
+      system = { ...system, unsupported: 'Arch Linux is always updated as a whole.', settings: { ...system.settings, enabled } };
+      switches.clear();
+      await flush(() => {
+        client.setQueryData(systemKey, system);
+      });
+    };
+    expect(shownText).not.toContain('as a whole');
+    await show(false);
+    expect(shownText).toContain('Arch Linux is always updated as a whole.');
+    expect(switches.has('schedule')).toBe(false);
+    expect(commitTime).toBeUndefined();
+    await show(true);
+    await flush(() => required(switches.get('schedule')).setChecked(false));
+    expect(required(puts()[0]).body).toMatchObject({ enabled: false });
+    expect(shownText).toContain('as a whole');
   } else {
     await edit();
     expect(puts()).toHaveLength(0);

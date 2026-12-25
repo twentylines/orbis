@@ -1,5 +1,4 @@
 import { isRecord } from '@/common/values';
-import { AppHeldException } from '@/common/app-changes';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { type } from 'arktype';
 import validator from 'validator';
@@ -13,6 +12,7 @@ import { AppsRepository } from '../apps/apps.repository';
 import { AppsService } from '../apps/apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
+import type { RequestOrigin } from '../app-lifecycle/handlers/app-state.handler';
 import { appFormSchema } from '../app-lifecycle/dto/app-lifecycle.dto';
 
 const baseFields = new Set([
@@ -189,17 +189,14 @@ export class ClusterInstallService {
     return parsed;
   }
 
-  async install(payload: Record<string, unknown>) {
+  async install(payload: Record<string, unknown>, origin?: RequestOrigin) {
     const { urn, info } = await this.resolve(payload);
     const form = this.form(info, payload.form);
     try {
-      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true });
+      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true, ...origin });
       return { ...result, urn, accepted: true as const };
     } catch (error) {
-      if (error instanceof AppHeldException) return { accepted: false as const, message: error.message };
-      if (error instanceof ConflictException) {
-        return { accepted: false as const, message: 'This app is already installed on the selected server.' };
-      }
+      if (error instanceof ConflictException) return { accepted: false as const, message: error.message };
       if (error instanceof TranslatableError) {
         const messages: Record<string, string> = {
           APP_ERROR_PORT_ALREADY_IN_USE: 'That port is already in use on the selected server. Choose another port.',

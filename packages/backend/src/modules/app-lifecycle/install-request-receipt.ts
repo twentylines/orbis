@@ -267,6 +267,12 @@ export async function reopenSpentInstallRequest(dataDir: string, appUrn: AppUrn,
   });
 }
 
+/** A worker took every request here, and some may already have given theirs back. */
+export async function onlySpentInstallRequests(dataDir: string, appUrn: AppUrn) {
+  const names = (await fs.readdir(installRequestDirectory(dataDir, appUrn)).catch(absent)) ?? [];
+  return names.length > 0 && names.every((name) => spentDirectory.test(name) || name.startsWith('completed-'));
+}
+
 /** The app is gone and the caller holds it, so none of its requests can still be at work. */
 export async function forgetInstallRequests(dataDir: string, appUrn: AppUrn) {
   const directory = installRequestDirectory(dataDir, appUrn);
@@ -293,6 +299,8 @@ export async function readInstallHold(dataDir: string, appUrn: AppUrn) {
   return {
     requestId,
     phase,
+    /** In seconds. The receipt is written before the install begins and never changed. */
+    since: Number(receipt.info.mtimeMs / 1000n),
     row: phase === 'provisional' ? null : parseReceipt(receipt.bytes, requestId, appUrn).app,
     verify: async () => {
       await verify();

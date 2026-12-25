@@ -15,15 +15,23 @@ import { AppClientConnection } from '../components/app-client-connection/app-cli
 import { useDockBack } from '@/desktop/dock-back';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
 import { Link, useNavigate, useParams } from 'react-router';
 import AppDetailsPage from './app-details-page';
 import CustomAppDetailsPage from './custom-app-details-page';
 import { useStorePreview } from './store-preview-context';
+import { useAppContext } from '@/context/app-context';
+import { PairedAppLogs } from '../containers/app-logs/paired-app-logs';
+import { PairedAppActions, usePairedAppTask } from '../containers/app-actions/paired-app-actions';
 import '../containers/app-workspace/app-workspace.css';
 
-type ServerApps = { installed: ClusterManagedApp[]; addresses: { localDomain?: string; sslPort?: number } };
+type ServerApps = {
+  installed: ClusterManagedApp[];
+  addresses: { localDomain?: string; sslPort?: number };
+  /** What this server lets its admin server do with an app. An older Orbis names nothing. */
+  actions?: string[];
+};
 
 export default function ClusterAppPreview() {
   const { serverId, appId, storeId } = useParams<{ serverId: string; appId: string; storeId: string }>();
@@ -40,11 +48,18 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const preview = useStorePreview();
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
+  const { user } = useAppContext();
+  const task = usePairedAppTask(server, urn);
+  const [showLogs, setShowLogs] = useState(false);
   const privateAccess = usePairedPlatformAccess(visible);
   const inventory = useSuspenseQuery({
     queryKey: ['cluster-server', server.id, 'apps'],
     queryFn: () => clusterRequest<ServerApps>(`/servers/${encodeURIComponent(server.id)}/read/apps`),
-    refetchInterval: visible ? 30_000 : false,
+    refetchInterval: ({ state }) => {
+      if (!visible) return false;
+      const status = state.data?.installed.find(({ info }) => info.urn === urn)?.app.status;
+      return (task && task.status !== 'unconfirmed') || (status && !['running', 'stopped', 'missing'].includes(status)) ? 3000 : 30_000;
+    },
     refetchIntervalInBackground: false,
     staleTime: 29_000,
     retry: false,
@@ -84,6 +99,52 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const navigate = useNavigate();
   const docked = useDockBack(entry && !preview?.split ? 'Back to Apps' : null, () => (preview ? preview.close() : void navigate('/apps')));
   if (!entry) return <UnavailablePreview>This app is no longer installed on {server.name}.</UnavailablePreview>;
+  const offered = user.operator && !inventory.isError ? (inventory.data.actions ?? []) : [];
+  const logsOffered = offered.includes('logs') && entry.app.status === 'running';
+  const openControls = (
+    <>
+      {launchUrl ? (
+        <Button asChild className={offered.length ? 'action-button app-launch-button' : undefined}>
+          <a
+            href={launchUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              if (
+                openApp({
+                  urn: `${server.id}/${urn}`,
+                  name: entry.info.name,
+                  categories: entry.info.categories,
+                  recentKey: `${server.id}/${urn}`,
+                  serverName: server.name,
+                  logoUrl,
+                  launchUrl,
+                  manageUrl: manageUrl ?? undefined,
+                  status: entry.app.status,
+                })
+              )
+                event.preventDefault();
+            }}
+          >
+            Open app
+          </a>
+        </Button>
+      ) : null}
+      {access.restricted &&
+      !inventory.isError &&
+      entry.info.available &&
+      entry.app.status === 'running' &&
+      (entry.info.no_gui || tcpEndpoints || udpEndpoints) ? (
+        <AppClientConnection
+          className={offered.length ? 'action-button app-launch-button' : undefined}
+          urn={urn}
+          name={entry.info.name}
+          connection={{ tcpEndpoints, udpEndpoints, reason: privateApp?.reason, pending: privateAccess.pending, failed: privateAccess.failed }}
+        />
+      ) : null}
+    </>
+  );
   return (
     <div className="app-workspace" data-testid="paired-app-details">
       {docked ? null : (
@@ -111,47 +172,15 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
             <DockerHealth appUrn={urn} telemetry={containers.data} stale={containers.isError || inventory.isError} />
           </div>
         </div>
-        <div className="app-workspace-controls app-workspace-controls-paired">
-          {launchUrl ? (
-            <Button asChild>
-              <a
-                href={launchUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(event) => {
-                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                  if (
-                    openApp({
-                      urn: `${server.id}/${urn}`,
-                      name: entry.info.name,
-                      categories: entry.info.categories,
-                      recentKey: `${server.id}/${urn}`,
-                      serverName: server.name,
-                      logoUrl,
-                      launchUrl,
-                      manageUrl: manageUrl ?? undefined,
-                      status: entry.app.status,
-                    })
-                  )
-                    event.preventDefault();
-                }}
-              >
-                Open app
-              </a>
-            </Button>
-          ) : null}
-          {access.restricted &&
-          !inventory.isError &&
-          entry.info.available &&
-          entry.app.status === 'running' &&
-          (entry.info.no_gui || tcpEndpoints || udpEndpoints) ? (
-            <AppClientConnection
-              urn={urn}
-              name={entry.info.name}
-              connection={{ tcpEndpoints, udpEndpoints, reason: privateApp?.reason, pending: privateAccess.pending, failed: privateAccess.failed }}
-            />
-          ) : null}
-        </div>
+        {offered.length ? (
+          <div className="app-workspace-controls">
+            <PairedAppActions server={server} entry={entry} offered={offered} busy={Boolean(task)}>
+              {openControls}
+            </PairedAppActions>
+          </div>
+        ) : (
+          <div className="app-workspace-controls app-workspace-controls-paired">{openControls}</div>
+        )}
       </header>
       {privateServer && !launchUrl && !inventory.isError && entry.info.available && entry.app.status === 'running' && !entry.info.no_gui ? (
         <PrivateAppLaunchNotice message={pairedPrivateAccessMessage(privateApp, privateAccess.pending, privateAccess.failed, access.status)} />
@@ -176,12 +205,24 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
       </dl>
       {inventory.isError ? <p role="alert">The paired server is unavailable. Showing the previous app inventory.</p> : null}
       <p>App settings and additional details are available on {server.name}.</p>
-      {manageUrl && (!privateServer || dashboard) ? (
-        <Button asChild>
-          <a href={manageUrl} target="_blank" rel="noopener noreferrer">
-            Manage on {server.name}
-          </a>
-        </Button>
+      <div className="d-flex flex-wrap gap-2">
+        {manageUrl && (!privateServer || dashboard) ? (
+          <Button asChild>
+            <a href={manageUrl} target="_blank" rel="noopener noreferrer">
+              Manage on {server.name}
+            </a>
+          </Button>
+        ) : null}
+        {logsOffered ? (
+          <Button aria-expanded={showLogs} onClick={() => setShowLogs(!showLogs)}>
+            {showLogs ? 'Hide logs' : 'Show logs'}
+          </Button>
+        ) : null}
+      </div>
+      {logsOffered && showLogs ? (
+        <div className="mt-3">
+          <PairedAppLogs key={appKey} server={server} urn={urn} />
+        </div>
       ) : null}
     </div>
   );
@@ -189,10 +230,11 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
 
 function UnavailablePreview({ children }: { children: ReactNode }) {
   const preview = useStorePreview();
+  const navigate = useNavigate();
   return (
     <div className="store-preview-error" role="alert">
       <p>{children}</p>
-      <button type="button" onClick={preview?.close}>
+      <button type="button" onClick={() => (preview ? preview.close() : void navigate('/apps'))}>
         Back to Apps
       </button>
     </div>

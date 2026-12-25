@@ -389,6 +389,7 @@ it('runs the real request factory and update command through the actual V2 file 
     [
       DockerService,
       {
+        takeFailureLog: () => undefined,
         requireAppImagePinUpdate: async () => requireAppImagePinUpdate(input.directory, input.appUrn),
         beginStagedAppUpdate: async (_urn: string, requestId: string) => {
           capturedRequest = requestId;

@@ -65,14 +65,9 @@ Open **Settings → Integrations** and set up Tailscale. Orbis installs it on th
 
 The address is `https://server.your-tailnet.ts.net`. It ends in `:8443` if something else already uses that name, if Orbis only listens on your home network, or if an earlier version set it up that way.
 
-Two settings belong to your tailnet, not to the server:
+One setting belongs to your tailnet, not to the server: turn on [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). The server's name then appears in public certificate logs.
 
-- Turn on [HTTPS certificates](https://tailscale.com/docs/how-to/set-up-https-certificates). The server's name then appears in public certificate logs.
-- To open apps under their own names, such as `photos.server.your-tailnet.ts.net`, add this line to the tailnet policy:
-
-  ```json
-  "nodeAttrs": [{"target": ["*"], "attr": ["dns-subdomain-resolve"]}],
-  ```
+Every app gets its own HTTPS address on the same name, such as `https://server.your-tailnet.ts.net:21000`. It keeps that port for good. The app's other addresses, ports and settings stay as they are. An app that has no open port asks for your Orbis sign-in there.
 
 ## If something goes wrong
 

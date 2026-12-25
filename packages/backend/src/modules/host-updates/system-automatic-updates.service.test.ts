@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 import { AutomaticUpdatesService } from './automatic-updates.service';
@@ -23,7 +24,7 @@ const healthy = {
   coreState: 'running',
   coreHealth: 'healthy',
   currentTag: 'v0.1.0-beta.98',
-  capabilities: ['packages.refresh.v1'],
+  automaticPackages: { available: true, reason: null },
   job: null,
 };
 const globalSettings = { orbis: { enabled: false, mode: 'idle' }, schedule: { time: '03:00', timezone: 'UTC' } };
@@ -103,8 +104,9 @@ describe('opt-in scheduled system updates', () => {
     vi.useRealTimers();
   });
 
-  it('reads the disabled default without a timer, host probe or settings file', async () => {
-    expect(await automatic.readSystem()).toMatchObject({ settings: { enabled: false }, shared: globalSettings.schedule });
+  it('reads the disabled default without a timer or settings file, and an idle schedule never asks the host', async () => {
+    expect(await automatic.readSystem()).toMatchObject({ settings: { enabled: false }, shared: globalSettings.schedule, unsupported: null });
+    host.status.mockClear();
     await automatic.tick();
     expect(vi.getTimerCount()).toBe(0);
     expect(host.status).not.toHaveBeenCalled();
@@ -173,6 +175,40 @@ describe('opt-in scheduled system updates', () => {
     expect((await automatic.readSystem()).lastAttempt?.slot).toBe('2026-10-26/05:00/Asia/Singapore');
     expect((await automatic.read()).settings.orbis.enabled).toBe(false);
   });
+  it.each([
+    { phase: 'refresh', state: 'failed', enabled: true },
+    { phase: 'install', state: 'interrupted', enabled: false },
+  ])('gives up a $phase that cannot be read for an hour, so that app updates go on', async ({ phase, state, enabled }) => {
+    lifecycle.updateApp.mockResolvedValue({ requestId: 'app-job' });
+    apps.getApps.mockResolvedValue([{ appName: 'media', appStoreSlug: 'store', status: 'running', version: 1 }]);
+    await automatic.update({ orbis: { enabled: false, mode: 'idle' }, apps: { enabled: true }, schedule: { time: '03:00' } });
+    await ready();
+    await automatic.tick();
+    if (phase === 'install') await automatic.tick();
+    const lost = new HttpException('The Orbis host service sent more than Orbis accepts.', 503);
+    const running = { job: { id: phase === 'refresh' ? refreshId : installId, ...(phase === 'refresh' ? { kind: phase } : {}), state: 'running' } };
+    const attemptIn = async (minutes: number) => {
+      vi.setSystemTime(Date.now() + minutes * 60_000);
+      await automatic.tick();
+      return (await automatic.readSystem()).lastAttempt?.state;
+    };
+    host.packageJob.mockRejectedValue(lost);
+    expect(await attemptIn(1)).toBe('accepted');
+    expect(await attemptIn(50)).toBe('accepted');
+    host.packageJob.mockResolvedValue(running);
+    expect(await attemptIn(20)).toBe('accepted');
+    host.packageJob.mockRejectedValue(lost);
+    expect(await attemptIn(1)).toBe('accepted');
+    expect(await attemptIn(59)).toBe('accepted');
+    expect(await attemptIn(1)).toBe(state);
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled },
+      lastAttempt: { message: expect.stringContaining('for an hour. The Orbis host service sent more than Orbis accepts.') },
+    });
+    expect(lifecycle.updateApp).not.toHaveBeenCalled();
+    await automatic.tick();
+    expect(lifecycle.updateApp).toHaveBeenCalledTimes(1);
+  });
   it.each(['queued', 'running'])('waits for the exact refresh job while it is %s', async (state) => {
     await ready();
     await automatic.tick();
@@ -187,13 +223,21 @@ describe('opt-in scheduled system updates', () => {
     { id: refreshId, kind: 'refresh', state: 'failed' },
     { id: refreshId, kind: 'refresh', state: 'interrupted' },
     { id: refreshId, state: 'complete' },
-  ])('pauses on missing, replaced, failed or wrong-kind job %j', async (job) => {
+  ])('tries again the next day after a missing, replaced, failed or wrong-kind refresh %j', async (job) => {
     await ready();
     await automatic.tick();
     host.packageJob.mockResolvedValue({ job });
     await automatic.tick();
-    expect((await automatic.readSystem()).settings.enabled).toBe(false);
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: expect.stringContaining('tries again tomorrow') },
+    });
     expect(host.packageApply).not.toHaveBeenCalled();
+    expect(host.packageRefresh).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(new Date('2026-10-26T03:05:00Z'));
+    await automatic.tick();
+    expect(host.packageRefresh).toHaveBeenCalledTimes(2);
   });
   it('does not adopt an unrelated job after an unconfirmed refresh dispatch, including after restart', async () => {
     host.packageRefresh.mockRejectedValue(new Error('lost response'));
@@ -307,7 +351,8 @@ describe('opt-in scheduled system updates', () => {
   });
   it.each([
     { ...inventory, truncated: true },
-    { ...inventory, packageCount: 251, packages: Array(251).fill(candidate) },
+    { ...inventory, packageCount: 1001, packages: Array.from({ length: 1001 }, (_, index) => ({ ...candidate, name: `p${index}` })) },
+    { ...inventory, manager: 'packagekit', fullUpgradeOnly: true },
     { ...inventory, packageCount: 2, packages: [candidate, candidate] },
     { ...inventory, packages: [{ ...candidate, sources: [{ trusted: false }] }] },
   ])('requires manual review for unsafe or oversized inventory', async (value) => {
@@ -318,10 +363,10 @@ describe('opt-in scheduled system updates', () => {
     expect(host.packageApply).not.toHaveBeenCalled();
     expect((await automatic.readSystem()).settings.enabled).toBe(false);
   });
-  it('rejects changed candidates or more than250 simulated operations', async () => {
+  it('rejects changed candidates or more than 1000 simulated operations', async () => {
     await ready();
     await automatic.tick();
-    host.packagePlan.mockResolvedValue({ planId: installId, selected: [candidate], operations: Array(251).fill({ action: 'upgrade' }) });
+    host.packagePlan.mockResolvedValue({ planId: installId, selected: [candidate], operations: Array(1001).fill({ action: 'upgrade' }) });
     await automatic.tick();
     expect(host.packageApply).not.toHaveBeenCalled();
   });
@@ -352,12 +397,111 @@ describe('opt-in scheduled system updates', () => {
     expect((await automatic.readSystem()).settings.enabled).toBe(false);
   });
 
+  it('installs a long list of PackageKit updates in one go', async () => {
+    const packages = Array.from({ length: 400 }, (_, index) => ({ ...candidate, name: `texlive-${index}:noarch` }));
+    host.packages.mockResolvedValue({ ...inventory, manager: 'packagekit', fullUpgradeOnly: false, packageCount: 400, packages });
+    host.packagePlan.mockResolvedValue({
+      planId: installId,
+      selected: packages,
+      operations: packages.map((item) => ({ ...item, action: 'upgrade' })),
+    });
+    await ready();
+    await automatic.tick();
+    await automatic.tick();
+    expect(host.packageApply).toHaveBeenCalledExactlyOnceWith(installId);
+  });
+  it.each([
+    [{ automaticPackages: { available: false, reason: 'Arch Linux is always updated as a whole.' } }, 'updated as a whole'],
+    [{ automaticPackages: { available: false, reason: 'Install PackageKit to update this system from Orbis.' } }, 'Install PackageKit'],
+    [{ automaticPackages: undefined }, 'Update the Orbis host service'],
+    [{ available: false, automaticPackages: undefined, reason: 'The Orbis host service is not running.' }, 'not running'],
+  ])('says why a server has no schedule, refuses it and never starts one: %j', async (status, reason) => {
+    await ready();
+    host.status.mockResolvedValue({ ...healthy, ...status });
+    expect((await automatic.readSystem()).unsupported).toContain(reason);
+    await automatic.tick();
+    expect(host.packageRefresh).not.toHaveBeenCalled();
+    await expect(automatic.updateSystem({ enabled: true })).rejects.toThrow(BadRequestException);
+    await automatic.updateSystem({ enabled: false });
+    expect((await automatic.readSystem()).settings.enabled).toBe(false);
+  });
+  it.each(['list', 'plan', 'apply', 'refresh'])('keeps the schedule and gives the reason when the host refuses the %s', async (step) => {
+    const refusal = new HttpException('This would remove moby-engine. Review it on the server.', 409);
+    const calls = { list: host.packages, plan: host.packagePlan, apply: host.packageApply, refresh: host.packageRefresh };
+    calls[step as keyof typeof calls].mockRejectedValue(refusal);
+    await ready();
+    for (let count = 0; count < 4; count++) await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: `Nothing was installed. ${refusal.message} Orbis tries again tomorrow.` },
+    });
+    expect(host.packageRefresh).toHaveBeenCalledTimes(1);
+    expect(host.packageApply).toHaveBeenCalledTimes(step === 'apply' ? 1 : 0);
+  });
+  it('names the reason when the updates cannot be listed', async () => {
+    await ready();
+    await automatic.tick();
+    host.packages.mockResolvedValue({ available: false, reason: 'The PackageKit service on this server does not answer.' });
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: expect.stringContaining('PackageKit service on this server does not answer.') },
+    });
+  });
+  it('stops after an installation that failed and names the reason', async () => {
+    await ready();
+    await automatic.tick();
+    await automatic.tick();
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'failed', message: 'No space left on device' } });
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: false },
+      pauseReason: expect.stringContaining('No space left on device.'),
+    });
+  });
+  it('keeps the schedule when an installation ended before it changed anything, and ignores an older failure', async () => {
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'failed', message: 'Failed to acquire system repo lock' } });
+    await ready();
+    await automatic.tick();
+    expect(host.packageRefresh).toHaveBeenCalledTimes(1);
+    host.packageJob.mockResolvedValue({ job: { id: refreshId, kind: 'refresh', state: 'complete' } });
+    await automatic.tick();
+    const message = 'This server is building drivers for a new kernel. It has not finished, so nothing was changed.';
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'failed', message, untouched: true } });
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: expect.stringContaining(message) },
+    });
+  });
+  it('waits while Orbis updates itself, installs afterwards, and gives up for the day after an hour', async () => {
+    await ready();
+    await automatic.tick();
+    host.status.mockResolvedValue({ ...healthy, job: { state: 'running' } });
+    await automatic.tick();
+    expect(host.packagePlan).not.toHaveBeenCalled();
+    host.status.mockResolvedValue(healthy);
+    await automatic.tick();
+    expect(host.packageApply).toHaveBeenCalledTimes(1);
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'complete' } });
+    await automatic.tick();
+
+    vi.setSystemTime(new Date('2026-10-26T03:05:00Z'));
+    await automatic.tick();
+    host.packageJob.mockResolvedValue({ job: { id: refreshId, kind: 'refresh', state: 'complete' } });
+    apps.getApps.mockResolvedValue([{ appName: 'media', appStoreSlug: 'store', status: 'updating', version: 1 }]);
+    await automatic.tick();
+    vi.setSystemTime(new Date('2026-10-26T04:06:00Z'));
+    await automatic.tick();
+    expect(host.packageApply).toHaveBeenCalledTimes(1);
+    expect(await automatic.readSystem()).toMatchObject({ settings: { enabled: true }, lastAttempt: { state: 'deferred' } });
+  });
+
   it('requires an explicitly configured system time before any enablement host probe', async () => {
     await expect(automatic.updateSystem({ enabled: true })).rejects.toThrow('Choose and save a system update time');
     expect(host.status).not.toHaveBeenCalled();
     expect((await automatic.readSystem()).settings.schedule).toBeNull();
     await automatic.updateSystem({ enabled: false, schedule: { time: '05:00' } });
-    expect(host.status).not.toHaveBeenCalled();
     expect((await automatic.readSystem()).settings).toMatchObject({ enabled: false, schedule: { time: '05:00' } });
     await automatic.updateSystem({ enabled: true });
     expect((await automatic.readSystem()).settings).toMatchObject({ enabled: true, schedule: { time: '05:00' } });

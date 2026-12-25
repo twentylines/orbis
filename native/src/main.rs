@@ -12,6 +12,7 @@ use orbis::docker::Docker;
 use orbis::guard::{self, Guard};
 use orbis::host::Host;
 use orbis::host::packages::Packages;
+use orbis::host::restart::Restart;
 use orbis::observer::Observer;
 use orbis::place::Place;
 use orbis::restore::Restorer;
@@ -62,7 +63,8 @@ fn run_sentinel() -> Outcome {
 
 fn run_packages(id: &str) -> Outcome {
     let state = Config::load().state.join("state");
-    Ok(Packages::new(&state, std::env::current_exe()?, Box::new(systemd::Systemd)).work(id)?)
+    let restart = Restart::new(&state, Box::new(systemd::Systemd));
+    Ok(Packages::new(&state, std::env::current_exe()?, Box::new(systemd::Systemd), restart).work(id)?)
 }
 
 fn run_backup(arguments: &[String]) -> Outcome {

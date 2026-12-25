@@ -2,7 +2,7 @@ import { useReadingRetry } from './use-reading-retry';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
-import type { HostSensorStatus } from '@runtipi/common/schemas';
+import type { HostGpu, HostSensorStatus } from '@runtipi/common/schemas';
 import { memo, useRef } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { formatBytes } from '@/lib/format-bytes';
@@ -24,6 +24,25 @@ function SensorCoverage({ omitted, unavailable }: { omitted: number; unavailable
       {unavailable ? 'Some readings could not be read. ' : ''}
       {omitted ? `${omitted.toLocaleString()} additional ${omitted === 1 ? 'item is' : 'items are'} not shown.` : ''}
     </p>
+  ) : null;
+}
+
+function GpuFacts({ gpu }: { gpu: HostGpu }) {
+  const facts = [
+    ['Activity', gpu.utilizationPercent, (value: number) => `${value.toFixed(1)}%`],
+    ['VRAM used', gpu.memoryUsedBytes, formatBytes],
+    ['VRAM capacity', gpu.memoryTotalBytes, formatBytes],
+  ] as const;
+  const known = facts.flatMap(([label, value, show]) => (value === null ? [] : [{ label, text: show(value) }]));
+  return known.length ? (
+    <dl className="host-gpu-facts">
+      {known.map(({ label, text }) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
+    </dl>
   ) : null;
 }
 
@@ -130,20 +149,8 @@ export const HostSensorsView = memo(function HostSensorsView() {
                       <p className="host-sensor-chip" data-fallback={!gpu.vendor && !gpu.driver}>
                         {[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}
                       </p>
-                      <dl className="host-gpu-facts">
-                        <div>
-                          <dt>Activity</dt>
-                          <dd>{gpu.utilizationPercent === null ? 'Unavailable' : `${gpu.utilizationPercent.toFixed(1)}%`}</dd>
-                        </div>
-                        <div>
-                          <dt>VRAM used</dt>
-                          <dd>{gpu.memoryUsedBytes === null ? 'Unavailable' : formatBytes(gpu.memoryUsedBytes)}</dd>
-                        </div>
-                        <div>
-                          <dt>VRAM capacity</dt>
-                          <dd>{gpu.memoryTotalBytes === null ? 'Unavailable' : formatBytes(gpu.memoryTotalBytes)}</dd>
-                        </div>
-                      </dl>
+                      <GpuFacts gpu={gpu} />
+                      {gpu.note ? <p className="host-sensor-threshold">{gpu.note}</p> : null}
                     </article>
                   ))}
                 </div>
@@ -160,7 +167,10 @@ export const HostSensorsView = memo(function HostSensorsView() {
           <span>About these readings</span>
         </summary>
         <p>Readings come from sensors exposed by the Linux kernel. Virtual machines and some hardware drivers may not provide them.</p>
-        <p>GPU activity and VRAM are available for AMDGPU where supported. Other GPUs show their identity with unavailable metrics.</p>
+        <p>
+          GPU activity and memory come from the driver. For NVIDIA cards Orbis asks nvidia-smi. For Intel graphics, activity is the share of time in
+          which the graphics were not idle. A card shows only what its driver reports.
+        </p>
         <p>These are current readings, without recorded sensor history. Fan speed is read only; Orbis does not change fan or temperature settings.</p>
       </details>
     </section>

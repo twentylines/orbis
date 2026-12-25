@@ -1,5 +1,6 @@
 //! The archive inside a backup: an ordinary tar file with every owner, permission, time and link.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -7,6 +8,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
+use crate::files;
 use crate::http::invalid;
 
 pub const BLOCK: usize = 512;
@@ -110,11 +112,17 @@ fn note(key: &str, value: &[u8]) -> Vec<u8> {
 pub struct Packer<W: Write> {
     output: W,
     pub bytes: u64,
+    /// Directories that links lead to. Only the links themselves were added.
+    pub linked: BTreeSet<PathBuf>,
 }
 
 impl<W: Write> Packer<W> {
     pub fn new(output: W) -> Self {
-        Self { output, bytes: 0 }
+        Self {
+            output,
+            bytes: 0,
+            linked: BTreeSet::new(),
+        }
     }
 
     fn head(&mut self, entry: &Entry) -> io::Result<()> {
@@ -159,8 +167,18 @@ impl<W: Write> Packer<W> {
         Ok(())
     }
 
-    /// Adds a file or everything below a directory. What disappears meanwhile is left out.
+    /// Adds a file or everything below a directory, also if a link leads there. What disappears meanwhile is left out.
     pub fn tree(
+        &mut self,
+        from: &Path,
+        to: &Path,
+        skip: &dyn Fn(&Path) -> bool,
+        progress: &mut dyn FnMut(u64),
+    ) -> io::Result<()> {
+        self.branch(&files::real(from), to, skip, progress)
+    }
+
+    fn branch(
         &mut self,
         from: &Path,
         to: &Path,
@@ -178,6 +196,12 @@ impl<W: Write> Packer<W> {
         };
         if entry.kind != Kind::File {
             self.add(&entry, io::empty())?;
+        }
+        if entry.kind == Kind::Link
+            && let Ok(target) = from.canonicalize()
+            && target.is_dir()
+        {
+            self.linked.insert(target);
         }
         if entry.kind == Kind::File {
             let flags = libc::O_NOFOLLOW | libc::O_NONBLOCK;
@@ -199,7 +223,7 @@ impl<W: Write> Packer<W> {
             for name in names {
                 let next = from.join(&name);
                 if !skip(&next) {
-                    self.tree(&next, &to.join(&name), skip, progress)?;
+                    self.branch(&next, &to.join(&name), skip, progress)?;
                 }
             }
         }

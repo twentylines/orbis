@@ -54,12 +54,12 @@ export function SystemGauges({ cpu, clockGHz, memoryUsed, memoryTotal, memorySco
       hash: diskLabel === 'Storage' ? 'host-storage-title' : 'telemetry-disks-title',
     },
   ];
-  const reportedGpus = gpus.filter(
-    ({ utilizationPercent: value }) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100,
-  );
-  const gpuReadings: typeof readings = reportedGpus.map((gpu, index) => ({
+  const reportedGpus = gpus
+    .map((gpu, index) => ({ ...gpu, number: index + 1 }))
+    .filter(({ utilizationPercent: value }) => typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100);
+  const gpuReadings: typeof readings = reportedGpus.map((gpu) => ({
     id: `gpu:${gpu.id}`,
-    title: reportedGpus.length === 1 ? 'GPU' : `GPU ${index + 1}`,
+    title: reportedGpus.length === 1 ? 'GPU' : `GPU ${gpu.number}`,
     value: gpu.utilizationPercent,
     icon: IconDeviceDesktopAnalytics,
     hash: 'gpu',

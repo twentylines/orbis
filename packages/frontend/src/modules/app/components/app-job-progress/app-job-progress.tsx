@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { taskProgressLabel } from '@/desktop/task-progress';
 import { taskStates } from '@/desktop/tasks';
+import { TranslatableError } from '@/types/error.types';
 import { createServerClock, jobElapsed } from './app-job-time';
 import './app-job-progress.css';
 
@@ -51,7 +52,9 @@ export function AppJobCancel({
       </Button>
       {cancel.isError ? (
         <span role="alert">
-          {t('APP_JOB_CANCEL_ERROR', { defaultValue: 'Cancellation could not be confirmed. Refresh the operation before trying again.' })}
+          {cancel.error instanceof TranslatableError
+            ? t(cancel.error.message, cancel.error.intlParams)
+            : t('APP_JOB_CANCEL_ERROR', { defaultValue: 'Cancellation could not be confirmed. Refresh the operation before trying again.' })}
         </span>
       ) : null}
     </div>

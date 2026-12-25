@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { applyPackageUpdate, packageRestartRequired, selectedPackageNames, startPackageUpdate, type PackageUpdateRequest } from './package-updates';
+import {
+  applyPackageUpdate,
+  packageUpdateLimit,
+  packageRestartRequired,
+  selectedPackageNames,
+  startPackageUpdate,
+  type PackageUpdateRequest,
+} from './package-updates';
 
 const selected = [
   { name: 'libexample', installedVersion: '1.0', candidateVersion: '1.1', ready: true },
@@ -36,8 +43,13 @@ test('ready packages are selected by default and user deselection survives refre
       selected.map((item) => item.name),
     ),
   ).toEqual([]);
-  const large = Array.from({ length: 300 }, (_, index) => ({ name: `example-${index}`, installedVersion: '1', candidateVersion: '2', ready: true }));
-  expect(selectedPackageNames(large, null)).toHaveLength(250);
+  const large = Array.from({ length: packageUpdateLimit + 50 }, (_, index) => ({
+    name: `example-${index}`,
+    installedVersion: '1',
+    candidateVersion: '2',
+    ready: true,
+  }));
+  expect(selectedPackageNames(large, null)).toHaveLength(packageUpdateLimit);
 });
 
 test('one action obtains a fresh verified plan before applying exactly that plan once', async () => {

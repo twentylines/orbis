@@ -29,6 +29,9 @@ export const taskPhaseSchema = type.enumerated(
   'committing',
   'recovering',
 );
+const shortText = type('string').moreThanLength(0).atMostLength(64);
+export const taskErrorLimit = 600;
+export const taskLogLimit = 3000;
 const timestamp = type('string').narrow((value) => Number.isFinite(Date.parse(value)));
 
 export const taskRecordSchema = type({
@@ -44,10 +47,14 @@ export const taskRecordSchema = type({
   finishedAt: timestamp.or('null'),
   attentionRevision: type('number.integer >= 0 & number <= 2147483647').optional(),
   cancellable: 'boolean?',
+  error: type('string').atMostLength(taskErrorLimit).optional(),
+  log: type('string').atMostLength(taskLogLimit).optional(),
+  server: type({ id: shortText, name: shortText, pairing: shortText }).optional(),
 });
 
 export const taskHistorySchema = type({
-  tasks: taskRecordSchema.array().narrow((tasks) => tasks.length <= 300),
+  // Unfinished tasks are kept beyond the limit.
+  tasks: taskRecordSchema.array().atMostLength(2000),
   storage: type.enumerated('persistent', 'unavailable'),
   sampledAt: timestamp,
   retentionDays: '30',

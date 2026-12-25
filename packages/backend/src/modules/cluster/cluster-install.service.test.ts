@@ -184,10 +184,10 @@ describe('paired app installation', () => {
     const result = await f.service.install({ urn: 'tools:target-store', form: { PASSWORD: 'supplied-secret', port: 18765 } });
     expect(result).toEqual({ accepted: false, message: 'That port is already in use on the selected server. Choose another port.' });
     expect(JSON.stringify(result)).not.toMatch(/secret|private-app/);
-    f.lifecycle.installApp.mockRejectedValue(new ConflictException('private detail'));
+    f.lifecycle.installApp.mockRejectedValue(new ConflictException('A full backup or app recovery is in progress.'));
     expect(await f.service.install({ urn: 'tools:target-store', form: { PASSWORD: 'supplied-secret' } })).toEqual({
       accepted: false,
-      message: 'This app is already installed on the selected server.',
+      message: 'A full backup or app recovery is in progress.',
     });
   });
 });

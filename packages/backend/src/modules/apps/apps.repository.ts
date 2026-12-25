@@ -24,6 +24,9 @@ import { appSettingsBinding } from './app-settings-binding';
 export type InstallAppReservation = Pick<App, 'id' | 'createdAt' | 'appName' | 'appStoreSlug'> &
   Partial<Pick<App, 'version'>> & { preserveExisting?: true };
 
+/** Tells every install of the same row apart, so that nothing asked about the draft or an earlier install applies to it. */
+export const newInstallation = ({ createdAt }: Pick<App, 'createdAt'>) => Math.max(createdAt + 1, Math.floor(Date.now() / 1000));
+
 const installReservationFilter = (reservation: InstallAppReservation) =>
   and(
     eq(app.id, reservation.id),
@@ -85,7 +88,7 @@ export class AppsRepository {
   public async reserveCustomDraft(reservation: InstallAppReservation, data: Partial<NewApp>) {
     const [row] = await this.db
       .update(app)
-      .set({ ...data, status: 'installing', updatedAt: Math.floor(Date.now() / 1000) })
+      .set({ ...data, status: 'installing', createdAt: newInstallation(reservation), updatedAt: Math.floor(Date.now() / 1000) })
       .where(
         and(
           eq(app.id, reservation.id),

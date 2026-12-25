@@ -8,10 +8,15 @@ type Endpoint =
   | '/v1/sensors'
   | '/v1/drives'
   | '/v1/tailscale/status'
+  | '/v1/tailscale/apps'
   | '/sentinel/api/v1/status'
   | '/sentinel/api/v1/system-readings';
 
-const patience: Partial<Record<Endpoint, number>> = { '/sentinel/api/v1/system-readings': 550, '/v1/tailscale/status': 6000 };
+const patience: Partial<Record<Endpoint, number>> = {
+  '/sentinel/api/v1/system-readings': 550,
+  '/v1/tailscale/status': 6000,
+  '/v1/tailscale/apps': 20_000,
+};
 
 export const sentinelSocket = () => {
   const host = process.env.ORBIS_HOST_SOCKET;
@@ -23,12 +28,19 @@ export async function readHostSocket<T>(
   endpoint: Endpoint,
   parse: (value: unknown) => T,
   unavailable: (reason?: 'missing' | 'older') => T,
+  body?: unknown,
 ): Promise<T> {
   if (!socketPath || !path.isAbsolute(socketPath) || socketPath.includes('\0')) return unavailable('missing');
   const maximum = endpoint === '/v1/drives' ? 2 * 1024 * 1024 : 256 * 1024;
   return new Promise<T>((resolve, reject) => {
     const request = http.request(
-      { socketPath, path: endpoint, method: 'GET', signal: AbortSignal.timeout(patience[endpoint] ?? 2000) },
+      {
+        socketPath,
+        path: endpoint,
+        method: body === undefined ? 'GET' : 'POST',
+        ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' } }),
+        signal: AbortSignal.timeout(patience[endpoint] ?? 2000),
+      },
       (response) => {
         response.on('error', reject);
         response.on('aborted', () => reject(new Error('Host sample is incomplete')));
@@ -54,6 +66,6 @@ export async function readHostSocket<T>(
       },
     );
     request.on('error', reject);
-    request.end();
+    request.end(body === undefined ? undefined : JSON.stringify(body));
   });
 }

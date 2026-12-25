@@ -232,7 +232,9 @@ export class BackupManager implements OnModuleInit {
       const app = await this.appsRepository.getAppByUrn(appUrn);
       if (app) {
         const ledger = appMigrationLedgerSchema.assert(await this.appsRepository.getMigrationLedger(app.id));
-        await fs.promises.writeFile(path.join(contentDir, ledgerFile), JSON.stringify({ version: 1, appUrn, ledger }), { flag: 'wx', mode: 0o600 });
+        // Runtipi refuses an archive with anything it does not know, so this is its own file.
+        const saved: typeof runtipiLedgerSchema.infer = { version: 1, initialized: ledger.baselined, migrationIds: ledger.migrationIds };
+        await fs.promises.writeFile(path.join(contentDir, runtipiLedgerFile), JSON.stringify(saved), { flag: 'wx', mode: 0o600 });
       }
 
       // Every mutable input is now captured. Compression only reads this private copy.

@@ -14,7 +14,7 @@ import { appStoreLockKey } from '@/modules/app-stores/app-store-lock';
 import { ConflictException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
-import { AppsRepository, type InstallAppReservation } from '../../apps/apps.repository';
+import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -22,7 +22,7 @@ import {
   forgetInstallRequests,
   hasInstallRequestHold,
   installRequestDirectory,
-  readInstallHold,
+  onlySpentInstallRequests,
   readUnclaimedInstallRequests,
   reserveInstallRequest,
   takeInstallRequestReceipt,
@@ -32,14 +32,10 @@ import { resetInstallReceipt } from '../services/install-recovery-review.service
 import { AppJobService } from '../services/app-job.service';
 import { StatusManagerService } from '../services/status-manager.service';
 import { AppStateHandler } from './app-state.handler';
-import type { HandlerResult } from './app-state.handler';
+import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 
-export type InstallAppParams = {
-  form: unknown;
-  skipRun?: boolean;
-  requireNew?: boolean;
-};
+export type InstallAppParams = RequestOrigin & { form: unknown; skipRun?: boolean; requireNew?: boolean };
 
 const sameReservation = (row: InstallAppReservation, app: InstallAppReservation) =>
   row.id === app.id && row.createdAt === app.createdAt && row.version === app.version;
@@ -77,7 +73,8 @@ export class InstallAppHandler {
     const release = enterBackupMutation();
     if (!release) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     let releaseApp: (() => void) | undefined;
-    const requestId = randomUUID();
+    const requestId = params?.requestId ?? randomUUID();
+    const origin = params?.pairing ? { pairing: params.pairing } : {};
     try {
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before installing or starting this app.');
@@ -89,10 +86,10 @@ export class InstallAppHandler {
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
       const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
-      if (!createdApp) return await this.appState.start(appUrn);
+      if (!createdApp) return await this.appState.start(appUrn, { requestId, ...origin });
 
       const finished = this.appEventsQueue
-        .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun } })
+        .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun }, ...origin })
         .catch(() => ({ success: false, message: 'The app install outcome could not be confirmed.' }))
         .then(async (result) => {
           const { success, message } = result;
@@ -103,15 +100,7 @@ export class InstallAppHandler {
           let releaseReservation: (() => void) | undefined;
           try {
             releaseReservation = await this.mutex.acquire(appUrn);
-            const receipt = (await this.unclaimed()).find((unclaimed) => unclaimed.requestId === requestId);
-            if (receipt && (await this.retire(receipt.remove, createdApp))) {
-              this.statusManager.emitEvent({
-                appUrn,
-                event: 'install_error',
-                error: message,
-                ...(createdApp.preserveExisting ? { appStatus: 'missing' as const } : {}),
-              });
-            }
+            await this.giveBack(appUrn, requestId, message);
           } finally {
             releaseReservation?.();
             leave();
@@ -137,6 +126,14 @@ export class InstallAppHandler {
     if (app && row?.status === 'installing' && !(await this.appRepository.deleteInstallReservation(app))) return false;
     await remove();
     return true;
+  }
+
+  /** For an install that no worker began. The caller holds the app. */
+  async giveBack(appUrn: AppUrn, requestId: string, error: string) {
+    const receipt = (await this.unclaimed()).find((unclaimed) => unclaimed.requestId === requestId);
+    if (!receipt?.reserved || !(await this.retire(receipt.remove, receipt.reserved.app))) return;
+    const { preserveExisting } = receipt.reserved.app;
+    this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
   }
 
   /** What a killed Orbis had only reserved goes on with its request if that still waits, and is given back otherwise. Runs before any command. */
@@ -175,8 +172,8 @@ export class InstallAppHandler {
 
   /** A worker keeps the app for as long as it needs its receipt. One without a worker and without an app holds nothing. */
   private async forgetOrphan(appUrn: AppUrn) {
-    const hold = await readInstallHold(this.config.get('directories').dataDir, appUrn).catch(() => null);
-    if (hold?.phase === 'spent' && !(await this.appRepository.getAppByUrn(appUrn))) await this.forgetRequests(appUrn);
+    if ((await onlySpentInstallRequests(this.config.get('directories').dataDir, appUrn)) && !(await this.appRepository.getAppByUrn(appUrn)))
+      await this.forgetRequests(appUrn);
   }
 
   async requireNoInstallHold(appUrn: AppUrn) {
@@ -271,7 +268,8 @@ export class InstallAppHandler {
     try {
       const app = await this.appRepository.getAppByUrn(appUrn);
       if (app) {
-        if (requireNew) throw new ConflictException('This app is already installed on the selected server.');
+        // A custom app that is not installed has its draft here.
+        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (app.status === 'installing') throw new ConflictException('Wait for the current app install to finish.');
         if (appStoreId === '_user' && app.status === 'missing') {
           if (app.migrationsBaselined) throw new ConflictException('Review the existing app storage before installing this app again.');
@@ -308,6 +306,8 @@ export class InstallAppHandler {
           enableAuth,
           localSubdomain,
           maxBackups,
+          // It can be a draft that was never installed, although it no longer looks like one.
+          ...(appStoreId === '_user' && !app.migrationsBaselined ? { createdAt: newInstallation(app) } : {}),
         });
         return undefined;
       }

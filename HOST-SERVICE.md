@@ -23,7 +23,8 @@ Run these on the server. Commands that change something ask for `sudo`.
 | `orbis logs NAME -f` | Follow the log of `core`, `proxy`, `database`, `host` or `sentinel` |
 | `orbis reset-password` | Choose a new operator password |
 | `orbis apps` | List installed apps and their IDs |
-| `orbis app start ID` | Also `stop`, `restart`, `backup` and `update` |
+| `orbis app start ID` | Also `stop`, `restart` and `backup` |
+| `orbis app update ID` | Update one app. Add `--no-backup` to skip the backup |
 | `orbis app update all` | Update every app that has an update |
 
 **Stopping Orbis never stops your apps.** Shutdown, restart, suspend, updates and repairs leave them running. After a shutdown, apps answer only on their own ports, because the proxy is stopped too.

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::doors::Doors;
 use crate::change;
 use crate::config::Config;
 use crate::docker::Docker;
@@ -29,6 +30,8 @@ const RENEWAL: Duration = Duration::from_secs(12 * 3600);
 /// Failed certificates count against a limit, so later attempts are further apart.
 const LONGEST: Duration = Duration::from_secs(3600);
 const AGAIN: Duration = Duration::from_secs(60);
+/// Until the addresses of apps are looked at again.
+const LOOK: Duration = Duration::from_secs(15);
 /// While Tailscale starts or an update ends.
 const SOON: Duration = Duration::from_secs(4);
 /// Where Tailscale may pass connections on to the proxy. The first is the one earlier versions used.
@@ -42,6 +45,7 @@ pub struct Tailscale {
     units: Box<dyn Units>,
     setup: Mutex<Value>,
     certificates: Mutex<Option<Instant>>,
+    doors: Arc<Doors>,
 }
 
 fn program() -> Option<&'static str> {
@@ -216,6 +220,7 @@ impl Tailscale {
             units,
             setup: Mutex::new(json!({ "phase": "idle" })),
             certificates: Mutex::default(),
+            doors: Doors::new(&config.state, Docker::context(&config.context)),
         })
     }
 
@@ -387,9 +392,39 @@ impl Tailscale {
         }
     }
 
+    /// Gives apps an address of their own. Host remembers them, so they stay while the dashboard is away.
+    pub fn open(&self, body: &Value) -> io::Result<Value> {
+        let node = Node::read().ok();
+        let serve = node.as_ref().and_then(|_| read("serve-config").ok());
+        self.doors.choose(body, serve.as_ref())?;
+        let name = node.as_ref().and_then(Node::ready);
+        let Some(name) = name.filter(|_| serve.is_some()) else {
+            return Ok(json!({ "version": 1, "apps": {} }));
+        };
+        self.hang_doors(name)?;
+        Ok(json!({ "version": 1, "apps": self.doors.addresses(&read("serve-config")?, name) }))
+    }
+
+    fn hang_doors(&self, name: &str) -> io::Result<()> {
+        change_serve(|serve| self.doors.serve(serve, name))
+    }
+
+    /// After the server started, or when something else changed what Tailscale serves.
+    fn keep_doors(&self) -> io::Result<()> {
+        if self.doors.is_used() {
+            let node = Node::read()?;
+            self.hang_doors(node.ready().ok_or(io::ErrorKind::NotConnected)?)?;
+        }
+        Ok(())
+    }
+
     pub fn keep(self: Arc<Self>) {
+        if let Err(error) = self.doors.listen() {
+            eprintln!("Private app addresses are not available: {error}");
+        }
         let (mut pause, mut wait) = (AGAIN, SOON);
         loop {
+            let _ = self.keep_doors();
             let next = match self.is_set_up() {
                 Ok(true) if !self.renew(Duration::ZERO) => {
                     let next = pause;
@@ -406,7 +441,12 @@ impl Tailscale {
                     next
                 }
             };
-            std::thread::sleep(next);
+            // Somebody can reset what Tailscale serves. This looks often, but asks for certificates only when it is time.
+            let start = Instant::now();
+            while let Some(left) = next.checked_sub(start.elapsed()).filter(|left| !left.is_zero()) {
+                std::thread::sleep(left.min(LOOK));
+                let _ = self.keep_doors();
+            }
         }
     }
 

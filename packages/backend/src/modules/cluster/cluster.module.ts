@@ -5,10 +5,14 @@ import { AppLifecycleModule } from '../app-lifecycle/app-lifecycle.module';
 import { SystemModule } from '../system/system.module';
 import { HostUpdatesModule } from '../host-updates/host-updates.module';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
+import { DockerModule } from '../docker/docker.module';
 import { DockerAppsModule } from '../docker-apps/docker-apps.module';
 import { MarketplaceModule } from '../marketplace/marketplace.module';
 import { AppStoreModule } from '../app-stores/app-store.module';
 import { ClusterInstallService } from './cluster-install.service';
+import { ClusterAppCommandsService } from './cluster-app-commands.service';
+import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import { TasksModule } from '../tasks/tasks.module';
 import { ClusterController } from './cluster.controller';
 import { ClusterPairingController } from './cluster-pairing.controller';
 import { ClusterPairingService } from './cluster-pairing.service';
@@ -32,6 +36,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     AppLifecycleModule,
     SystemModule,
     HostUpdatesModule,
+    DockerModule,
     DockerAppsModule,
     MarketplaceModule,
     AppStoreModule,
@@ -39,6 +44,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     DesktopPreferencesModule,
     UserModule,
     PlatformAccessModule,
+    TasksModule,
   ],
   controllers: [ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
   exports: [ClusterStateService, ClusterSyncStore],
@@ -47,6 +53,8 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     ClusterService,
     ClusterStateService,
     ClusterInstallService,
+    ClusterAppCommandsService,
+    ClusterAppTasksService,
     HostUpdatesGuard,
     ClusterSyncService,
     ClusterSyncStore,

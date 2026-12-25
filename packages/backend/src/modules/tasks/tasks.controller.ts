@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Header, Post, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import type { Request } from 'express';
+import { detailsFor } from './task-failure';
 import { TasksService } from './tasks.service';
 
 @Controller('tasks')
@@ -24,7 +25,8 @@ export class TasksController {
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
-  get() {
-    return this.tasks.read();
+  async get(@Req() request: Request) {
+    const history = await this.tasks.read();
+    return { ...history, tasks: history.tasks.map((task) => detailsFor(request.user, task)) };
   }
 }

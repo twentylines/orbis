@@ -10,6 +10,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
+import * as directorySync from '@/common/sync-directory';
 import { AuthGuard } from '../auth/auth.guard';
 import { TasksService } from './tasks.service';
 import { taskAttentionKey, type TaskRecord } from '@runtipi/common/schemas/task-history';
@@ -49,6 +50,7 @@ describe('persistent lifecycle history', () => {
     app.use(((req, _res, next) => {
       if (req.headers.authorization === 'Bearer test') req.user = { id: 1 };
       if (req.headers.authorization === 'Bearer other') req.user = { id: 2 };
+      if (req.headers.authorization === 'Bearer operator') req.user = { id: 3, operator: true };
       if (req.headers['x-task-session'] === 'true') req.authMethod = 'session';
       next();
     }) as NestMiddleware['use']);
@@ -86,6 +88,63 @@ describe('persistent lifecycle history', () => {
     await reloaded.start(pending);
     await reloaded.finish(pending, false);
     expect((await reloaded.read()).tasks[0]?.status).toBe('failed');
+  });
+
+  it('keeps why a task failed through a restart until the same task runs again', async () => {
+    const failed = event();
+    await service.start(failed);
+    await service.finish(failed, false, { error: 'Error: Port 8096 is already in use.', log: 'web  | listening' });
+    const reloaded = new TasksService(config, logger);
+    expect((await reloaded.read()).tasks[0]).toMatchObject({ error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    await reloaded.start(failed);
+    expect((await reloaded.read()).tasks[0]).not.toHaveProperty('error');
+    await reloaded.finish(failed, true);
+    expect((await reloaded.read()).tasks[0]).not.toHaveProperty('log');
+  });
+
+  it('shows the reason and the log to operators only', async () => {
+    const failed = event();
+    await service.start(failed);
+    await service.finish(failed, false, { error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    const read = async (who: string) => (await request(app.getHttpServer()).get('/tasks').set('Authorization', `Bearer ${who}`)).body;
+    expect((await read('operator')).tasks[0]).toMatchObject({ error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    const seen = await read('other');
+    expect(seen).toMatchObject({ storage: 'persistent', tasks: [{ id: failed.requestId, status: 'failed' }] });
+    expect(JSON.stringify(seen)).not.toMatch(/8096|listening/);
+  });
+
+  it('reads records from before reasons were stored', async () => {
+    const at = new Date().toISOString();
+    const old = {
+      id: randomUUID(),
+      appUrn: 'demo:official',
+      action: 'install',
+      status: 'failed',
+      createdAt: at,
+      updatedAt: at,
+      startedAt: at,
+      finishedAt: at,
+    };
+    await fs.mkdir(path.dirname(historyFile()), { recursive: true });
+    await fs.writeFile(historyFile(), JSON.stringify([old]));
+    const reloaded = new TasksService(config, logger);
+    expect(await reloaded.read()).toMatchObject({ storage: 'persistent', tasks: [old] });
+  });
+
+  it('gives up the oldest logs before the history becomes too large to be read again', async () => {
+    const events = Array.from({ length: 120 }, event);
+    for (const failed of events) {
+      await service.enqueue(failed);
+      await service.finish(failed, false, { error: 'ß'.repeat(900), log: '\\"ß'.repeat(1000) });
+    }
+    const { size } = await fs.stat(historyFile());
+    expect(size).toBeLessThan(400 * 1024);
+    const { tasks, storage } = await new TasksService(config, logger).read();
+    expect(storage).toBe('persistent');
+    expect(tasks).toHaveLength(120);
+    expect(tasks.every(({ error }) => error?.length === 600)).toBe(true);
+    expect(tasks.filter(({ log }) => log).length).toBeGreaterThan(0);
+    expect(tasks.at(-1)?.log).toBeUndefined();
   });
 
   it('keeps what never began after a restart, unless the queue lost it', async () => {
@@ -235,6 +294,57 @@ describe('persistent lifecycle history', () => {
     const history = await reloaded.read();
     expect(history.tasks).toHaveLength(300);
     expect(history.tasks.some((task) => task.id === records[298]?.id)).toBe(false);
+  });
+
+  it('drops finished tasks but never an unfinished one, and takes on nothing more for other servers when it is full', async () => {
+    const record = (index: number, status: string) => {
+      const at = new Date(Date.now() - index * 60000).toISOString();
+      const finished = status === 'succeeded' ? { startedAt: at, finishedAt: at } : { startedAt: null, finishedAt: null };
+      return { id: randomUUID(), appUrn: 'demo:official', action: 'backup', status, createdAt: at, updatedAt: at, ...finished };
+    };
+    const waiting = record(400, 'queued');
+    const write = async (records: object[]) => {
+      await fs.mkdir(path.dirname(historyFile()), { recursive: true });
+      await fs.writeFile(historyFile(), JSON.stringify(records));
+      return new TasksService(config, logger);
+    };
+    const reloaded = await write([...Array.from({ length: 299 }, (_, index) => record(index, 'succeeded')), waiting]);
+    const added = event();
+    expect(await reloaded.save(added)).toBe(true);
+    const { tasks } = await reloaded.read();
+    expect(tasks).toHaveLength(300);
+    expect(tasks.map(({ id }) => id)).toEqual(expect.arrayContaining([waiting.id, added.requestId]));
+
+    const full = await write(Array.from({ length: 300 }, (_, index) => record(index, 'queued')));
+    const refused = event();
+    expect(await full.save(refused)).toBe(false);
+    expect((await full.read()).tasks.some(({ id }) => id === refused.requestId)).toBe(false);
+    const own = event();
+    await full.start(own);
+    expect((await full.read()).tasks).toHaveLength(301);
+    const restarted = await new TasksService(config, logger).read();
+    expect(restarted.storage).toBe('persistent');
+    expect(restarted.tasks).toHaveLength(300);
+    expect(restarted.tasks.filter(({ status }) => status === 'queued')).toHaveLength(300);
+  });
+
+  it('does not bring a finished task back that was dropped in the meantime', async () => {
+    const service = new TasksService(config, logger);
+    const gone = event();
+    await service.setCancellable(gone, false);
+    await service.cancelling(gone);
+    await service.unconfirmed(gone);
+    expect((await service.read()).tasks).toEqual([]);
+  });
+
+  it('only says that a task is saved once it would survive a power loss', async () => {
+    const service = new TasksService(config, logger);
+    const synced = vi.spyOn(directorySync, 'syncDirectory');
+    expect(await service.save(event())).toBe(true);
+    expect(synced.mock.calls.map(([name]) => name)).toEqual(expect.arrayContaining([path.dirname(historyFile()), directory]));
+    synced.mockRejectedValue(new Error('I/O error'));
+    expect(await service.save(event())).toBe(false);
+    synced.mockRestore();
   });
 
   it('authenticates personal attention and retains the existing session Origin guard', async () => {

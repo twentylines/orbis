@@ -200,6 +200,30 @@ fn folders(place: &Path) -> io::Result<BTreeSet<String>> {
     Ok(found)
 }
 
+/// Where an app's directory is, if its store is a link. The directory itself can still be one.
+fn place(data: &Path, folder: &Path) -> PathBuf {
+    let path = data.join(folder);
+    match (path.parent(), path.file_name()) {
+        (Some(store), Some(name)) => files::real(store).join(name),
+        _ => path,
+    }
+}
+
+/// Stores and apps in the app data that are links to directories elsewhere. They are part of a backup all the same.
+pub fn linked(data: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let is_link = |path: &Path| path.is_symlink() && path.is_dir();
+    for store in files::items(data).map(|item| item.path()).filter(|path| path.is_dir()) {
+        found.extend(
+            files::items(files::real(&store))
+                .map(|item| item.path())
+                .filter(|path| is_link(path)),
+        );
+        found.extend(is_link(&store).then_some(store));
+    }
+    found
+}
+
 pub fn stop_all(docker: &Docker, containers: &[String]) -> io::Result<()> {
     std::thread::scope(|scope| {
         let work: Vec<_> = containers
@@ -417,6 +441,10 @@ impl Backup {
         self.resume = left.into_keys().collect();
     }
 
+    fn failed(&self) -> bool {
+        matches!(self.state, State::Failed | State::Cancelled)
+    }
+
     fn drop_copies(&mut self) {
         for path in std::mem::take(&mut self.copies) {
             let _ = fs::remove_dir_all(path);
@@ -474,7 +502,12 @@ impl Store {
         }
         let known = self.list();
         if known.len() >= MOST {
-            return Err(refuse("Remove an older backup first."));
+            let useless = known
+                .iter()
+                .rev()
+                .find(|backup| backup.failed() && backup.resume.is_empty());
+            let useless = useless.ok_or_else(|| refuse("Remove an older backup first."))?;
+            fs::remove_dir_all(self.of(&useless.id))?;
         }
         let mut backup = Backup {
             id: identifier(),
@@ -632,19 +665,30 @@ impl Backups {
     fn look(&self, apps: bool) {
         let expired = |backup: &Backup| {
             let old = match backup.origin {
-                Origin::Made => backup.expires,
                 // Brought files are only a step on the way to a restore.
                 Origin::Brought => Some(backup.changed + 24 * HOUR),
+                Origin::Made if backup.failed() => Some(backup.changed + 24 * 7 * HOUR),
+                Origin::Made => backup.expires,
             };
             backup.state != State::Working && old.is_some_and(|old| old < now())
+        };
+        // However old it is, the newest one stays until there is a newer one.
+        let expired_now = || {
+            let all = self.store.list();
+            let good = |backup: &&Backup| backup.origin == Origin::Made && backup.state == State::Ready;
+            let newest = all.iter().find(good).map(|backup| backup.id.clone());
+            Vec::from_iter(
+                all.into_iter()
+                    .filter(|one| expired(one) && Some(&one.id) != newest.as_ref()),
+            )
         };
         let Ok(active) = self.units.active(UNITS) else { return };
         let open = |backup: &Backup| match backup.state {
             State::Working => !active.contains(&unit(&backup.id)),
-            _ => expired(backup) || !backup.resume.is_empty(),
+            _ => !backup.resume.is_empty(),
         };
         let apps = apps && self.state.join(crate::power::WAITING_APPS).exists();
-        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) {
+        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) && expired_now().is_empty() {
             return;
         }
         // Whoever has the lock does this, or it is done the next time.
@@ -654,8 +698,8 @@ impl Backups {
         let Ok(active) = self.units.active(UNITS) else { return };
         self.store.adopt();
         settle(&self.store, &self.docker, &active);
-        for backup in self.store.list().iter().filter(|backup| expired(backup)) {
-            let _ = self.discard(backup);
+        for backup in expired_now() {
+            let _ = self.discard(&backup);
         }
         if apps {
             crate::power::start_waiting_apps(&self.docker, &*self.units, &self.state);
@@ -1025,6 +1069,7 @@ impl Worker<'_> {
             }
         }
         let mut seen = BTreeSet::new();
+        let root = files::real(&self.root);
         for (urn, containers) in known {
             let mut app = App {
                 urn: urn.clone(),
@@ -1032,23 +1077,24 @@ impl Worker<'_> {
             };
             // An app that is stopped has no containers, but its storage is still there.
             let mut volumes = storage.remove(&urn.replacen(':', "_", 1)).unwrap_or_default();
+            let home = folder(&urn).map(|folder| files::real(&data.join(folder)));
             for container in &containers {
                 let details = self.docker.inspect(&container.id)?;
                 app.running |= crate::install::running(&details);
                 app.images
                     .extend(details["Config"]["Image"].as_str().map(str::to_owned));
                 for mount in details["Mounts"].each() {
-                    let source = mount["Source"].text();
+                    let source = files::real(Path::new(mount["Source"].text()));
                     match mount["Type"].as_str() {
                         Some("volume") => volumes.push(mount["Name"].text().to_owned()),
-                        Some("bind") if mount["RW"] == true && !source.is_empty() => {
-                            let own = [data, &self.root]
-                                .iter()
-                                .any(|place| Path::new(source).starts_with(place));
+                        Some("bind") if mount["RW"] == true && source.is_absolute() => {
+                            let own = [Some(data), Some(&root), home.as_deref()];
+                            let own = own.into_iter().flatten().any(|place| source.starts_with(place));
                             let system = ["/run", "/var/run", "/dev", "/sys", "/proc", "/tmp"];
-                            let system = system.iter().any(|place| Path::new(source).starts_with(place));
-                            if !own && !system && seen.insert(source.to_owned()) {
-                                plan.notes.push(format!("Not included: {source}, used by {urn}."));
+                            let system = system.iter().any(|place| source.starts_with(place));
+                            let name = source.to_string_lossy().into_owned();
+                            if !own && !system && seen.insert(name.clone()) {
+                                plan.notes.push(format!("Not included: {name}, used by {urn}."));
                             }
                         }
                         _ => {}
@@ -1061,7 +1107,11 @@ impl Worker<'_> {
                 }
                 let details = self.docker.volume(&name)?;
                 let path = details["Mountpoint"].as_str().map(PathBuf::from);
-                match path.filter(|path| details["Driver"] == "local" && path.is_dir()) {
+                // Docker only mounts these while the app runs, so there is nothing to see in their directory.
+                let elsewhere = details["Options"]["device"]
+                    .as_str()
+                    .is_some_and(|device| !device.is_empty());
+                match path.filter(|path| details["Driver"] == "local" && !elsewhere && path.is_dir()) {
                     Some(path) => {
                         let volumes = plan.volumes.entry(urn.clone()).or_default();
                         volumes.push((name.clone(), path));
@@ -1090,9 +1140,13 @@ impl Worker<'_> {
         let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
         let total = parts
             .iter()
-            .map(|part| crate::install::size(&self.root.join(part)))
+            .map(|part| crate::install::size(&files::real(&self.root.join(part))))
             .sum::<u64>()
             + crate::install::size(&data)
+            + linked(&data)
+                .iter()
+                .map(|path| crate::install::size(&files::real(path)))
+                .sum::<u64>()
             + volumes.map(|path| crate::install::size(path)).sum::<u64>();
         backup.total = Some(total);
         backup.step = "database".to_owned();
@@ -1128,7 +1182,7 @@ impl Worker<'_> {
                 let _ = store.save(backup);
             }
         };
-        let moment = [pause::HOLD, pause::CHANGES].map(|name| self.root.join(name));
+        let moment = [pause::HOLD, pause::CHANGES].map(|name| files::real(&self.root.join(name)));
         let own = |path: &Path| {
             moment.iter().any(|one| one == path)
                 || path
@@ -1136,15 +1190,22 @@ impl Worker<'_> {
                     .is_some_and(|name| name.to_string_lossy().starts_with(".orbis-"))
         };
         packer.tree(&self.root.join(".env"), Path::new("data/.env"), &own, &mut |_| {})?;
+        // Stores that are links are followed on their own.
+        let stores: Vec<PathBuf> = linked(&data)
+            .into_iter()
+            .filter(|path| path.parent() == Some(&data))
+            .collect();
         let known: Vec<PathBuf> = plan
             .stages
             .iter()
-            .filter_map(|urn| folder(urn).map(|folder| data.join(folder)))
+            .filter_map(|urn| folder(urn).map(|folder| place(&data, &folder)))
+            .chain(stores.iter().cloned())
             .collect();
         let rest = |path: &Path| own(path) || known.iter().any(|one| one == path);
-        packer.tree(&data, Path::new("app-data"), &rest, &mut |bytes| {
-            progress(backup, bytes)
-        })?;
+        for from in [&data].into_iter().chain(&stores) {
+            let to = Path::new("app-data").join(from.strip_prefix(&data).unwrap_or(Path::new("")));
+            packer.tree(from, &to, &rest, &mut |bytes| progress(backup, bytes))?;
+        }
         let mut copy = |backup: &mut Backup, part: &str| {
             let to = Path::new("data").join(part);
             packer.tree(&self.root.join(part), &to, &own, &mut |bytes| progress(backup, bytes))
@@ -1161,7 +1222,7 @@ impl Worker<'_> {
             pause.only(Some(urn), &waiting)?;
             let mut sources = Vec::new();
             if let Some(folder) = folder(urn) {
-                sources.push((data.join(&folder), Path::new("app-data").join(&folder)));
+                sources.push((files::real(&data.join(&folder)), Path::new("app-data").join(&folder)));
             }
             for (name, path) in plan.volumes.get(urn).into_iter().flatten() {
                 sources.push((path.clone(), Path::new("volumes").join(name)));
@@ -1197,6 +1258,14 @@ impl Worker<'_> {
         }
         pause.check()?;
 
+        let inside = [&data, &files::real(&self.root)];
+        for path in &packer.linked {
+            let note = format!("Not included: {}", path.display());
+            let known = backup.notes.iter().any(|one| one.starts_with(&format!("{note},")));
+            if !known && !inside.iter().any(|place| path.starts_with(place)) && backup.notes.len() < 100 {
+                backup.notes.push(format!("{note}, which a link leads to."));
+            }
+        }
         backup.step = "seal".to_owned();
         store.save(backup)?;
         let output = packer.finish()?.finish()?;
@@ -1342,6 +1411,45 @@ mod tests {
     use super::*;
     use crate::fake::{Fake, FakeUnits, Folder};
     use crate::power::{WAITING_APPS, start_waiting_apps};
+
+    #[test]
+    fn what_failed_goes_away_and_the_newest_good_one_stays() {
+        let folder = Folder::new("expiry");
+        let fake = Fake::new(&folder, &[]);
+        let units = Box::new(FakeUnits::default());
+        let backups = Backups::new(&folder, folder.join("host"), fake.docker(), units, "/x".into());
+        let store = &backups.store;
+        let day = 24 * HOUR;
+        let add = |state: State, age: u64| {
+            let mut backup = store.create(Origin::Made, 1).unwrap();
+            backup.state = state;
+            backup.created = now() - age * day;
+            backup.changed = backup.created;
+            backup.expires = (state == State::Ready).then_some(backup.created + 7 * day);
+            // Saving would say that it changed just now.
+            files::save(&store.of(&backup.id).join(RECORD), &backup).unwrap();
+            backup.id
+        };
+        let old = [add(State::Ready, 30), add(State::Failed, 8), add(State::Cancelled, 9)];
+        let kept = [add(State::Ready, 20), add(State::Failed, 1)];
+        backups.tidy();
+        assert!(old.iter().all(|id| !store.of(id).exists()));
+        assert!(
+            kept.iter().all(|id| store.of(id).exists()),
+            "the only good one is late but stays"
+        );
+
+        let newer = add(State::Ready, 0);
+        backups.tidy();
+        assert!(!store.of(&kept[0]).exists() && store.of(&newer).exists());
+
+        while store.list().len() < MOST {
+            add(State::Ready, 1);
+        }
+        store.create(Origin::Made, 1).unwrap();
+        assert!(!store.of(&kept[1]).exists(), "it makes room for a new one");
+        assert!(store.create(Origin::Made, 1).is_err());
+    }
 
     #[test]
     fn a_backup_that_was_deleted_in_the_meantime_ends_quietly() {

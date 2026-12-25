@@ -34,7 +34,8 @@ export function clusterCertificate(
   );
 }
 
-const generation = (adminId: string, memberId: string, secret: string) => sha256Hex(JSON.stringify({ adminId, memberId, secret }));
+/** Names one pairing. The same two servers paired again get another one. */
+export const pairingId = (adminId: string, memberId: string, secret: string) => sha256Hex(JSON.stringify({ adminId, memberId, secret }));
 
 export function bindClusterCertificate(
   certificate: ClusterCertificate,
@@ -43,7 +44,7 @@ export function bindClusterCertificate(
   origin: string,
   secret: string,
 ): ClusterCertificateTrust {
-  return { version: 1, origin, memberId, generation: generation(adminId, memberId, secret), pem: certificate.pem, sha256: certificate.sha256 };
+  return { version: 1, origin, memberId, generation: pairingId(adminId, memberId, secret), pem: certificate.pem, sha256: certificate.sha256 };
 }
 
 export function pairedClusterCertificate(
@@ -56,7 +57,7 @@ export function pairedClusterCertificate(
     !clusterCertificateTrustSchema.allows(trust) ||
     trust.origin !== peer.url ||
     trust.memberId !== peer.id ||
-    trust.generation !== generation(adminId, peer.id, peer.secret)
+    trust.generation !== pairingId(adminId, peer.id, peer.secret)
   )
     throw new ConflictException('The approved certificate no longer matches this paired server. Remove it and pair again.');
   return clusterCertificate({ peerCertificatePem: trust.pem, peerCertificateSha256: trust.sha256, confirmPeerCertificate: true });

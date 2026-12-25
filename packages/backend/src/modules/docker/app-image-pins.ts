@@ -148,12 +148,20 @@ export async function removeAppImagePins(directory: string, appUrn: string) {
   }
 }
 
-/** Called only after reset inventory and app identity are rechecked under the app mutex. */
-export async function discardAppImagePinUpdate(directory: string, appUrn: string, metadata: string, env: string) {
+/** Called only after reset inventory and app identity are rechecked under the app mutex.
+ * Without `env` the app itself is being removed. An earlier attempt can have removed the journal then, and the
+ * folders carry the ID of the guard, so nothing else can be in them. */
+export async function discardAppImagePinUpdate(directory: string, appUrn: string, metadata: string, env: string | null) {
   const guard = await updateGuard(directory, appUrn);
   if (!guard) return;
   const { staging, swap } = stagedPaths(directory, guard.id, metadata);
-  if (await directorySafe(staging, false)) {
+  if (env === null) {
+    if (await directorySafe(swap, false)) {
+      await fs.rm(swap, { recursive: true });
+      await syncDirectory(path.dirname(metadata));
+    }
+    if (await directorySafe(staging, false)) await fs.rm(staging, { recursive: true });
+  } else if (await directorySafe(staging, false)) {
     const journal = await readUpdateJournal(staging, guard);
     if (
       !isRecord(journal) ||

@@ -306,6 +306,7 @@ export const UserSettingsForm = (props: IProps) => {
                 'appDataPath',
                 hinted('app-data-path', t('SETTINGS_GENERAL_APP_DATA_PATH'), t('SETTINGS_GENERAL_APP_DATA_PATH_HINT')),
                 '/path/to/app/data',
+                { disabled: true },
               )}
             </div>
             <div className="mb-3">

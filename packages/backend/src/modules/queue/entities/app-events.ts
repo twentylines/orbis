@@ -20,6 +20,9 @@ const queueAppFormSchema = type({
   '[string]': 'unknown',
 });
 
+/** Only a request of a paired server has a pairing, and it only begins as long as that one lasts. */
+const pairing = type('string').optional();
+
 const commonAppCommandSchema = type({
   command: type("'start' | 'stop' | 'install' | 'reset' | 'restart' | 'backup'"),
   appUrn: arkAppUrn,
@@ -27,6 +30,7 @@ const commonAppCommandSchema = type({
   requestId: 'string.uuid',
   jobVersion: type.unit(1).optional(),
   wasRunning: 'boolean?',
+  pairing,
 });
 
 const appSettingsCommandSchema = type({
@@ -44,6 +48,7 @@ const uninstallAppCommandSchema = type({
   form: queueAppFormSchema,
   requestId: 'string.uuid',
   removeBackups: 'boolean?',
+  pairing,
 });
 
 const restoreAppCommandSchema = type({
@@ -62,6 +67,7 @@ const updateAppCommandSchema = type({
   performBackup: type('boolean').default(true),
   requestId: 'string.uuid',
   jobVersion: type.unit(1).optional(),
+  pairing,
 });
 
 export const appEventSchema = type.or(

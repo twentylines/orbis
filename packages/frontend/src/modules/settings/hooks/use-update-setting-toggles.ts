@@ -50,6 +50,9 @@ export function useAutomaticUpdateToggle(setting: 'apps' | 'orbis', status: Auto
   });
 }
 
+/** A schedule that cannot work here is only offered for as long as it is on, to turn it off. */
+export const systemScheduleOffered = (status: SystemUpdateSchedule | undefined) => !status?.unsupported || status.settings.enabled;
+
 export function useSystemUpdateToggle(status: SystemUpdateSchedule | undefined, enabled: boolean, readError?: string) {
   const client = useQueryClient();
   const readable = status !== undefined && hasIndependentUpdateSchedules(status);
@@ -59,7 +62,7 @@ export function useSystemUpdateToggle(status: SystemUpdateSchedule | undefined, 
     saved: status?.settings.enabled ?? false,
     disabled: !enabled || !readable || !status.available,
     readError: readError ?? (status && !readable ? unsupported : undefined),
-    canSet: (next) => !next || Boolean(status?.settings.schedule),
+    canSet: (next) => !next || Boolean(status?.settings.schedule && !status.unsupported),
     save: async (checked, signal) => {
       const latest = await readSystemUpdateSchedule(signal);
       if (!hasIndependentUpdateSchedules(latest)) throw new Error(unsupported);
@@ -87,10 +90,11 @@ export function useUpdateSettingToggles(ids: readonly string[], enabled: boolean
     enabled: allowed && (ids.includes('store-app-updates') || ids.includes('automatic-updates')),
   });
   const system = useQuery({ ...systemUpdateScheduleOptions(), enabled: allowed && ids.includes('system-updates') });
+  const systemToggle = useSystemUpdateToggle(system.data, allowed, system.isError ? 'System update settings could not be read.' : undefined);
   const automaticError = automatic.isError ? 'Automatic update settings could not be read.' : undefined;
   return {
     'store-app-updates': useAutomaticUpdateToggle('apps', automatic.data, allowed, automaticError),
     'automatic-updates': useAutomaticUpdateToggle('orbis', automatic.data, allowed, automaticError),
-    'system-updates': useSystemUpdateToggle(system.data, allowed, system.isError ? 'System update settings could not be read.' : undefined),
+    'system-updates': systemScheduleOffered(system.data) ? systemToggle : undefined,
   };
 }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '@/common/constants';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { BackupManager } from '@/modules/backups/backup.manager';
@@ -34,6 +34,7 @@ let repository: ReturnType<typeof mock<AppsRepository>>;
 let factory: ReturnType<typeof mock<AppLifecycleCommandFactory>>;
 const execute = vi.fn(async () => ({ success: true, message: 'Complete' }));
 
+const meant = { id: 7, createdAt: 5 };
 const request = (action: Action) => {
   switch (action) {
     case 'start':
@@ -105,6 +106,85 @@ it('checks the operation record again after acquiring the admission lock', async
   await expect(request('uninstall')).rejects.toThrow('unfinished app operation');
   expect(queue.publish).not.toHaveBeenCalled();
   expect(mutex.resourceLocks.size).toBe(0);
+});
+
+it.each([
+  ['start', () => service.startApp({ appUrn: urn, installation: meant })],
+  ['stop', () => service.stopApp({ appUrn: urn, installation: meant })],
+  ['restart', () => service.restartApp({ appUrn: urn, installation: meant })],
+  ['update', () => service.updateApp({ appUrn: urn, performBackup: true, installation: meant })],
+  ['uninstall', () => service.uninstallApp({ appUrn: urn, removeBackups: true, installation: meant })],
+])('does not %s an app that was installed again since it was asked for', async (_action, ask) => {
+  for (const app of [{ id: 8 }, { createdAt: 6 }]) {
+    repository.getAppByUrn.mockImplementation(async () => {
+      expect(mutex.resourceLocks.has(urn)).toBe(true);
+      return createMockApp({ status: 'running', ...meant, ...app });
+    });
+    await expect(ask()).rejects.toThrow('installed again in the meantime');
+  }
+  repository.getAppByUrn.mockReset().mockResolvedValue(undefined);
+  await expect(ask()).rejects.toThrow('removed or installed again');
+  expect(status.transitionTo).not.toHaveBeenCalled();
+  expect(queue.publish).not.toHaveBeenCalled();
+});
+
+describe('a request that must not begin any more', () => {
+  const reason = 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
+  const event = (command: string, extra = {}) => appEventSchema.assert({ command, appUrn: urn, form: {}, requestId: randomUUID(), ...extra });
+  const invoke = async (data: ReturnType<typeof event>, redelivered = false) => {
+    const begin = vi.fn(async () => {});
+    const reply = vi.fn(async (_result: unknown) => {});
+    await service.invokeCommand(data, reply, { redelivered, begin });
+    return { begin, result: reply.mock.lastCall?.[0] };
+  };
+
+  it.each(['start', 'uninstall', 'install', 'update'])('gives back what a waiting %s had reserved', async (command) => {
+    const data = event(command, { pairing: 'ended', ...(command === 'update' ? { jobVersion: 1 } : {}) });
+    service.checkPairings(async (pairing) => (pairing === 'ended' ? reason : undefined));
+    const { begin, result } = await invoke(data);
+    expect(result).toEqual({ success: false, statePreserved: true, message: reason });
+    expect(begin).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    if (command === 'update') expect(jobs.abandon).toHaveBeenCalledExactlyOnceWith(data, reason);
+    else expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(data, false, expect.objectContaining({ error: reason }));
+    const { giveBack } = module.get<{ giveBack: ReturnType<typeof vi.fn> }>(InstallAppHandler as never);
+    if (command === 'install') expect(giveBack).toHaveBeenCalledExactlyOnceWith(urn, data.requestId, reason);
+    else expect(giveBack).not.toHaveBeenCalled();
+  });
+
+  it('is finished all the same once it had begun', async () => {
+    const refusal = vi.fn(async () => reason);
+    service.checkPairings(refusal);
+    expect((await invoke(event('stop', { pairing: 'ended' }), true)).begin).toHaveBeenCalledOnce();
+    expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it('never keeps what this server asked for itself from beginning', async () => {
+    const refusal = vi.fn(async () => reason);
+    service.checkPairings(refusal);
+    expect((await invoke(event('stop'))).begin).toHaveBeenCalledOnce();
+    expect(refusal).not.toHaveBeenCalled();
+  });
+
+  it('is refused as long as nobody can check its pairing', async () => {
+    expect((await invoke(event('stop', { pairing: 'any' }))).result).toMatchObject({ success: false });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each(['start', 'stop', 'restart', 'uninstall'] as const)('carries its pairing through the queue: %s', async (action) => {
+    const params = { appUrn: urn, requestId: randomUUID(), pairing: 'lasting', removeBackups: false };
+    await service[`${action}App`](params);
+    expect(queue.publish).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: params.requestId, pairing: 'lasting' }));
+    expect(appEventSchema.assert(queue.publish.mock.lastCall?.[0])).toMatchObject({ pairing: 'lasting' });
+    await request(action);
+    expect(appEventSchema.assert(queue.publish.mock.lastCall?.[0])).not.toHaveProperty('pairing');
+  });
+
+  it('leaves the app in the state that it had', async () => {
+    queue.publish.mockResolvedValue({ success: false, statePreserved: true, message: reason });
+    await request('restart');
+    await vi.waitFor(() => expect(status.emitError).toHaveBeenCalledWith(expect.objectContaining({ status: 'running', error: reason })));
+  });
 });
 
 it('preserves install-recovery stop and uninstall when no app job remains', async () => {
@@ -192,7 +272,8 @@ it.each(['queued', 'running', 'succeeded', 'failed', 'interrupted'] as const)(
     const reply = vi.fn(async (_result: unknown) => {});
     await service.invokeCommand(event, reply);
     expect(reply.mock.calls[0]?.[0]).toMatchObject({ success: false, operationBlocked: true });
-    if (recorded === 'queued') expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false);
+    if (recorded === 'queued')
+      expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false, { error: expect.stringContaining('unfinished app operation') });
     else expect(tasks.finish).not.toHaveBeenCalled();
     expect(factory.createCommand).not.toHaveBeenCalled();
   },
@@ -267,3 +348,18 @@ it('answers a bulk action with the reason when a backup holds every app, but not
   await service.stopAllApps();
   expect(queue.publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ command: 'stop', appUrn: 'other:store' }));
 });
+
+it.each(['startApp', 'stopApp', 'restartApp'] as const)(
+  '%s keeps the identifier it was given and knows the request as unfinished',
+  async (action) => {
+    const requestId = randomUUID();
+    const outcome = Promise.withResolvers<{ success: true; message: string }>();
+    queue.publish.mockReturnValue(outcome.promise);
+    queue.unfinishedRequests.mockResolvedValue(new Set());
+    await expect(service[action]({ appUrn: urn, requestId })).resolves.toEqual({ requestId });
+    expect(queue.publish).toHaveBeenCalledWith(expect.objectContaining({ requestId }));
+    expect(await service.isUnfinished(requestId)).toBe(true);
+    outcome.resolve({ success: true, message: 'Complete' });
+    await vi.waitFor(async () => expect(await service.isUnfinished(requestId)).toBe(false));
+  },
+);

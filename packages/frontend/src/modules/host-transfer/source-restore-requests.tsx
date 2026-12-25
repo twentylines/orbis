@@ -1,7 +1,7 @@
 import { Button } from '@/components/ui/Button';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { useRestoreRequests } from './receiver-request-context';
-import { restoreRequestStopped, restoreExportStage, cancelSourceRestoreRequest } from './receiver-request-api';
+import { RestoreRequestApiError, restoreRequestStopped, restoreExportStage, cancelSourceRestoreRequest } from './receiver-request-api';
 import { useRef, useState, useLayoutEffect } from 'react';
 
 export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}) {
@@ -73,8 +73,13 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
                     .then((record) => {
                       if (generation.current === token) requests.remember(record);
                     })
-                    .catch(() => {
-                      if (generation.current === token) setError('The backup could not be cancelled. Refresh its status before retrying.');
+                    .catch((error: unknown) => {
+                      if (generation.current === token)
+                        setError(
+                          error instanceof RestoreRequestApiError
+                            ? error.message
+                            : 'The backup could not be cancelled. Refresh its status before retrying.',
+                        );
                     })
                     .finally(() => {
                       if (generation.current === token) setBusy(null);

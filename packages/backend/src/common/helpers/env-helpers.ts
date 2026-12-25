@@ -68,6 +68,9 @@ const getArchitecture = () => {
   throw new Error(`Unsupported architecture: ${arch}`);
 };
 
+/** Apps keep their data in the folder app-data below this one. */
+export const appDataBase = (value: string) => value.trim().replace(/(?:\/(?:app-data(?=\/|$))?)+$/, '');
+
 export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
   await getCliSecret(DATA_DIR);
   const logger = new LoggerService('backend', path.join(path.join(DATA_DIR, 'logs')), process.env.LOG_LEVEL as LogLevel);
@@ -125,14 +128,8 @@ export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
     );
   }
 
-  // Ensure that the app data path does not contain the /app-data suffix
-  let appDataPath = settings.appDataPath || envMap.get('RUNTIPI_APP_DATA_PATH');
-  const appDataSegment = '/app-data';
-
-  while (appDataPath?.endsWith(appDataSegment)) {
-    logger.warn('Your app data path setting should not end with /app-data. Please remove the /app-data suffix.');
-    appDataPath = appDataPath.slice(0, -appDataSegment.length);
-  }
+  // This container was made with the folder named in .env, whatever settings.json says by now.
+  const appDataPath = appDataBase(envMap.get('RUNTIPI_APP_DATA_PATH') || settings.appDataPath || '');
 
   envMap.set('ROOT_FOLDER_HOST', rootFolderHost);
   envMap.set('APPS_REPO_ID', repoId);

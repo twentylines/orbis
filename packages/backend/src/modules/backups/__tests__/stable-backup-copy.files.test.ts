@@ -1,4 +1,6 @@
+import { once } from 'node:events';
 import fs from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -136,12 +138,26 @@ it('copies contained relative links and preserves regular-file and directory met
   }
 });
 
-it('rejects a tree with a hard link without leaving a copy', async () => {
-  await fs.promises.mkdir(source);
+it('copies every name of a file and leaves out sockets and pipes', async () => {
+  const run = path.join(source, 'run');
+  await fs.promises.mkdir(path.join(run, 'deep'), { recursive: true });
   await fs.promises.writeFile(path.join(source, 'file'), 'fixture');
-  await fs.promises.link(path.join(source, 'file'), path.join(source, 'second'));
-  await expect(copyStableBackupTree(source, destination)).rejects.toThrow('single-link regular file');
-  expect(fs.existsSync(destination)).toBe(false);
+  await fs.promises.link(path.join(source, 'file'), path.join(run, 'second'));
+  const server = createServer().listen(path.join(run, 'deep', 'app.sock'));
+  await once(server, 'listening');
+  try {
+    expect((await commands.spawnAsync('mkfifo', [path.join(run, 'pipe')])).stderr).toBe('');
+    for (const folder of [path.join(run, 'deep'), run]) await fs.promises.utimes(folder, 1000, 1234.125);
+    await copyStableBackupTree(source, destination);
+  } finally {
+    server.close();
+  }
+  expect((await fs.promises.readdir(destination, { recursive: true })).sort()).toEqual(['file', 'run', 'run/deep', 'run/second']);
+  for (const name of ['file', 'run/second']) {
+    expect(await fs.promises.readFile(path.join(destination, name), 'utf8')).toBe('fixture');
+    expect((await fs.promises.stat(path.join(destination, name))).nlink).toBe(1);
+  }
+  for (const name of ['run', 'run/deep']) expect((await fs.promises.stat(path.join(destination, name))).mtimeMs).toBe(1234125);
 });
 
 it('rejects an ancestor replacement while its directory descriptor is still open', async () => {
@@ -268,13 +284,8 @@ it('preserves inert container links and their metadata without opening or modify
   expect(await fs.promises.readFile(outside, 'utf8')).toBe('untouched external bytes');
 });
 
-it('still refuses hardlinked files and root symlinks in verbatim mode', async () => {
+it('still refuses root symlinks in verbatim mode', async () => {
   await fs.promises.mkdir(source);
-  const outside = path.join(root, 'outside');
-  await fs.promises.writeFile(outside, 'external fixture');
-  await fs.promises.link(outside, path.join(source, 'hard'));
-  await expect(copyStableBackupTree(source, destination)).rejects.toThrow('single-link regular file');
-  expect(fs.existsSync(destination)).toBe(false);
   await fs.promises.rename(source, path.join(root, 'original'));
   await fs.promises.symlink(path.join(root, 'original'), source);
   await expect(copyStableBackupTree(source, destination)).rejects.toThrow('regular directory');

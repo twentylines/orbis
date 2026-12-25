@@ -25,6 +25,7 @@ export type HostGpu = {
   utilizationPercent: number | null;
   memoryUsedBytes: number | null;
   memoryTotalBytes: number | null;
+  note?: string | null;
 };
 
 export type HostSensors =

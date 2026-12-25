@@ -58,9 +58,18 @@ test('isTaskHistory matches taskHistorySchema on good and bad samples', () => {
     { ...validHistory, tasks: [{ ...validTask, attentionRevision: -1 }] },
     { ...validHistory, tasks: [{ ...validTask, attentionRevision: undefined }] },
     { ...validHistory, tasks: [{ ...validTask, cancellable: undefined }] },
+    { ...validHistory, tasks: [{ ...validTask, status: 'failed', error: 'Port 80 is already in use.', log: 'web | stopped' }] },
+    { ...validHistory, tasks: [{ ...validTask, error: undefined }] },
+    { ...validHistory, tasks: [{ ...validTask, error: 'e'.repeat(601) }] },
+    { ...validHistory, tasks: [{ ...validTask, log: 'l'.repeat(3001) }] },
+    { ...validHistory, tasks: [{ ...validTask, log: 5 }] },
+    { ...validHistory, tasks: [{ ...validTask, error: 'Port 8080 is already in use.', server: { id: uuid, name: 'Attic', pairing: 'p' } }] },
+    { ...validHistory, tasks: [{ ...validTask, server: null }] },
+    { ...validHistory, tasks: [{ ...validTask, server: { id: uuid, name: 'x'.repeat(65), pairing: 'p' } }] },
+    { ...validHistory, tasks: [{ ...validTask, server: { id: uuid, name: 'Attic' } }] },
     { ...validHistory, tasks: [{ ...validTask, action: 'unknown' }] },
     { ...validHistory, tasks: [{ ...validTask, status: 'done' }] },
-    { ...validHistory, tasks: Array.from({ length: 301 }, () => validTask) },
+    { ...validHistory, tasks: Array.from({ length: 2001 }, () => validTask) },
   ];
   for (const sample of samples) {
     expect(isTaskHistory(sample)).toBe(taskHistorySchema.allows(sample));
