@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -145,9 +144,7 @@ pub fn own(docker: &Docker, name: &str, root: &Path) -> io::Result<Option<Value>
 
 /// Whether something else is mounted here or below, so that it is not only a directory.
 fn is_disk(path: &Path) -> bool {
-    let mounts = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
-    let mut places = mounts.lines().filter_map(|line| line.split(' ').nth(4));
-    places.any(|place| Path::new(std::ffi::OsStr::from_bytes(&files::unescape(place, b'\\', 3, 8))).starts_with(path))
+    files::mounts().is_ok_and(|mounts| mounts.iter().any(|mount| mount.starts_with(path)))
 }
 
 fn overlap(one: &Path, other: &Path) -> bool {

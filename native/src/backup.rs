@@ -200,6 +200,30 @@ fn folders(place: &Path) -> io::Result<BTreeSet<String>> {
     Ok(found)
 }
 
+/// Where an app's directory is, if its store is a link. The directory itself can still be one.
+fn place(data: &Path, folder: &Path) -> PathBuf {
+    let path = data.join(folder);
+    match (path.parent(), path.file_name()) {
+        (Some(store), Some(name)) => files::real(store).join(name),
+        _ => path,
+    }
+}
+
+/// Stores and apps in the app data that are links to directories elsewhere. They are part of a backup all the same.
+pub fn linked(data: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let is_link = |path: &Path| path.is_symlink() && path.is_dir();
+    for store in files::items(data).map(|item| item.path()).filter(|path| path.is_dir()) {
+        found.extend(
+            files::items(files::real(&store))
+                .map(|item| item.path())
+                .filter(|path| is_link(path)),
+        );
+        found.extend(is_link(&store).then_some(store));
+    }
+    found
+}
+
 pub fn stop_all(docker: &Docker, containers: &[String]) -> io::Result<()> {
     std::thread::scope(|scope| {
         let work: Vec<_> = containers
@@ -1025,6 +1049,7 @@ impl Worker<'_> {
             }
         }
         let mut seen = BTreeSet::new();
+        let root = files::real(&self.root);
         for (urn, containers) in known {
             let mut app = App {
                 urn: urn.clone(),
@@ -1032,23 +1057,24 @@ impl Worker<'_> {
             };
             // An app that is stopped has no containers, but its storage is still there.
             let mut volumes = storage.remove(&urn.replacen(':', "_", 1)).unwrap_or_default();
+            let home = folder(&urn).map(|folder| files::real(&data.join(folder)));
             for container in &containers {
                 let details = self.docker.inspect(&container.id)?;
                 app.running |= crate::install::running(&details);
                 app.images
                     .extend(details["Config"]["Image"].as_str().map(str::to_owned));
                 for mount in details["Mounts"].each() {
-                    let source = mount["Source"].text();
+                    let source = files::real(Path::new(mount["Source"].text()));
                     match mount["Type"].as_str() {
                         Some("volume") => volumes.push(mount["Name"].text().to_owned()),
-                        Some("bind") if mount["RW"] == true && !source.is_empty() => {
-                            let own = [data, &self.root]
-                                .iter()
-                                .any(|place| Path::new(source).starts_with(place));
+                        Some("bind") if mount["RW"] == true && source.is_absolute() => {
+                            let own = [Some(data), Some(&root), home.as_deref()];
+                            let own = own.into_iter().flatten().any(|place| source.starts_with(place));
                             let system = ["/run", "/var/run", "/dev", "/sys", "/proc", "/tmp"];
-                            let system = system.iter().any(|place| Path::new(source).starts_with(place));
-                            if !own && !system && seen.insert(source.to_owned()) {
-                                plan.notes.push(format!("Not included: {source}, used by {urn}."));
+                            let system = system.iter().any(|place| source.starts_with(place));
+                            let name = source.to_string_lossy().into_owned();
+                            if !own && !system && seen.insert(name.clone()) {
+                                plan.notes.push(format!("Not included: {name}, used by {urn}."));
                             }
                         }
                         _ => {}
@@ -1061,7 +1087,11 @@ impl Worker<'_> {
                 }
                 let details = self.docker.volume(&name)?;
                 let path = details["Mountpoint"].as_str().map(PathBuf::from);
-                match path.filter(|path| details["Driver"] == "local" && path.is_dir()) {
+                // Docker only mounts these while the app runs, so there is nothing to see in their directory.
+                let elsewhere = details["Options"]["device"]
+                    .as_str()
+                    .is_some_and(|device| !device.is_empty());
+                match path.filter(|path| details["Driver"] == "local" && !elsewhere && path.is_dir()) {
                     Some(path) => {
                         let volumes = plan.volumes.entry(urn.clone()).or_default();
                         volumes.push((name.clone(), path));
@@ -1090,9 +1120,13 @@ impl Worker<'_> {
         let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
         let total = parts
             .iter()
-            .map(|part| crate::install::size(&self.root.join(part)))
+            .map(|part| crate::install::size(&files::real(&self.root.join(part))))
             .sum::<u64>()
             + crate::install::size(&data)
+            + linked(&data)
+                .iter()
+                .map(|path| crate::install::size(&files::real(path)))
+                .sum::<u64>()
             + volumes.map(|path| crate::install::size(path)).sum::<u64>();
         backup.total = Some(total);
         backup.step = "database".to_owned();
@@ -1128,7 +1162,7 @@ impl Worker<'_> {
                 let _ = store.save(backup);
             }
         };
-        let moment = [pause::HOLD, pause::CHANGES].map(|name| self.root.join(name));
+        let moment = [pause::HOLD, pause::CHANGES].map(|name| files::real(&self.root.join(name)));
         let own = |path: &Path| {
             moment.iter().any(|one| one == path)
                 || path
@@ -1136,15 +1170,22 @@ impl Worker<'_> {
                     .is_some_and(|name| name.to_string_lossy().starts_with(".orbis-"))
         };
         packer.tree(&self.root.join(".env"), Path::new("data/.env"), &own, &mut |_| {})?;
+        // Stores that are links are followed on their own.
+        let stores: Vec<PathBuf> = linked(&data)
+            .into_iter()
+            .filter(|path| path.parent() == Some(&data))
+            .collect();
         let known: Vec<PathBuf> = plan
             .stages
             .iter()
-            .filter_map(|urn| folder(urn).map(|folder| data.join(folder)))
+            .filter_map(|urn| folder(urn).map(|folder| place(&data, &folder)))
+            .chain(stores.iter().cloned())
             .collect();
         let rest = |path: &Path| own(path) || known.iter().any(|one| one == path);
-        packer.tree(&data, Path::new("app-data"), &rest, &mut |bytes| {
-            progress(backup, bytes)
-        })?;
+        for from in [&data].into_iter().chain(&stores) {
+            let to = Path::new("app-data").join(from.strip_prefix(&data).unwrap_or(Path::new("")));
+            packer.tree(from, &to, &rest, &mut |bytes| progress(backup, bytes))?;
+        }
         let mut copy = |backup: &mut Backup, part: &str| {
             let to = Path::new("data").join(part);
             packer.tree(&self.root.join(part), &to, &own, &mut |bytes| progress(backup, bytes))
@@ -1161,7 +1202,7 @@ impl Worker<'_> {
             pause.only(Some(urn), &waiting)?;
             let mut sources = Vec::new();
             if let Some(folder) = folder(urn) {
-                sources.push((data.join(&folder), Path::new("app-data").join(&folder)));
+                sources.push((files::real(&data.join(&folder)), Path::new("app-data").join(&folder)));
             }
             for (name, path) in plan.volumes.get(urn).into_iter().flatten() {
                 sources.push((path.clone(), Path::new("volumes").join(name)));
@@ -1197,6 +1238,14 @@ impl Worker<'_> {
         }
         pause.check()?;
 
+        let inside = [&data, &files::real(&self.root)];
+        for path in &packer.linked {
+            let note = format!("Not included: {}", path.display());
+            let known = backup.notes.iter().any(|one| one.starts_with(&format!("{note},")));
+            if !known && !inside.iter().any(|place| path.starts_with(place)) && backup.notes.len() < 100 {
+                backup.notes.push(format!("{note}, which a link leads to."));
+            }
+        }
         backup.step = "seal".to_owned();
         store.save(backup)?;
         let output = packer.finish()?.finish()?;

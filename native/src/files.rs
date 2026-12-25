@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -217,6 +219,8 @@ pub fn certain(path: &Path) -> io::Result<()> {
 
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     point()?;
+    #[cfg(test)]
+    crate::fake::hold_mounts(&[from, to])?;
     fs::rename(from, to)
 }
 
@@ -227,6 +231,16 @@ pub fn real(path: &Path) -> PathBuf {
         (_, Some(parent), Some(name)) => real(parent).join(name),
         _ => path.to_owned(),
     }
+}
+
+/// Every place where something else is mounted.
+pub fn mounts() -> io::Result<Vec<PathBuf>> {
+    let text = fs::read_to_string("/proc/self/mountinfo")?;
+    let places = text.lines().filter_map(|line| line.split(' ').nth(4));
+    let places = places.map(|place| PathBuf::from(OsString::from_vec(unescape(place, b'\\', 3, 8))));
+    #[cfg(test)]
+    let places = places.chain(crate::fake::mounted());
+    Ok(places.collect())
 }
 
 /// A process that holds an flock. The kernel shows the lock beside every descriptor that keeps it, also in a child that

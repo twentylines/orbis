@@ -54,6 +54,25 @@ pub fn uncut(panic: Box<dyn std::any::Any + Send>) -> Box<dyn std::any::Any + Se
     panic
 }
 
+static MOUNTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// From here on this directory counts as a disk of its own.
+pub fn mount(path: &Path) {
+    crate::files::locked(&MOUNTS).push(path.to_owned());
+}
+
+pub fn mounted() -> Vec<PathBuf> {
+    crate::files::locked(&MOUNTS).clone()
+}
+
+/// A place where something is mounted cannot be moved.
+pub fn hold_mounts(paths: &[&Path]) -> io::Result<()> {
+    if mounted().iter().any(|mount| paths.contains(&mount.as_path())) {
+        return Err(io::ErrorKind::ResourceBusy.into());
+    }
+    Ok(())
+}
+
 /// Runs this with a fault at one place, counted from the start. Returns how many places it passed, and nothing else if
 /// it was cut short.
 pub fn faulty<T>(fault: Option<(usize, Fault)>, work: impl FnOnce() -> T) -> (usize, Option<T>) {
