@@ -279,6 +279,9 @@ impl Host {
                     self.assistant.signed_in(&request.json().unwrap_or_default(), &stream),
                 )
             }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/models") => {
+                answered(200, self.assistant.models(&request.json().unwrap_or_default(), &stream))
+            }
             Ok(request) => self.respond(&request),
             Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),
         };

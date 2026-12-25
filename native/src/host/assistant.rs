@@ -30,6 +30,9 @@ use crate::entrance::{hand_over, take_over};
 use crate::files;
 use crate::json::Json;
 
+mod control;
+mod models;
+
 const UNITS: &str = "orbis-assistant-";
 const HOST: &str = "orbis-host.service";
 const AT_ONCE: usize = 2;
@@ -77,7 +80,7 @@ impl Program {
             return [
                 "-p --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --no-chrome",
                 "--verbose --include-partial-messages --output-format stream-json --permission-mode dontAsk",
-                "--model sonnet --tools= --setting-sources= --allowedTools=mcp__orbis__*",
+                "--tools= --setting-sources= --allowedTools=mcp__orbis__*",
                 &format!("--system-prompt-file {RULES}"),
             ]
             .iter()
@@ -119,7 +122,6 @@ impl Program {
             "features.code_mode={direct_only_tool_namespaces=[\"mcp__orbis\"]}".to_owned(),
             "web_search=\"disabled\"".to_owned(),
             "approval_policy=\"never\"".to_owned(),
-            "model_reasoning_effort=\"low\"".to_owned(),
             "skills.include_instructions=false".to_owned(),
             "project_doc_max_bytes=0".to_owned(),
             "sqlite_home=\"/tmp\"".to_owned(),
@@ -267,6 +269,9 @@ struct Job {
 /// A program at work. Nothing of it is left once this is dropped.
 struct Running {
     child: Child,
+    input: Option<UnixStream>,
+    errors: Vec<u8>,
+    errors_done: bool,
     unit: String,
     own: bool,
     _gate: Option<Gate>,
@@ -701,7 +706,12 @@ impl Assistant {
             .args(properties.iter().map(|one| format!("--property={one}")))
             .arg("--")
             .args(&self.work);
+        let interactive = job
+            .arguments
+            .iter()
+            .any(|a| a == "app-server" || a == "--input-format" || a == "login" && program.id == CLAUDE.id);
         let input = json!({
+            "interactive":interactive,
             "file": inside, "arguments": job.arguments, "rules": job.rules, "question": job.question,
             "folder": program.sign_in.folder, "login": program.sign_in.file, "sign_in": sign_in.given(),
             "network": fs::read_link(NETWORK)?,
@@ -723,6 +733,9 @@ impl Assistant {
         drop(command);
         let mut running = Running {
             child,
+            input: None,
+            errors: vec![],
+            errors_done: false,
             unit,
             own: self.own,
             _gate: None,
@@ -736,6 +749,9 @@ impl Assistant {
             .and_then(|()| Ok((take_over(&line, &mut [0])?, take_over(&line, &mut [0])?)));
         // Without them the program has not started, and it says itself why.
         if let Ok((folder, listener)) = handed {
+            if interactive {
+                running.input = Some(UnixStream::from(take_over(&line, &mut [0])?));
+            }
             running.sign_in.watch(folder);
             running._gate = Some(Gate::open(
                 TcpListener::from(listener),
@@ -814,9 +830,12 @@ impl Assistant {
         }
         let (program, account, file) = self.approved(body)?;
         let known = format!("{} {}", body["program"].text(), body["sha256"].text());
+        let (extra, fallback) = self.selection(body, program, &account);
+        let mut arguments = program.arguments();
+        arguments.splice(1..1, extra);
         let job = Job {
             file,
-            arguments: program.arguments(),
+            arguments,
             orbis: (self.address)(),
             key: body["key"].text().to_owned(),
             rules: body["rules"].text().to_owned(),
@@ -827,7 +846,7 @@ impl Assistant {
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")?;
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
         // An empty line shows early whether the other side is still there.
-        say(json!({}))?;
+        say(if fallback { json!({"fallback":true}) } else { json!({}) })?;
         let end = match self.follow(program, &mut running, stream) {
             Ok(end) => end,
             Err(error) => Some(("crashed", error.to_string())),
@@ -1023,7 +1042,13 @@ pub fn work() -> io::Error {
         let line = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(0) });
         hand_over(&line, b" ", File::open(&folder)?.as_fd())?;
         hand_over(&line, b" ", TcpListener::bind(gate::INSIDE)?.as_fd())?;
-        let question = memory(job["question"].text().as_bytes())?;
+        let question = if job["interactive"] == true {
+            let (read, write) = UnixStream::pair()?;
+            hand_over(&line, b" ", write.as_fd())?;
+            Stdio::from(OwnedFd::from(read))
+        } else {
+            Stdio::from(memory(job["question"].text().as_bytes())?)
+        };
         let mut out = io::stdout();
         writeln!(out, "\n{LOCKED}")?;
         out.flush()?;

@@ -158,7 +158,9 @@ pub fn run(command: &str, arguments: &[String], config: &Config) -> io::Result<i
                     return Ok(0);
                 }
                 let reason = match crate::change::read(&place.state) {
-                    Ok(Some(change)) if crate::relocate::is_move(&change) => "The server went down while app data was being moved.",
+                    Ok(Some(change)) if crate::relocate::is_move(&change) => {
+                        "The server went down while app data was being moved."
+                    }
                     _ => "The server went down before the change was finished.",
                 };
                 let taken_back = rescue(&place, &docker, &Systemd, reason);
