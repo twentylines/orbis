@@ -51,11 +51,16 @@ const appContextSchema = type({
 
 export class UserSettingsBody extends createArkDto(settingsSchema.partial(), { name: 'PartialUserSettingsDto', input: true }) {}
 
-const updatedSettingsSchema = type({ networkChange: 'string | null' });
+const updatedSettingsSchema = type({ networkChange: 'string | null', tailnetAddress: 'string | null' });
 
 export class UpdatedSettingsDto extends createArkDto(updatedSettingsSchema, { name: 'UpdatedSettingsDto' }) {}
 
-const networkChangeSchema = type({ id: 'string', state: "'running' | 'complete' | 'undone'", reason: 'string | null' });
+const networkChangeSchema = type({
+  id: 'string',
+  state: "'running' | 'complete' | 'undone'",
+  reason: 'string | null',
+  tailnetAddress: 'string | null',
+});
 
 export class NetworkChangeDto extends createArkDto(networkChangeSchema, { name: 'NetworkChangeDto' }) {}
 

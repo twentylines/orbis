@@ -80,8 +80,10 @@ export class AppController {
   /** The page that asks may have an address without a session by now. Only whoever made the change knows its identifier. */
   @Get('/user-settings/network/:id')
   @ApiResponse({ type: NetworkChangeDto })
-  async networkChange(@Param('id') id: string) {
-    return NetworkChangeDto.parse(await this.network.status(id), { reportOnly: true });
+  async networkChange(@Req() req: Request, @Param('id') id: string) {
+    const change = await this.network.status(id);
+    const reason = req.authMethod === 'session' && req.user?.operator ? change.reason : null;
+    return NetworkChangeDto.parse({ ...change, reason }, { reportOnly: true });
   }
 
   @Patch('/acknowledge-welcome')

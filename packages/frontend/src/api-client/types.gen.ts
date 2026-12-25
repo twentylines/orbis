@@ -121,12 +121,14 @@ export type UserSettingsBody = {
 
 export type UpdatedSettingsDto = {
     networkChange: string | null;
+    tailnetAddress: string | null;
 };
 
 export type NetworkChangeDto = {
     id: string;
     reason: string | null;
     state: 'complete' | 'running' | 'undone';
+    tailnetAddress: string | null;
 };
 
 export type LoadDto = {

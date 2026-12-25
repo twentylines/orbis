@@ -335,14 +335,17 @@ export class HostUpdatesService {
     return this.call('/v1/network');
   }
 
-  async changeNetwork(order: { before: NetworkSettings; changes: Partial<NetworkSettings>; proxyFile: string | null }): Promise<string> {
-    const { id } = await this.call<{ id: unknown }>('/v1/network', order);
+  async changeNetwork(order: { before: NetworkSettings; changes: Partial<NetworkSettings>; proxyFile: string | null }) {
+    const { id, tailnet } = await this.call<{ id: unknown; tailnet?: string | null }>('/v1/network', order);
     if (typeof id !== 'string') throw new ServiceUnavailableException('The Orbis host service did not say how the change goes on.');
-    return id;
+    return { id, tailnetAddress: tailnet ?? null };
   }
 
-  networkStatus(id: string): Promise<{ id: string; state: 'running' | 'complete' | 'undone'; reason: string | null }> {
-    return this.call(`/v1/network?id=${id}`);
+  async networkStatus(id: string) {
+    const change = await this.call<{ id: string; state: 'running' | 'complete' | 'undone'; reason: string | null; tailnet?: string | null }>(
+      `/v1/network?id=${id}`,
+    );
+    return { id: change.id, state: change.state, reason: change.reason, tailnetAddress: change.tailnet ?? null };
   }
 
   packages(): Promise<HostPackageInventory> {

@@ -27,6 +27,13 @@ test('the page moves with the port, name or address it was opened with, and only
   expect(moved('http://192.168.0.30/settings', { listenIp: '10.0.0.5' })).toBe('http://10.0.0.5');
   expect(moved('http://192.168.0.30/settings', { listenIp: '127.0.0.1' })).toBeNull();
   expect(moved('http://127.0.0.1/settings', { port: 8080 })).toBe('http://127.0.0.1:8080');
+
+  const remote = (page: string, address: string | null) =>
+    originAfter(new URL(page) as unknown as Location, before, { ...before, listenIp: '192.168.0.30', sslPort: 444 }, address);
+  expect(remote('https://home.tail1234.ts.net/settings', 'https://home.tail1234.ts.net:8443/')).toBe('https://home.tail1234.ts.net:8443');
+  expect(remote('https://home.tail1234.ts.net:8443/settings', 'https://home.tail1234.ts.net:8443/')).toBeNull();
+  expect(remote('https://home.tail1234.ts.net/settings', null)).toBeNull();
+  expect(remote('http://10.0.0.5/settings', 'https://home.tail1234.ts.net:8443/')).toBe('http://192.168.0.30');
 });
 
 type Said = 'running' | 'complete' | 'undone' | null;
@@ -39,13 +46,28 @@ function network(here: Said[], there: Said[] = [null]) {
       if (said === there) asked.push(input.url);
       const state = said.length > 1 ? said.shift() : said[0];
       if (!state) throw new TypeError('Failed to fetch');
-      return Response.json({ id: 'a', state, reason: state === 'undone' ? 'Port 81 is used by "photos".' : null });
+      const reason = state === 'undone' && said === here ? 'Port 81 is used by "photos".' : null;
+      return Response.json({ id: 'a', state, reason, tailnetAddress: null });
     },
     { preconnect: real.fetch.preconnect },
   );
   return asked;
 }
-const follow = (next: string | null) => followNetworkChange('a', next, new AbortController().signal, 1);
+const unreadable: (string | null)[] = [];
+/** Every look at the clock is one second later. */
+const follow = (next: string | null) => {
+  let seconds = 0;
+  unreadable.length = 0;
+  return followNetworkChange({
+    id: 'a',
+    tailnetAddress: null,
+    moved: () => next,
+    onUnreadable: (address) => void (unreadable.at(-1) !== address && unreadable.push(address)),
+    signal: new AbortController().signal,
+    pause: 0,
+    now: () => 1000 * seconds++,
+  });
+};
 const next = 'http://192.168.0.30:81';
 
 test('it stays, goes to the new address, or tells why nothing changed', async () => {
@@ -66,6 +88,22 @@ test('it stays, goes to the new address, or tells why nothing changed', async ()
 test('a new address that answers is not opened while the change can still be taken back', async () => {
   network([null, null, null, null, null, null, 'undone'], ['running', 'running', 'running', 'running', 'running', null]);
   await expect(follow(next)).rejects.toThrow('photos');
-  network([null], ['running', 'running', 'running', 'running', 'undone']);
+  network([null, null, null, null, null, 'undone'], ['running', 'running', 'running', 'running', 'undone', null]);
   await expect(follow(next)).rejects.toThrow('photos');
+  network([null], ['running', 'undone']);
+  await expect(follow(next)).rejects.toThrow('the old settings are back');
+});
+
+test('it stays as long as the change runs, and says what to do about an address it cannot read', async () => {
+  network([...Array<Said>(300).fill('running'), 'complete']);
+  expect(await follow(null)).toBeNull();
+  network([null]);
+  await expect(follow(null)).rejects.toThrow('no longer answers');
+
+  network(['running', null], [...Array<Said>(400).fill(null), 'complete']);
+  expect(await follow(next)).toBe(next);
+  expect(unreadable).toEqual([null, next, null]);
+  network(['running', null], [...Array<Said>(5).fill(null), 'complete']);
+  expect(await follow(next)).toBe(next);
+  expect(unreadable).toEqual([null]);
 });

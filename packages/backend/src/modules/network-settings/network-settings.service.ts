@@ -30,17 +30,17 @@ export class NetworkSettingsService {
   ) {}
 
   /** Saves settings. Those of the network only count once Host made them work, which `status` tells. */
-  async save(body: UserSettingsBody): Promise<{ networkChange: string | null }> {
+  async save(body: UserSettingsBody): Promise<{ networkChange: string | null; tailnetAddress: string | null }> {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const all = Object.entries(body).filter(([, value]) => value !== undefined);
     const isNetwork = ([key]: [string, unknown]) => (NETWORK_SETTINGS as readonly string[]).includes(key);
     const current = this.config.networkSettings();
     const wanted = { ...current, ...this.checked(Object.fromEntries(all.filter(isNetwork))) };
     const changed = NETWORK_SETTINGS.filter((key) => wanted[key] !== current[key]);
-    const networkChange = changed.length ? await this.start(Object.fromEntries(changed.map((key) => [key, wanted[key]]))) : null;
+    const started = changed.length ? await this.start(Object.fromEntries(changed.map((key) => [key, wanted[key]]))) : null;
     const others = all.filter((entry) => !isNetwork(entry));
     if (others.length) await this.config.setUserSettings(Object.fromEntries(others));
-    return { networkChange };
+    return { networkChange: started?.id ?? null, tailnetAddress: started?.tailnetAddress ?? null };
   }
 
   async status(id: string) {
@@ -73,13 +73,14 @@ export class NetworkSettingsService {
         await this.config.adoptNetworkSettings(changes);
         return null;
       }
-      const id = await this.prepare(current, wanted, changes);
+      const started = await this.prepare(current, wanted, changes);
+      const { id } = started;
       const done = this.follow(id, changes).finally(() => {
         this.changing = false;
       });
       followed = true;
       this.followed = { id, done };
-      return id;
+      return started;
     } finally {
       if (!followed) this.changing = false;
     }

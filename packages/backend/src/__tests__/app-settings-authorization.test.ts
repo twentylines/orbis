@@ -81,10 +81,15 @@ describe('shared server settings authorization', () => {
     expect(network.save).toHaveBeenCalledExactlyOnceWith(change);
   });
   it('tells whoever knows a network change how it goes, because its new address has no session', async () => {
-    network.status.mockResolvedValue({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
-    const answer = await request(app.getHttpServer()).get('/user-settings/network/a');
-    expect(answer.body).toEqual({ id: 'a', state: 'undone', reason: 'Port 80 is taken.' });
-    expect(network.status).toHaveBeenCalledExactlyOnceWith('a');
+    const tailnetAddress = 'https://home.example.ts.net:8443/';
+    network.status.mockImplementation(async () => ({ id: 'a', state: 'undone', reason: 'Port 80 is taken.', tailnetAddress }));
+    const ask = (identity?: string) => {
+      const asked = request(app.getHttpServer()).get('/user-settings/network/a');
+      return identity ? asked.set('Authorization', `Bearer ${identity}`) : asked;
+    };
+    for (const stranger of [undefined, 'member', 'cli'])
+      expect((await ask(stranger)).body).toEqual({ id: 'a', state: 'undone', reason: null, tailnetAddress });
+    expect((await ask('operator')).body.reason).toBe('Port 80 is taken.');
   });
   it('preserves nonoperator account-local preference persistence and account isolation', async () => {
     const own = { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'forest', serverName: 'My workspace' };

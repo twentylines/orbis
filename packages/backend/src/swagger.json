@@ -5934,10 +5934,21 @@
                 "type": "null"
               }
             ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
-          "networkChange"
+          "networkChange",
+          "tailnetAddress"
         ]
       },
       "NetworkChangeDto": {
@@ -5962,12 +5973,23 @@
               "running",
               "undone"
             ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "id",
           "reason",
-          "state"
+          "state",
+          "tailnetAddress"
         ]
       },
       "LoadDto": {

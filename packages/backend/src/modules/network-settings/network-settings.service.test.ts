@@ -34,8 +34,8 @@ function fixture(persistTraefikConfig = false) {
   config.get.calledWith('demoMode').mockReturnValue(false as never);
   const host = mock<HostUpdatesService>();
   host.networkSettings.mockResolvedValue(current);
-  host.changeNetwork.mockResolvedValue('change-1');
-  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'complete', reason: null });
+  host.changeNetwork.mockResolvedValue({ id: 'change-1', tailnetAddress: null });
+  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'complete', reason: null, tailnetAddress: null });
   const tls = mock<LocalTlsService>();
   tls.ensure.mockResolvedValue(undefined);
   const files = mock<FilesystemService>();
@@ -53,7 +53,7 @@ beforeEach(() => problem.mockReset());
 
 it('saves other settings without touching the network', async () => {
   const { config, host, service } = fixture();
-  expect(await service.save({ guestDashboard: true, port: 80 })).toEqual({ networkChange: null });
+  expect(await service.save({ guestDashboard: true, port: 80 })).toEqual({ networkChange: null, tailnetAddress: null });
   expect(config.setUserSettings).toHaveBeenCalledExactlyOnceWith({ guestDashboard: true });
   expect(host.changeNetwork).not.toHaveBeenCalled();
 });
@@ -61,8 +61,8 @@ it('saves other settings without touching the network', async () => {
 it('takes a port over only once Host made it work', async () => {
   const { config, host, service } = fixture();
   let state: 'running' | 'complete' = 'running';
-  host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null }));
-  expect(await service.save({ port: 8080 })).toEqual({ networkChange: 'change-1' });
+  host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null, tailnetAddress: null }));
+  expect(await service.save({ port: 8080 })).toEqual({ networkChange: 'change-1', tailnetAddress: null });
   expect(host.changeNetwork).toHaveBeenCalledExactlyOnceWith({ before: current, changes: { port: 8080 }, proxyFile: null });
   expect((await service.status('change-1')).state).toBe('running');
   expect(config.adoptNetworkSettings).not.toHaveBeenCalled();
@@ -75,7 +75,7 @@ it('takes a port over only once Host made it work', async () => {
 it('keeps the old settings when Host went back or refused', async () => {
   const { config, host, service } = fixture();
   host.networkStatus.mockRejectedValueOnce(new Error('the proxy is being replaced'));
-  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'undone', reason: 'Port 8080 is used by caddy.' });
+  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'undone', reason: 'Port 8080 is used by caddy.', tailnetAddress: null });
   await service.save({ port: 8080 });
   await new Promise((resolve) => setTimeout(resolve, 1200));
   expect((await service.status('change-1')).reason).toContain('caddy');
@@ -92,7 +92,7 @@ it('works on one change at a time, from the first look until it is over', async 
   const slow = service.save({ forwardAuthUrl: 'https://auth.example.com/verify' });
   await expect(service.save({ trustedProxyIps: '', port: 81 })).rejects.toThrow('still working on another network setting');
   let state: 'running' | 'complete' = 'running';
-  host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null }));
+  host.networkStatus.mockImplementation(async (id) => ({ id, state, reason: null, tailnetAddress: null }));
   checked.resolve(undefined);
   await slow;
   await expect(service.save({ port: 81 })).rejects.toThrow('still working');
@@ -111,7 +111,7 @@ it('sends only what was changed, on top of what the server really has', async ()
   expect(host.changeNetwork).toHaveBeenCalledExactlyOnceWith({ before: real, changes: { domain: 'orbis.family.net' }, proxyFile: null });
   await service.status('change-1');
   host.changeNetwork.mockClear();
-  expect(await service.save({ port: 8081 })).toEqual({ networkChange: null });
+  expect(await service.save({ port: 8081 })).toEqual({ networkChange: null, tailnetAddress: null });
   expect(host.changeNetwork).not.toHaveBeenCalled();
   expect(config.adoptNetworkSettings).toHaveBeenLastCalledWith({ port: 8081 });
 });
@@ -158,7 +158,7 @@ it('marks running apps with a local name for a restart after that name changed, 
   await service.status('change-1');
   expect(apps.updateAppById.mock.calls).toEqual([[1, { pendingRestart: true }]]);
   apps.updateAppById.mockClear();
-  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'undone', reason: 'No.' });
+  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'undone', reason: 'No.', tailnetAddress: null });
   await service.save({ localDomain: 'other.lan' });
   await new Promise((resolve) => setTimeout(resolve, 700));
   expect(apps.updateAppById).not.toHaveBeenCalled();

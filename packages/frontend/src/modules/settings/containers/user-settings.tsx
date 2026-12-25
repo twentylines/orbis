@@ -5,7 +5,7 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { lazy } from 'react';
+import { lazy, useState } from 'react';
 import { type SettingsFormValues, UserSettingsForm } from '../components/user-settings-form/user-settings-form';
 import { UpdateSchedules } from './automatic-updates-settings';
 import { ReleaseChannelSettings } from './release-channel-settings';
@@ -31,6 +31,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
   const { refreshAppContext, user, userSettings } = useAppContext();
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
   const toggles = useGeneralSettingToggles(section === 'general');
+  const [unreadable, setUnreadable] = useState<string | null>(null);
   const updateSettings = useMutation({
     meta: { invalidates: false },
     scope: { id: 'general-settings' },
@@ -38,10 +39,16 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     retry: false,
     mutationFn: async ({ body, signal }: { body: SettingsFormValues; signal: AbortSignal }) => {
       signal.throwIfAborted();
-      const { networkChange } = (await updateUserSettings({ body, signal, throwOnError: true })).data;
+      const { networkChange, tailnetAddress } = (await updateUserSettings({ body, signal, throwOnError: true })).data;
       signal.throwIfAborted();
       if (!networkChange) return;
-      const next = await followNetworkChange(networkChange, originAfter(window.location, userSettings, { ...userSettings, ...body }), signal);
+      const next = await followNetworkChange({
+        id: networkChange,
+        tailnetAddress,
+        moved: (address) => originAfter(window.location, userSettings, { ...userSettings, ...body }, address),
+        onUnreadable: setUnreadable,
+        signal,
+      });
       signal.throwIfAborted();
       if (!next) return;
       const { pathname, search, hash } = window.location;
@@ -82,7 +89,14 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     );
   return (
     <div className="settings-general-form">
-      <UserSettingsForm key={user.id} initialValues={initialValues} onSubmit={onSubmit} signal={sessionAbortSignal} toggles={toggles} />
+      <UserSettingsForm
+        key={user.id}
+        initialValues={initialValues}
+        onSubmit={onSubmit}
+        signal={sessionAbortSignal}
+        toggles={toggles}
+        unreadable={unreadable}
+      />
     </div>
   );
 };
