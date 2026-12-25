@@ -1,6 +1,7 @@
 import { sha256Hex } from '@/common/values';
 import fs from 'node:fs';
 import path from 'node:path';
+export const LINK_REFUSAL = 'The app package contains a file link that leads out of the app. Such a link could reach other files of the server.';
 const fail = () => new Error('The app package contains an unsafe or changed file link.');
 export type PackageLinkEntry = { name: string; directory: boolean; symlink?: string };
 export function portablePackageLink(value: string) {
@@ -50,8 +51,12 @@ export function assertPackageLinks(entries: readonly PackageLinkEntry[]) {
   for (const row of entries) {
     if (row.name !== relative(row.name) || Buffer.byteLength(row.name) > 512) throw fail();
     if (row.symlink === undefined) continue;
-    if (row.directory || !portablePackageLink(row.symlink)) throw fail();
-    resolvePackagePath(names, row.name);
+    try {
+      if (row.directory || !portablePackageLink(row.symlink)) throw fail();
+      resolvePackagePath(names, row.name);
+    } catch {
+      throw new Error(LINK_REFUSAL);
+    }
   }
 }
 const identity = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].join(':');

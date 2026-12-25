@@ -1,6 +1,7 @@
 import { exists } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { LINK_REFUSAL } from './app-package-links';
 import { appUpdateStorage, type MetadataEntry } from '../docker/app-image-pins';
 const fail = () => new Error('The app package could not be copied safely. Existing installed files were kept.');
 const content = (entries: readonly MetadataEntry[]) => entries.map(({ mode: _mode, gid: _gid, ...row }) => row);
@@ -37,7 +38,8 @@ export async function copyAppPackage(source: string, destination: string) {
     }
     await fs.rename(snapshot, destination);
     await appUpdateStorage.syncDirectory(path.dirname(destination));
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === LINK_REFUSAL) throw error;
     throw fail();
   } finally {
     await cleanup();

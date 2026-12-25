@@ -95,6 +95,22 @@ describe('AppStoreFilesManager file security', () => {
     expect(image?.toString()).not.toContain('ROOT_FOLDER_HOST');
   });
 
+  it.each(['install', 'update'])('refuses to %s a package with a link to files of the server, and says why', async (action) => {
+    const urn = 'demo:evil' as AppUrn;
+    const repo = path.join(directories.dataDir, 'repos', 'evil', 'apps', 'demo');
+    await writeFile(path.join(repo, 'config.json'), JSON.stringify(validAppConfig));
+    await writeFile(path.join(repo, 'data', 'inside'), 'kept');
+    await fs.promises.symlink('inside', path.join(repo, 'data', 'alias'));
+    const target = path.join(directories.dataDir, action === 'install' ? 'apps/evil/demo' : 'staged');
+    const copy = () => (action === 'install' ? manager.copyAppFromRepoToInstalled(urn) : manager.stageAppUpdate(urn, target));
+    await fs.promises.symlink('../../../../..', path.join(repo, 'data', 'server'));
+    await expect(copy()).rejects.toThrow('contains a file link that leads out of the app');
+    expect(fs.existsSync(target)).toBe(false);
+    await fs.promises.unlink(path.join(repo, 'data', 'server'));
+    await copy();
+    expect(await fs.promises.readFile(path.join(target, 'data', 'alias'), 'utf8')).toBe('kept');
+  });
+
   it('still serves regular repository logo files', async () => {
     await writeFile(path.join(directories.dataDir, 'repos', 'evil', 'apps', 'demo', 'metadata', 'logo.jpg'), 'repo-logo');
 

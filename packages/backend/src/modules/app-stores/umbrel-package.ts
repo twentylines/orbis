@@ -45,7 +45,7 @@ async function visitUmbrelFiles(directory: string, visit: UmbrelVisit) {
         if (rel.startsWith('data/') && name.endsWith('.template')) throw new Error('Reads a settings file that Umbrel builds from a template.');
         const icon = /^icon\.(?:svg|png|jpg)$/.test(rel);
         total += await visit(rel, icon ? 1024 * 1024 : Math.min(4 * 1024 * 1024, UMBREL_ASSET_LIMIT - total), stat);
-      } else throw new Error('Umbrel package contains symbolic links or special files.');
+      } else throw new Error('Its files contain links, which could lead to other files of the server.');
     }
   };
   await walk('', 0);
