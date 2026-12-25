@@ -105,3 +105,8 @@ it('resolves a Docker app again at issue time and keeps the dashboard scheme', a
   await expect(controller.open(secure, `docker:${id}:8096`, target)).rejects.toThrow();
   expect(host).toHaveBeenCalledTimes(1);
 });
+
+it('never downgrades a TLS app to an HTTP window', async () => {
+  await expect(controller.open(request, urn, `https://${ip}:8096/`)).rejects.toThrow();
+  expect(host).not.toHaveBeenCalled();
+});

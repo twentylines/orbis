@@ -56,6 +56,7 @@ export function safeEmbeddingAddress(address: string): boolean {
 function ancestorMatches(source: string, parent: URL, target: URL): boolean | undefined {
   if (source.toLowerCase() === "'self'") return parent.origin === target.origin;
   if (source === '*') return true;
+  if (/^(chrome|moz|safari-web)-extension:/i.test(source)) return false;
   if (/^https?:$/i.test(source))
     return source.toLowerCase() === parent.protocol || (source.toLowerCase() === 'http:' && parent.protocol === 'https:');
   const match = /^(?:(https?):\/\/)?(\*|\*\.[a-z0-9.-]+|\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\*|\d{1,5}))?\/?$/i.exec(source);
@@ -181,6 +182,16 @@ export async function embeddingHeaders(url: URL): Promise<HeaderObservation> {
   }
 }
 
+export function localCertificateFailure(error: unknown, target: URL, dashboard: URL, internalIp: string) {
+  return (
+    target.protocol === 'https:' &&
+    [internalIp, dashboard.hostname].includes(target.hostname) &&
+    error instanceof Error &&
+    'code' in error &&
+    ['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(String(error.code))
+  );
+}
+
 @Injectable()
 export class AppEmbeddingService {
   private readonly cache = new Map<string, EmbeddingCompatibility>();
@@ -226,6 +237,7 @@ export class AppEmbeddingService {
       return { status, reason, targetUrl: target.href, checkedAt, expiresAt: checkedAt + CACHE_MS };
     };
     if (!allowed.includes(target.href)) return result('unknown', 'unverified-destination');
+    if (urn.startsWith('vaultwarden:') && parent.protocol === 'http:' && target.protocol === 'http:') return result('blocked', 'secure-context');
     if (parent.protocol === 'https:' && target.protocol === 'http:') return result('blocked', 'mixed-content');
     if (target.origin === parent.origin) return result('blocked', 'same-origin');
     const probePath = await this.frames.prepare(urn, app, target, parent).catch(() => undefined);
@@ -242,7 +254,9 @@ export class AppEmbeddingService {
         return result(policy.status, policy.reason);
       })
       .catch((error: unknown) =>
-        result('unknown', error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED' ? 'connection-refused' : 'unreachable'),
+        localCertificateFailure(error, target, parent, internalIp)
+          ? result('blocked', 'local-certificate')
+          : result('unknown', error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED' ? 'connection-refused' : 'unreachable'),
       )
       .then((value) => {
         this.cache.delete(key);

@@ -94,6 +94,7 @@ export class AppWindowsController {
     const dashboard = https ? settings.sslPort : settings.port;
     const port = Number(target.port || (target.protocol === 'https:' ? 443 : 80));
     if (
+      (!https && target.protocol === 'https:') ||
       parent.origin !== new URL(`${parent.protocol}//${parent.hostname}:${dashboard}`).origin ||
       port === settings.port ||
       port === settings.sslPort
@@ -106,7 +107,7 @@ export class AppWindowsController {
       const check = await this.independent.checkWindow(group[1], target.href, parent.origin);
       if (
         check.status !== 'blocked' ||
-        !['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
+        !['local-certificate', 'mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
       )
         throw new ForbiddenException();
       container = await this.independent.webContainer(group[1], target);
@@ -121,7 +122,7 @@ export class AppWindowsController {
       const check = await this.embedding.check(urn, target, parent);
       if (
         check.status !== 'blocked' ||
-        !['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
+        !['local-certificate', 'mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason)
       )
         throw new ForbiddenException();
       const current = await this.apps.getAppByUrn(urn);

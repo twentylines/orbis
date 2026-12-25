@@ -113,8 +113,32 @@ export function appEmbeddingBoundary(url: string | undefined, origin: string): A
   if (target.origin === source.origin) return { status: 'blocked', reason: 'same-origin' };
 }
 
-export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
+export function appEmbeddingWarning(check?: AppEmbeddingCheck, urn?: string) {
   if (check?.status === 'blocked') {
+    if (check.reason === 'secure-context')
+      return {
+        blocked: true,
+        title: 'Vaultwarden needs HTTPS',
+        description: 'Open Orbis over HTTPS, then open Vaultwarden again. The web vault needs a secure connection.',
+      };
+    if (check.reason === 'https-window' || check.reason === 'local-certificate')
+      return {
+        blocked: true,
+        title: 'Use a secure window',
+        description: 'Open Orbis over HTTPS to keep this app’s connection secure, or open the app in a tab.',
+      };
+    if (check.reason === 'address-rejected' || check.reason === 'access-rejected')
+      return {
+        blocked: true,
+        title: 'The app refused this window',
+        description: urn?.startsWith('homeassistant-1:')
+          ? 'Home Assistant rejected the proxy request. Open a tab or check its trusted proxies.'
+          : urn?.startsWith('nextcloud:')
+            ? 'Nextcloud rejected the window address. Open a tab or check its trusted domains.'
+            : urn?.startsWith('qbittorrent:')
+              ? 'qBittorrent rejected the window port. Open the app on its original port in a tab.'
+              : 'The app rejected the window address or proxy request. Open it in a tab.',
+      };
     if (check.reason === 'external-address')
       return {
         blocked: true,

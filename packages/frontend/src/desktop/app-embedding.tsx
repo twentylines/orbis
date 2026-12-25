@@ -64,11 +64,13 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
             ['blocked', 'not-blocked-by-headers', 'unknown'].includes(String(status)) &&
             typeof reason === 'string'
           ) {
+            if (status === 'blocked' && new URL(url).protocol === 'https:' && window.location.protocol === 'http:')
+              return { status: 'blocked', reason: 'https-window' };
             if (reason === 'check-window') return checkAppEntrance(url, 'probePath' in value ? value.probePath : null, deadline);
             if (reason === 'unverified-destination') return { status: 'blocked', reason: 'external-address' };
             if (
               status === 'blocked' &&
-              ['mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(reason)
+              ['local-certificate', 'mixed-content', 'x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(reason)
             ) {
               const query = new URLSearchParams({ urn, destination: url });
               const grant = await dashboardFetch(`/api/app-windows?${query}`, { method: 'POST', signal: deadline });

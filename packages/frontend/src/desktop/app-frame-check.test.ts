@@ -65,7 +65,7 @@ it('exchanges the ticket only at the dashboard hostname and verifies the cookie 
   );
   expect(fetch.mock.calls[1]?.[1]).not.toHaveProperty('body');
   fetch.mockResolvedValueOnce(reply('ready')).mockResolvedValueOnce(new Response(null, { status: 403 }));
-  expect((await enterLocalWindow('http://10.1.2.3', { port: 21999, ticket }, signal)).reason).toBe('entrance-unavailable');
+  expect((await enterLocalWindow('http://10.1.2.3', { port: 21999, ticket }, signal)).reason).toBe('access-rejected');
   for (const port of [80, 443, 20999, 22000, 21000.5])
     expect((await enterLocalWindow('http://10.1.2.3', { port, ticket }, signal)).frameUrl).toBeUndefined();
   expect(fetch).toHaveBeenCalledTimes(4);
@@ -83,4 +83,16 @@ it('stops waiting for a filtered port in two seconds', async () => {
   expect(timer).toHaveBeenCalledWith(2000);
   timer.mockRestore();
   expect(result).toEqual({ status: 'unknown', reason: 'entrance-unavailable' });
+});
+
+it('offers recovery for an app that rejects the new Host or its proxy', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(reply('ready'))
+    .mockResolvedValueOnce(new Response(null, { status: 421 }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await enterLocalWindow('https://10.1.2.3', { port: 21998, ticket: 'c'.repeat(64) }, signal)).toEqual({
+    status: 'blocked',
+    reason: 'address-rejected',
+  });
 });
