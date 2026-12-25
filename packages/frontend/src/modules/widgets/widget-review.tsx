@@ -1,6 +1,6 @@
 import type { WidgetReview as Review } from '@runtipi/common/schemas/widgets';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { type FormEvent, useId, useMemo, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { DialogFeedback, DialogFooter, DialogSection } from '@/components/ui/Dialog/Dialog';
 import { PasswordInput } from '@/components/ui/PasswordInput/PasswordInput';
@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { approveDraft, readReview } from './widget-files';
 import { WidgetMessages, WidgetPreview } from './widget-preview';
+import { useWidgetFiles } from './widget-view';
 
 type Source = NonNullable<Review['source']>;
 
@@ -18,48 +19,69 @@ const spell = (seconds: number) => {
 };
 
 /** Says in one sentence what Orbis will do from now on when somebody looks at this widget. */
-export function sourceSentence({ address, app, path, every, secret }: Source, appName?: string) {
+export function sourceSentence(
+  { address, app, path, every, secret }: Pick<Source, 'address' | 'app' | 'path' | 'every' | 'secret'>,
+  appName?: string,
+) {
   const place = address ?? `${path} of ${appName ?? app}`;
   return `While somebody looks at it, Orbis reads ${place} at most every ${spell(every)}${secret ? ` and sends your ${secret.label} there` : ''}.`;
 }
 
-export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () => void; onDone: () => void }) {
+const typeWords: Record<Source['values'][string]['type'], string> = {
+  text: 'text',
+  number: 'a number',
+  percent: 'a percentage',
+  bytes: 'a size',
+  rate: 'a speed',
+  duration: 'a length of time',
+  temperature: 'a temperature',
+  date: 'a date',
+  time: 'a time',
+  flag: 'yes or no',
+  level: 'a state',
+};
+/** What leaves the answer, by its place in there. The names an author gives it could say anything. */
+export const sharedFields = ({ values, lists }: Pick<Source, 'values' | 'lists'>) => [
+  ...Object.values(values).map(({ type, from }) => `${from} (${typeWords[type]})`),
+  ...Object.values(lists).map(
+    ({ from, limit, fields }) =>
+      `Up to ${limit} entries of ${from || 'the answer'}, and of each ${Object.values(fields)
+        .map((field) => `${field.from} (${typeWords[field.type]})`)
+        .join(', ')}`,
+  ),
+];
+
+type FormProps = {
+  id: string;
+  data: Review;
+  /** Another version was saved after this one was shown. */
+  changed: boolean;
+  problem: Error | null;
+  onEdit: () => void;
+  onDone: () => void;
+  onRefused: () => void;
+  onShowNew: () => void;
+};
+function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onShowNew }: FormProps) {
   const form = useId();
-  const review = useQuery({
-    queryKey: ['widgets', 'review', id],
-    queryFn: ({ signal }) => readReview(id, signal),
-    gcTime: 0,
-    refetchOnWindowFocus: true,
-    retry: false,
-  });
-  const { data } = review;
-  const source = data?.source;
+  const { source } = data;
   const [chosen, setChosen] = useState('');
   const app = chosen || source?.apps?.[0]?.app;
   const approve = useMutation({
     meta: { invalidates: false },
-    mutationFn: (secret: string) => {
-      if (!data) throw new Error('Wait until the draft has loaded.');
-      return approveDraft(id, { digest: data.digest, ...(app && source?.app ? { app } : {}), ...(secret ? { secret } : {}) });
-    },
+    mutationFn: (secret: string) => approveDraft(id, { digest: data.digest, ...(app && source?.app ? { app } : {}), ...(secret ? { secret } : {}) }),
     onSuccess: onDone,
-    // Someone changed the draft meanwhile: show what it is now.
-    onError: () => void review.refetch(),
+    // Someone changed the draft meanwhile: ask what it is now.
+    onError: onRefused,
   });
-  const assets = useMemo(() => (path: string) => `/api/widgets/own/${encodeURIComponent(id)}/${path}?version=draft`, [id]);
-  if (!data)
-    return review.isError ? (
-      <DialogFeedback>{review.error.message}</DialogFeedback>
-    ) : (
-      <DialogSection>
-        <LoadingRows label="Loading the draft" />
-      </DialogSection>
-    );
+  const assets = useWidgetFiles(id, data.digest, data.content?.assets);
   const missingApp = source?.apps?.length === 0;
   const needsSecret = Boolean(source?.secret && !(source.secretKept && app === source.apps?.[0]?.app));
+  const fields = source ? sharedFields(source) : [];
+  const error = approve.error ?? problem;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    approve.mutate(String(new FormData(event.currentTarget).get('secret') ?? '').trim());
+    if (!changed) approve.mutate(String(new FormData(event.currentTarget).get('secret') ?? '').trim());
   };
   return (
     <>
@@ -73,8 +95,18 @@ export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () =>
           ) : (
             <p>It shows readings of Orbis and asks no other address.</p>
           )}
+          {fields.length ? (
+            <div className="widget-fields">
+              <p>From the answer it takes only this. Every account on this server can see it:</p>
+              <ul>
+                {fields.map((field) => (
+                  <li key={field}>{field}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
           {source?.apps && source.apps.length > 1 ? (
-            <Select value={app} onValueChange={setChosen} disabled={approve.isPending}>
+            <Select value={app} onValueChange={setChosen} disabled={approve.isPending || changed}>
               <SelectTrigger id={`${form}-app`} label="App">
                 <SelectValue />
               </SelectTrigger>
@@ -87,7 +119,7 @@ export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () =>
               </SelectContent>
             </Select>
           ) : null}
-          {source?.secret && needsSecret ? (
+          {source?.secret && needsSecret && !changed ? (
             <PasswordInput
               name="secret"
               id={`${form}-secret`}
@@ -101,15 +133,62 @@ export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () =>
         </form>
       </DialogSection>
       {missingApp ? <DialogFeedback>{`Install the app "${source?.app}" first. This widget reads from it.`}</DialogFeedback> : null}
-      {approve.error ? <DialogFeedback>{approve.error.message}</DialogFeedback> : null}
+      {changed ? (
+        <DialogFeedback>{`This draft was changed after you opened it.${needsSecret ? ' What you entered was removed.' : ''} Look at the new version before you use it.`}</DialogFeedback>
+      ) : error ? (
+        <DialogFeedback>{error.message}</DialogFeedback>
+      ) : null}
       <DialogFooter>
         <Button type="button" disabled={approve.isPending} onClick={onEdit}>
           Edit
         </Button>
-        <Button type="submit" form={form} intent="primary" loading={approve.isPending} disabled={!data.ok || missingApp}>
-          Use this widget
-        </Button>
+        {changed ? (
+          <Button type="button" intent="primary" onClick={onShowNew}>
+            Show new version
+          </Button>
+        ) : (
+          <Button type="submit" form={form} intent="primary" loading={approve.isPending} disabled={!data.ok || missingApp}>
+            Use this widget
+          </Button>
+        )}
       </DialogFooter>
     </>
+  );
+}
+
+/** What was shown first stays on the screen until the person asks for the newer one. Only the version they looked at can be approved. */
+export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () => void; onDone: () => void }) {
+  const review = useQuery({
+    queryKey: ['widgets', 'review', id],
+    queryFn: ({ signal }) => readReview(id, signal),
+    gcTime: 0,
+    refetchOnWindowFocus: true,
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const latest = review.data;
+  const [seen, setSeen] = useState<Review>();
+  if (latest && !seen) setSeen(latest);
+  if (!seen)
+    return review.isError ? (
+      <DialogFeedback>{review.error.message}</DialogFeedback>
+    ) : (
+      <DialogSection>
+        <LoadingRows label="Loading the draft" />
+      </DialogSection>
+    );
+  const changed = latest !== undefined && latest.digest !== seen.digest;
+  return (
+    <ReviewForm
+      key={seen.digest}
+      id={id}
+      data={changed || !latest ? seen : latest}
+      changed={changed}
+      problem={review.error}
+      onEdit={onEdit}
+      onDone={onDone}
+      onRefused={() => void review.refetch()}
+      onShowNew={() => setSeen(latest)}
+    />
   );
 }

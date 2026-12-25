@@ -52,7 +52,9 @@ export function WidgetEditor({ initial, onSaved }: { initial: WidgetFiles; onSav
     const checked = checkFolder(settled);
     const { manifest } = checked;
     const content: WidgetContent | null =
-      manifest && 'sizes' in manifest ? { manifest, nodes: checked.templates.widget ?? [], css: checked.css, types: widgetTypes(manifest) } : null;
+      manifest && 'sizes' in manifest
+        ? { manifest, nodes: checked.templates.widget ?? [], css: checked.css, types: widgetTypes(manifest), assets: checked.assets }
+        : null;
     return { content, messages: checked.messages, ok: checked.ok };
   }, [settled]);
   const save = useMutation({

@@ -45,6 +45,15 @@ export class WidgetPlacesService {
     return { places, revisions: Object.fromEntries(widgetPlaces.map((name) => [name, revision(places[name])])) as WidgetPlaces['revisions'] };
   }
 
+  /** For a settings backup. */
+  stored(userId: number) {
+    return this.writes.run(userId, () => this.load(userId));
+  }
+
+  encode(places: StoredWidgetPlaces['places']) {
+    return Buffer.from(JSON.stringify({ version: 1, places } satisfies StoredWidgetPlaces));
+  }
+
   /** `loaded` is the revision this change began with. */
   async save(userId: number, place: string, content: unknown, loaded?: string) {
     const known = widgetPlaces.find((name): name is WidgetPlace => name === place);
@@ -54,10 +63,12 @@ export class WidgetPlacesService {
     if (value.widgets.some(({ size }) => !placeSizes[known].includes(size))) throw new BadRequestException('This size does not fit there.');
     await this.writes.run(userId, async () => {
       const { places } = await this.load(userId);
+      // The same content again is no conflict: the answer to the first time may have been lost.
+      if (revision(value) === revision(places[known])) return;
       requireRevision(loaded, revision(places[known]));
       const file = this.file(userId);
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await writePrivateFile(file, JSON.stringify({ version: 1, places: { ...places, [known]: value } }));
+      await writePrivateFile(file, this.encode({ ...places, [known]: value }));
     });
     return { content: value, revision: revision(value) };
   }

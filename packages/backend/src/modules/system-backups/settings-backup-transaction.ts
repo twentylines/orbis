@@ -31,10 +31,10 @@ const stateSchema = type({
   archiveSha256: hash,
   createdAt: '0 < number.integer <= 9007199254740991',
   phase: "'preparing' | 'prepared' | 'applying' | 'complete' | 'rolling-back' | 'rolled-back' | 'recovery'",
-  files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(40),
+  files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(128),
   captures: capture.array().atMostLength(16),
   /** What was left out, in words for the person who asked for the restore. */
-  'notes?': type('string <= 400').array().atMostLength(25),
+  'notes?': type('string <= 400').array().atMostLength(30),
   'runtimeBefore?': type({ bytes: '1 <= number.integer <= 1048576', sha256: hash }).onUndeclaredKey('reject'),
 }).onDeepUndeclaredKey('reject');
 export type SettingsTransactionState = typeof stateSchema.infer;
@@ -56,6 +56,8 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === 'themes/sign-in.json' ||
     relative === `themes/accounts/${ownerId}.json` ||
     /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
+    relative === `widgets/places/${ownerId}.json` ||
+    /^widgets\/own\/[a-z0-9]+(?:-[a-z0-9]+)*\.json$/.test(relative) ||
     new RegExp(`^theme-packs/${ownerId}/[a-z][a-z0-9-]{2,47}/(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})/[a-f0-9]{64}$`).test(
       relative,
     )
@@ -129,7 +131,7 @@ export class SettingsBackupTransaction {
     const parsed = type({ version: '1', id }).onUndeclaredKey('reject').assert(pointer);
     const directory = path.join(store, parsed.id);
     await privateBackupDirectory(directory);
-    const state = validate(JSON.parse((await readPrivate(path.join(directory, 'journal.json'), 64 * 1024)).toString('utf8')));
+    const state = validate(JSON.parse((await readPrivate(path.join(directory, 'journal.json'), 256 * 1024)).toString('utf8')));
     if (state.id !== parsed.id) throw fail();
     return new SettingsBackupTransaction(dataDir, directory, state);
   }

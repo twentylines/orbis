@@ -8,7 +8,7 @@ function Review({ id, onClose }: Omit<Props, 'open'>) {
   const steps = useWidgetSteps({ name: 'review', id });
   const editing = steps.step?.name === 'edit';
   return (
-    <DialogContent size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
+    <DialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
       <DialogHeader>
         <DialogTitle>{stepTitles[steps.step?.name ?? 'review']}</DialogTitle>
       </DialogHeader>

@@ -46,11 +46,16 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
   const widgets = list.data?.widgets ?? [];
   const drafts = widgets.filter(({ draft }) => draft);
   const ready = widgets.filter(({ active, damaged }) => active || damaged);
-  const sizes = ({ active }: WidgetEntry) => active?.manifest?.sizes.filter((size) => placeSizes[place].includes(size)) ?? [];
+  const sizes = ({ active }: WidgetEntry) => (active?.ok && active.manifest?.sizes.filter((size) => placeSizes[place].includes(size))) || [];
+  const about = ({ damaged, active }: WidgetEntry, fits: boolean) => {
+    if (damaged) return 'Its files cannot be read. Remove it and add it again.';
+    if (active?.problem) return manage ? active.problem : 'An operator has to look at it before it shows anything again.';
+    return active?.manifest?.description ?? (fits ? '' : 'It has no size that fits here.');
+  };
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
-        <DialogContent size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
+        <DialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{steps.step ? stepTitles[steps.step.name] : 'Add widget'}</DialogTitle>
           </DialogHeader>
@@ -96,11 +101,7 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
                         <li key={widget.id}>
                           <div>
                             <strong>{title}</strong>
-                            <small>
-                              {widget.damaged
-                                ? 'Its files cannot be read. Remove it and add it again.'
-                                : (widget.active?.manifest?.description ?? (offered.length ? '' : 'It has no size that fits here.'))}
-                            </small>
+                            <small>{about(widget, offered.length > 0)}</small>
                           </div>
                           <div className="widget-library-actions">
                             {offered.map((size) => (

@@ -3,15 +3,15 @@ import { checkFolder } from '@runtipi/common/schemas/theme/check';
 import type { WidgetReading } from '@runtipi/common/schemas/widgets';
 import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { homeOrder } from './home-cards';
 import { TemplateView } from './template-view';
-import { combineReadings } from './widget-data';
+import { cachedPlaces, combineReadings, useWidgetPlace } from './widget-data';
 import { readFolder } from './widget-files';
-import { sourceSentence } from './widget-review';
+import { sharedFields, sourceSentence, WidgetReview } from './widget-review';
 import { Widget, widgetStyle } from './widget-view';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, username: 'Alex', operator: true }, userSettings: {} }) }));
@@ -48,6 +48,7 @@ const content = {
   manifest,
   digest: 'a',
   css: '',
+  assets: [],
   types: widgetTypes(manifest),
   nodes: [{ type: 'element', tag: 'p', children: [{ type: 'text', text: ['Processor ', { value: 'cpu.percent' }] }] }],
 };
@@ -132,6 +133,8 @@ test('several sources are as good as the worst one that matters', () => {
   expect(combineReadings([answered(reading()), answered(absent)])).toMatchObject({ state: 'ready' });
   expect(combineReadings([answered(absent)])).toMatchObject({ state: 'unavailable', reason: 'Not here.' });
   expect(combineReadings([refused('Only operators can see this.', 403)])).toMatchObject({ state: 'unavailable' });
+  expect(combineReadings([refused('Only operators can see this.', 403, reading())])).toMatchObject({ state: 'unavailable', values: {} });
+  expect(combineReadings([refused('This widget is no longer there.', 404, reading())])).toMatchObject({ state: 'failed', values: {} });
   expect(combineReadings([refused('No answer.', 502, reading())])).toMatchObject({ state: 'stale', at: 1000, values: { 'cpu.percent': 12 } });
 });
 
@@ -199,11 +202,185 @@ test('a folder is read without its own name and without files of the system', as
 });
 
 test('the approval says where Orbis will ask and what it sends', () => {
-  const shared = { changed: true, secretKept: false };
-  expect(sourceSentence({ ...shared, address: 'https://api.example.com/rate', every: 60, secret: { label: 'API key', header: 'X-Key' } })).toBe(
+  expect(sourceSentence({ address: 'https://api.example.com/rate', every: 60, secret: { label: 'API key', header: 'X-Key' } })).toBe(
     'While somebody looks at it, Orbis reads https://api.example.com/rate at most every minute and sends your API key there.',
   );
-  expect(sourceSentence({ ...shared, app: 'demo', path: '/price', every: 7200 }, 'Demo')).toBe(
+  expect(sourceSentence({ app: 'demo', path: '/price', every: 7200 }, 'Demo')).toBe(
     'While somebody looks at it, Orbis reads /price of Demo at most every 2 hours.',
   );
+});
+
+test('the approval names what leaves the answer by its real place, not by the name an author gave it', () => {
+  expect(
+    sharedFields({
+      values: { harmless: { type: 'text', from: 'account.email' } },
+      lists: { rows: { from: '', limit: 5, fields: { a: { type: 'number', from: 'price' }, b: { type: 'flag', from: 'paid' } } } },
+    }),
+  ).toEqual(['account.email (text)', 'Up to 5 entries of the answer, and of each price (a number), paid (yes or no)']);
+});
+
+const draft = (digest: string, address: string) => ({
+  ok: true,
+  messages: [],
+  digest,
+  from: 'ai',
+  content: null,
+  source: {
+    address,
+    every: 60,
+    secret: { label: 'API key', header: 'X-Key' },
+    values: { price: { type: 'number', from: 'data.price' } },
+    lists: {},
+    changed: true,
+    secretKept: false,
+  },
+});
+test('only the version somebody looked at can be approved, and a change meanwhile takes the secret out of the field', async () => {
+  let current = draft('a'.repeat(64), 'https://one.example.com');
+  const approved: unknown[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/approve')) return Response.json(current);
+    approved.push(JSON.parse(String(init?.body)));
+    return Response.json({ message: 'This draft was changed. Look at it again.' }, { status: 409 });
+  });
+  render(page(true, <WidgetReview id="load" onEdit={() => undefined} onDone={() => undefined} />, new QueryClient()));
+  await pass(50);
+  fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'my-secret' } });
+  current = draft('b'.repeat(64), 'https://two.example.com');
+  fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+  await pass(50);
+  expect(approved).toEqual([{ digest: 'a'.repeat(64), secret: 'my-secret' }]);
+  expect(screen.getByText(/reads https:\/\/one\.example\.com/)).toBeTruthy();
+  expect(screen.getByText(/changed after you opened it\. What you entered was removed\./)).toBeTruthy();
+  expect(screen.queryByLabelText('API key')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Use this widget' })).toBeNull();
+  fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+  await pass(50);
+  expect(approved).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Show new version' }));
+  await pass(50);
+  expect(screen.getByText(/reads https:\/\/two\.example\.com/)).toBeTruthy();
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+});
+
+test('damaged entries in the storage of the browser are left out', () => {
+  const store = (value: unknown) => localStorage.setItem('orbis-widget-places-v1:1', typeof value === 'string' ? value : JSON.stringify(value));
+  const good = { key: 'one', widget: 'clock', size: 'small' };
+  store({
+    home: { widgets: [null, 4, { key: 'two' }, { ...good, size: 'huge' }, good], order: ['w:one', 3] },
+    bar: { widgets: 'x' },
+    attic: { widgets: [good] },
+  });
+  expect(cachedPlaces(1)).toEqual({ home: { widgets: [good] } });
+  for (const broken of ['{', 'null', '[]', '7', { home: null }]) {
+    store(broken);
+    expect(Object.keys(cachedPlaces(1) ?? {})).toEqual([]);
+  }
+  localStorage.clear();
+});
+
+const place = (client: QueryClient) =>
+  renderHook(() => useWidgetPlace('bar'), { wrapper: ({ children }: { children: ReactNode }) => page(true, children, client) });
+const inBar = (...keys: string[]) => ({ widgets: keys.map((key) => ({ key, widget: 'load', size: 'bar' as const })) });
+
+test('two windows do not overwrite each other, and changes that waited behind a refused one are refused too', async () => {
+  let server = { content: inBar('a'), revision: 'r1' };
+  const sent: { match: string | null; keys: string[] }[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'PUT')
+      return String(input).endsWith('/places')
+        ? Response.json({ places: { bar: server.content }, revisions: { bar: server.revision } })
+        : Response.json(content);
+    const match = new Headers(init.headers).get('If-Match');
+    const body = JSON.parse(String(init.body));
+    sent.push({ match, keys: body.widgets.map(({ key }: { key: string }) => key) });
+    if (match !== `"${server.revision}"`) return Response.json({ message: 'Changed.' }, { status: 412 });
+    server = { content: body, revision: `${server.revision}+` };
+    return Response.json(server);
+  });
+  const { result } = place(new QueryClient());
+  expect(result.current.ready).toBe(false);
+  await pass(50);
+  expect(result.current.ready).toBe(true);
+  act(() => result.current.save.mutate(inBar('a', 'b')));
+  act(() => result.current.save.mutate(inBar('a', 'b', 'c')));
+  await pass(50);
+  expect(sent.map(({ match }) => match)).toEqual(['"r1"', '"r1+"']);
+  server = { content: inBar('x'), revision: 'other' };
+  act(() => result.current.save.mutate(inBar('a', 'b')));
+  act(() => result.current.save.mutate(inBar('a')));
+  await pass(50);
+  expect(sent).toHaveLength(3);
+  expect(server.content).toEqual(inBar('x'));
+  expect(result.current.content).toEqual(inBar('x'));
+  expect(result.current.save.error?.message).toContain('changed in another window');
+  act(() => result.current.save.mutate(inBar('x', 'y')));
+  await pass(50);
+  expect(server.content).toEqual(inBar('x', 'y'));
+  expect(result.current.save.isError).toBe(false);
+  localStorage.clear();
+});
+
+test('a widget that is folded away still says that it needs somebody, but never from old or refused numbers', async () => {
+  const watched = {
+    ...content,
+    manifest: {
+      ...manifest,
+      attention: [
+        {
+          level: 'warn' as const,
+          data: 'cpu.percent',
+          test: 'above' as const,
+          than: '90',
+          not: false,
+          text: ['Processor ', { value: 'cpu.percent' }],
+        },
+      ],
+    },
+  };
+  let source = () => Response.json(reading({ values: { 'cpu.percent': 95 } }));
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.endsWith('/places')) return Response.json({ places: { bar: inBar('a') }, revisions: {} });
+    return url.includes('/widgets/own/') ? Response.json(watched) : source();
+  });
+  const { result } = place(new QueryClient());
+  const attention = () => result.current.placed[0]?.attention;
+  await pass(50);
+  expect(result.current.placed).toEqual([
+    { key: 'a', widget: 'load', size: 'bar', name: 'Load', sizes: ['small'], attention: { level: 'warn', text: 'Processor 95%' } },
+  ]);
+  source = () => Response.json({ message: 'The server is busy.' }, { status: 503 });
+  await pass(5_000);
+  expect(attention()).toEqual({ level: 'none' });
+  source = () => Response.json(reading({ values: { 'cpu.percent': 99 } }));
+  await pass(5_000);
+  expect(attention()).toEqual({ level: 'warn', text: 'Processor 99%' });
+  source = () => Response.json(reading({ state: 'stale', reason: 'No answer.', values: { 'cpu.percent': 99 } }));
+  await pass(5_000);
+  expect(attention()).toEqual({ level: 'none' });
+  localStorage.clear();
+});
+
+test('pictures are read with the sign-in of the dashboard and shown from memory', async () => {
+  const pictures: RequestInit[] = [];
+  const made = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:picture');
+  const gone = vi.spyOn(URL, 'revokeObjectURL').mockReturnValue(undefined);
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/files/a/assets/deep/one%20.png')) {
+      pictures.push(init ?? {});
+      return new Response('x');
+    }
+    if (!url.includes('/widgets/own/')) return answer();
+    const picture = { type: 'element', tag: 'img', src: 'assets/deep/one .png', alt: ['One'], children: [] };
+    return Response.json({ ...content, assets: ['assets/deep/one .png'], nodes: [...content.nodes, picture] });
+  });
+  const view = render(page(true, <Widget id="load" size="small" />, new QueryClient()));
+  await pass(50);
+  expect(pictures).toHaveLength(1);
+  expect(made).toHaveBeenCalled();
+  expect(view.container.querySelector('img')?.getAttribute('src')).toBe('blob:picture');
+  view.unmount();
+  expect(gone).toHaveBeenCalledWith('blob:picture');
 });

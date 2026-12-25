@@ -10,7 +10,7 @@ import { readSettingsJsonPart } from './settings-backup-json-parts';
 type Imported = Awaited<ReturnType<typeof importSettingsBundle>>;
 export type SettingsBundlePart = Imported['parts'][number];
 export type SettingsBundleInspection = Readonly<{ items: number }>;
-type OtherKind = 'wallpapers' | 'themes';
+type OtherKind = 'wallpapers' | 'themes' | 'widgets';
 const fail = () => new Error('Review this backup again before restoring. No settings were restored.');
 const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object') {
@@ -39,6 +39,8 @@ export async function openSettingsBackupReview(options: {
   const reviewId = randomUUID();
   // Files from earlier versions can also hold Time Machine captures. Those cannot be opened any more.
   const known = opened.parts.flatMap((part) => (part.kind === 'time-machine' ? [] : [{ ...part, kind: part.kind }]));
+  // Widgets are chosen and counted with the dashboard, so nobody has to know that they are a part of their own.
+  const section = (kind: (typeof known)[number]['kind']) => (kind === 'widgets' ? 'dashboard' : kind);
   const read = async (part: (typeof known)[number]) => {
     options.signal.throwIfAborted();
     if (part.kind === 'settings' || part.kind === 'dashboard') {
@@ -53,12 +55,15 @@ export async function openSettingsBackupReview(options: {
   };
   try {
     if (options.expectedBundleId !== undefined && opened.manifest.id !== options.expectedBundleId) throw fail();
-    const contents = [];
+    const contents: { kind: Exclude<(typeof known)[number]['kind'], 'widgets'>; id: string | null; bytes: number; items: number }[] = [];
     const available: SettingsBackupSelection = { version: 1, settings: false, dashboard: false, wallpapers: false, themes: false, timeMachine: [] };
     for (const part of known) {
-      const result = await read(part);
-      available[part.kind] = true;
-      contents.push({ kind: part.kind, id: part.id, bytes: part.bytes, ...result.inspection });
+      const { inspection } = await read(part);
+      const kind = section(part.kind);
+      const entry = contents.find((other) => other.kind === kind);
+      available[kind] = true;
+      if (entry) Object.assign(entry, { bytes: entry.bytes + part.bytes, items: entry.items + inspection.items });
+      else contents.push({ kind, id: part.id, bytes: part.bytes, ...inspection });
     }
     const expiresAt = Date.now() + 15 * 60_000;
     const summary = freeze({
@@ -98,7 +103,7 @@ export async function openSettingsBackupReview(options: {
         });
         try {
           const parts = [];
-          for (const part of known) if (selected.contents[part.kind]) parts.push({ part: { ...part }, ...(await read(part)) });
+          for (const part of known) if (selected.contents[section(part.kind)]) parts.push({ part: { ...part }, ...(await read(part)) });
           if (disposed || closing || Date.now() >= expiresAt) throw fail();
           claimed = true;
           return await consume(freeze({ selection: structuredClone(selected.contents), parts }));

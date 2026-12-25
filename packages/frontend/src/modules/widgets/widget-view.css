@@ -25,15 +25,12 @@
   --theme-danger: var(--desktop-negative);
   --theme-focus: var(--desktop-focus);
 }
-.widget-view[data-size="bar"],
-.widget-bar {
+.widget-view[data-size="bar"] {
   display: inline-flex;
   align-items: center;
   gap: 10px;
   max-width: 100%;
   white-space: nowrap;
-}
-.widget-view[data-size="bar"] {
   color: inherit;
   font: inherit;
 }

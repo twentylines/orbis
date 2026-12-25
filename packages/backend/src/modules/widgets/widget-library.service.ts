@@ -303,6 +303,75 @@ export class WidgetLibraryService {
     return { saved: true as const, id, name: result.manifest?.name ?? id, digest, ok: result.ok, messages: result.messages };
   }
 
+  /** Every widget that was made here. One that cannot be read is left out. */
+  async stored() {
+    const found = await Promise.all((await this.ids()).map(async (id) => [id, await this.load(id).catch(() => null)] as const));
+    return new Map(found.flatMap(([id, stored]) => (stored ? [[id, stored] as const] : [])));
+  }
+
+  /**
+   * What these widgets of a settings backup become here, each checked as if it were new. An approved one stays approved for
+   * exactly its files; when they do not pass any more, it comes back as a draft that says why. A secret is only kept when
+   * this server already has it for the same files.
+   */
+  async restored(saved: readonly (readonly [id: string, stored: unknown])[]) {
+    const here = await this.stored();
+    const builtins = await this.builtins();
+    const sizes = new Map([...here].map(([id, stored]) => [id, JSON.stringify(stored).length]));
+    const widgets: [id: string, stored: StoredWidget][] = [];
+    const notes = new Map<string, string[]>();
+    const note = (text: string, id: string) => void notes.set(text, [...(notes.get(text) ?? []), id]);
+    for (const [id, value] of saved) {
+      if (builtins.has(id)) {
+        note('Orbis has widgets with these names itself now, so yours were left out', id);
+        continue;
+      }
+      const next = this.fitting(id, value, here.get(id));
+      if (!next) {
+        note('These widgets are damaged in the backup and were left out', id);
+        continue;
+      }
+      const size = JSON.stringify(next).length;
+      const together = [...sizes].reduce((sum, [other, bytes]) => (other === id ? sum : sum + bytes), size);
+      if (size > maximumStored || together > maximumTogether || (!sizes.has(id) && sizes.size >= maximumWidgets)) {
+        note('There was no room for these widgets', id);
+        continue;
+      }
+      sizes.set(id, size);
+      widgets.push([id, next]);
+      if (storedWidgetSchema.assert(value).active && !next.active) note('These widgets do not fit this version of Orbis and are drafts now', id);
+      if (next.active && widgetOf(this.read(next.active))?.source?.secret && !this.open(next.active))
+        note('These widgets need their secret again. Open them with Edit and enter it', id);
+    }
+    return { widgets, notes: [...notes].map(([text, ids]) => `${text}: ${ids.join(', ')}`.slice(0, 399)).map((text) => `${text}.`) };
+  }
+
+  private fitting(id: string, value: unknown, here?: Stored): Stored | null {
+    const saved = storedWidgetSchema(value);
+    if (saved instanceof type.errors) return null;
+    const named = (files: Record<string, string>) => {
+      const checked = this.read({ files });
+      const bytes = Object.values(files).reduce((sum, text) => sum + (text.length * 3) / 4, 0);
+      const fits = Object.keys(files).length <= widgetFolderLimits.files && bytes <= widgetFolderLimits.bytes + widgetFolderLimits.files * 3;
+      return fits && checked.kind === 'widget' && checked.manifest?.id === id ? checked : undefined;
+    };
+    const drafts = [here?.draft, saved.draft && named(saved.draft.files) ? saved.draft : undefined];
+    let active: Active | undefined;
+    if (saved.active && named(saved.active.files)) {
+      const { secret: _secret, ...approved } = saved.active;
+      if (this.refusal(approved)) drafts.push({ files: approved.files, digest: digestOf(approved.files), from: 'person', at: approved.at });
+      else {
+        const same = here?.active && here.active.app === approved.app && digestOf(here.active.files) === approved.digest;
+        active = { ...approved, ...(same && here?.active?.secret ? { secret: here.active.secret } : {}) };
+      }
+    }
+    active ??= here?.active;
+    const [draft] = drafts.flatMap((entry) => (entry ? [entry] : [])).sort((left, right) => right.at - left.at);
+    return active || draft
+      ? { version: 1, ...(draft ? { draft: { ...draft, digest: digestOf(draft.files) } } : {}), ...(active ? { active } : {}) }
+      : null;
+  }
+
   discardDraft(id: string) {
     return this.change(id, ({ draft: _draft, ...stored }) => stored);
   }

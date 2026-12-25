@@ -15,6 +15,9 @@ import { AuthService } from '../auth/auth.service';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { importThemes } from '../themes/theme-export';
 import { ThemeStoreService } from '../themes/theme-store.service';
+import { importWidgets } from '../widgets/widget-export';
+import { WidgetLibraryService } from '../widgets/widget-library.service';
+import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { readSettingsAssetPart } from './settings-backup-assets';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { mergeSettingsPreferences, type SettingsPreferenceSection } from './settings-backup-preferences';
@@ -22,6 +25,7 @@ import { SettingsBackupTransaction } from './settings-backup-transaction';
 
 type Credentials = { password: string; totpCode?: string };
 type Selected = Parameters<Parameters<SettingsBackupImportsService['withSelection']>[5]>[0];
+type Assets = Map<SettingsPreferenceSection | 'widgets', Awaited<ReturnType<typeof readSettingsAssetPart>>>;
 const fail = () => new ConflictException('The settings restore could not finish. Review its status before trying again.');
 const finished = (phase: string) => phase === 'complete' || phase === 'rolled-back';
 const encode = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
@@ -38,6 +42,8 @@ export class SettingsBackupApplyService {
     private readonly imports: SettingsBackupImportsService,
     private readonly desktop: DesktopPreferencesService,
     private readonly themes: ThemeStoreService,
+    private readonly widgetLibrary: WidgetLibraryService,
+    private readonly widgetPlaces: WidgetPlacesService,
   ) {}
   private hold() {
     if (this.held) throw fail();
@@ -206,17 +212,17 @@ export class SettingsBackupApplyService {
     }
   }
   private async incoming(value: Selected, passphrase: string, staging: string, signal: AbortSignal) {
-    const assets = new Map<SettingsPreferenceSection, Awaited<ReturnType<typeof readSettingsAssetPart>>>();
+    const assets: Assets = new Map();
     let server: Record<string, unknown> | undefined;
     for (const item of value.parts) {
       if (item.part.kind === 'settings') server = item.payload?.server;
-      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes') {
+      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes' || item.part.kind === 'widgets') {
         assets.set(item.part.kind, await readSettingsAssetPart({ ...item.part, kind: item.part.kind, directory: staging, passphrase, signal }));
       }
     }
     return { assets, server };
   }
-  private async files(ownerId: number, value: Selected, assets: Map<SettingsPreferenceSection, Awaited<ReturnType<typeof readSettingsAssetPart>>>) {
+  private async files(ownerId: number, value: Selected, assets: Assets) {
     const files: { relative: string; data: Buffer | null }[] = [];
     const notes: string[] = [];
     const patches: Partial<Record<SettingsPreferenceSection, unknown>> = {};
@@ -247,6 +253,13 @@ export class SettingsBackupApplyService {
         const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
         files.push(...themes.files);
         notes.push(...themes.notes);
+      } else if (kind === 'widgets') {
+        const payload = assets.get(kind);
+        if (!payload) throw fail();
+        const saved = 'widgets' in payload ? { state: payload.widgets, assets: payload.assets } : undefined;
+        const widgets = await importWidgets({ library: this.widgetLibrary, places: this.widgetPlaces }, ownerId, saved);
+        files.push(...widgets.files);
+        notes.push(...widgets.notes);
       }
     }
     if (Object.keys(patches).length) {

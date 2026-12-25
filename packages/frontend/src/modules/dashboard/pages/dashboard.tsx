@@ -38,7 +38,7 @@ import './home-heading.css';
 import { HomeApplicationsHeading } from './home-applications-heading';
 import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { type HomeItem, homeCards, homeItem, homeOrder, isHomeCard, newPlacement } from '@/modules/widgets/home-cards';
-import { useWidgetList, useWidgetPlace } from '@/modules/widgets/widget-data';
+import { useWidgetPlace } from '@/modules/widgets/widget-data';
 import { Widget } from '@/modules/widgets/widget-view';
 
 const widgetLibrary = createLazy(
@@ -136,7 +136,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const { preferences, update, syncState } = useDesktopPreferences();
   const { workspace } = preferences;
   const home = useWidgetPlace('home');
-  const placedWidgets = new Map(home.content.widgets.map((placed) => [homeItem(placed), placed]));
+  const placedWidgets = new Map(home.placed.map((placed) => [homeItem(placed), placed]));
   const [addingWidget, setAddingWidget] = useState(false);
   const [addedWidget, setAddedWidget] = useState<HomeItem>();
   const libraryOpened = useOpenedOnce(addingWidget);
@@ -146,7 +146,6 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     workspaceElement.current?.querySelector(`[data-sortable-id="${addedWidget}"]`)?.scrollIntoView({ block: 'center' });
     setAddedWidget(undefined);
   }, [addedIsPlaced, addedWidget]);
-  const widgetList = useWidgetList(editing && placedWidgets.size > 0);
   const statusVisible = !workspace.hidden.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
   const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health', true, containerHealthView);
@@ -199,7 +198,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     const position = orderedWidgets.indexOf(id);
     const next = orderedWidgets[position + 1] ?? orderedWidgets[position - 1] ?? orderedWidgets[0];
     if (isHomeCard(id)) saveWorkspace({ ...workspace, hidden: [...workspace.hidden, id] });
-    else home.save.mutate({ ...home.content, widgets: home.content.widgets.filter((placed) => homeItem(placed) !== id) });
+    else if (home.ready) home.save.mutate({ ...home.content, widgets: home.content.widgets.filter((placed) => homeItem(placed) !== id) });
     requestAnimationFrame(() => {
       const target = next
         ? workspaceElement.current?.querySelector<HTMLButtonElement>(`.workspace-widget[data-sortable-id="${next}"] .workspace-drag-grip`)
@@ -242,13 +241,14 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     };
   }, [editing]);
   useEffect(() => {
-    if (!saveRequested) return;
-    if (syncState === 'saved' || syncState === 'local') {
+    if (!saveRequested || home.save.isPending) return;
+    if (home.save.isError) setSaveRequested(false);
+    else if (syncState === 'saved' || syncState === 'local') {
       changeEditing(false);
       setSaveRequested(false);
       editToggle.current?.focus({ preventScroll: true });
     } else if (syncState === 'error') setSaveRequested(false);
-  }, [saveRequested, syncState, changeEditing]);
+  }, [saveRequested, syncState, changeEditing, home.save.isPending, home.save.isError]);
 
   const finishEditing = () => {
     if (saveRequested) return;
@@ -261,6 +261,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     }
     setSaveRequested(true);
     if (syncState === 'error') saveWorkspace({ ...workspace });
+    if (home.ready && home.save.isError) home.save.mutate(home.content);
   };
   const widgets: Record<WidgetId, ReactNode> = {
     applications: (
@@ -529,7 +530,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         },
       };
     const placed = placedWidgets.get(id);
-    const label = widgetList.data?.widgets.find((entry) => entry.id === placed?.widget)?.active?.manifest?.name ?? placed?.widget ?? 'widget';
+    const label = placed?.name ?? 'widget';
     return {
       label,
       remove: `Remove ${label}`,
@@ -551,7 +552,13 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
               <IconGripVertical size={18} aria-hidden="true" />
             </button>
           ) : null}
-          <button className="workspace-widget-hide" type="button" aria-label={remove} onClick={() => hideWidget(id)}>
+          <button
+            className="workspace-widget-hide"
+            type="button"
+            aria-label={remove}
+            disabled={!isHomeCard(id) && !home.ready}
+            onClick={() => hideWidget(id)}
+          >
             <IconTrash size={17} aria-hidden="true" />
           </button>
         </div>
@@ -602,9 +609,13 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         </p>
       ) : null}
 
-      {editing && home.save.isError ? (
+      {home.save.error ? (
         <p className="workspace-editor-sync" role="alert">
           Your widgets could not be saved. {home.save.error.message}
+        </p>
+      ) : editing && home.problem ? (
+        <p className="workspace-editor-sync" role="alert">
+          Your widgets cannot be changed now. {home.problem.message}
         </p>
       ) : null}
       {libraryOpened ? (

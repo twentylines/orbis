@@ -69,7 +69,7 @@ export const settingsBackupRestoreJobSchema = type({
   needsRecovery: 'boolean',
   canRollback: 'boolean',
   /** What a finished restore left out, and why. */
-  'notes?': type('string <= 400').array().atMostLength(25),
+  'notes?': type('string <= 400').array().atMostLength(30),
 })
   .onUndeclaredKey('reject')
   .narrow((value) => {

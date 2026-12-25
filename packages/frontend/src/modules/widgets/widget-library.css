@@ -1,3 +1,7 @@
+.widget-dialog :is(.orbis-dialog-header, .modal-footer).modal-header,
+.widget-dialog.orbis-dialog-content .modal-footer {
+  padding-inline: var(--orbis-dialog-gutter);
+}
 .widget-library section {
   display: grid;
   gap: 12px;
@@ -54,6 +58,17 @@
 }
 .widget-review p {
   margin: 0;
+}
+.widget-fields {
+  display: grid;
+  gap: 8px;
+}
+.widget-fields ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
 }
 .widget-preview {
   display: grid;

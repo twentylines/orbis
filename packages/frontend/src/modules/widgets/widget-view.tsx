@@ -1,13 +1,13 @@
-import { createFormat, resolveTemplate, type TemplateScope } from '@runtipi/common/schemas/template-view';
+import { resolveTemplate, type TemplateScope } from '@runtipi/common/schemas/template-view';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetContent } from '@runtipi/common/schemas/widgets';
 import { useMemo } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
-import { useDesktopPreferences } from '@/desktop/preferences';
+import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
 import { TemplateView } from './template-view';
-import { useWidgetContent, useWidgetPlace, useWidgetScope, type WidgetState } from './widget-data';
+import { useWidgetContent, useWidgetFormat, useWidgetScope, type WidgetState } from './widget-data';
 import './widget-view.css';
 
 /** Files of a widget by their path. The server and the editor keep them in different places. */
@@ -23,8 +23,7 @@ export function widgetStyle({ css, manifest: { id } }: Pick<WidgetContent, 'css'
 
 /** One widget with the values it is given. Nothing it draws reaches over the edge of its box. */
 export function WidgetView({ content, size, scope, assets, draft = false }: ViewProps) {
-  const { appearance } = useDesktopPreferences().preferences;
-  const format = useMemo(() => createFormat({ hour12: appearance.timeFormat === '12h' }), [appearance.timeFormat]);
+  const format = useWidgetFormat();
   const nodes = useMemo(() => resolveTemplate(content.nodes, scope, format), [content.nodes, format, scope]);
   const { press, question } = useTemplateActions();
   const name = draft ? `${content.manifest.id}:draft` : content.manifest.id;
@@ -71,14 +70,19 @@ function LiveWidget({ content, size, assets }: Pick<ViewProps, 'content' | 'size
   );
 }
 
+const noFiles: string[] = [];
+/** The pictures and fonts of one exact version of a widget. */
+export const useWidgetFiles = (id: string, digest = '', paths = noFiles) =>
+  useFileAddresses(`/api/widgets/own/${encodeURIComponent(id)}/files/${digest}/`, digest ? paths : noFiles);
+
 /** A widget by its name, with its own reading, its own failures and nothing else on the page depending on it. */
 export function Widget({ id, size }: { id: string; size: WidgetSize }) {
   const content = useWidgetContent(id);
-  const assets = useMemo(() => (path: string) => `/api/widgets/own/${encodeURIComponent(id)}/${path}`, [id]);
   const { data } = content;
+  const assets = useWidgetFiles(id, data?.digest, data?.assets);
   if (!data)
     return (
-      <WidgetMessage name={id} size={size} state={content.isError ? 'failed' : 'loading'} {...(content.error && { reason: content.error.message })} />
+      <WidgetMessage name={id} size={size} state={content.error ? 'failed' : 'loading'} {...(content.error && { reason: content.error.message })} />
     );
   const { name, sizes } = data.manifest;
   if (!sizes.includes(size))
@@ -90,18 +94,5 @@ export function Widget({ id, size }: { id: string; size: WidgetSize }) {
     >
       <LiveWidget content={data} size={size} assets={assets} />
     </ErrorBoundary>
-  );
-}
-
-/** Every widget this account has put into the bar, as one line. It is empty until there is one, so a bar can always place it. */
-export function BarWidgets({ className }: { className?: string }) {
-  const { content } = useWidgetPlace('bar');
-  if (!content.widgets.length) return null;
-  return (
-    <div className={['widget-bar', className].filter(Boolean).join(' ')}>
-      {content.widgets.map(({ key, widget }) => (
-        <Widget key={key} id={widget} size="bar" />
-      ))}
-    </div>
   );
 }

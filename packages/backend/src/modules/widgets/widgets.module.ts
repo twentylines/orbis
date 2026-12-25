@@ -16,5 +16,6 @@ import { WidgetsController } from './widgets.controller';
   imports: [ConfigurationModule, EncryptionModule, AppsModule, SystemModule, TasksModule, HostUpdatesModule, DesktopPreferencesModule],
   controllers: [WidgetsController],
   providers: [WidgetLibraryService, WidgetSourcesService, WidgetPlacesService, OwnSourcesService],
+  exports: [WidgetLibraryService, WidgetPlacesService],
 })
 export class WidgetsModule {}

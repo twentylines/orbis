@@ -9,8 +9,9 @@ import { imageDimensionsFromData } from 'image-dimensions';
 import { backupCipherOverhead, decryptBackup, encryptBackupStream } from './backup-crypto';
 import { validateSettingsPreferencePatch } from './settings-backup-preferences';
 import { isThemesState } from '../themes/theme-export';
+import { isWidgetsState } from '../widgets/widget-export';
 
-type Kind = 'wallpapers' | 'themes';
+type Kind = 'wallpapers' | 'themes' | 'widgets';
 type Asset = { id: string; data: Buffer };
 const magic = Buffer.from('ORBISSA1');
 const headerLimit = 256 * 1024;
@@ -18,6 +19,11 @@ const headerLimit = 256 * 1024;
 const retiredThemes = {
   state: { formatVersion: 1, selected: null, installed: [] },
   themeSettings: { formatVersion: 1, revision: 0, legacyMigration: 'pending', settings: { formatVersion: 1, entries: [] } },
+};
+const headerKeys: Record<Kind, string[]> = {
+  wallpapers: ['version', 'kind', 'desktop', 'assets'],
+  themes: ['version', 'kind', 'desktop', 'state', 'themeSettings', 'assets'],
+  widgets: ['version', 'kind', 'desktop', 'state', 'assets'],
 };
 const maxPlain = headerLimit + 12 + 24 * 4 * 1024 ** 2 + 32 * 1024 ** 2;
 const fail = () => new Error('The settings backup contents could not be verified. No settings were restored.');
@@ -29,8 +35,10 @@ const identity = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<
 const hashId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 
 function validate(kind: Kind, desktop: unknown, assets: Asset[]) {
-  if (kind !== 'wallpapers' && kind !== 'themes') throw fail();
-  const patch = validateSettingsPreferencePatch(kind, desktop);
+  if (kind !== 'wallpapers' && kind !== 'themes' && kind !== 'widgets') throw fail();
+  // Widgets have no settings of their own in the desktop preferences.
+  if (kind === 'widgets' && !exact(desktop, [])) throw fail();
+  const patch = kind === 'widgets' ? {} : validateSettingsPreferencePatch(kind, desktop);
   if (!Array.isArray(assets) || assets.length > (kind === 'wallpapers' ? 1 : 24)) throw fail();
   const ids = new Set<string>();
   for (const asset of assets) {
@@ -69,7 +77,7 @@ export async function writeSettingsAssetPart(options: {
   kind: Kind;
   desktop: unknown;
   assets: Asset[];
-  /** What the themes module needs to put its assets back. */
+  /** What the themes or the widgets need to put their assets back. */
   state?: unknown;
   destination: string;
   passphrase: string;
@@ -89,6 +97,7 @@ export async function writeSettingsAssetPart(options: {
       kind: options.kind,
       desktop: payload.desktop,
       ...(options.kind === 'themes' ? { ...retiredThemes, state: options.state ?? retiredThemes.state } : {}),
+      ...(options.kind === 'widgets' ? { state: options.state } : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
   );
@@ -221,14 +230,11 @@ export async function readSettingsAssetPart(options: {
       const header: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(encoded));
       if (
         !Buffer.from(JSON.stringify(header)).equals(encoded) ||
-        !exact(
-          header,
-          options.kind === 'themes' ? ['version', 'kind', 'desktop', 'state', 'themeSettings', 'assets'] : ['version', 'kind', 'desktop', 'assets'],
-        ) ||
+        !exact(header, headerKeys[options.kind]) ||
         header.version !== 1 ||
         header.kind !== options.kind ||
         !Array.isArray(header.assets) ||
-        header.assets.length > (options.kind === 'themes' ? 24 : 1)
+        header.assets.length > (options.kind === 'wallpapers' ? 1 : 24)
       )
         throw fail();
       const assets: Asset[] = [];
@@ -239,7 +245,7 @@ export async function readSettingsAssetPart(options: {
           typeof entry.bytes !== 'number' ||
           !Number.isSafeInteger(entry.bytes) ||
           entry.bytes < 1 ||
-          entry.bytes > (options.kind === 'themes' ? 4 * 1024 ** 2 : 32 * 1024 ** 2) ||
+          entry.bytes > (options.kind === 'wallpapers' ? 32 * 1024 ** 2 : 4 * 1024 ** 2) ||
           position + entry.bytes > stat.size
         )
           throw fail();
@@ -247,8 +253,9 @@ export async function readSettingsAssetPart(options: {
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
       const payload = validate(options.kind, header.desktop, assets);
-      if (options.kind !== 'themes') return payload;
-      return isThemesState(header.state) ? { ...payload, state: header.state } : { ...payload, assets: [] };
+      if (options.kind === 'themes' && isThemesState(header.state)) return { ...payload, state: header.state };
+      if (options.kind === 'widgets' && isWidgetsState(header.state)) return { ...payload, widgets: header.state };
+      return options.kind === 'wallpapers' ? payload : { ...payload, assets: [] };
     } finally {
       await input.close();
     }
