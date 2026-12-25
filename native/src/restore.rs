@@ -1,6 +1,5 @@
 //! Putting a backup in place of what is there. Like an update, it either works or everything returns.
 
-use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -215,6 +214,95 @@ struct Found {
     summary: Summary,
 }
 
+fn directory_present(root: &Path, relative: &Path) -> io::Result<bool> {
+    let mut path = root.to_owned();
+    for name in relative {
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Ok(info) if info.is_dir() => {}
+            Ok(_) => return Ok(false),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(archive::read_error(&path, error)),
+        }
+    }
+    Ok(true)
+}
+
+fn covered(root: &Path, relative: &Path) -> io::Result<bool> {
+    Ok(directory_present(root, relative)? && backup::populated(&root.join(relative))?)
+}
+
+fn missing(name: &str) -> io::Error {
+    refuse(format!(
+        "This backup does not hold the data of {name}, which is still on this server. Choose another backup."
+    ))
+}
+
+impl Found {
+    fn protect(&self, docker: &Docker) -> io::Result<Vec<PathBuf>> {
+        let mounts = files::mounts()?;
+        let mut fixed = backup::linked(&self.data)?;
+        for urn in backup::folders(&self.data)? {
+            let base = backup::folder(&urn).unwrap();
+            let live = self.data.join(&base);
+            let home = files::real(&live);
+            let new = self.apps.join(&base);
+            let store = new.parent().unwrap();
+            if !covered(&self.apps, &base)? {
+                if !self.summary.apps.iter().any(|app| app.urn == urn) {
+                    change::remove(if store.is_symlink() { store } else { &new })?;
+                    fixed.push(home);
+                    continue;
+                }
+                let (link, original) = if store.is_symlink() {
+                    (store, live.parent().unwrap())
+                } else {
+                    (new.as_path(), live.as_path())
+                };
+                if original.is_symlink() && link.is_symlink() && fs::read_link(original)? == fs::read_link(link)? {
+                    continue;
+                }
+                if backup::populated(&home)? {
+                    return Err(missing(&urn));
+                }
+            }
+            protect_mounts(&home, &self.apps, &base, &mounts)?;
+        }
+        if self.summary.media && fs::symlink_metadata(self.near.join("data/media")).is_ok_and(|info| info.is_dir()) {
+            let media = files::real(&self.near.parent().unwrap().join(MEDIA));
+            protect_mounts(&media, &self.near, Path::new("data/media"), &mounts)?;
+        }
+        for volume in &self.summary.volumes {
+            let relative = Path::new("volumes").join(&volume.name);
+            if let Some(details) = docker::found(docker.volume(&volume.name))?
+                && details["Options"]["device"].is_null()
+                && let Some(path) = details["Mountpoint"].as_str()
+            {
+                let path = Path::new(path);
+                if backup::populated(path)? && !directory_present(&self.near, &relative)? {
+                    return Err(missing(&volume.name));
+                }
+                protect_mounts(path, &self.near, &relative, &mounts)?;
+            }
+        }
+        fixed.extend(mounts);
+        Ok(fixed)
+    }
+}
+
+fn protect_mounts(live: &Path, root: &Path, base: &Path, mounts: &[PathBuf]) -> io::Result<()> {
+    for path in mounts {
+        if let Ok(rest) = path.strip_prefix(live)
+            && path.is_dir()
+            && backup::populated(path)?
+            && !covered(root, &base.join(rest))?
+        {
+            return Err(missing(&path.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
 /// Copies one of this server's own things over what came from the backup.
 fn keep_own(from: &Path, to: &Path) -> io::Result<()> {
     change::remove(to)?;
@@ -227,16 +315,10 @@ fn keep_own(from: &Path, to: &Path) -> io::Result<()> {
     change::copy(from, to)
 }
 
-/// Made while a disk was missing, it would delete the only data there is.
-fn deletes(urn: &str) -> io::Error {
-    refuse(format!(
-        "This backup does not hold the data of {urn}, which is still on this server. Choose another backup."
-    ))
-}
-
+/// A moment that was made while a disk was missing would delete the only data there is.
 fn has_app(moment: &Moment, data: &Path, urn: &str) -> io::Result<()> {
-    match backup::has_data(data, urn) && !moment.holds(urn)? {
-        true => Err(deletes(urn)),
+    match backup::has_data(data, urn)? && !moment.holds(urn)? {
+        true => Err(missing(urn)),
         false => Ok(()),
     }
 }
@@ -424,7 +506,7 @@ impl Restorer<'_> {
             pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
             let mut fixed = files::mounts()?;
-            fixed.extend(backup::linked(&data));
+            fixed.extend(backup::linked(&data)?);
             let new = near.join("data");
             if new.is_dir() {
                 self.exchange(record, &new, &backup::place(&data, &folder), &fixed)?;
@@ -448,7 +530,7 @@ impl Restorer<'_> {
         if volumes.is_empty() {
             return Ok(());
         }
-        for (urn, own) in &worker.plan(&Backup::default(), data)?.volumes {
+        for (urn, own) in &worker.plan(&Backup::default(), data, None)?.volumes {
             if let Some((name, _)) = own.iter().find(|(name, _)| urn != app && wanted(name)) {
                 return taken(name, urn);
             }
@@ -518,7 +600,6 @@ impl Restorer<'_> {
         let mut contents = Contents::open(file, key)?;
         let mut folders: Vec<(Entry, PathBuf)> = Vec::new();
         let mut done = 0;
-        let mut held = BTreeSet::new();
         while let Some(mut entry) = contents.advance()? {
             done += entry.size;
             self.show(record, done, total)?;
@@ -528,9 +609,6 @@ impl Restorer<'_> {
             let below = match entry.path.strip_prefix("app-data") {
                 Ok(rest) => {
                     entry.path = rest.to_owned();
-                    if entry.kind != Kind::Directory {
-                        held.insert(entry.path.iter().take(2).collect::<PathBuf>());
-                    }
                     apps
                 }
                 Err(_) => near,
@@ -555,13 +633,6 @@ impl Restorer<'_> {
         let summary = contents
             .summary
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
-        for app in &summary.apps {
-            if backup::has_data(data, &app.urn)
-                && !backup::folder(&app.urn).is_some_and(|folder| held.contains(&folder))
-            {
-                return Err(deletes(&app.urn));
-            }
-        }
         Ok(summary)
     }
 
@@ -613,12 +684,14 @@ impl Restorer<'_> {
             change.extra.insert("apps".to_owned(), json!(wanted));
         })?;
         files::replace(&theirs.join(ACCOUNTS), b"", 0o600)?;
-        Ok(Found {
+        let found = Found {
             near,
             apps,
             data,
             summary,
-        })
+        };
+        found.protect(self.docker)?;
+        Ok(found)
     }
 
     /// Puts one directory in place of another, or an empty one with the same rights. Links to it stay, and what was there
@@ -666,11 +739,11 @@ impl Restorer<'_> {
             }
             let stays = now.is_dir() && fixed.iter().any(|one| one.starts_with(&now));
             let comes = fs::symlink_metadata(&next).is_ok_and(|info| info.is_dir());
+            if stays && !comes && fixed.contains(&now) {
+                continue;
+            }
             if stays && (comes || !now.is_symlink()) {
-                // A disk that the backup knows nothing about is none of its business.
-                if comes || !fixed.contains(&now) {
-                    self.exchange(record, &next, &now, fixed)?;
-                }
+                self.exchange(record, &next, &now, fixed)?;
             } else {
                 record.move_away(&now, &old.join(item.file_name()))?;
             }
@@ -735,6 +808,7 @@ impl Restorer<'_> {
         backup::stop_all(self.docker, &look(record)?)?;
         backup::stop_all(self.docker, &writers[1..])?;
 
+        let fixed = found.protect(self.docker)?;
         record.step("replace", Duration::from_secs(1800))?;
         let root = files::real(&self.root);
         record.keep(&root.join(".env"))?;
@@ -743,8 +817,6 @@ impl Restorer<'_> {
             set(&root.join(".env"), "JWT_SECRET", &secret)?;
         }
         let parts = PARTS.iter().chain(found.summary.media.then_some(&MEDIA));
-        let mut fixed = files::mounts()?;
-        fixed.extend(backup::linked(&found.data));
         for part in parts.filter(|part| !OWN.contains(part)) {
             let new = found.near.join("data").join(part);
             // Earlier versions saved a link to the media instead of the media.

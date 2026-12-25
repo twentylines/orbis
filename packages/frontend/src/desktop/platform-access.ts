@@ -21,7 +21,6 @@ export type PlatformAccessStatus = {
   dashboardUrl: string | null;
   keyExpiresAt: string | null;
   dashboardSetup?: 'enable-https';
-  appNames?: boolean;
   nativeInstalled?: true;
   nativeNode?: { hostname: string | null; version: string | null; addresses: string[] };
   mode: AccessMode;
@@ -46,8 +45,6 @@ export function allowsAppAddress({ restricted, apps, pairedApps }: AppAccessScop
 }
 
 export const tailscaleSettingsPath = '/settings?tab=integrations&setting=tailscale';
-/** One line in the tailnet's access controls gives every app its own private address. */
-export const tailscaleNamesSetting = '"nodeAttrs": [{"target": ["*"], "attr": ["dns-subdomain-resolve"]}],';
 export const pairedPlatformAccessKey = 'orbis-cluster-platform-access';
 
 export function isTailscaleHostname(hostname: string) {
@@ -152,7 +149,6 @@ export function parsePlatformAccess(value: unknown): PlatformAccessStatus {
     ...(value.state === 'connected' && value.dashboard === 'unavailable' && value.dashboardSetup === 'enable-https'
       ? { dashboardSetup: value.dashboardSetup }
       : {}),
-    ...(dashboardUrl ? { appNames: value.appNames === true } : {}),
     mode: value.mode,
   };
 }
@@ -299,9 +295,7 @@ export function tailscaleSetupMessage(status: PlatformAccessStatus | undefined) 
         case 'unavailable':
           return 'Run setup to reconnect your private Dashboard.';
         default:
-          return status.appNames === false
-            ? 'The private Dashboard is ready. To give every app its own private address, add this line to your access controls in Tailscale. Orbis finishes the rest by itself.'
-            : 'Connect this device to the same tailnet, then open the private Dashboard and sign in.';
+          return 'Connect this device to the same tailnet, then open the private Dashboard and sign in.';
       }
     }
     case 'disconnected':
@@ -333,7 +327,7 @@ export function privateAppAccessMessage(access: PrivateAppAccess | undefined, lo
     case 'route-conflict':
       return 'This app’s private address could not be read. Ask an operator to check the web path in its settings.';
     case 'names-off':
-      return 'Private app addresses are not turned on for this tailnet yet. An operator can do that in the Tailscale settings.';
+      return 'The server has not opened a private address for this app yet. Try again in a moment.';
     case 'no-web-interface':
       return 'This app does not have a web interface.';
     case 'app-stopped':

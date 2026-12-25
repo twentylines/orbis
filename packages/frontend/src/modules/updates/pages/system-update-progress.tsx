@@ -189,12 +189,13 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
 
 export function UpdateRequestError({ error }: { error: Error }) {
   const removalsRequired = /requires removals or unsupported changes/i.test(error.message);
+  const reason = 'status' in error && (error.status === 409 || error.status === 503) ? error.message : null;
   return (
     <div className="system-update-error" role="alert">
       <p>
         {removalsRequired
           ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
-          : 'Check for updates again before continuing.'}
+          : reason || 'Check for updates again before continuing.'}
       </p>
     </div>
   );

@@ -484,6 +484,11 @@ describe('host update authorization', () => {
           .send({ names: ['base-files:arm64'] })
       ).status,
     ).toBe(200);
+    for (const body of [{ fullUpgrade: true, names: ['one'] }, { fullUpgrade: false }, { names: 'all' }, {}, { fullUpgrade: 'true' }]) {
+      expect((await base.post('/host-updates/packages/plan').set(headers).send(body)).status).toBe(400);
+    }
+    expect((await base.post('/host-updates/packages/plan').set(headers).send({ fullUpgrade: true })).status).toBe(200);
+    expect(hostUpdates.packagePlan).toHaveBeenLastCalledWith('all');
     expect((await base.post('/host-updates/packages/apply').set(headers).send({ planId: '00000000-0000-4000-8000-000000000000' })).status).toBe(202);
     expect(hostUpdates.packageApply).toHaveBeenCalledWith('00000000-0000-4000-8000-000000000000');
   });

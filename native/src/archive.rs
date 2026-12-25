@@ -109,11 +109,32 @@ fn note(key: &str, value: &[u8]) -> Vec<u8> {
     [format!("{length} {key}=").as_bytes(), value, b"\n"].concat()
 }
 
+pub fn read_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!(
+            "Cannot read {}. Check the disk and permissions, then try again. {error}",
+            path.display()
+        ),
+    )
+}
+
+fn entries<T>(path: &Path, items: impl Iterator<Item = io::Result<T>>) -> io::Result<Vec<T>> {
+    items
+        .collect::<io::Result<_>>()
+        .map_err(|error| read_error(path, error))
+}
+
+pub fn directory(path: &Path) -> io::Result<Vec<fs::DirEntry>> {
+    entries(path, fs::read_dir(path).map_err(|error| read_error(path, error))?)
+}
+
 pub struct Packer<W: Write> {
     output: W,
     pub bytes: u64,
     /// Directories that links lead to. Only the links themselves were added.
     pub linked: BTreeSet<PathBuf>,
+    pub uncovered: BTreeSet<PathBuf>,
 }
 
 impl<W: Write> Packer<W> {
@@ -122,6 +143,7 @@ impl<W: Write> Packer<W> {
             output,
             bytes: 0,
             linked: BTreeSet::new(),
+            uncovered: BTreeSet::new(),
         }
     }
 
@@ -163,6 +185,11 @@ impl<W: Write> Packer<W> {
         let copied = io::copy(&mut source.take(entry.size), &mut self.output)?;
         io::copy(&mut io::repeat(0).take(entry.size - copied), &mut self.output)?;
         self.output.write_all(&[0; BLOCK][..padding(entry.size)])?;
+        if entry.kind == Kind::File && !self.uncovered.is_empty() {
+            for path in entry.path.ancestors() {
+                self.uncovered.remove(path);
+            }
+        }
         self.bytes += entry.size;
         Ok(())
     }
@@ -189,10 +216,13 @@ impl<W: Write> Packer<W> {
         let info = match fs::symlink_metadata(from) {
             Ok(info) => info,
             Err(error) if gone(&error) => return Ok(()),
-            Err(error) => return Err(error),
+            Err(error) => return Err(read_error(from, error)),
         };
-        let Some(mut entry) = Entry::of(to.to_owned(), from, &info)? else {
-            return Ok(());
+        let mut entry = match Entry::of(to.to_owned(), from, &info) {
+            Ok(Some(entry)) => entry,
+            Ok(None) => return Ok(()),
+            Err(error) if gone(&error) => return Ok(()),
+            Err(error) => return Err(read_error(from, error)),
         };
         if entry.kind != Kind::File {
             self.add(&entry, io::empty())?;
@@ -208,19 +238,18 @@ impl<W: Write> Packer<W> {
             let file = match OpenOptions::new().read(true).custom_flags(flags).open(from) {
                 Ok(file) => file,
                 Err(error) if gone(&error) => return Ok(()),
-                Err(error) => return Err(io::Error::new(error.kind(), format!("{}: {error}", from.display()))),
+                Err(error) => return Err(read_error(from, error)),
             };
-            entry.size = file.metadata()?.len();
-            self.add(&entry, file)?;
+            entry.size = file.metadata().map_err(|error| read_error(from, error))?.len();
+            self.add(&entry, file)
+                .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", from.display())))?;
             progress(self.bytes);
         }
         if entry.kind == Kind::Directory {
-            let mut names: Vec<_> = fs::read_dir(from)?
-                .filter_map(Result::ok)
-                .map(|item| item.file_name())
-                .collect();
-            names.sort();
-            for name in names {
+            let mut items = directory(from)?;
+            items.sort_by_cached_key(|item| item.file_name());
+            for item in items {
+                let name = item.file_name();
                 let next = from.join(&name);
                 if !skip(&next) {
                     self.branch(&next, &to.join(&name), skip, progress)?;
@@ -481,6 +510,35 @@ mod tests {
         fs::create_dir_all(root.join("from")).unwrap();
         fs::create_dir_all(root.join("to")).unwrap();
         root
+    }
+
+    #[test]
+    fn an_unreadable_directory_or_entry_names_its_folder() {
+        let root = lab("read");
+        let path = root.join("from/file");
+        fs::write(&path, "x").unwrap();
+        let items = [Ok(1), Err(io::Error::from_raw_os_error(libc::EIO)), Ok(2)];
+        for error in [
+            directory(&path).unwrap_err(),
+            entries(&path, items.into_iter()).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains(path.to_str().unwrap()));
+        }
+    }
+
+    #[test]
+    fn a_file_can_disappear_between_listing_and_opening() {
+        let root = lab("vanishing");
+        let from = root.join("from");
+        fs::write(from.join("a"), "one").unwrap();
+        fs::write(from.join("b"), "two").unwrap();
+        let mut packer = Packer::new(Vec::new());
+        packer
+            .tree(&from, Path::new("data"), &|_| false, &mut |_| {
+                fs::remove_file(from.join("b")).unwrap()
+            })
+            .unwrap();
+        assert_eq!(packer.bytes, 3);
     }
 
     #[test]

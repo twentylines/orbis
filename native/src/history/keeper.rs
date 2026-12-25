@@ -27,6 +27,8 @@ const ORBIS: &str = "orbis";
 /// Letters and digits that nobody mixes up.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
+/// The disks the apps had at the last run, so that one that went away is noticed.
+const MOUNTS: &str = "backups/history-mounts.json";
 const MOST_NOTES: usize = 100;
 const PARTS_TO_READ: i64 = 30;
 /// Every file of this part could be read, and every other part is there.
@@ -374,7 +376,7 @@ fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::R
         ..Backup::default()
     };
     let data = backup::app_data(worker.docker, &worker.root)?;
-    let plan = worker.plan(&backup, &data)?;
+    let plan = worker.plan(&backup, &data, None)?;
     let mut run = Run {
         worker,
         store: &Store::new(&worker.root),
@@ -513,7 +515,7 @@ impl Run<'_> {
         if read.unread == 0 && parts.as_ref().is_none_or(|parts| parts.missing == 0) {
             tags.push(COMPLETE.to_owned());
         }
-        if app.is_some_and(|app| !backup::has_data(&self.data, app)) {
+        if app.map(|app| backup::has_data(&self.data, app)).transpose()? == Some(false) {
             tags.push(EMPTY.to_owned());
         }
         for part in parts.into_iter().flat_map(|parts| parts.kept) {
@@ -546,18 +548,18 @@ impl Run<'_> {
         roots
     }
 
-    fn of_orbis(&self) -> Roots {
+    fn of_orbis(&self) -> io::Result<Roots> {
         let root = &self.worker.root;
         let parts = PARTS.iter().chain(self.backup.media.then_some(&MEDIA));
         let mut roots: Roots = parts.map(|part| ((*part).to_owned(), root.join(part))).collect();
         roots.push(("env".to_owned(), root.join(".env")));
         roots.push(("app-data".to_owned(), self.data.clone()));
-        for store in backup::linked(&self.data) {
+        for store in backup::linked(&self.data)? {
             if let (true, Some(name)) = (store.parent() == Some(&self.data), store.file_name()) {
                 roots.push((format!("app-data.{}", name.to_string_lossy()), store.clone()));
             }
         }
-        roots
+        Ok(roots)
     }
 }
 
@@ -599,30 +601,45 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         let temporary = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with(".orbis-");
         moment.iter().any(|one| one == path) || path.file_name().is_some_and(temporary)
     };
-    let places = |plan: &Plan, data: &Path| -> BTreeSet<PathBuf> {
+    let places = |plan: &Plan, data: &Path| -> io::Result<BTreeSet<PathBuf>> {
         let apps = plan.stages.iter().filter_map(|urn| backup::folder(urn));
-        let stores = backup::linked(data).into_iter();
-        apps.map(|folder| backup::place(data, &folder))
+        let stores = backup::linked(data)?.into_iter();
+        Ok(apps
+            .map(|folder| backup::place(data, &folder))
             .chain(stores.filter(|path| path.parent() == Some(data)))
-            .collect()
+            .collect())
     };
 
     // The long part. Nothing is stopped, and nobody is kept from changing an app.
-    let plan = worker.plan(run.backup, &run.data)?.all_there()?;
+    let database = Database::of(worker.docker, &worker.root)?;
+    let plan = worker
+        .plan(run.backup, &run.data, Some(&database))?
+        .all_there(&run.data)?;
     let place = run.data.clone();
-    let there_now = |plan: &Plan| {
-        let there = plan.stages.iter().filter(|urn| backup::has_data(&place, urn));
-        BTreeSet::from_iter(there.cloned())
+    let there_now = |plan: &Plan| -> io::Result<BTreeSet<String>> {
+        let mut there = BTreeSet::new();
+        for urn in &plan.stages {
+            if backup::has_data(&place, urn)? {
+                there.insert(urn.clone());
+            }
+        }
+        Ok(there)
     };
-    let mut there = there_now(&plan);
+    let mounts = worker.root.join(MOUNTS);
+    let mut mounted: BTreeSet<PathBuf> = files::known(&mounts, 4 << 20)?.unwrap_or_default();
+    let mut there = there_now(&plan)?;
+    for urn in plan.stages.iter().filter(|urn| plan.is_installed(urn)) {
+        let folder = backup::folder(urn).unwrap_or_default();
+        mounted.extend(backup::app_mounts(&run.data, &folder, &mounted, &mut Vec::new())?);
+    }
     if run.backup.total.is_none() {
         let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
-        let all = apps.chain(run.of_orbis()).map(|(_, path)| files::real(&path));
+        let all = apps.chain(run.of_orbis()?).map(|(_, path)| files::real(&path));
         run.backup.total = Some(all.map(|path| crate::install::size(&path)).sum());
     }
-    let inner = places(&plan, &run.data);
+    let inner = places(&plan, &run.data)?;
     let skip = |path: &Path| own(path) || inner.contains(path);
-    let read = run.read(&run.of_orbis(), &[], &skip, known.get(&None).copied(), true)?;
+    let read = run.read(&run.of_orbis()?, &[], &skip, known.get(&None).copied(), true)?;
     known.insert(None, read.before);
     for urn in &plan.stages {
         let key = Some(urn.clone());
@@ -634,14 +651,16 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     run.backup.step = "database".to_owned();
     run.backup.done = run.done;
     run.backup.total = Some(run.done);
-    let plan = worker.plan(run.backup, &run.data)?.all_there()?;
-    there.extend(there_now(&plan));
+    let plan = worker
+        .plan(run.backup, &run.data, Some(&database))?
+        .all_there(&run.data)?;
+    there.extend(there_now(&plan)?);
     run.backup.notes.clone_from(&plan.notes);
     store.save(run.backup)?;
-    let dump = Database::of(worker.docker, &worker.root)?.dump(&run.backup.id, false)?;
-    let inner = places(&plan, &run.data);
+    let dump = database.dump(&run.backup.id, false)?;
+    let inner = places(&plan, &run.data)?;
     let skip = |path: &Path| path != dump && (own(path) || inner.contains(path));
-    let mut roots = run.of_orbis();
+    let mut roots = run.of_orbis()?;
     roots.push((DUMP.to_owned(), dump.clone()));
     let summary = serde_json::to_vec(&plan.summary)?;
     let orbis = run.read(&roots, &[(SUMMARY, &summary)], &skip, known.get(&None).copied(), false);
@@ -653,6 +672,7 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
 
     run.backup.step = "apps".to_owned();
     let (mut gone, mut parts) = (Vec::new(), Parts::default());
+    let (mut now, mut away) = (BTreeSet::new(), None);
     for urn in &plan.stages {
         pause.only(Some(urn), &waiting)?;
         // It may have been started, stopped or recreated since this began.
@@ -675,9 +695,19 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         store.save(run.backup)?;
         waiting.remove(0);
         pause.only(None, &waiting)?;
+        if plan.is_installed(urn) {
+            let folder = backup::folder(urn).unwrap_or_default();
+            match backup::app_mounts(&run.data, &folder, &mounted, &mut run.backup.notes) {
+                Ok(mounts) => now.extend(mounts),
+                Err(error) => {
+                    away.get_or_insert(error);
+                    continue;
+                }
+            }
+        }
         match read? {
             // A disk that went away in the meantime looks as if the app had deleted everything.
-            Ok(_) if there.contains(urn) && !backup::has_data(&run.data, urn) => gone.push(urn.as_str()),
+            Ok(_) if there.contains(urn) && !backup::has_data(&run.data, urn)? => gone.push(urn.as_str()),
             Ok(read) => {
                 let part = run.keep(Some(urn), None, read, &roots)?;
                 parts.kept.push(part);
@@ -686,11 +716,15 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         }
     }
     pause.check()?;
+    if let Some(error) = away {
+        return Err(error);
+    }
     if !gone.is_empty() {
         return Err(backup::lost(&gone, &run.data));
     }
     parts.missing = plan.stages.len() - parts.kept.len();
     run.keep(None, Some(parts), orbis, &orbis_roots)?;
+    files::save(&mounts, &now)?;
     run.backup.size = run.repository.stored;
     Ok(())
 }
