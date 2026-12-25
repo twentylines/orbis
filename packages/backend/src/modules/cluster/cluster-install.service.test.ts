@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { fromAny } from '@total-typescript/shoehorn';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { castAppUrn } from '@/common/helpers/app-helpers';
 import { ConflictException } from '@nestjs/common';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { createMockApp, createMockAppInfo } from '@/tests/helpers/app-mocks';
@@ -119,6 +120,18 @@ describe('paired app installation', () => {
     expect(page.data[0]).not.toHaveProperty('description');
     expect(page.nextCursor).toBe('next:target-store');
     await expect(f.service.catalogue({ search: 'x'.repeat(161) })).rejects.toThrow('search');
+  });
+
+  it('passes the sources of an app on to the server that asks', async () => {
+    const f = fixture();
+    const sources = [
+      { urn: f.info.urn, store: 'Official' },
+      { urn: castAppUrn('tools:umbrel'), store: 'Umbrel', refusal: 'Needs a device.' },
+    ];
+    f.marketplace.searchApps.mockResolvedValue({ data: [{ ...f.info, sources }, f.info], total: 2, nextCursor: null });
+    const { data } = await f.service.catalogue({});
+    expect(data[0]?.sources).toEqual(sources);
+    expect(data[1]).not.toHaveProperty('sources');
   });
 
   it('allocates ports on the target server', async () => {

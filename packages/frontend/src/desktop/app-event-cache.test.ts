@@ -91,7 +91,7 @@ test('optimistic status changes preserve the real operational app, catalogue met
 
 test('install and uninstall refresh catalogue and affected app without reloading host telemetry and unrelated apps', () => {
   const refresh = installationInvalidation('notes:store');
-  for (const _id of ['getInstalledApps', 'searchApps', 'appContext', 'getGuestApps']) expect(refresh([{ _id }])).toBe(true);
+  for (const _id of ['getInstalledApps', 'searchApps', 'getAppSources', 'appContext', 'getGuestApps']) expect(refresh([{ _id }])).toBe(true);
   expect(refresh([{ _id: 'getApp', path: { urn: 'notes:store' } }])).toBe(true);
   expect(refresh([{ _id: 'getApp', path: { urn: 'other:store' } }])).toBe(false);
   expect(refresh(['host-telemetry'])).toBe(false);
