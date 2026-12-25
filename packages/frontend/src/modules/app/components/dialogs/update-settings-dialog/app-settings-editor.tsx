@@ -79,17 +79,19 @@ export function AppSettingsEditor({
     await saveSettings(values);
   };
   const saveSettings = (values: FormValues) =>
-    elsewhere.save({ ...config, ...values }, (headers) =>
-      updateConfig.mutateAsync({
-        headers,
-        path: { urn: info.urn },
-        body: {
-          ...values,
-          port: values.port ? Number(values.port) : undefined,
-          localSubdomain: values.localSubdomain || undefined,
-          maxBackups: values.maxBackups !== undefined && Number.isNaN(values.maxBackups) ? undefined : values.maxBackups,
-        },
-      }),
+    elsewhere.save(
+      () => ({ ...config, ...values }),
+      (headers) =>
+        updateConfig.mutateAsync({
+          headers,
+          path: { urn: info.urn },
+          body: {
+            ...values,
+            port: values.port ? Number(values.port) : undefined,
+            localSubdomain: values.localSubdomain || undefined,
+            maxBackups: values.maxBackups !== undefined && Number.isNaN(values.maxBackups) ? undefined : values.maxBackups,
+          },
+        }),
     );
   const save = (
     <AppSettingsSaveButton

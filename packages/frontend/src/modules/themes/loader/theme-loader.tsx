@@ -2,7 +2,7 @@ import type { PageName } from '@runtipi/common/schemas/theme/registry';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
-import { currentLook, setLook, stayPlain, type Look, type Who } from '../active-look';
+import { currentLook, lookSession, setLook, stayPlain, type Look, type Who } from '../active-look';
 import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
@@ -27,7 +27,12 @@ const failedPage = (page: PageName, error: unknown) => {
   const { [page]: _broken, ...pages } = look.theme.pages;
   setLook({ ...look, theme: { ...look.theme, pages } });
 };
-const load = (choice: Named, signal: AbortSignal, complete = false) => loadTheme(choice, { signal, complete, onPageFailed: failedPage });
+const load = (choice: Named, signal: AbortSignal, complete = false) =>
+  loadTheme(choice, { signal, complete, before: shown?.arrangement, onPageFailed: failedPage });
+
+/** Whatever was on its way stops when another look is shown or the session ends, and an offer that nobody took goes. */
+let waiting = new AbortController();
+const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
 function guard() {
   if (shown?.guarded) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, toOrbis: () => void returnToOrbis() });
@@ -35,6 +40,8 @@ function guard() {
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */
 function put(next: LoadedTheme | undefined) {
+  waiting.abort();
+  waiting = new AbortController();
   const before = shown;
   shown = next;
   next?.show();
@@ -73,20 +80,27 @@ export const tell = (message: string, action?: { label: string; press: () => voi
     { id: notice, duration: action ? Number.POSITIVE_INFINITY : 10_000 },
   );
 
-const offer = (choice: Named, message: string, label: string) =>
+function offer(message: string, label: string, take: (wanted: AbortSignal) => Promise<void>) {
+  const wanted = whileWanted();
+  const gone = () => toast.dismiss(notice);
+  wanted.addEventListener('abort', gone, { once: true });
   tell(message, {
     label,
     press: () => {
-      void (async () => {
-        try {
-          const next = await load(choice, AbortSignal.timeout(20_000));
-          if (!(await mayLeaveDocument())) return next.dispose();
-          forget(put(next));
-        } catch (error) {
-          tell(`${choice.look.name} could not be shown. ${reasonOf(error)}`);
-        }
-      })();
+      wanted.removeEventListener('abort', gone);
+      if (!wanted.aborted) void take(wanted);
     },
+  });
+}
+const offerLook = (choice: Named, message: string, label: string) =>
+  offer(message, label, async (wanted) => {
+    try {
+      const next = await load(choice, AbortSignal.any([wanted, AbortSignal.timeout(20_000)]));
+      if (!(await mayLeaveDocument()) || wanted.aborted) return next.dispose();
+      forget(put(next));
+    } catch (error) {
+      if (!wanted.aborted) tell(`${choice.look.name} could not be shown. ${reasonOf(error)}`);
+    }
   });
 
 /** Shows the chosen theme of a new session. `late` says that somebody is already working, so nothing changes under their hands. */
@@ -106,29 +120,27 @@ export async function startTheme(
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) return guard();
   if (keepsFailing(look.url)) {
     forget(put(undefined));
-    tell(`Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, {
-      label: 'Try again',
-      press: () => {
-        forgiveStarts(look.url);
-        void startTheme(choice, { who, signal: AbortSignal.timeout(20_000), late: () => false }).catch(reportFailedStart);
-      },
+    return offer(`Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', async (wanted) => {
+      if (!(await mayLeaveDocument()) || wanted.aborted) return;
+      forgiveStarts(look.url);
+      await startTheme(choice, { who, signal: AbortSignal.any([wanted, AbortSignal.timeout(20_000)]), late: () => false }).catch(reportFailedStart);
     });
-    return;
   }
   const finished = recordStart(look.url);
+  const wanted = whileWanted(signal);
   try {
-    const next = await load(named, signal);
+    const next = await load(named, wanted);
     if (late()) {
       finished();
       next.dispose();
-      offer(named, `${look.name} took longer than usual to load.`, 'Show it');
+      offerLook(named, `${look.name} took longer than usual to load.`, 'Show it');
       return;
     }
     finish = finished;
     forget(put(next));
   } catch (error) {
     finished();
-    if (signal.aborted) return;
+    if (wanted.aborted) return;
     throw error;
   }
 }
@@ -164,20 +176,19 @@ export async function followChoice(choice: ThemeChoice & { manage?: boolean }, {
     const gone = choice.problem;
     const message = gone ? `${gone.name} cannot be used any more. ${gone.reason}` : 'Your look was changed or removed.';
     if (shown.shape === plainShape) return void forget(put(undefined));
-    return void tell(message, { label: 'Use the Orbis look', press: () => void leaveLook() });
+    return offer(message, 'Use the Orbis look', async (wanted) => {
+      if ((await mayLeaveDocument()) && !wanted.aborted) forget(put(undefined));
+    });
   }
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme && shown.choice.mode === choice.mode) return;
-  const next = await load({ ...choice, look }, signal, true);
+  if (keepsFailing(look.url)) return;
+  const next = await load({ ...choice, look }, whileWanted(signal), true);
   if (next.shape === (shown?.shape ?? plainShape)) return void forget(put(next));
   next.dispose();
-  offer({ ...choice, look }, `${look.name} ${look.version} is ready.`, 'Show it');
+  offerLook({ ...choice, look }, `${look.name} ${look.version} is ready.`, 'Show it');
 }
 /** What the look of Orbis is, in the terms of a theme. Changing to it takes nothing off the screen. */
-const plainShape = JSON.stringify([false, null, []]);
-
-async function leaveLook() {
-  if (await mayLeaveDocument()) forget(put(undefined));
-}
+const plainShape = JSON.stringify([false, null, '[]']);
 
 /** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. False when somebody stays because of unsaved work. */
 export async function returnToOrbis() {
@@ -190,7 +201,8 @@ export async function returnToOrbis() {
     forget(put(undefined));
     return true;
   }
-  if (!(await mayLeaveDocument())) return false;
+  const session = lookSession();
+  if (!(await mayLeaveDocument()) || session.aborted) return false;
   stayPlain(true);
   forget(put(undefined));
   try {
@@ -212,11 +224,12 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
   trial = running;
   const before = shown;
   const plainBefore = currentLook();
+  const session = lookSession();
   try {
     const next = choice.look
-      ? await load({ ...choice, look: choice.look }, AbortSignal.any([running.signal, AbortSignal.timeout(30_000)]), true)
+      ? await load({ ...choice, look: choice.look }, AbortSignal.any([running.signal, session, AbortSignal.timeout(30_000)]), true)
       : undefined;
-    if (!(await mayLeaveDocument())) {
+    if (!(await mayLeaveDocument()) || session.aborted) {
       next?.dispose();
       return false;
     }
@@ -227,7 +240,12 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
     };
     put(next);
     if (next) {
-      const kept = await askToKeep({ name: next.look.theme?.name ?? '', seconds: trialSeconds, waits: unsavedInDocument, signal: running.signal });
+      const kept = await askToKeep({
+        name: next.look.theme?.name ?? '',
+        seconds: trialSeconds,
+        waits: unsavedInDocument,
+        signal: AbortSignal.any([running.signal, session]),
+      });
       if (!kept) {
         restore();
         return false;

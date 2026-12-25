@@ -1,11 +1,12 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { documentDrafts } from '@/desktop/page-frame';
-import { currentLook, setLook, staysPlain, stayPlain } from '../active-look';
+import { currentLook, endLookSession, setLook, staysPlain, stayPlain } from '../active-look';
 import type { ThemeChoice } from '../theme-choice';
 import * as loader from './theme-loader';
 
-const { answers, toastError, confirm } = vi.hoisted(() => ({
+const { answers, toastError, dismiss, confirm } = vi.hoisted(() => ({
+  dismiss: vi.fn(),
   answers: new Map<string, () => Response | Promise<Response>>(),
   toastError: vi.fn(),
   confirm: vi.fn(async () => true),
@@ -13,7 +14,7 @@ const { answers, toastError, confirm } = vi.hoisted(() => ({
 const sent: { url: string; body: unknown }[] = [];
 let keep: boolean | Promise<boolean> = true;
 
-vi.mock('react-hot-toast', () => ({ default: { error: toastError, dismiss: () => undefined } }));
+vi.mock('react-hot-toast', () => ({ default: { error: toastError, dismiss } }));
 vi.mock('@/desktop/confirmation', () => ({ confirmDiscard: confirm }));
 vi.mock('./theme-page', () => ({ createThemePage: () => ({ View: () => null, shows: () => false }) }));
 vi.mock('./way-back', () => ({ showWayBack: () => undefined, hideWayBack: () => undefined, askToKeep: async () => keep }));
@@ -43,15 +44,22 @@ const manifest = (id: string, changes: Partial<ThemeManifest> = {}): ThemeManife
 });
 function offerTheme(
   id: string,
-  { css = '', assets = {}, ...changes }: { css?: string; assets?: Record<string, string> } & Partial<ThemeManifest> = {},
+  {
+    css = '',
+    assets = {},
+    templates = {},
+    ...changes
+  }: { css?: string; assets?: Record<string, string>; templates?: object } & Partial<ThemeManifest> = {},
 ) {
   const url = `/api/themes/files/${id}/look.json`;
-  answers.set(url, () => Response.json({ manifest: manifest(id, changes), css, templates: {}, assets }));
+  answers.set(url, () => Response.json({ manifest: manifest(id, changes), css, templates, assets }));
   return { theme: id, mode: null, scheme: null, look: { id, name: `Theme ${id}`, version: '1.0.0', api: 1, url } } satisfies ThemeChoice;
 }
 const start = (choice: ThemeChoice, late = false) =>
   loader.startTheme(choice, { who: 'mine', signal: new AbortController().signal, late: () => late });
 const styles = () => Array.from(document.querySelectorAll('style[data-orbis-theme-style]'), (style) => style.getAttribute('data-orbis-theme-style'));
+/** Presses the button of the last message. */
+const take = () => toastError.mock.calls.at(-1)?.[0]?.props.children[1].props.onClick();
 const said = () => JSON.stringify(toastError.mock.calls.at(-1)?.[0]?.props ?? null);
 
 beforeEach(() => {
@@ -70,6 +78,7 @@ afterEach(() => {
   keep = true;
   confirm.mockReset().mockResolvedValue(true);
   toastError.mockReset();
+  dismiss.mockReset();
   localStorage.clear();
 });
 
@@ -192,6 +201,55 @@ test('a look that never let Orbis finish is not tried again by itself', async ()
   await start(choice);
   expect(currentLook()).toBeNull();
   expect(said()).toContain('did not finish starting');
+  await loader.followChoice(choice, { who: 'mine', signal: new AbortController().signal });
+  expect(currentLook()).toBeNull();
+  take();
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('hills'));
+});
+
+test('new colours keep the pages that are drawn, and only another arrangement is offered', async () => {
+  const { signal } = new AbortController();
+  const templates = { 'page.settings': [{ kind: 'module', name: 'settings.general' }] };
+  await start(offerTheme('lake', { templates }));
+  const page = currentLook()?.theme?.pages.settings;
+  expect(page).toBeDefined();
+  await loader.followChoice(offerTheme('lake2', { templates, tokens: { accent: '#990000' } }), { who: 'mine', signal });
+  expect(currentLook()?.id).toBe('lake2');
+  expect(currentLook()?.theme?.pages.settings).toBe(page);
+  await loader.followChoice(offerTheme('lake3', { templates: { 'page.settings': [] } }), { who: 'mine', signal });
+  expect(currentLook()?.id).toBe('lake2');
+  expect(said()).toContain('is ready');
+});
+
+test('a look that arrives after the session has ended never appears in the next one', async () => {
+  const choice = offerTheme('hills');
+  await start(choice, true);
+  const answer = Promise.withResolvers<Response>();
+  answers.set(choice.look.url, () => answer.promise);
+  take();
+  endLookSession();
+  answer.resolve(Response.json({ manifest: manifest('hills'), css: '', templates: {}, assets: {} }));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(currentLook()).toBeNull();
+  expect(toastError).toHaveBeenCalledOnce();
+});
+
+test('an offer goes with the session it was made in', async () => {
+  await start(offerTheme('hills'), true);
+  endLookSession();
+  expect(dismiss).toHaveBeenCalledWith('orbis-theme');
+});
+
+test('going back to Orbis stops a look that is still on its way', async () => {
+  await start(offerTheme('lake'));
+  const next = offerTheme('lake2');
+  const answer = Promise.withResolvers<Response>();
+  answers.set(next.look.url, () => answer.promise);
+  const following = loader.followChoice(next, { who: 'mine', signal: new AbortController().signal }).catch(() => undefined);
+  await loader.returnToOrbis();
+  answer.resolve(Response.json({ manifest: manifest('lake2'), css: '', templates: {}, assets: {} }));
+  await following;
+  expect(currentLook()).toBeNull();
 });
 
 test('a broken workspace goes on in the look of Orbis', async () => {

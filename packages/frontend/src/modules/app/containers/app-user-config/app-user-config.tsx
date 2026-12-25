@@ -125,9 +125,9 @@ export const AppUserConfigEditors = ({
   });
 
   const handleSave = () => {
-    const mine = { compose: dockerCompose.trimEnd(), env: appEnv.trimEnd() };
-    void elsewhere.save(mine, (headers) =>
-      updateMutation.mutateAsync({ headers, path: { urn: info.urn }, body: { dockerCompose: mine.compose, appEnv: mine.env } }),
+    void elsewhere.save(
+      ({ env }) => ({ compose: dockerCompose.trimEnd(), env: env.trimEnd() }),
+      (headers, { compose, env }) => updateMutation.mutateAsync({ headers, path: { urn: info.urn }, body: { dockerCompose: compose, appEnv: env } }),
     );
   };
 

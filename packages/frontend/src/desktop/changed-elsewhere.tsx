@@ -6,7 +6,7 @@ import { useDrafts } from './page-frame';
 
 /** What the server holds, and the name it gave exactly this state. An older server gives none. */
 export type Version<Value> = { value: Value; revision?: string };
-type Send = (headers: { 'if-match'?: string }) => Promise<unknown>;
+type Send<Value> = (headers: { 'if-match'?: string }, value: Value) => Promise<unknown>;
 
 const outdated = (error: unknown) => error instanceof TranslatableError && error.status === 412;
 
@@ -49,24 +49,29 @@ export function useChangedElsewhere<Value>({
     else if (latest.current.same(value, base.current.value)) base.current = { value, revision };
   }, [windowed, revision, adopt]);
 
-  /** Nothing is saved without knowing that it replaces the version this window began with. */
-  const save = (mine: Value, send: Send) => {
-    if (!windowed) return send({}).then(() => undefined, failed);
-    const attempt = async (from?: string, checked = false): Promise<void> => {
+  /**
+   * Nothing is saved without knowing that it replaces the version this window began with. `mine` says what is saved over a
+   * version, so that everything nobody can change here is taken from that version.
+   */
+  const save = (mine: (over: Value) => Value, send: Send<Value>) => {
+    if (!windowed) return send({}, mine(value)).then(() => undefined, failed);
+    const attempt = async (over: Version<Value>, checked = false): Promise<void> => {
+      const { revision: from } = over;
+      const next = mine(over.value);
       try {
-        await send(from ? { 'if-match': from } : {});
-        base.current = { value: mine, revision: from };
+        await send(from ? { 'if-match': from } : {}, next);
+        base.current = { value: next, revision: from };
       } catch (error) {
         if (!outdated(error)) throw error;
         const newer = await read().catch(() => {
           throw new Error('Nothing was saved. The version on the server could not be read.');
         });
         // What this window saved itself a moment ago is not news.
-        if (!checked && latest.current.same(newer.value, base.current.value)) return attempt(newer.revision, true);
-        setConflict({ newer, again: () => void attempt(newer.revision, true).catch(failed) });
+        if (!checked && latest.current.same(newer.value, base.current.value)) return attempt(newer, true);
+        setConflict({ newer, again: () => void attempt(newer, true).catch(failed) });
       }
     };
-    return attempt(base.current.revision).catch(failed);
+    return attempt(base.current).catch(failed);
   };
   const question = conflict ? (
     <Dialog open onOpenChange={(open) => !open && setConflict(null)}>

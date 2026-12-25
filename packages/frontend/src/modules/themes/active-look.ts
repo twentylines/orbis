@@ -49,6 +49,14 @@ export const currentLook = read;
 const none = () => null;
 export const useLook = () => useSyncExternalStore(subscribe, read, none);
 
+let ended = new AbortController();
+/** Aborted when the session it was read in is over, so that nothing of one account appears in the next. */
+export const lookSession = () => ended.signal;
+export function endLookSession() {
+  ended.abort();
+  ended = new AbortController();
+}
+
 const key = 'orbis-look';
 const inTab = {
   read: () => {
@@ -78,14 +86,14 @@ export function stayPlain(value: boolean | 'sign-in') {
   if (value || inTab.read() === 'default') inTab.write(value === true ? 'default' : value || null);
 }
 
-/** An address with ?look=default starts this tab without any theme. ?look=chosen ends that. ?look=windows tries the plain window workspace. */
+/** An address with ?look=default starts this tab without any theme. ?look=chosen ends that. The plain window workspace has no address, so that no link can put somebody into it. */
 function readAddress() {
   if (typeof window === 'undefined') return;
   if (!window.location) return;
   const asked = new URLSearchParams(window.location.search).get('look');
-  if (asked === 'default' || asked === 'windows') inTab.write(asked);
+  if (asked === 'default') inTab.write(asked);
   else if (asked === 'chosen') inTab.write(null);
-  const look = asked === 'default' || asked === 'windows' ? asked : inTab.read();
+  const look = asked === 'default' ? asked : inTab.read();
   plain = look === 'sign-in' ? look : look !== null;
   if (look === 'windows') active = { id: 'windows', windows: true, categories: { settings: 'windows' } };
 }

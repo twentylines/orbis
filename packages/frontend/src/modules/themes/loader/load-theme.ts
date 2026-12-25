@@ -2,6 +2,7 @@ import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/m
 import type { PageName, TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
+import type { PageArrangement } from '@/desktop/page-modules';
 import type { Look } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
 import { paint, valueSheet } from './paint';
@@ -13,7 +14,15 @@ export type ThemeFiles = {
   /** Where each file of the folder is. */
   assets: Record<string, string>;
 };
+type Arrangement = {
+  /** What it was made of. */
+  text: string;
+  pages: Partial<Record<PageName, PageArrangement>>;
+  /** Where its pictures are, which changes with the files of the theme. */
+  source: { asset: (path: string) => string | undefined };
+};
 export type LoadedTheme = {
+  arrangement: Arrangement;
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
@@ -54,7 +63,12 @@ async function get(url: string, signal: AbortSignal) {
 /** Brings the whole theme into this tab before anything of it is shown, so that nothing the server does later can break an open page. */
 export async function loadTheme(
   choice: ThemeChoice & { look: LookAddress },
-  { signal, complete, onPageFailed }: { signal: AbortSignal; complete: boolean; onPageFailed: (page: PageName, error: unknown) => void },
+  {
+    signal,
+    complete,
+    before,
+    onPageFailed,
+  }: { signal: AbortSignal; complete: boolean; before?: Arrangement | undefined; onPageFailed: (page: PageName, error: unknown) => void },
 ): Promise<LoadedTheme> {
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
   const { manifest, templates } = files;
@@ -94,10 +108,21 @@ export async function loadTheme(
   const arranged = Object.entries(templates).flatMap(([name, nodes]) =>
     name.startsWith('page.') && nodes ? [[name.slice(5) as PageName, nodes] as const] : [],
   );
-  const drawing = arranged.length ? await import('./theme-page') : null;
-  const pages = Object.fromEntries(
-    arranged.flatMap(([page, nodes]) => (drawing ? [[page, drawing.createThemePage(page, nodes, asset, (error) => onPageFailed(page, error))]] : [])),
-  );
+  const text = JSON.stringify(arranged);
+  let arrangement: Arrangement = { text, pages: {}, source: { asset } };
+  // The same pages have to be the same components, or React would draw them anew and lose what somebody is typing.
+  if (before?.text === text) arrangement = before;
+  else if (arranged.length) {
+    const { createThemePage } = await import('./theme-page');
+    const { source, pages } = arrangement;
+    for (const [page, nodes] of arranged)
+      pages[page] = createThemePage(
+        page,
+        nodes,
+        (path) => source.asset(path),
+        (error) => onPageFailed(page, error),
+      );
+  }
   const css = [
     valueSheet(tokens, asset),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
@@ -110,8 +135,9 @@ export async function loadTheme(
   return {
     address: choice.look,
     choice: { theme, mode, scheme },
-    shape: JSON.stringify([windows, presentation.categories ?? null, Object.keys(pages).sort()]),
-    guarded: Boolean(files.css.trim()) || Object.keys(templates).length > 0,
+    arrangement,
+    shape: JSON.stringify([windows, presentation.categories ?? null, text]),
+    guarded: Boolean(files.css.trim()) || Object.keys(templates).length > 0 || String(tokens.light.font ?? '').startsWith('assets/'),
     look: {
       id: manifest.id,
       windows,
@@ -131,11 +157,12 @@ export async function loadTheme(
           ...(glass ? {} : { transparency: 'solid' as const }),
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
-        pages,
+        pages: arrangement.pages,
         ...(Object.keys(sounds).length ? { sounds } : {}),
       },
     },
     show() {
+      arrangement.source.asset = asset;
       if (sheets.length) return;
       for (const text of css) {
         const sheet = document.createElement('style');

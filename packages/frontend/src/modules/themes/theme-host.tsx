@@ -3,7 +3,7 @@ import { useStartupAppearanceReady, useStartupComplete } from '@/components/star
 import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
-import { currentLook, setLook, staysPlain, useLook, type Who } from './active-look';
+import { currentLook, endLookSession, setLook, staysPlain, useLook, type Who } from './active-look';
 import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choice';
 
 /** A start waits this long for a theme. Then the look of Orbis is there. */
@@ -55,6 +55,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
     })();
     return () => {
       controller.abort();
+      endLookSession();
       window.clearTimeout(timer);
     };
   }, [who, sessionEpoch, expected.value]);

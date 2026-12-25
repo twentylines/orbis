@@ -1,5 +1,11 @@
+.settings-layout:has(> .settings-index[data-arranged]) {
+  grid-template-columns: minmax(0, 1fr);
+}
 .settings-index[data-arranged] {
   display: block;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
 }
 .settings-index[data-arranged][hidden] {
   display: none;

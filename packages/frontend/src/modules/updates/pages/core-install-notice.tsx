@@ -17,6 +17,7 @@ import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-updat
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
 import { coreHostCanPlan, coreWatchIsActive, validCoreUpdate } from '@/desktop/core-update-state';
 import { rememberAcceptedCoreUpdate, useHostUpdateWatch } from '@/desktop/host-update-watch';
+import { mayLeavePages, openPages } from '@/desktop/open-pages';
 import { orbisName } from '@/desktop/orbis-version';
 import { useReviewExpired } from '@/desktop/use-review-expired';
 import { createLazy } from '@/lib/lazy-component';
@@ -94,10 +95,16 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
     setClosing(Boolean(slot && reviewing));
     setReview(next);
   };
-  const submit = () => {
-    if (disabled || !review?.plan || client.isMutating({ mutationKey: key, exact: true })) return;
+  const start = ({ tag, plan, deadline }: InstallReview) => {
+    if (!plan || Date.now() >= deadline || client.isMutating({ mutationKey: key, exact: true })) return;
     closeReview('submitted');
-    update.mutate({ tag: review.tag, planId: review.plan.planId });
+    update.mutate({ tag, planId: plan.planId });
+  };
+  const submit = () => {
+    if (disabled || !review?.plan) return;
+    if (!openPages()) return start(review);
+    const asked = intent.current;
+    void mayLeavePages().then((agreed) => agreed && intent.current === asked && start(review));
   };
   const title = review?.crossesRuntipiBoundary ? 'Runtipi base changes' : 'Update?';
   const detail = (

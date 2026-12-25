@@ -18,7 +18,7 @@ button, a { appearance: none; cursor: pointer; background: #22312e; color: #f5f8
 .main { background: #f5f8f2; color: #16211f; border-color: #f5f8f2; }
 button:focus-visible, a:focus-visible { outline: 3px solid #7fd6c2; outline-offset: 2px; }
 .panel:focus { outline: none; }
-.handle[hidden], .panel[hidden] { display: none; }
+.panel[hidden] { display: none; }
 `;
 const logo =
   '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><ellipse cx="12" cy="12" rx="10" ry="4.5" transform="rotate(-30 12 12)"/></svg>';
@@ -35,20 +35,6 @@ const button = (text: string, press: () => void, className = '') => {
   element.addEventListener('click', press);
   return element;
 };
-
-/** True where a control of the theme does the same and a person can really see and press it. */
-export function placedControlWorks(root: ParentNode = document) {
-  return Array.from(root.querySelectorAll<HTMLElement>('[data-action="orbis-look"]')).some((control) => {
-    const { left, top, width, height } = control.getBoundingClientRect();
-    if (width < 16 || height < 16) return false;
-    for (let element: HTMLElement | null = control; element; element = element.parentElement) {
-      const { opacity, visibility, pointerEvents } = getComputedStyle(element);
-      if (Number(opacity) < 0.5 || (element === control && (visibility !== 'visible' || pointerEvents === 'none'))) return false;
-    }
-    const hit = document.elementFromPoint(left + width / 2, top + height / 2);
-    return Boolean(hit && control.contains(hit));
-  });
-}
 
 const step = 44;
 /** How far up the right edge the handle goes, so that it stands on no control of the page. */
@@ -95,7 +81,7 @@ function open() {
   return { box, raise, shadow };
 }
 
-/** Shows the small handle whenever the theme itself offers no visible way back. */
+/** A theme may place its own control too, but only this one is out of its reach, so it always stays. */
 export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
   const { box, raise, shadow } = open();
   const panel = make('div', 'panel');
@@ -134,7 +120,6 @@ export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
   const watch = () => {
     if (document.visibilityState !== 'visible') return;
     if (host && !host.isConnected) raise();
-    handle.hidden = panel.hidden && placedControlWorks();
     if (panel.hidden && !handle.matches(':hover, :focus')) place();
   };
   let size = '';
