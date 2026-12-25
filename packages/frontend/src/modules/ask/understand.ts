@@ -279,7 +279,15 @@ function placeOf(words: readonly string[], all: readonly AskPlace[]) {
       const complete = looked.length > 0 && carried.length === looked.length;
       const near = looked.join('') === title.join('');
       const sum = hits.reduce((total, one) => total + one, 0) / Math.max(1, looked.length);
-      const score = exact ? 1000 : near ? 900 : begins ? 240 : sum * (complete ? 3 : carried.length / Math.max(1, looked.length));
+      const score = exact
+        ? 1000
+        : near
+          ? 900
+          : begins
+            ? place.kind === 'page'
+              ? 250
+              : 240
+            : sum * (complete ? 3 : carried.length / Math.max(1, looked.length));
       return { place, label, order, score, carried, complete: complete || begins || exact, exact };
     })
     .filter(({ complete, carried, score }) => complete || (carried.length > 0 && score >= 24))
