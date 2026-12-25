@@ -34,11 +34,13 @@ const expectedRecovery = 'App update requires explicit recovery. Its metadata an
 
 const fixture = ({
   performBackup = false,
+  awaitsWorker = false,
   states = [{ Running: true }],
   subnet = '10.128.23.0/24',
   maxBackups = null,
 }: {
   performBackup?: boolean;
+  awaitsWorker?: boolean;
   states?: Partial<Dockerode.ContainerInspectInfo['State']>[];
   subnet?: string | null;
   maxBackups?: number | null;
@@ -69,6 +71,7 @@ const fixture = ({
     const labels = {
       'com.docker.compose.project': 'app_test',
       'com.docker.compose.service': index === 0 ? 'web' : 'worker',
+      ...(index === 0 && awaitsWorker && { 'com.docker.compose.depends_on': 'worker:service_completed_successfully:false' }),
       'io.orbis.app-update.stage': image === capturedImageId ? transaction.id : '',
       'runtipi.managed': 'true',
       'runtipi.appurn': appUrn,
@@ -262,10 +265,11 @@ describe('staged app update', () => {
   });
 
   it.each([
-    [0, true],
-    [1, false],
-  ])('updates an app beside a helper that ended with %i: %s', async (ExitCode, success) => {
-    const f = fixture({ states: [{ Running: true }, { Running: false, ExitCode: 0 }] });
+    [0, true, true],
+    [1, true, false],
+    [0, false, false],
+  ])('updates an app beside a part that ended with %i, awaited=%s: %s', async (ExitCode, awaitsWorker, success) => {
+    const f = fixture({ awaitsWorker, states: [{ Running: true }, { Running: false, ExitCode: 0 }] });
     f.plan.activate.mockImplementationOnce(async () => {
       const [, helper] = f.activateTarget();
       Object.assign(helper?.state ?? {}, { Running: false, ExitCode });
@@ -514,6 +518,17 @@ describe('staged app update', () => {
     f.files.getAppEnv.mockResolvedValue({ path: 'app.env', content: 'APP_PORT=1\nADMIN=made=before\nTZ=UTC' });
     expect((await f.command.execute(appUrn, form)).success).toBe(true);
     expect(f.helpers.renderAppEnv.mock.lastCall?.[2]).toMatchObject({ ADMIN: password });
+    expect(f.current()).toMatchObject({ config: { ADMIN: password } });
+  });
+
+  it('makes up a password that an app from Umbrel asks for the first time, and shows it in the settings', async () => {
+    const f = fixture();
+    const field = { type: 'password', label: 'Password', env_variable: 'ADMIN', required: true } as const;
+    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, form_fields: [field], catalog_format: 'umbrel' }));
+    f.files.getAppEnv.mockResolvedValue({ path: 'app.env', content: 'APP_PORT=1' });
+    expect((await f.command.execute(appUrn, {})).success).toBe(true);
+    const password = f.helpers.renderAppEnv.mock.lastCall?.[2]?.ADMIN;
+    expect(password).toMatch(/^[\w-]{24}$/);
     expect(f.current()).toMatchObject({ config: { ADMIN: password } });
   });
 
