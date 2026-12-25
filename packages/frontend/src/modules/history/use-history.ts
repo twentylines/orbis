@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import {
   addMoment,
+  beginNewHistory,
   cancelHistoryWork,
   chooseSchedule,
   forgetMoment,
@@ -11,6 +12,7 @@ import {
   type HistorySpot,
   readFolder,
   readHistory,
+  unlockHistory,
 } from './history-api';
 
 const key = ['history'];
@@ -45,6 +47,11 @@ export function useHistoryActions() {
       mutationFn: ({ moment, credentials }: { moment: string; credentials?: BackupCredentials }) => forgetMoment(moment, credentials),
       ...settled,
     }),
+    unlock: useMutation({
+      mutationFn: ({ recoveryKey, credentials }: { recoveryKey: string; credentials: BackupCredentials }) => unlockHistory(recoveryKey, credentials),
+      ...settled,
+    }),
+    beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),
     goBack: useMutation({
       mutationFn: ({ moment, app, credentials }: { moment: string; app?: string; credentials?: BackupCredentials }) =>
         goBack(moment, app, credentials),

@@ -42,12 +42,14 @@ const history: HostHistory = {
       why: 'hand',
       whole: true,
       parts: [
-        { app: null, at: 4000, complete: true },
-        { app: 'photos:store', at: 4000, complete: false },
+        { app: null, at: 4000, complete: true, empty: false },
+        { app: 'photos:store', at: 4000, complete: false, empty: false },
+        { app: 'gone:store', at: 4000, complete: true, empty: true },
       ],
     },
   ],
   problem: null,
+  locked: false,
   restore: null,
 };
 
@@ -67,7 +69,7 @@ beforeEach(async () => {
   vi.resetAllMocks();
   owner = 1;
   answer = structuredClone(history);
-  taken = { ...run, id: randomUUID(), origin: 'taken', state: 'ready', label: 'größe "1".txt', size: 5 };
+  taken = { ...run, id: randomUUID(), origin: 'taken', state: 'ready', label: '写真 "1".txt', size: 5 };
   host.status.mockResolvedValue({ capabilities: ['history.v1'] });
   host.history.mockImplementation(async (action: string) => (action.startsWith('/take') ? taken : action === '/key' ? { key: 'ABCD' } : answer));
   auth.operatorActionContext.mockResolvedValue({ userId: 1, sessionBinding: 'a', securityBinding: 'b' });
@@ -152,6 +154,16 @@ it('puts nothing back without the password, and never takes half a request', asy
   expect(asked()).toEqual([['/back', { id: moment, app: 'photos:store' }]]);
   await post('/key').expect(400);
   expect((await post('/key', { password: 'right' }).expect(200)).body).toEqual({ key: 'ABCD' });
+  host.history.mockClear();
+  await post('/unlock', { key: 'ABCD' }).expect(400);
+  await post('/new').expect(400);
+  expect(asked()).toEqual([]);
+  await post('/unlock', { key: 'ABCD', credentials: { password: 'right' } }).expect(200);
+  await post('/new', { password: 'right' }).expect(200);
+  expect(asked()).toEqual([
+    ['/unlock', { key: 'ABCD' }],
+    ['/new', {}],
+  ]);
 });
 
 it('only accepts a schedule that exists', async () => {
@@ -168,7 +180,7 @@ it('gives a file from the history only to whoever asked for it', async () => {
   const file = await post(`/taken/${taken.id}/download`).responseType('blob').expect(200);
   expect(file.body.toString()).toBe('hello');
   expect(file.headers).toMatchObject({ 'content-type': 'application/octet-stream', 'content-length': '5', 'x-content-type-options': 'nosniff' });
-  expect(file.headers['content-disposition']).toContain("filename*=UTF-8''gr%C3%B6%C3%9Fe%20%221%22.txt");
+  expect(file.headers['content-disposition']).toContain("filename*=UTF-8''%E5%86%99%E7%9C%9F%20%221%22.txt");
   owner = 2;
   await post(`/taken/${taken.id}/download`).expect(404);
   await get(`/taken/${taken.id}`).expect(404);

@@ -1,6 +1,6 @@
 //! When the history grows by itself, and which moments are given up again.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -103,6 +103,8 @@ pub struct Age<'a> {
     pub at: i64,
     pub why: &'a str,
     pub whole: bool,
+    /// Those whose data is in it.
+    pub apps: Vec<&'a str>,
 }
 
 /// Every day of a week, every week of a month and every month of a year. What somebody kept by hand stays.
@@ -137,10 +139,22 @@ pub fn outdated<'a>(moments: &[Age<'a>], now: i64) -> Vec<&'a str> {
         .fold(false, |stays, one| stays | one)
     };
     sorted.sort_by_key(|moment| !moment.whole);
-    let left = sorted
-        .into_iter()
-        .filter(|moment| !fills(moment) && Some(moment.id) != newest);
-    left.map(|moment| moment.id).collect()
+    let mut left = Vec::from_iter(
+        sorted
+            .iter()
+            .filter(|moment| !fills(moment) && Some(moment.id) != newest),
+    );
+    // An app can lose its data, or be removed. The last there was of it stays for a year.
+    let last = sorted.iter().filter(|moment| now - moment.at < 370 * DAY);
+    let mut keeps: BTreeMap<&str, &Age> = BTreeMap::new();
+    for (app, moment) in last.flat_map(|moment| moment.apps.iter().map(move |app| (*app, *moment))) {
+        let kept = keeps.entry(app).or_insert(moment);
+        if kept.at < moment.at {
+            *kept = moment;
+        }
+    }
+    left.retain(|moment| !keeps.values().any(|kept| kept.id == moment.id));
+    left.into_iter().map(|moment| moment.id).collect()
 }
 
 #[cfg(test)]
@@ -189,6 +203,11 @@ mod tests {
                 at: now - day as i64 * DAY - 60,
                 why: "schedule",
                 whole: true,
+                apps: if day < 200 {
+                    vec!["photos"]
+                } else {
+                    vec!["photos", "removed"]
+                },
             })
             .collect();
         let extra = |id, days, why, whole| Age {
@@ -196,6 +215,7 @@ mod tests {
             at: now - days * DAY,
             why,
             whole,
+            apps: Vec::new(),
         };
         all.extend([
             extra("mine", 900, "hand", true),
@@ -217,9 +237,16 @@ mod tests {
         );
         assert!((22..=30).contains(&left.len()), "{left:?}");
         assert!(["mine", "before", "u1", "u2", "u3"].iter().all(|id| left.contains(id)));
+        assert!(
+            left.contains(&"d200"),
+            "the last with an app that was removed: {left:?}"
+        );
         assert!(["part", "old before", "u4", "d399"].iter().all(|id| gone.contains(id)));
         // A bad day pushes out nothing, and a bad month is better than none.
-        let mut mixed = Vec::from_iter(all.iter().filter(|one| one.why == "schedule").map(|one| Age { ..*one }));
+        let mut mixed = Vec::from_iter(all.iter().filter(|one| one.why == "schedule").map(|one| Age {
+            apps: Vec::new(),
+            ..*one
+        }));
         for one in &mut mixed {
             one.whole = !(1..=60).contains(&((now - one.at) / DAY));
         }

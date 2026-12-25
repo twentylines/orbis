@@ -40,6 +40,8 @@ const PACK: usize = 16 << 20;
 /// Nothing in a history is larger than this.
 const LIMIT: u64 = 1 << 30;
 /// Only restic itself cuts with this, and it refuses a history without such a number.
+/// Where packs go whose contents changed on the disk.
+const DAMAGED_PACKS: &str = "damaged";
 const POLYNOMIAL: &str = "3da3358b4dc173";
 /// Locks older than this belong to programs that are gone.
 const STALE: u64 = 1800;
@@ -204,6 +206,10 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// The rest of the first tag that starts like this.
+    pub fn is(&self, tag: &str) -> bool {
+        self.tags.iter().any(|one| one == tag)
+    }
+
     pub fn tag(&self, start: &str) -> Option<&str> {
         self.tags.iter().find_map(|tag| tag.strip_prefix(start))
     }
@@ -224,6 +230,10 @@ pub struct Repository {
     master: Master,
     packs: Vec<Id>,
     known: [HashMap<Id, Spot>; 2],
+    /// Packs that are gone or too short. What was in them counts as missing, so the next run adds it again.
+    bad: HashSet<u32>,
+    /// Pieces that are in more than one pack.
+    double: Vec<(Kind, Id)>,
     filling: [Pack; 2],
     waiting: Vec<Listed>,
     squeeze: zstd::bulk::Compressor<'static>,
@@ -368,6 +378,7 @@ impl Repository {
         let config = json!({ "version": 2, "id": id, "chunker_polynomial": POLYNOMIAL });
         let sealed = master.seal(config.to_string().as_bytes())?;
         write(at, "", "config", &sealed)?;
+        settle(at.parent().unwrap_or(at))?;
         Self::open(at, secret)
     }
 
@@ -386,6 +397,8 @@ impl Repository {
             master,
             packs: Vec::new(),
             known: Default::default(),
+            bad: HashSet::new(),
+            double: Vec::new(),
             filling: Default::default(),
             waiting: Vec::new(),
             squeeze: squeezer()?,
@@ -411,19 +424,42 @@ impl Repository {
         Chunker::new(&self.master.0)
     }
 
+    /// To change something. Only what was there after the lock counts.
+    pub fn work_on(at: &Path, secret: &str) -> io::Result<Self> {
+        let mut repository = Self::enter(at, secret)?;
+        repository.claim()?;
+        repository.refresh()?;
+        Ok(repository)
+    }
+
     /// Reads where everything is.
     fn refresh(&mut self) -> io::Result<()> {
         self.packs.clear();
         self.known = Default::default();
+        self.bad.clear();
+        self.double.clear();
         let mut numbers: HashMap<Id, u32> = HashMap::new();
         for name in names(&self.at.join("index"))? {
             let index: Index = self.read("index", &name)?;
             for pack in index.packs {
                 let pack_id = id(&pack.id)?;
-                let number = *numbers.entry(pack_id).or_insert_with(|| {
+                let new = self.packs.len() as u32;
+                let number = *numbers.entry(pack_id).or_insert(new);
+                if number == new {
                     self.packs.push(pack_id);
-                    self.packs.len() as u32 - 1
-                });
+                    let end = pack
+                        .blobs
+                        .iter()
+                        .map(|piece| u64::from(piece.offset) + u64::from(piece.length));
+                    match fs::metadata(self.pack(number)) {
+                        Ok(info) if info.len() > end.max().unwrap_or_default() => {}
+                        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                        _ => drop(self.bad.insert(number)),
+                    }
+                }
+                if self.bad.contains(&number) {
+                    continue;
+                }
                 for piece in pack.blobs {
                     let spot = Spot {
                         pack: number,
@@ -431,7 +467,12 @@ impl Repository {
                         length: piece.length,
                         raw: piece.uncompressed_length,
                     };
-                    self.known[usize::from(piece.kind == "tree")].insert(id(&piece.id)?, spot);
+                    let kind = if piece.kind == "tree" { Kind::Tree } else { Kind::Data };
+                    let piece = id(&piece.id)?;
+                    let other = self.known[kind as usize].insert(piece, spot);
+                    if other.is_some_and(|other| other.pack != number) {
+                        self.double.push((kind, piece));
+                    }
                 }
             }
         }
@@ -443,7 +484,29 @@ impl Repository {
         self.claim_as(false)
     }
 
+    /// Two programs that look at the same time both see nothing, so this looks again once its own lock is there.
     fn claim_as(&mut self, exclusive: bool) -> io::Result<()> {
+        self.others(exclusive)?;
+        self.exclusive = exclusive;
+        self.renew()?;
+        let alone = self.others(exclusive).inspect_err(|_| self.release())?;
+        if alone {
+            for item in files::items(self.at.join(DRAFTS)) {
+                let _ = fs::remove_file(item.path());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn release(&mut self) {
+        if let Some(lock) = self.lock.take() {
+            let _ = fs::remove_file(lock.path);
+        }
+    }
+
+    /// Refuses when somebody else is in the way. Returns whether nobody else is here at all.
+    fn others(&self, exclusive: bool) -> io::Result<bool> {
+        let mut alone = true;
         for name in names(&self.at.join("locks"))? {
             let lock: io::Result<Value> = self.read("locks", &name);
             let Ok(lock) = lock else { continue };
@@ -454,15 +517,12 @@ impl Repository {
             if (exclusive || lock["exclusive"] == true) && !over && !own {
                 return Err(refuse("Another program is working with this history. Try again later."));
             }
-            if over {
+            alone &= over || own;
+            if over && !own {
                 let _ = fs::remove_file(self.at.join("locks").join(name));
             }
         }
-        for item in files::items(self.at.join(DRAFTS)) {
-            let _ = fs::remove_file(item.path());
-        }
-        self.exclusive = exclusive;
-        self.renew()
+        Ok(alone)
     }
 
     /// Whether the program that wrote this lock is gone for certain. In one program nothing works here twice.
@@ -676,9 +736,15 @@ impl Repository {
         Ok((found, damaged))
     }
 
-    pub fn forget(&self, snapshot: &str) -> io::Result<()> {
+    /// In this order, and for certain. Otherwise a power cut could bring back a snapshot whose data is gone by then.
+    pub fn forget<'a>(&self, snapshots: impl IntoIterator<Item = &'a String>) -> io::Result<()> {
+        let place = self.at.join("snapshots");
+        for snapshot in snapshots {
+            files::point()?;
+            fs::remove_file(place.join(snapshot))?;
+        }
         files::point()?;
-        fs::remove_file(self.at.join("snapshots").join(snapshot))
+        settle(&place)
     }
 
     fn mark(&self, tree: &Id, used: &mut [HashSet<Id>; 2]) -> io::Result<()> {
@@ -711,10 +777,18 @@ impl Repository {
         if !damaged.is_empty() {
             return Err(invalid(DAMAGED));
         }
+        // Others may have removed some without making that certain.
+        settle(&self.at.join("snapshots"))?;
         let mut used = [HashSet::new(), HashSet::new()];
         for snapshot in snapshots.values() {
             self.mark(&id(&snapshot.tree)?, &mut used)?;
             self.alive()?;
+        }
+        // One copy of these will go, so the other one has to be good.
+        for (kind, piece) in &self.double {
+            if used[*kind as usize].contains(piece) {
+                self.piece(*kind, piece)?;
+            }
         }
         let listed: HashSet<Id> = self.packs.iter().copied().collect();
         let mut freed = 0;
@@ -740,10 +814,10 @@ impl Repository {
         }
         let mut dropped = HashSet::new();
         for (number, needed) in needed.iter().enumerate() {
-            let size = fs::metadata(self.pack(number as u32))?.len();
+            let number = number as u32;
             // One that is mostly needed stays as it is.
-            if needed * 3 < size * 2 {
-                dropped.insert(number as u32);
+            if self.bad.contains(&number) || needed * 3 < fs::metadata(self.pack(number))?.len() * 2 {
+                dropped.insert(number);
             }
         }
         if dropped.is_empty() {
@@ -760,6 +834,13 @@ impl Repository {
         }
         let old = names(&self.at.join("index"))?;
         self.flush()?;
+        // Their day begins now, also if the power fails right after this.
+        for number in dropped.iter().filter(|number| !self.bad.contains(number)) {
+            files::point()?;
+            let pack = File::open(self.pack(*number))?;
+            pack.set_modified(std::time::SystemTime::now())?;
+            pack.sync_all()?;
+        }
         let gone: HashSet<String> = dropped.iter().map(|number| hex(self.packs[*number as usize])).collect();
         // The pieces that are still needed are in new packs, and those are in a list already.
         for name in old {
@@ -774,11 +855,40 @@ impl Repository {
                 fs::remove_file(self.at.join("index").join(name))?;
             }
         }
-        for number in dropped {
-            let _ = File::open(self.pack(number)).and_then(|pack| pack.set_modified(std::time::SystemTime::now()));
-        }
+        settle(&self.at.join("index"))?;
         self.refresh()?;
         Ok(freed)
+    }
+
+    /// Saves what can still be read of these packs and puts them away. The rest counts as missing from then on.
+    pub fn set_aside(&mut self, packs: &[String]) -> io::Result<()> {
+        for pack in packs {
+            let number = self.packs.iter().position(|known| hex(known) == *pack);
+            let number = number.ok_or(io::ErrorKind::NotFound)? as u32;
+            for kind in [Kind::Data, Kind::Tree] {
+                let inside = self.known[kind as usize].iter().filter(|(_, spot)| spot.pack == number);
+                for piece in Vec::from_iter(inside.map(|(id, _)| *id)) {
+                    let data = self.piece(kind, &piece);
+                    self.known[kind as usize].remove(&piece);
+                    match data {
+                        Ok(data) => drop(self.add(kind, &data)?),
+                        Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+                        Err(error) => return Err(error),
+                    }
+                }
+            }
+            self.flush()?;
+            self.bad.insert(number);
+            let (from, aside) = (self.pack(number), self.at.join(DAMAGED_PACKS));
+            fs::create_dir_all(&aside)?;
+            if from.exists() {
+                files::point()?;
+                fs::rename(&from, aside.join(pack))?;
+                settle(&aside)?;
+                settle(from.parent().unwrap_or(&self.at))?;
+            }
+        }
+        Ok(())
     }
 
     /// Finds packs that are gone or too short. `part` of `parts` is read completely.
@@ -794,6 +904,7 @@ impl Repository {
         for (number, end) in ends.into_iter().enumerate() {
             let path = self.pack(number as u32);
             let whole = match fs::metadata(&path) {
+                _ if self.bad.contains(&(number as u32)) => false,
                 Ok(info) if info.len() <= end => false,
                 Ok(_) if usize::from(self.packs[number][0]) % parts != part => true,
                 Ok(_) => {
@@ -814,9 +925,7 @@ impl Repository {
 
 impl Drop for Repository {
     fn drop(&mut self) {
-        if let Some(lock) = &self.lock {
-            let _ = fs::remove_file(&lock.path);
-        }
+        self.release();
     }
 }
 

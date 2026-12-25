@@ -620,10 +620,34 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
         assert!(error.contains(reason), "{error}");
         same(&before, &server.see(), reason);
     };
-    refused(None, "nothing of photos:store");
+    refused(None, "does not hold the whole server");
     refused(Some("photos:store"), "nothing of photos:store");
     assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
     assert!(server.backups().go_back("somewhere", None).is_err());
+}
+
+#[test]
+fn a_volume_that_others_use_is_not_replaced_for_one_app() {
+    let server = Server::new("back-shared");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.fill("after");
+    let back = || {
+        server
+            .put(&run.id, Some("photos:store"), &Source::Moment(&run.id))
+            .map_err(|error| error.to_string())
+    };
+    let photos = server.docker.inspect(&server.fake.id("photos").unwrap()).unwrap();
+    let volume = photos["Mounts"].each().find(|mount| mount["Type"] == "volume").unwrap()["Name"].text();
+    let other = server.fake.add(
+        "stranger",
+        &json!({ "HostConfig": { "Binds": [format!("{volume}:/there")] } }),
+    );
+    let before = server.album();
+    assert!(back().unwrap_err().contains("is also used by"));
+    assert_eq!(server.album(), before);
+    server.docker.remove(&other).unwrap();
+    back().unwrap();
+    assert_eq!(server.album(), "before");
 }
 
 /// Whether nothing at all was asked of Docker that changes something.
@@ -1085,8 +1109,33 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
         [&by_hand.id]
     );
     assert!(keeper::tidy(&server.root, &server.place.state).unwrap().is_empty());
-    let key = backups.history_key().unwrap();
-    assert_eq!(key["key"].text().len(), 34);
+    let key = backups.history_key().unwrap()["key"].text().to_owned();
+    assert_eq!(key.len(), 34);
+
+    // Without its key it does not look empty, and whoever has the key gets everything back.
+    let file = server.place.state.join("history.key");
+    fs::remove_file(&file).unwrap();
+    let locked = server.backups().history();
+    assert_eq!((&locked["locked"], locked["moments"].each().count()), (&json!(true), 0));
+    assert!(server.backups().unlock_history("ABCD-EFGH").is_err() && !file.exists());
+    let opened = server
+        .backups()
+        .unlock_history(&format!(" {} ", key.to_lowercase()))
+        .unwrap();
+    assert_eq!(
+        (&opened["locked"], opened["moments"].each().count()),
+        (&json!(false), 1)
+    );
+    assert!(server.backups().begin_new_history().is_err(), "it can be opened");
+    fs::write(&file, "WRONG").unwrap();
+    assert_eq!(server.backups().history()["locked"], true);
+    let new = server.backups().begin_new_history().unwrap();
+    assert_eq!((&new["locked"], new["moments"].each().count()), (&json!(false), 0));
+    let aside = files::items(server.root.join("backups"))
+        .find(|item| item.file_name().to_string_lossy().starts_with("history-locked-"));
+    assert!(crate::history::Repository::open(&aside.unwrap().path(), &key).is_ok());
+    let run = remember(&server, |id| server.worker().run("history", id));
+    assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
 }
 
 #[test]

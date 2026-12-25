@@ -29,6 +29,10 @@ const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 const MOST_NOTES: usize = 100;
 const PARTS_TO_READ: i64 = 30;
+/// Every file of this part could be read, and every other part is there.
+const COMPLETE: &str = "complete";
+/// This app had no data at that time.
+const EMPTY: &str = "empty";
 
 pub fn place(root: &Path) -> PathBuf {
     root.join("backups/history")
@@ -54,25 +58,34 @@ fn new_secret(state: &Path) -> io::Result<String> {
     Ok(text)
 }
 
+/// To add or remove something. Nobody else cleans up here as long as this exists.
 fn open(root: &Path, state: &Path) -> io::Result<Repository> {
     let at = place(root);
     match (secret(state)?, Repository::exists(&at)) {
-        (Some(secret), true) => Repository::open(&at, &secret),
+        (Some(secret), true) => Repository::work_on(&at, &secret),
         (None, true) => Err(refuse(NEEDS_KEY)),
         (secret, false) => {
             files::directory(&root.join("backups"), 0o700)?;
             files::directory(&at, 0o700)?;
-            Repository::create(&at, &secret.map_or_else(|| new_secret(state), Ok)?)
+            let mut repository = Repository::create(&at, &secret.map_or_else(|| new_secret(state), Ok)?)?;
+            repository.claim()?;
+            Ok(repository)
         }
     }
+}
+
+fn is_whole(orbis: &Snapshot, all: &BTreeMap<String, Snapshot>) -> bool {
+    let mut parts = orbis.tags.iter().filter_map(|tag| tag.strip_prefix("part:"));
+    orbis.is(COMPLETE) && parts.all(|part| all.get(part).is_some_and(|part| part.is(COMPLETE)))
 }
 
 /// The apps and the moments that can be gone back to, newest first.
 pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
     let at = place(root);
-    let Some(secret) = secret(state)?.filter(|_| Repository::exists(&at)) else {
+    if !Repository::exists(&at) {
         return Ok(json!([]));
-    };
+    }
+    let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
     let (snapshots, _) = Repository::enter(&at, &secret)?.snapshots()?;
     let mut runs: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
     let mut starts: HashMap<&str, i64> = HashMap::new();
@@ -83,19 +96,20 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
         *start = snapshot.seconds().min(*start);
     }
     let mut reasons: HashMap<&str, &str> = HashMap::new();
-    // The part about Orbis says how many apps there were. A run that was cut short has fewer.
-    let mut expected: HashMap<&str, usize> = HashMap::new();
+    // The part about Orbis comes last and names all others, so a run without it was cut short.
+    let mut whole: HashMap<&str, bool> = HashMap::new();
     for (name, snapshot) in &snapshots {
         let run = snapshot.tag("run:").unwrap_or_default();
         reasons.insert(run, snapshot.tag("why:").unwrap_or_default());
-        if let Some(apps) = snapshot.tag("apps:").and_then(|apps| apps.parse().ok()) {
-            expected.insert(run, apps);
+        if snapshot.tag("app:").is_none() {
+            whole.insert(run, is_whole(snapshot, &snapshots));
         }
         runs.entry((starts[run], run.to_owned())).or_default().push(json!({
             "id": name,
             "app": snapshot.tag("app:"),
             "at": snapshot.seconds() * 1000,
-            "complete": !snapshot.tags.iter().any(|tag| tag == "incomplete"),
+            "complete": snapshot.is(COMPLETE),
+            "empty": snapshot.is(EMPTY),
         }));
     }
     let moment = |((at, run), parts): ((i64, String), Vec<Value>)| {
@@ -103,7 +117,7 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
             "id": run,
             "at": at * 1000,
             "why": reasons.get(run.as_str()),
-            "whole": expected.get(run.as_str()).is_some_and(|expected| *expected < parts.len()),
+            "whole": whole.get(run.as_str()).is_some_and(|whole| *whole),
             "parts": parts,
         })
     };
@@ -114,10 +128,42 @@ fn remove(repository: &Repository, snapshots: &BTreeMap<String, Snapshot>, run: 
     let own = snapshots.iter().filter(|(_, one)| one.tag("run:") == Some(run));
     // Without its part about Orbis a moment no longer counts as whole, so that goes first.
     let (apps, orbis): (Vec<_>, Vec<_>) = own.partition(|(_, one)| one.tag("app:").is_some());
-    for (name, _) in orbis.into_iter().chain(apps) {
-        repository.forget(name)?;
+    repository.forget(orbis.into_iter().chain(apps).map(|(name, _)| name))
+}
+
+/// The key of this history was lost here, and somebody still has it.
+pub fn unlock(root: &Path, state: &Path, key: &str) -> io::Result<()> {
+    let key = key.split_whitespace().collect::<String>().to_uppercase();
+    Repository::enter(&place(root), &key)?;
+    files::replace(&key_file(state), key.as_bytes(), 0o600)
+}
+
+/// Whether there is a history that the key of this server does not open.
+pub fn is_locked(root: &Path, state: &Path) -> io::Result<bool> {
+    let at = place(root);
+    if !Repository::exists(&at) {
+        return Ok(false);
     }
-    Ok(())
+    let Some(secret) = secret(state)? else { return Ok(true) };
+    match Repository::enter(&at, &secret) {
+        Err(error) if error.to_string() == repository::WRONG => Ok(true),
+        entered => entered.map(|_| false),
+    }
+}
+
+/// Puts a history that nobody can open aside and begins a new one with the next run. Nothing is deleted.
+pub fn start_over(root: &Path, state: &Path) -> io::Result<()> {
+    if !is_locked(root, state)? {
+        return Err(refuse(
+            "This history can be opened. Remove what you no longer need instead.",
+        ));
+    }
+    let aside = format!("history-locked-{}", files::clock().as_secs());
+    files::rename(&place(root), &root.join("backups").join(aside))?;
+    match fs::remove_file(key_file(state)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Removes one moment for good. The next run frees its space.
@@ -133,29 +179,40 @@ pub fn forget(root: &Path, state: &Path, run: &str) -> io::Result<()> {
 /// once after a month of daily runs. Returns the damaged parts.
 pub fn tidy(root: &Path, state: &Path) -> io::Result<Vec<String>> {
     let mut repository = open(root, state)?;
-    repository.claim()?;
     let known = moments(root, state)?;
     let ages = known.each().map(|moment| Age {
         id: moment["id"].text(),
         at: moment["at"].as_i64().unwrap_or_default() / 1000,
         why: moment["why"].text(),
         whole: moment["whole"] == true,
+        apps: moment["parts"]
+            .each()
+            .filter(|part| part["complete"] == true && part["empty"] == false)
+            .filter_map(|part| part["app"].as_str())
+            .collect(),
     });
     let now = files::clock().as_secs() as i64;
     let (ages, (snapshots, _)) = (Vec::from_iter(ages), repository.snapshots()?);
     for run in outdated(&ages, now) {
         remove(&repository, &snapshots, run)?;
     }
-    repository.clean()?;
-    repository.check(
+    // First, because cleaning up trusts the packs it keeps.
+    let damaged = repository.check(
         now.div_euclid(86_400).rem_euclid(PARTS_TO_READ) as usize,
         PARTS_TO_READ as usize,
-    )
+    )?;
+    if damaged.is_empty() {
+        repository.clean()?;
+    } else {
+        repository.set_aside(&damaged)?;
+    }
+    Ok(damaged)
 }
 
 /// One moment, opened to take something out of it.
 pub struct Moment {
     pub repository: Repository,
+    whole: bool,
     orbis: Option<Id>,
     apps: BTreeMap<String, Id>,
 }
@@ -170,15 +227,20 @@ impl Moment {
         let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
         let mut moment = Self {
             repository: Repository::open(&at, &secret)?,
+            whole: false,
             orbis: None,
             apps: BTreeMap::new(),
         };
-        for snapshot in moment.repository.snapshots()?.0.values() {
+        let all = moment.repository.snapshots()?.0;
+        for snapshot in all.values() {
             if snapshot.tag("run:") == Some(run) {
                 let tree = repository::id(&snapshot.tree)?;
                 match snapshot.tag("app:") {
                     Some(app) => drop(moment.apps.insert(app.to_owned(), tree)),
-                    None => moment.orbis = Some(tree),
+                    None => {
+                        moment.orbis = Some(tree);
+                        moment.whole = is_whole(snapshot, &all);
+                    }
                 }
             }
         }
@@ -214,7 +276,7 @@ impl Moment {
 
     /// What the whole server consisted of.
     pub fn summary(&self) -> io::Result<Summary> {
-        let orbis = self.orbis.ok_or_else(|| {
+        let orbis = self.orbis.filter(|_| self.whole).ok_or_else(|| {
             refuse("This moment does not hold the whole server. Put back single apps from it, or choose another one.")
         })?;
         let summary: Summary = serde_json::from_slice(&self.text(&orbis, SUMMARY)?)?;
@@ -285,7 +347,6 @@ impl Moment {
         progress: &mut dyn FnMut(u64) -> io::Result<()>,
     ) -> io::Result<Vec<Volume>> {
         let tree = self.app(urn)?;
-        let about: Value = serde_json::from_slice(&self.text(tree, SUMMARY)?)?;
         let mut restorer = Restorer::new(&self.repository, progress);
         for node in tree::list(&self.repository, tree)? {
             let name = node.name()?;
@@ -293,14 +354,19 @@ impl Moment {
                 restorer.place(&node, &to.join(name))?;
             }
         }
+        self.volumes(urn)
+    }
+
+    /// The storage of this app in Docker.
+    pub fn volumes(&self, urn: &str) -> io::Result<Vec<Volume>> {
+        let about: Value = serde_json::from_slice(&self.text(self.app(urn)?, SUMMARY)?)?;
         Ok(serde_json::from_value(about["volumes"].clone())?)
     }
 }
 
 /// Reads one app. `known` is what was read while it still ran. Only with that a new moment is added.
 fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::Result<Before> {
-    let mut repository = open(&worker.root, &worker.state)?;
-    repository.claim()?;
+    let repository = open(&worker.root, &worker.state)?;
     let latest = latest(&repository)?.remove(&Some(urn.to_owned()));
     let mut backup = Backup {
         id: id.to_owned(),
@@ -327,6 +393,12 @@ fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::R
     if running {
         run.repository.flush()?;
     } else {
+        if read.unread > 0 {
+            return Err(refuse(format!(
+                "Not everything {urn} has now could be kept, so nothing was replaced. {}",
+                read.notes.first().map_or("", String::as_str)
+            )));
+        }
         run.keep(Some(urn), None, read, &roots)?;
     }
     Ok(before)
@@ -377,6 +449,12 @@ struct Run<'a> {
 
 type Roots = Vec<(String, PathBuf)>;
 
+#[derive(Default)]
+struct Parts {
+    kept: Vec<String>,
+    missing: usize,
+}
+
 impl Run<'_> {
     /// `running` is for places where programs still write.
     fn read(
@@ -420,8 +498,8 @@ impl Run<'_> {
         Ok(read)
     }
 
-    /// Either the part of one app, or that of Orbis with the number of all `apps`.
-    fn keep(&mut self, app: Option<&str>, apps: Option<usize>, read: Read, paths: &Roots) -> io::Result<()> {
+    /// The part of one app, or with `parts` that of Orbis, which names all others.
+    fn keep(&mut self, app: Option<&str>, parts: Option<Parts>, read: Read, paths: &Roots) -> io::Result<String> {
         for note in read.notes {
             if self.backup.notes.len() < MOST_NOTES && !self.backup.notes.contains(&note) {
                 self.backup.notes.push(note);
@@ -432,10 +510,15 @@ impl Run<'_> {
             format!("run:{}", self.backup.id),
             format!("why:{}", self.backup.label.as_deref().unwrap_or("hand")),
         ];
-        if read.unread > 0 {
-            tags.push("incomplete".to_owned());
+        if read.unread == 0 && parts.as_ref().is_none_or(|parts| parts.missing == 0) {
+            tags.push(COMPLETE.to_owned());
         }
-        tags.extend(apps.map(|apps| format!("apps:{apps}")));
+        if app.is_some_and(|app| !backup::has_data(&self.data, app)) {
+            tags.push(EMPTY.to_owned());
+        }
+        for part in parts.into_iter().flat_map(|parts| parts.kept) {
+            tags.push(format!("part:{part}"));
+        }
         self.repository.keep(&Snapshot {
             time: moment::write(read.before.since, 0),
             tree: hex(read.before.tree),
@@ -445,8 +528,7 @@ impl Run<'_> {
             tags,
             parent: None,
             program_version: format!("Orbis {}", env!("CARGO_PKG_VERSION")),
-        })?;
-        Ok(())
+        })
     }
 
     /// What belongs to one app: its data, what describes it, and its storage in Docker.
@@ -498,8 +580,7 @@ fn describe(plan: &Plan, urn: &str) -> io::Result<Vec<u8>> {
 }
 
 pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()> {
-    let mut repository = open(&worker.root, &worker.state)?;
-    repository.claim()?;
+    let repository = open(&worker.root, &worker.state)?;
     let data = backup::app_data(worker.docker, &worker.root)?;
     let mut known = latest(&repository)?;
     backup.step = "copy".to_owned();
@@ -563,15 +644,15 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     let mut roots = run.of_orbis();
     roots.push((DUMP.to_owned(), dump.clone()));
     let summary = serde_json::to_vec(&plan.summary)?;
-    let read = run.read(&roots, &[(SUMMARY, &summary)], &skip, known.get(&None).copied(), false);
+    let orbis = run.read(&roots, &[(SUMMARY, &summary)], &skip, known.get(&None).copied(), false);
     let _ = fs::remove_file(&dump);
     // What describes the apps is read. From here on only their own data has to stand still.
     let mut waiting: Vec<&str> = plan.stages.iter().map(String::as_str).collect();
     pause.only(None, &waiting)?;
-    run.keep(None, Some(plan.stages.len()), read?, &roots)?;
+    let (orbis, orbis_roots) = (orbis?, roots);
 
     run.backup.step = "apps".to_owned();
-    let mut gone = Vec::new();
+    let (mut gone, mut parts) = (Vec::new(), Parts::default());
     for urn in &plan.stages {
         pause.only(Some(urn), &waiting)?;
         // It may have been started, stopped or recreated since this began.
@@ -597,7 +678,10 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         match read? {
             // A disk that went away in the meantime looks as if the app had deleted everything.
             Ok(_) if there.contains(urn) && !backup::has_data(&run.data, urn) => gone.push(urn.as_str()),
-            Ok(read) => run.keep(Some(urn), None, read, &roots)?,
+            Ok(read) => {
+                let part = run.keep(Some(urn), None, read, &roots)?;
+                parts.kept.push(part);
+            }
             Err(note) => run.backup.notes.push(note),
         }
     }
@@ -605,6 +689,8 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
     if !gone.is_empty() {
         return Err(backup::lost(&gone, &run.data));
     }
+    parts.missing = plan.stages.len() - parts.kept.len();
+    run.keep(None, Some(parts), orbis, &orbis_roots)?;
     run.backup.size = run.repository.stored;
     Ok(())
 }

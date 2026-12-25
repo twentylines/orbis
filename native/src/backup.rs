@@ -912,6 +912,8 @@ impl Backups {
             "schedule": schedule,
             "next": schedule.next((now() / 1000) as i64).map(|next| next * 1000),
             "moments": moments,
+            // Then it takes the recovery key, or a new beginning.
+            "locked": problem.is_some() && keeper::is_locked(&self.store.root, &self.state).unwrap_or_default(),
             "problem": problem,
             "restore": crate::restore::status(&self.state),
         })
@@ -948,12 +950,26 @@ impl Backups {
         Ok(json!({ "key": key.ok_or_else(|| refuse("There is no history yet."))? }))
     }
 
-    pub fn forget(&self, moment: &str) -> io::Result<Value> {
+    fn change_history(&self, work: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<Value> {
         self.free()?;
-        let _admitted = self.admitted()?;
+        let admitted = self.admitted()?;
         self.alone()?;
-        keeper::forget(&self.store.root, &self.state, moment)?;
+        work(&self.store.root, &self.state)?;
+        *files::locked(&self.moments) = None;
+        drop(admitted);
         Ok(self.history())
+    }
+
+    pub fn forget(&self, moment: &str) -> io::Result<Value> {
+        self.change_history(|root, state| keeper::forget(root, state, moment))
+    }
+
+    pub fn unlock_history(&self, key: &str) -> io::Result<Value> {
+        self.change_history(|root, state| keeper::unlock(root, state, key))
+    }
+
+    pub fn begin_new_history(&self) -> io::Result<Value> {
+        self.change_history(keeper::start_over)
     }
 
     /// What a moment holds. The lists of a large history need a lot of memory, so another program reads them.

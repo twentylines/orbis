@@ -34,6 +34,8 @@ const momentSchema = type({
 export const historySchema = type({ available: 'false' }).or({
   available: 'true',
   problem: 'string | null',
+  /** There is a history, and this server has lost its recovery key. */
+  locked: 'boolean',
   schedule: scheduleSchema,
   next: type(time).or('null'),
   run: type({ ...work, addedBytes: count }).or('null'),
@@ -84,6 +86,9 @@ export const forgetMoment = (moment: string, credentials?: BackupCredentials) =>
 export const goBack = (moment: string, app?: string, credentials?: BackupCredentials) =>
   ask(historySchema, '/back', { moment, app, confirmation: 'replace', credentials });
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
+export const unlockHistory = (key: string, credentials: BackupCredentials) => ask(historySchema, '/unlock', { key, credentials });
+/** Puts a history that nobody can open aside. Nothing is deleted. */
+export const beginNewHistory = (credentials: BackupCredentials) => ask(historySchema, '/new', credentials);
 export const readFolder = (spot: HistorySpot, signal?: AbortSignal) => ask(folderSchema, '/browse', spot, signal);
 
 const pause = (signal: AbortSignal) =>

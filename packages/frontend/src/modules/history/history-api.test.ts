@@ -23,6 +23,7 @@ afterEach(() => {
 const history = {
   available: true,
   problem: null,
+  locked: false,
   schedule: { every: 'day', day: 0, hour: 3, minute: 0 },
   next: 9,
   run: null,

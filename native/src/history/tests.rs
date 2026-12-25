@@ -305,7 +305,7 @@ fn grown(root: &Path) -> (PathBuf, PathBuf) {
         let mut text = Vec::new();
         tree::read(&repository, &file.unwrap().unwrap(), &mut text).unwrap();
         if text != latest {
-            repository.forget(&name).unwrap();
+            repository.forget([&name]).unwrap();
         }
     }
     (from, at)
@@ -368,6 +368,55 @@ fn cleaning_up_frees_only_what_nobody_needs_and_only_later() {
     fs::rename(&index, root.join("aside")).unwrap();
     assert!(Repository::open(&at, SECRET).unwrap().clean().is_err());
     assert_eq!(size(), before);
+}
+
+#[test]
+fn what_is_damaged_is_added_again() {
+    let root = Folder::new("history");
+    let (from, at) = (root.join("app"), root.join("history"));
+    app(&from);
+    let again = |known: Option<Before>| {
+        let mut repository = Repository::work_on(&at, SECRET).unwrap();
+        let saved = save(&mut repository, &from, known).unwrap();
+        keep(&mut repository, saved).unwrap();
+        saved
+    };
+    drop(Repository::create(&at, SECRET).unwrap());
+    let known = again(None);
+    let packs = || {
+        let below = files::items(at.join("data")).flat_map(|item| files::items(item.path()));
+        let mut packs = Vec::from_iter(below.map(|pack| (pack.metadata().unwrap().len(), pack.path())));
+        packs.sort();
+        packs
+    };
+    // The disk changes something in the middle of a pack.
+    let (size, pack) = packs().pop().unwrap();
+    let mut text = fs::read(&pack).unwrap();
+    text[size as usize / 2] ^= 1;
+    fs::write(&pack, text).unwrap();
+    let mut repository = Repository::work_on(&at, SECRET).unwrap();
+    let damaged = repository.check(0, 1).unwrap();
+    assert_eq!(damaged.len(), 1);
+    repository.set_aside(&damaged).unwrap();
+    drop(repository);
+    assert!(!pack.exists());
+    let known = again(Some(known));
+    let whole = |known: Before| {
+        let repository = Repository::open(&at, SECRET).unwrap();
+        restore(&repository, &data(&repository, &known.tree), &root.join("back"));
+        assert_eq!(seen(&root.join("back")), seen(&from));
+        fs::remove_dir_all(root.join("back")).unwrap();
+    };
+    whole(known);
+    // Everything that was damaged is there again, so cleaning up works as before.
+    let mut repository = Repository::work_on(&at, SECRET).unwrap();
+    repository.clean().unwrap();
+    assert!(repository.check(0, 1).unwrap().is_empty());
+    drop(repository);
+
+    // And one that is gone altogether.
+    fs::remove_file(packs().pop().unwrap().1).unwrap();
+    whole(again(Some(known)));
 }
 
 #[test]

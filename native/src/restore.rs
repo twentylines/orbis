@@ -398,6 +398,7 @@ impl Restorer<'_> {
             let (_, total) = moment.sizes(Some(app))?;
             require_spaces(&[(&data, total)])?;
             self.make_room(record, &[&near])?;
+            self.owns_volumes(&worker, app, &data, &moment.volumes(app)?)?;
             let volumes = moment.unpack_app(app, &near, &mut |done| self.show(record, done, total))?;
             Ok((volumes, read_app(&worker, app, &id)?))
         };
@@ -419,6 +420,7 @@ impl Restorer<'_> {
             backup::stop_all(self.docker, &running)?;
             // What is replaced can be brought back as well.
             keep_app(&worker, app, &id, *known)?;
+            self.owns_volumes(&worker, app, &data, volumes)?;
             pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
             let mut fixed = files::mounts()?;
@@ -433,6 +435,46 @@ impl Restorer<'_> {
         };
         let _held = record.carry_out(self.docker, self.units, open, work)?.1;
         finish(self.docker, record)
+    }
+
+    /// The name of a volume says nothing about whose it is now, and a running program must not lose its data.
+    fn owns_volumes(&self, worker: &Worker, app: &str, data: &Path, volumes: &[Volume]) -> io::Result<()> {
+        let wanted = |name: &str| volumes.iter().any(|volume| volume.name == name);
+        let taken = |name: &str, by: &str| {
+            Err(refuse(format!(
+                "{name} is also used by {by}, so it cannot be replaced for this app alone."
+            )))
+        };
+        if volumes.is_empty() {
+            return Ok(());
+        }
+        for (urn, own) in &worker.plan(&Backup::default(), data)?.volumes {
+            if let Some((name, _)) = own.iter().find(|(name, _)| urn != app && wanted(name)) {
+                return taken(name, urn);
+            }
+        }
+        const PROJECT: &str = "com.docker.compose.project";
+        for volume in volumes {
+            let Some(now) = docker::found(self.docker.volume(&volume.name))? else {
+                continue;
+            };
+            let project = now["Labels"][PROJECT].as_str();
+            if let Some(project) = project.filter(|project| volume.labels[PROJECT] != *project) {
+                return taken(&volume.name, project);
+            }
+        }
+        for container in self.docker.list()? {
+            if container.label("runtipi.appurn") == Some(app) {
+                continue;
+            }
+            // One that disappears right now uses nothing.
+            let details = docker::found(self.docker.inspect(&container.id))?.unwrap_or_default();
+            let mounts = details["Mounts"].each().filter(|mount| mount["Type"] == "volume");
+            if let Some(name) = mounts.map(|mount| mount["Name"].text()).find(|name| wanted(name)) {
+                return taken(name, details["Name"].text().trim_start_matches('/'));
+            }
+        }
+        Ok(())
     }
 
     fn fill_volumes(

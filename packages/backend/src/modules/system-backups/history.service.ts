@@ -19,8 +19,16 @@ export type HostHistory = {
   run: HostBackup | null;
   schedule: HistorySchedule;
   next: number | null;
-  moments: { id: string; at: number; why: string; whole: boolean; parts: { app: string | null; at: number; complete: boolean }[] }[];
+  moments: {
+    id: string;
+    at: number;
+    why: string;
+    whole: boolean;
+    parts: { app: string | null; at: number; complete: boolean; empty: boolean }[];
+  }[];
   problem: string | null;
+  /** There is a history, and this server has lost its recovery key. */
+  locked: boolean;
   restore: HostRestore | null;
 };
 
@@ -72,12 +80,13 @@ export class HistoryService {
   }
 
   private describe(history: HostHistory) {
-    const { run, schedule, next, moments, problem, restore } = history;
+    const { run, schedule, next, moments, problem, locked, restore } = history;
     // A restore of a backup file has a page of its own.
     const back = restore && (restore.app || moments.some(({ id }) => id === restore.backup)) ? restore : null;
     return {
       available: true as const,
       problem,
+      locked,
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
       next,
       run: run && { ...running(run), addedBytes: run.size },
@@ -86,7 +95,7 @@ export class HistoryService {
         at,
         why,
         whole,
-        apps: parts.flatMap(({ app, complete }) => (app ? [{ urn: app, complete }] : [])),
+        apps: parts.flatMap(({ app, complete, empty }) => (app && !empty ? [{ urn: app, complete }] : [])),
       })),
       restore: back && {
         id: back.id,
@@ -143,6 +152,17 @@ export class HistoryService {
   async key(owner: number, { password, totpCode }: Credentials) {
     await this.auth.verifySensitiveAction(owner, password, totpCode);
     return this.host.history<{ key: string }>('/key', {});
+  }
+
+  async unlock(owner: number, { password, totpCode }: Credentials, key: string) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/unlock', { key }));
+  }
+
+  /** The old one is put aside. It takes its key and a restic program to read it. */
+  async beginNew(owner: number, { password, totpCode }: Credentials) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/new', {}));
   }
 
   browse(spot: HistorySpot) {
