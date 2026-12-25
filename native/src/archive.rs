@@ -134,6 +134,7 @@ pub struct Packer<W: Write> {
     pub bytes: u64,
     /// Directories that links lead to. Only the links themselves were added.
     pub linked: BTreeSet<PathBuf>,
+    pub uncovered: BTreeSet<PathBuf>,
 }
 
 impl<W: Write> Packer<W> {
@@ -142,6 +143,7 @@ impl<W: Write> Packer<W> {
             output,
             bytes: 0,
             linked: BTreeSet::new(),
+            uncovered: BTreeSet::new(),
         }
     }
 
@@ -183,6 +185,11 @@ impl<W: Write> Packer<W> {
         let copied = io::copy(&mut source.take(entry.size), &mut self.output)?;
         io::copy(&mut io::repeat(0).take(entry.size - copied), &mut self.output)?;
         self.output.write_all(&[0; BLOCK][..padding(entry.size)])?;
+        if entry.kind == Kind::File && !self.uncovered.is_empty() {
+            for path in entry.path.ancestors() {
+                self.uncovered.remove(path);
+            }
+        }
         self.bytes += entry.size;
         Ok(())
     }

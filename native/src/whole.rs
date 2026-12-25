@@ -1026,6 +1026,81 @@ fn a_backup_without_the_data_of_an_app_is_not_made() {
 }
 
 #[test]
+fn a_nested_disk_is_required_even_with_app_env_and_without_containers() {
+    let server = Server::new("nested");
+    server.docker.remove(&server.fake.id("notes").unwrap()).unwrap();
+    server.write("app-data/store/notes/app.env", "settings");
+    let home = server.root.join("app-data/store/notes");
+    let elsewhere = server.folder.join("mnt");
+    fs::rename(&home, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &home).unwrap();
+    server.write("app-data/store/notes/disk/page", "x");
+    crate::fake::mount(&elsewhere.join("disk"));
+    let (id, _) = server.back_up();
+    let store = Store::new(&server.root);
+    let mut good = store.read(&id).unwrap();
+    good.expires = Some(1);
+    store.save(&mut good).unwrap();
+    fs::remove_file(&home).unwrap();
+    server.write("app-data/store/notes/app.env", "settings");
+    fs::create_dir(home.join("disk")).unwrap();
+    let error = server.try_backup().unwrap_err();
+    assert!(error.contains("notes/disk"), "{error}");
+    server.backups().tidy();
+    assert!(store.of(&id).exists());
+    let confirm = error
+        .split_once("create the empty file ")
+        .unwrap()
+        .1
+        .strip_suffix(" and retry.")
+        .unwrap();
+    fs::write(confirm, "").unwrap();
+    server.try_backup().unwrap();
+    server.try_backup().unwrap();
+}
+
+#[test]
+fn populated_bind_mounts_are_remembered_but_new_empty_ones_are_allowed() {
+    let server = Server::new("binds");
+    let disk = server.root.join("app-data/store/photos/library");
+    fs::create_dir(&disk).unwrap();
+    let photos = server.fake.id("photos").unwrap();
+    server.fake.details.lock().unwrap().get_mut(&photos).unwrap()["Mounts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"Type":"bind","RW":true,"Source":disk}));
+    server.back_up();
+    fs::write(disk.join("book"), "x").unwrap();
+    server.back_up();
+    fs::remove_file(disk.join("book")).unwrap();
+    assert!(server.try_backup().unwrap_err().contains("photos/library"));
+    fs::write(disk.join("book"), "x").unwrap();
+    server.try_backup().unwrap();
+}
+
+#[test]
+fn a_nested_disk_cannot_disappear_while_packing_or_be_hidden_by_a_link() {
+    let server = Server::new("changing");
+    let disk = server.root.join("app-data/store/notes/disk");
+    server.write("app-data/store/notes/disk/page", "x");
+    crate::fake::mount(&disk);
+    let page = disk.join("page");
+    server.on_call(move |call| {
+        if call.starts_with("pg_dump ") {
+            fs::remove_file(&page).unwrap();
+        }
+    });
+    let error = server.try_backup().unwrap_err();
+    assert!(error.contains("notes/disk"), "{error}");
+    assert!(server.fake.runs("photos"));
+    server.inventory(json!([["notes", "store", "stopped"]]));
+    server.write("app-data/store/notes/disk/.orbis-skipped", "x");
+    std::os::unix::fs::symlink("../note", disk.join("link")).unwrap();
+    let error = server.try_backup().unwrap_err();
+    assert!(error.contains("notes/disk"), "{error}");
+}
+
+#[test]
 fn a_disk_that_goes_away_during_a_backup_spoils_it() {
     let server = Server::new("vanish");
     let data = server.root.join("app-data");

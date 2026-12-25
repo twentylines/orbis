@@ -504,7 +504,7 @@ impl Restorer<'_> {
         }
         let parts = PARTS.iter().chain(found.summary.media.then_some(&MEDIA));
         let mut fixed = files::mounts()?;
-        fixed.extend(backup::linked(&found.data));
+        fixed.extend(backup::linked(&found.data)?);
         for part in parts.filter(|part| !OWN.contains(part)) {
             let new = found.near.join("data").join(part);
             // Earlier versions saved a link to the media instead of the media.
