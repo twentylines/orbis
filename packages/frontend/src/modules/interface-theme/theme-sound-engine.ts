@@ -43,7 +43,7 @@ export class ThemeSoundEngine<T extends Decoded> {
 
   setTheme(value: unknown): void {
     const result = validateThemeFrameworkDocument(value);
-    if (!result.valid) throw new TypeError('Invalid theme framework document');
+    if (!result.valid) throw new TypeError('Invalid Daymoon Engine theme document');
     this.reset();
     const { assets, sounds } = structuredClone(result.document);
     for (const { event, asset: id, gain } of sounds) {

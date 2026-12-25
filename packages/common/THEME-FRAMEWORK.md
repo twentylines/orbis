@@ -1,6 +1,6 @@
-# Theme framework contract v1
+# Daymoon Engine theme contract v1
 
-The framework provides an operator catalogue, package review and account-scoped installation. Operators can preview installed packages and apply a compatible package to the workspace. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. Framework packages contain declarative layouts, settings and verified local media.
+Daymoon Engine is the Orbis theme engine. It provides an operator catalogue, package review and account-scoped installation. Operators can preview installed packages and apply a compatible package to the workspace. Existing appearance, saved preferences and cosmetic pack loading continue through the existing runtime. Theme packages contain declarative layouts, settings and verified local media.
 
 ## Entry points
 

@@ -87,9 +87,9 @@ export function FrameworkThemeStore({
   const disabled = busy || packages.busy;
   if (!entries.length && !notice && !packages.error && !packages.pending && !feedback && !confirmation) return null;
   return (
-    <section className="theme-framework-store" aria-label="Framework themes">
+    <section className="theme-framework-store" aria-label="Daymoon Engine themes">
       {entries.length && packages.data?.runtimeAvailable === false ? (
-        <p className="theme-framework-status">Applying framework themes is unavailable in this version.</p>
+        <p className="theme-framework-status">Daymoon Engine can’t apply themes in this version.</p>
       ) : null}
       {packages.error ? <InlineFeedback role="status">{packages.error.message}</InlineFeedback> : null}
       {notice ? (
