@@ -35,12 +35,11 @@ export function refuseOwnQuestions(req: Request, res: Response, next: NextFuncti
   next();
 }
 
+/** The doors of private apps keep the mark to themselves. */
 export const isBeingChecked = (host: string) => probed.has(host.toLowerCase());
 
 /** Lets another service decide about a visitor of an app. Without an answer nobody gets in. */
 export async function askForwardAuth(url: string, req: Request, res: Response) {
-  const visited = String(req.headers['x-forwarded-host']).toLowerCase();
-  if (probed.has(visited) || visited === new URL(url).host) return res.status(508).send(LEADS_BACK);
   const headers: Record<string, string> = {};
   for (const name of PASSED_ON) {
     const value = req.headers[name];

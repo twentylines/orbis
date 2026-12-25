@@ -447,7 +447,9 @@ export class AuthController {
       return res.status(302).redirect(redirectUrl.toString());
     }
     const { forwardAuthUrl } = this.config.get('userSettings');
-    if (isBeingChecked(target.host) || isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
+    // A browser never sends the cookie of another sign-in service to a Tailscale name, so Orbis decides there itself.
+    if (tailnet && isBeingChecked(target.host)) return res.status(508).send();
+    if (!tailnet && isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
     if (req.user && req.authMethod === 'forward-auth') {
       if (!privateRoute) return res.status(200).send();
       const cookie = req.cookies[FORWARD_AUTH_COOKIE_NAME];

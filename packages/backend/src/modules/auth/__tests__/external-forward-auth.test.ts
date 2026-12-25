@@ -61,10 +61,14 @@ it('asks the service about the visitor and passes its answer on', async () => {
   expect(refused.headers['set-cookie']).toEqual(['a=1', 'b=2']);
 });
 
-it('lets nobody in without an answer or when it is asked about the service itself', async () => {
+it('lets nobody in without an answer', async () => {
   expect((await visit(nobody)).status).toBe(503);
-  const itself = await visit(`${address}/verify`).set('x-forwarded-host', address.slice('http://'.length));
-  expect([itself.status, decide.mock.calls.length]).toEqual([508, 0]);
+});
+
+it('asks a service that shares its host name with the app', async () => {
+  decide.mockImplementation((_, res) => res.writeHead(401).end());
+  const visitor = await visit(`${address}/verify`).set('x-forwarded-host', address.slice('http://'.length));
+  expect([visitor.status, decide.mock.calls.length]).toEqual([401, 1]);
 });
 
 it('recognises itself under any name and behind any path, but not another Orbis', async () => {
