@@ -29,6 +29,9 @@ use crate::update;
 /// How long a change may look abandoned before whoever waits for it takes it back.
 const UNATTENDED: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 10 });
 
+const ROLLBACK_WAIT: Duration = Duration::from_secs(if cfg!(test) { 5 } else { 60 });
+const STILL_RECOVERING: &str = "Orbis is still taking back the last change. Try again in a minute.";
+
 pub const BUSY: &str = "Wait for the current update or restore to finish.";
 
 /// A stable copy of this program, so it survives whatever happens to the installed versions.
@@ -100,7 +103,11 @@ fn leave_starts(place: &Place, id: Option<&str>) -> io::Result<bool> {
 /// Its old settings come back first, but nobody waits until the proxy is well again.
 pub fn end_network_change(place: &Place, docker: &Docker, units: &dyn Units) -> io::Result<()> {
     let mut failures = 0;
+    let deadline = Instant::now() + ROLLBACK_WAIT;
     while let Some(change) = change::read(&place.state)?.filter(crate::network::is_network) {
+        if Instant::now() >= deadline {
+            return Err(refuse(STILL_RECOVERING));
+        }
         let ended = if change.only_starts() {
             let mut helpers = Vec::from_iter(change.worker.clone());
             helpers.push(watcher(&change.id));
@@ -298,7 +305,11 @@ pub fn recovered(place: &Place, units: &dyn Units, reviewed: Option<&str>) -> io
     let Some(id) = recover(place, units, reviewed)? else {
         return Ok(());
     };
+    let deadline = Instant::now() + ROLLBACK_WAIT;
     while let Some(change) = change::read(&place.state)? {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(io::ErrorKind::TimedOut, STILL_RECOVERING));
+        }
         if change.id != id {
             return Err(refuse("The change to Orbis has moved on. Choose again."));
         }

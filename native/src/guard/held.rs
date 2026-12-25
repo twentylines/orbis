@@ -137,7 +137,7 @@ impl Guard {
             let busy = || launch::at_work(units, &change).unwrap_or(false);
             files::wait_for(Duration::from_secs(60), 500, || !busy());
             if let Err(error) = launch::recovered(place, units, Some(&change.id))
-                && !anyway
+                && (!anyway || error.kind() == io::ErrorKind::TimedOut)
             {
                 return Err(error);
             }

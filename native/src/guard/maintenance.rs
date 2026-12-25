@@ -1155,6 +1155,33 @@ mod tests {
     }
 
     #[test]
+    fn a_watcher_that_never_finishes_releases_maintenance_and_power() {
+        let server = Server::new("watcher");
+        live_in(&server);
+        let guard = usual(&server);
+        let turn = Turn::take(&server.place.state, LOOK).unwrap().unwrap();
+        drop(turn.begin(Change::new("old", None, "1.0.0", json!({}))).unwrap());
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| send.send(done(&guard, uninstall())).unwrap());
+            assert!(files::wait_for(LOOK, 10, || server
+                .units
+                .runs("orbis-watch-old.service")));
+            let result = receive.recv_timeout(Duration::from_secs(10));
+            if result.is_err() {
+                server.units.active.lock().unwrap().clear();
+            }
+            let (state, message) = result.unwrap();
+            assert!(state == "failed" && message.contains("Try again"), "{message}");
+        });
+        assert!(guard.working.try_lock().is_ok());
+        let body = json!({"action":"stop-orbis","confirmation":"SHUT DOWN ORBIS"});
+        guard.control(body.as_object().unwrap()).1.unwrap()(&guard);
+        assert!(!server.fake.runs(CORE));
+        apps_untouched(&server);
+    }
+
+    #[test]
     fn uninstall_rechecks_the_change_and_jobs_before_taking_over() {
         for successor in [true, false] {
             let server = Server::new("successor");
