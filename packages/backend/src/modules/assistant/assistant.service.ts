@@ -28,7 +28,7 @@ import type {
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
 import { type Plan, planOf } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
-import { agentTools, startedAsTask, subjectOf } from '../agent-access/agent-tools';
+import { startedAsTask, subjectOf } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
 import {

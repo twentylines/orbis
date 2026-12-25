@@ -444,7 +444,7 @@ it('shows once per app what was read, short and without secrets', async () => {
   ]);
   for (const { read = '' } of looks) {
     expect(read.length).toBeLessThan(4100);
-    expect(read).toMatch(/^…[^]*last line$/);
+    expect(read).toMatch(/^…[\s\S]*last line$/);
     expect(read).not.toContain('hunter2');
   }
 });

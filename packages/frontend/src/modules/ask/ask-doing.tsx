@@ -30,10 +30,10 @@ export function AskDoing({ doing, onYes, onNo }: { doing: Doing; onYes: () => vo
       </span>
       {stage === 'asking' ? (
         <span className="ask-choices">
-          <button type="button" aria-label="Cancel" onPointerDown={(event) => event.preventDefault()} onClick={onNo}>
+          <button type="button" aria-label="Cancel" onMouseDown={(event) => event.preventDefault()} onClick={onNo}>
             <IconX size={20} aria-hidden="true" />
           </button>
-          <button type="button" data-yes="" aria-label={yes} onPointerDown={(event) => event.preventDefault()} onClick={onYes}>
+          <button type="button" data-yes="" aria-label={yes} onMouseDown={(event) => event.preventDefault()} onClick={onYes}>
             <IconCheck size={20} aria-hidden="true" />
           </button>
         </span>

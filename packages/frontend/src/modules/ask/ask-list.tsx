@@ -38,7 +38,7 @@ export function AskList({
             aria-label={[name, detail, control && (control.kind === 'switch' ? (control.on ? 'On' : 'Off') : control.on ? 'In use' : '')]
               .filter(Boolean)
               .join(', ')}
-            onPointerDown={(event) => event.preventDefault()}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onRun(index)}
           >
             <span className="ask-icon" data-fill={key === 'ask' || undefined}>
@@ -66,7 +66,7 @@ export function AskList({
           {rows.map(({ id: key, side }) => (
             <span key={key}>
               {side ? (
-                <button type="button" aria-label={side.label} onPointerDown={(event) => event.preventDefault()} onClick={side.act}>
+                <button type="button" aria-label={side.label} onMouseDown={(event) => event.preventDefault()} onClick={side.act}>
                   {side.icon}
                 </button>
               ) : null}
