@@ -465,7 +465,12 @@ function checkCompound(
         const info = partInfo(known);
         if (!info) {
           const near = suggest(value.value, Object.keys(parts));
-          report(value, `There is no part called "${value.value}".`, near ? `Did you mean "${near}"?` : 'See the list of parts in the reference.');
+          report(
+            value,
+            `There is no part called "${value.value}".`,
+            near ? `Did you mean "${near}"?` : 'See the list of parts in the reference.',
+            'compatibility',
+          );
           return null;
         }
         if (part) {
@@ -623,7 +628,7 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
     }
     if ((pages as readonly string[]).includes(known) || Object.hasOwn(modules, known)) return `[data-page="${known}"]`;
     const near = suggest(value.value, [...pages, ...Object.keys(modules)]);
-    report(value, `There is no page called "${value.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`);
+    report(value, `There is no page called "${value.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`, 'compatibility');
     return null;
   }
   const known = currentName('state', name.value, api);
@@ -639,6 +644,7 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
       allowed.length
         ? `It has ${allowed.map((state) => `[${state}]`).join(', ')}, and :hover, :active and :focus-visible.`
         : 'It has :hover, :active and :focus-visible.',
+      value ? 'error' : 'compatibility',
     );
     return null;
   }

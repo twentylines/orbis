@@ -517,3 +517,17 @@ describe('the contract', () => {
     expect(theme({ dark: { surface: '#f0f0f0' } })).toEqual([expect.stringContaining('In dark mode "ink" is hard to read')]);
   });
 });
+
+it('blocks broken manifests, required widget templates and unsafe rules even on a newer engine', () => {
+  const here = { main: 2, minor: 0 };
+  const base = JSON.parse(minimal);
+  for (const files of [
+    { 'theme.json': JSON.stringify({ ...base, version: undefined }) },
+    { 'theme.json': JSON.stringify({ ...base, id: 'orbis' }) },
+    { 'widget.json': JSON.stringify({ ...base, sizes: ['small'], data: [] }), 'template.html': '<p>{gone}</p>' },
+    { 'theme.json': minimal, 'theme.css': '@import "outside.css";' },
+  ]) {
+    const checked = checkFolder(new Map(Object.entries(files).map(([path, text]) => [path, bytes(text)])), { here });
+    expect(checked.fit.state).toBe('blocked');
+  }
+});

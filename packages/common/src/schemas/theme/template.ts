@@ -233,6 +233,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           : near
             ? `Did you mean {${near}}?`
             : 'See the list of values in the reference.',
+      list || valueInfo(value) ? 'error' : 'compatibility',
     );
     return null;
   };
@@ -341,6 +342,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           written ?? tag,
           part ? `There is no part called "${part}".` : '<part> needs a name.',
           near ? `Did you mean "${near}"?` : 'Write <part name="button">.',
+          part ? 'compatibility' : 'error',
         );
         return null;
       }
@@ -458,6 +460,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           written ?? tag,
           module ? `There is no module called "${module}".` : '<module> needs a name.',
           near ? `Did you mean "${near}"?` : 'See the list of modules in the reference.',
+          module ? 'compatibility' : 'error',
         );
         return null;
       }

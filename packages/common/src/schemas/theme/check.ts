@@ -132,13 +132,18 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     return result();
   }
   const older = manifest !== null && manifest.api < here.main;
-  const add = (found: readonly Message[]) => {
-    const errors = found.filter(({ level }) => level === 'error');
-    if (older) leftOut.push(...errors.map(({ message }) => message));
-    messages.push(...(older ? found.map((message) => ({ ...message, level: 'warning' as const })) : found));
-    return older && errors.length > 0;
+  messages.push(...checked.messages);
+  const add = (found: readonly Message[], fallback = true) => {
+    let omitted = false;
+    for (const message of found) {
+      if (older && fallback && message.compatibility) {
+        leftOut.push(message.message);
+        messages.push({ ...message, level: 'warning' });
+        omitted = true;
+      } else messages.push(message);
+    }
+    return omitted;
   };
-  add(checked.messages);
   const api = manifest?.api;
   const used = new Set<string>();
   const missing = (path: string) => {
@@ -177,7 +182,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       data: { ...(names?.data ?? within<{ type: ValueType }>(knownData, name)), ...options.data },
       lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
-    if (add(template.messages)) continue;
+    if (add(template.messages, kind === 'theme')) continue;
     if (templatesToCome.includes(name))
       note(path, 'This Orbis does not show this template yet.', 'The look of Orbis stays there. The rest of the theme works.', 'warning');
     templates[name] = template.nodes;

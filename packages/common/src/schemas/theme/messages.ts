@@ -1,7 +1,7 @@
 export type Level = 'error' | 'warning';
-export type Message = { level: Level; file: string; line: number; column: number; message: string; fix: string };
+export type Message = { level: Level; compatibility?: true; file: string; line: number; column: number; message: string; fix: string };
 export type Place = { line: number; column: number };
-export type Report = (place: Place, message: string, fix: string, level?: Level) => void;
+export type Report = (place: Place, message: string, fix: string, level?: Level | 'compatibility') => void;
 
 const most = 100;
 class TooManyProblems extends Error {}
@@ -9,13 +9,14 @@ class TooManyProblems extends Error {}
 /** Warnings beyond the limit are left out. Errors never are: the last one that fits ends the check. */
 export function createReport(file: string, messages: Message[]): Report {
   const count = { error: 0, warning: 0 };
-  return ({ line, column }, message, fix, level = 'error') => {
+  return ({ line, column }, message, fix, kind = 'error') => {
+    const level = kind === 'compatibility' ? 'error' : kind;
     if (++count[level] > most) {
       if (level === 'warning') return;
       messages.push({ level, file, line, column, message: 'There are more problems in this file.', fix: 'Fix the ones above first.' });
       throw new TooManyProblems();
     }
-    messages.push({ level, file, line, column, message, fix });
+    messages.push({ level, file, line, column, message, fix, ...(kind === 'compatibility' && { compatibility: true }) });
   };
 }
 
