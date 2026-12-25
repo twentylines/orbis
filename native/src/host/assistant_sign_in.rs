@@ -6,13 +6,17 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde_json::{Map, Value};
 
 use super::packages::refuse;
+use crate::files;
 use crate::json::Json;
 
 const MOST: u64 = 256 << 10;
+/// Two answers of the same account may renew its sign-in at the same time.
+static SAVING: Mutex<()> = Mutex::new(());
 
 /// Which parts of the file are the sign-in, and which of them the company renews.
 pub struct Kind {
@@ -107,13 +111,11 @@ impl Kind {
     fn renew(&self, saved: &Value, given: &Value, now: &Value) -> Option<Value> {
         let (before, after) = (given.pointer(self.within)?, now.pointer(self.within)?);
         let kept = |name: &&str| before.get(*name) == after.get(*name);
-        if !self.same.iter().all(kept) || !self.newer(now, given) || !self.newer(now, saved) {
+        // Whoever signed in or renewed it meanwhile has the better one.
+        if self.share(saved) != *given || !self.same.iter().all(kept) || !self.newer(now, given) {
             return None;
         }
         let mut whole = saved.clone();
-        if saved.pointer(self.within)?.get(self.same[0]) != before.get(self.same[0]) {
-            return None;
-        }
         for name in self.renewed {
             let (Some(old), new) = (before.get(*name), after.get(*name)) else {
                 continue;
@@ -144,7 +146,8 @@ impl Kind {
 /// What one program was given, until it ends.
 pub struct SignIn {
     kind: &'static Kind,
-    path: PathBuf,
+    /// The folder of the account that holds it, even if another one takes its name.
+    home: File,
     id: u32,
     group: u32,
     given: Value,
@@ -153,11 +156,18 @@ pub struct SignIn {
 
 impl SignIn {
     pub fn read(kind: &'static Kind, home: &Path, id: u32, group: u32) -> io::Result<Self> {
-        let path = home.join(kind.folder).join(kind.file);
-        let given = kind.share(&as_account(id, group, || load(&path))?);
+        let (home, saved) = as_account(id, group, || {
+            let folder = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY)
+                .open(home.join(kind.folder))?;
+            let saved = load(&within(&folder, kind.file))?;
+            Ok((folder, saved))
+        })?;
+        let given = kind.share(&saved);
         Ok(Self {
             kind,
-            path,
+            home,
             id,
             group,
             given,
@@ -191,12 +201,18 @@ impl SignIn {
         if now == self.given {
             return Ok(false);
         }
+        let _one = files::locked(&SAVING);
+        let path = within(&self.home, self.kind.file);
         let saved = as_account(self.id, self.group, || {
-            let Some(whole) = self.kind.renew(&load(&self.path)?, &self.given, &now) else {
+            let before = load(&path)?;
+            let Some(whole) = self.kind.renew(&before, &self.given, &now) else {
                 return Ok(false);
             };
-            replace(&self.path, &whole)?;
-            Ok(true)
+            let saved = replace(&path, &whole, || load(&path).is_ok_and(|now| now == before))?;
+            if saved {
+                self.home.sync_all()?;
+            }
+            Ok(saved)
         })?;
         if saved {
             self.given = now;
@@ -213,7 +229,15 @@ impl Drop for SignIn {
     }
 }
 
-fn replace(path: &Path, whole: &Value) -> io::Result<()> {
+/// A file in a folder that is open, wherever that folder is now.
+fn within(folder: &File, name: &str) -> PathBuf {
+    Path::new("/proc/self/fd")
+        .join(folder.as_raw_fd().to_string())
+        .join(name)
+}
+
+/// Says whether it was replaced. `same` is asked last, just before.
+fn replace(path: &Path, whole: &Value, same: impl Fn() -> bool) -> io::Result<bool> {
     let mode = fs::symlink_metadata(path)?.permissions().mode() & 0o700;
     let fresh = path.with_file_name(format!(".orbis-{}", crate::guard::identifier()));
     let written = (|| {
@@ -224,9 +248,13 @@ fn replace(path: &Path, whole: &Value) -> io::Result<()> {
             .open(&fresh)?;
         file.write_all(whole.to_string().as_bytes())?;
         file.sync_all()?;
-        fs::rename(&fresh, path)
+        if same() {
+            fs::rename(&fresh, path)?;
+            return Ok(true);
+        }
+        Ok(false)
     })();
-    if written.is_err() {
+    if !matches!(written, Ok(true)) {
         let _ = fs::remove_file(&fresh);
     }
     written
@@ -321,6 +349,45 @@ mod tests {
         fs::write(&copy, codex("b", 25).to_string()).unwrap();
         drop(one);
         assert_eq!(at(&path), codex("b", 25));
+    }
+
+    #[test]
+    fn of_two_renewals_at_once_the_first_one_stays() {
+        let root = Folder::new("sign-in-two");
+        for round in 0..20 {
+            let (mut one, path, copy) = sign_in(&root, &CLAUDE, &claude("a", 10));
+            let mut other = SignIn::read(&CLAUDE, &root, 1000, 1000).unwrap();
+            let second = root.join("locked-too");
+            fs::create_dir_all(&second).unwrap();
+            other.watch(File::open(&second).unwrap().into());
+            fs::write(&copy, claude("b", 20).to_string()).unwrap();
+            fs::write(second.join(CLAUDE.file), claude("c", 30).to_string()).unwrap();
+            let (first, last) = std::thread::scope(|scope| {
+                let first = scope.spawn(|| one.take_back().unwrap());
+                let last = other.take_back().unwrap();
+                (first.join().unwrap(), last)
+            });
+            assert!(first != last, "round {round}");
+            assert_eq!(at(&path), if first { claude("b", 20) } else { claude("c", 30) });
+            assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
+    fn a_sign_in_of_somebody_else_meanwhile_stays() {
+        let root = Folder::new("sign-in-other");
+        let mut plain = claude("a", 10);
+        plain["claudeAiOauth"].as_object_mut().unwrap().remove("accountUuid");
+        let (mut one, path, copy) = sign_in(&root, &CLAUDE, &plain);
+        let mut other = plain.clone();
+        other["claudeAiOauth"]["refreshToken"] = json!(token("z"));
+        fs::write(&path, other.to_string()).unwrap();
+        let mut renewed = plain.clone();
+        renewed["claudeAiOauth"]["accessToken"] = json!(token("b"));
+        renewed["claudeAiOauth"]["expiresAt"] = json!(20);
+        fs::write(&copy, renewed.to_string()).unwrap();
+        assert!(!one.take_back().unwrap());
+        assert_eq!(at(&path), other);
     }
 
     #[test]

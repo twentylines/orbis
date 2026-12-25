@@ -2,20 +2,23 @@
 //!
 //! The program has a network of its own that leads nowhere. It hands its one listener to the Host, which answers here.
 
+use std::collections::HashMap;
 use std::io::{self, Write};
 use std::net::{IpAddr, Shutdown, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::fd::AsRawFd;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::packages::refuse;
+use crate::files;
 use crate::http::{Deadline, Request, Response, tunnel};
 
 pub const INSIDE: &str = "127.0.0.1:4070";
 const TOOLS: &str = "/api/mcp";
 const AT_ONCE: usize = 24;
 const QUESTION: usize = 4 << 20;
+/// No answer takes longer.
+const IDLE: Duration = Duration::from_secs(600);
 
 pub struct Ways {
     pub names: &'static [&'static str],
@@ -25,46 +28,77 @@ pub struct Ways {
     pub reach: fn(&str) -> io::Result<TcpStream>,
 }
 
-/// Open until it is dropped.
-pub struct Gate(TcpListener);
+/// Everything that is connected through a gate, so that it can be cut from outside.
+#[derive(Default)]
+struct Lines {
+    closed: bool,
+    next: usize,
+    open: HashMap<usize, TcpStream>,
+}
+
+struct Line<'a>(&'a Mutex<Lines>, usize);
+
+impl<'a> Line<'a> {
+    fn hold(lines: &'a Mutex<Lines>, stream: &TcpStream) -> io::Result<Self> {
+        let mut all = files::locked(lines);
+        if all.closed || all.open.len() >= AT_ONCE * 2 {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        let number = all.next;
+        all.next += 1;
+        all.open.insert(number, stream.try_clone()?);
+        Ok(Self(lines, number))
+    }
+}
+
+impl Drop for Line<'_> {
+    fn drop(&mut self) {
+        files::locked(self.0).open.remove(&self.1);
+    }
+}
+
+/// Open until it is dropped. Then everything that went through it ends too.
+pub struct Gate(TcpListener, Arc<Mutex<Lines>>);
 
 impl Gate {
     pub fn open(listener: TcpListener, ways: Ways) -> io::Result<Self> {
         let outside = listener.try_clone()?;
-        let (ways, open) = (Arc::new(ways), Arc::new(AtomicUsize::new(0)));
+        let lines = Arc::<Mutex<Lines>>::default();
+        let (ways, all) = (Arc::new(ways), lines.clone());
         std::thread::spawn(move || {
             while let Ok((stream, _)) = outside.accept() {
-                if open.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
-                    open.fetch_sub(1, Ordering::SeqCst);
-                    continue;
-                }
-                let (ways, open) = (ways.clone(), open.clone());
+                let (ways, lines) = (ways.clone(), all.clone());
                 std::thread::spawn(move || {
-                    let _ = ways.pass(stream);
-                    open.fetch_sub(1, Ordering::SeqCst);
+                    let _line = Line::hold(&lines, &stream)?;
+                    ways.pass(stream, &lines)
                 });
             }
         });
-        Ok(Self(listener))
+        Ok(Self(listener, lines))
     }
 }
 
 impl Drop for Gate {
     fn drop(&mut self) {
         unsafe { libc::shutdown(self.0.as_raw_fd(), libc::SHUT_RDWR) };
+        let mut lines = files::locked(&self.1);
+        lines.closed = true;
+        for stream in lines.open.values() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
     }
 }
 
 impl Ways {
-    fn pass(&self, mut stream: TcpStream) -> io::Result<()> {
+    fn pass(&self, mut stream: TcpStream, lines: &Mutex<Lines>) -> io::Result<()> {
         let deadline = Instant::now() + Duration::from_secs(30);
         stream.limit(Duration::from_secs(30))?;
         let mut start = [0; 1];
         stream.peek(&mut start)?;
         let answer = if start == *b"C" {
-            self.lead(&mut stream, deadline)
+            self.lead(&mut stream, lines, deadline)
         } else {
-            self.ask(&mut stream, deadline)
+            self.ask(&mut stream, lines, deadline)
         };
         answer.or_else(|error| {
             let status = if error.kind() == io::ErrorKind::PermissionDenied {
@@ -76,19 +110,20 @@ impl Ways {
         })
     }
 
-    fn lead(&self, stream: &mut TcpStream, deadline: Instant) -> io::Result<()> {
+    fn lead(&self, stream: &mut TcpStream, lines: &Mutex<Lines>, deadline: Instant) -> io::Result<()> {
         let target = tunnel(stream, deadline)?;
         let name = target.strip_suffix(":443").unwrap_or_default();
         if !self.names.contains(&name) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let company = (self.reach)(name)?;
+        let _line = Line::hold(lines, &company)?;
         stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
         relay(stream, &company)
     }
 
     /// One request with one answer, and only to the tools. Whatever else Orbis offers does not exist here.
-    fn ask(&self, stream: &mut TcpStream, deadline: Instant) -> io::Result<()> {
+    fn ask(&self, stream: &mut TcpStream, lines: &Mutex<Lines>, deadline: Instant) -> io::Result<()> {
         const KEPT: [&str; 5] = [
             "accept",
             "content-type",
@@ -115,6 +150,7 @@ impl Ways {
         head.push_str("\r\n");
         let address = self.orbis.to_socket_addrs()?.next().ok_or(io::ErrorKind::NotFound)?;
         let mut orbis = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+        let _line = Line::hold(lines, &orbis)?;
         orbis.write_all(&[head.as_bytes(), &request.body].concat())?;
         orbis.set_read_timeout(Some(Duration::from_secs(120)))?;
         // From here on an error is only the end of the answer.
@@ -125,8 +161,8 @@ impl Ways {
 
 fn relay(inside: &TcpStream, outside: &TcpStream) -> io::Result<()> {
     for stream in [inside, outside] {
-        stream.set_read_timeout(None)?;
-        stream.set_write_timeout(None)?;
+        stream.set_read_timeout(Some(IDLE))?;
+        stream.set_write_timeout(Some(IDLE))?;
     }
     std::thread::scope(|scope| {
         scope.spawn(|| carry(outside, inside));
@@ -270,6 +306,35 @@ mod tests {
 
         drop(gate);
         assert!(TcpStream::connect(&address).is_err());
+    }
+
+    #[test]
+    fn cuts_every_open_line_when_it_closes() {
+        let (outside, there) = listener();
+        static THERE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        THERE.set(there).unwrap();
+        let (listener, address) = listener();
+        let reach = |_: &str| TcpStream::connect(THERE.get().unwrap());
+        let gate = Gate::open(
+            listener,
+            Ways {
+                reach,
+                ..ways(String::new())
+            },
+        )
+        .unwrap();
+        let mut program = say(&address, "CONNECT api.example:443 HTTP/1.1\r\nHost: x\r\n\r\n");
+        let (mut company, _) = outside.accept().unwrap();
+        program.read_exact(&mut [0; 39]).unwrap();
+        // The program hangs up, but the company never does.
+        drop(program);
+        assert_eq!(company.read(&mut [0; 8]).unwrap(), 0);
+        let lines = gate.1.clone();
+        assert_eq!(files::locked(&lines).open.len(), 2);
+        drop(gate);
+        assert!(files::wait_for(Duration::from_secs(5), 20, || {
+            files::locked(&lines).open.is_empty() && Arc::strong_count(&lines) == 1
+        }));
     }
 
     #[test]

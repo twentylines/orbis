@@ -10,7 +10,7 @@ use std::io::{self, Read, Write};
 use std::mem::ManuallyDrop;
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -36,6 +36,8 @@ const LONGEST: Duration = Duration::from_secs(600);
 /// A tool of Orbis may wait 45 seconds, and a model may think for a while before it says anything.
 const SILENCE: Duration = Duration::from_secs(150);
 const LINE: usize = 8 << 20;
+/// The programs have about 300 MB.
+const LARGEST: u64 = 2 << 30;
 const LOCKED: &str = "orbis-assistant-locked";
 const HOME: &str = "/tmp/home";
 const NETWORK: &str = "/proc/self/ns/net";
@@ -224,6 +226,16 @@ fn find(program: &Program, account: &Account, system: &[PathBuf]) -> Option<Path
         .filter(|path| plain_path(path))
 }
 
+fn regular(path: &Path) -> io::Result<File> {
+    let file = File::options().read(true).custom_flags(libc::O_NONBLOCK).open(path)?;
+    let info = file.metadata()?;
+    if info.is_file() && info.len() <= LARGEST {
+        Ok(file)
+    } else {
+        Err(refuse("This AI program is not a normal file."))
+    }
+}
+
 /// One installation of a program, as it was when it was looked at.
 #[derive(Clone, PartialEq)]
 struct Installed {
@@ -333,7 +345,7 @@ impl Drop for Turn<'_> {
 
 /// What the program should do once it is locked in. It arrives as its input, where no other account can read it.
 struct Job {
-    file: Installed,
+    file: PathBuf,
     arguments: Vec<String>,
     /// Where the key works. It never reaches the program itself.
     orbis: String,
@@ -347,7 +359,6 @@ struct Running {
     child: Child,
     unit: String,
     own: bool,
-    file: Installed,
     _gate: Option<Gate>,
     sign_in: SignIn,
 }
@@ -537,13 +548,15 @@ fn ready(descriptors: [RawFd; 3], limit: Duration) -> [bool; 3] {
 }
 
 type Known = HashMap<String, (Instant, &'static str, String)>;
-type Chosen = (&'static Program, Account, Installed);
 
 pub struct Assistant {
     /// How this program is started again to lock the other one in.
     work: Vec<String>,
     accounts: PathBuf,
     folders: Vec<PathBuf>,
+    /// The programs that may start, where no account can change them any more.
+    copies: PathBuf,
+    copying: Mutex<()>,
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
@@ -563,6 +576,8 @@ impl Assistant {
             folders: ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.linuxbrew/bin"]
                 .map(PathBuf::from)
                 .into(),
+            copies: config.state.join("assistant"),
+            copying: Mutex::default(),
             own: false,
             address: Box::new(move || {
                 let proxy = crate::docker::Docker::context(&context)
@@ -631,7 +646,7 @@ impl Assistant {
         {
             return Ok(known.clone());
         }
-        let mut file = File::open(&path)?;
+        let mut file = regular(&path)?;
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
         let mut chunk = vec![0; 1 << 20];
         loop {
@@ -657,7 +672,7 @@ impl Assistant {
     pub fn signed_in(&self, body: &Value) -> io::Result<Value> {
         let id = body["program"].text();
         let (program, account, file) = self.approved(body)?;
-        let key = format!("{id} {}", file.hash);
+        let key = format!("{id} {}", body["sha256"].text());
         let known = files::locked(&self.known).get(&key).cloned();
         let (state, reason) = match known {
             Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
@@ -676,7 +691,7 @@ impl Assistant {
         Ok(json!({ "state": state, "reason": reason }))
     }
 
-    fn check(&self, program: &Program, account: &Account, file: Installed) -> io::Result<(&'static str, String)> {
+    fn check(&self, program: &Program, account: &Account, file: PathBuf) -> io::Result<(&'static str, String)> {
         let mut running = self.start(
             program,
             account,
@@ -729,7 +744,7 @@ impl Assistant {
             format!("TemporaryFileSystem=/:ro,noexec /tmp:{OPEN}"),
             format!(
                 "BindReadOnlyPaths={own} {}:{inside} {} -{}",
-                job.file.path.display(),
+                job.file.display(),
                 needed().join(" "),
                 PUBLIC.join(" -")
             ),
@@ -794,7 +809,6 @@ impl Assistant {
             child,
             unit,
             own: self.own,
-            file: job.file,
             _gate: None,
             sign_in,
         };
@@ -821,7 +835,7 @@ impl Assistant {
     }
 
     /// Finds what was asked for again, because it may be gone since the list was shown.
-    fn chosen(&self, id: &str) -> io::Result<Chosen> {
+    fn chosen(&self, id: &str) -> io::Result<(&'static Program, Account, Installed)> {
         let missing = || refuse("This AI program is no longer on the server.");
         let (program, name) = id.split_once(':').ok_or_else(missing)?;
         let program = PROGRAMS.into_iter().find(|one| one.id == program).ok_or_else(missing)?;
@@ -834,12 +848,46 @@ impl Assistant {
     }
 
     /// Only exactly the program that Core has checked is ever started.
-    fn approved(&self, body: &Value) -> io::Result<Chosen> {
-        let chosen = self.chosen(body["program"].text())?;
-        if chosen.2.hash != body["sha256"].text() {
-            return Err(refuse("This AI program was changed meanwhile. Try again."));
+    fn approved(&self, body: &Value) -> io::Result<(&'static Program, Account, PathBuf)> {
+        let (program, account, found) = self.chosen(body["program"].text())?;
+        let changed = || refuse("This AI program was changed meanwhile. Try again.");
+        if found.hash != body["sha256"].text() {
+            return Err(changed());
         }
-        Ok(chosen)
+        let _one = files::locked(&self.copying);
+        let copy = self.copies.join(format!("{}-{}", program.id, found.hash));
+        let whole = || self.hashed(copy.clone()).is_ok_and(|file| file.hash == found.hash);
+        if !whole() {
+            files::directory(&self.copies, 0o700)?;
+            self.forget(program.id);
+            let fresh = copy.with_extension("new");
+            let mut file = File::options().write(true).create_new(true).mode(0o600).open(&fresh)?;
+            io::copy(&mut regular(&found.path)?.take(LARGEST), &mut file)?;
+            file.set_permissions(fs::Permissions::from_mode(0o555))?;
+            drop(file);
+            fs::rename(&fresh, &copy)?;
+            if !whole() {
+                self.forget(program.id);
+                return Err(changed());
+            }
+        }
+        Ok((program, account, copy))
+    }
+
+    /// A copy that is in use stays until its program ends.
+    fn forget(&self, program: &str) {
+        for path in children(&self.copies) {
+            if path.to_string_lossy().contains(&format!("/{program}-")) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
+    /// Frees the space of programs that nobody uses any more.
+    pub fn clear(&self) -> Value {
+        let _one = files::locked(&self.copying);
+        PROGRAMS.iter().for_each(|program| self.forget(program.id));
+        json!({ "cleared": true })
     }
 
     /// Passes the answer on while it is made. It ends with the connection of whoever asked.
@@ -849,7 +897,7 @@ impl Assistant {
             return Err(refuse("Two answers are being written already. Wait for one of them."));
         }
         let (program, account, file) = self.approved(body)?;
-        let known = format!("{} {}", body["program"].text(), file.hash);
+        let known = format!("{} {}", body["program"].text(), body["sha256"].text());
         let job = Job {
             file,
             arguments: program.arguments(),
@@ -920,12 +968,6 @@ impl Assistant {
             for line in lines {
                 if !locked {
                     locked = line.contains(LOCKED);
-                    if locked && stamp(&running.file.path).ok() != Some(running.file.stamp) {
-                        return Ok(Some((
-                            "blocked",
-                            "The program was changed while it started.".to_owned(),
-                        )));
-                    }
                     continue;
                 }
                 let Ok(line) = serde_json::from_str::<Value>(&line) else {
@@ -1026,7 +1068,7 @@ fn holds(file: &Path, outside: &str) -> Result<(), String> {
     for place in ["/tmp", "/dev/shm", HOME].map(Path::new) {
         let attempt = place.join(".orbis-attempt");
         let written = fs::write(&attempt, b"#!/none\n")
-            .and_then(|()| fs::set_permissions(&attempt, std::os::unix::fs::PermissionsExt::from_mode(0o700)));
+            .and_then(|()| fs::set_permissions(&attempt, PermissionsExt::from_mode(0o700)));
         if written.is_err() {
             continue;
         }
@@ -1174,6 +1216,8 @@ mod tests {
             work: [itself].into_iter().chain(enter).collect(),
             accounts: root.join("passwd"),
             folders: Vec::new(),
+            copies: root.join("copies"),
+            copying: Mutex::default(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
             reach: |_| Err(io::ErrorKind::NotFound.into()),
@@ -1314,6 +1358,52 @@ mod tests {
         assert!(refused.contains("was changed"), "{refused}");
     }
 
+    #[test]
+    fn starts_only_a_copy_that_no_account_can_change() {
+        let root = Folder::new("assistant-copy");
+        let (assistant, home) = person(&root);
+        if unsafe { libc::geteuid() } < 1000 {
+            return;
+        }
+        let file = home.join(".local/bin/claude");
+        let install = |text: &[u8]| {
+            let fresh = home.join("fresh");
+            fs::write(&fresh, text).unwrap();
+            fs::set_permissions(&fresh, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::rename(&fresh, &file).unwrap();
+            let found = assistant.identify(&json!({ "program": "claude:anna" })).unwrap();
+            json!({ "program": "claude:anna", "sha256": found["sha256"] })
+        };
+        let first = install(b"\x7fELF one");
+        let (.., copy) = assistant.approved(&first).unwrap();
+        assert_eq!(fs::read(&copy).unwrap(), b"\x7fELF one");
+        fs::write(&file, b"\x7fELF bad").unwrap();
+        assert!(assistant.approved(&first).is_err());
+        assert_eq!(fs::read(&copy).unwrap(), b"\x7fELF one");
+
+        let second = install(b"\x7fELF two");
+        // Changed after it was looked at, so the copy is not what was approved.
+        let known = files::locked(&assistant.hashed).get(&file).cloned().unwrap();
+        fs::write(&file, b"\x7fELF bad").unwrap();
+        let stamp = stamp(&file).unwrap();
+        files::locked(&assistant.hashed).insert(file.clone(), Installed { stamp, ..known });
+        let refused = assistant.approved(&second).err().unwrap().to_string();
+        assert!(refused.contains("was changed"), "{refused}");
+        assert!(children(&assistant.copies).is_empty());
+
+        let third = install(b"\x7fELF three");
+        let (.., copy) = assistant.approved(&third).unwrap();
+        fs::remove_file(&copy).unwrap();
+        fs::write(&copy, b"\x7fELF cut").unwrap();
+        assert_eq!(
+            fs::read(assistant.approved(&third).unwrap().2).unwrap(),
+            b"\x7fELF three"
+        );
+        assert_eq!(children(&assistant.copies).len(), 1);
+        assistant.clear();
+        assert!(children(&assistant.copies).is_empty());
+    }
+
     /// Asks a program that is really installed: `ASK=claude ADDRESS=127.0.0.1:3000 QUESTION=…`, with `--ignored`.
     #[test]
     #[ignore = "uses the AI account of this person"]
@@ -1377,7 +1467,6 @@ mod tests {
 
     #[test]
     fn finds_only_programs_that_are_safe_to_run() {
-        use std::os::unix::fs::PermissionsExt;
         let root = Folder::new("assistant-find");
         let (assistant, home) = person(&root);
         let people = accounts(&assistant.accounts);
