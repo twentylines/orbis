@@ -6,6 +6,7 @@ mod packagekit;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -27,6 +28,8 @@ const MOST: usize = 1000;
 const REVIEW: u64 = 15 * 60;
 const OUTPUT: u64 = 48 << 10;
 const RESTART: &str = "/run/orbis-package-reboot-required";
+/// Building a graphics driver for a new kernel takes minutes. Nothing should take this long.
+const PATIENCE: Duration = Duration::from_secs(20 * 60);
 const SMART: &str = "smartmontools";
 
 const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
@@ -206,6 +209,45 @@ pub fn restart_needed() -> bool {
     ["/run/reboot-required", RESTART]
         .iter()
         .any(|path| Path::new(path).exists())
+}
+
+/// Which other program changes packages now. Starting next to it only leads to an error about a lock.
+fn at_work(root: &Path) -> Option<&'static str> {
+    let akmods = fs::File::open(root.join("run/akmods/akmods.lock"));
+    if akmods.is_ok_and(|file| {
+        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0;
+        taken && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+    }) {
+        return Some("This server is building drivers for a new kernel.");
+    }
+    let locks = [
+        "var/lib/dpkg/lock-frontend",
+        "var/lib/dpkg/lock",
+        "var/lib/apt/lists/lock",
+        "usr/lib/sysimage/rpm/.rpm.lock",
+        "var/lib/rpm/.rpm.lock",
+        "var/lib/dnf/system-repo.lock",
+    ];
+    locks
+        .iter()
+        .any(|path| crate::power::record_locked(&root.join(path)))
+        .then_some("Another program is installing or updating packages.")
+}
+
+fn wait_for_others(root: &Path, limit: Duration, pause: Duration, say: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let start = std::time::Instant::now();
+    let mut said = None;
+    while let Some(reason) = at_work(root) {
+        if start.elapsed() >= limit {
+            return Err(refuse(format!("{reason} It has not finished, so nothing was changed.")));
+        }
+        if said != Some(reason) {
+            say(&format!("{reason} Waiting for it to finish."));
+            said = Some(reason);
+        }
+        std::thread::sleep(pause);
+    }
+    Ok(())
 }
 
 fn list(system: &System, manager: Manager) -> io::Result<Vec<Value>> {
@@ -415,7 +457,7 @@ impl Packages {
         json!({
             "id": job["id"], "state": job["state"], "createdAt": job["createdAt"], "startedAt": job["startedAt"],
             "finishedAt": job["finishedAt"], "message": job["message"], "exitCode": job["exitCode"],
-            "operationCount": job["operationCount"],
+            "operationCount": job["operationCount"], "untouched": job["untouched"] == true,
             "output": self.output(job["id"].text()).unwrap_or_default(),
         })
     }
@@ -658,6 +700,8 @@ impl Packages {
             ))),
         };
         let long = Duration::from_secs(6 * 3600);
+        job["untouched"] = true.into();
+        wait_for_others(Path::new("/"), PATIENCE, Duration::from_secs(5), &mut say)?;
         match job["kind"].as_str() {
             Some("setup") => {
                 let Some(command) = system.missing_tool() else {
@@ -693,7 +737,10 @@ impl Packages {
                         "The available packages changed since the review. Review them again.",
                     ));
                 }
-                match system.manager()? {
+                let manager = system.manager()?;
+                job["untouched"] = false.into();
+                self.write("package-job.json", job)?;
+                match manager {
                     Manager::Apt => done(
                         self.run(&apt::commands(&checked), log, long)?,
                         "System packages installed.",
@@ -749,6 +796,45 @@ mod tests {
         let start = std::time::Instant::now();
         let rows = list(&system, system.manager().unwrap()).unwrap();
         println!("{} {} updates in {:?}", automatic(), rows.len(), start.elapsed());
+    }
+
+    #[test]
+    fn waits_for_other_package_managers_but_not_forever() {
+        let root = crate::fake::Folder::new("others");
+        let lock = root.join("run/akmods/akmods.lock");
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let mut lines = Vec::new();
+        let short = Duration::from_millis(5);
+        let mut wait = |limit| wait_for_others(&root, limit, short, &mut |line: &str| lines.push(line.to_owned()));
+        wait(Duration::ZERO).unwrap();
+        let held = File::create(&lock).unwrap();
+        wait(Duration::ZERO).unwrap();
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let error = wait(Duration::from_millis(20)).unwrap_err().to_string();
+        assert!(
+            error.contains("building drivers") && error.contains("nothing was changed"),
+            "{error}"
+        );
+        let builder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+        });
+        wait(Duration::from_secs(10)).unwrap();
+        builder.join().unwrap();
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn a_failure_on_record_stops_nothing() {
+        let root = crate::fake::Folder::new("record");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = Packages::new(&root, "/bin/true".into(), Box::new(crate::systemd::Systemd));
+        let job =
+            json!({ "id": crate::guard::identifier(), "state": "failed", "createdAt": 1.0, "message": "Locked." });
+        packages.write("package-job.json", &job).unwrap();
+        assert!(!packages.busy());
+        packages.require_free().unwrap();
+        assert_eq!(packages.status().unwrap()["job"]["untouched"], false);
     }
 
     #[test]

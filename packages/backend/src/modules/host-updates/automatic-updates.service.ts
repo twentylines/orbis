@@ -847,6 +847,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       const reason = own && job?.message ? ` ${spoken(job.message)}` : '';
       if (refreshing)
         return settle('failed', `Nothing was installed. The package lists could not be refreshed.${reason} Orbis tries again tomorrow.`);
+      if (own && job?.untouched) return settle('failed', `Nothing was installed.${reason} Orbis tries again tomorrow.`);
       return settle('interrupted', `The scheduled system update did not finish.${reason} Check Updates, then turn this on again.`, true);
     }
     if (job.state !== 'complete') return true;
@@ -866,8 +867,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       if (!(await this.systemIdle())) return wait();
       const inventory = await this.host.packages();
       if (!this.systemReady()) return true;
+      if (!inventory.available) throw new ServiceUnavailableException(inventory.reason ?? 'The available updates could not be read.');
       if (
-        !inventory.available ||
         inventory.fullUpgradeOnly ||
         inventory.truncated ||
         !Array.isArray(inventory.packages) ||

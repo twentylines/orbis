@@ -462,31 +462,32 @@ pub fn start_waiting_apps(docker: &Docker, units: &dyn Units, state: &Path) -> b
 
 /// True only when a package manager is certainly working. Uncertainty never blocks power.
 pub fn packages_active(units: &dyn Units, root: &Path) -> bool {
-    let locked = |path: &str| {
-        let Ok(file) = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(root.join(path))
-        else {
-            return false;
-        };
-        let mut lock: libc::flock = unsafe { std::mem::zeroed() };
-        lock.l_type = libc::F_WRLCK as _;
-        lock.l_whence = libc::SEEK_SET as _;
-        let descriptor = std::os::fd::AsRawFd::as_raw_fd(&file);
-        unsafe { libc::fcntl(descriptor, libc::F_GETLK, &mut lock) == 0 && i32::from(lock.l_type) != libc::F_UNLCK }
-    };
-    [
+    let locks = [
         "var/lib/dpkg/lock-frontend",
         "var/lib/dpkg/lock",
         "usr/lib/sysimage/rpm/.rpm.lock",
         "var/lib/rpm/.rpm.lock",
-    ]
-    .into_iter()
-    .any(locked)
+    ];
+    locks.into_iter().any(|path| record_locked(&root.join(path)))
         || root.join("var/lib/pacman/db.lck").exists()
         || units.busy("orbis-package-*.service")
+}
+
+/// Whether another program has a lock on this file, as package managers take it.
+pub fn record_locked(path: &Path) -> bool {
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    else {
+        return false;
+    };
+    let mut lock: libc::flock = unsafe { std::mem::zeroed() };
+    lock.l_type = libc::F_WRLCK as _;
+    lock.l_whence = libc::SEEK_SET as _;
+    let descriptor = std::os::fd::AsRawFd::as_raw_fd(&file);
+    unsafe { libc::fcntl(descriptor, libc::F_GETLK, &mut lock) == 0 && i32::from(lock.l_type) != libc::F_UNLCK }
 }
 
 #[cfg(test)]

@@ -161,6 +161,8 @@ type HostPackageJob = {
   exitCode?: number;
   rebootRequired?: boolean;
   operationCount?: number;
+  /** It ended before it changed any package. */
+  untouched?: boolean;
   output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
 };
 

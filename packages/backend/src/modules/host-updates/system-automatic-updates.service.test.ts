@@ -404,6 +404,16 @@ describe('opt-in scheduled system updates', () => {
     expect(host.packageRefresh).toHaveBeenCalledTimes(1);
     expect(host.packageApply).toHaveBeenCalledTimes(step === 'apply' ? 1 : 0);
   });
+  it('names the reason when the updates cannot be listed', async () => {
+    await ready();
+    await automatic.tick();
+    host.packages.mockResolvedValue({ available: false, reason: 'The PackageKit service on this server does not answer.' });
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: expect.stringContaining('PackageKit service on this server does not answer.') },
+    });
+  });
   it('stops after an installation that failed and names the reason', async () => {
     await ready();
     await automatic.tick();
@@ -413,6 +423,21 @@ describe('opt-in scheduled system updates', () => {
     expect(await automatic.readSystem()).toMatchObject({
       settings: { enabled: false },
       pauseReason: expect.stringContaining('No space left on device.'),
+    });
+  });
+  it('keeps the schedule when an installation ended before it changed anything, and ignores an older failure', async () => {
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'failed', message: 'Failed to acquire system repo lock' } });
+    await ready();
+    await automatic.tick();
+    expect(host.packageRefresh).toHaveBeenCalledTimes(1);
+    host.packageJob.mockResolvedValue({ job: { id: refreshId, kind: 'refresh', state: 'complete' } });
+    await automatic.tick();
+    const message = 'This server is building drivers for a new kernel. It has not finished, so nothing was changed.';
+    host.packageJob.mockResolvedValue({ job: { id: installId, state: 'failed', message, untouched: true } });
+    await automatic.tick();
+    expect(await automatic.readSystem()).toMatchObject({
+      settings: { enabled: true },
+      lastAttempt: { state: 'failed', message: expect.stringContaining(message) },
     });
   });
   it('waits while Orbis updates itself, installs afterwards, and gives up for the day after an hour', async () => {
