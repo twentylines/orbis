@@ -59,6 +59,7 @@ type Open = {
   children: TemplateNode[];
   finish: (children: TemplateNode[]) => TemplateNode | null;
   control: boolean;
+  progress?: boolean;
   repeat?: string;
   seconds?: number;
   nodes: number;
@@ -437,6 +438,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       }
       return {
         control: Boolean(partRules.control),
+        progress: part === 'progress',
         finish: (children) => ({
           type: 'part',
           name: part as PartName,
@@ -447,6 +449,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           children,
         }),
       };
+    }
+
+    if ((tag.name === 'module' || tag.name === 'slot') && stack.some(({ progress }) => progress)) {
+      report(tag, 'A progress bar cannot show a module or slot.', 'Move it outside the progress bar.');
+      return null;
     }
 
     if (tag.name === 'module') {

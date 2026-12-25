@@ -86,11 +86,8 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
 /** Draws a template that was checked and filled in before. It adds no markup of its own and never sees the author's text as HTML. */
 export function TemplateView({ nodes, host }: { nodes: readonly ViewNode[]; host: TemplateHost }) {
   const scenes = host.scenes ? nodes.filter((node) => node.type === 'scene') : [];
-  return nodes.map((node, index) => {
+  return nodes.map((node) => {
     if (scenes.length && node.type === 'scene') return node === scenes[0] ? <Fragment key="scenes">{host.scenes?.(scenes)}</Fragment> : null;
-    return (
-      // biome-ignore lint/suspicious/noArrayIndexKey: A template keeps its shape, and its entries have no identity.
-      <Fragment key={index}>{draw(node, host)}</Fragment>
-    );
+    return <Fragment key={node.key}>{draw(node, host)}</Fragment>;
   });
 }

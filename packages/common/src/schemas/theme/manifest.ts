@@ -37,6 +37,7 @@ export type Presentation = {
     ? (typeof choices)[Name]['values'][number] | Partial<Record<PageName, (typeof choices)[Name]['values'][number]>>
     : (typeof choices)[Name]['values'][number];
 };
+export type View = { on?: 'desktop' | 'phone'; mode?: 'light' | 'dark' };
 export type Change = { version: string; date: string; notes: string };
 export type Description = {
   /** The main number of the engine it was made for. */
@@ -49,7 +50,14 @@ export type Description = {
   licence?: string;
   description?: string;
   website?: string;
+  /** Where its files are developed. */
+  repository?: string;
+  icon?: string;
+  category?: string;
+  keywords?: string[];
   screenshots: string[];
+  /** What a screenshot shows, by its path. Only those that say so. */
+  views?: Record<string, View>;
   changes: Change[];
 };
 export type ThemeManifest = Description & {
@@ -68,7 +76,23 @@ export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
 export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource; attention?: AttentionRule[] };
 
-const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
+const describing = [
+  '$schema',
+  'api',
+  'id',
+  'name',
+  'version',
+  'author',
+  'licence',
+  'description',
+  'website',
+  'repository',
+  'icon',
+  'category',
+  'keywords',
+  'screenshots',
+  'changes',
+];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
   widget: [...describing, 'sizes', 'data', 'source', 'attention'],
@@ -149,8 +173,15 @@ function readManifest(
   const version = text('version', 60, true);
   if (version && !parseVersion(version))
     report(node('version') ?? root, `"${version}" is not a version.`, 'Write three numbers, for example "1.0.0".');
-  const website = text('website', 300);
-  if (website && !isWebAddress(website)) report(node('website') ?? root, 'This is not a web address.', 'Start it with https://.');
+  const address = (name: string) => {
+    const value = text(name, 300);
+    if (value && !isWebAddress(value)) report(node(name) ?? root, 'This is not a web address.', 'Start it with https://.');
+    return value;
+  };
+  const icon = node('icon');
+  const keywords = [...new Set(readList(node('keywords'), 'keywords', 20, report).flatMap((item) => readText(item, 'keywords', 40, report) ?? []))];
+  const screenshots = readList(node('screenshots'), 'screenshots', 8, report).flatMap((item) => readScreenshot(item, report) ?? []);
+  const views = Object.fromEntries(screenshots.flatMap(({ file, view }) => (Object.keys(view).length ? [[file, view]] : [])));
 
   const description: Description = {
     api,
@@ -161,10 +192,13 @@ function readManifest(
     ...optional('author', readAuthor(node('author'), report)),
     ...optional('licence', text('licence', 60)),
     ...optional('description', text('description', 500)),
-    ...optional('website', website),
-    screenshots: readList(node('screenshots'), 'screenshots', 8, report).flatMap(
-      (item) => readAsset(item, ['png', 'jpg', 'jpeg', 'webp'], report) ?? [],
-    ),
+    ...optional('website', address('website')),
+    ...optional('repository', address('repository')),
+    ...optional('icon', icon && readAsset(icon, ['png', 'webp'], report)),
+    ...optional('category', text('category', 40)),
+    ...(keywords.length && { keywords }),
+    screenshots: screenshots.map(({ file }) => file),
+    ...(Object.keys(views).length && { views }),
     changes: readList(node('changes'), 'changes', 200, report).flatMap((item) => readChange(item, report) ?? []),
   };
   let manifest: ThemeManifest | WidgetManifest;
@@ -312,6 +346,27 @@ function readChange(entry: JsonNode, report: Report): Change | undefined {
   if (version && !parseVersion(version)) report(entry, `"${version}" is not a version.`, 'Write three numbers, for example "1.0.1".');
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) report(entry, `"${date}" is not a date.`, 'Write year-month-day, for example "2026-12-25".');
   return version && date && notes ? { version, date, notes } : undefined;
+}
+
+const viewOf = { on: ['desktop', 'phone'], mode: ['light', 'dark'] } as const;
+function readScreenshot(entry: JsonNode, report: Report): { file: string; view: View } | undefined {
+  const types = ['png', 'jpg', 'jpeg', 'webp'];
+  const fields = entry.type === 'object' ? entry.entries : null;
+  const file = fields ? fields.get('file')?.node : entry;
+  if (!file) {
+    report(entry, 'This screenshot has no "file".', 'Write { "file": "assets/phone.webp", "on": "phone", "mode": "dark" }.');
+    return undefined;
+  }
+  const view: Record<string, string> = {};
+  for (const [name, { key, node }] of fields ?? []) {
+    if (name === 'file') continue;
+    const allowed: readonly string[] | undefined = Object.hasOwn(viewOf, name) ? viewOf[name as keyof typeof viewOf] : undefined;
+    if (!allowed) report(key, `"${name}" is not known in a screenshot.`, 'It can hold file, on and mode.', 'warning');
+    else if (node.type === 'string' && allowed.includes(node.value)) view[name] = node.value;
+    else report(node, `This is not known in "${name}".`, `Use ${allowed.join(' or ')}.`);
+  }
+  const path = readAsset(file, types, report);
+  return path ? { file: path, view: view as View } : undefined;
 }
 
 function readAsset(entry: JsonNode, types: readonly string[], report: Report) {

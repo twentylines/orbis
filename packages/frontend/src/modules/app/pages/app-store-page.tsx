@@ -87,7 +87,7 @@ function LocalStore() {
   const installAnchor = useRef<HTMLButtonElement>(null);
   const openingInstall = install?.open && !install.info;
   const installGeneration = useRef(0);
-  const installScope = `${visible}:${location.pathname}:${location.search}`;
+  const installScope = `${location.pathname}${location.search}`;
   const scopeNow = useRef(installScope);
   const previousScope = useRef(installScope);
   scopeNow.current = installScope;

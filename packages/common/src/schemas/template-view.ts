@@ -14,12 +14,13 @@ export type FormatValue = (value: WidgetValue, type: ValueType) => string;
 
 export type ViewAction = { action: string; target?: string };
 /** A template with its values filled in. Conditions and lists are gone, so whoever draws it needs no rules of its own. */
-export type ViewNode =
+export type ViewNode = { key: string } & (
   | { type: 'text'; text: string }
   | { type: 'element'; tag: PlainTag; classes: string[]; children: ViewNode[]; image?: { src: string; alt: string } }
   | { type: 'part'; name: PartName; classes: string[]; children: ViewNode[]; press?: ViewAction; percent?: number | null; row?: WidgetRow }
   | { type: 'scene'; seconds?: number; classes: string[]; children: ViewNode[] }
-  | Extract<TemplateNode, { type: 'module' | 'slot' }>;
+  | Extract<TemplateNode, { type: 'module' | 'slot' }>
+);
 
 export const missingValue = '–';
 
@@ -44,14 +45,15 @@ const rowsOf = (scope: TemplateScope, name: string): Row[] =>
   (own(scope.lists, name) ?? []).map((values) => ({ values, types: own(scope.types.lists, name) ?? {} }));
 
 export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateScope, format: FormatValue): ViewNode[] {
-  const walk = (list: readonly TemplateNode[], row?: Row): ViewNode[] => {
+  const walk = (list: readonly TemplateNode[], row?: Row, prefix = ''): ViewNode[] => {
     const { find, write } = reader(scope, format, row);
-    return list.flatMap((node): ViewNode[] => {
+    return list.flatMap((node, index): ViewNode[] => {
+      const key = prefix + index;
       switch (node.type) {
         case 'text':
-          return [{ type: 'text', text: write(node.text) }];
+          return [{ key, type: 'text', text: write(node.text) }];
         case 'element': {
-          const shared = { type: 'element' as const, tag: node.tag, classes: node.classes ?? [] };
+          const shared = { key, type: 'element' as const, tag: node.tag, classes: node.classes ?? [] };
           if (node.tag !== 'img') return [{ ...shared, children: walk(node.children, row) }];
           const field = /^\{(.+)\}$/.exec(node.src ?? '')?.[1];
           const src = field ? find(field) : node.src;
@@ -62,6 +64,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           const target = node.target ? write(node.target) : typeof row?.values.id === 'string' ? row.values.id : undefined;
           return [
             {
+              key,
               type: 'part',
               name: node.name,
               classes: node.classes ?? [],
@@ -73,17 +76,19 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           ];
         }
         case 'repeat': {
-          const entries = rowsOf(scope, node.items).flatMap((entry) => walk(node.children, entry));
-          return node.classes ? [{ type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
+          const entries = rowsOf(scope, node.items).flatMap((entry, position) => walk(node.children, entry, `${key}.${position}.`));
+          return node.classes ? [{ key, type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
         }
         case 'if': {
-          const children = holds(node, find(node.data)) === node.not ? [] : walk(node.children, row);
-          return node.classes && children.length ? [{ type: 'element', tag: 'div', classes: node.classes, children }] : children;
+          const children = holds(node, find(node.data)) === node.not ? [] : walk(node.children, row, `${key}.`);
+          return node.classes && children.length ? [{ key, type: 'element', tag: 'div', classes: node.classes, children }] : children;
         }
         case 'scene':
-          return [{ type: 'scene', ...(node.seconds && { seconds: node.seconds }), classes: node.classes ?? [], children: walk(node.children, row) }];
+          return [
+            { key, type: 'scene', ...(node.seconds && { seconds: node.seconds }), classes: node.classes ?? [], children: walk(node.children, row) },
+          ];
         default:
-          return [node];
+          return [{ ...node, key }];
       }
     });
   };

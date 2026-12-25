@@ -137,6 +137,21 @@ ${table(
   ]),
 )}
 
+## Store page (theme.json or widget.json, all optional)
+{
+  "author": { "name": "Your name", "url": "https://example.com" },
+  "licence": "CC0-1.0",
+  "description": "One or two sentences.",
+  "website": "https://example.com",
+  "repository": "https://example.com/blue-hills",
+  "icon": "assets/icon.png",
+  "category": "Calm",
+  "keywords": ["blue", "landscape"],
+  "screenshots": ["assets/desktop.webp", { "file": "assets/phone.webp", "on": "phone", "mode": "dark" }],
+  "changes": [{ "version": "1.0.0", "date": "2026-12-25", "notes": "First version." }]
+}
+README.md is the long description. Orbis counts screens, sounds, icons and colour schemes itself.
+
 ## A widget
 widget.json
 {
