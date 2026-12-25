@@ -13,7 +13,6 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -717,6 +716,7 @@ impl<'a> Mover<'a> {
         let missing = missing.map(|disk| -> io::Result<Value> {
             Ok(json!({
                 "path": disk.mark.path,
+                "reason": disk.words(state),
                 "replaced": self.replaced(disk).is_some(),
                 "since": self.newest(disk)?.map(|old| old.at),
             }))
@@ -1195,43 +1195,146 @@ impl<'a> Mover<'a> {
         files::save(&self.place.state.join(OLD), &all)
     }
 
-    /// Shows the disk again once it is back, and starts everything on it that ran before or that only sees an empty folder.
-    pub(crate) fn bring_back(&self, disk: Option<&Disk>) -> io::Result<()> {
+    fn available(&self, disk: Option<&Disk>) -> io::Result<Option<fs::File>> {
+        let state = &self.place.state;
+        let Some(power) = hold::idle(state)? else {
+            return Ok(None);
+        };
+        if change::read(state)?.is_some()
+            || Disk::read(state)?.as_ref() != disk
+            || !self
+                .units
+                .active_within(backup::UNITS, Duration::from_secs(1))?
+                .is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(power))
+    }
+
+    pub(crate) fn bring_back(&self, disk: Option<&Disk>) -> io::Result<bool> {
         let state = &self.place.state;
         let away = state.join(AWAY);
-        if let Some(disk) = disk.filter(|disk| !disk.is_shown()) {
-            if !away.exists() {
-                fs::write(&away, "")?;
+        if change::read(state)?.is_some() {
+            return Ok(false);
+        }
+        if let Some(disk) = disk
+            && !disk.check_shown()?
+        {
+            let missing = disk::returning::missing_reason(disk);
+            let Some(power) = self.available(Some(disk))? else {
+                return Ok(false);
+            };
+            if !away.exists() || away.metadata()?.len() != 0 {
+                files::replace(&away, b"", 0o600)?;
             }
-            if !disk.is_near() {
-                return Ok(());
+            if cfg!(test) {
+                if !disk.is_near() {
+                    return Ok(false);
+                }
+                disk::attach(self.units, state)?;
+            } else {
+                if let Some(reason) = missing {
+                    disk::report(state, disk, &reason)?;
+                    return Ok(false);
+                }
+                let result = disk::probe("recover", &disk.mark.marker, 5).map_err(|e| {
+                    refuse(format!(
+                        "Could not reconnect the app data at {}. {e} Check the disk and its mount settings.",
+                        disk.mark.path.display()
+                    ))
+                })?;
+                if !result.is_empty() {
+                    return Err(refuse(result));
+                }
             }
+            drop(power);
+            if !disk.is_shown() {
+                return Err(refuse(
+                    "The app data disk did not answer. Check the disk and its connection.",
+                ));
+            }
+        }
+        if let Some(disk) = disk {
+            disk::returning::observe(state, disk)?;
         }
         if !away.exists() {
-            return Ok(());
-        }
-        let Some(_power) = hold::attempt(state, Duration::ZERO)? else {
-            return Ok(());
-        };
-        if change::read(state)?.is_some() {
-            return Ok(());
+            return Ok(true);
         }
         let home = self.home()?;
+        let holders = self.holders(&home)?;
         let wanted: BTreeSet<String> = files::known(&state.join(HOLDERS), 1 << 20)?.unwrap_or_default();
-        let mut holders = self.holders(&home)?;
-        // Without a dashboard there is nothing of it to start.
-        holders.retain(|one| one.runs() || wanted.contains(&one.id));
-        for one in holders.iter().filter(|one| one.runs()) {
-            self.docker.halt(&one.id, 30)?;
+        let Some(power) = self.available(disk)? else {
+            return Ok(false);
+        };
+        let mut pending: BTreeSet<String> = if away.metadata()?.len() == 0 {
+            let mut ids = BTreeSet::new();
+            for one in &holders {
+                if one.runs() || wanted.contains(&one.id) {
+                    ids.insert(one.id.clone());
+                }
+            }
+            files::save(&state.join(HOLDERS), &ids)?;
+            files::save(&away, &ids)?;
+            ids
+        } else {
+            files::known(&away, 1 << 20)?.unwrap_or_default()
+        };
+        drop(power);
+        let mut failed = None;
+        for one in holders {
+            if !pending.contains(&one.id) {
+                continue;
+            }
+            if disk.is_some_and(|disk| !disk.is_shown()) {
+                return Err(refuse("The app data disk stopped responding. Check its connection."));
+            }
+            let Some(_power) = self.available(disk)? else {
+                return Ok(false);
+            };
+            let orbis = Orbis::new(self.docker, self.units, Some(self.root.clone()), state, 30);
+            if !one.is_core() || orbis.intent() == "on" {
+                let docker = self.docker.within(Duration::from_secs(5));
+                let restart = || {
+                    if one.runs() {
+                        docker.stop(&one.id, 3)?;
+                    }
+                    if disk.is_some_and(|disk| !disk.is_shown()) {
+                        return Err(refuse("The app data disk stopped responding. Check its connection."));
+                    }
+                    docker.start(&one.id)
+                };
+                if let Err(error) = found(restart()) {
+                    failed = Some(refuse(format!("{} could not start. {error}", one.called())));
+                    continue;
+                }
+            }
+            pending.remove(&one.id);
+            files::save(&away, &pending)?;
         }
-        if disk.is_some_and(|disk| !disk.is_shown()) {
-            disk::attach(self.units, state)?;
+        if let Some(error) = failed {
+            return Err(error);
         }
-        let ids = Vec::from_iter(holders.into_iter().map(|one| one.id));
-        power::add_waiting_apps(state, &ids)?;
+        let Some(_power) = self.available(disk)? else {
+            return Ok(false);
+        };
         change::remove(&away)?;
-        power::start_waiting_apps(self.docker, self.units, state);
-        eprintln!("The app data is there again.");
+        Ok(true)
+    }
+
+    pub fn watch_disk(&self) -> io::Result<()> {
+        let state = &self.place.state;
+        let disk = Disk::read(state)?;
+        if !self.bring_back(disk.as_ref())? || disk.is_none() {
+            return Ok(());
+        }
+        let path = state.join("app-data-users.json");
+        let before: HashMap<String, bool> = files::known(&path, 1 << 20)?.unwrap_or_default();
+        let mut seen = before.clone();
+        self.remember(&mut seen)?;
+        if seen != before {
+            files::save(&path, &seen)?;
+        }
         Ok(())
     }
 
@@ -1252,6 +1355,13 @@ impl<'a> Mover<'a> {
         if now == before || !before.is_subset(&now) && !self.units.busy("docker.service") {
             return Ok(());
         }
+        let disk = Disk::read(&self.place.state)?;
+        if disk.as_ref().is_none_or(|disk| !disk.is_shown()) {
+            return Ok(());
+        }
+        let Some(_power) = self.available(disk.as_ref())? else {
+            return Ok(());
+        };
         files::save(&path, &now)
     }
 }
@@ -1293,6 +1403,10 @@ fn writer(folder: &Path) -> Option<String> {
     None
 }
 
+fn retry_delay(seconds: u64) -> u64 {
+    (seconds * 2).min(120)
+}
+
 /// What the dashboard may ask for.
 pub struct Desk {
     root: PathBuf,
@@ -1300,8 +1414,6 @@ pub struct Desk {
     docker: Docker,
     units: Box<dyn Units>,
     program: PathBuf,
-    /// Containers that were looked at already, and whether they see the data.
-    seen: Mutex<HashMap<String, bool>>,
 }
 
 impl Desk {
@@ -1316,39 +1428,43 @@ impl Desk {
             docker,
             units,
             program,
-            seen: Mutex::default(),
         }
     }
 
     /// Finishes what a move left, and starts the apps once their disk is back. Never returns.
     pub fn keep(&self) {
+        let mut delay = 5;
         loop {
-            self.look_after();
-            std::thread::sleep(Duration::from_secs(5));
+            match self.look_after() {
+                Ok(()) => delay = 5,
+                Err(error) => {
+                    eprintln!("{error}");
+                    delay = retry_delay(delay);
+                }
+            }
+            std::thread::sleep(Duration::from_secs(delay));
         }
     }
 
-    fn look_after(&self) {
+    fn look_after(&self) -> io::Result<()> {
         let state = &self.place.state;
         if partial::is_due(state) && !self.units.busy(REMOVAL) {
-            // The list of its files can need more memory than Host may use.
             let words = [&*self.program.to_string_lossy(), "app-data-work", "clear", "unfinished"].map(str::to_owned);
             let _ = self.units.detach(&REMOVAL.replace('*', &identifier()), &words);
         }
-        if change::read(state).ok().flatten().is_some() {
-            return;
+        let disk = Disk::read(state)?;
+        if change::read(state)?.is_some() || disk.is_none() && !state.join(AWAY).exists() {
+            return Ok(());
         }
-        let mover = self.mover();
-        let result = Disk::read(state).and_then(|disk| {
-            mover.bring_back(disk.as_ref())?;
-            match disk {
-                Some(disk) if disk.is_shown() => mover.remember(&mut files::locked(&self.seen)),
-                _ => Ok(()),
-            }
-        });
-        if let Err(error) = result {
-            eprintln!("{error}");
+        let reason = match disk::probe("watch", "disk", 20) {
+            Ok(message) if message.is_empty() => return Ok(()),
+            Ok(message) => message,
+            Err(error) => format!("Orbis could not check the app data. {error} Check the disk and its connection."),
+        };
+        if let Some(disk) = disk {
+            disk::report(state, &disk, &reason)?;
         }
+        Err(refuse(reason))
     }
 
     fn mover(&self) -> Mover<'_> {
@@ -1369,6 +1485,9 @@ impl Desk {
         };
         let (folder, copy) = (body["folder"].text(), body["path"].text());
         match (method, path) {
+            ("GET", "/v1/app-data") if self.place.state.join(disk::SCRIPT).exists() => {
+                Ok(serde_json::from_str(&disk::probe("status", "disk", 5)?)?)
+            }
             ("GET", "/v1/app-data") => mover.status(),
             ("POST", "/v1/app-data/check") => mover.check(folder),
             ("POST", "/v1/app-data/move") => mover.begin(folder, |unit, id| send(unit, "move", id)),
@@ -1418,5 +1537,14 @@ fn news(record: &mut Record, total: Option<u64>, room: Option<&Path>) -> impl Fn
             change.percent = percent;
             change.until = now() + PATIENCE.as_secs();
         })
+    }
+}
+
+#[test]
+fn failing_disk_retries_slowly_up_to_two_minutes() {
+    let mut delay = 5;
+    for expected in [10, 20, 40, 80, 120, 120] {
+        delay = retry_delay(delay);
+        assert_eq!(delay, expected);
     }
 }

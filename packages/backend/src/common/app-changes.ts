@@ -44,9 +44,9 @@ export async function appsAreMoved() {
 async function diskMissing() {
   try {
     const place = (await fs.promises.readFile(missingNote, 'utf8')).trim();
-    return `The disk with the data of the apps is not there. It belongs at ${place}. Connect it again, and the apps start by themselves.`;
+    return `The disk with the data of the apps is not there. It belongs at ${place}. Check that it is connected, unlocked and mounted.`;
   } catch (error) {
-    return isMissing(error) ? undefined : 'The disk with the data of the apps does not answer. Connect it again, and the apps start by themselves.';
+    return isMissing(error) ? undefined : 'The disk with the data of the apps does not answer. Check that it is connected, unlocked and mounted.';
   }
 }
 

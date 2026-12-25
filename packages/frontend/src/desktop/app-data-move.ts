@@ -19,7 +19,7 @@ export type AppDataStatus = {
   path: string;
   home: string;
   split: string | null;
-  missing: { path: string; replaced: boolean; since: number | null } | null;
+  missing: { path: string; reason?: string; replaced: boolean; since: number | null } | null;
   move: AppDataMove | null;
   old: { path: string; bytes: number; since: number; removing: boolean; reason: string | null }[];
 };

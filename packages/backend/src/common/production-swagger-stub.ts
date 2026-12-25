@@ -1,6 +1,7 @@
 const noop = () => () => undefined;
 export const ApiBody = noop;
 export const ApiConsumes = noop;
+export const ApiExcludeController = noop;
 export const ApiExcludeEndpoint = noop;
 export const ApiHeader = noop;
 export const ApiOperation = noop;
