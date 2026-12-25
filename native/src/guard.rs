@@ -123,7 +123,7 @@ fn still_wanted(orbis: &Orbis, reviewed: Option<&str>) -> io::Result<()> {
 
 impl Guard {
     pub fn new(setup: Setup) -> Self {
-        let gate = Mutex::new(Gate::new(&setup.root, &setup.state, &setup.place.state));
+        let gate = Mutex::new(Gate::new(&setup.root, &setup.place.state));
         Self {
             setup,
             gate,
@@ -189,9 +189,6 @@ impl Guard {
 
     fn respond(&self, request: &Request) -> (Response, Option<Work>) {
         let done = |response| (response, None);
-        if matches!(request.path.as_str(), "/unlock" | "/session") {
-            self.settle_accounts();
-        }
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/status") => return done(Response::json(200, &self.public_status())),
             ("GET", "/unlock") => {

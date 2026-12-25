@@ -946,7 +946,7 @@ mod tests {
                 let request = crate::http::Request::read(&mut here, 0, std::time::Instant::now() + LOOK);
                 guard.respond(&request.unwrap()).0.status
             };
-            assert_eq!(opens(), broken);
+            assert!(opens());
             if broken {
                 // The dashboard says this when it begins to start, and fails after that.
                 files::replace(&server.root.join(RECOVERY), NOBODY.as_bytes(), 0o600).unwrap();
@@ -954,8 +954,16 @@ mod tests {
                 decide(&usual(&server));
                 server.fake.refused.lock().unwrap().clear();
                 server.docker.start(&core).unwrap();
-                assert!(session() == 503 && !opens(), "it works now");
             }
+            assert!(
+                session() == 200 && opens(),
+                "Docker health alone cannot release the accounts"
+            );
+            let token = guard.gate().open();
+            fs::remove_file(server.root.join("state/orbis-reset/earlier-accounts.json")).unwrap();
+            assert!(session() == 503 && !opens());
+            assert_eq!(post(&guard, "session", json!({"recoveryToken":token})).0, 401);
+            assert!(usual(&server).gate().accounts().is_err());
         }
     }
 
@@ -1405,8 +1413,13 @@ mod tests {
             status["available"] == true && status["coreState"] == "unknown",
             "{status}"
         );
+        guard.gate().keep_accounts().unwrap();
+        let token = guard.gate().open();
+        server.write(RECOVERY, NOBODY);
         let begun = std::time::Instant::now();
-        assert!(guard.gate().requires_code().unwrap());
+        assert_eq!(post(&guard, "session", json!({"recoveryToken":token})).0, 204);
+        let challenge = json!({"passkeyFor":"orbis.test"});
+        assert_eq!(post(&guard, "unlock", challenge).0, 200);
         let (response, work) = guard.control(json!({ "action": "restart" }).as_object().unwrap());
         assert!(response.status == 202 && work.is_some());
         assert!(begun.elapsed() < Duration::from_millis(500));

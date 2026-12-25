@@ -220,29 +220,6 @@ impl Guard {
             "The accounts were changed meanwhile, so nothing was changed. Unlock Sentinel again.",
         ))
     }
-
-    /// The accounts from before a reset stop to count once the dashboard works, because whoever comes next can sign up
-    /// there. Until then nobody else could repair it.
-    pub(super) fn settle_accounts(&self) {
-        if !self.gate().waits_for_dashboard() {
-            return;
-        }
-        let docker = self.setup.docker.within(super::PATIENCE);
-        let core = Orbis::new(
-            &docker,
-            &*self.setup.units,
-            Some(self.setup.root.clone()),
-            &self.setup.state,
-            0,
-        )
-        .stack()
-        .ok()
-        .and_then(|stack| stack.into_iter().find(|item| item.is(CORE)));
-        let core = core.and_then(|core| docker.inspect(&core.id).ok()).unwrap_or_default();
-        if core["State"]["Running"] == true && core["State"]["Health"]["Status"] == "healthy" {
-            self.gate().forget_accounts();
-        }
-    }
 }
 
 impl Held<'_> {

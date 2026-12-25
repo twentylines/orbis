@@ -44,6 +44,19 @@ it('keeps the recovery copy private and in step with committed credentials', asy
   expect(await fs.readdir(path.dirname(file))).toEqual(['recovery.json']);
 });
 
+it('retires fallback credentials when a new owner signs up before the next startup', async () => {
+  const { rows, users, service } = fixture();
+  const reset = path.join(root, 'state/orbis-reset');
+  const fallback = path.join(reset, 'earlier-accounts.json');
+  await fs.mkdir(reset, { recursive: true });
+  await fs.writeFile(fallback, 'earlier');
+  rows.length = 0;
+  await service.onApplicationBootstrap();
+  expect(await fs.readFile(fallback, 'utf8')).toBe('earlier');
+  await users.withCredentialTransaction(async () => rows.push(account));
+  await expect(fs.stat(fallback)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
 it('leaves no stale password behind when the copy cannot be refreshed', async () => {
   const { select, users, service, file, logger } = fixture();
   await service.onApplicationBootstrap();

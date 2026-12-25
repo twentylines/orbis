@@ -10,6 +10,7 @@ import { refuseOwnQuestions } from './modules/auth/external-forward-auth';
 import { stopGit } from './modules/app-stores/native-git';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
+import { ResetService } from './modules/system-reset/reset.service';
 import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
 import { readJson } from './common/large-text';
@@ -79,6 +80,7 @@ async function bootstrap() {
 
   await followUpdate(notifyClientStatusChanged);
   await app.listen(3000);
+  await app.get(ResetService).afterListen();
   appService.refreshCatalogueAfterListen();
 }
 

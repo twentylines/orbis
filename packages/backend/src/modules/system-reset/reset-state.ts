@@ -1,6 +1,7 @@
-import { isMissing } from '@/common/read-private-file';
+import { isMissing, readPrivateFile } from '@/common/read-private-file';
+import { syncDirectory } from '@/common/sync-directory';
+import { writePrivateFile } from '@/common/write-private-file';
 import { sha256Hex } from '@/common/values';
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { type } from 'arktype';
@@ -42,13 +43,25 @@ export class ResetState {
   }
 
   async save(value: ResetJournal) {
-    await fs.mkdir(this.directory, { recursive: true, mode: 0o700 });
-    const temporary = path.join(this.directory, `.journal-${randomUUID()}`);
+    if (await fs.mkdir(this.directory, { recursive: true, mode: 0o700 })) await syncDirectory(path.dirname(this.directory));
+    await writePrivateFile(path.join(this.directory, 'active.json'), `${JSON.stringify(value)}\n`);
+  }
+
+  async keepAccounts() {
+    const current = path.join(this.dataDir, 'state/auth/recovery.json');
+    const saved = await readPrivateFile(current, { maximum: 256 * 1024 }).catch((error) => {
+      if (!isMissing(error)) throw error;
+    });
+    if (saved && JSON.parse(saved.bytes.toString()).operators?.length)
+      await writePrivateFile(path.join(this.directory, 'earlier-accounts.json'), saved.bytes);
+  }
+
+  async forgetAccounts() {
     try {
-      await fs.writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flush: true });
-      await fs.rename(temporary, path.join(this.directory, 'active.json'));
-    } finally {
-      await fs.rm(temporary, { force: true });
+      await fs.unlink(path.join(this.directory, 'earlier-accounts.json'));
+      await syncDirectory(this.directory);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
     }
   }
 

@@ -73,6 +73,7 @@ struct Grant {
 #[derive(PartialEq, Eq)]
 struct Access {
     accounts: PathBuf,
+    earlier: PathBuf,
     /// Has the key for their two-factor secrets.
     environment: PathBuf,
 }
@@ -83,9 +84,6 @@ pub type Binding = Vec<u8>;
 pub struct Gate {
     own: Access,
     changes: PathBuf,
-    /// The accounts from before a reset. They open Sentinel until there is another way in that works, and this is on the
-    /// disk, so that holds however often anything starts again.
-    earlier: PathBuf,
     grants: HashMap<String, Grant>,
     failures: Vec<(Instant, String)>,
     challenges: HashMap<String, (Instant, String)>,
@@ -93,14 +91,14 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn new(root: &Path, state: &Path, changes: &Path) -> Self {
+    pub fn new(root: &Path, changes: &Path) -> Self {
         Self {
             own: Access {
                 accounts: root.join("state/auth/recovery.json"),
+                earlier: root.join("state/orbis-reset/earlier-accounts.json"),
                 environment: root.join(".env"),
             },
             changes: changes.to_owned(),
-            earlier: state.join("earlier-accounts.json"),
             grants: HashMap::new(),
             failures: Vec::new(),
             challenges: HashMap::new(),
@@ -109,18 +107,24 @@ impl Gate {
     }
 
     fn restoring(&self) -> io::Result<Option<Access>> {
-        let change = crate::change::read(&self.changes)?;
+        let change = files::known(&self.changes.join(crate::change::FILE), 4 << 20)?;
         let Some(change) = change.filter(|change| crate::restore::is_restore(change) && !change.over()) else {
             return Ok(None);
         };
         let root = self.own.environment.parent().unwrap();
-        let accounts = files::real(&root.join("state")).join("auth/recovery.json");
+        let state = files::real(&root.join("state"));
+        let accounts = state.join("auth/recovery.json");
+        let earlier = state.join("orbis-reset/earlier-accounts.json");
         let environment = files::real(root).join(".env");
         let former = Access {
             accounts: change.former(&accounts).unwrap_or_default(),
+            earlier: change.former(&earlier).unwrap_or_default(),
             environment: change.former(&environment).unwrap_or_default(),
         };
-        Ok((former.accounts != accounts || former.environment != environment).then_some(former))
+        Ok(
+            (former.accounts != accounts || former.environment != environment || former.earlier != earlier)
+                .then_some(former),
+        )
     }
 
     pub fn needs_password(&self) -> io::Result<bool> {
@@ -131,7 +135,7 @@ impl Gate {
         for _ in 0..3 {
             let prior = self.restoring()?;
             let access = prior.as_ref().unwrap_or(&self.own);
-            let result = Self::read(&access.accounts).or_else(|error| Self::read(&self.earlier).map_err(|_| error));
+            let result = Self::read(&access.accounts).or_else(|error| Self::read(&access.earlier).map_err(|_| error));
             if prior == self.restoring()? {
                 return result;
             }
@@ -159,38 +163,21 @@ impl Gate {
 
     /// Before the accounts are removed.
     pub fn keep_accounts(&self) -> io::Result<()> {
-        match files::read_trusted(&self.own.accounts, LIMIT) {
-            Ok(text) if Self::read(&self.own.accounts).is_ok() => files::replace(&self.earlier, &text, 0o600),
-            _ => Ok(()),
+        if Self::read(&self.own.accounts).is_ok() {
+            let text = files::read_trusted(&self.own.accounts, LIMIT)?;
+            let directory = self.own.earlier.parent().unwrap();
+            files::directory(directory, 0o700)?;
+            files::certain(directory)?;
+            files::replace(&self.own.earlier, &text, 0o600)?;
         }
+        Ok(())
     }
 
-    /// Whether the earlier accounts only count until the dashboard works. Those that were followed by others are gone.
-    pub fn waits_for_dashboard(&self) -> bool {
-        let Ok((_, earlier)) = Self::read(&self.earlier) else {
-            return false;
-        };
-        match Self::read(&self.own.accounts) {
-            Ok((_, now)) if now == earlier => false,
-            Ok(_) => {
-                self.forget_accounts();
-                false
-            }
-            Err(_) => true,
-        }
-    }
-
-    /// The dashboard works without these accounts now. It says so itself when it starts, and nobody after them is touched.
     pub fn end_accounts(&self, accounts: &Binding) -> io::Result<()> {
         if Self::read(&self.own.accounts).is_ok_and(|(_, now)| now == *accounts) {
             files::replace(&self.own.accounts, NOBODY, 0o600)?;
         }
-        self.forget_accounts();
         Ok(())
-    }
-
-    pub fn forget_accounts(&self) {
-        let _ = std::fs::remove_file(&self.earlier);
     }
 
     pub fn requires_code(&self) -> io::Result<bool> {
@@ -424,7 +411,7 @@ pub(crate) mod tests {
             fs::write(root.join(".env"), "JWT_SECRET=fixture-jwt-secret\n").unwrap();
             let lab = Self(root);
             lab.write(ACCOUNTS);
-            let gate = Gate::new(&lab.0, &lab.0, &lab.0);
+            let gate = Gate::new(&lab.0, &lab.0);
             (lab, gate)
         }
 

@@ -460,7 +460,7 @@ fn everywhere(name: &str, run: fn(&Server) -> Work<'_>, new: fn(&Server)) {
         let server = Server::new(name);
         let work = run(&server);
         let before = server.see();
-        let mut gate = crate::auth::Gate::new(&server.root, &server.place.state, &server.place.state);
+        let mut gate = crate::auth::Gate::new(&server.root, &server.place.state);
         let grant = gate.accounts().ok().map(|_| gate.open());
         let (passed, result) = faulty(fault, work);
         if let Some(token) = grant {
