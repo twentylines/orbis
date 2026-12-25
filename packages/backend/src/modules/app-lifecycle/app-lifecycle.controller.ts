@@ -184,6 +184,10 @@ export class AppLifecycleController {
   }
 
   @Patch('update-all')
+  @ApiResponse({
+    status: 200,
+    schema: { type: 'object', required: ['skipped'], properties: { skipped: { type: 'array', items: { type: 'string' } } } },
+  })
   async updateAllApps() {
     return this.appLifecycleService.updateAllApps();
   }

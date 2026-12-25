@@ -353,9 +353,9 @@ export class MarketplaceService {
     return store.copyAppFromRepoToInstalled(appUrn, revision);
   }
 
-  public async stageAppUpdate(appUrn: AppUrn, destination: string, revision?: unknown) {
+  public async stageAppUpdate(appUrn: AppUrn, destination: string, revision?: unknown, accessConfirmation?: string) {
     const { store } = this.getStoreFromUrn(appUrn);
-    return store.stageAppUpdate(appUrn, destination, revision);
+    return store.stageAppUpdate(appUrn, destination, revision, accessConfirmation);
   }
 
   public async copyDataDir(appUrn: AppUrn, envMap: Map<string, string>) {

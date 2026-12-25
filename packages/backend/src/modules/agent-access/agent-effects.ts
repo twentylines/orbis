@@ -1,3 +1,4 @@
+import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
 import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
@@ -138,6 +139,10 @@ export const agentEffects: Record<string, Effects> = {
   update_app: async (input, api) => {
     const { app, info, metadata } = await installed(input, api);
     if (!(Number(metadata.latestVersion) > Number(app.version))) throw new ToolError('This app has no update.');
+    if (info.catalog_format === 'umbrel') {
+      const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app });
+      if (isRecord(diff) && diff.accessReview) throw new ToolError(REVIEW_ACCESS);
+    }
     const backup = await backsUpFirst(input, api);
     return [
       row('App', input.app),

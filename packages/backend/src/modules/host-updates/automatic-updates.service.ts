@@ -24,6 +24,7 @@ import { backupDiskActive } from '@/common/backup-disk';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AppsRepository } from '../apps/apps.repository';
 import { MarketplaceService } from '../marketplace/marketplace.service';
+import { AppAccessRequired } from '../app-lifecycle/handlers/update-app.handler';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
@@ -1100,6 +1101,12 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
           next.apps[urn] = { ...attempt, state: 'accepted', jobId: result.requestId, message: 'The app update was queued with a backup.' };
         });
       } catch (error) {
+        if (error instanceof AppAccessRequired) {
+          await this.change((next) => {
+            next.apps[urn] = { slot, state: 'no-update', at: Date.now(), message: error.message };
+          });
+          continue;
+        }
         await this.change((next) => {
           // A backup of the server only delays the update.
           if (error instanceof AppHeldException) {

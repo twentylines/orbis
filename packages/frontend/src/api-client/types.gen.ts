@@ -426,6 +426,11 @@ export type GetAppDto = {
 export type GetComposeDiffDto = {
     current: string | null;
     new: string | null;
+    accessReview?: {
+        version: string;
+        items: Array<string>;
+        confirmation: string;
+    };
 };
 
 export type GetConfigDiffDto = {
@@ -779,6 +784,7 @@ export type UninstallAppBody = {
 
 export type UpdateAppBody = {
     performBackup: boolean;
+    accessConfirmation?: string;
 };
 
 export type UnfinishedUpdateDto = {
@@ -2287,8 +2293,12 @@ export type UpdateAllAppsData = {
 };
 
 export type UpdateAllAppsResponses = {
-    200: unknown;
+    200: {
+        skipped: Array<string>;
+    };
 };
+
+export type UpdateAllAppsResponse = UpdateAllAppsResponses[keyof UpdateAllAppsResponses];
 
 export type StartAllAppsData = {
     body?: never;

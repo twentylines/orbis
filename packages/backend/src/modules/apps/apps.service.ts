@@ -178,6 +178,7 @@ export class AppsService {
     ]);
 
     return {
+      ...('accessReview' in storeCompose && storeCompose.accessReview && { accessReview: storeCompose.accessReview }),
       current: currentCompose.content ? JSON.stringify(currentCompose.content, null, 2) : null,
       new: storeCompose.content ? JSON.stringify(storeCompose.content, null, 2) : null,
     };

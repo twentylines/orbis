@@ -22,7 +22,7 @@ import { AppEventsQueue, type AppEvent, type appEventResultSchema } from '../que
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { InstallAppHandler, type InstallAppParams } from './handlers/install-app.handler';
 import { AppStateHandler } from './handlers/app-state.handler';
-import { UpdateAppHandler, type UpdateAppParams } from './handlers/update-app.handler';
+import { AppAccessRequired, UpdateAppHandler, type UpdateAppParams } from './handlers/update-app.handler';
 import { UpdateConfigHandler } from './handlers/update-config.handler';
 import { BackupAppHandler } from './handlers/backup-app.handler';
 import { neverStarted, TasksService } from '../tasks/tasks.service';
@@ -908,9 +908,16 @@ export class AppLifecycleService {
     }
   }
 
-  public async updateApp(params: Asked & Pick<UpdateAppParams, 'performBackup' | 'expected'>) {
+  public async updateApp(params: Asked & Pick<UpdateAppParams, 'performBackup' | 'expected' | 'accessConfirmation'>) {
     const { appUrn, performBackup, expected } = params;
-    return this.admitAppRequest(params, 'update', () => this.updateAppHandler.execute(appUrn, { performBackup, expected, ...originOf(params) }));
+    return this.admitAppRequest(params, 'update', () =>
+      this.updateAppHandler.execute(appUrn, {
+        performBackup,
+        expected,
+        ...(params.accessConfirmation !== undefined && { accessConfirmation: params.accessConfirmation }),
+        ...originOf(params),
+      }),
+    );
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {
@@ -942,7 +949,16 @@ export class AppLifecycleService {
 
   async updateAllApps() {
     const apps = (await this.getAppsWithAvailableUpdates()).map(({ app }) => createAppUrn(app.appName, app.appStoreSlug));
-    await this.forEach(apps, (appUrn) => this.updateApp({ appUrn, performBackup: true }));
+    const skipped: string[] = [];
+    await this.forEach(apps, async (appUrn) => {
+      try {
+        await this.updateApp({ appUrn, performBackup: true });
+      } catch (error) {
+        if (!(error instanceof AppAccessRequired)) throw error;
+        skipped.push(`${appUrn}: ${error.message}`);
+      }
+    });
+    return { skipped };
   }
 
   private async forApps(status: 'running' | 'stopped', operation: (appUrn: AppUrn) => Promise<unknown>) {

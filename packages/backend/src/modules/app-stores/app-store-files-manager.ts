@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
-import { umbrelAccess, umbrelRefusal, UMBREL_CHANGED } from '@/modules/app-stores/umbrel-catalog';
+import { REVIEW_ACCESS, umbrelAccess, umbrelRefusal, UMBREL_CHANGED } from '@/modules/app-stores/umbrel-catalog';
 import { readAppRepository, withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -164,12 +164,28 @@ export class AppStoreFilesManager {
     return await this.getAppInfoFromDirectory(appUrn, appInstalledDir);
   }
 
+  private async accessReview(appUrn: AppUrn, { info, compose }: UmbrelMetadata) {
+    const access = umbrelAccess(compose);
+    if (!access.size) return;
+    const installed = this.getAppPaths(appUrn).appInstalledDir;
+    const previous = await readPackageInfo(this, appUrn, installed, false);
+    if (previous?.catalog_format !== 'umbrel') return;
+    const current = umbrelAccess(await this.filesystem.readYamlFile(path.join(installed, APP_REL_COMPOSE_FILENAME)));
+    const added = [...access.keys()].filter((item) => !current.has(item) && !current.has(item.replace(/\(read only\)$/, '(read and write)'))).sort();
+    if (!added.length) return;
+    const items = added.map((item) => (access.get(item) ?? item).replaceAll('**', '').replaceAll('`', ''));
+    const decision = [appUrn, previous.catalog_revision, info.catalog_revision, info.tipi_version, info.version, added];
+    const confirmation = crypto.createHash('sha256').update(JSON.stringify(decision)).digest('hex');
+    return { version: info.version, items, confirmation };
+  }
+
   public async getSourceDockerComposeYaml(appUrn: AppUrn) {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     if (await this.isUmbrelPackage(appRepoDir)) {
       const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
       if (!app.compose) throw new Error(umbrelRefusal(app.info));
-      return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
+      const accessReview = await this.accessReview(appUrn, app);
+      return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose, accessReview };
     }
 
     const appYamlPath = path.join(appRepoDir, APP_REL_COMPOSE_FILENAME);
@@ -183,20 +199,17 @@ export class AppStoreFilesManager {
     return { path: legacyPath, content: convertLegacyToYaml(legacy) };
   }
 
-  private async capturePackage(appUrn: AppUrn, source: string, target: string, revision?: unknown) {
+  private async capturePackage(appUrn: AppUrn, source: string, target: string, revision?: unknown, accessConfirmation?: string) {
     const installed = this.getAppPaths(appUrn).appInstalledDir;
     if (await this.isUmbrelPackage(source)) {
       const app = await this.readUmbrelPackage(appUrn, source);
       if (revision !== undefined && revision !== app.info.catalog_revision) throw new Error(UMBREL_CHANGED);
-      const access = umbrelAccess(app.compose);
-      if (access.size && (await readPackageInfo(this, appUrn, installed, false))?.catalog_format === 'umbrel') {
-        const current = umbrelAccess(await this.filesystem.readYamlFile(path.join(installed, APP_REL_COMPOSE_FILENAME)));
-        const added = [...access.keys()].find((item) => !current.has(item) && !current.has(item.replace(/\(read only\)$/, '(read and write)')));
-        if (added) throw new Error(`This update asks for new access to ${added}. The installed app was kept.`);
-      }
+      const review = await this.accessReview(appUrn, app);
+      if (review?.confirmation !== accessConfirmation) throw new Error(REVIEW_ACCESS);
       await materializeUmbrelPackage(target, app);
       return;
     }
+    if (accessConfirmation !== undefined) throw new Error(REVIEW_ACCESS);
     if (revision !== undefined) throw new Error(UMBREL_CHANGED);
     if (source !== installed && (await readPackageInfo(this, appUrn, installed, false))?.catalog_format === 'umbrel')
       throw new Error('This store replaced an Umbrel app with a different package format. The installed app was kept.');
@@ -245,11 +258,11 @@ export class AppStoreFilesManager {
     });
   }
 
-  public async stageAppUpdate(appUrn: AppUrn, destination: string, revision?: unknown) {
+  public async stageAppUpdate(appUrn: AppUrn, destination: string, revision?: unknown, accessConfirmation?: string) {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
       if (!(await this.filesystem.isDirectory(appRepoDir))) throw new Error('The target app package is unavailable.');
-      await this.capturePackage(appUrn, appRepoDir, destination, revision);
+      await this.capturePackage(appUrn, appRepoDir, destination, revision, accessConfirmation);
     });
   }
 
@@ -260,6 +273,7 @@ export class AppStoreFilesManager {
     if (config && config.compatibility?.supported !== false) {
       return {
         ...paths,
+        ...(config.catalog_format === 'umbrel' && { umbrel: true }),
         latestVersion: config.tipi_version,
         minTipiVersion: config.min_tipi_version ?? null,
         latestDockerVersion: config.version,

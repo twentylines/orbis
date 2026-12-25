@@ -2274,7 +2274,25 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "skipped"
+                  ],
+                  "properties": {
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -7543,6 +7561,28 @@
                 "type": "null"
               }
             ]
+          },
+          "accessReview": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "confirmation": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "version",
+              "items",
+              "confirmation"
+            ]
           }
         },
         "required": [
@@ -9310,6 +9350,10 @@
         "properties": {
           "performBackup": {
             "type": "boolean"
+          },
+          "accessConfirmation": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [

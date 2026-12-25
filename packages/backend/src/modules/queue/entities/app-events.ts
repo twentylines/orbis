@@ -64,6 +64,7 @@ const updateAppCommandSchema = type({
   command: type.unit('update'),
   appUrn: arkAppUrn,
   form: queueAppFormSchema,
+  'accessConfirmation?': /^[a-f0-9]{64}$/,
   performBackup: type('boolean').default(true),
   requestId: 'string.uuid',
   jobVersion: type.unit(1).optional(),

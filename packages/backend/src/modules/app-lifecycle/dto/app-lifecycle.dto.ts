@@ -24,6 +24,7 @@ const uninstallAppBodySchema = type({
 });
 
 const updateAppBodySchema = type({
+  'accessConfirmation?': /^[a-f0-9]{64}$/,
   performBackup: 'boolean',
   /** The update that was looked at. Another one, or another decision about the backup, is refused. */
   'expected?': { version: 'number', latestVersion: 'number' },

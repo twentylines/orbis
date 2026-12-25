@@ -760,6 +760,7 @@ export function translateUmbrelApp(input: {
   };
 }
 
+export const REVIEW_ACCESS = 'This update requests new access. Open the app page and review the update before continuing.';
 export const UMBREL_CHANGED = 'This Umbrel app changed in the store. Reload its page and review the app before installing it.';
 
 export function assertUmbrelRuntimeAccess(

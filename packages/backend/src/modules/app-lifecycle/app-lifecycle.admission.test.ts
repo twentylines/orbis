@@ -12,6 +12,7 @@ import { TasksService } from '@/modules/tasks/tasks.service';
 import { createMockApp } from '@/tests/helpers/app-mocks';
 import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
+import { AppAccessRequired } from './handlers/update-app.handler';
 import { AppLifecycleService } from './app-lifecycle.service';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { AppStateHandler } from './handlers/app-state.handler';
@@ -88,6 +89,17 @@ beforeEach(async () => {
     .compile();
   service = module.get(AppLifecycleService);
 });
+it('lists apps that need access confirmation while updating the remaining apps', async () => {
+  vi.spyOn(service, 'getAppsWithAvailableUpdates').mockResolvedValue(
+    ['first', 'second'].map((appName) => ({
+      app: createMockApp({ appName, appStoreSlug: 'store' }),
+    })) as Awaited<ReturnType<typeof service.getAppsWithAvailableUpdates>>,
+  );
+  const update = vi.spyOn(service, 'updateApp').mockRejectedValueOnce(new AppAccessRequired()).mockResolvedValue({ requestId: randomUUID() });
+  expect((await service.updateAllApps()).skipped).toEqual([expect.stringContaining('first:store: This update requests new access')]);
+  expect(update).toHaveBeenLastCalledWith({ appUrn: 'second:store', performBackup: true });
+});
+
 afterEach(async () => {
   await module.close();
 });

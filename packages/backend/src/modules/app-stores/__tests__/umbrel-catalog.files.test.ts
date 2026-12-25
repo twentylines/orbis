@@ -659,6 +659,36 @@ describe('Umbrel catalog integration', () => {
     }
   });
 
+  it('confirms only the displayed access and package, including changes after queuing', async () => {
+    const { store, repository, installed } = managers();
+    await packageFiles(repository);
+    await store.copyAppFromRepoToInstalled(urn);
+    const staged = path.join(DATA_DIR, 'stage');
+    const source = web({ ports: ['5000:5000'], volumes: ['${UMBREL_ROOT}/data/storage/downloads:/media:ro'] });
+    const file = path.join(repository, 'docker-compose.yml');
+    await write(file, stringify(source));
+    const review = (await store.getSourceDockerComposeYaml(urn)).accessReview;
+    expect(review?.items).toEqual([
+      'Shared files — downloads (read only). App backups do not include these files.',
+      'Extra port without Orbis sign-in — 5000:5000',
+    ]);
+    expect(review?.confirmation).toMatch(/^[a-f0-9]{64}$/);
+    const accept = () => store.stageAppUpdate(urn, staged, undefined, review?.confirmation);
+    await write(file, stringify(web({ ports: ['5001:5001'] })));
+    await expect(accept()).rejects.toThrow('review the update');
+    await write(file, stringify(source));
+    await write(path.join(repository, 'data/initial.txt'), 'new package with the same version');
+    await expect(accept()).rejects.toThrow('review the update');
+    await write(path.join(repository, 'data/initial.txt'), 'first-run scaffold');
+    const current = path.join(installed.getAppPaths(urn).appInstalledDir, 'docker-compose.yml');
+    const before = await fs.promises.readFile(current, 'utf8');
+    await write(current, stringify(translate(web({ ports: ['5000:5000'] })).compose));
+    await expect(accept()).rejects.toThrow('review the update');
+    await write(current, before);
+    await accept();
+    expect((await installed.getInstalledAppInfo(urn, staged))?.catalog_revision).toBe((await store.getAppInfoFromAppStore(urn))?.catalog_revision);
+  });
+
   it('keeps the reviewed revision and the Umbrel checks through a store refresh', async () => {
     const { store, installed, repository } = managers();
     await packageFiles(repository);

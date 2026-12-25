@@ -62,6 +62,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     docker: Dockerode,
     private readonly performBackup: boolean,
     private readonly requestId: string,
+    private readonly accessConfirmation?: string,
   ) {
     super(moduleRef, docker);
   }
@@ -93,7 +94,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const update = await dockerService.beginStagedAppUpdate(appUrn, this.requestId);
       stage = update;
 
-      await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
+      if (this.accessConfirmation) await marketplace.stageAppUpdate(appUrn, update.targetDirectory, undefined, this.accessConfirmation);
+      else await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
       const [targetInfo, targetSource] = await Promise.all([
         appFilesManager.getInstalledAppInfo(appUrn, update.targetDirectory),
         appFilesManager.getSourceDockerComposeYaml(appUrn, update.targetDirectory),

@@ -114,6 +114,15 @@ const answers: Record<string, unknown> = {
 };
 const get = async (route: string) => answers[route];
 const api = fromPartial<AgentApi>({ get, call: (_method: string, route: string) => get(route) });
+it('points to the app page instead of offering an unreviewed Umbrel access change', async () => {
+  const app = answers['/apps/:urn'] as { info: Record<string, unknown> };
+  const review = fromPartial<AgentApi>({
+    get: async (route: string) =>
+      route.endsWith('/compose-diff') ? { accessReview: { items: ['extra port'] } } : { ...app, info: { ...app.info, catalog_format: 'umbrel' } },
+  });
+  await expect(agentEffects.update_app?.({ app: urn }, review)).rejects.toThrow('Open the app page');
+});
+
 const effects = async (name: string, input: Record<string, unknown>) => {
   return (await agentEffects[name]?.(input, api))?.map(({ label, value }) => `${label}: ${value}`);
 };
