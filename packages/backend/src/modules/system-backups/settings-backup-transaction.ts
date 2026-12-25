@@ -33,6 +33,8 @@ const stateSchema = type({
   phase: "'preparing' | 'prepared' | 'applying' | 'complete' | 'rolling-back' | 'rolled-back' | 'recovery'",
   files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(40),
   captures: capture.array().atMostLength(16),
+  /** What was left out, in words for the person who asked for the restore. */
+  'notes?': type('string <= 400').array().atMostLength(25),
   'runtimeBefore?': type({ bytes: '1 <= number.integer <= 1048576', sha256: hash }).onUndeclaredKey('reject'),
 }).onDeepUndeclaredKey('reject');
 export type SettingsTransactionState = typeof stateSchema.infer;
@@ -40,8 +42,6 @@ const fail = () => new Error('The settings restore needs recovery. Saved backups
 const terminal = (phase: SettingsTransactionState['phase']) => phase === 'complete' || phase === 'rolled-back';
 
 const isLook = (relative: string) => relative === 'themes/sign-in.json' || /^themes\/accounts\/[1-9]\d*\.json$/.test(relative);
-/** What Sentinel writes when somebody resets the look. Orbis itself never writes a choice like this. */
-const resetLook = '{"theme":null}\n';
 
 function targetAllowed(relative: string, ownerId: number) {
   return (
@@ -52,7 +52,7 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === `wallpapers/${ownerId}.image.saved` ||
     relative === `theme-packs/${ownerId}/registry.json` ||
     relative === 'themes/installed.json' ||
-    relative === 'themes/installed.saved.json' ||
+    relative === 'themes/withdrawals.json' ||
     relative === 'themes/sign-in.json' ||
     relative === `themes/accounts/${ownerId}.json` ||
     /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
@@ -148,7 +148,7 @@ export class SettingsBackupTransaction {
     return transaction;
   }
   /** Captures what each file holds now and is going to hold. Nothing outside the transaction changes. */
-  async prepare(files: { relative: string; data: Buffer | null }[], signal: AbortSignal, runtimeBefore?: Buffer) {
+  async prepare(files: { relative: string; data: Buffer | null }[], signal: AbortSignal, runtimeBefore?: Buffer, notes: string[] = []) {
     if (this.current.phase !== 'preparing') throw fail();
     const describe = (data: Buffer) => ({ bytes: data.length, sha256: sha256Hex(data) });
     const state = validate({
@@ -157,6 +157,7 @@ export class SettingsBackupTransaction {
       phase: 'prepared',
       files: files.map(({ relative, data }) => ({ relative, before: null, after: data && { ...describe(data), mode: 0o600 } })),
       ...(runtimeBefore ? { runtimeBefore: describe(runtimeBefore) } : {}),
+      ...(notes.length ? { notes } : {}),
     });
     signal.throwIfAborted();
     await privateBackupDirectory(this.directory);
@@ -251,11 +252,9 @@ export class SettingsBackupTransaction {
     }
   }
   /** Sentinel can reset the look between a restore that was cut short and taking it back. The reset is newer than both. */
-  private async lookWasReset({ relative, before, after }: SettingsTransactionState['files'][number]) {
-    if (!isLook(relative)) return false;
-    const current = await this.readTarget(relative);
-    // On a full disk Sentinel can only remove the choice.
-    return current ? current.data.toString() === resetLook : before !== null && after !== null;
+  private async lookWasReset({ relative, before }: SettingsTransactionState['files'][number]) {
+    // A restore writes a choice and never removes one, so it was Sentinel.
+    return isLook(relative) && before !== null && (await this.readTarget(relative)) === null;
   }
   private async restoreFile(index: number, direction: 'before' | 'after', signal: AbortSignal) {
     signal.throwIfAborted();

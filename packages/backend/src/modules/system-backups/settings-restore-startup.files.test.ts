@@ -51,12 +51,7 @@ it('keeps newer settings and lets Orbis start when it cannot be taken back', asy
   expect(await SettingsBackupTransaction.active(root)).toBeNull();
 });
 
-const plain = '{"theme":null}\n';
-it.each([
-  ['changed to another theme', 'lake', plain],
-  ['taken away', null, plain],
-  ['changed on a full disk', 'lake', null],
-])('takes everything else back when the look was reset after it was %s', async (_, after, reset) => {
+it.each(['lake', null])('takes everything else back when Sentinel reset the look after it was changed to %s', async (after) => {
   const looks = ['themes/accounts/7.json', 'themes/sign-in.json'];
   const place = (name: string) => path.join(root, 'state', name);
   await fs.mkdir(place('themes/accounts'), { recursive: true, mode: 0o700 });
@@ -65,20 +60,34 @@ it.each([
   const { signal } = new AbortController();
   const identity = { importId: randomUUID(), reviewId: randomUUID(), archiveSha256: 'a'.repeat(64) };
   const transaction = await SettingsBackupTransaction.reserve({ dataDir: root, ownerId: 7, ...identity });
-  const data = () => after && Buffer.from(JSON.stringify({ theme: after }));
   await transaction.prepare(
-    [{ relative: 'settings.json', data: Buffer.from('after') }, ...looks.map((relative) => ({ relative, data: data() || null }))],
+    [
+      { relative: 'settings.json', data: Buffer.from('after') },
+      ...looks.map((relative) => ({ relative, data: Buffer.from(JSON.stringify({ theme: after })) })),
+    ],
     signal,
   );
   await transaction.applyFiles(signal);
-  for (const name of looks) {
-    await fs.rm(place(name), { force: true });
-    if (reset) await fs.writeFile(place(name), reset, { mode: 0o600 });
-  }
+  for (const name of looks) await fs.rm(place(name));
   await finishSettingsRestore(root);
   expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('rolled-back');
   expect(await fs.readFile(settings(), 'utf8')).toBe('before');
-  for (const name of looks) expect(await fs.readFile(place(name), 'utf8').catch(() => null)).toBe(reset);
+  expect(await fs.readdir(place('themes/accounts'))).toEqual([]);
+});
+
+it('keeps an interrupted restore while the disk is full, and takes it back at a later start', async () => {
+  await interrupted();
+  const { open } = fs;
+  const full = vi.spyOn(fs, 'open').mockImplementation(async (...values) => {
+    if (values[1] === 'wx') throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC', errno: -28 });
+    return open(...values);
+  });
+  await finishSettingsRestore(root);
+  expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('applying');
+  full.mockRestore();
+  await finishSettingsRestore(root);
+  expect(await fs.readFile(settings(), 'utf8')).toBe('before');
+  expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('rolled-back');
 });
 
 it('sets a damaged note aside, and does nothing on a first start', async () => {
