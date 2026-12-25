@@ -457,7 +457,7 @@ it('saves a widget only as a draft, and asks before it replaces the draft of a p
     say({ done: true });
   };
   const { id } = await ask('Make me a widget that says hello');
-  const card = { type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', at: expect.any(Number) };
+  const card = { type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', digest: expect.stringMatching(/^[a-f0-9]{64}$/), at: expect.any(Number) };
   expect((await ended(id)).parts).toEqual([{ type: 'tool', title: 'Widget guide' }, card, { type: 'text', text: 'It is ready to review.' }]);
   expect(tried).toEqual([false, false, 401]);
   expect((await widgets('GET', '/own/hello')).status).toBe(404);

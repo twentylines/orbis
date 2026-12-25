@@ -1,4 +1,5 @@
 import type { AssistantAction, AssistantConversation, AssistantLive, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -22,6 +23,8 @@ vi.mock('@/lib/dashboard-event-stream', () => ({
   },
 }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {} }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const claude = {
@@ -43,6 +46,30 @@ const action: AssistantAction = {
   state: 'waiting',
   at: 0,
 };
+const manifest = {
+  api: 1 as const,
+  engine: '1.0',
+  id: 'hello',
+  name: 'Hello',
+  version: '1.0.0',
+  sizes: ['medium' as const],
+  data: [],
+  screenshots: [],
+  changes: [],
+};
+const drawn = {
+  digest: 'd',
+  from: 'ai',
+  ok: true,
+  messages: [],
+  content: {
+    manifest,
+    css: '',
+    assets: [],
+    types: widgetTypes(manifest),
+    nodes: [{ type: 'element', tag: 'p', children: [{ type: 'text', text: ['Good morning'] }] }],
+  },
+};
 let full = false;
 let refusal = '';
 let installed: AssistantStatus['programs'];
@@ -63,6 +90,13 @@ beforeEach(() => {
   installed = [claude, codex];
   widgets = [{ id: 'hello', builtin: false, draft: { ok: true, from: 'ai', manifest: null } }];
   status = { enabled: true, program: null, programs: [claude, codex] };
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   request.mockImplementation(async (url, init) => {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
@@ -71,7 +105,8 @@ beforeEach(() => {
       return Response.json(body);
     }
     if (url === '/api/widgets') return Response.json({ widgets, manage: true });
-    if (url.endsWith('/drafts/hello')) return Response.json({ digest: 'd', from: 'ai', ok: true, messages: [] });
+    if (url === '/api/themes') return Response.json({ manage: true, problem: null, themes: [] });
+    if (url.endsWith('/drafts/hello')) return Response.json(drawn);
     if (url.endsWith('/drafts/hello/approve')) return Response.json({ approved: true });
     if (url === '/api/assistant/programs') {
       if (refusal) return Response.json({ message: refusal }, { status: 409 });
@@ -186,15 +221,20 @@ it('opens the review of a widget draft, and says so once it can be used', async 
   show('Make me a widget');
   await userEvent.click(await screen.findByRole('button', { name: 'Send' }));
   await waitFor(() => expect(streams).toHaveLength(1));
-  live({ parts: [{ type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', at: 1 }], state: 'done' }, false);
+  const part = { type: 'draft' as const, kind: 'widget' as const, id: 'hello', name: 'Hello', digest: 'd', at: 1 };
+  live({ parts: [{ ...part, digest: 'older' }], state: 'done' }, false);
   const card = within(await screen.findByRole('region', { name: 'Hello' }));
   expect(await card.findByText('This widget is a draft. It does nothing until you use it.')).toBeTruthy();
+  expect(await card.findByText(/This draft was changed since/)).toBeTruthy();
+  live({ parts: [part], state: 'done' }, false);
+  expect(await card.findByText('Good morning')).toBeTruthy();
   await userEvent.click(card.getByRole('button', { name: 'Review Hello' }));
   const review = within(await screen.findByRole('dialog', { name: 'Use this widget?' }));
   widgets = [{ id: 'hello', builtin: false, active: { manifest: null } }];
   await userEvent.click(await review.findByRole('button', { name: 'Use this widget' }));
   expect(await screen.findByText('You can use this widget. Add it on Home under Edit, Layout options, Add widget.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Review Hello' })).toBeNull();
+  expect(screen.queryByText('Good morning')).toBeNull();
   expect(sent('POST', '/widgets/drafts/hello/approve')).toHaveLength(1);
 });
 

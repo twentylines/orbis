@@ -79,8 +79,9 @@ export function describeAction(tool: string, input: Record<string, unknown>, nam
 }
 
 export function draftOf(tool: string, value: unknown): AssistantDraft | undefined {
-  if (tool !== 'save_widget_draft' || !isRecord(value) || value.saved !== true || typeof value.id !== 'string') return undefined;
-  return { type: 'draft', kind: 'widget', id: value.id, name: String(value.name ?? value.id).slice(0, 60), at: Date.now() };
+  if (tool !== 'save_widget_draft' || !isRecord(value) || value.saved !== true || typeof value.id !== 'string' || typeof value.digest !== 'string')
+    return undefined;
+  return { type: 'draft', kind: 'widget', id: value.id, name: String(value.name ?? value.id).slice(0, 60), digest: value.digest, at: Date.now() };
 }
 
 /** What a review found. The confirmation shows it, because the plan itself is only a number. */

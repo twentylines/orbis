@@ -21,6 +21,7 @@ import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
+import { Assistant } from '@/modules/assistant/assistant';
 import type { Look } from '../active-look';
 import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
@@ -66,6 +67,7 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 <DesktopWallpaper />
                 <Windows look={look} workspace={workspace} windows={windows} />
                 <Taskbar workspace={workspace} disabled={loggingOff} onLogout={() => void logOut()} />
+                {loggingOff ? null : <Assistant />}
                 {loggingOff ? null : <RestartUpdateCover />}
               </div>
             </AppLauncherProvider>

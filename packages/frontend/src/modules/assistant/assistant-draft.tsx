@@ -9,9 +9,13 @@ const reviewDialog = createLazy(
   () => import('@/modules/widgets/widget-review-dialog'),
   ({ WidgetReviewDialog }) => WidgetReviewDialog,
 );
+const preview = createLazy(
+  () => import('@/modules/widgets/widget-draft-preview'),
+  ({ WidgetDraftPreview }) => WidgetDraftPreview,
+);
 
 /** Only opens the review that widgets have anyway. Nothing is approved here. */
-export function AssistantDraft({ draft: { id, name, at } }: { draft: Draft }) {
+export function AssistantDraft({ draft: { id, name, digest, at } }: { draft: Draft }) {
   const client = useQueryClient();
   const list = useWidgetList();
   const [reviewing, setReviewing] = useState(false);
@@ -31,6 +35,11 @@ export function AssistantDraft({ draft: { id, name, at } }: { draft: Draft }) {
     <section className="assistant-action" aria-label={name}>
       <strong>{name}</strong>
       <p>{said}</p>
+      {widget?.draft?.ok ? (
+        <Suspense>
+          <preview.Component id={id} digest={digest} />
+        </Suspense>
+      ) : null}
       {waits ? (
         <div className="assistant-choices">
           <Button type="button" intent="primary" aria-label={`Review ${name}`} onClick={() => setReviewing(true)}>

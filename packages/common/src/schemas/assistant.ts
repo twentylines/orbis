@@ -16,7 +16,7 @@ export type AssistantAction = {
   isTask?: boolean;
 };
 /** Something the assistant made that does nothing until the person approves it where such things are approved. */
-export type AssistantDraft = { type: 'draft'; kind: 'widget'; id: string; name: string; at: number };
+export type AssistantDraft = { type: 'draft'; kind: 'widget'; id: string; name: string; digest: string; at: number };
 export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction | AssistantDraft;
 export type AssistantMessage = {
   id: string;
