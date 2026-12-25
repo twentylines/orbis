@@ -2,8 +2,8 @@ import type { PageName } from '@runtipi/common/schemas/theme/registry';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
-import { currentLook, setLook, stayPlain, type Look } from '../active-look';
-import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice, type Who } from '../theme-choice';
+import { currentLook, setLook, stayPlain, type Look, type Who } from '../active-look';
+import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
 import { askToKeep, hideWayBack, showWayBack } from './way-back';
@@ -15,6 +15,7 @@ const reasonOf = (error: unknown) => (error instanceof Error && error.message ? 
 /** The theme on the screen. Undefined is the look of Orbis. */
 let shown: LoadedTheme | undefined;
 let manages = false;
+let whose: Who = 'mine';
 let finish: (() => void) | undefined;
 let trial: AbortController | undefined;
 type Named = ThemeChoice & { look: LookAddress };
@@ -94,6 +95,7 @@ export async function startTheme(
   { who, signal, late }: { who: Who; signal: AbortSignal; late: () => boolean },
 ) {
   manages = choice.manage === true;
+  whose = who;
   const { look } = choice;
   if (!look) {
     if (!late()) forget(put(undefined));
@@ -182,6 +184,11 @@ export async function returnToOrbis() {
   if (trial) {
     trial.abort();
     return false;
+  }
+  if (whose === 'sign-in') {
+    stayPlain('sign-in');
+    forget(put(undefined));
+    return true;
   }
   if (!(await mayLeaveDocument())) return false;
   stayPlain(true);

@@ -65,12 +65,15 @@ const inTab = {
     }
   },
 };
-let plain = false;
+/** Whose choice: the signed-in account, or the server's for everybody who is not signed in. */
+export type Who = 'mine' | 'sign-in';
+let plain: boolean | 'sign-in' = false;
 /** This tab shows the look of Orbis whatever is chosen, until something else is chosen in it. */
-export const staysPlain = () => plain;
-export function stayPlain(value: boolean) {
+export const staysPlain = (who: Who) => plain === true || plain === who;
+/** `sign-in` leaves only the look of the sign-in page. The account still gets its own. */
+export function stayPlain(value: boolean | 'sign-in') {
   plain = value;
-  if (value || inTab.read() === 'default') inTab.write(value ? 'default' : null);
+  if (value || inTab.read() === 'default') inTab.write(value === true ? 'default' : value || null);
 }
 
 /** An address with ?look=default starts this tab without any theme. ?look=chosen ends that. ?look=windows tries the plain window workspace. */
@@ -81,7 +84,7 @@ function readAddress() {
   if (asked === 'default' || asked === 'windows') inTab.write(asked);
   else if (asked === 'chosen') inTab.write(null);
   const look = asked === 'default' || asked === 'windows' ? asked : inTab.read();
-  plain = look !== null;
+  plain = look === 'sign-in' ? look : look !== null;
   if (look === 'windows') active = { id: 'windows', windows: true, categories: { settings: 'windows' } };
 }
 readAddress();

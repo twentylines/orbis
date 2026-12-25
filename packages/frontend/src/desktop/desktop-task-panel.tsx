@@ -1,8 +1,9 @@
+import { taskSections, type TaskSection } from './task-sections';
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useDockBack } from './dock-back';
-import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconHistory, IconSearch, IconX } from '@tabler/icons-react';
+import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconSearch, IconX } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
@@ -52,13 +53,6 @@ type TaskPanelProps = {
   retryAttention?: () => unknown;
 };
 
-export const taskSections = [
-  { id: 'running', label: 'Running', view: 'active', Icon: IconActivity },
-  { id: 'attention', label: 'Needs attention', view: 'review', Icon: IconAlertTriangle },
-  { id: 'recent', label: 'Recent activity', view: 'recent', Icon: IconCheck },
-  { id: 'history', label: 'History', view: 'history', Icon: IconHistory },
-] as const;
-export type TaskSection = (typeof taskSections)[number]['id'];
 const sectionView = (section: string | null): TaskCentreView | null => {
   const view = taskSections.find(({ id }) => id === section)?.view;
   return view && view !== 'recent' ? view : null;

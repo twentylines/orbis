@@ -10,7 +10,8 @@ import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { PageFrameContext } from '@/desktop/page-frame';
 import { PageArrangementsContext, type PageArrangement } from '@/desktop/page-modules';
 import { expectStates, part, parts } from '@/tests/theme-parts';
-import Updates, { updateSections } from './updates';
+import { updateSections } from './update-sections';
+import Updates from './updates';
 
 vi.mock('@/desktop/motion-preferences', () => ({ useReducedMotion: () => true, useReducedTransparency: () => true }));
 

@@ -3,8 +3,8 @@ import { useStartupAppearanceReady, useStartupComplete } from '@/components/star
 import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
-import { currentLook, setLook, staysPlain, useLook } from './active-look';
-import { expectsTheme, firstChoice, knowsTheme, readChoice, type Who } from './theme-choice';
+import { currentLook, setLook, staysPlain, useLook, type Who } from './active-look';
+import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choice';
 
 /** A start waits this long for a theme. Then the look of Orbis is there. */
 const patience = 2500;
@@ -27,7 +27,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
   useStartupAppearanceReady(!held);
 
   useLayoutEffect(() => {
-    if (staysPlain()) return setSettled(sessionEpoch);
+    if (staysPlain(who)) return setSettled(sessionEpoch);
     const controller = new AbortController();
     const { signal } = controller;
     let late = false;
@@ -65,7 +65,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
     let reading = false;
     const controller = new AbortController();
     const follow = async () => {
-      if (document.visibilityState !== 'visible' || staysPlain() || reading || Date.now() - last < readAgain) return;
+      if (document.visibilityState !== 'visible' || staysPlain(who) || reading || Date.now() - last < readAgain) return;
       reading = true;
       last = Date.now();
       try {

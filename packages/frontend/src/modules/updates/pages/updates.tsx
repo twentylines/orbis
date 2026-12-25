@@ -8,6 +8,7 @@ import { updateRequestRejected } from '@/desktop/core-update-request';
 import { hostRequest, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { useInstallReview } from './core-install-notice';
 import { useCoreDownload } from './use-core-download';
+import { updateSections, type UpdateSection } from './update-sections';
 import {
   applyPackageUpdate,
   type PackageReview,
@@ -75,14 +76,6 @@ type HostPackageChangelog = {
   truncated?: boolean;
   reason?: string;
 };
-export const updateSections = [
-  { id: 'orbis', label: 'Orbis' },
-  { id: 'release', label: 'Release notes' },
-  { id: 'system', label: 'Operating system' },
-  { id: 'apps', label: 'Applications' },
-  { id: 'sentinel', label: 'Sentinel' },
-] as const;
-type UpdateSection = (typeof updateSections)[number]['id'];
 
 function packageSize(bytes: number | null): string {
   if (bytes === null) return 'Download size unavailable';

@@ -4,7 +4,8 @@ import { useState } from 'react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, expect, test, vi } from 'vitest';
 import { expectStates, part, parts, shows } from '@/tests/theme-parts';
-import { DesktopTaskPanel, taskSections, type TaskSection } from './desktop-task-panel';
+import { DesktopTaskPanel } from './desktop-task-panel';
+import { taskSections, type TaskSection } from './task-sections';
 import { PageFrameContext } from './page-frame';
 import { PageArrangementsContext, type PageArrangement } from './page-modules';
 

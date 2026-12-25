@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
@@ -80,10 +80,12 @@ const unsavedMessage = (titles: readonly string[]) =>
 function usePageWorkspace(look: Look) {
   const { id: userId } = useAppContext().user;
   const [store] = useState(() => createWindowStore(userId));
+  const now = useRef(look);
+  now.current = look;
   const [workspace] = useState(() =>
     createPageWorkspace({
       routes: pageRoutes,
-      opensInWindows: (page) => categoriesOf(look, page) === 'windows',
+      opensInWindows: (page) => categoriesOf(now.current, page) === 'windows',
       ask: (titles) => confirmDiscard(unsavedMessage(titles)),
       store,
     }),

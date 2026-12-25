@@ -1,7 +1,7 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { documentDrafts } from '@/desktop/page-frame';
-import { currentLook, setLook, stayPlain } from '../active-look';
+import { currentLook, setLook, staysPlain, stayPlain } from '../active-look';
 import type { ThemeChoice } from '../theme-choice';
 import * as loader from './theme-loader';
 
@@ -201,4 +201,15 @@ test('a broken workspace goes on in the look of Orbis', async () => {
   expect(currentLook()).toBeNull();
   expect(styles()).toEqual([]);
   expect(said()).toContain('stopped working');
+});
+
+test('without a session the way back changes only the sign-in page of this tab', async () => {
+  await loader.startTheme(offerTheme('hills'), { who: 'sign-in', signal: new AbortController().signal, late: () => false });
+  expect(await loader.returnToOrbis()).toBe(true);
+  expect(currentLook()).toBeNull();
+  expect(sent).toEqual([]);
+  expect(toastError).not.toHaveBeenCalled();
+  expect([staysPlain('sign-in'), staysPlain('mine')]).toEqual([true, false]);
+  stayPlain('sign-in');
+  sessionStorage.clear();
 });

@@ -345,6 +345,8 @@ type Module = { kind: ModuleKind; page?: PageName; label: string; about: string 
 const settings = (label: string, about: string) => ({ kind: 'collection', page: 'settings', label, about }) as const;
 const home = (label: string, about: string) => ({ kind: 'collection', page: 'home', label, about }) as const;
 const monitor = (label: string, about: string) => ({ kind: 'collection', page: 'monitor', label, about }) as const;
+const updates = (label: string, about: string) => ({ kind: 'collection', page: 'updates', label, about }) as const;
+const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
 
 /** The pieces pages are made of. Each page lists the same names with what they render. */
 export const modules = {
@@ -370,6 +372,15 @@ export const modules = {
   'monitor.devices': monitor('Devices', 'Disks and network interfaces.'),
   'monitor.drives': monitor('Drive health', 'SMART readings and self-tests.'),
   'monitor.sensors': monitor('Sensors', 'Temperatures, fans and graphics.'),
+  'updates.orbis': updates('Orbis', 'The version of Orbis and its update.'),
+  'updates.release': updates('Release notes', 'What is new in Orbis.'),
+  'updates.system': updates('Operating system', 'Updates of the server itself.'),
+  'updates.apps': updates('Applications', 'Updates of installed apps.'),
+  'updates.sentinel': updates('Sentinel', 'The version of Sentinel and its update.'),
+  'tasks.running': tasks('Running', 'What is happening now.'),
+  'tasks.attention': tasks('Needs attention', 'Operations that failed or wait for somebody.'),
+  'tasks.recent': tasks('Recent activity', 'What finished lately.'),
+  'tasks.history': tasks('History', 'All operations, with search.'),
 } as const satisfies Record<string, Module>;
 export type ModuleName = keyof typeof modules;
 
