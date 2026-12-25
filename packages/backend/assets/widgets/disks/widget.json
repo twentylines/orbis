@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "disks",
+  "name": "Disks",
+  "version": "1.0.0",
+  "description": "How full the disks of the server are.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["storage.percent", "storage.free", "storage.total", "disks"],
+  "attention": [
+    { "level": "critical", "items": "disks", "data": "percent", "above": 97, "text": "Disk {title} is {percent} full" },
+    { "level": "warn", "items": "disks", "data": "percent", "above": 90, "text": "Disk {title} is {percent} full" }
+  ]
+}

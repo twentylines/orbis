@@ -57,7 +57,7 @@ COPY --from=node_base /usr/local/lib/orbis/verify-node-security.cjs /usr/local/l
 # Apply signed fixes from the same Alpine branch after selecting the base image.
 # apk.log records build-time package installation and includes the wall clock.
 RUN --mount=type=bind,from=busybox_builder,source=/out,target=/patched \
-    apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ ffmpeg woff2 && \
+    apk upgrade --no-cache && apk add --no-cache curl openssl git file tar pigz coreutils libstdc++ && \
     if [ -d /patched/keys ] && ! apk info -e 'busybox>=1.38.0-r12'; then \
         apk upgrade --no-network --repositories-file /dev/null --repository /patched \
             --keys-dir /patched/keys busybox busybox-binsh ssl_client; \

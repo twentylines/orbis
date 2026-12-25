@@ -283,7 +283,7 @@ try {
     } else if (scenario === 'policy-scoped-cache-refresh') {
       let unrelatedReads = 0;
       let systemReads = 0;
-      const unrelated = ['framework-workspace-appearance', 7, 1];
+      const unrelated = ['themes', 7, 1];
       client.setQueryData(unrelated, 'existing appearance');
       const releaseTheme = new QueryObserver(client, {
         queryKey: unrelated,

@@ -1,5 +1,5 @@
-import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
-import { useSuspenseQuery } from '@tanstack/react-query';
+import { getAppOptions, getAppSourcesOptions } from '@/api-client/@tanstack/react-query.gen';
+import { usePrefetchQuery, useSuspenseQuery } from '@tanstack/react-query';
 import { redirect, useParams } from 'react-router';
 import { AppWorkspace } from '../containers/app-workspace/app-workspace';
 import type { Route } from './+types/app-details-page';
@@ -15,6 +15,7 @@ export async function clientLoader({ params, request }: Route.ClientLoaderArgs) 
 export default () => {
   const { appId, storeId } = useParams<{ appId: string; storeId: string }>();
 
+  usePrefetchQuery({ ...getAppSourcesOptions({ path: { urn: `${appId}:${storeId}` } }), retry: false });
   const getApp = useSuspenseQuery({
     ...getAppOptions({ path: { urn: `${appId}:${storeId}` } }),
   });

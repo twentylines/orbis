@@ -11,6 +11,7 @@ import { AppModule } from './app.module';
 import { AppService } from './app.service';
 import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
+import { readJson } from './common/large-text';
 import { notifyClientStatusChanged } from './common/restoration-status';
 import { followUpdate } from './common/update-gate';
 import { installVerifiedIngress } from './common/verified-ingress';
@@ -66,6 +67,7 @@ async function bootstrap() {
     app.use(compressedAssets(path.join(APP_DIR, 'assets', 'frontend')));
   }
 
+  readJson(app);
   await setupSwagger(app);
 
   await followUpdate(notifyClientStatusChanged);

@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { Body, Controller, Delete, ForbiddenException, Get, Header, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { type } from 'arktype';
 import { createArkDto } from 'nestjs-arktype';
@@ -15,6 +15,10 @@ const connectSchema = type({
   password: 'string <= 1024',
   'totpCode?': 'string <= 16',
 }).onUndeclaredKey('reject');
+
+const rightsSchema = type({ publishThemes: 'false' })
+  .onUndeclaredKey('reject')
+  .or(type({ publishThemes: 'true', password: 'string <= 1024', 'totpCode?': 'string <= 16' }).onUndeclaredKey('reject'));
 
 class ConnectAgentDto extends createArkDto(connectSchema, { name: 'ConnectAgentDto', input: true }) {}
 
@@ -46,6 +50,18 @@ export class AgentAccessController {
     const { name, access, days, password, totpCode } = body as typeof connectSchema.infer;
     const user = await this.auth.verifySensitiveAction(requirePerson(request), password, totpCode);
     return this.keys.create(user, name, access, days);
+  }
+
+  /** Allowing more takes the password, like connecting. Taking it back does not. */
+  @Put(':id/rights')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async allow(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const userId = requirePerson(request);
+    const given = rightsSchema(body);
+    if (given instanceof type.errors) throw new BadRequestException('Enter your password to allow this.');
+    if (given.publishThemes) await this.auth.verifySensitiveAction(userId, given.password, given.totpCode);
+    await this.keys.allow(userId, id, 'publish-themes', given.publishThemes);
+    return { publishThemes: given.publishThemes };
   }
 
   @Delete(':id')

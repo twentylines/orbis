@@ -1,0 +1,20 @@
+<if data="widget.size" is="bar">
+  <span>{apps.running} apps running</span>
+  <if data="apps.attention" above="0"><span>{apps.attention} need attention</span></if>
+</if>
+<if data="widget.size" is="bar" not>
+  <h2>Running apps</h2>
+  <p class="figure">{apps.running} of {apps.installed}</p>
+  <if data="apps.attention" is="0"><p>Nothing needs attention.</p></if>
+  <if data="widget.size" is="small">
+    <if data="apps.attention" above="0"><p>{apps.attention} need attention.</p></if>
+  </if>
+  <if data="widget.size" is="medium">
+    <ul>
+      <repeat items="attention">
+        <li><span class="line"><span>{title}</span><small>{reason}</small></span></li>
+      </repeat>
+    </ul>
+  </if>
+  <part name="button" action="open-page" target="apps">Open apps</part>
+</if>

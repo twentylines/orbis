@@ -9,7 +9,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
-import { appSettingsBinding } from '@/modules/apps/app-settings-binding';
+import { appSettingsBinding, appSettingsRevision } from '@/modules/apps/app-settings-binding';
 import { BackupManager } from '@/modules/backups/backup.manager';
 import { DockerService } from '@/modules/docker/docker.service';
 import { DOCKERODE } from '@/modules/docker/docker.module';
@@ -307,4 +307,19 @@ it('does not leak a new app lock when validation or SQL saving fails', async () 
   await expect(f.save()).rejects.toThrow();
   expect(f.mutex.resourceLocks.size).toBe(0);
   expect(f.repository.updateAppById).not.toHaveBeenCalled();
+});
+
+it('refuses settings that began with an older version, and takes them without one', async () => {
+  const f = await fixture();
+  const loaded = appSettingsRevision(f.getApp());
+  f.changeApp({ status: 'stopped', updatedAt: 99, pendingRestart: true });
+  expect(appSettingsRevision(f.getApp())).toBe(loaded);
+  await f.service.updateAppSettings({ appUrn: urn, form, loaded: `"${loaded}"` });
+  const writes = f.writes.length;
+  const refused = await f.service.updateAppSettings({ appUrn: urn, form: { ...form, VALUE: 'mine' }, loaded }).catch((error) => error);
+  expect(refused.getStatus()).toBe(412);
+  expect(f.writes).toHaveLength(writes);
+  expect(f.mutex.resourceLocks.size).toBe(0);
+  await f.save({ ...form, VALUE: 'mine' });
+  expect(f.getApp()).toMatchObject({ config: expect.objectContaining({ VALUE: 'mine' }) });
 });

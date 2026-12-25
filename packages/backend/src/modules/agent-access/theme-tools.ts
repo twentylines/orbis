@@ -1,0 +1,134 @@
+import { isRecord } from '@/common/values';
+import type { AgentApi } from './agent-api';
+import { ToolError } from './agent-input';
+import type { Tool } from './agent-tools';
+
+type Item = Record<string, unknown>;
+const id = { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$', description: 'id from list_themes' } as const;
+const files = {
+  type: 'object',
+  description:
+    'The complete text of each file, by its path: theme.json, theme.css, templates/<name>.html. Pictures, fonts and sounds the theme already has are kept.',
+} as const;
+const version = { type: 'string', enum: ['draft', 'installed'], description: 'installed, if left out' } as const;
+/** An answer is cut off at 60,000 characters, so long texts come in pieces that fit with everything around them. */
+const piece = 40_000;
+
+const pick = (item: Item, names: readonly string[]) =>
+  Object.fromEntries(names.filter((name) => item[name] !== undefined && item[name] !== null).map((name) => [name, item[name]]));
+const texts = (value: unknown) => {
+  const given = isRecord(value) ? value : {};
+  const wrong = Object.entries(given).find(([, text]) => typeof text !== 'string')?.[0];
+  if (wrong !== undefined) throw new ToolError(`"files.${wrong}" must be text.`);
+  return given;
+};
+
+const onto = {
+  type: 'object',
+  description: 'Send only the changed files: all others are taken from this theme. A file stays as it is unless it is sent.',
+  properties: { id, version: { type: 'string', enum: ['draft', 'installed'] } },
+  required: ['id', 'version'],
+} as const;
+
+type Pack = { version: string; digest: string; files: Record<string, string>; others: Item[] };
+const readPack = (api: AgentApi, input: Item) =>
+  api.get('/themes/packages/:id/files', { id: input.id }, { version: String(input.version ?? 'installed') }) as Promise<Pack>;
+
+export const themeTools: Record<string, Tool> = {
+  list_themes: {
+    access: 'view',
+    title: 'Themes',
+    description: 'The installed themes, the drafts that wait for a person, and what is or may soon be public.',
+    run: async (_input, { api }) => {
+      const [installed, drafts, publishing] = (await Promise.all([api.get('/themes'), api.get('/themes/drafts'), api.get('/themes/publishing')])) as [
+        { themes: Item[]; problem: string | null },
+        { drafts: Item[] },
+        Item,
+      ];
+      return {
+        ...pick(installed, ['problem']),
+        themes: installed.themes.map((theme) =>
+          pick(theme, ['id', 'name', 'version', 'author', 'description', 'licence', 'source', 'withdrawn', 'problem', 'update']),
+        ),
+        drafts: drafts.drafts,
+        publishing: pick(publishing, ['available', 'problem', 'waiting', 'sent', 'themes']),
+      };
+    },
+  },
+  get_theme_guide: {
+    access: 'view',
+    title: 'Theme guide',
+    description:
+      'Everything needed to write a theme: the files, names, parts, templates and limits, and how findings of the check look. Read it first.',
+    run: (_input, { api }) => api.get('/themes/reference'),
+  },
+  get_theme: {
+    access: 'view',
+    title: 'Theme files',
+    description:
+      'The text files of one theme, installed or as a draft, and the digest of this version. Files under more are too long for one answer: read each with file, and go on with from until next is null.',
+    input: {
+      id,
+      version,
+      file: { type: 'string', maxLength: 200, description: 'Read only this file' },
+      from: { type: 'integer', minimum: 0, description: 'next from the answer before' },
+    },
+    required: ['id'],
+    run: async (input, { api }) => {
+      const { files: all, others, ...pack } = await readPack(api, input);
+      if (input.file !== undefined) {
+        const text = Object.hasOwn(all, String(input.file)) ? all[String(input.file)] : undefined;
+        if (text === undefined) throw new ToolError(`This theme has no text file "${input.file}". It has ${Object.keys(all).join(', ')}.`);
+        const from = Number(input.from ?? 0);
+        const next = from + piece < text.length ? from + piece : null;
+        return { ...pack, file: input.file, text: text.slice(from, from + piece), next };
+      }
+      let room = piece;
+      const whole: Item = {};
+      const more: Item[] = [];
+      for (const [name, text] of Object.entries(all).sort(([, a], [, b]) => a.length - b.length)) {
+        room -= JSON.stringify(text).length;
+        if (room >= 0) whole[name] = text;
+        else more.push({ name, characters: text.length });
+      }
+      return { ...pack, files: whole, ...(more.length ? { more } : {}), others };
+    },
+  },
+  check_theme: {
+    access: 'view',
+    title: 'Theme check',
+    description: 'Finds the mistakes in a theme. Saves nothing.',
+    input: { files, onto },
+    required: ['files'],
+    run: async (input, { api }) =>
+      pick((await api.post('/themes/check', {}, { files: texts(input.files), onto: input.onto })) as Item, ['ok', 'messages']),
+  },
+  save_theme_draft: {
+    access: 'manage',
+    title: 'Save a theme as a draft',
+    description:
+      'Saves a theme as a draft. gone names text files of the version before that were not sent and are no longer part of it. Nobody sees it until a person looks at it in Orbis and installs it. To change a draft a person saved, read it with get_theme and pass its digest as replaces.',
+    input: { files, onto, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_theme' } },
+    required: ['files'],
+    run: async (input, { api }) => {
+      const saved = (await api.post('/themes/drafts', {}, { files: texts(input.files), onto: input.onto, replaces: input.replaces })) as Item;
+      return saved.saved ? { ...saved, next: 'Ask the person to look at the draft in Orbis and install it.' } : saved;
+    },
+  },
+  publish_theme: {
+    access: 'manage',
+    right: 'publish-themes',
+    title: 'Ask to publish a theme',
+    description:
+      'Only when the user asks for it: prepares an installed theme for the theme store and asks a person to confirm it. Nothing is public before a person has seen exactly this version in Orbis and said yes.',
+    input: {
+      id,
+      notes: { type: 'string', maxLength: 2000, description: 'What is new in this version. Taken from changes in theme.json, if left out' },
+    },
+    required: ['id'],
+    run: async (input, { api }) => {
+      const asked = (await api.post('/themes/publishing/:id/request', { id: input.id }, pick(input, ['notes']))) as Item;
+      return { ...asked, next: 'Nothing is public yet. A person has to look at it in Orbis and confirm it.' };
+    },
+  },
+};

@@ -47,6 +47,8 @@ export const settingsBackupJobSchema = type({
     .narrow((value) => /^[a-f0-9]{64}$/.test(value))
     .or('null'),
   selection: settingsBackupSelectionSchema,
+  /** What could not be put into the backup, in words for the person who asked for it. */
+  'notes?': type('string <= 400').array().atMostLength(30),
 })
   .onDeepUndeclaredKey('reject')
   .narrow(

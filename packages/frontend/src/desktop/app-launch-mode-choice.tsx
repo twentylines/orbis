@@ -11,12 +11,13 @@ const modes = [
 export function AppLaunchModeChoice({ value, onChange }: { value: AppOpeningMode; onChange: (mode: AppOpeningMode) => void }) {
   const id = useId();
   return (
-    <fieldset className="app-launch-mode-choice" aria-describedby={`${id}-help`}>
+    <fieldset part="form" className="app-launch-mode-choice" aria-describedby={`${id}-help`}>
       <legend>Open apps</legend>
       <div className="app-launch-mode-options">
         {modes.map(({ value: mode, title, description }) => (
-          <label key={mode} className="app-launch-mode-option">
+          <label key={mode} part="form.row" className="app-launch-mode-option">
             <input
+              part="radio"
               type="radio"
               name={id}
               value={mode}
@@ -41,13 +42,17 @@ export function AppLaunchModeChoice({ value, onChange }: { value: AppOpeningMode
               </span>
             )}
             <span className="app-launch-mode-copy">
-              <strong id={`${id}-${mode}-title`}>{title}</strong>
-              <span id={`${id}-${mode}-description`}>{description}</span>
+              <strong part="form.label" id={`${id}-${mode}-title`}>
+                {title}
+              </strong>
+              <span part="form.hint" id={`${id}-${mode}-description`}>
+                {description}
+              </span>
             </span>
           </label>
         ))}
       </div>
-      <small id={`${id}-help`} className="app-launch-mode-help">
+      <small part="form.hint" id={`${id}-help`} className="app-launch-mode-help">
         {value === 'window'
           ? 'Windows are available on larger screens. Some apps need a tab for security or sign-in. Per-app choices apply in this mode.'
           : 'All apps will open in new tabs. Your per-app choices are kept for when Window layout is selected.'}

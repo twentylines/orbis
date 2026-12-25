@@ -9,6 +9,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, Injectable, NotFoundException, type OnModuleDestroy, ServiceUnavailableException } from '@nestjs/common';
 import { type } from 'arktype';
 import { UserRepository } from '../user/user.repository';
+import { AGENT_RIGHTS, type AgentRight } from './agent-tickets';
 import { AGENT_ACCESS, type AgentAccess } from './agent-tools';
 
 const maximumKeys = 20;
@@ -23,6 +24,7 @@ const storedKeys = type({
     id: UUID_V4,
     name: '1 <= string <= 40',
     access: type.enumerated(...AGENT_ACCESS),
+    'rights?': type.enumerated(...AGENT_RIGHTS).array(),
     digest: SHA256,
     userId: 'number.integer > 0',
     account: SHA256,
@@ -82,10 +84,11 @@ export class AgentKeysService implements OnModuleDestroy {
     const account = user ? accountBinding(user) : undefined;
     return (await this.read())
       .filter((key) => key.userId === userId)
-      .map(({ id, name, access, createdAt, expiresAt, lastUsedAt, account: bound }) => ({
+      .map(({ id, name, access, rights = [], createdAt, expiresAt, lastUsedAt, account: bound }) => ({
         id,
         name,
         access,
+        rights,
         createdAt,
         expiresAt,
         lastUsedAt,
@@ -114,6 +117,15 @@ export class AgentKeysService implements OnModuleDestroy {
     return { id: key.id, key: secret, expiresAt: key.expiresAt };
   }
 
+  allow(userId: number, id: string, right: AgentRight, allowed: boolean) {
+    return this.change((keys) => {
+      const known = keys.find((key) => key.id === id && key.userId === userId);
+      if (!known) throw new NotFoundException('This AI app is no longer connected.');
+      const rights = [...(known.rights ?? []).filter((entry) => entry !== right), ...(allowed ? [right] : [])];
+      return keys.map((key) => (key === known ? { ...key, rights } : key));
+    });
+  }
+
   remove(userId: number, id: string) {
     return this.change((keys) => {
       const kept = keys.filter((key) => key.id !== id || key.userId !== userId);
@@ -135,6 +147,6 @@ export class AgentKeysService implements OnModuleDestroy {
       void this.change((keys) => keys.map((item) => (item.id === key.id ? { ...item, lastUsedAt: now } : item))).catch((error) =>
         this.logger.warn(`The last use of an AI app could not be noted: ${String(error)}`),
       );
-    return { userId: key.userId, name: key.name, access: key.access };
+    return { userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [] };
   }
 }

@@ -1,3 +1,4 @@
+import { useDrafts } from '@/desktop/page-frame';
 import { useDockBack } from '@/desktop/dock-back';
 import { catalogueReturnEvent } from '@/desktop/catalogue-return';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
@@ -22,7 +23,7 @@ import {
 } from './store-preview-navigation';
 import { animatePreviewTiles, capturePreviewTiles, previewPaneMotion, revealCatalogueAfterPreview, type PreviewSnapshot } from './preview-motion';
 import './store-preview.css';
-import { resolvePreviewCard } from './preview-card-anchor';
+import { cardShowsApp, resolvePreviewCard } from './preview-card-anchor';
 
 function alignCatalogueCard(catalogue: HTMLElement, card: HTMLElement, previousTop?: number) {
   const viewport = catalogue.getBoundingClientRect();
@@ -86,7 +87,7 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
   const onCardMount = useCallback(
     (card: HTMLAnchorElement | null) => {
       // Composed link refs can reattach on unrelated workspace renders.
-      if (!split || !selection.urn || alignedSelection.current === selection || anchor.current || card?.dataset.storeApp !== selection.urn) return;
+      if (!split || !selection.urn || alignedSelection.current === selection || anchor.current || !card || !cardShowsApp(card, selection.urn)) return;
       if (selection.suggestionKind !== undefined && (card.dataset.storeSuggestion ?? null) !== selection.suggestionKind) return;
       const catalogue = card.closest<HTMLElement>('.store-catalogue-pane');
       if (!catalogue) return;
@@ -265,8 +266,11 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
     );
   }, [capture, selected, selection, split, suggestionKind]);
 
+  const drafts = useDrafts();
   const goBack = panelView
-    ? closePanel
+    ? drafts
+      ? () => void drafts.mayDiscard().then((agreed) => agreed && closePanel())
+      : closePanel
     : detailsPath
       ? () => {
           returningToDetails.current = true;

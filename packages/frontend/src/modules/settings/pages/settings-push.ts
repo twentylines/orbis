@@ -94,7 +94,10 @@ export function useSettingsPush(root: RefObject<HTMLDivElement | null>, view: Se
         stop.current = push(layout, scroller, forward, scroller.scrollTop - from);
       if (before === 'index' && !targeted)
         layout.querySelector<HTMLElement>('.settings-category-panel:not([hidden])')?.focus({ preventScroll: true });
-      if (!forward) layout.querySelector<HTMLElement>(`[data-settings-section="${returning.current}"]`)?.focus({ preventScroll: true });
+      if (!forward)
+        layout
+          .querySelector<HTMLElement>(`:is([data-settings-section="${returning.current}"], button[data-module="${returning.current}"])`)
+          ?.focus({ preventScroll: true });
     }
     gestured.current = false;
     if (view !== 'index') returning.current = view;

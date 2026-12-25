@@ -326,10 +326,10 @@ export default () => {
             <div className="desktop-auth-passkey-symbol">
               <IconFingerprint size={36} aria-hidden="true" />
             </div>
-            <h2 className="desktop-auth-heading" data-auth-focus="" tabIndex={-1}>
+            <h2 part="login.title" className="desktop-auth-heading" data-auth-focus="" tabIndex={-1}>
               Use your passkey
             </h2>
-            <p>Continue in your device’s passkey prompt. You can use your fingerprint, face or device PIN.</p>
+            <p part="login.text">Continue in your device’s passkey prompt. You can use your fingerprint, face or device PIN.</p>
             <AuthBack onBack={backToSignIn} />
           </div>
         ),

@@ -353,6 +353,14 @@ impl Guard {
                     Err(error) => (problem(409, &error.to_string()), None),
                 }
             }
+            "reset-look" => {
+                let account = self.gate().account(text("recoveryToken").unwrap_or_default());
+                match account.map(|account| crate::look::reset(&self.setup.root, account)) {
+                    Some(Ok(())) => (accept("accepted", &job), None),
+                    Some(Err(error)) => (problem(500, &error.to_string()), None),
+                    None => (problem(401, "Unlock Sentinel again."), None),
+                }
+            }
             _ => (problem(400, "Confirm one recovery action."), None),
         }
     }
@@ -713,5 +721,23 @@ mod tests {
         crate::files::save(&last, &change).unwrap();
         assert!(!begin(&next), "it worked, so there is nothing to recover");
         assert_eq!(press("recover", &next), (409, false));
+
+        let themes = root.join("state/themes");
+        for folder in [themes.join("accounts"), root.join("state/auth")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let choices = ["sign-in.json", "accounts/1.json", "accounts/2.json"].map(|name| themes.join(name));
+        choices.iter().for_each(|path| fs::write(path, "{}").unwrap());
+        let left = || choices.each_ref().map(|path| path.exists());
+        let mut accounts: Value = serde_json::from_str(include_str!("../tests/fixtures/recovery.json")).unwrap();
+        accounts["operators"][0]["totp"] = Value::Null;
+        fs::write(root.join("state/auth/recovery.json"), accounts.to_string()).unwrap();
+        assert_eq!(press("reset-look", "none"), (401, false));
+        assert_eq!(left(), [true; 3]);
+        let token = guard.gate().unlock("a", "fixture password", None).unwrap();
+        let body = json!({ "action": "reset-look", "recoveryToken": token });
+        let (response, work) = guard.control(body.as_object().unwrap());
+        assert!(response.status == 202 && work.is_none(), "it is done before the answer");
+        assert_eq!(left(), [false, false, true], "without the dashboard or Docker");
     }
 }

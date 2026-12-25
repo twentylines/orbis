@@ -7,7 +7,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { TranslatableError } from '@/common/error/translatable-error';
-import { AppStoreRepository } from '../app-stores/app-store.repository';
+import { AppStoreRepository, appStoreIdentity } from '../app-stores/app-store.repository';
 import { AppsRepository } from '../apps/apps.repository';
 import { AppsService } from '../apps/apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
@@ -70,7 +70,14 @@ export class ClusterInstallService {
     const result = await this.marketplace.searchApps({ search, cursor, pageSize: 24 });
     return {
       ...result,
-      data: result.data.map(({ urn, name, short_desc, categories }) => ({ urn, name, short_desc, categories })),
+      data: result.data.map(({ urn, name, short_desc, categories, sources, store }) => ({
+        urn,
+        name,
+        short_desc,
+        categories,
+        ...(sources && { sources }),
+        ...(store && { store }),
+      })),
     };
   }
 
@@ -113,16 +120,23 @@ export class ClusterInstallService {
     }
     if (Buffer.byteLength(JSON.stringify(info)) > 512 * 1024)
       throw new BadRequestException('This app’s configuration is too large to load remotely.');
-    return { urn, info, source: { appName: extractAppUrn(urn).appName, storeUrl: storeOrigin(store.url), branch: store.branch } };
+    return {
+      urn,
+      info,
+      repository: appStoreIdentity(store),
+      source: { appName: extractAppUrn(urn).appName, storeUrl: storeOrigin(store.url), branch: store.branch },
+    };
   }
 
   async context(params: Record<string, unknown>) {
-    const { urn, info, source } = await this.resolve(params);
+    const { urn, info, source, repository } = await this.resolve(params);
     const settings = this.config.get('userSettings');
     const app = await this.apps.getAppByUrn(urn);
     return {
       info,
       source,
+      repository,
+      sources: await this.marketplace.getAppSources(urn),
       installed: !!app,
       status: app?.status,
       settings: {
@@ -192,10 +206,11 @@ export class ClusterInstallService {
   }
 
   async install(payload: Record<string, unknown>, origin?: RequestOrigin) {
-    const { urn, info } = await this.resolve(payload);
+    const { urn, info, repository } = await this.resolve(payload);
+    const reviewed = text(payload.repository, 'app store', 512, true) ?? repository;
     const form = this.form(info, payload.form);
     try {
-      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true, ...origin });
+      const result = await this.lifecycle.installApp({ appUrn: urn, form, requireNew: true, repository: reviewed, ...origin });
       return { ...result, urn, accepted: true as const };
     } catch (error) {
       if (error instanceof ConflictException) return { accepted: false as const, message: error.message };

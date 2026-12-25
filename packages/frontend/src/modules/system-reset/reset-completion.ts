@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { preferenceStorageKey } from '@/desktop/appearance-cache';
 import {
   clearAcceptedReset,
@@ -102,6 +103,7 @@ const finishResetOnboarding = resetCompletion(
     }
   },
   () => {
+    leaveForGood();
     window.location.replace('/');
     clearAcceptedReset();
   },

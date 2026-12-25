@@ -188,6 +188,9 @@ export class SettingsBackupsService {
               void writes.catch(() => abort.abort());
             }
           },
+          leftOut: (notes) => {
+            job.notes = [...(job.notes ?? []), ...notes];
+          },
           recheck,
         });
         await writes;

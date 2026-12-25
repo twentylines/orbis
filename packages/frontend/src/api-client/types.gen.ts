@@ -152,6 +152,7 @@ export type MyAppsDto = {
             };
             enableAuth?: boolean;
             localSubdomain?: string | null;
+            settingsRevision?: string;
         };
         info: {
             author: string;
@@ -217,6 +218,7 @@ export type MyAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -305,6 +307,7 @@ export type GuestAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -378,6 +381,7 @@ export type GetAppDto = {
         hasCustomConfig?: boolean;
         latestDockerVersion?: string;
         minTipiVersion?: string | null;
+        repository?: string;
     };
     app?: {
         createdAt: number;
@@ -399,6 +403,7 @@ export type GetAppDto = {
         };
         enableAuth?: boolean;
         localSubdomain?: string | null;
+        settingsRevision?: string;
     } | null;
 };
 
@@ -429,9 +434,27 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
+        installed?: boolean;
+        sources?: Array<{
+            store: string;
+            urn: string;
+            installed?: boolean;
+            refusal?: string;
+        }>;
+        store?: string;
     }>;
     total: number;
     nextCursor?: string | null;
+};
+
+export type AppSourcesDto = {
+    sources: Array<{
+        installed: boolean;
+        store: string;
+        urn: string;
+        version: string;
+        refusal?: string;
+    }>;
 };
 
 export type PullDto = {
@@ -824,6 +847,7 @@ export type GetUserConfigDto = {
     dockerCompose: string | null;
     isEnabled: boolean;
     sourceCompose: string | null;
+    revision?: string;
 };
 
 export type UpdateUserConfigDto = {
@@ -1446,6 +1470,21 @@ export type SearchAppsResponses = {
 
 export type SearchAppsResponse = SearchAppsResponses[keyof SearchAppsResponses];
 
+export type GetAppSourcesData = {
+    body?: never;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/marketplace/apps/{urn}/sources';
+};
+
+export type GetAppSourcesResponses = {
+    default: AppSourcesDto;
+};
+
+export type GetAppSourcesResponse = GetAppSourcesResponses[keyof GetAppSourcesResponses];
+
 export type GetImageData = {
     body?: never;
     path: {
@@ -1701,163 +1740,6 @@ export type DesktopPreferencesPutResponses = {
 };
 
 export type DesktopPreferencesPutResponse = DesktopPreferencesPutResponses[keyof DesktopPreferencesPutResponses];
-
-export type ThemeFrameworkCatalogueReadData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/theme-framework/catalogue';
-};
-
-export type ThemeFrameworkCatalogueReadResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkCatalogueReviewData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/packages/{id}/{version}/review';
-};
-
-export type ThemeFrameworkCatalogueReviewResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallListInstalledFrameworkThemesData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/theme-framework/installed';
-};
-
-export type ThemeFrameworkInstallListInstalledFrameworkThemesResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallReadFrameworkAppearanceData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/theme-framework/appearance';
-};
-
-export type ThemeFrameworkInstallReadFrameworkAppearanceResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallSelectFrameworkAppearanceData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/theme-framework/appearance';
-};
-
-export type ThemeFrameworkInstallSelectFrameworkAppearanceResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallInstallFrameworkThemeData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/packages/{id}/{version}/install';
-};
-
-export type ThemeFrameworkInstallInstallFrameworkThemeResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallRollbackFrameworkThemeData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}/rollback';
-};
-
-export type ThemeFrameworkInstallRollbackFrameworkThemeResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallRemoveFrameworkThemeData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}';
-};
-
-export type ThemeFrameworkInstallRemoveFrameworkThemeResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallReadInstalledFrameworkThemeData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}';
-};
-
-export type ThemeFrameworkInstallReadInstalledFrameworkThemeResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallReadFrameworkThemeSettingsData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}/settings';
-};
-
-export type ThemeFrameworkInstallReadFrameworkThemeSettingsResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallSaveFrameworkThemeSettingsData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}/settings';
-};
-
-export type ThemeFrameworkInstallSaveFrameworkThemeSettingsResponses = {
-    200: unknown;
-};
-
-export type ThemeFrameworkInstallReadFrameworkThemeAssetData = {
-    body?: never;
-    path: {
-        id: string;
-        version: string;
-        asset: string;
-    };
-    query?: never;
-    url: '/api/theme-framework/installed/{id}/{version}/assets/{asset}';
-};
-
-export type ThemeFrameworkInstallReadFrameworkThemeAssetResponses = {
-    200: unknown;
-};
 
 export type PlatformAccessStatusData = {
     body?: never;
@@ -2211,6 +2093,7 @@ export type InstallAppData = {
     };
     query?: {
         requireNew?: boolean;
+        repository?: string;
     };
     url: '/api/app-lifecycle/{urn}/install';
 };
@@ -2343,6 +2226,12 @@ export type AppLifecycleFinishUpdateResponse = AppLifecycleFinishUpdateResponses
 
 export type UpdateAppSettingsData = {
     body: AppFormBody;
+    headers?: {
+        /**
+         * The revision the editor began with.
+         */
+        'if-match'?: string;
+    };
     path: {
         urn: string;
     };
@@ -2641,6 +2530,12 @@ export type GetUserConfigResponse = GetUserConfigResponses[keyof GetUserConfigRe
 
 export type UpdateUserConfigData = {
     body: UpdateUserConfigDto;
+    headers?: {
+        /**
+         * The revision the editor began with.
+         */
+        'if-match'?: string;
+    };
     path: {
         urn: string;
     };

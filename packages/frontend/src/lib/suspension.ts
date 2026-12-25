@@ -1,3 +1,5 @@
+import { leaveForGood } from './departure';
+
 // Only a response from this dashboard can switch a tab to the power screen.
 // A normal outage, a remote cluster node and a broadcast alone cannot do so,
 // and whoever opened Sentinel keeps it.
@@ -7,7 +9,12 @@ let lastResponse = 0;
 export function openSuspensionScreen() {
   if (navigating) return;
   navigating = true;
+  leaveForGood();
   window.location.replace('/');
+  // The browser can still call it off, and then this tab has to notice the next answer.
+  setTimeout(() => {
+    navigating = false;
+  }, 15_000);
 }
 
 export function observeSuspension(response: Response) {

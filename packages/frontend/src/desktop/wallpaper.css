@@ -124,3 +124,11 @@ html[data-desktop-local-wallpaper="true"] .orbis-startup {
 .desktop:has(> .desktop-wallpaper-layer[data-protect="true"]) :is(.workspace-app, .workspace-empty) {
   background: var(--desktop-surface);
 }
+.theme-wallpaper {
+  background: var(--desktop-wallpaper-base);
+}
+.theme-wallpaper > div {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+}

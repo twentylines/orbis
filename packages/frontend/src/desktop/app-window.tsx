@@ -48,6 +48,8 @@ import {
   type AppEmbeddingCheck,
 } from './app-opening';
 import { useWindowVisible } from './window-visibility';
+import { discardThen } from './open-pages';
+import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
 
@@ -87,7 +89,7 @@ export function AppWindow({
   item,
   area,
   ratio,
-  active,
+  active: chosen,
   desktop,
   serverName,
   internalIp,
@@ -137,6 +139,7 @@ export function AppWindow({
   onSave: (bounds: DesktopWindowBounds) => void;
 }) {
   const { request, status, mode } = item;
+  const { active, zIndex, raise } = useStackedWindow(`app:${request.urn}`, chosen, status === 'visible');
   const boundary = appEmbeddingBoundary(request.launchUrl, window.location.origin);
   const blocked = Boolean(boundary);
   const titleId = useId();
@@ -352,6 +355,7 @@ export function AppWindow({
     );
   }, [mode, area, hidden, geometry.bounds, geometry.gestureKind, status]);
 
+  const discard = (action: () => void) => discardThen([request], action);
   const focusBar = () => bar.current?.focus({ preventScroll: true });
   const closeSettings = () => {
     setSettings(false);
@@ -398,6 +402,7 @@ export function AppWindow({
       {preview ? <div className="app-snap-preview" style={rectStyle(preview)} aria-hidden="true" /> : null}
       <dialog
         ref={panel}
+        part="window"
         open={!hidden}
         aria-labelledby={titleId}
         aria-describedby={helpId}
@@ -407,22 +412,24 @@ export function AppWindow({
         data-app-window={request.urn}
         data-dock-scroll-ignore
         data-mode={mode}
+        data-maximised={mode === 'maximized' || undefined}
+        data-moving={geometry.gestureKind === 'move' || undefined}
         data-active={active}
         data-gesturing={geometry.gestureKind || undefined}
         data-minimizing={status === 'minimizing'}
         data-closing={status === 'closing'}
-        style={{ ...rectStyle(geometry.bounds), zIndex: active ? 46 : 45 }}
-        onPointerDownCapture={onFocus}
-        onFocusCapture={onFocus}
+        style={{ ...rectStyle(geometry.bounds), zIndex }}
+        onPointerDownCapture={raise(onFocus)}
+        onFocusCapture={raise(onFocus)}
         onKeyDown={(event) => {
           if (event.defaultPrevented || isComposingInput(event.nativeEvent)) return;
           geometry.keyboard(event);
           if (event.defaultPrevented || event.key !== 'Escape' || !active) return;
           if ((event.target as Element).closest('[role="menu"],[role="listbox"],.react-tooltip')) return;
           event.stopPropagation();
-          if (settings) closeSettings();
+          if (settings) discard(closeSettings);
           else if (help) closeHelp();
-          else depart(onClose);
+          else discard(() => depart(onClose));
         }}
       >
         <span id={helpId} className="visually-hidden">
@@ -432,6 +439,8 @@ export function AppWindow({
         <div
           role="toolbar"
           aria-label="App window controls"
+          part="window.title"
+          data-active={active}
           className="app-launcher-bar"
           ref={bar}
           tabIndex={-1}
@@ -442,13 +451,15 @@ export function AppWindow({
           }}
         >
           <div className="app-launcher-heading">
-            <AppLogo urn={request.urn} url={request.logoUrl} size={28} />
+            <AppLogo part="window.icon" urn={request.urn} url={request.logoUrl} size={28} />
             <div>
-              <h2 id={titleId}>{request.name}</h2>
+              <h2 part="window.label" id={titleId}>
+                {request.name}
+              </h2>
               <span>{request.serverName || serverName}</span>
             </div>
           </div>
-          <div className="app-launcher-controls">
+          <div part="window.controls" className="app-launcher-controls">
             <Button
               ref={helpButton}
               className="app-launcher-close app-window-help-button"
@@ -458,7 +469,7 @@ export function AppWindow({
                 if (help) closeHelp();
                 else {
                   setHelpAnchor(flyoutAnchorFrom(event.detail ? { x: event.clientX, y: event.clientY } : null, event.currentTarget));
-                  openHelp();
+                  discard(openHelp);
                 }
               }}
             >
@@ -473,7 +484,8 @@ export function AppWindow({
               aria-expanded={settings}
               onClick={() => {
                 setHelp(false);
-                setSettings((value) => !value);
+                if (settings) discard(() => setSettings(false));
+                else setSettings(true);
               }}
             >
               <IconSettings size={18} aria-hidden="true" />
@@ -548,10 +560,13 @@ export function AppWindow({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button className="app-launcher-close" size="icon" aria-label="Open app in new tab" onClick={onTab}>
+            <Button className="app-launcher-close" size="icon" aria-label="Open app in new tab" onClick={() => discard(onTab)}>
               <IconExternalLink size={19} aria-hidden="true" />
             </Button>
             <Button
+              part="window.button.maximise"
+              data-active={active}
+              data-maximised={mode === 'maximized' || undefined}
               className="app-launcher-close"
               size="icon"
               aria-label={mode === 'maximized' ? 'Restore app window size' : 'Maximize app window'}
@@ -559,15 +574,29 @@ export function AppWindow({
             >
               {mode === 'maximized' ? <IconArrowsMinimize size={19} aria-hidden="true" /> : <IconArrowsMaximize size={19} aria-hidden="true" />}
             </Button>
-            <Button className="app-launcher-close" size="icon" aria-label="Minimize app window" onClick={() => depart(onMinimize)}>
+            <Button
+              part="window.button.minimise"
+              data-active={active}
+              className="app-launcher-close"
+              size="icon"
+              aria-label="Minimize app window"
+              onClick={() => depart(onMinimize)}
+            >
               <IconMinus size={19} aria-hidden="true" />
             </Button>
-            <Button className="app-launcher-close" size="icon" aria-label="Close app window" onClick={() => depart(onClose)}>
+            <Button
+              part="window.button.close"
+              data-active={active}
+              className="app-launcher-close"
+              size="icon"
+              aria-label="Close app window"
+              onClick={() => discard(() => depart(onClose))}
+            >
               <IconX size={19} aria-hidden="true" />
             </Button>
           </div>
         </div>
-        <div ref={body} className="app-launcher-body">
+        <div ref={body} part="window.body" className="app-launcher-body">
           <div className="app-window-document" inert={settings || geometry.gestureKind !== null || undefined} aria-hidden={settings || undefined}>
             {!active && !settings && !boundary && status === 'visible' ? (
               <button
@@ -576,7 +605,7 @@ export function AppWindow({
                 aria-label={`Activate ${request.name} window`}
                 onPointerDown={(event) => event.preventDefault()}
                 onFocus={focusBar}
-                onClick={onFocus}
+                onClick={raise(onFocus)}
               />
             ) : null}
             <AppFrame
@@ -597,13 +626,13 @@ export function AppWindow({
             />
           </div>
           {settings ? (
-            <section className="app-window-settings" aria-label={`${request.name} settings`}>
+            <section part="section" className="app-window-settings" aria-label={`${request.name} settings`}>
               <header>
-                <h3 ref={settingsHeading} tabIndex={-1} data-focus-surface="parent">
+                <h3 part="section.title" ref={settingsHeading} tabIndex={-1} data-focus-surface="parent">
                   App settings
                 </h3>
                 <div ref={setSettingsSaveTarget} className="app-window-settings-save-target" />
-                <Button ref={settingsClose} size="icon" aria-label="Back to app" onClick={closeSettings}>
+                <Button ref={settingsClose} size="icon" aria-label="Back to app" onClick={() => discard(closeSettings)}>
                   <IconX size={19} aria-hidden="true" />
                 </Button>
               </header>
@@ -618,6 +647,7 @@ export function AppWindow({
               <button
                 key={edge}
                 type="button"
+                part="window.resize"
                 className="app-window-resize"
                 data-edge={edge}
                 aria-label={`Resize app window from ${edgeNames[edge]}`}
@@ -743,6 +773,8 @@ const AppFrame = memo(function AppFrame({
   const warning = warningMode ? (
     <section
       ref={coversFrame ? undefined : helpFlyout.attach}
+      {...(coversFrame ? { part: 'notice' } : { part: 'popover' })}
+      data-level={coversFrame ? 'warning' : undefined}
       className={coversFrame ? 'app-window-compatibility' : 'app-window-recovery-panel'}
       style={
         coversFrame
@@ -760,8 +792,8 @@ const AppFrame = memo(function AppFrame({
       aria-busy={check.isFetching || findingAddress}
     >
       <div className={coversFrame ? 'app-window-compatibility-content' : 'app-window-recovery-content'}>
-        {coversFrame ? <IconAlertTriangle size={30} aria-hidden="true" /> : null}
-        <h3 ref={noticeHeading} tabIndex={-1}>
+        {coversFrame ? <IconAlertTriangle part="notice.icon" size={30} aria-hidden="true" /> : null}
+        <h3 {...(coversFrame ? { part: 'notice.title' } : { part: 'popover.title' })} ref={noticeHeading} tabIndex={-1}>
           {notice.title}
         </h3>
         {coversFrame ? null : (
@@ -769,11 +801,11 @@ const AppFrame = memo(function AppFrame({
             <IconX size={18} aria-hidden="true" />
           </Button>
         )}
-        <p>{notice.description}</p>
+        <p {...(coversFrame ? { part: 'notice.text' } : { part: 'popover.body' })}>{notice.description}</p>
         {findingAddress ? <output>Checking other app addresses…</output> : null}
-        <label className="app-window-remember-tab">
-          <input type="checkbox" checked={rememberTab} onChange={(event) => setRememberTab(event.target.checked)} />
-          <span>Always open this app in a new tab</span>
+        <label part="form.row" className="app-window-remember-tab">
+          <input part="checkbox" type="checkbox" checked={rememberTab} onChange={(event) => setRememberTab(event.target.checked)} />
+          <span part="form.label">Always open this app in a new tab</span>
         </label>
         <div className="app-window-compatibility-actions">
           {boundary ? null : (

@@ -177,7 +177,7 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
     this.logger.info(`The admin server asked to ${action} ${appUrn}`);
     switch (command.action) {
       case 'install': {
-        const result = await this.installs.install({ urn: appUrn, form: command.form }, { requestId, pairing });
+        const result = await this.installs.install({ urn: appUrn, form: command.form, repository: command.repository }, { requestId, pairing });
         if (!result.accepted) throw new ConflictException(result.message);
         return;
       }

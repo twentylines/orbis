@@ -46,6 +46,7 @@ export function SearchAppCommandControls({
           const { label, Icon } = commandsByAction[command.action];
           return (
             <button
+              part="button"
               type="button"
               key={command.action}
               data-search-result
@@ -55,7 +56,7 @@ export function SearchAppCommandControls({
               onKeyDown={onKeyDown}
               onClick={() => onCommand(command)}
             >
-              <Icon size={20} aria-hidden="true" />
+              <Icon part="button.icon" size={20} aria-hidden="true" />
             </button>
           );
         })}
@@ -64,6 +65,7 @@ export function SearchAppCommandControls({
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger
             ref={menuTrigger}
+            part="button"
             type="button"
             className="desktop-search-result-manage desktop-search-app-menu-trigger"
             aria-label={`${commands[0]?.name ?? 'App'} actions`}
@@ -72,7 +74,7 @@ export function SearchAppCommandControls({
               if (event.key !== 'ArrowDown') onKeyDown(event);
             }}
           >
-            <IconDots size={20} aria-hidden="true" />
+            <IconDots part="button.icon" size={20} aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"

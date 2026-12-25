@@ -20,9 +20,9 @@ export function UpdateStages({ phase }: { phase: string }) {
   if (['recovering', 'failed', 'returned', 'interrupted', 'recovery-required'].includes(phase)) return null;
   const stage = positions.get(phase) ?? 0;
   return (
-    <ol className="recovery-update-stages" aria-label="Update stages">
+    <ol part="list" className="recovery-update-stages" aria-label="Update stages">
       {stages.map((label, index) => (
-        <li key={label} aria-current={stage === index ? 'step' : undefined} data-done={index < stage}>
+        <li key={label} part="list.item" aria-current={stage === index ? 'step' : undefined} data-done={index < stage}>
           {label}
         </li>
       ))}
