@@ -17,6 +17,9 @@
   min-width: 0;
   flex: 1 1 10em;
 }
+.cluster-install-target > .app-source {
+  flex: 0 1 auto;
+}
 .cluster-install-target svg {
   flex: none;
 }

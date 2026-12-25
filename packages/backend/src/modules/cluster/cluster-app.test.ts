@@ -592,6 +592,26 @@ describe('the log of an app on a paired server', () => {
   });
 });
 
+describe('installing on a paired server from the reviewed store', () => {
+  const source = { appName: 'photos', storeUrl: 'https://example.com/store', branch: 'main' };
+  const install = (reviewed: Body) => service.command(memberId, 'install-app', { name: 'Photos', urn, form: {}, ...reviewed });
+
+  it('lets a server that knows its repository check it', async () => {
+    expect(await install({ repository: 'reviewed:main' })).toMatchObject({ accepted: true });
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ repository: 'reviewed:main' }), expect.anything());
+    expect(installs.context).not.toHaveBeenCalled();
+  });
+
+  it('asks an older server again before it sends, and stops when the store was replaced', async () => {
+    installs.context.mockResolvedValue(fromAny({ info: { urn }, source }));
+    expect(await install({ source })).toMatchObject({ accepted: true });
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form: {} }, expect.anything());
+    installs.context.mockResolvedValue(fromAny({ info: { urn }, source: { ...source, storeUrl: 'https://example.com/other' } }));
+    await expect(install({ source })).rejects.toThrow('was replaced');
+    expect(installs.install).toHaveBeenCalledOnce();
+  });
+});
+
 describe('installing on a paired server', () => {
   const form = { PASSWORD: 'supplied-secret' };
   const install = () => service.command(memberId, 'install-app', { name: 'Photos', urn, form });

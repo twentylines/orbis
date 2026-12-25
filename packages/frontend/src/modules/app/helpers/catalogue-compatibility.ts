@@ -9,6 +9,11 @@ export function catalogueInstallAllowed(app: { available: boolean; deprecated: b
   return app.available && !app.deprecated && app.compatibility?.supported !== false;
 }
 
+/** An installed copy that no longer can be installed does not hide a store that still offers the app. */
+export function catalogueOffers(app: { available: boolean; sources?: { refusal?: string }[] }) {
+  return app.available || Boolean(app.sources?.some(({ refusal }) => refusal === undefined));
+}
+
 export function catalogueInstallDefaults(app: CatalogueCompatibility, initialValues?: Record<string, unknown>) {
   if (!app.compatibility?.requires_auth) return initialValues;
   return {

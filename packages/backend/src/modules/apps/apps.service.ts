@@ -114,6 +114,8 @@ export class AppsService {
 
   public async getApp(appUrn: AppUrn) {
     const app = await this.appsRepository.getAppByUrn(appUrn);
+    // Read before the package, so that a store replaced in between is noticed when the installation is asked for.
+    const repository = app ? undefined : await this.marketplaceService.getStoreIdentity(appUrn);
     const updateInfo = await this.marketplaceService.getAppUpdateInfo(appUrn).catch((_) => {
       return { latestVersion: 0, latestDockerVersion: '0.0.0' };
     });
@@ -138,6 +140,7 @@ export class AppsService {
       hasCustomConfig,
       localSubdomain,
       ...updateInfo,
+      ...(repository && { repository }),
     };
 
     return { app: app ?? null, info, metadata };

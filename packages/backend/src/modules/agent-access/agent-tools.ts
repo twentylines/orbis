@@ -151,6 +151,7 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...summary(found),
         installed: Boolean(found.app),
+        repository: found.metadata.repository,
         ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
         fields,
         defaultPort: found.info.port,
@@ -183,7 +184,8 @@ export const agentTools: Record<string, Tool> = {
   search_apps: {
     access: 'view',
     title: 'Search the app stores',
-    description: 'Find apps to install. Pass next as cursor for more results.',
+    description:
+      'Find apps to install. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
@@ -199,7 +201,13 @@ export const agentTools: Record<string, Tool> = {
         pageSize: 20,
       })) as { data: Input[]; nextCursor?: string; total: number };
       return {
-        apps: data.map(({ urn, ...item }) => ({ app: urn, ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated']) })),
+        apps: data.map(({ urn, sources, ...item }) => ({
+          app: urn,
+          ...pick(item, ['name', 'short_desc', 'categories', 'available', 'installed', 'deprecated', 'store']),
+          ...(Array.isArray(sources) && {
+            sources: sources.map((source: Input) => ({ app: source.urn, ...pick(source, ['store', 'installed', 'refusal']) })),
+          }),
+        })),
         total,
         next: nextCursor ?? null,
       };
@@ -302,12 +310,14 @@ export const agentTools: Record<string, Tool> = {
   install_app: {
     access: 'manage',
     title: 'Install an app',
-    description: 'Install an app from a store. Read get_app first for the fields it needs.',
-    input: { app, settings },
-    required: ['app'],
+    description:
+      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
+    input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
+    required: ['app', 'repository'],
     run: async (input, { api }) => {
       const { info } = await readApp(api, input.app);
-      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info)));
+      const query = { requireNew: 'true', repository: input.repository as string };
+      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), query));
     },
   },
   control_app: {

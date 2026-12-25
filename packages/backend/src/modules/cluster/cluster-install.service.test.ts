@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { fromAny } from '@total-typescript/shoehorn';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { castAppUrn } from '@/common/helpers/app-helpers';
 import { ConflictException } from '@nestjs/common';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { createMockApp, createMockAppInfo } from '@/tests/helpers/app-mocks';
@@ -21,7 +22,7 @@ const fixture = () => {
   const ports = mock<AppsService>();
   const marketplace = mock<MarketplaceService>();
   const lifecycle = mock<AppLifecycleService>();
-  const store = { slug: 'target-store', url: 'https://github.com/example/apps.git', branch: 'main', enabled: true };
+  const store = { slug: 'target-store', url: 'https://github.com/example/apps.git', branch: 'main', enabled: true, hash: 'reviewed' };
   stores.getEnabledAppStores.mockResolvedValue(fromAny([store]));
   const settings = {
     guestDashboard: true,
@@ -121,6 +122,18 @@ describe('paired app installation', () => {
     await expect(f.service.catalogue({ search: 'x'.repeat(161) })).rejects.toThrow('search');
   });
 
+  it('passes the sources of an app on to the server that asks', async () => {
+    const f = fixture();
+    const sources = [
+      { urn: f.info.urn, store: 'Official' },
+      { urn: castAppUrn('tools:umbrel'), store: 'Umbrel', refusal: 'Needs a device.' },
+    ];
+    f.marketplace.searchApps.mockResolvedValue({ data: [{ ...f.info, sources }, f.info], total: 2, nextCursor: null });
+    const { data } = await f.service.catalogue({});
+    expect(data[0]?.sources).toEqual(sources);
+    expect(data[1]).not.toHaveProperty('sources');
+  });
+
   it('allocates ports on the target server', async () => {
     const f = fixture();
     f.ports.getRandomPort.mockResolvedValue(18765);
@@ -134,10 +147,20 @@ describe('paired app installation', () => {
     expect(f.lifecycle.installApp).toHaveBeenCalledWith({
       appUrn: 'tools:target-store',
       requireNew: true,
+      repository: 'reviewed:main',
       form: expect.objectContaining({ PASSWORD: 'supplied-secret', port: 18765, forcePull: true }),
     });
     expect(result).toEqual({ requestId: 'a-request-id', urn: 'tools:target-store', accepted: true });
     expect(JSON.stringify(result)).not.toContain('supplied-secret');
+  });
+
+  it('tells which repository and stores the target offers, and binds the installation to the reviewed one', async () => {
+    const f = fixture();
+    const sources = [{ urn: f.info.urn, store: 'Official', version: '1', installed: false }];
+    f.marketplace.getAppSources.mockResolvedValue(sources);
+    expect(await f.service.context({ urn: 'tools:target-store' })).toMatchObject({ repository: 'reviewed:main', sources });
+    await f.service.install({ urn: 'tools:target-store', form: { PASSWORD: 'supplied-secret' }, repository: 'earlier:main' });
+    expect(f.lifecycle.installApp).toHaveBeenCalledWith(expect.objectContaining({ repository: 'earlier:main' }));
   });
 
   it.each(
