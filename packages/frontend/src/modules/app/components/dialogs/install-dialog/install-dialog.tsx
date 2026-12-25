@@ -22,6 +22,7 @@ import { catalogueInstallAllowed } from '../../../helpers/catalogue-compatibilit
 import { storeLabel } from '../../app-source/app-source';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { useReviewedStore } from '@/modules/app/helpers/use-reviewed-store';
 import '../../app-form-confirm.css';
 
 type IProps = {
@@ -59,6 +60,7 @@ export const InstallDialog: React.FC<IProps> = (props) => {
 
 const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew = true, repository }) => {
   const urn = preview ? preview.urn : info.urn;
+  useReviewedStore(isOpen ? urn : undefined, repository, onClose);
   const from = storeLabel(preview?.sources?.find((source) => source.urn === urn)?.store);
   const { t } = useTranslation();
   const showError = useErrorToast();

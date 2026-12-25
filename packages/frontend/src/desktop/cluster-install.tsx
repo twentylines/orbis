@@ -18,6 +18,7 @@ import { ServerSelector } from './cluster-rack';
 import { useDesktopDisplay } from './preferences';
 import './cluster-install.css';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
+import { useReviewedStore } from '@/modules/app/helpers/use-reviewed-store';
 
 type InstallContext = {
   info: AppInfo;
@@ -81,15 +82,16 @@ export function ClusterInstallDialog({
   const contextQuery = choice === known.serverId ? source : mapped;
   const context = target ? contextQuery.data : undefined;
   const urn = choice === known.serverId ? known.urn : context?.info.urn;
-  const offered = choice === known.serverId ? known.sources : (context?.sources ?? []);
+  const offered = context?.sources ?? (choice === known.serverId ? known.sources : []);
   const installedThere = context?.installed || offered.some((entry) => entry.installed);
   const choices = urn && !installedThere ? sourceChoices(offered, urn) : [];
+  useReviewedStore(isOpen ? `${choice}:${urn}` : undefined, context && (context.repository ?? JSON.stringify(context.source)), onClose);
   const canInstall =
     user.operator &&
     cluster.data?.role !== 'member' &&
     !!target &&
     !!context &&
-    !context.installed &&
+    !installedThere &&
     catalogueInstallAllowed(context.info) &&
     !contextQuery.isFetching &&
     !contextQuery.isError &&
@@ -174,7 +176,7 @@ export function ClusterInstallDialog({
                   />
                 </div>
               ) : null}
-              {context && !context.installed && user.operator && context.info.force_pull ? (
+              {context && !installedThere && user.operator && context.info.force_pull ? (
                 <Alert variant="warning">
                   <AlertDescription>
                     <Trans i18nKey="APP_INSTALL_FORM_FORCE_PULL_WARNING" values={{ tag: context.info.version }} components={{ code: <code /> }} />
@@ -200,7 +202,7 @@ export function ClusterInstallDialog({
               {user.operator ? (
                 cluster.data?.role === 'member' ? (
                   <p>Install apps from the cluster’s admin server.</p>
-                ) : context?.installed ? (
+                ) : installedThere ? (
                   <p>This app is already installed on {targetName}. Choose another server to install a separate copy.</p>
                 ) : context && !catalogueInstallAllowed(context.info) ? (
                   <p>

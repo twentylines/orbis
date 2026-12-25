@@ -30,8 +30,9 @@ describe('what counts as the same app', () => {
     }
     const hoarder = app('hoarder:a', 'Hoarder (karakeep)', { source: github('hoarder-app/hoarder') });
     expect(joined(hoarder, app('karakeep:b', 'Karakeep', { source: github('karakeep-app/karakeep') }))).toHaveLength(1);
-    const minio = app('minio:a', 'MinIO', { source: github('minio/minio') });
+    const minio = app('minio:a', 'Minio (SILO)', { source: github('pgsty/silo') });
     expect(joined(minio, app('silo:b', 'Silo', { source: github('farm/silo') }))).toEqual([]);
+    expect(joined(minio, app('silo:b', 'Silo', { source: github('pgsty/silo') }))).toHaveLength(1);
   });
 
   it('leaves a successor by somebody else apart', () => {
