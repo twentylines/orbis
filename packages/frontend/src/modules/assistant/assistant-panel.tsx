@@ -151,13 +151,14 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
     onError: () => void client.invalidateQueries({ queryKey: assistantKey }),
   });
   const stop = useMutation({
+    onSuccess: () => void conversation.refetch(),
     meta: { invalidates: false },
     mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
   });
   const decide = useMutation({
     meta: { invalidates: false },
     mutationFn: ({ action, confirm }: { action: AssistantAction; confirm: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}`, {
+      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
         body: { confirm },
         timeout: 150_000,
         refused,

@@ -5,7 +5,7 @@ import { Markdown } from '@/components/markdown/markdown';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { AssistantDraft } from './assistant-draft';
+import { AssistantDraft, AppearanceReview } from './assistant-draft';
 
 type Decide = (action: AssistantAction, confirm: boolean) => void;
 const outcome: Record<Exclude<AssistantAction['state'], 'waiting' | 'done'>, string> = {
@@ -35,7 +35,30 @@ function Action({ action, pending, onDecide, onLeave }: { action: AssistantActio
           ))}
         </dl>
       ) : null}
-      {state !== 'waiting' ? (
+      {action.approval?.effects.warnings.map((warning) => (
+        <p key={warning}>{warning}</p>
+      ))}
+      {action.approval
+        ? Object.entries({
+            Network: action.approval.access.network,
+            Folders: action.approval.access.folders,
+            Addresses: action.approval.access.addresses,
+          }).map(([label, values]) =>
+            values.length ? (
+              <p key={label}>
+                {label}: {values.join(', ')}
+              </p>
+            ) : null,
+          )
+        : null}
+      {action.progress ? (
+        <p>
+          {action.progress.status} · {action.progress.phase ?? action.progress.id}
+        </p>
+      ) : null}
+      {action.reviewing ? (
+        <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
+      ) : state !== 'waiting' ? (
         <p>
           {state === 'done' ? (
             action.isTask ? (
@@ -49,10 +72,12 @@ function Action({ action, pending, onDecide, onLeave }: { action: AssistantActio
             ) : (
               'Done.'
             )
+          ) : state === 'unsure' && action.result ? (
+            ''
           ) : (
             outcome[state]
           )}
-          {state === 'failed' && action.result ? ` ${action.result}` : null}
+          {(state === 'failed' || state === 'unsure') && action.result ? ` ${action.result}` : null}
         </p>
       ) : destructive ? (
         <div className="assistant-choices">

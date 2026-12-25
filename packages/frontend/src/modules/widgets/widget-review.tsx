@@ -179,7 +179,7 @@ const targetOf = ({ digest, source }: Review) =>
   ]);
 
 /** What was shown first stays on the screen until the person asks for the newer one. Only the version they looked at can be approved. */
-export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () => void; onDone: () => void }) {
+export function WidgetReview({ id, onEdit, onDone, digest }: { digest?: string | undefined; id: string; onEdit: () => void; onDone: () => void }) {
   const review = useQuery({
     queryKey: ['widgets', 'review', id],
     queryFn: ({ signal }) => readReview(id, signal),
@@ -199,6 +199,7 @@ export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () =>
         <LoadingRows label="Loading the draft" />
       </DialogSection>
     );
+  if (digest && seen.digest !== digest) return <DialogFeedback>This draft changed. Ask to review it again.</DialogFeedback>;
   const changed = latest !== undefined && targetOf(latest) !== targetOf(seen);
   return (
     <ReviewForm

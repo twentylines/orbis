@@ -218,7 +218,7 @@ export async function returnToOrbis() {
  * Tries a look and keeps it only when somebody says so. It is loaded completely first; if saving fails, restoration waits for edits and
  * the reason is thrown. Answers whether it was kept.
  */
-export async function tryLook(choice: Named | (SentChoice & { look: null })): Promise<boolean> {
+export async function tryLook(choice: Named | (SentChoice & { look: null }), preview = false): Promise<boolean> {
   if (trial) return false;
   const running = new AbortController();
   trial = running;
@@ -247,16 +247,18 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
     put(next);
     if (next) {
       const kept = await askToKeep({
+        preview,
         name: next.look.theme?.name ?? '',
         seconds: trialSeconds,
         waits: unsavedInDocument,
         signal: AbortSignal.any([running.signal, session]),
       });
-      if (!kept) {
+      if (preview || !kept) {
         await restore();
         return false;
       }
     }
+    if (preview) return false;
     try {
       await sendChoice(choice);
     } catch (error) {
