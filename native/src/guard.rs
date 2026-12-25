@@ -123,7 +123,7 @@ fn still_wanted(orbis: &Orbis, reviewed: Option<&str>) -> io::Result<()> {
 
 impl Guard {
     pub fn new(setup: Setup) -> Self {
-        let gate = Mutex::new(Gate::new(&setup.root, &setup.state));
+        let gate = Mutex::new(Gate::new(&setup.root, &setup.state, &setup.place.state));
         Self {
             setup,
             gate,

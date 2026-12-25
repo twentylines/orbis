@@ -181,7 +181,7 @@ impl Change {
             _ => return None,
         };
         // It was not moved yet, or is back already.
-        if fs::symlink_metadata(kept).is_err() {
+        if matches!(step, Undo::Move { .. }) && matches!(exists(kept), Ok(false)) {
             return Some(path.to_owned());
         }
         Some(if rest.as_os_str().is_empty() {

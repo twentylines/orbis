@@ -454,6 +454,24 @@ mod tests {
         guard(server, server.fake.docker(), Releases::new(Some(NOWHERE.into())))
     }
 
+    fn post(guard: &Guard, path: &str, body: Value) -> (u16, Value) {
+        use std::io::Write;
+        let (mut here, mut there) = std::os::unix::net::UnixStream::pair().unwrap();
+        let body = body.to_string();
+        write!(
+            there,
+            "POST /{path} HTTP/1.1\r\nHost: test\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let request = crate::http::Request::read(&mut here, 8192, std::time::Instant::now() + LOOK).unwrap();
+        let response = guard.respond(&request).0;
+        (
+            response.status,
+            serde_json::from_slice(&response.body).unwrap_or_default(),
+        )
+    }
+
     /// Asks as somebody who unlocked Sentinel.
     fn ask(guard: &Guard, mut body: Value) -> (u16, Value, Option<Work>) {
         if body["recoveryToken"].is_null() {
@@ -921,7 +939,7 @@ mod tests {
             assert_eq!(server.read(RECOVERY) == NOBODY, !broken);
             // However often anything starts again.
             let guard = usual(&server);
-            let opens = || guard.gate().accounts(None).is_ok();
+            let opens = || guard.gate().accounts().is_ok();
             let session = || {
                 let (mut here, mut there) = std::os::unix::net::UnixStream::pair().unwrap();
                 std::io::Write::write_all(&mut there, b"GET /unlock HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
@@ -1001,6 +1019,48 @@ mod tests {
 
     thread_local! {
         static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn all_unlocks_and_power_follow_the_original_owner_until_restore_commits() {
+        let server = Server::new("restore-unlock");
+        live_in(&server);
+        let device = crate::passkey::tests::Device::make();
+        let mut owner: Value = serde_json::from_str(&server.read(RECOVERY)).unwrap();
+        owner["operators"][0]["passkeys"] = json!([device.stored("orbis.test")]);
+        server.write(RECOVERY, &owner.to_string());
+        let guard = usual(&server);
+        let token = guard.gate().open();
+        let power = json!({"action":"restart","recoveryToken":token});
+        let turn = Turn::take(&server.place.state, LOOK).unwrap().unwrap();
+        let mut record = turn
+            .begin(Change::new("a", None, "1.0.0", json!({"kind":"restore"})))
+            .unwrap();
+        record.keep(&server.root.join(".env")).unwrap();
+        server.write(".env", "JWT_SECRET=backup-key");
+        let password = json!({"password":"fixture password","totpCode":crate::auth::tests::code()});
+        assert_eq!(post(&guard, "unlock", password).0, 200);
+        record
+            .move_away(
+                &server.root.join("state/auth"),
+                &server.root.join("state/.orbis-before-a/auth"),
+            )
+            .unwrap();
+        assert_eq!(post(&guard, "control", power.clone()).0, 202);
+        let backup = json!({"password":"from the backup"});
+        server.write(RECOVERY, &crate::auth::tests::accounts("from the backup"));
+        assert_eq!(post(&guard, "unlock", backup.clone()).0, 400);
+        assert_eq!(post(&guard, "control", power.clone()).0, 202);
+        let fresh = usual(&server);
+        let (_, challenge) = post(&fresh, "unlock", json!({"passkeyFor":"orbis.test"}));
+        let answer = device.answer(challenge["challenge"].text(), "https://orbis.test", "orbis.test", 5);
+        let (status, unlocked) = post(&fresh, "unlock", json!({"passkey":answer}));
+        assert_eq!(status, 200, "{unlocked}");
+        assert_eq!(post(&fresh, "session", unlocked.clone()).0, 204);
+        record.complete(&[]).unwrap();
+        assert_eq!(post(&guard, "control", power).0, 401);
+        assert_eq!(post(&fresh, "session", unlocked).0, 401);
+        assert_eq!(post(&fresh, "unlock", backup).0, 200);
     }
 
     #[test]
@@ -1292,7 +1352,7 @@ mod tests {
             live_in(&server);
             server.fake.refuse("psql", "invalid page in block 7");
             let guard = usual(&server);
-            let decided = guard.gate().accounts(None).unwrap();
+            let decided = guard.gate().accounts().unwrap();
             let fault = Some((at, Fault::Fail(1)));
             let run = || guard.reset("12345678-1", Accounts::Remove, true, &[], &decided);
             let (passed, result) = faulty(fault, run);
@@ -1308,10 +1368,7 @@ mod tests {
                 assert_eq!(keys["users"], json!({}));
                 assert_eq!(journal(&server)["phase"], "accounts", "the dashboard goes on with it");
             }
-            assert!(
-                usual(&server).gate().accounts(None).is_ok(),
-                "{at} nobody is locked out"
-            );
+            assert!(usual(&server).gate().accounts().is_ok(), "{at} nobody is locked out");
             if at > passed {
                 break;
             }
@@ -1345,7 +1402,7 @@ mod tests {
             let open = |guard: &Guard| {
                 guard
                     .gate()
-                    .accounts(None)
+                    .accounts()
                     .unwrap_or_else(|error| panic!("{fault:?} {error}"))
             };
             let decided = open(&guard);
@@ -1379,7 +1436,7 @@ mod tests {
                     assert_eq!(reset.pending(), Some(accounts), "{fault:?}");
                 }
                 let over = journal(&server)["phase"] == "complete" && server.fake.runs(CORE);
-                if !over || guard.gate().accounts(None).is_ok() {
+                if !over || guard.gate().accounts().is_ok() {
                     let again = reset.look(LOOK, true).unwrap().unwrap();
                     run(&guard, "87654321-1", matches!(again, Database::Lost(_)), &open(&guard))
                         .unwrap_or_else(|error| panic!("{fault:?} {error}"));

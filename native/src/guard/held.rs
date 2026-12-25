@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{Guard, problem, refusal};
-use crate::auth::{Access, Binding, Refusal};
+use crate::auth::{Binding, Refusal};
 use crate::change::{self, Change, Record, State, Turn};
 use crate::files;
 use crate::hold;
@@ -172,29 +172,8 @@ impl Guard {
         Ok(())
     }
 
-    /// Where the accounts of the installation are that is left once a restore is taken back. Nothing if they are where
-    /// they always are.
-    fn access_left(&self) -> io::Result<Option<Access>> {
-        let change = change::read(&self.setup.place.state)?;
-        let Some(change) = change.filter(|change| is_restore(change) && !change.over()) else {
-            return Ok(None);
-        };
-        let root = &self.setup.root;
-        let (accounts, environment) = (
-            files::real(&root.join("state")).join("auth/recovery.json"),
-            files::real(root).join(".env"),
-        );
-        let former = |path| change.former(path).unwrap_or_default();
-        let left = Access {
-            accounts: former(&accounts),
-            environment: former(&environment),
-        };
-        Ok((left.accounts != accounts).then_some(left))
-    }
-
-    /// Whether Sentinel was opened by somebody else than the installation that is left knows.
     pub(super) fn needs_password(&self) -> bool {
-        self.access_left().ok().flatten().is_some()
+        self.gate().needs_password().unwrap_or(true)
     }
 
     /// Whoever decides has an account of the installation that is left. With `password`, they also have to prove it now.
@@ -205,17 +184,19 @@ impl Guard {
         password: bool,
     ) -> Result<Binding, Response> {
         let text = |key: &str| body.get(key).and_then(Value::as_str);
-        let left = self.access_left().map_err(|error| problem(409, &error.to_string()))?;
         let mut gate = self.gate();
-        if left.is_none() && !password {
+        let restoring = gate
+            .needs_password()
+            .map_err(|error| problem(409, &error.to_string()))?;
+        if !restoring && !password {
             let token = text("recoveryToken").unwrap_or_default();
             return gate
                 .opened_by(token)
                 .ok_or_else(|| problem(401, "Unlock Sentinel again."));
         }
-        gate.confirm(from, left.as_ref(), text("password").unwrap_or_default(), text("totpCode"))
+        gate.confirm(from, text("password").unwrap_or_default(), text("totpCode"))
             .map_err(|error| match error {
-                Refusal::Unavailable if left.is_some() => problem(
+                Refusal::Unavailable if restoring => problem(
                     409,
                     "Nobody had an account here before the restore, so nobody can decide this. Wait until the restore is over.",
                 ),
@@ -225,8 +206,7 @@ impl Guard {
 
     /// Asked once nobody can change an account any more, and before anything happens to one.
     pub(super) fn still_decided(&self, decided: &Binding) -> io::Result<()> {
-        let left = self.access_left()?;
-        if self.gate().accounts(left.as_ref()).is_ok_and(|now| now == *decided) {
+        if self.gate().accounts().is_ok_and(|now| now == *decided) {
             return Ok(());
         }
         Err(refuse(
