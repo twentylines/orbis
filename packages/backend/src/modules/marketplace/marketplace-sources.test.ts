@@ -203,6 +203,31 @@ describe('one result per app', () => {
     expect(await labels({ runtipi: 'Umbrel', umbrel: '' })).toEqual(['Umbrel (runtipi)', 'umbrel (umbrel)']);
   });
 
+  it('keeps an installed app that no longer runs here while browsing, with or without an unrelated app of two stores', async () => {
+    const refused = umbrel('notes', 'Notes', ['Unsupported']);
+    const pair = [adguard, adguardHome];
+    for (const others of [[], pair]) {
+      for (const params of [{}, { category: 'utilities' }, { storeId: 'umbrel' }]) {
+        const rest = others.map(({ urn }) => urn).filter((urn) => urn === ('storeId' in params ? 'adguard-home:umbrel' : 'adguard:runtipi'));
+        expect(await urns(await store([refused, ...others], ['notes:umbrel']), params)).toEqual([...rest, 'notes:umbrel']);
+        expect(await urns(await store([refused, ...others]), params)).toEqual(rest);
+      }
+    }
+  });
+
+  it('lists a better match last when it cannot run here, and an app of two stores by the one that can', async () => {
+    const exact = umbrel('notes', 'Notes', ['Unsupported']);
+    const partial = app('notes-server', 'runtipi', 'Family Notes Server');
+    const service = await store([exact, partial]);
+    expect(await urns(service, { search: 'notes' })).toEqual(['notes-server:runtipi', 'notes:umbrel']);
+    expect(await urns(await store([exact, partial], ['notes:umbrel']), { search: 'notes' })).toEqual(['notes:umbrel', 'notes-server:runtipi']);
+
+    const grouped = await store([exact, app('notes', 'runtipi', 'Notes'), partial]);
+    expect(await urns(grouped)).toEqual(['notes-server:runtipi', 'notes:runtipi']);
+    expect(await urns(grouped, { search: 'notes' })).toEqual(['notes:runtipi', 'notes-server:runtipi']);
+    expect(await urns(grouped, { storeId: 'umbrel' })).toEqual([]);
+  });
+
   it('groups once per change of the catalogue', async () => {
     const service = await store([adguard, adguardHome]);
     const group = vi.spyOn(service as unknown as { groupSources: () => unknown }, 'groupSources');

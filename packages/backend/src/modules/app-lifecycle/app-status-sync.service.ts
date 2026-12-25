@@ -6,6 +6,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
+import { awaitedHelpers, hasFinished } from '../docker/finished-containers';
 import { AppsRepository, newInstallation } from '../apps/apps.repository';
 import type { AppStatus } from '@/core/database/drizzle/types';
 import { SystemEventsQueue } from '../queue/entities/system-events';
@@ -57,6 +58,13 @@ export class AppStatusSyncService {
     return hold?.phase === 'pending';
   }
 
+  /** Whether everything of an app that does not run any more is a helper that did its work. */
+  private async onlyHelpersEnded(ended: string[], containers: Dockerode.ContainerInfo[]) {
+    const awaited = awaitedHelpers(containers.map(({ Labels }) => Labels));
+    const inspected = await Promise.all(ended.map((id) => this.docker.getContainer(id).inspect())).catch(() => undefined);
+    return inspected?.every((container) => hasFinished(container, awaited)) ?? false;
+  }
+
   /** `waiting` names the apps that a command waits for, when Orbis just started. No other app is in the middle of anything then. */
   async syncAllAppStatuses(waiting?: ReadonlySet<AppUrn>) {
     try {
@@ -68,20 +76,21 @@ export class AppStatusSyncService {
         filters: { label: ['runtipi.managed=true'] },
       });
 
-      const dockerStatusMap = new Map<string, { running: number; total: number }>();
+      const dockerStatusMap = new Map<string, { running: number; total: number; ended: string[] }>();
 
       for (const container of containers) {
         const appUrn = container.Labels?.['runtipi.appurn'];
         if (!appUrn) continue;
 
         if (!dockerStatusMap.has(appUrn)) {
-          dockerStatusMap.set(appUrn, { running: 0, total: 0 });
+          dockerStatusMap.set(appUrn, { running: 0, total: 0, ended: [] });
         }
 
         const status = dockerStatusMap.get(appUrn);
         if (status) {
           status.total++;
           if (container.State === 'running') status.running++;
+          else if (container.State === 'exited') status.ended.push(container.Id);
         }
       }
 
@@ -98,7 +107,13 @@ export class AppStatusSyncService {
         // The boot snapshot is already authoritative for a no-op. Only a
         // proposed change needs the durable job and row checks under lock.
         const dockerStatus = dockerStatusMap.get(appUrn);
-        const newStatus: AppStatus = dockerStatus && dockerStatus.running === dockerStatus.total ? 'running' : 'stopped';
+        const runs =
+          dockerStatus &&
+          (dockerStatus.running === dockerStatus.total ||
+            (dockerStatus.running > 0 &&
+              dockerStatus.running + dockerStatus.ended.length === dockerStatus.total &&
+              (await this.onlyHelpersEnded(dockerStatus.ended, containers))));
+        const newStatus: AppStatus = runs ? 'running' : 'stopped';
         // A custom app that is not installed has no containers.
         if (app.status === newStatus || (app.status === 'missing' && !dockerStatus)) continue;
 

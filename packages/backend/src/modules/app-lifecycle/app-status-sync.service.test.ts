@@ -159,3 +159,40 @@ it('does not read durable jobs or individual rows for already synchronized apps 
   expect(repository.getAppByUrn).not.toHaveBeenCalled();
   expect(repository.updateAppById).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['running', 'a helper that ended well', { ExitCode: 0 }, 'no', true],
+  ['stopped', 'a worker that ended and nobody waited for', { ExitCode: 0 }, 'no', true, 'setup:service_started:false'],
+  ['stopped', 'a helper that failed', { ExitCode: 1 }, 'no', true],
+  ['stopped', 'a part of the app that ended', { ExitCode: 0 }, 'unless-stopped', true],
+  ['stopped', 'a helper of an app that was stopped', { ExitCode: 0 }, 'no', false],
+])('shows an app as %s with %s', async (status, _name, state, policy, webRuns, needs = 'setup:service_completed_successfully:false') => {
+  const labels = { 'runtipi.appurn': 'fixture:store', 'com.docker.compose.project': 'fixture_store' };
+  const web = {
+    Id: 'web',
+    State: webRuns ? 'running' : 'exited',
+    Labels: { ...labels, 'com.docker.compose.service': 'web', 'com.docker.compose.depends_on': needs },
+  };
+  const setup = { Id: 'setup', State: 'exited', Labels: { ...labels, 'com.docker.compose.service': 'setup' } };
+  docker.listContainers.mockResolvedValue([web, setup] as unknown as Dockerode.ContainerInfo[]);
+  docker.getContainer.mockReturnValue({
+    inspect: async () => ({
+      Config: { Labels: setup.Labels },
+      HostConfig: { RestartPolicy: { Name: policy } },
+      State: { Status: 'exited', ...state },
+    }),
+  } as never);
+  await service.syncAllAppStatuses();
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status });
+});
+
+it('shows an app as stopped when its ended container cannot be read', async () => {
+  const labels = { 'runtipi.appurn': 'fixture:store' };
+  docker.listContainers.mockResolvedValue([
+    { Id: 'web', State: 'running', Labels: labels },
+    { Id: 'setup', State: 'exited', Labels: labels },
+  ] as never);
+  docker.getContainer.mockReturnValue({ inspect: () => Promise.reject(new Error('gone')) } as never);
+  await service.syncAllAppStatuses();
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status: 'stopped' });
+});

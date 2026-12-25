@@ -327,6 +327,7 @@ export async function reconcileFreshInstall(input: {
         await storage.verifySeed(stage, environment);
         await verifyRequest();
         if (!(await selected.isCurrent())) throw freshInstallFailure();
+        await input.moduleRef.get(AppFilesManager, { strict: false }).prepareSharedFolders(input.appUrn, target.target);
         await report('publishing');
         await stage.publishTarget();
         await selected.createFresh(stage).catch(() => undefined);

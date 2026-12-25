@@ -46,6 +46,7 @@ const urn = createAppUrn('demo', 'store');
 const imageId = `sha256:${'a'.repeat(64)}`;
 const mainId = 'b'.repeat(64);
 const newId = 'c'.repeat(64);
+const helperId = '9'.repeat(64);
 const mainImage = `sha256:${'d'.repeat(64)}`;
 const host = '/fixture/app-data/store/demo';
 const never = () => ({ Running: false, Paused: false, Restarting: false, Dead: false, Pid: 0, StartedAt: '0001-01-01T00:00:00Z' });
@@ -53,6 +54,7 @@ type Container = {
   Id: string;
   Image: string;
   Config: { Labels: Record<string, string> };
+  HostConfig?: Record<string, unknown>;
   State: Record<string, unknown>;
   Mounts: Record<string, unknown>[];
 };
@@ -78,6 +80,10 @@ async function fixture(
     fault?: string;
     readonlyVolume?: boolean;
     profiles?: boolean;
+    /** The exit code of a helper beside the app. */
+    helper?: number;
+    /** The user of the container, which only matters to apps from Umbrel. */
+    user?: 'umbrel' | 'runtipi';
     links?: boolean;
     unseededBind?: { createHostPath?: unknown; bind?: unknown };
   } = {},
@@ -94,6 +100,8 @@ async function fixture(
   if (!options.unseededBind) {
     await fs.mkdir(path.join(catalogue, 'data'), { mode: 0o750 });
     await fs.writeFile(path.join(catalogue, 'data/version.template'), 'seed={{VALUE}}', { mode: 0o640 });
+    await fs.mkdir(path.join(catalogue, 'data/db'));
+    await fs.writeFile(path.join(catalogue, 'data/db/.gitkeep'), '');
   }
   if (options.links) {
     await fs.symlink('version.template', path.join(catalogue, 'data/alias'));
@@ -234,10 +242,12 @@ async function fixture(
   if (options.shared) mountDefinitions.push({ type: 'bind', source: '/fixture/media', target: '/media' });
   const effective = {
     name: 'demo_store',
-    'x-orbis-fresh-active-services': ['web'],
+    ...(options.user === 'umbrel' && { 'x-orbis-umbrel': {} }),
+    'x-orbis-fresh-active-services': options.helper === undefined ? ['web'] : ['setup', 'web'],
     services: {
       web: { image: imageId, volumes: mountDefinitions },
       ...(options.profiles ? { metrics: { image: imageId, profiles: ['metrics'], volumes: [] } } : {}),
+      ...(options.helper === undefined ? {} : { setup: { image: imageId, restart: 'no', volumes: [] } }),
     },
     volumes: options.named || options.oldVolume || options.readonlyVolume ? { db: { name: named } } : {},
   };
@@ -250,7 +260,10 @@ async function fixture(
     pull: async () => {
       pulls++;
       if (options.fault === 'download') throw new Error('No network');
-      return { activationSha256: '7'.repeat(64), imageIds: { web: imageId, ...(options.profiles ? { metrics: imageId } : {}) } };
+      return {
+        activationSha256: '7'.repeat(64),
+        imageIds: { web: imageId, ...(options.profiles ? { metrics: imageId } : {}), ...(options.helper === undefined ? {} : { setup: imageId }) },
+      };
     },
     isCurrent: async () => {
       if (options.fault === 'after-start' && starts > 0 && !interruptedAfterStart) {
@@ -293,6 +306,7 @@ async function fixture(
         State: never(),
         Mounts: mounts,
       };
+      if (options.user) Object.assign(value.Config, { User: '4321:4321' });
       if (options.fault === 'already-started') value.State = { ...never(), StartedAt: '2026-11-22T00:00:01Z' };
       children.set(newId, value);
       if (options.profiles)
@@ -304,6 +318,16 @@ async function fixture(
             ? [{ Type: 'volume', Source: volume(metricsAnonymous).Mountpoint, Name: metricsAnonymous, Destination: '/hidden', RW: true }]
             : [],
         });
+      if (options.helper !== undefined) {
+        Object.assign(value.Config.Labels, { 'com.docker.compose.depends_on': 'setup:service_completed_successfully:false' });
+        children.set(helperId, {
+          ...structuredClone(value),
+          Id: helperId,
+          Config: { Labels: { ...value.Config.Labels, 'com.docker.compose.service': 'setup' } },
+          HostConfig: { RestartPolicy: { Name: 'no' } },
+          Mounts: [],
+        });
+      }
       if (options.fault === 'create-partial') children.delete(newId);
       if (options.fault === 'create-lost' || options.fault === 'create-partial') throw new Error('Synthetic lost create reply');
     },
@@ -323,6 +347,8 @@ async function fixture(
         StartedAt: '2026-11-22T00:00:02Z',
         Health: { Status: 'healthy' },
       };
+      const helper = children.get(helperId);
+      if (helper) helper.State = { ...never(), Status: 'exited', ExitCode: options.helper, StartedAt: '2026-11-22T00:00:01Z' };
       await fs.writeFile(path.join(data, 'accepted-after-start'), 'keep-new-data');
       if (options.fault === 'start-partial') value.State.Health = { Status: 'unhealthy' };
       if (options.fault === 'start-lost' || options.fault === 'start-partial') throw new Error('Synthetic lost activation reply');
@@ -365,6 +391,7 @@ async function fixture(
   };
   const files = {
     getAppPaths: () => ({ appDataDir: data, appInstalledDir: metadata }),
+    prepareSharedFolders: async () => undefined,
     deleteAppDataDir: () => fs.rm(data, { recursive: true }),
     deleteAppFolder: () => fs.rm(metadata, { recursive: true }),
     getInstalledAppInfo: async (_urn: unknown, directory = metadata) => JSON.parse(await fs.readFile(path.join(directory, 'config.json'), 'utf8')),
@@ -595,6 +622,8 @@ it.each([false, true])('runs the real fresh install and atomic baseline with his
   expect(f.starts()).toBe(skipRun ? 0 : 1);
   expect(f.phases).toEqual(['preparing', 'pulling_images', 'publishing', ...(skipRun ? [] : ['starting']), 'verifying', 'committing']);
   expect(await fs.readFile(path.join(f.data, 'data/version'), 'utf8')).toBe('seed=prepared');
+  // PostgreSQL refuses to start in a folder that holds anything.
+  expect(await fs.readdir(path.join(f.data, 'data/db'))).toEqual([]);
   expect(await requireAppImagePinUpdate(f.pins, urn)).toBeNull();
   expect((await readAppImagePins(f.pins, { appUrn: urn, project: 'demo_store' }))?.pins.services).toEqual({ web: imageId });
 });
@@ -709,6 +738,23 @@ it.each(['create-partial', 'start-partial'])('keeps the operation and all possib
   }
 });
 
+it.each(['umbrel', 'runtipi'] as const)('gives new data folders to the user of a container only for Umbrel: %s', async (user) => {
+  const handle = await fs.open(os.tmpdir());
+  const chown = vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'chown').mockResolvedValue();
+  await handle.close();
+  const f = await fixture({ user });
+  expect((await f.execute()).success).toBe(true);
+  expect(chown.mock.calls.filter(([uid]) => uid === 4321)).toHaveLength(user === 'umbrel' ? 1 : 0);
+});
+
+it.each([
+  [0, true],
+  [1, false],
+])('installs an app beside a helper that ended with %i: %s', async (helper, success) => {
+  const f = await fixture({ helper });
+  expect((await f.execute()).success).toBe(success);
+  expect(f.children.get(helperId)?.State.ExitCode).toBe(helper);
+});
 it('prepares inactive profile storage without starting that optional service', async () => {
   const f = await fixture({ profiles: true });
   expect((await f.execute()).success).toBe(true);

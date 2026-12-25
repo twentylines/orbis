@@ -36,6 +36,12 @@ test('apps requiring central authentication always start with sign-in and a prot
   expect(catalogueInstallDefaults({}, draft)).toBe(draft);
 });
 
+test('apps that only need a secure connection start with a local domain and keep the choice of sign-in', () => {
+  const secure = { supported: true, reasons: [], requires_auth: false, requires_https: true };
+  const draft = { enableAuth: false, openPort: true, exposedLocal: false, exposed: false };
+  expect(catalogueInstallDefaults({ compatibility: secure }, draft)).toEqual({ ...draft, openPort: false, exposedLocal: true });
+});
+
 test('gallery includes only actual HTTPS assets, rejects credential-bearing URLs, deduplicates and bounds remote image loads', () => {
   expect(
     catalogueGallery({

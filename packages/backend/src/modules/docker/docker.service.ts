@@ -7,6 +7,7 @@ import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
 import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
 import { failureLog } from '../tasks/task-failure';
+import { hasHelpers, helpersSettled } from './finished-containers';
 import { followOrbisLogs, readFailedContainers, readOrbisLogs } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import path from 'node:path';
@@ -71,7 +72,7 @@ function matchesPlatform(image: { Os: unknown; Architecture: unknown; Variant?: 
 
 const frozenArgs = (args: string[], ...commands: string[]) => ['--env-file', '/dev/null', '--profile', '*', ...args, ...commands];
 
-function activationArgs(args: string[], imageIds: Record<string, string>, freshServices?: { active: unknown }) {
+function activationArgs(args: string[], imageIds: Record<string, string>, helpers: boolean, freshServices?: { active: unknown }) {
   const active = freshServices?.active ?? [];
   if (
     !Array.isArray(active) ||
@@ -85,7 +86,8 @@ function activationArgs(args: string[], imageIds: Record<string, string>, freshS
     '--detach',
     '--wait',
     '--wait-timeout',
-    '120',
+    // It also limits how long others wait for a helper, for example one that sets up a database.
+    helpers ? '600' : '120',
     ...(freshServices ? ['--no-recreate'] : ['--force-recreate', '--remove-orphans']),
     '--no-build',
     '--pull',
@@ -524,14 +526,7 @@ export class DockerService {
         if (!prepared) throw updateImageError();
         await requireStagedAppUpdateActivation(pinDirectory, appUrn, transactionId, prepared.binding);
         const { plan, binding } = prepared;
-        const activation = activationArgs(
-          plan.args,
-          binding.imageIds,
-          freshCreateIssued ? { active: prepared.effective['x-orbis-fresh-active-services'] } : undefined,
-        );
-        await this.starting(appUrn, () =>
-          this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
-        );
+        await this.activatePlan(appUrn, prepared.effective, binding.imageIds, plan, freshCreateIssued, options?.freshInstall);
       },
     };
   }
@@ -636,13 +631,13 @@ export class DockerService {
         activationIssued = true;
         if (!(await isCurrent())) throw updateImageError();
         await requireStagedAppUpdateActivation(this.imagePinDirectory(), appUrn, state.id, state.pulledImages as PulledUpdateImages);
-        const activation = activationArgs(
-          invocation.args,
+        await this.activatePlan(
+          appUrn,
+          frozen,
           state.pulledImages?.imageIds ?? {},
-          options?.freshInstall ? { active: frozen['x-orbis-fresh-active-services'] } : undefined,
-        );
-        await this.starting(appUrn, () =>
-          this.runCompose(activation, { fd: invocation.fd, privateOperation: 'activate', localSocket: options?.freshInstall }),
+          invocation,
+          options?.freshInstall === true,
+          options?.freshInstall,
         );
       },
     };
@@ -693,6 +688,27 @@ export class DockerService {
     signal?.throwIfAborted();
     if (!repairMigratedTls(effective, migrated)) return undefined;
     return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
+  }
+
+  private activatePlan(
+    appUrn: AppUrn,
+    effective: Record<string, unknown>,
+    imageIds: Record<string, string>,
+    plan: { args: string[]; fd: number },
+    fresh: boolean,
+    localSocket?: true,
+  ) {
+    const helpers = hasHelpers(effective);
+    const active = fresh ? effective['x-orbis-fresh-active-services'] : undefined;
+    const activation = activationArgs(plan.args, imageIds, helpers, fresh ? { active } : undefined);
+    return this.starting(appUrn, async () => {
+      const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket }).then(
+        () => undefined,
+        (error: Error) => error,
+      );
+      if (helpers && (await helpersSettled(appUrn, { active, composeFailed: Boolean(failure) }))) return;
+      if (failure || helpers) throw failure ?? new Error(CANNOT_START);
+    });
   }
 
   /** What the containers of the last failed start printed. Read before a rollback or an undo removes them. */

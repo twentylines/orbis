@@ -5793,6 +5793,9 @@
                     "requires_auth": {
                       "type": "boolean"
                     },
+                    "requires_https": {
+                      "type": "boolean"
+                    },
                     "supported": {
                       "type": "boolean"
                     }
@@ -6561,6 +6564,9 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
+                        "requires_https": {
+                          "type": "boolean"
+                        },
                         "supported": {
                           "type": "boolean"
                         }
@@ -7012,6 +7018,9 @@
                         "requires_auth": {
                           "type": "boolean"
                         },
+                        "requires_https": {
+                          "type": "boolean"
+                        },
                         "supported": {
                           "type": "boolean"
                         }
@@ -7349,6 +7358,9 @@
                     }
                   },
                   "requires_auth": {
+                    "type": "boolean"
+                  },
+                  "requires_https": {
                     "type": "boolean"
                   },
                   "supported": {
@@ -7723,6 +7735,9 @@
                       }
                     },
                     "requires_auth": {
+                      "type": "boolean"
+                    },
+                    "requires_https": {
                       "type": "boolean"
                     },
                     "supported": {

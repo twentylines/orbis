@@ -55,6 +55,7 @@ beforeEach(() => {
   files.deleteAppDataDir.mockImplementation(async () => void steps.push('erased'));
   files.getInstalledAppInfo.mockResolvedValue({ id: 'demo' } as never);
   files.getAppEnv.mockResolvedValue({ content: '' } as never);
+  files.getSourceDockerComposeYaml.mockResolvedValue({ path: '', content: null });
   vi.spyOn(AppLifecycleCommand.prototype as unknown as { ensureAppDir: () => Promise<void> }, 'ensureAppDir').mockResolvedValue();
 });
 

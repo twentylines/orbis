@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { resolveGitHead } from '@/modules/app-stores/native-git';
 import { loadUmbrelPackage, materializeUmbrelPackage, umbrelMetadataIdentity } from '@/modules/app-stores/umbrel-package';
+import { umbrelRefusal } from '@/modules/app-stores/umbrel-catalog';
 import { readAppRepository, withAppRepositoryCustody } from '@/modules/app-stores/app-store-lock';
 import { APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -166,7 +167,7 @@ export class AppStoreFilesManager {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     if (await this.isUmbrelPackage(appRepoDir)) {
       const app = await this.getUmbrelMetadata(appUrn, appRepoDir);
-      if (!app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
+      if (!app.compose) throw new Error(umbrelRefusal(app.info));
       return { path: path.join(appRepoDir, APP_REL_COMPOSE_FILENAME), content: app.compose };
     }
 
@@ -198,9 +199,7 @@ export class AppStoreFilesManager {
       let backedUp = false;
       try {
         if (await this.isUmbrelPackage(appRepoDir)) {
-          const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-          if (!app.info.available || !app.compose) throw new Error(app.info.compatibility?.reasons.join(' ') || 'Unsupported Umbrel application.');
-          await materializeUmbrelPackage(staging, app);
+          await materializeUmbrelPackage(staging, await this.readUmbrelPackage(appUrn, appRepoDir));
         } else {
           await copyAppPackage(this.filesystem.getSafeFilePath(appRepoDir), this.filesystem.getSafeFilePath(staging));
         }
@@ -232,9 +231,7 @@ export class AppStoreFilesManager {
     return withAppRepositoryCustody(path.resolve(this.getRepoRoot()), async () => {
       const appRepoDir = await this.getAppRepoDirectory(appUrn);
       if (await this.isUmbrelPackage(appRepoDir)) {
-        const app = await this.readUmbrelPackage(appUrn, appRepoDir);
-        if (!app.info.available || !app.compose) throw new Error('The target Umbrel application is unavailable.');
-        await materializeUmbrelPackage(destination, app);
+        await materializeUmbrelPackage(destination, await this.readUmbrelPackage(appUrn, appRepoDir));
         return;
       }
       if (!(await this.filesystem.isDirectory(appRepoDir))) throw new Error('The target app package is unavailable.');
@@ -246,7 +243,7 @@ export class AppStoreFilesManager {
     const config = await this.getAppInfoFromAppStore(appUrn, { includeDescription: false });
     const paths = { ...this.getAppPaths(appUrn), appRepoDir: await this.getAppRepoDirectory(appUrn) };
 
-    if (config) {
+    if (config && config.compatibility?.supported !== false) {
       return {
         ...paths,
         latestVersion: config.tipi_version,

@@ -39,6 +39,7 @@ export type AppContextDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         gallery?: Array<string>;
@@ -199,6 +200,7 @@ export type MyAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
+                requires_https?: boolean;
                 supported: boolean;
             };
             gallery?: Array<string>;
@@ -288,6 +290,7 @@ export type GuestAppsDto = {
             compatibility?: {
                 reasons: Array<string>;
                 requires_auth: boolean;
+                requires_https?: boolean;
                 supported: boolean;
             };
             gallery?: Array<string>;
@@ -362,6 +365,7 @@ export type GetAppDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         gallery?: Array<string>;
@@ -430,6 +434,7 @@ export type SearchAppsDto = {
         compatibility?: {
             reasons: Array<string>;
             requires_auth: boolean;
+            requires_https?: boolean;
             supported: boolean;
         };
         installed?: boolean;

@@ -37,7 +37,9 @@ describe('marketplace search used by Store, global search and cluster installati
       compatibility: { supported: false, reasons: ['Unsupported'], requires_auth: true },
     };
     vi.spyOn(service, 'getAvailableApps').mockResolvedValue([native, umbrel] as never);
-    const result = await service.searchApps({});
+    expect((await service.searchApps({})).data).toEqual([native]);
+    expect((await service.searchApps({ category: 'utilities' })).total).toBe(1);
+    const result = await service.searchApps({ search: 'notes' });
     expect(SearchAppsDto.parseUnknown(result).data).toEqual([native, umbrel]);
     expect(result.data[0]).not.toHaveProperty('compatibility');
     expect(result.data[0]).not.toHaveProperty('catalog_format');
@@ -57,7 +59,7 @@ describe('marketplace search used by Store, global search and cluster installati
       compatibility: { supported: false },
     };
     vi.spyOn(service, 'getAvailableApps').mockResolvedValue([info] as never);
-    expect(JSON.parse(JSON.stringify(await service.searchApps({}))).data).toEqual([
+    expect(JSON.parse(JSON.stringify(await service.searchApps({ search: 'notes' }))).data).toEqual([
       { id: info.id, urn: info.urn, name: info.name, short_desc: info.short_desc, categories: info.categories, compatibility: info.compatibility },
     ]);
     expect(info.gallery).toEqual(['screen.png']);

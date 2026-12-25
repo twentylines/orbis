@@ -1012,6 +1012,7 @@ it.each([
       AppFilesManager,
       {
         getAppPaths: () => ({ appInstalledDir: metadata, appDataDir: data }),
+        prepareAppData: async () => async () => undefined,
         getInstalledAppInfo: async () => ({ tipi_version: 2 }),
         getSourceDockerComposeYaml: async () => ({ content: source }),
         getAppMigrationIds: async (_urn: unknown, directory: string) => [...(await readAppMigrationIds(directory ?? metadata))],

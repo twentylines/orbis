@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AppUpdateStage, type AppUpdateStageInput, type AppUpdateContext } from '../../docker/app-update-stage';
 import { requireAppImagePinUpdate } from '../../docker/app-image-pins';
 import { DockerService } from '../../docker/docker.service';
+import { AppFilesManager } from '../../apps/app-files-manager';
 import { AppsRepository } from '../../apps/apps.repository';
 import { TasksService } from '../../tasks/tasks.service';
 import { AppLifecycleCommandFactory } from '../../app-lifecycle/app-lifecycle-command.factory';
@@ -30,6 +31,7 @@ let activate: ReturnType<typeof vi.fn>;
 let update: ReturnType<typeof vi.fn>;
 let release: ReturnType<typeof vi.fn>;
 let current: ReturnType<typeof vi.fn>;
+let prepareAppData: ReturnType<typeof vi.fn<(appUrn: string, target: string) => Promise<() => Promise<void>>>>;
 let prepare: ReturnType<typeof vi.fn>;
 let factory: AppLifecycleCommandFactory;
 const event = () => ({ command: 'update' as const, requestId: input.requestId, appUrn: urn, form: {}, performBackup: false });
@@ -96,6 +98,7 @@ beforeEach(async () => {
     expect((await active?.read())?.phase).toBe('activation-attempted');
     values = [container(true)];
   });
+  prepareAppData = vi.fn(async () => async () => undefined);
   prepare = vi.fn(async () => ({ isCurrent: current, release, activate }));
   update = vi.fn(async (_id, patch) => {
     Object.assign(app, patch);
@@ -133,6 +136,7 @@ beforeEach(async () => {
       },
     ],
     [TasksService, { progress: async () => {} }],
+    [AppFilesManager, { prepareAppData }],
   ]);
   const docker = {
     modem: {
@@ -288,7 +292,13 @@ it('records a stopped app update without starting any container', async () => {
 });
 it('continues the first metadata publication from the exact saved old deployment', async () => {
   await restage({}, false);
+  prepareAppData.mockImplementation(async (_urn, target) => {
+    expect(await fs.readFile(path.join(input.metadata, 'source.json'), 'utf8')).toBe('original');
+    expect(await fs.readFile(path.join(target, 'source.json'), 'utf8')).toBe('target');
+    return async () => undefined;
+  });
   expect((await factory.resumeUpdate(event())).success).toBe(true);
+  expect(prepareAppData).toHaveBeenCalledOnce();
   expect(prepare).toHaveBeenCalledOnce();
   expect(activate).toHaveBeenCalledOnce();
   expect(update).toHaveBeenCalledExactlyOnceWith(1, { version: 2, status: 'running', pendingRestart: false });

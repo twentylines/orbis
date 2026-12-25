@@ -76,6 +76,7 @@ export class AppLifecycleCommand {
 
     if (!compose) {
       await marketplaceService.copyAppFromRepoToInstalled(appUrn);
+      await appFilesManager.prepareAppData(appUrn);
       compose = (await appFilesManager.getSourceDockerComposeYaml(appUrn)).content;
       if (!compose) {
         throw new Error(`Failed to retrieve docker-compose.yml for app ${appUrn}`);

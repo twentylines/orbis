@@ -19,6 +19,8 @@ type AppSource = { app: AppList[number]; storeId: string; store: string; refusal
 type SourceGroups = { groups: AppSource[][]; byUrn: Map<string, AppSource[]>; lookalikes: Set<string> };
 
 const sortApps = (a: AppList[number], b: AppList[number]) => a.urn.localeCompare(b.urn);
+/** An app that cannot run here is only listed when it is installed or someone looks for it, with the reason in its details. */
+const installable = (app: AppList[number]) => app.compatibility?.supported !== false;
 const filterApp =
   (architecture: Architecture) =>
   (app: AppList[number]): boolean => {
@@ -277,7 +279,8 @@ export class MarketplaceService {
       if (!first) return [];
       const shown = (!storeId && sources.find(({ app }) => installed.has(app.urn))) || first;
       // The place in the list follows the group, so that an installation does not move the app.
-      return [{ shown, place: first.app, members: offered.includes(shown) ? offered : [...offered, shown], sources }];
+      const runs = installable(shown.app) || installed.has(shown.app.urn);
+      return [{ shown, runs, place: first.app, members: offered.includes(shown) ? offered : [...offered, shown], sources }];
     });
 
     if (category) {
@@ -292,9 +295,9 @@ export class MarketplaceService {
           score: Math.max(...result.members.map(({ app }) => match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`))),
         }))
         .filter(({ score }) => score > 0)
-        .sort((a, b) => b.score - a.score || sortApps(a.result.place, b.result.place))
+        .sort((a, b) => Number(b.result.runs) - Number(a.result.runs) || b.score - a.score || sortApps(a.result.place, b.result.place))
         .map(({ result }) => result);
-    } else results.sort((a, b) => sortApps(a.place, b.place));
+    } else results = results.filter(({ runs }) => runs).sort((a, b) => sortApps(a.place, b.place));
 
     const found = cursor ? results.findIndex(({ sources }) => sources.some(({ app }) => app.urn === cursor)) : 0;
     const start = found < 0 ? results.length : found;
