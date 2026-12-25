@@ -63,61 +63,61 @@
   padding-bottom: 12px;
 }
 /* What a widget looks like without a word of its own CSS. Every rule of the widget wins over these. */
-:where(.widget-view, .widget-message) > :where(:first-child, style + *) {
+:is(.widget-view, .widget-message) > :is(:first-child, style + *) {
   margin-block-start: 0;
 }
-:where(.widget-view, .widget-message) > :where(:last-child) {
+:is(.widget-view, .widget-message) > :last-child {
   margin-block-end: 0;
 }
-:where(.widget-view, .widget-message) :where(h2) {
+:is(.widget-view, .widget-message) h2 {
   margin: 0 0 16px;
   font-size: var(--orbis-compact-section, 1.5rem);
   line-height: 1.25;
   letter-spacing: -0.045em;
 }
-:where(.widget-view) :where(h3) {
+.widget-view h3 {
   margin: 0 0 8px;
   font-size: 1rem;
   line-height: 1.35;
 }
-:where(.widget-view, .widget-message) :where(p) {
+:is(.widget-view, .widget-message) p {
   margin: 0 0 12px;
 }
-:where(.widget-view) :where(small) {
+.widget-view small {
   color: var(--desktop-muted);
   font-size: 0.75rem;
 }
-:where(.widget-view) :where(ul) {
+.widget-view ul {
   display: grid;
   gap: 14px;
   margin: 0 0 16px;
   padding: 0;
   list-style: none;
 }
-:where(.widget-view) :where(li) {
+.widget-view li {
   display: grid;
   gap: 6px;
   min-width: 0;
 }
-:where(.widget-view) :where(img) {
+.widget-view img {
   max-width: 100%;
   height: auto;
 }
-:where(.widget-view) :where([part="card"]) {
+.widget-view [part="card"] {
   padding: 12px;
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
 }
-:where(.widget-view) :where([part="button"]) {
+.widget-view [part="button"] {
   margin-block-start: 4px;
 }
-:where(.template-progress) {
+.template-progress {
   block-size: 6px;
   overflow: hidden;
   border-radius: 6px;
   background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
 }
-:where(.template-progress > span) {
+.template-progress > span {
   display: block;
   block-size: 100%;
   border-radius: inherit;

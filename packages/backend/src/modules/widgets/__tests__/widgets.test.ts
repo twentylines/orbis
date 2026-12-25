@@ -6,6 +6,9 @@ import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { LoggerService } from '@/core/logger/logger.service';
+import { type AgentApi, apiPath } from '@/modules/agent-access/agent-api';
+import { checkInput, ToolError } from '@/modules/agent-access/agent-input';
+import { agentTools } from '@/modules/agent-access/agent-tools';
 import { AppsService } from '@/modules/apps/apps.service';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -202,8 +205,10 @@ it('takes a folder with pictures, and keeps them when only the text is sent agai
   const form = new FormData();
   for (const [name, text] of Object.entries(files({}, template))) form.append(name, new Blob([text]), 'file');
   form.append('assets/dot.png', new Blob([png]), 'dot.png');
-  expect((await call('person', 'POST', '/drafts', form)).body).toMatchObject({ saved: true, ok: true });
-  expect((await call('ai', 'POST', '/drafts', { files: files({ version: '1.0.1' }, template) })).body).toMatchObject({ saved: true, ok: true });
+  const saved = await call<{ digest: string }>('person', 'POST', '/drafts', form);
+  expect(saved.body).toMatchObject({ saved: true, ok: true });
+  const next = { files: files({ version: '1.0.1' }, template), replaces: saved.body.digest };
+  expect((await call('ai', 'POST', '/drafts', next)).body).toMatchObject({ saved: true, ok: true });
   const picture = (query: string, who: Who) => fetch(`${base}/widgets/own/rate/assets/dot.png${query}`, { headers: { 'x-who': who } });
   expect((await picture('', 'person')).status).toBe(404);
   expect((await picture('?version=draft', 'guest')).status).toBe(403);
@@ -259,4 +264,46 @@ it('keeps the widgets of each account apart and survives a damaged file', async 
   await fs.writeFile(path.join(folder, 'state/widgets/places/1.json'), '{');
   expect((await call('person', 'GET', '/places')).body).toEqual({ places: {} });
   expect((await call('person', 'PUT', '/places/bar', { widgets: [{ ...widgets[0], size: 'bar' }] })).status).toBe(200);
+});
+
+it('gives AI apps the same functions as tools, up to a draft', async () => {
+  const send = async (method: string, route: string, values?: Record<string, unknown>, query?: Record<string, string>, body?: unknown) => {
+    const response = await fetch(base + apiPath(route, values, query).replace('/api', ''), {
+      method,
+      headers: { 'x-who': 'ai', origin: base, 'content-type': 'application/json' },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const text = await response.text();
+    const parsed: unknown = response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text;
+    if (!response.ok) throw new ToolError((parsed as { message: string }).message);
+    return parsed;
+  };
+  const api = fromPartial<AgentApi>({
+    get: (route: string, values?: Record<string, unknown>, query?: Record<string, string>) => send('GET', route, values, query),
+    post: (route: string, values?: Record<string, unknown>, body: unknown = {}) => send('POST', route, values, undefined, body),
+  });
+  const use = async (name: string, input: Record<string, unknown> = {}) => {
+    const tool = agentTools[name];
+    if (!tool) throw new Error(`There is no tool ${name}.`);
+    return tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api }));
+  };
+  const text = files({ data: ['cpu.percent'] }, '<p>Processor {cpu.percent}</p>');
+  expect(await use('get_widget_guide')).toMatchObject({ sources: expect.any(Array), reference: expect.stringContaining('widget.json') });
+  expect(await use('check_widget', { files: text })).toEqual({ ok: true, messages: [], preview: { small: 'Processor 23%' } });
+  expect(await fs.readdir(path.join(folder, 'state')).catch(() => [])).toEqual([]);
+
+  const own = await draft('person', {});
+  await expect(use('save_widget_draft', { files: text })).rejects.toThrow('A person is working on a draft of "rate".');
+  expect(await use('get_widget', { id: 'rate', version: 'draft' })).toMatchObject({ digest: own, files: files(), pictures: [] });
+  expect(await use('save_widget_draft', { files: text, replaces: own })).toMatchObject({ saved: true, ok: true });
+  expect(await use('list_widgets')).toContainEqual(expect.objectContaining({ id: 'rate', draft: expect.objectContaining({ from: 'ai' }) }));
+  expect((await call('guest', 'GET', '/own/rate')).status).toBe(404);
+  await expect(use('save_widget_draft', { files: { ...text, 'run.js': 'x' } })).rejects.toThrow('"files.run.js" is not known here.');
+  expect(Object.keys(agentTools).filter((name) => /approve|widget/.test(name))).toEqual([
+    'list_widgets',
+    'get_widget_guide',
+    'get_widget',
+    'check_widget',
+    'save_widget_draft',
+  ]);
 });

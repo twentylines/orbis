@@ -35,7 +35,7 @@ import { WidgetPlacesService } from './widget-places.service';
 import { WidgetSourcesService } from './widget-sources.service';
 import { WidgetApproverGuard, WidgetAuthorGuard } from './widgets.guard';
 
-const textFiles = type({ files: type({ '[string]': 'string' }) }).onUndeclaredKey('reject');
+const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string' }).onUndeclaredKey('reject');
 const approval = type({ digest: /^[a-f0-9]{64}$/, 'app?': 'string <= 200', 'secret?': 'string <= 2000' }).onUndeclaredKey('reject');
 /** A folder is sent as one form field per file, named after its path. That also carries pictures. */
 const folder = AnyFilesInterceptor({
@@ -135,7 +135,8 @@ export class WidgetsController {
   @UseGuards(WidgetAuthorGuard)
   @UseInterceptors(folder)
   async saveDraft(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai');
+    const replaces = isRecord(body) && typeof body.replaces === 'string' ? body.replaces : undefined;
+    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces);
   }
 
   @Get('drafts/:id')

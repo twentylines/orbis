@@ -1,3 +1,5 @@
+import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import { checkFolder } from '@runtipi/common/schemas/theme/check';
 import type { WidgetReading } from '@runtipi/common/schemas/widgets';
 import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -150,6 +152,23 @@ test('a draft wears its own styles and pictures, not those of the widget in use'
     '[data-widget="load"] .a{background:url("orbis-asset:assets/a.png")}[data-widget="load"] .b{background:url("orbis-asset:assets/no.png")}';
   const style = widgetStyle({ css, manifest }, 'load:draft', (path) => (path === 'assets/a.png' ? 'blob:a' : undefined));
   expect(style).toBe('[data-widget="load:draft"] .a{background:url("blob:a")}[data-widget="load:draft"] .b{background:url("")}');
+});
+
+test('the styles the checker writes meet the classes the renderer writes', () => {
+  const folder = {
+    'widget.json': JSON.stringify(manifest),
+    'template.html': '<p class="big">x</p>',
+    'widget.css': '.big { color: var(--theme-ink); }',
+  };
+  const { css, templates } = checkFolder(new Map(Object.entries(folder).map(([name, text]) => [name, new TextEncoder().encode(text)])));
+  const nodes = resolveTemplate(templates.widget ?? [], { values: {}, lists: {}, types: { values: {}, lists: {} } }, String);
+  const { container } = render(
+    <div data-widget="load">
+      <TemplateView nodes={nodes} host={{ asset: () => undefined, press: () => undefined }} />
+    </div>,
+  );
+  const selector = css.split('{')[0] ?? '';
+  expect(container.ownerDocument.querySelector(selector)?.textContent).toBe('x');
 });
 
 test('text stays text, and a button that cannot do anything is not drawn', () => {

@@ -228,7 +228,8 @@ export class WidgetLibraryService {
     return unpack(Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('assets/'))));
   }
 
-  async saveDraft(files: WidgetFiles, from: string) {
+  /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
+  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', replaces?: string) {
     const names = Object.keys(files);
     const bytes = names.reduce((sum, name) => sum + (files[name]?.byteLength ?? 0), 0);
     if (names.length > widgetFolderLimits.files) throw new BadRequestException(`A widget holds at most ${widgetFolderLimits.files} files.`);
@@ -244,7 +245,13 @@ export class WidgetLibraryService {
     const packed = pack(files);
     const digest = digestOf(packed);
     this.checked.set(digest, result);
-    await this.change(id, (stored) => ({ ...stored, draft: { files: packed, digest, from, at: Date.now() } }));
+    await this.change(id, (stored) => {
+      if (from === 'ai' && stored.draft?.from === 'person' && stored.draft.digest !== replaces)
+        throw new ConflictException(
+          `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,
+        );
+      return { ...stored, draft: { files: packed, digest, from, at: Date.now() } };
+    });
     return { saved: true as const, id, digest, ok: result.ok, messages: result.messages };
   }
 

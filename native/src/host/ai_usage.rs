@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::assistant::{ACCOUNTS, Account, CLAUDE, CODEX, FOLDERS, accounts, find};
 use super::sample::SAFE;
 use crate::http::refuse;
 use crate::json::Json;
@@ -49,12 +50,6 @@ const TOOLS: [Tool; 2] = [
     },
 ];
 
-pub struct Person {
-    pub name: String,
-    pub id: u32,
-    pub home: PathBuf,
-}
-
 pub struct AiUsage {
     program: PathBuf,
     last: Mutex<Option<(Instant, Value)>>,
@@ -73,7 +68,7 @@ impl AiUsage {
         if let Some((_, value)) = last.as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
             return Ok(value.clone());
         }
-        let people: Vec<Person> = people(Path::new("/etc/passwd"))
+        let people: Vec<Account> = accounts(Path::new(ACCOUNTS))
             .into_iter()
             .filter(|person| used(&person.home))
             .take(8)
@@ -91,9 +86,16 @@ impl AiUsage {
                 })
                 .collect::<Vec<_>>()
         });
+        // One account that cannot be counted does not hide the others.
+        let failed = !answers.is_empty() && answers.iter().all(io::Result::is_err);
         let mut tools = Vec::new();
         for (person, answer) in people.iter().zip(answers) {
-            for mut tool in answer?["tools"].each().cloned().collect::<Vec<_>>() {
+            let answer = match answer {
+                Err(error) if failed => return Err(error),
+                Err(_) => continue,
+                Ok(answer) => answer,
+            };
+            for mut tool in answer["tools"].each().cloned().collect::<Vec<_>>() {
                 if people.len() > 1 {
                     tool["account"] = json!(person.name);
                 }
@@ -105,7 +107,7 @@ impl AiUsage {
         Ok(value)
     }
 
-    fn count(&self, person: &Person) -> io::Result<Value> {
+    fn count(&self, person: &Account) -> io::Result<Value> {
         let id = person.id;
         let program = self.program.to_string_lossy();
         let arguments = [
@@ -134,28 +136,10 @@ impl AiUsage {
     }
 }
 
-fn people(list: &Path) -> Vec<Person> {
-    let text = fs::read_to_string(list).unwrap_or_default();
-    text.lines()
-        .filter_map(|line| {
-            let [name, _, id, _, _, home, ..] = line.split(':').collect::<Vec<_>>()[..] else {
-                return None;
-            };
-            let id = id.parse().ok()?;
-            (1000..60_000).contains(&id).then(|| Person {
-                name: name.to_owned(),
-                id,
-                home: home.into(),
-            })
-        })
-        .collect()
-}
-
 fn used(home: &Path) -> bool {
-    home.is_absolute()
-        && TOOLS
-            .iter()
-            .any(|tool| tool.records.iter().any(|folder| home.join(folder).is_dir()))
+    TOOLS
+        .iter()
+        .any(|tool| tool.records.iter().any(|folder| home.join(folder).is_dir()))
 }
 
 /// What is remembered between two counts: places in files, and how many tokens were counted under which mark.
@@ -601,15 +585,6 @@ fn talk(
     answer
 }
 
-fn find(home: &Path, name: &str) -> Option<PathBuf> {
-    [".local/bin", ".npm-global/bin", ".bun/bin", ".volta/bin"]
-        .iter()
-        .map(|folder| home.join(folder))
-        .chain(["/usr/local/bin".into(), "/usr/bin".into()])
-        .map(|folder| folder.join(name))
-        .find(|path| path.is_file())
-}
-
 fn describe(home: &Path, store: &Path, now: i64, ask: impl Fn(&str) -> Option<Vec<Window>> + Sync) -> Value {
     let path = store.join("usage.json");
     let mut memory = Memory::load(&path);
@@ -673,12 +648,15 @@ pub fn work() -> io::Result<()> {
     let home = folder("HOME").ok_or_else(|| refuse("This account has no home folder."))?;
     let store = folder("CACHE_DIRECTORY").ok_or_else(|| refuse("There is no place to remember the count."))?;
     let now = crate::change::now() as i64;
+    let user = unsafe { libc::getuid() };
+    let account = accounts(Path::new(ACCOUNTS)).into_iter().find(|one| one.id == user);
+    let folders = FOLDERS.map(PathBuf::from);
     let answer = describe(&home, &store, now, |tool| {
-        let program = find(&home, tool)?;
+        let account = account.as_ref()?;
         if tool == "claude" {
-            ask_claude(&program, now)
+            ask_claude(&find(&CLAUDE, account, &folders)?, now)
         } else {
-            ask_codex(&program)
+            ask_codex(&find(&CODEX, account, &folders)?)
         }
     });
     println!("{answer}");
