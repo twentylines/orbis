@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 
@@ -30,8 +31,13 @@ export async function stopAppContainers(docker: Dockerode, appUrn: AppUrn) {
       if (status(error) !== 304 && status(error) !== 404) throw error;
     });
   }
-  const running = (await appContainers(docker, appUrn)).own.filter(({ State }) => ['running', 'paused', 'restarting'].includes(State));
-  if (running.length) throw new Error('Docker did not stop all containers of this app. Try again.');
+  // Docker can acknowledge stop before its container list reflects the exit.
+  for (let attempt = 0; attempt <= 20; attempt++) {
+    if (attempt) await delay(50);
+    const { own } = await appContainers(docker, appUrn);
+    if (!own.some(({ State }) => ['running', 'paused', 'restarting'].includes(State))) return;
+  }
+  throw new Error('Docker did not stop all containers of this app. Try again.');
 }
 
 /** Their volumes stay. */
