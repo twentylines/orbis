@@ -126,6 +126,12 @@ const fixture = ({
   marketplace.stageAppUpdate.mockImplementation(async () => {
     steps.push('stage-package');
   });
+  files.prepareAppData.mockImplementation(async () => {
+    steps.push('prepare-data');
+    return async () => {
+      steps.push('undo-data');
+    };
+  });
   files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2 }));
   files.getSourceDockerComposeYaml.mockResolvedValue({
     path: '/data/owned-stage/target/docker-compose.yml',
@@ -449,6 +455,7 @@ describe('staged app update', () => {
       'record-image-binding',
       'stop:owned-0',
       'backup-original',
+      'prepare-data',
       'publish-target',
       'activation-marker',
       'activate-target',
@@ -468,6 +475,26 @@ describe('staged app update', () => {
     expect(f.files.deleteAppFolder).not.toHaveBeenCalled();
     expect(f.marketplace.copyAppFromRepoToInstalled).not.toHaveBeenCalled();
     expect(f.current()).toMatchObject({ version: 2, status: 'running', pendingRestart: false, subnet: '10.128.23.0/24' });
+  });
+
+  it('takes the data of the new version back before the old one starts again', async () => {
+    const f = fixture({ performBackup: true });
+    f.transaction.publishTarget.mockRejectedValueOnce(new Error('No space left.'));
+    expect(await f.command.execute(appUrn, {})).toMatchObject({ success: false, statePreserved: true, message: 'No space left.' });
+    expect(f.steps.slice(-5)).toEqual(['backup-original', 'prepare-data', 'undo-data', 'restore-custody', 'resume:owned-0']);
+  });
+
+  it.each([
+    [{}, 'made=before'],
+    [{ ADMIN: 'chosen' }, 'chosen'],
+  ])('takes over a saved password that the new version asks for, unless one was chosen: %j', async (form, password) => {
+    const f = fixture();
+    const field = { type: 'password', label: 'Password', env_variable: 'ADMIN', required: true } as const;
+    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, form_fields: [field] }));
+    f.files.getAppEnv.mockResolvedValue({ path: 'app.env', content: 'APP_PORT=1\nADMIN=made=before\nTZ=UTC' });
+    expect((await f.command.execute(appUrn, form)).success).toBe(true);
+    expect(f.helpers.renderAppEnv.mock.lastCall?.[2]).toMatchObject({ ADMIN: password });
+    expect(f.current()).toMatchObject({ config: { ADMIN: password } });
   });
 
   it('leaves actually stopped deployments stopped', async () => {
@@ -501,6 +528,7 @@ describe('staged app update', () => {
     expect(f.containers[0]?.container.start).not.toHaveBeenCalled();
     expect(f.containers[0]?.state.Running).toBe(true);
     expect(f.backups.backupApp).not.toHaveBeenCalled();
+    expect(f.files.prepareAppData).not.toHaveBeenCalled();
     expect(f.current()).toMatchObject({ version: 1, subnet: null });
   });
 

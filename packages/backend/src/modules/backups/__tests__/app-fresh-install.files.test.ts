@@ -365,6 +365,7 @@ async function fixture(
   };
   const files = {
     getAppPaths: () => ({ appDataDir: data, appInstalledDir: metadata }),
+    prepareSharedFolders: async () => undefined,
     deleteAppDataDir: () => fs.rm(data, { recursive: true }),
     deleteAppFolder: () => fs.rm(metadata, { recursive: true }),
     getInstalledAppInfo: async (_urn: unknown, directory = metadata) => JSON.parse(await fs.readFile(path.join(directory, 'config.json'), 'utf8')),

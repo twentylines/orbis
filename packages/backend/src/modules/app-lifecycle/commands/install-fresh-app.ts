@@ -197,6 +197,7 @@ export async function installFreshApp(input: {
     await storage.seed(stage, new Map(Object.entries(dotenv.parse(environment))));
     await owned();
     if (!(await plan.isCurrent())) throw fail();
+    await files.prepareSharedFolders(input.appUrn, stage.targetDirectory);
     await input.report('publishing');
     await stage.publishTarget();
     // A failed client reply does not establish whether Compose created the containers.

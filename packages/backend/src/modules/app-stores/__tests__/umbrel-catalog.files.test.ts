@@ -255,6 +255,12 @@ describe('Umbrel package translation', () => {
       expect(() => new DockerComposeBuilder().getDockerCompose(compose, form, urn, '10.0.0.0/24')).toThrow(/secure/);
     }
     expect(() => assertUmbrelRuntimeAccess(result.info, { exposedLocal: true })).not.toThrow();
+
+    const { services } = proxied({ PROXY_AUTH_ADD: 'false' });
+    const open = (...ports: string[]) =>
+      translate({ services: { ...services, web: { ...services.web, ports } } }, { ...manifest, requiresHttps: true });
+    expect(open('9925:9000', '9926:9000', '9927:9000/udp', '9928:9001').compose?.services.web?.ports).toEqual(['9927:9000/udp', '9928:9001']);
+    expect(reasons(open('9000-9001:9000-9001'))).toEqual(['Opens its web page without a secure connection.']);
   });
   it('follows the address that Orbis gives the app', () => {
     const value = (text: string) => translate(web({ environment: { VALUE: text } })).compose?.services.web?.environment;
@@ -268,7 +274,6 @@ describe('Umbrel package translation', () => {
   it('shares only the downloads folder', () => {
     const result = translate(web({ volumes: ['${UMBREL_ROOT}/data/storage/downloads/music:/music:ro'] }));
     expect(result.compose?.services.web?.volumes).toEqual(['${ROOT_FOLDER_HOST}/media/downloads/music:/music:ro']);
-    expect(result.sharedFolders).toEqual(['downloads/music']);
     for (const source of ['downloads/../../..', 'photos', 'downloads-private', 'downloads/$NAME'])
       expect(translate(web({ volumes: [`\${UMBREL_ROOT}/data/storage/${source}:/music`] })).info.available).toBe(false);
   });
@@ -312,6 +317,15 @@ describe('Umbrel package translation', () => {
     const secret = `\${${field?.env_variable}}`;
     expect(result.compose?.services.web?.environment).toEqual({ URL: `postgres://user:${secret}@db/recipes`, KEY: secret, MODE: 'light' });
   });
+  it('keeps a secret when a package renames its variable', () => {
+    const fields = (name: string, identifier: string) =>
+      packaged({ 'exports.sh': `export ${name}=$(derive_entropy "${identifier}")` }, web({ environment: { KEY: `\${${name}}` } })).info.form_fields;
+    const [first] = fields('APP_RECIPE_DB_PASS', 'app-recipe-seed-db');
+    expect(fields('APP_RECIPE_POSTGRES_PASSWORD', 'app-recipe-seed-db')[0]).toEqual(first);
+    expect(fields('APP_RECIPE_DB_PASS', 'app-recipe-seed-other')[0]?.env_variable).not.toBe(first?.env_variable);
+    const direct = translate(web({ environment: { KEY: '${APP_PASSWORD}' } })).info.form_fields;
+    expect(fields('APP_RECIPE_ADMIN', 'app-recipe-seed-APP_PASSWORD')).toEqual(direct);
+  });
   it.each([
     'export KEY=$(cat /etc/shadow)',
     'export KEY=`id`',
@@ -320,7 +334,7 @@ describe('Umbrel package translation', () => {
     'export KEY=a; curl example.com',
     'export KEY="${UMBREL_ROOT}/x"',
     'export A=$(derive_entropy "one" | head -c 16)\nexport B=$(derive_entropy "one" | head -c 32)',
-    'export KEY=$(derive_entropy "app-recipe-seed-APP_PASSWORD")',
+    'export KEY=$(derive_entropy "app-recipe-seed-APP_PASSWORD" | head -c 32)',
   ])('refuses an exports script it does not fully understand: %s', (script) => {
     expect(reasons(packaged({ 'exports.sh': script }))).toEqual(['Reads server details with an Umbrel script that Orbis does not run.']);
   });
@@ -580,33 +594,35 @@ describe('Umbrel catalog integration', () => {
     await write(path.join(repository, 'umbrel-app.yml'), stringify({ ...manifest, disabled: true }));
     expect((await store.getAppUpdateInfo(urn)).latestVersion).toBe(0);
   });
-  it('brings new files and folders of an update without following links or changing existing ones', async () => {
-    const { store, repository } = managers();
+  it('leaves the data alone while an update is staged, then adds only what is missing and can take it back', async () => {
+    const { store, installed, repository } = managers();
     const { appDataDir } = store.getAppPaths(urn);
     await packageFiles(repository);
-    const volumes = ['${APP_DATA_DIR}/a.conf:/a:ro', '${APP_DATA_DIR}/conf/b.conf:/b:ro', '${UMBREL_ROOT}/data/storage/downloads:/downloads'];
+    const volumes = ['${APP_DATA_DIR}/a.conf:/a:ro', '${APP_DATA_DIR}/conf/b.conf:/b:ro', '${UMBREL_ROOT}/data/storage/downloads/music:/music'];
     await write(path.join(repository, 'docker-compose.yml'), stringify(web({ volumes })));
     await write(path.join(repository, 'a.conf'), 'new a');
     await write(path.join(repository, 'conf', 'b.conf'), 'new b');
-    const downloads = path.join(DATA_DIR, 'media', 'downloads');
-    await fs.promises.mkdir(path.join(downloads, 'complete'), { recursive: true, mode: 0o755 });
-
-    await store.stageAppUpdate(urn, path.join(DATA_DIR, 'fresh'));
-    expect(fs.existsSync(appDataDir)).toBe(false);
-    expect(await fs.promises.readFile(path.join(DATA_DIR, 'fresh', 'data', 'umbrel-files', 'conf', 'b.conf'), 'utf8')).toBe('new b');
-    for (const folder of [downloads, path.join(downloads, 'complete')]) expect((await fs.promises.stat(folder)).mode & 0o777).toBe(0o777);
-
     const files = path.join(appDataDir, 'data', 'umbrel-files');
     await write(path.join(files, 'a.conf'), 'edited by the user');
-    await store.stageAppUpdate(urn, path.join(DATA_DIR, 'update'));
+    await fs.promises.mkdir(path.join(DATA_DIR, 'media'), { recursive: true });
+    const music = path.join(DATA_DIR, 'media', 'downloads', 'music');
+
+    const staged = path.join(DATA_DIR, 'update');
+    await store.stageAppUpdate(urn, staged);
+    expect(await fs.promises.readdir(files)).toEqual(['a.conf']);
+    expect(fs.existsSync(music)).toBe(false);
+
+    const undo = await installed.prepareAppData(urn, staged);
     expect(await fs.promises.readFile(path.join(files, 'a.conf'), 'utf8')).toBe('edited by the user');
     expect(await fs.promises.readFile(path.join(files, 'conf', 'b.conf'), 'utf8')).toBe('new b');
+    expect((await fs.promises.stat(music)).mode & 0o777).toBe(0o777);
+    await undo();
+    expect(await fs.promises.readdir(files)).toEqual(['a.conf']);
 
     const outside = path.join(DATA_DIR, 'outside');
     await fs.promises.mkdir(outside);
-    await fs.promises.rm(path.join(files, 'conf'), { recursive: true });
     await fs.promises.symlink(outside, path.join(files, 'conf'));
-    await expect(store.stageAppUpdate(urn, path.join(DATA_DIR, 'linked'))).rejects.toThrow('is not a normal folder');
+    await expect(installed.prepareAppData(urn, staged)).rejects.toThrow('is not a normal folder');
     expect(await fs.promises.readdir(outside)).toEqual([]);
   });
   it.each(['exports.sh', 'hooks/pre-install'])('refuses hooks without deleting installed state: %s', async (hook) => {

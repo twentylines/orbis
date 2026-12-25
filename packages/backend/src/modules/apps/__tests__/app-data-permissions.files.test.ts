@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { makeAppDataWritable, prepareAppDataOwners } from '../app-data-permissions';
+import { makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
 import { AppFilesManager } from '../app-files-manager';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -119,26 +119,75 @@ it.skipIf(process.platform !== 'linux')('keeps Linux traversal on the opened dir
   expect((await fs.stat(path.join(external, 'kept'))).mode & 0o777).toBe(0o600);
 });
 
-it('gives missing and new data folders to the user of their container, and leaves everything else alone', async () => {
-  const owners = vi.spyOn(fs, 'lchown').mockResolvedValue();
+const failed = (error: Error) => {
+  throw error;
+};
+async function ownerChanges() {
+  const handle = await fs.open(directory);
+  const changes = new Map<number, [number, number]>();
+  vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'chown').mockImplementation(async function (this: typeof handle, uid, gid) {
+    changes.set((await this.stat()).ino, [uid, gid]);
+  });
+  await handle.close();
+  return async (name: string) => changes.get((await fs.stat(path.join(directory, name))).ino);
+}
+
+it('gives a folder to the user of its container only if it is new, empty or closed to that user', async () => {
+  const change = await ownerChanges();
   const root = path.join(directory, 'data');
   const other = path.join(directory, 'other');
-  await fs.mkdir(path.join(root, 'seeded'), { recursive: true });
+  for (const name of ['empty', 'used', 'closed']) await fs.mkdir(path.join(root, name), { recursive: true });
+  for (const [name, mode] of [
+    ['used', 0o777],
+    ['closed', 0o755],
+  ] as const) {
+    await fs.writeFile(path.join(root, name, 'kept'), 'kept', { mode: 0o600 });
+    await fs.chmod(path.join(root, name), mode);
+  }
   await fs.mkdir(other);
   await fs.symlink(other, path.join(root, 'link'));
-  const volumes = ['db/files:/db', 'seeded:/seeded:rw', 'read:/read:ro', 'link:/link'].map((item) => `\${APP_DATA_DIR}/${item}`);
-  await prepareAppDataOwners(root, {
+  const group = (await fs.stat(root)).gid;
+  const volumes = ['db/files:/db', 'empty:/empty:rw', 'used:/used', 'closed:/closed', 'read:/read:ro'].map((item) => `\${APP_DATA_DIR}/${item}`);
+  const services = {
     db: { user: '1000:1001', volumes: [...volumes, '/etc:/etc'] },
     web: { user: 'node', volumes: ['${APP_DATA_DIR}/web:/web'] },
-  });
-  expect(owners.mock.calls).toEqual([
-    [path.join(root, 'db/files'), 1000, 1001],
-    [path.join(root, 'seeded'), 1000, 1001],
-  ]);
+  };
+  const undo: (() => Promise<unknown>)[] = [];
+  await prepareAppDataOwners(root, { services }, failed, undo);
+  expect(await change('data/db/files')).toEqual([1000, 1001]);
+  expect(await change('data/empty')).toEqual([1000, group]);
+  expect(await change('data/closed')).toEqual([1000, group]);
+  expect(await change('data/used')).toBeUndefined();
+  expect((await fs.stat(path.join(root, 'closed'))).mode & 0o777).toBe(0o755);
+  expect((await fs.stat(path.join(root, 'closed', 'kept'))).mode & 0o777).toBe(0o600);
   expect((await fs.stat(path.join(root, 'db'))).mode & 0o777).toBe(0o777);
-  expect((await fs.readdir(root)).sort()).toEqual(['db', 'link', 'seeded']);
-  await expect(prepareAppDataOwners(root, { db: { user: '1000', volumes: ['${APP_DATA_DIR}/link/new:/x'] } })).rejects.toThrow(
-    'is not a normal folder',
-  );
+  expect((await fs.readdir(root)).sort()).toEqual(['closed', 'db', 'empty', 'link', 'used']);
+
+  const report = vi.fn();
+  await prepareAppDataOwners(root, { services: { db: { user: '1000', volumes: ['${APP_DATA_DIR}/link/new:/x'] } } }, report, undo);
+  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('is not a normal folder') }));
   expect(await fs.readdir(other)).toEqual([]);
+
+  for (const step of undo.reverse()) await step();
+  expect((await fs.readdir(root)).sort()).toEqual(['closed', 'empty', 'link', 'used']);
+});
+
+it('creates shared folders without following links, opening existing ones or serving read-only mounts', async () => {
+  const media = path.join(directory, 'media');
+  const other = path.join(directory, 'other');
+  await fs.mkdir(path.join(media, 'downloads', 'private'), { recursive: true, mode: 0o755 });
+  await fs.mkdir(path.join(other, 'inner'), { recursive: true, mode: 0o700 });
+  await fs.symlink(other, path.join(media, 'downloads', 'link'));
+  const volumes = ['downloads/new/music:/a', 'downloads/private:/b', 'downloads/link/made:/c', 'downloads/link/inner:/d', 'downloads/read:/e:ro'];
+  const report = vi.fn();
+  await prepareSharedFolders(media, { services: { app: { volumes: volumes.map((item) => `\${ROOT_FOLDER_HOST}/media/${item}`) } } }, report);
+  const mode = async (name: string) => (await fs.stat(path.join(directory, name))).mode & 0o777;
+  expect(await mode('media/downloads/new')).toBe(0o777);
+  expect(await mode('media/downloads/new/music')).toBe(0o777);
+  expect(await mode('media/downloads')).toBe(0o755);
+  expect(await mode('media/downloads/private')).toBe(0o755);
+  expect(await mode('other/inner')).toBe(0o700);
+  expect(await fs.readdir(other)).toEqual(['inner']);
+  expect((await fs.readdir(path.join(media, 'downloads'))).sort()).toEqual(['link', 'new', 'private']);
+  expect(report).toHaveBeenCalledTimes(2);
 });

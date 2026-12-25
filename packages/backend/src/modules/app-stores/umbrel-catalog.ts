@@ -196,7 +196,6 @@ type Translation = {
   aliases: Record<string, string[]>;
   fields: { secret: UmbrelSecret; password: boolean }[];
   files: string[];
-  sharedFolders: string[];
 };
 
 const HOST = '\uE000';
@@ -273,6 +272,7 @@ function translateCompose(
   const script = files.get('exports.sh')?.toString('utf8') ?? '';
   const exported = attempt(() => parseUmbrelExports(script, id, scope));
   const publicPort = port(manifest.port);
+  const requiresHttps = manifest.requiresHttps === true;
   const used = new Map<string, { secret: UmbrelSecret; password: boolean }>();
   const own = (name: 'APP_PASSWORD' | 'APP_SEED') => {
     const secret: UmbrelSecret = { identifier: name, name: scope(name), length: 64, encoding: 'hex' };
@@ -394,7 +394,6 @@ function translateCompose(
 
   const services: Record<string, unknown> = {};
   const packaged = new Set<string>();
-  const sharedFolders = new Set<string>();
   const volume = (mount: unknown) => {
     if (typeof mount !== 'string') reject('Umbrel long volume syntax requires an adapter.');
     const [from = '', target, options, ...extra] = expand(mount as string).split(':');
@@ -415,7 +414,6 @@ function translateCompose(
     if (from === SHARED_DOWNLOADS || from.startsWith(`${SHARED_DOWNLOADS}/`)) {
       const folder = `downloads${from.slice(SHARED_DOWNLOADS.length)}`.replace(/\/+$/, '');
       if (!/^[A-Za-z0-9._/-]+$/.test(folder)) reject('Uses folders of the server outside this app.');
-      sharedFolders.add(folder);
       return `\${ROOT_FOLDER_HOST}/media/${folder}${suffix}`;
     }
     if (from.startsWith('${UMBREL_ROOT}/data/storage')) reject('Needs all shared files of an Umbrel server.');
@@ -496,7 +494,12 @@ function translateCompose(
       const extra = published.filter((entry) => name !== main || entry.udp || internalPort < entry.target || internalPort > entry.targetEnd);
       if (extra.length !== published.length && requiresAuth) issues.add('Opens its web page past the sign-in.');
       if (extra.some((entry) => entry.from <= publicPort && publicPort <= entry.to && !entry.udp)) issues.add('Opens its web port twice.');
-      const kept = requiresAuth ? extra : published.filter((entry) => extra.includes(entry) || entry.from !== publicPort || entry.to !== publicPort);
+      const web = published.filter((entry) => !extra.includes(entry));
+      if (requiresHttps && web.some((entry) => entry.target !== entry.targetEnd)) issues.add('Opens its web page without a secure connection.');
+      const kept =
+        requiresAuth || requiresHttps
+          ? extra
+          : published.filter((entry) => !web.includes(entry) || entry.from !== publicPort || entry.to !== publicPort);
       if (kept.length) service.ports = kept.map((entry) => entry.text);
     }
     if (name === main) service['x-runtipi'] = { is_main: true, internal_port: internalPort };
@@ -523,7 +526,6 @@ function translateCompose(
     aliases,
     fields: [...used.values()],
     files: [...packaged].sort(),
-    sharedFolders: [...sharedFolders].sort(),
   };
 }
 
@@ -694,7 +696,6 @@ export function translateUmbrelApp(input: {
     info: info as AppInfo,
     compose: reasons.length || compose instanceof type.errors ? null : compose,
     files: translation?.files ?? [],
-    sharedFolders: translation?.sharedFolders ?? [],
   };
 }
 

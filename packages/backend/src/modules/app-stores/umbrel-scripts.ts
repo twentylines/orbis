@@ -1,3 +1,5 @@
+import { sha256Hex } from '@/common/values';
+
 export type UmbrelSecret = { identifier: string; name: string; length: number; encoding: 'hex' | 'base64' };
 
 const REFUSED = 'Reads server details with an Umbrel script that Orbis does not run.';
@@ -18,23 +20,25 @@ export const umbrelSecretIdentifier = (id: string) => `app-${id}-seed`;
 export function parseUmbrelExports(source: string, id: string, scope: (name: string) => string) {
   const values = new Map<string, string>();
   const secrets = new Map<string, UmbrelSecret>();
-  const secret = (match: RegExpExecArray, variable: string) => {
+  // Umbrel derives a secret from its identifier, so it stays the same when a package renames the variable that holds it.
+  const secret = (match: RegExpExecArray) => {
     const identifier = (match[1] ?? '').replaceAll('${app_entropy_identifier}', umbrelSecretIdentifier(id)).replaceAll('${EXPORTS_APP_ID}', id);
     const length = Number(match[2] ?? match[3] ?? 64);
     const encoding = match[4] ? 'base64' : 'hex';
     // Orbis keeps 32 bytes behind a base64 secret and 64 characters behind a plain one.
     if (length < 8 || length > 64 || (encoding === 'base64' && length !== 32)) fail();
-    if ([umbrelSecretIdentifier(id), `${umbrelSecretIdentifier(id)}-APP_PASSWORD`].includes(identifier)) fail();
+    const own = { [umbrelSecretIdentifier(id)]: 'APP_SEED', [`${umbrelSecretIdentifier(id)}-APP_PASSWORD`]: 'APP_PASSWORD' }[identifier];
+    if (own) return length === 64 && encoding === 'hex' ? own : fail();
     const known = [...secrets.values()].find((entry) => entry.identifier === identifier);
     if (known) {
       if (known.length !== length || known.encoding !== encoding) fail();
-      return known;
+      return known.name;
     }
-    const created: UmbrelSecret = { identifier, name: scope(variable), length, encoding };
+    const created: UmbrelSecret = { identifier, name: scope(`SECRET_${sha256Hex(identifier).slice(0, 16).toUpperCase()}`), length, encoding };
     secrets.set(created.name, created);
-    return created;
+    return created.name;
   };
-  const read = (text: string, variable: string) => {
+  const read = (text: string) => {
     let rest = text;
     let result = '';
     while (rest) {
@@ -47,7 +51,7 @@ export function parseUmbrelExports(source: string, id: string, scope: (name: str
         if (values.has(name)) result += values.get(name);
         else if (name.startsWith('DEVICE_')) result += `\${${name}}`;
         else fail();
-      } else if (generated) result += `\${${secret(generated, variable).name}}`;
+      } else if (generated) result += `\${${secret(generated)}}`;
       else fail();
       rest = rest.slice((literal ?? reference ?? generated)?.[0].length ?? fail());
     }
@@ -62,8 +66,8 @@ export function parseUmbrelExports(source: string, id: string, scope: (name: str
     const single = /^'([^']*)'$/.exec(value);
     const double = /^"(.*)"$/.exec(value);
     if (single) values.set(name, (single[1] ?? '').replaceAll('$', '$$$$'));
-    else if (double) values.set(name, read(double[1] ?? '', name));
-    else if (/^\$\(/.test(value) || /^[\w./:@,+${}-]*$/.test(value)) values.set(name, read(value, name));
+    else if (double) values.set(name, read(double[1] ?? ''));
+    else if (/^\$\(/.test(value) || /^[\w./:@,+${}-]*$/.test(value)) values.set(name, read(value));
     else fail();
   }
   return { values, secrets };

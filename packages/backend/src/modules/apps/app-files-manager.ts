@@ -1,9 +1,9 @@
-import { isRecord } from '@/common/values';
 import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
 import path from 'node:path';
-import { makeAppDataWritable, prepareAppDataOwners } from './app-data-permissions';
+import { addPackagedFiles, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from './app-data-permissions';
+import { UMBREL_FILES } from '../app-stores/umbrel-catalog';
 import { APP_GENERATED_COMPOSE_FILENAME, APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -185,8 +185,35 @@ export class AppFilesManager {
   public async setAppDataDirPermissions(appUrn: AppUrn) {
     const { appDataDir } = this.getAppPaths(appUrn);
     await makeAppDataWritable(this.filesystem.getSafeFilePath(appDataDir));
-    const { content } = await this.getSourceDockerComposeYaml(appUrn);
-    if (isRecord(content) && isRecord(content.services)) await prepareAppDataOwners(this.filesystem.getSafeFilePath(appDataDir), content.services);
+    await this.prepareAppData(appUrn);
+  }
+
+  /** Adds the files and folders that this version of an app needs and does not have yet. Returns how to take them back. */
+  public async prepareAppData(appUrn: AppUrn, directory = this.getAppPaths(appUrn).appInstalledDir) {
+    const root = this.filesystem.getSafeFilePath(this.getAppPaths(appUrn).appDataDir);
+    const added: (() => Promise<unknown>)[] = [];
+    const undo = async () => {
+      for (const step of added.reverse()) await step().catch((error) => this.logger.warn(`An added file of ${appUrn} could not be removed.`, error));
+    };
+    try {
+      await addPackagedFiles(this.filesystem.getSafeFilePath(directory), root, UMBREL_FILES, added);
+      const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
+      await prepareAppDataOwners(root, content, this.unprepared(appUrn), added);
+    } catch (error) {
+      await undo();
+      throw error;
+    }
+    await this.prepareSharedFolders(appUrn, directory);
+    return undo;
+  }
+
+  public async prepareSharedFolders(appUrn: AppUrn, directory: string) {
+    const media = path.join(this.configuration.getConfig().directories.dataDir, 'media');
+    await prepareSharedFolders(media, (await this.getSourceDockerComposeYaml(appUrn, directory)).content, this.unprepared(appUrn));
+  }
+
+  private unprepared(appUrn: AppUrn) {
+    return (error: Error) => this.logger.warn(`A folder of ${appUrn} could not be prepared: ${error.message}`);
   }
 
   public async getAppEnv(appUrn: AppUrn) {
