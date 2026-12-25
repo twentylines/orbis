@@ -15,14 +15,7 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { resumeMigratingAppUpdate } from './resume-app-migrations';
 import { requestInputHash } from './update-app-command';
-import {
-  currentContainers,
-  originalStopped,
-  stopOriginalUpdateRuntime,
-  targetNeverStarted,
-  usedSince,
-  verifyAppUpdateRuntime,
-} from './app-update-runtime';
+import { currentContainers, originalStopped, stopOriginalUpdateRuntime, targetNeverStarted, verifyAppUpdateRuntime } from './app-update-runtime';
 
 const recovery = () => new Error('The update was cut off, and Orbis could not continue it.');
 
@@ -60,7 +53,7 @@ export async function resumeAppUpdate(input: {
     }
     const context = state.context;
     const stageId = state.id;
-    canReturn = state.phase === 'target-ready';
+    canReturn = state.phase === 'target-ready' && state.migrationPreparation?.phase !== 'ready';
     if (
       !context ||
       context.purpose !== undefined ||
@@ -109,7 +102,7 @@ export async function resumeAppUpdate(input: {
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       if (input.performBackup) {
         await input.report('backing_up');
-        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage, usedSince: usedSince(input.docker, input.appUrn) });
+        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage, refresh: true });
       }
     }
     if (state.phase === 'target-ready' || state.phase === 'switching') {

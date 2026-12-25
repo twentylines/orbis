@@ -534,11 +534,14 @@ export class DockerService {
         await stage.readTarget();
         await stage.freshCreationAttempted();
         freshCreateIssued = true;
-        await this.runCompose(frozenArgs(prepared.plan.args, 'create', '--no-build', '--pull', 'never'), {
-          fd: prepared.plan.fd,
-          privateOperation: 'activate',
-          localSocket: options?.freshInstall,
-        });
+        const { plan } = prepared;
+        await this.starting(appUrn, () =>
+          this.runCompose(frozenArgs(plan.args, 'create', '--no-build', '--pull', 'never'), {
+            fd: plan.fd,
+            privateOperation: 'activate',
+            localSocket: options?.freshInstall,
+          }),
+        );
       },
       activate: async () => {
         if (!prepared) throw updateImageError();
@@ -645,11 +648,13 @@ export class DockerService {
           throw updateImageError();
         await stage.freshCreationAttempted();
         createIssued = true;
-        await this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
-          fd: invocation.fd,
-          privateOperation: 'activate',
-          localSocket: true,
-        });
+        await this.starting(appUrn, () =>
+          this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
+            fd: invocation.fd,
+            privateOperation: 'activate',
+            localSocket: true,
+          }),
+        );
       },
       activate: async () => {
         if (activationIssued) throw updateImageError();

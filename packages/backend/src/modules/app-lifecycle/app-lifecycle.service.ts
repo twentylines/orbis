@@ -204,7 +204,11 @@ export class AppLifecycleService {
       if (previous?.status === 'cancelled' || previous?.status === 'cancelling') return refused('Download cancelled.', { cancelled: true });
       if (previous?.status === 'succeeded')
         return (
-          (await this.reconcileInstall(data)) ?? { success: true, message: 'This install request has already completed.', alreadyCompleted: true }
+          (await this.reconcileInstall(data, true)) ?? {
+            success: true,
+            message: 'This install request has already completed.',
+            alreadyCompleted: true,
+          }
         );
       try {
         // Claiming moves the receipt away, so one that is still there was never worked on.
@@ -213,12 +217,13 @@ export class AppLifecycleService {
         this.logger.warn('An app install receipt could not be verified. Its files were preserved.');
       }
       if (!install) {
-        if (await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE)) {
+        const undone = await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE);
+        if (undone) {
           this.keepForm(data, refused(INSTALL_UNDONE));
           await this.tasks.finish(data, false, { error: INSTALL_UNDONE });
           return refused(INSTALL_UNDONE, { statePreserved: true });
         }
-        const completed = await this.reconcileInstall(data);
+        const completed = await this.reconcileInstall(data, undone === false);
         if (completed) {
           await this.tasks.finish(data, true);
           return completed;
@@ -312,7 +317,7 @@ export class AppLifecycleService {
     result = await this.withoutSecrets(data, result);
     if (install) {
       if (!result.success && result.statePreserved !== true) {
-        if (!result.cancelled) result = (await this.reconcileInstall(data)) ?? result;
+        if (!result.cancelled) result = (await this.reconcileInstall(data, true)) ?? result;
         if (!result.success && (await this.undoInstall(data))) result = { ...result, statePreserved: true };
       }
       try {
@@ -408,8 +413,8 @@ export class AppLifecycleService {
     return resumed;
   }
 
-  private reconcileInstall(data: Pick<AppEvent, 'appUrn' | 'requestId' | 'form'>) {
-    return this.committed(() => this.commandFactory.reconcileInstall(data));
+  private reconcileInstall(data: Pick<AppEvent, 'appUrn' | 'requestId' | 'form'>, verifyOnly = false) {
+    return this.committed(() => this.commandFactory.reconcileInstall(data, verifyOnly));
   }
 
   private async undoInstall(data: Pick<AppEvent, 'appUrn' | 'requestId'>) {
@@ -635,7 +640,6 @@ export class AppLifecycleService {
 
   /** The outcome, or why it could not go back. */
   private async goBack(began: AppJobRecord, operation: CutOffOperation, reason?: string) {
-    if (!(await operation.mustGoBack().catch(() => false))) return;
     return operation.returnByItself(reason).catch((error) => this.failedChoice(began.appUrn, error));
   }
 

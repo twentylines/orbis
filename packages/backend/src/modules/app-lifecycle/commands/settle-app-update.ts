@@ -29,7 +29,7 @@ import { type AppUpdateContext, AppUpdateStage, type AppUpdateStageState } from 
 import { AppUpdateMigrations } from '../../docker/app-update-migrations';
 import { DockerService } from '../../docker/docker.service';
 import type { AppJobRecord } from '../services/app-job.store';
-import { currentContainers, originalStopped, targetFailed, verifyAppUpdateRuntime } from './app-update-runtime';
+import { targetFailed, targetNeverStarted, verifyAppUpdateRuntime } from './app-update-runtime';
 import { resumeAppContainers } from './backup-app-runtime';
 import { StartAppCommand } from './power-app-commands';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
@@ -83,7 +83,14 @@ export class CutOffOperation {
       const wanted = await this.wanted();
       await this.placeFiles('back');
       await this.discard();
-      return this.wentBack(await this.bringUp(wanted), reason);
+      if (!state.context || wanted === 'stopped') return this.wentBack({ updateStatus: await this.status() }, reason);
+      let problem: string | undefined;
+      try {
+        await this.resumeActive(state.context.originalContainers.filter(({ running, restarting, paused }) => running || restarting || paused));
+      } catch (error) {
+        problem = messageOf(error);
+      }
+      return this.wentBack({ problem, updateStatus: await this.status() }, reason);
     }
   }
 
@@ -100,15 +107,17 @@ export class CutOffOperation {
   async returnByItself(reason?: string): Promise<SettledOperation | undefined> {
     const { back } = await this.options();
     if (!back?.withData || back.keepsVolumes) return;
-    const plan = await this.planBack(back);
-    return this.goBack(plan, reason, true);
-  }
-
-  async mustGoBack() {
     const state = await this.read();
-    if (state?.phase !== 'activation-attempted' || !state.context || !state.pulledImages || (await this.wanted()) !== 'running') return false;
-    const { back } = await this.options();
-    return !!back?.withData && !back.keepsVolumes && targetFailed(this.docker, this.appUrn, state.context, state.pulledImages.imageIds, state.id);
+    if (
+      state?.phase !== 'activation-attempted' ||
+      !state.context ||
+      !state.pulledImages ||
+      !(await targetFailed(this.docker, this.appUrn, state.context, state.pulledImages.imageIds, state.id))
+    )
+      return;
+    const plan = await this.planBack(back);
+    if (plan.wanted !== 'running') return;
+    return this.goBack({ ...plan, automatic: true }, reason, true);
   }
 
   private async replaced(state: AppUpdateStageState) {
@@ -165,7 +174,7 @@ export class CutOffOperation {
         id: Id,
         active: State.Running || State.Restarting || State.Paused,
         paused: State.Paused,
-        restart: HostConfig.RestartPolicy,
+        restart: HostConfig.RestartPolicy ?? { Name: 'no' },
       })),
     };
   }
@@ -192,20 +201,27 @@ export class CutOffOperation {
     if (!staged) throw new Error('The records of this update cannot be read. Restore a backup of the app.');
     const state = await this.read();
     if (!state?.context || state.context.purpose) throw new Error(HALF_CONVERTED);
-    if (plan.phase === 'resuming') {
+    if (plan.phase === 'resuming' || (plan.automatic && !automatic && plan.phase === 'stopping')) {
       const problem = await this.resume(plan);
       throw new Error(`The app could not go back.${problem}`);
     }
     if (plan.phase !== 'stopping') return this.finishGoingBack(plan, reason);
     if (plan.backup && !(await this.isLive(plan.live))) throw new Error(HALF_CONVERTED);
-    if (automatic && !(await this.mustGoBack())) throw new Error('The app changed while Orbis checked it.');
+    if (
+      automatic &&
+      (state.phase !== 'activation-attempted' ||
+        !state.pulledImages ||
+        (await this.hasVolumes()) ||
+        !(await targetFailed(this.docker, this.appUrn, state.context, state.pulledImages.imageIds, state.id)))
+    )
+      throw new Error('The app changed while Orbis checked it.');
     await noteGoingBack(staged.staging, plan);
     try {
       if (plan.backup && (await this.notedBackup())?.snapshot !== plan.snapshot) throw new Error('The backup changed. Look at the app again.');
       for (const { id } of plan.containers) await this.setRestart(id, { Name: 'no' });
       await stopAppContainers(this.docker, this.appUrn);
       const stopped = await this.inspected();
-      if (stopped.some(({ Id, HostConfig }) => !plan.containers.some(({ id }) => id === Id) || HostConfig.RestartPolicy.Name !== 'no'))
+      if (stopped.some(({ Id, HostConfig }) => !plan.containers.some(({ id }) => id === Id) || HostConfig.RestartPolicy?.Name !== 'no'))
         throw new Error('The containers of this app changed. Look at the app again.');
       if (plan.backup) {
         if (!(await this.files.getInstalledAppInfo(this.appUrn))) throw new Error('The installed app configuration cannot be read.');
@@ -247,8 +263,9 @@ export class CutOffOperation {
       await noteGoingBack(staged.staging, { ...plan, phase: 'starting' });
     }
     let problem: string | undefined;
-    if (!images || !Object.keys(images).length || !(await this.pin(images))) problem = NO_IMAGES;
-    else if (plan.wanted === 'running' && (await this.wanted()) === 'running') {
+    if (!images || !Object.keys(images).length) problem = NO_IMAGES;
+    else problem = await this.pin(images);
+    if (!problem && images && plan.wanted === 'running' && (await this.wanted()) === 'running') {
       try {
         const matches = ({ Config, Image }: Dockerode.ContainerInspectInfo) => images[Config.Labels?.['com.docker.compose.service'] ?? ''] === Image;
         if (!(await this.inspected()).every(matches)) throw new Error('The installed images changed.');
@@ -279,19 +296,21 @@ export class CutOffOperation {
       const staged = await this.staged();
       if (staged && plan.phase !== 'resuming') await noteGoingBack(staged.staging, { ...plan, phase: 'resuming' }).catch(() => undefined);
       for (const { id, restart } of containers) await this.setRestart(id, restart);
-      await resumeAppContainers(
-        containers
-          .filter(({ active }) => active)
-          .map(({ id, paused }) => ({
-            container: this.docker.getContainer(id),
-            state: { Running: true, Paused: paused } as Dockerode.ContainerInspectInfo['State'],
-          })),
-      );
+      await this.resumeActive(containers.filter(({ active }) => active));
       if (staged) await forgetGoingBack(staged.staging);
       return '';
     } catch (error) {
       return ` It did not start again: ${messageOf(error)}`;
     }
+  }
+
+  private resumeActive(active: { id: string; paused: boolean }[]) {
+    return resumeAppContainers(
+      active.map(({ id, paused }) => ({
+        container: this.docker.getContainer(id),
+        state: { Running: true, Paused: paused } as Dockerode.ContainerInspectInfo['State'],
+      })),
+    );
   }
 
   private setRestart(id: string, RestartPolicy: GoingBack['containers'][number]['restart']) {
@@ -306,12 +325,11 @@ export class CutOffOperation {
   /** A name like "latest" can mean the new version by now. */
   private async pin(images: Record<string, string>) {
     try {
-      for (const image of Object.values(images)) await this.docker.getImage(image).inspect();
       await this.service.pinAppImages(this.appUrn, images);
-      return true;
+      for (const image of Object.values(images)) await this.docker.getImage(image).inspect();
     } catch (error) {
       this.moduleRef.get(LoggerService, { strict: false }).warn(`The images of ${this.appUrn} from before the update cannot be used.`, error);
-      return false;
+      return `${NO_IMAGES} ${messageOf(error)}`;
     }
   }
 
@@ -384,9 +402,8 @@ export class CutOffOperation {
         () => false,
       );
       if (healthy) return 'keep';
-      if (converts(context)) return;
-      originalStopped(await currentContainers(this.docker, this.appUrn), context);
-      return 'back';
+      if (!converts(context) && (await targetNeverStarted(this.docker, this.appUrn, context))) return 'back';
+      return;
     }
     if (!context || !converts(context)) return 'back';
     if (!(await AppMigrationJournal.operationExists(this.migrationRoot, state.requestId)))
@@ -504,13 +521,7 @@ export class CutOffOperation {
     if (active) {
       let problem: string | undefined;
       try {
-        if (this.began?.previousStatus !== 'stopped')
-          await resumeAppContainers(
-            active.map(({ id, paused }) => ({
-              container: this.docker.getContainer(id),
-              state: { Running: true, Paused: paused } as Dockerode.ContainerInspectInfo['State'],
-            })),
-          );
+        if (this.began?.previousStatus !== 'stopped') await this.resumeActive(active);
       } catch (error) {
         problem = messageOf(error);
       }

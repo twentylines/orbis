@@ -23,7 +23,11 @@ export async function resumeAppContainers(snapshots: AppContainerSnapshot[]) {
       if (original.Paused && !current.Paused) await container.pause();
       else if (!original.Paused && current.Paused) await container.unpause();
       const restored = (await container.inspect()).State;
-      if (isActiveAppContainer(original) !== isActiveAppContainer(restored) || Boolean(original.Paused) !== Boolean(restored.Paused)) {
+      if (
+        restored.Restarting ||
+        isActiveAppContainer(original) !== isActiveAppContainer(restored) ||
+        Boolean(original.Paused) !== Boolean(restored.Paused)
+      ) {
         throw new Error('Container did not return to its previous state');
       }
     } catch (error) {

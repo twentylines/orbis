@@ -110,11 +110,6 @@ export async function verifyAppUpdateRuntime(
   else originalStopped(current, context);
 }
 
-export const usedSince = (docker: Dockerode, appUrn: AppUrn) => async (time: number) =>
-  (await currentContainers(docker, appUrn)).some(
-    ({ State }) => State.Running || !Number.isFinite(Date.parse(State.StartedAt)) || Date.parse(State.StartedAt) >= time,
-  );
-
 export async function targetNeverStarted(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
   if (!context.originalContainers.length) return false;
   originalStopped(await currentContainers(docker, appUrn), context);

@@ -433,6 +433,23 @@ describe('an update that was cut off', () => {
     },
   );
 
+  it('takes a fresh stopped backup after an original service ran again', async () => {
+    const job = await cutAt('target-ready', { backup: true });
+    const [previous] = await world.backups.listBackupsByAppId(urn);
+    await fs.writeFile(path.join(data(), 'record'), 'intervening write');
+    const stage = await world.docker.reopenStagedAppUpdate(urn, job.requestId);
+    try {
+      await captureStoppedAppBackup(world.module, urn, { stage, refresh: true });
+      const latest = await stage.readBackup();
+      if (!latest || latest === previous?.id) throw new Error('The stale backup was reused');
+      await fs.writeFile(path.join(data(), 'record'), 'converted');
+      await world.backups.restoreApp(urn, latest);
+      expect(await read('app-data/store/demo/record')).toBe('intervening write');
+    } finally {
+      await stage.close();
+    }
+  });
+
   it('is settled even if the queue lost it', async () => {
     const job = await cutAt('prepared');
     expect(await world.settle()).toBe(true);
@@ -559,6 +576,23 @@ describe('an update whose new version does not run', () => {
     expect(job).toBeDefined();
   });
 
+  it.each(['healthy', 'volume'])('stops an automatic return if the target changes before stop (%s)', async (change) => {
+    await crashed();
+    const op = world.module.get(AppLifecycleCommandFactory, { strict: false }).cutOff(urn, await world.jobs.cutOff(urn));
+    const dial = engine.modem.dial;
+    vi.spyOn(engine.modem, 'dial').mockImplementation((options, reply) => {
+      dial(options, reply);
+      if (options.path.endsWith('/json') && containers[0]) {
+        if (change === 'healthy') Object.assign(containers[0], { running: true, healthy: true });
+        else containers[0].mounts = [{ Type: 'volume', Name: 'external' }];
+      }
+    });
+    await expect(op.returnByItself()).rejects.toThrow('changed');
+    expect(containers).toMatchObject([{ version: 'new', running: change === 'healthy' }]);
+    expect(await read('app-data/store/demo/record')).toBe('written by the new version');
+    expect(runs).toEqual([]);
+  });
+
   it.each(['no backup', 'volumes', 'only unhealthy', 'stopped by the user'])('is left to the user with %s', async (why) => {
     const job = await crashed({ backup: why !== 'no backup' });
     if (why === 'volumes') engine.listVolumes.mockResolvedValue({ Volumes: [{}] });
@@ -576,6 +610,66 @@ describe('an update whose new version does not run', () => {
     expect((await task(job))?.status).toBe('interrupted');
     expect(await version()).toBe(2);
   });
+
+  it.each(['preparing', 'plan', 'verifying', 'listing', 'inspecting', 'verified', 'committing'])(
+    'preserves the running target when health replay is interrupted at %s',
+    async (point) => {
+      const job = await cutAt('activation-attempted', { backup: true });
+      await fs.writeFile(path.join(data(), 'record'), 'in use');
+      const cut = Promise.withResolvers<void>();
+      const halt = async (name: string) => {
+        if (name === point) {
+          cut.resolve();
+          await new Promise<never>(() => undefined);
+        }
+      };
+      const opened = vi.spyOn(world.docker, 'reopenStagedAppUpdate');
+      const activate = vi.fn();
+      let checks = 0;
+      vi.mocked(world.docker.prepareResumedAppUpdate).mockResolvedValue({
+        isCurrent: async () => {
+          await halt(checks++ ? 'verified' : 'plan');
+          return true;
+        },
+        activate,
+        release: async () => undefined,
+      } as never);
+      const progress = world.tasks.progress.bind(world.tasks);
+      vi.spyOn(world.tasks, 'progress').mockImplementation(async (event, phase) => {
+        await progress(event, phase);
+        await halt(phase);
+      });
+      const dial = engine.modem.dial;
+      const inspect = vi.spyOn(engine.modem, 'dial').mockImplementation((options, reply) => {
+        void halt(options.path === '/containers/json?' ? 'listing' : 'inspecting').then(() => dial(options, reply));
+      });
+      await Promise.race([
+        cut.promise,
+        deliverAgain(job).then(() => {
+          throw new Error('Missed ' + point);
+        }),
+      ]);
+      inspect.mockRestore();
+      await (await opened.mock.results[0]?.value)?.close();
+      expect(activate).not.toHaveBeenCalled();
+      expect(containers).toMatchObject([{ version: 'new', running: true }]);
+      for (const one of containers) one.healthy = false;
+      world = await boot();
+      vi.mocked(world.docker.prepareResumedAppUpdate).mockResolvedValue({
+        isCurrent: async () => true,
+        activate,
+        release: async () => undefined,
+      } as never);
+      await deliverAgain(job);
+      await world.settle();
+      expect(activate).not.toHaveBeenCalled();
+      expect(runs).toEqual([]);
+      expect(containers).toMatchObject([{ version: 'new', running: true }]);
+      expect(await read('app-data/store/demo/record')).toBe('in use');
+      expect(await version()).toBe(2);
+      expect((await task(job))?.status).toBe('interrupted');
+    },
+  );
 
   it.each(['unhealthy', 'exited', 'missing', 'inspection failed', 'partial'])(
     'never recreates or rolls back a used deployment on redelivery (%s)',
@@ -783,6 +877,21 @@ describe('an update that Orbis cannot decide', () => {
     expect(await read('app-data/store/demo/record')).toBe('written by the new version');
     expect(app.status).toBe('running');
     expect((await world.service.unfinishedUpdate(urn))?.back?.withData).toBe(true);
+  });
+
+  it('leaves the restored data stopped if the old image is no longer available', async () => {
+    const job = await undecided({ backup: true });
+    vi.spyOn(engine, 'getImage').mockImplementation(() => ({
+      inspect: async () => {
+        throw new Error('image was removed');
+      },
+    }));
+    await choose(job, 'back');
+    expect(containers).toEqual([]);
+    expect(runs).toEqual([]);
+    expect(await read('app-data/store/demo/record')).toBe('before');
+    expect((await task(job))?.error).toContain('image was removed');
+    await expectFree('stopped');
   });
 
   it.each(['backupApp', 'restoreApp', 'discard', 'keep'] as const)('can choose again after a cut at %s', async (step) => {

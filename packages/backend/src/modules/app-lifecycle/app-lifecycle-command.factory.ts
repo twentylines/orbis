@@ -116,8 +116,8 @@ export class AppLifecycleCommandFactory {
     return new CutOffOperation(this.moduleRef, this.docker, appUrn, began);
   }
 
-  reconcileInstall(eventData: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId' | 'form'>) {
-    return reconcileFreshInstall({ moduleRef: this.moduleRef, docker: this.docker, ...eventData });
+  reconcileInstall(eventData: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId' | 'form'>, verifyOnly = false) {
+    return reconcileFreshInstall({ moduleRef: this.moduleRef, docker: this.docker, ...eventData, verifyOnly });
   }
 
   undoInstall({ appUrn, requestId }: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId'>) {

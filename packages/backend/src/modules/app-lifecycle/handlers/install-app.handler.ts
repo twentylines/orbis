@@ -142,7 +142,7 @@ export class InstallAppHandler {
   async takeBack(appUrn: AppUrn, requestId: string, undo: () => Promise<boolean>, error: string) {
     const spent = await reopenSpentInstallRequest(this.config.get('directories').dataDir, appUrn, requestId).catch(() => undefined);
     const row = await this.appRepository.getAppByUrn(appUrn);
-    if (!spent?.reservation || (row && (row.status !== 'installing' || !sameReservation(row, spent.reservation)))) return false;
+    if (!spent?.reservation || (row && (row.status !== 'installing' || !sameReservation(row, spent.reservation)))) return;
     if (!(await undo()) || !(await this.retire(() => spent.retire(), spent.reservation))) return false;
     const { preserveExisting } = spent.reservation;
     this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });

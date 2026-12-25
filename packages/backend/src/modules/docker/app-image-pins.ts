@@ -256,6 +256,7 @@ export async function readBackupNote(staging: string) {
 export type GoingBack = {
   backup: string | null;
   wanted: 'running' | 'stopped';
+  automatic?: boolean;
   snapshot?: string;
   phase: 'stopping' | 'restored' | 'starting' | 'resuming';
   live: { dev: number; ino: number } | null;

@@ -15,14 +15,7 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import { DockerService } from '../../docker/docker.service';
 import type { appEventResultSchema } from '../../queue/entities/app-events';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
-import {
-  currentContainers,
-  originalStopped,
-  stopOriginalUpdateRuntime,
-  targetNeverStarted,
-  usedSince,
-  verifyAppUpdateRuntime,
-} from './app-update-runtime';
+import { currentContainers, originalStopped, stopOriginalUpdateRuntime, targetNeverStarted, verifyAppUpdateRuntime } from './app-update-runtime';
 
 const recovery = () => new Error('The interrupted app migration needs verified recovery. Its data and saved operation records were kept.');
 export async function resumeMigratingAppUpdate(input: {
@@ -114,8 +107,7 @@ export async function resumeMigratingAppUpdate(input: {
       await input.report('stopping');
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       await input.report('backing_up');
-      if (input.performBackup)
-        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage: input.stage, usedSince: usedSince(input.docker, input.appUrn) });
+      if (input.performBackup) await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage: input.stage, refresh: true });
       await migrations.capture();
       saved = await migrations.journal.read();
     }
