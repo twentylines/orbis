@@ -1,5 +1,7 @@
+/** With "theme" the active theme moves things itself, so Orbis does not. */
 export function prefersReducedMotion() {
-  if (typeof document !== 'undefined' && document.documentElement.dataset.orbisMotion === 'reduced') return true;
+  const motion = typeof document === 'undefined' ? undefined : document.documentElement.dataset.orbisMotion;
+  if (motion === 'reduced' || motion === 'theme') return true;
   try {
     return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   } catch {

@@ -32,6 +32,7 @@ import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
 import { PowerQuestion } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
+import { useWindowMotion } from './window-motion';
 import { useWorkspaceActions } from './workspace-actions';
 import { soundOfChange } from './window-sounds';
 import { followSheets } from './responsive-windows';
@@ -54,6 +55,7 @@ export default function ThemedDashboard({ look }: { look: Look }) {
   const { preferences, resolvedMode } = useDesktopPreferences();
   const { workspace, windows } = usePageWorkspace(look);
   useTabFocus();
+  useWindowMotion(look.theme?.motion);
   const logOut = async () => {
     if (await workspace.mayLeave()) await handleLogout();
   };

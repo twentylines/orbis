@@ -1,13 +1,14 @@
 import {
   actions,
   contractVersion,
-  engineVersion,
   data,
+  engineVersion,
   filesOf,
   iconNames,
   limits,
   lists,
   modules,
+  ownLimits,
   pages,
   partInfo,
   parts,
@@ -17,9 +18,11 @@ import {
   sounds,
   templateNames,
   tokens,
+  type ModuleName,
   valueInfo,
   widgetSizes,
-  type ModuleName,
+  windowBars,
+  windowFlights,
 } from './registry.js';
 import { moduleViews, plainTags, writings } from './template.js';
 import { widgetReference } from './widget-guide.js';
@@ -64,6 +67,18 @@ Each changes only what it names. In theme.css: :root[scheme="sage"] { --own-name
 ## Choices (theme.json "presentation", with "phone" and "tablet" for what differs there)
 ${table(Object.entries(presentation).map(([name, { about, values }]) => [name, `${values.join(' | ')}. ${about}`]))}
 categories also takes one value per page: { "settings": "windows", "home": "icons" }.
+
+## Movements (theme.json "motion")
+{ "window": "titlebar", "ms": 240 }
+${table(Object.entries(windowFlights))}
+Without "motion" it is "orbis". Your own animations in theme.css always work. Nobody sees any of them who asked for less motion.
+
+## Own sizes of Orbis (theme.json "limits")
+${table(Object.entries(ownLimits).map(([name, rule]) => [name, `${'minimum' in rule ? `${rule.minimum} to ${rule.maximum} pixels. ` : 'true | false. '}${rule.about}`]))}
+
+## Windows (theme.json "windows")
+{ "settings.security": { "title": "Private Access", "width": 420, "height": 460, "fixed": true, "bars": ["menubar"] } }
+By page, by category, or "app" for the window of one app, whose title may hold {app.title}. "bars" says which of ${windowBars.join(', ')} stay.
 
 ## Parts (theme.css: [part="name"][state])
 ${table(

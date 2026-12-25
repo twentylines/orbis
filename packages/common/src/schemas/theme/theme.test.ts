@@ -313,6 +313,8 @@ describe('theme.json', () => {
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "website": "javascript:alert(1)" }', 'This is not a web address.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "tokens": { "accent": "red;}" } }', '"accent" is not a colour.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "motion": { "window": "zoom" } }', '"window" is not a movement Orbis knows.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "motion": { "window": "titlebar", "ms": 5000 } }', '"ms" is a number from 40 to 1000.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "presentation": { "pages": "windows" } }', '"pages" cannot be "windows".'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "sounds": { "navigation": "http://x/a.mp3" } }', 'This is not a file in assets.'],
   ])('explains %s', (source, message) => {

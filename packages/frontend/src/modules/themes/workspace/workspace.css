@@ -197,3 +197,14 @@
 .page-window .settings-index > .settings-search {
   grid-column: 1 / -1;
 }
+.window-ghost {
+  position: fixed;
+  z-index: 1000;
+  overflow: hidden;
+  pointer-events: none;
+  animation-timing-function: linear;
+}
+.window-ghost > * {
+  width: 100%;
+  height: 100%;
+}

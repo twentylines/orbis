@@ -8,9 +8,10 @@ const patience = 2000;
 /** Phones and touch screens keep controls a finger can hit. */
 const pointed = '(pointer: fine) and (min-width: 761px)';
 
-export function limitValues({ control, shadow, letters, ...sizes }: OwnLimits): string {
+export function limitValues({ control, shadow, letters, ...sizes }: OwnLimits, still = false): string {
   const own = Object.entries(sizes).map(([name, value]) => `--limit-${name}:${value}px`);
   if (shadow === false) own.push('--limit-shadow:none');
+  if (still) own.push('--limit-time:.01ms');
   if (letters === false) {
     own.push('--limit-letters:normal', '--limit-bold:700', '--limit-plain:400');
     if (sizes.text !== undefined) own.push(`--limit-least:${sizes.text}px`);

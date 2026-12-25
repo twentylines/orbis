@@ -454,6 +454,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
       applyAppearanceRuntime(theme ? theme.appearance(personal) : personal, effectiveMode);
+      if (theme?.motion && root.dataset.orbisMotion === 'full') root.dataset.orbisMotion = 'theme';
     };
     transitionAppearance(
       apply,
@@ -852,7 +853,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         setWorkspaceLoading,
       }}
     >
-      <MotionPreferences reduced={displayed.appearance.motion === 'reduced' || displayed.appearance.lowEffects}>
+      <MotionPreferences reduced={displayed.appearance.motion === 'reduced' || displayed.appearance.lowEffects || Boolean(theme?.motion)}>
         {(isLoggedIn && (!initialLoadComplete || loadStateSession !== sessionEpoch)) || restoreReadiness === 'waiting' ? null : restoreReadiness ===
           'error' ? (
           <section

@@ -48,6 +48,18 @@ test('takes soft shadows, not rings', () => {
   );
 });
 
+test('ends what moves once at once, and leaves alone what turns while work goes on', () => {
+  const over = (value: string) => `var(--limit-time,${value})`;
+  expect(
+    limitSheet(
+      '.a{animation:in 220ms cubic-bezier(.2,.7,.2,1) 40ms both}.b{animation:turn 1s linear infinite}.c{transition:opacity .2s,transform var(--x-duration) ease}.d{transition:none;animation-duration:90ms}',
+    ),
+  ).toBe(
+    `:not(#o).a{animation-duration:${over('220ms')};animation-delay:${over('40ms')}}:not(#o).b{animation-duration:1s;animation-delay:0s}:not(#o).c{transition-duration:${over('.2s')},${over('var(--x-duration)')};transition-delay:${over('0s')},${over('0s')}}:not(#o).d{animation-duration:${over('90ms')}}`,
+  );
+  expect(limitValues({}, true)).toBe(':root{--limit-time:.01ms}');
+});
+
 test('writes only the limits a theme sets, and small controls only for a pointer', () => {
   expect(limitValues({})).toBe(':root{}');
   expect(limitValues({ corner: 0, shadow: false })).toBe(':root{--limit-corner:0px;--limit-shadow:none}');

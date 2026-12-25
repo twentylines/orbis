@@ -22,7 +22,10 @@ import {
   widgetIcons,
   widgetSizes,
   widgetTints,
+  flightTime,
   windowBars,
+  windowFlights,
+  type WindowFlight,
   windowSides,
   type DataName,
   type Engine,
@@ -82,9 +85,12 @@ export type ThemeManifest = Description & {
   limits: OwnLimits;
   /** By page, by category such as "settings.customise", and "app" for one app. */
   windows: Record<string, WindowLook>;
+  /** Left out where Orbis moves everything itself. */
+  motion?: Motion;
   /** Colour variants a person can choose. Each changes only what it names. */
   schemes: Scheme[];
 };
+export type Motion = { window: Exclude<WindowFlight, 'orbis'>; ms: number };
 export type WindowLook = {
   title?: string;
   width?: number;
@@ -124,7 +130,21 @@ const describing = [
   'changes',
 ];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
-  theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'limits', 'windows', 'schemes'],
+  theme: [
+    ...describing,
+    'tokens',
+    'dark',
+    'presentation',
+    'phone',
+    'tablet',
+    'sounds',
+    'icons',
+    'wallpaper',
+    'limits',
+    'windows',
+    'motion',
+    'schemes',
+  ],
   widget: [...describing, 'sizes', 'tint', 'data', 'source', 'attention'],
 };
 const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
@@ -248,6 +268,7 @@ function readManifest(
       ...optional('wallpaper', readPicture(node('wallpaper'), report)),
       limits: readOwnLimits(node('limits'), report),
       windows: readWindows(node('windows'), report),
+      ...optional('motion', readMotion(node('motion'), report)),
       schemes: readSchemes(node('schemes'), api, report),
     };
     for (const [index, scheme] of manifest.schemes.entries()) {
@@ -485,6 +506,21 @@ function readWindows(entry: JsonNode | undefined, report: Report): Record<string
     found.push([name, look]);
   }
   return Object.fromEntries(found);
+}
+
+function readMotion(entry: JsonNode | undefined, report: Report): Motion | undefined {
+  let flight: WindowFlight = 'orbis';
+  let ms: number = flightTime.usual;
+  for (const [name, { key, node }] of readObject(entry, 'motion', report)) {
+    if (name === 'window') {
+      if (node.type === 'string' && Object.hasOwn(windowFlights, node.value)) flight = node.value as WindowFlight;
+      else report(node, '"window" is not a movement Orbis knows.', `Use ${Object.keys(windowFlights).join(', ')}.`);
+    } else if (name === 'ms') {
+      if (node.type === 'number' && node.value >= flightTime.minimum && node.value <= flightTime.maximum) ms = node.value;
+      else report(node, `"ms" is a number from ${flightTime.minimum} to ${flightTime.maximum}.`, `Write for example ${flightTime.usual}.`);
+    } else report(key, `"${name}" is not known in motion.`, 'It can hold window and ms.', 'warning');
+  }
+  return flight === 'orbis' ? undefined : { window: flight, ms };
 }
 
 function readSchemes(entry: JsonNode | undefined, api: number, report: Report): Scheme[] {

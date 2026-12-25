@@ -52,6 +52,23 @@ const blurred = (value: string) =>
     return Number.parseFloat(blur) > 1;
   });
 
+const time = /^(?:[\d.]+m?s|calc\(.*\)|var\(--[\w-]*(?:duration|time|delay|speed)[\s\S]*\))$/;
+/** What Orbis moves once is over at once where a theme moves things itself. What turns for as long as work goes on stays. */
+const over = (value: string) => `var(--limit-time,${value})`;
+function movement(prop: string, value: string): Change[] | null {
+  const own = prop.startsWith('animation') ? 'animation' : 'transition';
+  const parts = list.comma(value).map((part) => list.space(part));
+  if (prop !== own) return [{ prop, value: parts.map((words) => words.map((word) => (time.test(word) ? over(word) : word)).join(' ')).join(',') }];
+  const times = parts.map((words) => words.filter((word) => time.test(word)));
+  if (!times.some((found) => found.length)) return null;
+  const limits = (at: number) =>
+    parts.map((words, entry) => (words.includes('infinite') ? (times[entry]?.[at] ?? '0s') : over(times[entry]?.[at] ?? '0s'))).join(',');
+  return [
+    { prop: `${own}-duration`, value: limits(0) },
+    { prop: `${own}-delay`, value: limits(1) },
+  ];
+}
+
 type Change = { prop: string; value: string };
 function change({ prop, value }: Declaration, rule: Rule): Change | Change[] | null {
   const selector = rule.selector;
@@ -65,6 +82,7 @@ function change({ prop, value }: Declaration, rule: Rule): Change | Change[] | n
     const square = rule.nodes.some((node) => node.type === 'decl' && heights.includes(node.prop) && node.value === value);
     return { prop, value: square && isControl(prop, value) && !pictures.test(selector) ? limited(value, 'control') : value };
   }
+  if (/^(?:animation|transition)(?:-duration|-delay)?$/.test(prop)) return movement(prop, value);
   const kind = heading.test(selector) ? 'heading' : 'text';
   if (prop === 'font-size') return { prop, value: written(value, kind) };
   if (prop === 'font') {

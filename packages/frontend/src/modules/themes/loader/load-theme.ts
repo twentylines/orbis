@@ -183,7 +183,7 @@ export async function loadTheme(
     }
   }
   const css = [
-    valueSheet(tokens, asset, manifest.limits),
+    valueSheet(tokens, asset, manifest.limits, Boolean(manifest.motion)),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
   ];
   const sounds = Object.fromEntries(
@@ -196,7 +196,7 @@ export async function loadTheme(
     }),
   );
   const sheets: HTMLStyleElement[] = [];
-  const limit = (target: Document) => (Object.keys(manifest.limits ?? {}).length ? followLimits(target) : undefined);
+  const limit = (target: Document) => (manifest.motion || Object.keys(manifest.limits ?? {}).length ? followLimits(target) : undefined);
   let limited = elsewhere ? undefined : limit(document);
   if (limited) {
     await limited.ready;
@@ -248,6 +248,7 @@ export async function loadTheme(
         ...(chrome.shell && { shell: chrome.shell }),
         ...(chrome.window && { window: chrome.window }),
         ...(windows && { windows: manifest.windows }),
+        ...(manifest.motion && { motion: manifest.motion }),
         ...(chrome.questions && { questions: chrome.questions }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),

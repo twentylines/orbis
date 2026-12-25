@@ -1,4 +1,4 @@
-import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
+import type { Motion, WindowLook } from '@runtipi/common/schemas/theme/manifest';
 import type { SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
@@ -32,6 +32,8 @@ export type ThemeOfLook = {
   window?: ComponentType<FrameProps>;
   /** Name, size and bars of its windows, by page, by category or as "app". */
   windows?: Record<string, WindowLook>;
+  /** Set when the theme moves things itself. Nothing of Orbis moves then. */
+  motion?: Motion;
   /** How Orbis asks. Without it questions open from the button that asked. */
   questions?: QuestionForm;
   /** What stands around the sign-in form. */

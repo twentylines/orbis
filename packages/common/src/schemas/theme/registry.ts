@@ -261,6 +261,9 @@ export const states = {
   minimised: ':is([data-minimised="true"])',
   maximised: ':is([data-maximised="true"])',
   moving: ':is([data-moving="true"])',
+  opening: ':is([data-flight="opening"])',
+  closing: ':is([data-flight="closing"])',
+  starting: ':is([data-starting="true"])',
   dragging: ':is([data-dragging="true"])',
   running: ':is([data-status="running"])',
   stopped: ':is([data-status="stopped"])',
@@ -336,7 +339,10 @@ const inWidget = ['widget'] as const;
 
 const named = {
   session: { about: 'All of Orbis, for the font and the colour of text.', essential: true },
-  desktop: { about: 'The whole workspace behind and around everything else.' },
+  desktop: {
+    about: 'The whole workspace behind and around everything else. [starting] while a program opens, for a cursor that waits.',
+    states: ['starting'],
+  },
   wallpaper: { about: 'The background picture and its tint.' },
   'desktop.icons': { about: 'The area that holds the icons of the desktop.', template: { in: shell } },
   'desktop.icon': {
@@ -418,6 +424,11 @@ const named = {
   account: { about: 'The signed-in account.', pieces: ['picture', 'name', 'detail'], template: { in: bars } },
 
   window: { about: 'A window with its border and shadow.', states: ['active', 'maximised', 'moving'], essential: true },
+  'window.ghost': {
+    about:
+      'What flies while a window comes or goes, with "motion" in theme.json. It holds a copy of the title bar, or nothing. Its animation-timing-function applies.',
+    states: ['opening', 'closing'],
+  },
   'window.title': { about: 'The title bar. Drag it to move the window.', states: ['active'], essential: true, template: { in: frame, once: true } },
   'window.icon': { about: 'The small icon in the title bar.', template: { in: frame } },
   'window.label': { about: 'The name in the title bar.', template: { in: frame } },
@@ -1295,6 +1306,16 @@ export const ownLimits = {
 } as const;
 type LimitFlag = 'shadow' | 'letters';
 export type OwnLimits = { [Name in Exclude<keyof typeof ownLimits, LimitFlag>]?: number } & { [Name in LimitFlag]?: boolean };
+
+/** How the windows of a theme come and go. "orbis" leaves every movement to Orbis. With the others nothing of Orbis moves, only what the style sheet of the theme moves. */
+export const windowFlights = {
+  orbis: 'The movements of Orbis, also in menus and dialogs.',
+  titlebar: 'Its title bar flies between the window and its button in the taskbar, or from what opened it. The window itself comes and goes at once.',
+  frame: 'The same with an empty box, the part window.ghost.',
+  none: 'Windows come and go at once.',
+} as const;
+export type WindowFlight = keyof typeof windowFlights;
+export const flightTime = { minimum: 40, maximum: 1000, usual: 240 } as const;
 
 export const windowBars = ['menubar', 'toolbar', 'address', 'status'] as const;
 export type WindowBar = (typeof windowBars)[number];

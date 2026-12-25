@@ -10,6 +10,7 @@ import { isParagraph, nameText, onlyText } from '../parts';
 import { InlineFeedback, type AlertProps } from '../Alert/Alert';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { DialogEndContext, QuestionFormContext, TellContext, useQuestionPlace } from './question-form';
 import './Dialog.css';
@@ -130,12 +131,7 @@ export function observeDialogSize(anchor: HTMLElement | null) {
     animation?.cancel();
     previousHeight = height;
     if (!Number.isFinite(start) || start <= 0) return;
-    if (
-      content.dataset.state !== 'open' ||
-      document.documentElement.dataset.orbisMotion === 'reduced' ||
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-      return;
+    if (content.dataset.state !== 'open' || prefersReducedMotion()) return;
     animation = content.animate([{ height: `${start}px` }, { height: `${height}px` }], {
       duration: 180,
       easing: 'cubic-bezier(0.2, 0.7, 0.2, 1)',
