@@ -410,7 +410,7 @@ describe('the store', () => {
       [letter, undefined, 'The theme itself is missing.'],
       [writeLetter(statement(byHand), key), byHand, 'Orbis did not pack this theme.'],
       [...packed(theme('1.0.0', {}, { 'run.js': 'alert(1)' })), 'Orbis does not use this file.'],
-      [...packed(theme('1.0.0', { api: 2 })), 'newer Orbis'],
+      [...packed(theme('1.0.0', { api: 2 })), 'Update Orbis first'],
       [...packed(folder()), 'needs a licence and an author'],
     ] as const) {
       await drop(wrong, bytes);
