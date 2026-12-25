@@ -151,6 +151,10 @@ impl Host {
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
+            ("GET", "/v1/orbis/power") => answer(orbis_power::status(&self.config)),
+            ("POST", "/v1/orbis/power") if field("action") == "reboot" => {
+                answered(202, self.restart.apply(field("planId")))
+            }
             ("POST", "/v1/orbis/power") => answered(
                 202,
                 self.restart

@@ -11,7 +11,7 @@ use crate::power::{Orbis, packages_active};
 use crate::systemd::{Systemd, Units};
 
 fn check(action: &str, config: &Config, orbis: &Orbis, root: &Path) -> io::Result<()> {
-    if !matches!(action, "suspend" | "restart" | "shutdown" | "poweroff") {
+    if !matches!(action, "suspend" | "restart" | "shutdown" | "poweroff" | "sleep") {
         return Err(refuse("Unknown power action."));
     }
     config.installed()?;
@@ -31,27 +31,81 @@ fn enqueue(config: &Config, action: &str, units: &dyn Units, root: &Path) -> io:
     let orbis = Orbis::new(&docker, units, config.root.clone(), &config.state, 60);
     check(action, config, &orbis, root)?;
     let program = std::env::current_exe()?;
+    let id = crate::guard::identifier();
     units.detach(
         "orbis-dashboard-power.service",
         &[
             program.to_string_lossy().into_owned(),
             "power-work".into(),
             action.into(),
+            id.clone(),
         ],
     )?;
-    Ok(json!({ "state": "accepted", "action": action }))
+    Ok(json!({ "state": "accepted", "action": action, "jobId":id }))
 }
 
-pub fn work(action: &str) -> io::Result<()> {
+fn sleep_count() -> Option<u64> {
+    std::fs::read_to_string("/sys/power/suspend_stats/success")
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
+}
+
+pub(super) fn status(config: &Config) -> Value {
+    let mut job: Value = crate::files::load(&config.state.join("orbis-power-job.json"), 65536).unwrap_or_default();
+    if job["action"] == "poweroff" && job["state"] == "accepted" {
+        let boot = super::sample::small(Path::new("/proc/sys/kernel/random/boot_id")).unwrap_or_default();
+        if !boot.is_empty()
+            && job["boot"]
+                .as_str()
+                .is_some_and(|before| !before.is_empty() && before != boot)
+        {
+            job["state"] = json!("unconfirmed");
+            job["message"] = json!("The server booted again. Orbis cannot verify how it was turned off.");
+        }
+    }
+    if let Some(fields) = job.as_object_mut() {
+        fields.remove("boot");
+    }
+    json!({"job":job})
+}
+
+pub fn work(action: &str, id: &str) -> io::Result<()> {
+    if !crate::guard::is_identifier(id) {
+        return Err(refuse("Invalid power job."));
+    }
+    let config = Config::load();
+    let path = config.state.join("orbis-power-job.json");
+    let boot = super::sample::small(Path::new("/proc/sys/kernel/random/boot_id")).unwrap_or_default();
+    let mut job = json!({"id":id,"action":action,"state":"accepted","boot":boot,"createdAt":super::restart::now()});
+    crate::files::save(&path, &job)?;
+    let before = if action == "sleep" { sleep_count() } else { None };
+    let result = perform(&config, action);
+    let (state, message) = match &result {
+        Err(reason) => ("failed", reason.to_string()),
+        Ok(()) if action == "poweroff" => return Ok(()),
+        Ok(()) if action == "sleep" && !before.zip(sleep_count()).is_some_and(|(old, new)| new > old) => (
+            "unconfirmed",
+            "The server is reachable. Orbis cannot verify that it slept.".to_string(),
+        ),
+        Ok(()) => ("complete", format!("The Host completed the {action} request.")),
+    };
+    job["state"] = json!(state);
+    job["message"] = json!(message);
+    crate::files::save(&path, &job)?;
+    result
+}
+
+fn perform(config: &Config, action: &str) -> io::Result<()> {
     // Give Core time to return the receipt before stopping it. Recheck under the power lock.
     std::thread::sleep(Duration::from_secs(2));
-    let config = Config::load();
     config.installed()?;
     let docker = Docker::context(&config.context);
-    let orbis = Orbis::here(&config, &docker, 60);
+    let orbis = Orbis::here(config, &docker, 60);
     let _held = crate::hold::attempt(&config.state, crate::hold::SOON)?
         .ok_or_else(|| refuse("Another power action is in progress."))?;
-    check(action, &config, &orbis, Path::new("/"))?;
+    check(action, config, &orbis, Path::new("/"))?;
     let progress = |message: &str| eprintln!("{message}");
     match action {
         "suspend" => orbis.suspend(progress),
@@ -64,6 +118,7 @@ pub fn work(action: &str) -> io::Result<()> {
                 Err(refuse(format!("Still running: {}", outcome.survivors.join(", "))))
             }
         }
+        "sleep" => crate::systemd::run("systemctl", &["suspend"], Duration::from_secs(120)).map(drop),
         "poweroff" => crate::systemd::run("systemctl", &["poweroff", "--no-block"], Duration::from_secs(30)).map(drop),
         _ => Err(refuse("Unknown power action.")),
     }
@@ -84,6 +139,14 @@ mod tests {
             releases: None,
             denied: false,
         };
+        let job = root.join("orbis-power-job.json");
+        crate::files::save(
+            &job,
+            &json!({"state":"accepted","action":"poweroff","boot":"another-boot"}),
+        )
+        .unwrap();
+        assert_eq!(status(&config)["job"]["state"], "unconfirmed");
+        assert!(status(&config)["job"].get("boot").is_none());
         let units = FakeUnits::default();
         let queue = |action| enqueue(&config, action, &units, &root);
         for action in ["", "power-work", "restart --force", "install"] {
@@ -96,8 +159,11 @@ mod tests {
             assert!(units.took().is_empty());
             units.active.lock().unwrap().clear();
         }
-        for action in ["suspend", "restart", "shutdown", "poweroff"] {
-            assert_eq!(queue(action).unwrap(), json!({"state":"accepted","action":action}));
+        for action in ["suspend", "restart", "shutdown", "poweroff", "sleep"] {
+            let receipt = queue(action).unwrap();
+            assert!(crate::guard::is_identifier(receipt["jobId"].as_str().unwrap()));
+            assert_eq!(receipt["state"], "accepted");
+            assert_eq!(receipt["action"], action);
             assert_eq!(units.took(), ["start orbis-dashboard-power.service"]);
             units.active.lock().unwrap().clear();
         }
