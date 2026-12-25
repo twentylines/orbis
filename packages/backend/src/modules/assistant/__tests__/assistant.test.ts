@@ -75,7 +75,7 @@ class DashboardRoutes {
     return {
       app: urn === 'music:store' ? null : installed,
       info: { urn, name: urn === 'photos:store' ? 'Photos\n of   mine' : 'Music', version: '2.1', port: 8300, form_fields: fields },
-      metadata: { latestVersion: 2, ...(urn === 'music:store' && { repository }) },
+      metadata: { latestVersion: 2, latestDockerVersion: '2.4.0', ...(urn === 'music:store' && { repository }) },
     };
   }
 
@@ -1005,7 +1005,7 @@ it('derives update access, revision and downtime from the package', async () => 
     access: { network: ['8080:80'], folders: ['/data:/data:ro'], complete: true },
     revision: expect.any(String),
   });
-  expect(card?.approval?.changes).toContainEqual({ label: 'Version', before: '2.1', after: 'latest' });
+  expect(card?.approval?.changes).toContainEqual({ label: 'Version', before: '2.1', after: '2.4.0' });
 });
 
 it('runs a second step only after a second yes', async () => {

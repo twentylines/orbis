@@ -116,6 +116,10 @@ export async function approval(
       }
     }
     if (tool === 'update_app') {
+      const version = rows.findIndex((row) => row.label === 'Version');
+      const next = metadata.latestDockerVersion;
+      const known = typeof next === 'string' && next.trim() && !/^latest$/i.test(next.trim()) ? next : undefined;
+      if (version >= 0) rows[version] = { label: 'Version', value: `${info.version} → ${known ?? 'Version unavailable'}` };
       access.complete = false;
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app }).catch(() => null);
       if (isRecord(diff)) {
@@ -151,10 +155,21 @@ export async function approval(
 
   access.addresses = [...new Set(access.addresses)];
   access.network = [...new Set(access.network)];
-  const changes = details.map(({ label, value }) => {
-    const at = value.indexOf(' → ');
-    return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3) };
-  });
+  const changes = details
+    .filter(
+      ({ label, value }) =>
+        label !== 'App' &&
+        label !== 'Everything else' &&
+        label !== 'Used' &&
+        label !== 'While it runs' &&
+        !value.endsWith(', as now') &&
+        !/^Stay(s)?( |$)/.test(value),
+    )
+    .map(({ label, value }) => {
+      const at = value.indexOf(' → ');
+      return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3) };
+    })
+    .filter((row) => row.before !== row.after);
   if (tool === 'control_app') changes.push({ label: 'Action', before: null, after: String(input.action) });
   if (tool === 'uninstall_app') changes.push({ label: 'Installed', before: 'Yes', after: 'No' });
   if (tool === 'install_app') changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
