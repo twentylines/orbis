@@ -43,6 +43,6 @@ it.each([
   }
   const start = new Start(fromPartial<ModuleRef>({ get: (token: unknown) => providers.get(token) }), fromPartial({}));
   const result = await start.execute('demo:store' as AppUrn, {});
-  if (message) expect(timeout).toHaveBeenCalledWith(290_000);
+  if (message) expect(timeout).toHaveBeenCalledWith(240_000);
   expect(result).toMatchObject(message ? { success: false, message } : { success: true });
 });
