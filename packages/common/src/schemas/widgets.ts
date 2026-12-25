@@ -42,13 +42,18 @@ export const widgetSources = {
       'uptime.seconds',
     ],
   },
+  history: {
+    label: 'The last half hour',
+    every: 30,
+    names: ['cpu.history', 'memory.history', 'download.history', 'upload.history'],
+  },
   disks: { label: 'Disks', every: 60, names: ['storage.percent', 'storage.used', 'storage.free', 'storage.total', 'disks'] },
   apps: { label: 'Apps', every: 15, names: ['apps.installed', 'apps.running', 'apps.attention', 'apps.failing', 'apps', 'attention'] },
   updates: { label: 'Updates', every: 300, names: ['updates.available', 'updates.orbis', 'updates.system', 'updates'] },
-  tasks: { label: 'Tasks', every: 5, names: ['tasks.running', 'tasks.failed', 'tasks'] },
+  tasks: { label: 'Tasks', every: 5, names: ['tasks.running', 'tasks.failed', 'tasks', 'working'] },
   /** Read by the browser itself: only there the time zone and the format of the viewer are known. */
   viewer: { label: 'Clock and account', every: 1, names: ['clock.time', 'clock.date', 'user.name'] },
-  'ai-usage': { label: 'AI usage', every: 300, operator: true, names: ['ai.today', 'ai.week', 'ai.left', 'ai.resets', 'ai-tools'] },
+  'ai-usage': { label: 'AI usage', every: 300, operator: true, names: ['ai.today', 'ai.week', 'ai.left', 'ai.resets', 'ai.days', 'ai-tools'] },
 } as const satisfies Record<string, Source>;
 export type WidgetSourceName = keyof typeof widgetSources;
 export const isWidgetSource = (name: string): name is WidgetSourceName => Object.hasOwn(widgetSources, name);
@@ -60,7 +65,7 @@ export const sourcesFor = (names: Iterable<string>) => {
   return (Object.keys(widgetSources) as WidgetSourceName[]).filter((source) => sourceInfo(source).names.some((name) => wanted.has(name)));
 };
 
-export type WidgetValue = string | number | boolean;
+export type WidgetValue = string | number | boolean | number[];
 export type WidgetRow = Record<string, WidgetValue>;
 /** What a source answers. Values that are not known are left out, never guessed. */
 export type WidgetReading = {

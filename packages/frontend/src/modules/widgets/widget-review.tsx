@@ -44,6 +44,8 @@ const typeWords: Record<Source['values'][string]['type'], string> = {
   temperature: 'a temperature',
   date: 'a date',
   time: 'a time',
+  hour: 'a time',
+  series: 'a row of numbers',
   flag: 'yes or no',
   level: 'a state',
 };

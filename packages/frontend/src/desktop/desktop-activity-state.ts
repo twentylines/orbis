@@ -1,7 +1,7 @@
 import type { TaskRecord } from '@runtipi/common/schemas';
 import { coreUpdateTitle, coreWatchIsActive, type CoreUpdateWatch } from './core-update-state';
 import { formatOrbisVersion, orbisName } from './orbis-version';
-import { taskProgressLabel } from './task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 
 export type PackageActivityJob = { id: string; kind?: 'refresh' | 'smart-tools' | 'setup'; state: string; operationCount?: number; message?: string };
 export type DesktopActivityItem = {

@@ -152,8 +152,12 @@ function follow(answer: unknown, from: string): unknown {
 const levels = ['success', 'warning', 'error'];
 
 /** Turns what was found into the promised type. What does not fit is not known, so it is left out. */
-export function typed(value: unknown, type: string): WidgetValue | undefined {
+export function typed(value: unknown, type: string, times = 1): WidgetValue | undefined {
   switch (type) {
+    case 'series': {
+      const numbers = Array.isArray(value) ? value.slice(0, sourceLimits.series).map((entry) => typed(entry, 'number', times)) : [];
+      return numbers.filter((number) => typeof number === 'number');
+    }
     case 'text':
       if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return undefined;
       return String(value)
@@ -165,7 +169,8 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
     case 'level':
       return typeof value === 'string' && levels.includes(value) ? value : undefined;
     case 'date':
-    case 'time': {
+    case 'time':
+    case 'hour': {
       // Seconds since 1970 are common too. As milliseconds they would all lie in January 1970.
       const moment =
         typeof value === 'number' ? (Math.abs(value) < 1e11 ? value * 1000 : value) : typeof value === 'string' ? Date.parse(value) : Number.NaN;
@@ -173,7 +178,8 @@ export function typed(value: unknown, type: string): WidgetValue | undefined {
     }
     default: {
       const number = typeof value === 'string' && /^\s*-?\d{1,20}(\.\d{1,20})?\s*$/.test(value) ? Number(value) : value;
-      return typeof number === 'number' && Number.isFinite(number) ? number : undefined;
+      // Multiplying leaves tails such as 8.120000000000001 behind.
+      return typeof number === 'number' && Number.isFinite(number) ? (times === 1 ? number : Number((number * times).toPrecision(12))) : undefined;
     }
   }
 }
@@ -206,15 +212,15 @@ export function secretFinder({ value, before = '' }: Pick<Secret, 'value' | 'bef
 /** Keeps the named values and drops everything else, so no other part of an answer can reach a browser or an AI. */
 export function pickValues(source: Pick<WidgetSource, 'values' | 'lists'>, answer: unknown, secret?: Secret): Contents {
   const repeats = secret ? secretFinder(secret) : () => false;
-  const read = (from: unknown, fields: Record<string, { type: string; from: string }>, prefix = '') => {
+  const read = (from: unknown, fields: Record<string, { type: string; from: string; times?: number }>, prefix = '') => {
     const row: WidgetRow = {};
     for (const [name, field] of Object.entries(fields)) {
       const found = follow(from, field.from);
-      if (repeats(found))
+      if (Array.isArray(found) ? found.some(repeats) : repeats(found))
         throw new PlainFailure(
           `The answer repeats your "${secret?.label}" under "${field.from}", so Orbis shows none of it. Take that value out of the widget.`,
         );
-      const value = typed(found, field.type);
+      const value = typed(found, field.type, field.times);
       if (value !== undefined) row[prefix + name] = value;
     }
     return row;

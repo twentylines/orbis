@@ -15,14 +15,18 @@ import {
   suggest,
   tokens as knownTokens,
   widgetData,
+  widgetIcons,
   widgetSizes,
+  widgetTints,
   type DataName,
   type ListName,
   type PageName,
   type PresentationName,
   type SoundName,
   type TokenName,
+  type WidgetIcon,
   type WidgetSize,
+  type WidgetTint,
 } from './registry.js';
 import { type AttentionRule, readAttention, widgetNames } from './widget-names.js';
 import { readWidgetSource, type WidgetSource } from './widget-source.js';
@@ -61,12 +65,20 @@ export type ThemeManifest = Description & {
 };
 export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
-export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource; attention?: AttentionRule[] };
+export type WidgetManifest = Description & {
+  sizes: WidgetSize[];
+  /** Stands in the heading and in the library. */
+  icon?: WidgetIcon;
+  tint?: WidgetTint;
+  data: (DataName | ListName)[];
+  source?: WidgetSource;
+  attention?: AttentionRule[];
+};
 
 const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
-  widget: [...describing, 'sizes', 'data', 'source', 'attention'],
+  widget: [...describing, 'sizes', 'icon', 'tint', 'data', 'source', 'attention'],
 };
 const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
 export const placeOfStart: Place = { line: 1, column: 1 };
@@ -183,6 +195,8 @@ function readManifest(
       ...description,
       sizes: readChoices(node('sizes'), 'sizes', widgetSizes, (name) => name, report),
       data: readChoices(node('data'), 'data', askable, (name) => currentName('list', currentName('data', name, api), api), report),
+      ...optional('icon', readChoice(node('icon'), 'icon', widgetIcons, report)),
+      ...optional('tint', readChoice(node('tint'), 'tint', widgetTints, report)),
       ...optional('source', source && readWidgetSource(source, report)),
     };
     // Without a source that can be read, every name of its values would look wrong too.
@@ -242,6 +256,15 @@ function readList(entry: JsonNode | undefined, name: string, longest: number, re
   }
   if (entry.items.length > longest) report(entry, `"${name}" has more than ${longest} entries.`, 'Remove some.');
   return entry.items.slice(0, longest);
+}
+
+function readChoice<Name extends string>(entry: JsonNode | undefined, name: string, allowed: readonly Name[], report: Report): Name | undefined {
+  if (!entry) return undefined;
+  const value = entry.type === 'string' ? entry.value : '';
+  const found = allowed.find((candidate) => candidate === value);
+  const near = suggest(value, allowed);
+  if (!found) report(entry, `"${value}" is not known in "${name}".`, near ? `Did you mean "${near}"?` : `It can be ${allowed.join(', ')}.`);
+  return found;
 }
 
 function readChoices<Name extends string>(

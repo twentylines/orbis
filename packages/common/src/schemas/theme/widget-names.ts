@@ -12,8 +12,10 @@ export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data
   return {
     data: Object.fromEntries([
       ['widget.size', { type: 'text' as const }],
+      ['theme', { type: 'text' as const }],
       ...Object.entries(knownData).filter(([name]) => names.has(name)),
       ...own(source?.values),
+      ...own(source?.picks),
     ]),
     lists: Object.fromEntries([
       ...Object.entries(knownLists).filter(([name]) => names.has(name)),
@@ -138,7 +140,17 @@ export function usedSource(source: WidgetSource, nodes: readonly TemplateNode[],
       if (node.type === 'element') read(node.alt, list);
       if (node.type === 'part') {
         read(node.target, list);
-        if (node.value) use(node.value, list);
+        const { block } = node;
+        // A chart of a list names the fields of that list.
+        const from = block?.items ? enter(block.items) : list;
+        if (node.value) use(node.value, from);
+        read(block?.label, from);
+        if (typeof block?.marked === 'object') use(block.marked.value, from);
+        if (block?.marked === 'now')
+          for (const [name, { type }] of Object.entries(source.lists[from?.slice(ownPrefix.length) ?? '']?.fields ?? {}))
+            if (type === 'time' || type === 'hour') use(name, from);
+        for (const text of [block?.detail, block?.unit, block?.first, block?.middle, block?.last]) read(text, list);
+        for (const known of [block?.icon, block?.tint, block?.tone, block?.off, block?.full]) if (typeof known === 'object') use(known.value, list);
       }
       if (node.type === 'if') use(node.data, list);
       if ('children' in node) walk(node.children, node.type === 'repeat' ? enter(node.items) : list);
@@ -150,11 +162,15 @@ export function usedSource(source: WidgetSource, nodes: readonly TemplateNode[],
     use(data, list);
     read(text, list);
   }
+  const picks = Object.entries(source.picks ?? {}).filter(([name]) => values.has(ownPrefix + name));
+  for (const [, { list, field, by }] of picks) for (const name of [field, by]) use(name, enter(ownPrefix + list));
   const only = <Value>(entries: Record<string, Value>, keep: (name: string) => boolean) =>
     Object.fromEntries(Object.entries(entries).filter(([name]) => keep(name)));
+  const { picks: _unused, ...rest } = source;
   return {
-    ...source,
+    ...rest,
     values: only(source.values, (name) => values.has(ownPrefix + name)),
+    ...(picks.length && { picks: Object.fromEntries(picks) }),
     lists: Object.fromEntries(
       Object.entries(only(source.lists, (name) => lists.has(ownPrefix + name))).map(([name, list]) => [
         name,
@@ -163,3 +179,79 @@ export function usedSource(source: WidgetSource, nodes: readonly TemplateNode[],
     ),
   };
 }
+
+const sizeName = 'widget.size';
+/** What one size shows in one theme. Other conditions depend on values, so both of their sides count. */
+export function shownNodes(nodes: readonly TemplateNode[], size: string, theme = 'orbis'): TemplateNode[] {
+  return nodes.flatMap((node): TemplateNode[] => {
+    if (node.type === 'if' && (node.data === sizeName || node.data === 'theme') && node.test === 'is')
+      return (node.than === (node.data === sizeName ? size : theme)) === node.not ? [] : shownNodes(node.children, size, theme);
+    return ['children' in node ? { ...node, children: shownNodes(node.children, size, theme) } : node];
+  });
+}
+/** The themes a template says something about. */
+export const namedThemes = (nodes: readonly TemplateNode[]): string[] => [
+  ...new Set(
+    nodes.flatMap((node): string[] => [
+      ...(node.type === 'if' && node.data === 'theme' && node.than ? [node.than] : []),
+      ...('children' in node ? namedThemes(node.children) : []),
+    ]),
+  ),
+];
+
+const flat = (nodes: readonly TemplateNode[]): TemplateNode[] => nodes.flatMap((node) => [node, ...('children' in node ? flat(node.children) : [])]);
+const partsOf = (nodes: readonly TemplateNode[]) => flat(nodes).flatMap((node) => (node.type === 'part' ? [node] : []));
+const heroes = ['value', 'gauge', 'chart', 'icons', 'clock'];
+const lively = [...heroes, 'icon', 'status'];
+/** Every name and action in a piece of a template. */
+const saysOf = (nodes: readonly TemplateNode[]) =>
+  new Set(
+    JSON.stringify(nodes, (key, value) => (key === 'data' && (value === sizeName || value === 'theme') ? undefined : value)).match(
+      /"(?:value|data|items|action)":"[^"]+"/g,
+    ),
+  );
+
+type Note = (message: string, fix: string) => void;
+/** A widget that is only words is refused, together with the block that would show the same better. */
+export function checkLook(
+  { sizes, icon }: Pick<WidgetManifest, 'sizes' | 'icon'>,
+  nodes: readonly TemplateNode[],
+  inTemplate: Note,
+  inManifest: Note,
+) {
+  const tiles = sizes.filter((size) => size !== 'bar');
+  if (tiles.length && !icon)
+    inManifest('"icon" is missing.', 'Add one that fits, for example "icon": "power". The list of icons is in the reference.');
+  for (const size of tiles) {
+    const shown = shownNodes(nodes, size);
+    if (!partsOf(shown).some(({ name }) => heroes.includes(name)))
+      inTemplate(
+        `The size ${size} shows only words.`,
+        'Give it one large block: <part name="value"> for a number, <part name="gauge"> for how much of something, <part name="chart"> for numbers over time, <part name="icons"> for apps.',
+      );
+    for (const node of flat(shown)) {
+      if (node.type === 'element' && (node.tag === 'h2' || node.tag === 'h3'))
+        inTemplate(`The size ${size} has a heading of its own.`, 'Write <part name="widget.header">Title</part>. Every theme gives it its own form.');
+      if (node.type === 'repeat' && !partsOf(node.children).some(({ name }) => lively.includes(name)))
+        inTemplate(
+          `The list "${node.items}" is only words in the size ${size}.`,
+          'Give each entry an <part name="icon">, a <part name="gauge" kind="bar"> or a <part name="status">, or draw the whole list as <part name="chart"> or <part name="icons">.',
+        );
+    }
+  }
+  const themed = flat(nodes).flatMap((node) => (node.type === 'if' && node.data === 'theme' && node.test === 'is' && !node.not ? node.children : []));
+  const everywhere = saysOf(withoutThemes(nodes));
+  for (const said of saysOf(themed)) {
+    const [, kind = '', name = ''] = /"(.*?)":"(.*)"/.exec(said) ?? [];
+    if (!everywhere.has(said) && !everywhere.has(`"value":"${name}"`) && !everywhere.has(`"data":"${name}"`))
+      inTemplate(
+        `Only one theme would ${kind === 'action' ? 'offer' : 'show'} "${name}".`,
+        'A theme can get another kind of a block, another order or a shorter text, but the same contents. Show it everywhere, or nowhere.',
+      );
+  }
+}
+const withoutThemes = (nodes: readonly TemplateNode[]): TemplateNode[] =>
+  nodes.flatMap((node): TemplateNode[] => {
+    if (node.type === 'if' && node.data === 'theme' && !node.not) return [];
+    return ['children' in node ? { ...node, children: withoutThemes(node.children) } : node];
+  });

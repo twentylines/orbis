@@ -71,8 +71,11 @@ export function contentOf(checked: CheckedFolder): WidgetContent | null {
   return manifest && { manifest, nodes: checked.templates.widget ?? [], css: checked.css, types: widgetTypes(manifest), assets: checked.assets };
 }
 /** Only operators need to know where a widget asks. The files say it to them. */
-const withoutAddress = (manifest: WidgetContent['manifest']) =>
-  manifest.source ? { ...manifest, source: { every: manifest.source.every, values: {}, lists: {} } } : manifest;
+const withoutAddress = (manifest: WidgetContent['manifest']) => {
+  if (!manifest.source) return manifest;
+  const { every, picks } = manifest.source;
+  return { ...manifest, source: { every, values: {}, ...(picks && { picks }), lists: {} } };
+};
 const shownSource = (checked: CheckedFolder) => {
   const manifest = widgetOf(checked);
   return manifest?.source && usedSource(manifest.source, checked.templates.widget ?? [], manifest.attention);
