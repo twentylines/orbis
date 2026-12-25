@@ -208,6 +208,7 @@ body:has(.theme-shell) .desktop-search-query {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  white-space: nowrap;
 }
 .clock-calendar [part~="calendar"] {
   width: 100%;

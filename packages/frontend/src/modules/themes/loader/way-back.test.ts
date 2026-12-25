@@ -79,3 +79,17 @@ test('only a small mark is left when the theme has its own button for it', () =>
   press('Change the look');
   expect(shadow.querySelector('a')?.getAttribute('href')).toBe('/recovery/');
 });
+
+test('moves off a bar that appears later', () => {
+  document.elementsFromPoint = (_x, y) => (y > window.innerHeight - 40 ? [...document.querySelectorAll('[part="taskbar"]')] : []);
+  showWayBack({ name: 'Hills', toOrbis: () => undefined, sentinel: true });
+  vi.advanceTimersByTime(300);
+  const box = shadow.querySelector<HTMLElement>('.box');
+  expect(box?.style.translate).toBe('0px');
+  const bar = document.createElement('div');
+  bar.setAttribute('part', 'taskbar');
+  Object.defineProperty(bar, 'offsetHeight', { value: 40 });
+  document.body.append(bar);
+  vi.advanceTimersByTime(2000);
+  expect(box?.style.translate).toBe('0px -44px');
+});

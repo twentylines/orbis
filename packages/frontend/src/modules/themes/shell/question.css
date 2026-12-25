@@ -55,3 +55,12 @@
     transform: translate(-50%, 100%);
   }
 }
+/* The menu that asked stays open, so that the keyboard can go back to its entry. */
+:root:has(.orbis-dialog-content[data-state="open"]:is([data-question-form="dialog"], [data-question-form="sheet"], [data-question-form="bar"]))
+  [data-radix-popper-content-wrapper][data-aria-hidden="true"] {
+  visibility: hidden;
+}
+/* Some forms have their answers before their fields, for the round buttons beside a question of Orbis. */
+.orbis-dialog-content > .modal-footer {
+  order: 1;
+}

@@ -132,7 +132,8 @@ export function showWayBack({ name, mark, toOrbis, sentinel }: WayBack) {
   };
   let size = '';
   const place = () => {
-    const now = `${window.innerWidth} ${window.innerHeight}`;
+    const bar = document.querySelector<HTMLElement>('[part~="taskbar"]');
+    const now = `${window.innerWidth} ${window.innerHeight} ${bar?.offsetHeight}`;
     if (now === size) return;
     size = now;
     box.style.translate = `0 -${freeHeight()}px`;

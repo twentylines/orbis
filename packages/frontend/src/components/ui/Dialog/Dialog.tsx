@@ -363,15 +363,18 @@ DialogFooter.displayName = 'DialogFooter';
 
 const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) => {
   const { title } = useNames();
+  const isThemed = useContext(QuestionFormContext) !== null;
   if (useContext(TellContext))
     return (
       <DialogPrimitive.Title {...props} hidden>
         <Told piece="title">{children}</Told>
       </DialogPrimitive.Title>
     );
+  const words = typeof children === 'string' ? <WrapWords text={children} /> : children;
   return (
     <DialogPrimitive.Title {...title} className={clsx('modal-title', className)} {...props}>
-      {typeof children === 'string' ? <WrapWords text={children} /> : children}
+      {/* A title that a theme lays out as a row would lose the spaces between its words. */}
+      {isThemed ? <span>{words}</span> : words}
     </DialogPrimitive.Title>
   );
 };
