@@ -1,0 +1,52 @@
+.settings-index[data-arranged] {
+  display: block;
+}
+.settings-index[data-arranged][hidden] {
+  display: none;
+}
+.settings-index[data-arranged] > .settings-search {
+  margin-bottom: 16px;
+}
+.page-entry-text small {
+  color: var(--desktop-muted);
+}
+.page-arrangement button[data-view] {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  color: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+}
+.page-arrangement button[data-view="card"] {
+  width: 100%;
+  background: var(--desktop-content-fill);
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+}
+.page-arrangement button[data-view="icon"] {
+  flex-direction: column;
+  gap: 6px;
+  width: 104px;
+  text-align: center;
+}
+.page-arrangement button[data-view="icon"] small {
+  display: none;
+}
+.page-arrangement button[data-view]:disabled {
+  opacity: 0.45;
+}
+.page-entry-text {
+  display: grid;
+  min-width: 0;
+}
+.page-more-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: 8px;
+}
+.page-more-list > section {
+  grid-column: 1 / -1;
+}
