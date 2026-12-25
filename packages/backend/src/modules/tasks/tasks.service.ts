@@ -102,10 +102,10 @@ export class TasksService implements OnModuleInit {
 
   private prune() {
     const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
-    this.tasks = this.tasks
-      .filter((task) => active.has(task.status) || Date.parse(task.updatedAt) >= cutoff)
-      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-      .slice(0, limit);
+    const unfinished = this.tasks.filter((task) => active.has(task.status));
+    const newest = (tasks: TaskRecord[]) => tasks.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+    const finished = newest(this.tasks.filter((task) => !active.has(task.status) && Date.parse(task.updatedAt) >= cutoff));
+    this.tasks = newest([...newest(unfinished).slice(0, limit), ...finished.slice(0, Math.max(0, limit - unfinished.length))]);
     let remaining = detailBudget;
     for (const detail of ['error', 'log'] as const) {
       for (const task of this.tasks) {
@@ -178,6 +178,14 @@ export class TasksService implements OnModuleInit {
 
   enqueue(event: TaskEvent) {
     return this.change(event, () => undefined);
+  }
+
+  /** Whether the new task is on disk, and stays there until it is finished. */
+  async save(event: TaskEvent) {
+    await this.load();
+    if (this.tasks.filter((task) => active.has(task.status)).length >= limit) return false;
+    await this.enqueue(event);
+    return this.storage === 'persistent';
   }
 
   start(event: TaskEvent) {

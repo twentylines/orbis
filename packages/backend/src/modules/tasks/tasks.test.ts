@@ -295,6 +295,31 @@ describe('persistent lifecycle history', () => {
     expect(history.tasks.some((task) => task.id === records[298]?.id)).toBe(false);
   });
 
+  it('drops finished tasks before unfinished ones, and saves nothing that it could not keep', async () => {
+    const record = (index: number, status: string) => {
+      const at = new Date(Date.now() - index * 60000).toISOString();
+      const finished = status === 'succeeded' ? { startedAt: at, finishedAt: at } : { startedAt: null, finishedAt: null };
+      return { id: randomUUID(), appUrn: 'demo:official', action: 'backup', status, createdAt: at, updatedAt: at, ...finished };
+    };
+    const waiting = record(400, 'queued');
+    const write = async (records: object[]) => {
+      await fs.mkdir(path.dirname(historyFile()), { recursive: true });
+      await fs.writeFile(historyFile(), JSON.stringify(records));
+      return new TasksService(config, logger);
+    };
+    const reloaded = await write([...Array.from({ length: 299 }, (_, index) => record(index, 'succeeded')), waiting]);
+    const added = event();
+    expect(await reloaded.save(added)).toBe(true);
+    const { tasks } = await reloaded.read();
+    expect(tasks).toHaveLength(300);
+    expect(tasks.map(({ id }) => id)).toEqual(expect.arrayContaining([waiting.id, added.requestId]));
+
+    const full = await write(Array.from({ length: 300 }, (_, index) => record(index, 'queued')));
+    const refused = event();
+    expect(await full.save(refused)).toBe(false);
+    expect((await full.read()).tasks.some(({ id }) => id === refused.requestId)).toBe(false);
+  });
+
   it('authenticates personal attention and retains the existing session Origin guard', async () => {
     expect((await request(app.getHttpServer()).get('/tasks/attention')).status).toBe(401);
     expect((await request(app.getHttpServer()).post('/tasks/attention').send({ version: 1, keys: [] })).status).toBe(401);
