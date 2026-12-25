@@ -80,9 +80,8 @@ describe('one result per app', () => {
     expect(await urns(await store([adguard, adguardHome], ['adguard-home:umbrel']))).toEqual(['adguard-home:umbrel']);
     expect(await urns(await store([refused, adguardHome]))).toEqual(['adguard-home:umbrel']);
     expect(await urns(await store([{ ...adguard, min_tipi_version: '9.0.0' }, adguardHome] as never))).toEqual(['adguard-home:umbrel']);
-    expect(await urns(await store([{ ...adguard, deprecated: true }, umbrel('adguard-home', 'AdGuard Home', ['No.'])]))).toEqual([
-      'adguard-home:umbrel',
-    ]);
+    const lastResort = await store([{ ...adguard, deprecated: true }, umbrel('adguard-home', 'AdGuard Home', ['No.'])]);
+    expect(await urns(lastResort, { search: 'adguard' })).toEqual(['adguard-home:umbrel']);
     expect(await urns(await store([adguardHome, adguard, app('adguard', 'zeta', 'Adguard')]))).toEqual(['adguard:zeta']);
   });
 

@@ -39,7 +39,7 @@ const simpleAppInfoSchema = appInfoSchema.pick(
 const searchAppsResponseSchema = type({
   data: simpleAppInfoSchema
     .omit('gallery', 'release_notes')
-    .and({ sources: type({ urn: arkAppUrn, store: 'string' }).array().optional(), store: 'string?' })
+    .and({ sources: type({ urn: arkAppUrn, store: 'string', refusal: 'string?' }).array().optional(), store: 'string?' })
     .array(),
   nextCursor: type('string').or('null').optional(),
   total: 'number',

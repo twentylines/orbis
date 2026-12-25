@@ -202,7 +202,7 @@ export const agentTools: Record<string, Tool> = {
         apps: data.map(({ urn, sources, ...item }) => ({
           app: urn,
           ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated', 'store']),
-          ...(Array.isArray(sources) && { sources: sources.map((source: Input) => ({ app: source.urn, store: source.store })) }),
+          ...(Array.isArray(sources) && { sources: sources.map((source: Input) => ({ app: source.urn, ...pick(source, ['store', 'refusal']) })) }),
         })),
         total,
         next: nextCursor ?? null,

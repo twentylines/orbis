@@ -429,9 +429,25 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
+        sources?: Array<{
+            store: string;
+            urn: string;
+            refusal?: string;
+        }>;
+        store?: string;
     }>;
     total: number;
     nextCursor?: string | null;
+};
+
+export type AppSourcesDto = {
+    sources: Array<{
+        installed: boolean;
+        store: string;
+        urn: string;
+        version: string;
+        refusal?: string;
+    }>;
 };
 
 export type PullDto = {
@@ -1422,6 +1438,21 @@ export type SearchAppsResponses = {
 };
 
 export type SearchAppsResponse = SearchAppsResponses[keyof SearchAppsResponses];
+
+export type GetAppSourcesData = {
+    body?: never;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/marketplace/apps/{urn}/sources';
+};
+
+export type GetAppSourcesResponses = {
+    default: AppSourcesDto;
+};
+
+export type GetAppSourcesResponse = GetAppSourcesResponses[keyof GetAppSourcesResponses];
 
 export type GetImageData = {
     body?: never;

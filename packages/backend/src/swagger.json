@@ -727,6 +727,36 @@
         ]
       }
     },
+    "/api/marketplace/apps/{urn}/sources": {
+      "get": {
+        "operationId": "getAppSources",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSourcesDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Marketplace"
+        ]
+      }
+    },
     "/api/marketplace/apps/{urn}/image": {
       "get": {
         "operationId": "getImage",
@@ -7687,6 +7717,30 @@
                     "requires_auth",
                     "supported"
                   ]
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "store": {
+                        "type": "string"
+                      },
+                      "urn": {
+                        "type": "string"
+                      },
+                      "refusal": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "store",
+                      "urn"
+                    ]
+                  }
+                },
+                "store": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -7719,6 +7773,43 @@
         "required": [
           "data",
           "total"
+        ]
+      },
+      "AppSourcesDto": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "installed": {
+                  "type": "boolean"
+                },
+                "store": {
+                  "type": "string"
+                },
+                "urn": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "refusal": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "installed",
+                "store",
+                "urn",
+                "version"
+              ]
+            }
+          }
+        },
+        "required": [
+          "sources"
         ]
       },
       "PullDto": {

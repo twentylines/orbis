@@ -9,13 +9,14 @@ export type CatalogueApp = Pick<AppInfo, 'id' | 'urn' | 'name'> & Partial<AppInf
 export const OTHER_APP_IDS = [
   ['adguard', 'adguard-home'],
   ['changedetection', 'changedetection-io'],
-  ['cloudflared', 'cloudflare-tunnel'],
   ['eclipse-mosquitto', 'mosquitto'],
   ['firefly-iii-data-importer', 'firefly-iii-importer'],
   ['hoarder', 'karakeep'],
   ['kiwix-serve', 'kiwix'],
   ['minio', 'silo'],
   ['mqttx', 'mqttx-web'],
+  ['plausible-ce', 'plausible'],
+  ['stalwart-mail', 'stalwart'],
   ['trilium', 'trilium-notes'],
   ['umami-analytics', 'umami'],
 ] as const;

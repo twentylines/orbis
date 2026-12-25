@@ -295,7 +295,9 @@ export class MarketplaceService {
       available: app.available,
       ...(app.catalog_format !== undefined && { catalog_format: app.catalog_format }),
       ...(app.compatibility !== undefined && { compatibility: app.compatibility }),
-      ...(sources.length > 1 && { sources: sources.map((source) => ({ urn: source.app.urn, store: source.store })) }),
+      ...(sources.length > 1 && {
+        sources: sources.map(({ app: { urn }, store: name, refusal }) => ({ urn, store: name, ...(refusal !== undefined && { refusal }) })),
+      }),
       ...(!storeId && lookalikes.has(app.urn) && { store }),
     }));
 
