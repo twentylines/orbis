@@ -88,7 +88,7 @@ export class InstallAppCommand extends AppLifecycleCommand {
 
       await this.verifyOwnership(appUrn);
       installationStarted = true;
-      await marketplaceService.copyAppFromRepoToInstalled(appUrn);
+      await marketplaceService.copyAppFromRepoToInstalled(appUrn, form.umbrelRevision);
       if ((await appFilesManager.getAppMigrationIds(appUrn)).length) throw new Error(unverifiedStorage);
       const config = await appFilesManager.getInstalledAppInfo(appUrn);
       const { content: installedCompose } = await appFilesManager.getSourceDockerComposeYaml(appUrn);

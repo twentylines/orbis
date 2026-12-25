@@ -601,6 +601,29 @@ export const umbrelRefusal = (info: Pick<AppInfo, 'compatibility'>) =>
 
 const passwordRules = { min: 12, max: 64, regex: '^[A-Za-z0-9._-]+$', pattern_error: 'Use letters, digits, dots, dashes and underscores.' };
 
+export function umbrelAccess(compose: unknown) {
+  const access = new Map<string, string>();
+  if (!isRecord(compose) || !isRecord(compose.services)) return access;
+  const runtime = compose['x-orbis-umbrel'];
+  if (isRecord(runtime) && Array.isArray(runtime.public_paths))
+    for (const path of runtime.public_paths) access.set(`path ${path}`, `**Path without Orbis sign-in** — \`${path}\``);
+  for (const service of Object.values(compose.services)) {
+    if (!isRecord(service)) continue;
+    if (Array.isArray(service.ports))
+      for (const port of service.ports) access.set(`port ${port}`, `**Extra port without Orbis sign-in** — \`${port}\``);
+    for (const mount of Array.isArray(service.volumes) ? service.volumes : []) {
+      const [from, , mode] = String(mount).split(':');
+      const prefix = '${ROOT_FOLDER_HOST}/media/';
+      if (from?.startsWith(prefix))
+        access.set(
+          `${from.slice(prefix.length)} (${mode === 'ro' ? 'read only' : 'read and write'})`,
+          `**Shared files** — \`${from.slice(prefix.length)}\` (${mode === 'ro' ? 'read only' : 'read and write'}). App backups do not include these files.`,
+        );
+    }
+  }
+  return access;
+}
+
 export function translateUmbrelApp(input: {
   manifest: string;
   compose: string;
@@ -648,23 +671,7 @@ export function translateUmbrelApp(input: {
       : null;
   if (compose instanceof type.errors) issues.add('Translated Umbrel Compose is invalid.');
   const reasons = [...issues];
-  const access = new Set<string>();
-  if (translation && !reasons.length) {
-    const listed = (values: string[]) => values.map((value) => `\`${value}\``).join(', ');
-    if (translation.publicPaths.length) access.add(`**Paths without Orbis sign-in** — ${listed(translation.publicPaths)}`);
-    for (const service of Object.values(translation.services)) {
-      if (!isRecord(service)) continue;
-      if (Array.isArray(service.ports)) access.add(`**Extra ports without Orbis sign-in** — ${listed(service.ports)}`);
-      for (const mount of Array.isArray(service.volumes) ? service.volumes : []) {
-        const [from, , mode] = String(mount).split(':');
-        const prefix = '${ROOT_FOLDER_HOST}/media/';
-        if (from?.startsWith(prefix))
-          access.add(
-            `**Shared files** — \`${from.slice(prefix.length)}\` (${mode === 'ro' ? 'read only' : 'read and write'}). App backups do not include these files.`,
-          );
-      }
-    }
-  }
+  const access = !reasons.length && compose ? umbrelAccess(compose).values() : [];
   const notes = [
     ...(!choosesPassword && (username || defaultPassword)
       ? [
@@ -752,6 +759,8 @@ export function translateUmbrelApp(input: {
     files: translation?.files ?? [],
   };
 }
+
+export const UMBREL_CHANGED = 'This Umbrel app changed in the store. Reload its page and review the app before installing it.';
 
 export function assertUmbrelRuntimeAccess(
   info: Pick<AppInfo, 'catalog_format' | 'compatibility' | 'available'>,

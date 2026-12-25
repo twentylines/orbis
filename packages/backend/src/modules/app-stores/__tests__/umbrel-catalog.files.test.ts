@@ -93,8 +93,8 @@ describe('Umbrel package translation', () => {
       { services: { ...source.services, app_proxy: proxied({ PROXY_AUTH_WHITELIST: '/api/*' }).services.app_proxy } },
       { ...manifest, description: 'Recipe' },
     );
-    expect(result.info.description).toContain('Paths without Orbis sign-in** — `/api/*`');
-    expect(result.info.description).toContain('Extra ports without Orbis sign-in** — `2222:22`');
+    expect(result.info.description).toContain('Path without Orbis sign-in** — `/api/*`');
+    expect(result.info.description).toContain('Extra port without Orbis sign-in** — `2222:22`');
     expect(result.info.description).toContain('`downloads/music` (read only)');
     expect(result.info.description).toContain('`downloads/temp` (read and write)');
     expect(result.info.description.endsWith('Recipe')).toBe(true);
@@ -178,6 +178,15 @@ describe('Umbrel package translation', () => {
     const logger = { warn: vi.fn() } as unknown as LoggerService;
     const validation = new AppValidationService(repo, config, logger);
     const unsafe = translate(web({ privileged: true })).info;
+    await expect(
+      validation.validateInstallSettings(urn, translate().info, {
+        ...protectedForm,
+        skipEnv: false,
+        skipPull: false,
+        skipRun: false,
+        umbrelRevision: 'stale',
+      }),
+    ).rejects.toThrow('changed in the store');
     await expect(
       validation.validateInstallSettings(urn, unsafe, { openPort: false, skipEnv: false, skipPull: false, skipRun: false }),
     ).rejects.toThrow(/privileged/);
@@ -641,6 +650,35 @@ describe('Umbrel catalog integration', () => {
     } finally {
       open.mockRestore();
     }
+  });
+
+  it('keeps the reviewed revision and the Umbrel checks through a store refresh', async () => {
+    const { store, installed, repository } = managers();
+    await packageFiles(repository);
+    const info = await store.getAppInfoFromAppStore(urn);
+    expect(info?.catalog_revision).toBeTruthy();
+    await write(path.join(repository, 'config.json'), JSON.stringify({ ...info, catalog_format: 'orbis' }));
+    await store.copyAppFromRepoToInstalled(urn, info?.catalog_revision);
+    expect((await installed.getInstalledAppInfo(urn))?.catalog_format).toBe('umbrel');
+    const staged = path.join(DATA_DIR, 'stage');
+    await write(path.join(repository, 'docker-compose.yml'), stringify(web({ ports: ['5000:5000'] })));
+    await expect(store.stageAppUpdate(urn, staged, info?.catalog_revision)).rejects.toThrow('changed in the store');
+    await expect(store.copyAppFromRepoToInstalled(urn, info?.catalog_revision)).rejects.toThrow('changed in the store');
+    for (const changed of [
+      web({ ports: ['5000:5000'] }),
+      web({ volumes: ['${UMBREL_ROOT}/data/storage/downloads:/media'] }),
+      proxied({ PROXY_AUTH_WHITELIST: '/api/*' }),
+    ]) {
+      await write(path.join(repository, 'docker-compose.yml'), stringify(changed));
+      await expect(store.stageAppUpdate(urn, staged)).rejects.toThrow('new access');
+    }
+    await write(path.join(repository, 'docker-compose.yml'), stringify(web({ privileged: true })));
+    await expect(store.stageAppUpdate(urn, staged)).rejects.toThrow('privileged');
+    await fs.promises.mkdir(path.join(repository, '../apps'));
+    await fs.promises.rename(repository, path.join(repository, '../apps/recipe'));
+    await expect(store.stageAppUpdate(urn, staged)).rejects.toThrow('different package format');
+    expect(fs.existsSync(staged)).toBe(false);
+    expect((await installed.getInstalledAppInfo(urn))?.catalog_revision).toBe(info?.catalog_revision);
   });
 
   it('detects root catalogs and installs Orbis config/Compose/data while preserving source and revisions', async () => {

@@ -1,5 +1,6 @@
 export type CatalogueCompatibility = {
   catalog_format?: 'orbis' | 'umbrel';
+  catalog_revision?: string;
   compatibility?: { supported: boolean; reasons: string[]; requires_auth: boolean; requires_https?: boolean };
   gallery?: string[];
   release_notes?: string;
@@ -18,9 +19,10 @@ export const catalogueRequiresDomain = ({ compatibility }: CatalogueCompatibilit
   Boolean(compatibility?.requires_auth || compatibility?.requires_https);
 
 export function catalogueInstallDefaults(app: CatalogueCompatibility, initialValues?: Record<string, unknown>) {
-  if (!catalogueRequiresDomain(app)) return initialValues;
+  const values = app.catalog_format === 'umbrel' && app.catalog_revision ? { ...initialValues, umbrelRevision: app.catalog_revision } : initialValues;
+  if (!catalogueRequiresDomain(app)) return values;
   return {
-    ...initialValues,
+    ...values,
     ...(app.compatibility?.requires_auth && { enableAuth: true }),
     openPort: false,
     exposedLocal: Boolean(initialValues?.exposedLocal || !initialValues?.exposed),

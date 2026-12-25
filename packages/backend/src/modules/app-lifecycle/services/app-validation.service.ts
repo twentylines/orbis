@@ -6,7 +6,7 @@ import { ConflictException, Injectable } from '@nestjs/common';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import validator from 'validator';
-import { assertUmbrelRuntimeAccess } from '../../app-stores/umbrel-catalog';
+import { assertUmbrelRuntimeAccess, UMBREL_CHANGED } from '../../app-stores/umbrel-catalog';
 import { AppsRepository } from '../../apps/apps.repository';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 
@@ -132,6 +132,9 @@ export class AppValidationService {
   public async validateInstallSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId?: number) {
     assertUmbrelRuntimeAccess(appInfo, form);
     this.validateFieldValues(appInfo, form);
+    if (form.umbrelRevision !== undefined && (appInfo.catalog_format !== 'umbrel' || form.umbrelRevision !== appInfo.catalog_revision))
+      throw new ConflictException(UMBREL_CHANGED);
+    if (appInfo.catalog_format === 'umbrel') form.umbrelRevision = appInfo.catalog_revision;
     await this.validateDemoModeLimit(excludeAppId);
     this.validateDomainSettings(form);
     this.validateArchitecture(appUrn, appInfo);

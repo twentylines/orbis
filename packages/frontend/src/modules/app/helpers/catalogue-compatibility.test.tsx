@@ -34,6 +34,9 @@ test('apps requiring central authentication always start with sign-in and a prot
     exposedLocal: false,
   });
   expect(catalogueInstallDefaults({}, draft)).toBe(draft);
+  const reviewed = { catalog_format: 'umbrel' as const, catalog_revision: 'current' };
+  for (const app of [reviewed, { ...reviewed, compatibility }])
+    expect(catalogueInstallDefaults(app, { umbrelRevision: 'previous' })).toMatchObject({ umbrelRevision: 'current' });
 });
 
 test('apps that only need a secure connection start with a local domain and keep the choice of sign-in', () => {
