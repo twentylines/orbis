@@ -6,7 +6,7 @@ import { requireRevision, revisionOf } from '@/common/revision';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { placeSizes, type WidgetPlace, type WidgetPlaceContent, type WidgetPlaces, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { type } from 'arktype';
 import { type StoredWidgetPlaces, storedWidgetPlacesSchema, widgetPlaceSchema } from './widget-places.schema';
@@ -65,6 +65,8 @@ export class WidgetPlacesService {
       const { places } = await this.load(userId);
       // The same content again is no conflict: the answer to the first time may have been lost.
       if (revision(value) === revision(places[known])) return;
+      if (!/^"?[a-f0-9]{32}"?$/.test(loaded?.trim() ?? ''))
+        throw new HttpException('These widgets could not be saved, because it is not known what they were before. Reload the page.', 428);
       requireRevision(loaded, revision(places[known]));
       const file = this.file(userId);
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });

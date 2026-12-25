@@ -48,6 +48,7 @@ const manifest = {
 const content = {
   manifest,
   digest: 'a',
+  approval: 'one',
   css: '',
   assets: [],
   types: widgetTypes(manifest),
@@ -204,11 +205,15 @@ test('a folder is read without its own name and without files of the system', as
 
 test('the approval says where Orbis will ask and what it sends', () => {
   expect(sourceSentence({ address: 'https://api.example.com/rate', every: 60, secret: { label: 'API key', header: 'X-Key' } })).toBe(
-    'While somebody looks at it, Orbis reads https://api.example.com/rate at most every minute and sends your API key there.',
+    'While somebody looks at it, Orbis reads https://api.example.com/rate at most every minute and sends your API key there in the header "X-Key".',
   );
-  expect(sourceSentence({ app: 'demo', path: '/price', every: 7200 }, 'Demo')).toBe(
-    'While somebody looks at it, Orbis reads /price of Demo at most every 2 hours.',
+  expect(sourceSentence({ app: 'demo', path: '/price', every: 7200 }, { name: 'Demo', port: 8096 })).toBe(
+    'While somebody looks at it, Orbis reads /price of Demo on port 8096 at most every 2 hours.',
   );
+  // A letter that only looks like an "a" does not pass for one, and a key in the address is said to be there.
+  const odd = sourceSentence({ address: 'https://\u0430pi.example.com', every: 60, secret: { label: 'Key', query: 'appid' } });
+  expect(odd).toContain('https://xn--');
+  expect(odd).toContain('as "appid" in the address. The service can write addresses into its logs.');
 });
 
 test('the approval names what leaves the answer by its real place, not by the name an author gave it', () => {
@@ -262,6 +267,63 @@ test('only the version somebody looked at can be approved, and a change meanwhil
   await pass(50);
   expect(screen.getByText(/reads https:\/\/two\.example\.com/)).toBeTruthy();
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+});
+
+test('a secret that was typed for one app never goes to another one', async () => {
+  const app = (urn: string, place: string) => ({ app: urn, name: 'Demo', place, port: 80 });
+  const source = { ...draft('a', '').source, address: undefined, app: 'demo', path: '/x', apps: [app('demo:one', 'first')] };
+  let current: object = { ...draft('a'.repeat(64), ''), source };
+  const approved: unknown[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/approve')) return Response.json(current);
+    approved.push(JSON.parse(String(init?.body)));
+    return Response.json({ approved: true });
+  });
+  render(page(true, <WidgetReview id="load" onEdit={() => undefined} onDone={() => undefined} />, new QueryClient()));
+  await pass(50);
+  const type = () => fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'my-secret' } });
+  type();
+  current = { ...current, source: { ...source, apps: [app('demo:two', 'second')] } };
+  await pass(15_050);
+  expect(screen.queryByLabelText('API key')).toBeNull();
+  expect(screen.getByText(/This draft or its app was changed after you opened it\. What you entered was removed\./)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Show new version' }));
+  await pass(50);
+  expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+  type();
+  fireEvent.submit(document.querySelector('form') as HTMLFormElement);
+  await pass(50);
+  expect(approved).toEqual([{ digest: 'a'.repeat(64), app: 'demo:two', place: 'second', secret: 'my-secret' }]);
+});
+
+test('new readings never stand under the words of an older approval', async () => {
+  const version = (approval: string, label: string) => ({
+    ...content,
+    approval,
+    manifest: { ...manifest, data: [], source: { every: 60, values: {}, lists: {} } },
+    types: { values: { 'own.price': 'number' }, lists: {} },
+    nodes: [{ type: 'element', tag: 'p', children: [{ type: 'text', text: [label, { value: 'own.price' }] }] }],
+  });
+  let now = version('one', 'Euro ');
+  let price = 1;
+  const seen: string[] = [];
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://orbis');
+    if (!url.pathname.endsWith('/data')) return Response.json(now);
+    if (url.searchParams.get('approval') !== now.approval) return Response.json({ message: 'This widget was changed.' }, { status: 409 });
+    return Response.json({ reading: reading({ every: 60, values: { 'own.price': price } }) });
+  });
+  const { container } = render(page(true, <Widget id="load" size="small" />, new QueryClient()));
+  const watch = new MutationObserver(() => seen.push(container.textContent ?? ''));
+  watch.observe(container, { childList: true, characterData: true, subtree: true });
+  await pass(50);
+  expect(container.textContent).toContain('Euro 1');
+  now = version('two', 'Cent ');
+  price = 100;
+  await pass(60_100);
+  expect(container.textContent).toContain('Cent 100');
+  expect(seen.join()).not.toMatch(/Euro 100|Cent 1(?!00)/);
+  watch.disconnect();
 });
 
 test('the library says what its buttons do, and keeps drafts apart from what can be added', async () => {
@@ -339,6 +401,37 @@ test('two windows do not overwrite each other, and changes that waited behind a 
   await pass(50);
   expect(server.content).toEqual(inBar('x', 'y'));
   expect(result.current.save.isError).toBe(false);
+  localStorage.clear();
+});
+
+test('a change that waits behind a slow one never overwrites what another window saved meanwhile', async () => {
+  let server = { content: inBar('a'), revision: 'r1' };
+  let stall = true;
+  const client = new QueryClient();
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method !== 'PUT')
+      return String(input).endsWith('/places')
+        ? Response.json({ places: { bar: server.content }, revisions: { bar: server.revision } })
+        : Response.json(content);
+    if (stall) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      stall = false;
+      return Response.json({ message: 'No answer in time.' }, { status: 504 });
+    }
+    if (new Headers(init.headers).get('If-Match') !== `"${server.revision}"`) return Response.json({ message: 'Changed.' }, { status: 412 });
+    server = { content: JSON.parse(String(init.body)), revision: 'mine' };
+    return Response.json(server);
+  });
+  const { result } = place(client);
+  await pass(50);
+  act(() => result.current.save.mutate(inBar('a', 'b')));
+  act(() => result.current.save.mutate(inBar('a', 'b', 'c')));
+  server = { content: inBar('x'), revision: 'other' };
+  await act(() => client.invalidateQueries({ queryKey: ['widgets'] }));
+  await pass(2000);
+  expect(server.content).toEqual(inBar('x'));
+  expect(result.current.content).toEqual(inBar('x'));
+  expect(result.current.save.error?.message).toContain('changed in another window');
   localStorage.clear();
 });
 

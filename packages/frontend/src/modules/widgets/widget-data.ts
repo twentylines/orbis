@@ -3,9 +3,9 @@ import type { WidgetManifest } from '@runtipi/common/schemas/theme/manifest';
 import { type WidgetSize, widgetSizes } from '@runtipi/common/schemas/theme/registry';
 import { ownPrefix } from '@runtipi/common/schemas/theme/widget-source';
 import {
+  type ApprovedWidget,
   sourceInfo,
   sourcesFor,
-  type WidgetContent,
   type WidgetEntry,
   type WidgetPlace,
   type WidgetPlaceContent,
@@ -16,7 +16,7 @@ import {
   type WidgetValue,
   widgetPlaces,
 } from '@runtipi/common/schemas/widgets';
-import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import { type QueryClient, queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -43,10 +43,11 @@ export const useWidgetList = (enabled = true) =>
     staleTime: 60_000,
   });
 
+const contentKey = (id: string) => ['widgets', 'content', id] as const;
 const contentOptions = (id: string) =>
   queryOptions({
-    queryKey: ['widgets', 'content', id],
-    queryFn: ({ signal }) => read<WidgetContent & { digest: string }>(`/api/widgets/own/${encodeURIComponent(id)}`, signal),
+    queryKey: contentKey(id),
+    queryFn: ({ signal }) => read<ApprovedWidget>(`/api/widgets/own/${encodeURIComponent(id)}`, signal),
     staleTime: 5 * 60_000,
     retry: false,
   });
@@ -84,9 +85,12 @@ export function cachedPlaces(userId: number): Places | undefined {
   }
 }
 
-/** How often a change was refused because another window had changed the same place. Changes that waited behind it began with the old list too. */
-let conflicts = 0;
-type PlaceChange = { content: WidgetPlaceContent; conflicts: number };
+/**
+ * One change and the state it was made from: the revision on the screen, or what an earlier change that is still on its way
+ * will make of it. Whatever is read meanwhile does not count, because the person had not seen it.
+ */
+type PlaceChange = { content: WidgetPlaceContent; base: string | undefined; after?: PlaceChange; revision?: string; refused?: true };
+const underway = new WeakMap<object, Partial<Record<WidgetPlace, PlaceChange>>>();
 const changedElsewhere = (message = 'They were changed in another window meanwhile. This is how they are now.') =>
   Object.assign(new Error(message), { status: 412 });
 
@@ -119,12 +123,12 @@ export function useWidgetPlace(place: WidgetPlace) {
     meta: { invalidates: false },
     // One after the other, so a slow answer cannot bring an older arrangement back.
     scope: { id: `widget-place-${place}` },
-    mutationFn: async ({ content, conflicts: before }: PlaceChange) => {
-      if (before !== conflicts) throw changedElsewhere();
+    mutationFn: async ({ content, base, after }: PlaceChange) => {
+      if (after?.refused) throw changedElsewhere();
       const { revision } = (await requestJson(`/api/widgets/places/${place}`, {
         method: 'PUT',
         body: content,
-        ifMatch: client.getQueryData<Loaded>(placesKey)?.revisions[place],
+        ifMatch: after?.revision ?? base,
         timeout: 20_000,
         refused: async (response) => (response.status === 412 ? changedElsewhere() : refusal(response)),
       })) as { revision: string };
@@ -134,17 +138,38 @@ export function useWidgetPlace(place: WidgetPlace) {
       await client.cancelQueries({ queryKey: placesKey });
       client.setQueryData<Loaded>(placesKey, (before) => ({ places: { ...before?.places, [place]: content }, revisions: { ...before?.revisions } }));
     },
-    onSuccess: (revision) =>
-      client.setQueryData<Loaded>(placesKey, (before) => before && { ...before, revisions: { ...before.revisions, [place]: revision } }),
+    onSuccess: (revision, sent) => {
+      sent.revision = revision;
+      // Behind this one, a newer change is already on the screen.
+      if (underway.get(client)?.[place] !== sent) return;
+      client.setQueryData<Loaded>(placesKey, (before) => ({
+        places: { ...before?.places, [place]: sent.content },
+        revisions: { ...before?.revisions, [place]: revision },
+      }));
+    },
     // What could not be sent stays on the screen, so that it can be saved again.
-    onError: (error, { conflicts: before }) => {
+    onError: (error, sent) => {
       if ((error as { status?: number }).status !== 412) return;
-      if (before === conflicts) conflicts++;
+      sent.refused = true;
       return client.invalidateQueries({ queryKey: placesKey });
+    },
+    onSettled: (_revision, _error, sent) => {
+      const waiting = underway.get(client);
+      if (waiting?.[place] === sent) delete waiting[place];
+      delete sent.after;
     },
   });
   const { mutate } = change;
-  const save = useCallback((content: WidgetPlaceContent) => mutate({ content, conflicts }), [mutate]);
+  const save = useCallback(
+    (content: WidgetPlaceContent) => {
+      const waiting = underway.get(client) ?? {};
+      const after = waiting[place];
+      const next: PlaceChange = { content, base: client.getQueryData<Loaded>(placesKey)?.revisions[place], ...(after && { after }) };
+      underway.set(client, { ...waiting, [place]: next });
+      mutate(next);
+    },
+    [client, mutate, place],
+  );
   const content = data?.places[place] ?? nothing;
   /** Changing a list that was never read would drop what is in it. */
   const ready = Boolean(data) && !isPlaceholderData;
@@ -176,6 +201,23 @@ export const sourceOptions = (key: readonly string[], url: string, every: number
     refetchIntervalInBackground: false,
     retry: false,
   });
+
+/** The values of one approval. When there is a newer one, its template is loaded before any of its values are shown. */
+const ownOptions = ({ manifest: { id }, approval }: ApprovedWidget, every: number, enabled: boolean) => {
+  const url = `/api/widgets/own/${encodeURIComponent(id)}/data?approval=${encodeURIComponent(approval)}`;
+  const options = sourceOptions(['own', id, approval], url, every, enabled);
+  return {
+    ...options,
+    queryFn: async ({ signal, client }: { signal: AbortSignal; client: QueryClient }) => {
+      try {
+        return (await read<{ reading: WidgetReading | null }>(url, signal, 60_000)).reading;
+      } catch (error) {
+        if ((error as { status?: number }).status === 409) void client.invalidateQueries({ queryKey: contentKey(id) });
+        throw error;
+      }
+    },
+  };
+};
 
 /** The clock moves at the start of a minute and stands still while nobody looks. */
 export function useMinute(enabled: boolean) {
@@ -233,12 +275,12 @@ export function combineReadings(sources: readonly Sources[]): WidgetState & Pick
 
 const isRead = (name: WidgetSourceName): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer';
 /** What has to be asked for these names. The clock and the account are known in the browser. */
-const sourceQueries = (names: readonly string[], { id, source }: WidgetManifest, visible: boolean) => [
+const sourceQueries = (names: readonly string[], content: ApprovedWidget, visible: boolean) => [
   ...sourcesFor(names)
     .filter(isRead)
     .map((name) => sourceOptions([name], `/api/widgets/sources/${name}`, sourceInfo(name).every, visible)),
-  ...(source && names.some((name) => name.startsWith(ownPrefix))
-    ? [sourceOptions(['own', id], `/api/widgets/own/${encodeURIComponent(id)}/data`, source.every, visible)]
+  ...(content.manifest.source && names.some((name) => name.startsWith(ownPrefix))
+    ? [ownOptions(content, content.manifest.source.every, visible)]
     : []),
 ];
 const ownNames = ({ source }: WidgetManifest) => (source ? [ownPrefix] : []);
@@ -257,9 +299,10 @@ export function useWidgetFormat() {
 }
 
 /** Everything the template of a widget may name, kept current while somebody looks. */
-export function useWidgetScope({ manifest, types }: WidgetContent, size: WidgetSize): WidgetState & { scope: TemplateScope } {
+export function useWidgetScope(content: ApprovedWidget, size: WidgetSize): WidgetState & { scope: TemplateScope } {
+  const { manifest, types } = content;
   const visible = useWindowVisible();
-  const readings = useQueries({ queries: sourceQueries([...manifest.data, ...ownNames(manifest)], manifest, visible), combine: combineReadings });
+  const readings = useQueries({ queries: sourceQueries([...manifest.data, ...ownNames(manifest)], content, visible), combine: combineReadings });
   const viewer = useViewer(manifest.data, visible);
   const { values, lists, ...state } = readings;
   const scope = useMemo(() => ({ types, lists, values: { ...viewer, ...values, 'widget.size': size } }), [types, lists, size, values, viewer]);
@@ -279,7 +322,7 @@ const ruleNames = (manifest: WidgetManifest) =>
     data,
     ...text.flatMap((piece) => (typeof piece === 'string' ? [] : [piece.value])),
   ]);
-const contentsOf = (answers: { data: WidgetContent | undefined; error: Error | null }[]) =>
+const contentsOf = (answers: { data: ApprovedWidget | undefined; error: Error | null }[]) =>
   answers.map(({ data, error }) => (isWithdrawn(error) ? undefined : data));
 
 /** The one place that says which widgets need somebody. It asks only for what their rules look at, and shares it with the widgets on the page. */
@@ -291,7 +334,7 @@ function usePlacedWidgets(widgets: readonly WidgetPlacement[]): PlacedWidget[] {
   const { queries, wanted, names } = useMemo(() => {
     const queries = new Map<string, ReturnType<typeof sourceOptions>>();
     const wanted = contents.map((content) =>
-      (content ? sourceQueries(ruleNames(content.manifest), content.manifest, visible) : []).map((options) => {
+      (content ? sourceQueries(ruleNames(content.manifest), content, visible) : []).map((options) => {
         const key = options.queryKey.join('/');
         if (!queries.has(key)) queries.set(key, options);
         return key;

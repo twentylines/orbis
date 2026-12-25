@@ -7,12 +7,14 @@ import { isRecord } from '@/common/values';
 import { ownPrefix, sourceLimits, sourceSteps, type WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
 import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
 import { isPublicAddress } from './public-address';
-import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
+import { type Contents, NotAsked, NotAvailable, PlainFailure } from './shared-reading';
 
 /** Where a source leads right now. `address` is set for an app of this server, whose place Orbis knows by itself. */
 export type Destination = { url: URL; address?: string };
 /** `value` is what the person entered. It goes out in `header` or as the value `query` of the address, behind `before`. */
 export type Secret = { label: string; value: string; before?: string } & ({ header: string; query?: never } | { query: string; header?: never });
+/** A shorter one could stand in an answer by chance or as part of a longer text, where nobody can tell it apart. */
+export const shortestSecret = 8;
 type Limits = { timeout: number; bytes: number };
 type Resolve = (hostname: string) => Promise<LookupAddress[]>;
 
@@ -42,12 +44,12 @@ async function publicTarget(hostname: string, resolve: Resolve, signal: AbortSig
     ? [{ address: literal, family }]
     : await within(resolve(hostname), signal).catch((error: Error) => {
         if (signal.aborted) throw error;
-        throw new PlainFailure(`${hostname} cannot be found on the internet. ${again}`);
+        throw new NotAsked(`${hostname} cannot be found on the internet. ${again}`);
       });
   const [target] = found;
-  if (!target) throw new PlainFailure(`${hostname} cannot be found on the internet. ${again}`);
+  if (!target) throw new NotAsked(`${hostname} cannot be found on the internet. ${again}`);
   if (found.some(({ address }) => !isPublicAddress(address)))
-    throw new PlainFailure(
+    throw new NotAsked(
       `${hostname} leads to a device in a private network, not to the internet. Orbis did not ask it. Use "app" for an app on this server.`,
     );
   return target;
@@ -67,7 +69,7 @@ export async function fetchOwnSource(
   const signal = AbortSignal.timeout(timeout);
   const name = address ? 'The app' : url.hostname;
   try {
-    if (!address && url.protocol !== 'https:') throw new PlainFailure('Orbis only asks https:// addresses on the internet.');
+    if (!address && url.protocol !== 'https:') throw new NotAsked('Orbis only asks https:// addresses on the internet.');
     const target = address ? { address, family: isIP(address) } : await publicTarget(url.hostname, resolve, signal);
     const secret = await within(unlock(), signal);
     const sent = `${secret?.before ?? ''}${secret?.value ?? ''}`;
@@ -196,8 +198,8 @@ export function secretFinder({ value, before = '' }: Pick<Secret, 'value' | 'bef
   return (found) => {
     if (typeof found !== 'string' && typeof found !== 'number') return false;
     const text = visible(String(found));
-    // A few letters are part of many words, so a very short secret counts only as a whole.
-    return wanted.some((form) => (form.length < 6 ? text === form : text.includes(form)));
+    // What a person enters is never this short. Only the password inside "name:password" can be, and one or two letters are part of every word.
+    return wanted.some((form) => (form.length < 3 ? text === form : text.includes(form)));
   };
 }
 

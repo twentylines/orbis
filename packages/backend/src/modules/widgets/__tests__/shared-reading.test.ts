@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { type Contents, NotAvailable, PlainFailure, SharedReading } from '../shared-reading';
+import { type Contents, NotAsked, NotAvailable, PlainFailure, SharedReading } from '../shared-reading';
 
 const good = (value: number): Contents => ({ values: { 'cpu.percent': value }, lists: {} });
 const load = vi.fn<() => Promise<Contents>>();
@@ -62,6 +62,25 @@ it('waits a moment after a failure, however many ask', async () => {
   expect(await shared.read()).toMatchObject({ state: 'failed', reason: 'It broke.' });
   for (let count = 0; count < 20; count++) await shared.read();
   expect(load).toHaveBeenCalledOnce();
+});
+
+it('never asks an approved address more often than approved, not after a failure either', async () => {
+  const day = 86_400;
+  const shared = new SharedReading(day, load, (error) => (error as Error).message, true);
+  load.mockRejectedValue(new PlainFailure('It was asked too often.'));
+  await shared.read();
+  vi.advanceTimersByTime(day * 1000 - 1);
+  expect(await shared.read()).toMatchObject({ state: 'failed', reason: 'It was asked too often.' });
+  expect(load).toHaveBeenCalledOnce();
+  load.mockRejectedValue(new NotAsked('The app is not running.'));
+  vi.advanceTimersByTime(1);
+  await shared.read();
+  load.mockResolvedValue(good(1));
+  vi.advanceTimersByTime(60_000);
+  expect(await shared.read()).toMatchObject({ state: 'ready' });
+  vi.advanceTimersByTime(day * 1000 - 1);
+  await shared.read();
+  expect(load).toHaveBeenCalledTimes(3);
 });
 
 it('tells what a server does not have apart from what is broken', async () => {

@@ -1,6 +1,6 @@
 import { resolveTemplate, type TemplateScope } from '@runtipi/common/schemas/template-view';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
-import type { WidgetContent } from '@runtipi/common/schemas/widgets';
+import type { ApprovedWidget, WidgetContent } from '@runtipi/common/schemas/widgets';
 import { useMemo } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
@@ -59,7 +59,7 @@ export function WidgetMessage({ name, size, state, reason, at }: WidgetState & {
   );
 }
 
-function LiveWidget({ content, size, assets }: Pick<ViewProps, 'content' | 'size' | 'assets'>) {
+function LiveWidget({ content, size, assets }: Pick<ViewProps, 'size' | 'assets'> & { content: ApprovedWidget }) {
   const { scope, ...state } = useWidgetScope(content, size);
   const { name } = content.manifest;
   return (

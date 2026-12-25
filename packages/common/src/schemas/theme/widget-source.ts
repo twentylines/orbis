@@ -49,8 +49,8 @@ const ownHeaders =
   /^(?:host|connection|content-.*|transfer-.*|upgrade|te|trailer|expect|proxy-.*|forwarded|x-forwarded-.*|cookie|origin|referer|accept.*)$/i;
 
 /** Names under which services take a key: "api_key", "accessToken", "appid". */
-const isKeyName = (name: string) =>
-  /(?:^|[^a-z])(?:key|apikey|appid|token|secret|password|passwd|passphrase|pwd|pass|auth|authorization|signature|sig|credentials?|session|sid|jwt|bearer)(?:$|[^a-z])/.test(
+export const isKeyName = (name: string) =>
+  /(?:^|[^a-z])(?:key|apikey|accesskey|authkey|userkey|appid|token|apitoken|accesstoken|authtoken|secret|password|passwd|passphrase|pwd|pass|auth|authorization|signature|sig|credentials?|session|sid|jwt|bearer)(?:$|[^a-z])/.test(
     name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase(),
   );
 /** Long, without a word in it: likely a key, though it can be the name of a thing as well. */
@@ -60,6 +60,23 @@ const looksLikeKey = (text: string) =>
   /[a-z]/i.test(text) &&
   !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text) &&
   !/[a-z]{12}/i.test(text);
+
+/** A key or password that somebody wrote into an address in this text, by the name it stands under. */
+export function writtenKey(text: string): string | undefined {
+  for (const [quoted] of text.matchAll(/"(?:[^"\\\n]|\\.)*"/g)) {
+    let value: string;
+    try {
+      value = JSON.parse(quoted);
+    } catch {
+      continue;
+    }
+    const url = /^(?:[a-z][a-z0-9+.-]*:\/)?\//i.test(value) ? URL.parse(value, 'https://app.invalid') : null;
+    if (url?.password || url?.username) return 'user name or password';
+    const named = [...(url?.searchParams ?? [])].find(([name, key]) => key && isKeyName(name));
+    if (named) return named[0];
+  }
+  return undefined;
+}
 
 /** Steps to a place in an answer: "data.items.0.price". */
 export const sourceSteps = (from: string) => (from ? from.split('.') : []);
@@ -172,9 +189,10 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
     );
     const query = text(
       places[1],
-      (value) => /^[a-z][\w.-]{0,63}$/i.test(value) && !goes?.searchParams.has(value),
+      // The logs of an app can hold its addresses. Orbis hides those lines by the names it knows.
+      (value) => /^[a-z][\w.-]{0,63}$/i.test(value) && isKeyName(value) && !goes?.searchParams.has(value),
       '"query" cannot be used.',
-      'Name the value of the address that carries the key, for example "api_key", and leave it out of the address itself.',
+      'Name the value of the address that carries the key, for example "api_key", and leave it out of the address itself. Use "header" when the service takes one.',
     );
     const before = text(
       entries.get('before')?.node,

@@ -154,7 +154,7 @@ small, medium and large are cards. In one template <if data="widget.size" is="ba
 The template uses {own.price} and <repeat items="own.items">{title}</repeat>. For an app on this server write "app": "jellyfin" and "path": "/api/status"
 instead of "address". The answer has to be JSON of at most ${sourceLimits.bytes / 1024} KB. "every" is ${sourceLimits.fastest} to ${sourceLimits.slowest} seconds, and nothing is asked while nobody looks.
 Types: ${sourceTypes.join(', ')}. Only what is named and used reaches the widget, and every account that shows the widget can see it.
-Never write a key into the files or the address. "secret" says where it belongs: "header", or "query" for a value in the address such as "api_key".
+Never write a key into the files or the address. "secret" says where it belongs: "header", or "query" for a value in the address such as "api_key". Use "header" when the service takes both, because addresses end up in logs.
 The person has to approve the address, and enters the secret in Orbis.
 "attention" says when the widget needs somebody, also while it is folded away in a bar. The first entry that holds decides:
 [

@@ -99,6 +99,10 @@ export type WidgetEntry = {
   active?: WidgetVersion;
   draft?: WidgetVersion & { from: string; at: number };
 };
+/** A widget in use. `approval` names one approval of it, so that readings and the template that shows them belong together. */
+export type ApprovedWidget = WidgetContent & { digest: string; approval: string };
+/** An installed app that a widget can ask. `place` names this installation and the way to it. Without one, `problem` says what to do first. */
+export type WidgetApp = { app: string; name: string } & ({ place: string; port: number; problem?: never } | { problem: string; place?: never });
 export type WidgetCheck = { ok: boolean; messages: Message[] };
 /** Everything a person has to see before a draft may run. The values and lists of `source` are only those the widget uses. */
 export type WidgetReview = WidgetCheck & {
@@ -109,7 +113,7 @@ export type WidgetReview = WidgetCheck & {
     /** False when the same address was approved before and nothing about it changed. */
     changed: boolean;
     secretKept: boolean;
-    /** Installed apps with the name the widget asks for. */
-    apps?: { app: string; name: string }[];
+    /** Installed apps with the name the widget asks for. The one that was approved before comes first. */
+    apps?: WidgetApp[];
   };
 };

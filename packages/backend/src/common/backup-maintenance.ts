@@ -160,6 +160,9 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     (request.method === 'GET' && /^\/api\/themes\/catalogue\/?$/.test(pathname)) ||
     (request.method === 'POST' && /^\/api\/themes\/catalogue\/[a-z0-9-]+\/?$/.test(pathname));
   if (asksStore && !backupMaintenanceActive()) return next();
+  // Widgets only read, and what they ask may answer slowly. A backup, an update or a restart never waits for them.
+  if (request.method === 'GET' && /^\/api\/widgets\/(?:own\/[^/]+\/data|sources\/[^/]+)\/?$/.test(pathname) && !backupMaintenanceActive())
+    return next();
   // An AI request makes its own requests, and each of those passes this gate.
   if (/^\/api\/mcp\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.

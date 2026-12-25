@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { checkFolder } from './theme/check.js';
 import { lists, shellLists, widgetData } from './theme/registry.js';
 import { referenceText } from './theme/reference.js';
+import { writtenKey } from './theme/widget-source.js';
 import { sourcesFor, widgetSources } from './widgets.js';
 
 const widget = (manifest: object, template = '<p>{own.price}</p>', css?: string) =>
@@ -72,6 +73,7 @@ describe('widget.json', () => {
       { ...source, address: 'https://api.example.com/?unit=1', secret: { label: 'Key', query: 'unit' } },
       '"query" cannot be used.',
     ],
+    ['a name for a key that logs would not hide', { ...source, secret: { label: 'Key', query: 'x' } }, '"query" cannot be used.'],
   ])('refuses %s', (_name, bad, message) => {
     expect(problems({ source: bad }, 'x')).toContain(message);
   });
@@ -88,6 +90,15 @@ describe('widget.json', () => {
     const hidden = widget({ source: { ...source, address: 'https://api.example.com/bot8412345678:AAE9xk2Pq7Rt5Vw/getMe' } });
     expect(hidden.ok).toBe(true);
     expect(hidden.messages.map(({ message }) => message)).toEqual(['Part of this address looks like a key.']);
+  });
+
+  it('finds keys that somebody wrote into an address', () => {
+    const text = (address: string) => `{ // mine\n "source": { "address": ${JSON.stringify(address)} }`;
+    expect(writtenKey(text('https://api.example.com/?q=1&apiKey=abc'))).toBe('apiKey');
+    expect(writtenKey(text('/status?access%5Ftoken=abc'))).toBe('access_token');
+    expect(writtenKey(text('https://me:word@example.com/'))).toBe('user name or password');
+    expect(writtenKey(text('https://example.com/?q=token&apikey='))).toBeUndefined();
+    expect(writtenKey('{"description": "What? key=yes"}')).toBeUndefined();
   });
 
   it('says which values of the source nothing shows', () => {
