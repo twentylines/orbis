@@ -3,7 +3,7 @@ import { motion, useIsPresent } from 'framer-motion';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { GetInstalledAppsResponse } from '@/api-client/types.gen';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { taskProgressLabel } from '@/desktop/task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { taskIsActive } from '@/desktop/tasks';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';

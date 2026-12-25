@@ -7,7 +7,7 @@ import { installRecoveryReviewSchema, type InstallRecoveryReview } from '@runtip
 import { useQuery } from '@tanstack/react-query';
 import { type } from 'arktype';
 import { Link } from 'react-router';
-import { taskProgressLabel } from '@/desktop/task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 
 const phaseLabels = { provisional: 'Provisional receipt', pending: 'Pending receipt', spent: 'Consumed receipt' };
 const reservationLabels = {

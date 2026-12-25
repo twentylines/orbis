@@ -3,20 +3,84 @@
   <if data="updates.available" is="0"><span>Up to date</span></if>
 </if>
 <if data="widget.size" is="bar" not>
-  <h2>Updates</h2>
-  <if data="updates.available" is="0"><p>Everything is up to date.</p></if>
+  <if data="updates.available" is="0">
+    <part name="widget.header" icon="updates">Updates</part>
+    <part name="icon" icon="check" tone="success" />
+    <part name="widget.foot"><part name="name">Up to date</part><part name="line">Nothing to install</part></part>
+  </if>
   <if data="updates.available" above="0">
-    <if data="widget.size" is="small"><p class="figure">{updates.available} available</p></if>
+    <if data="widget.size" is="small">
+      <part name="widget.header" icon="updates">Updates</part>
+      <if data="updates" above="0">
+        <part name="icons" kind="stack"><repeat items="updates" limit="4"><part name="icon" icon="{icon}" label="{title}" /></repeat></part>
+      </if>
+      <if data="updates" is="0"><part name="icon" icon="server" /></if>
+      <part name="widget.foot">
+      <part name="group" kind="apart">
+        <part name="value" value="{updates.available}" detail="ready to install" />
+        <part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates" />
+      </part>
+    </part>
+    </if>
     <if data="widget.size" is="medium">
+      <part name="columns">
+        <part name="column">
+          <part name="group"><part name="icon" icon="updates" /><part name="name">Updates</part></part>
+          <part name="widget.foot">
+      <part name="group" kind="apart">
+        <part name="value" value="{updates.available}" detail="ready to install" />
+        <part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates" />
+      </part>
+    </part>
+        </part>
+        <part name="column">
+          <ul>
+            <repeat items="updates" limit="3">
+              <li>
+                <part name="group">
+                  <part name="icon" icon="{icon}" />
+                  <div><part name="name">{title}</part><part name="line">{version}</part></div>
+                </part>
+              </li>
+            </repeat>
+            <if data="updates" is="0">
+              <li>
+                <part name="group">
+                  <part name="icon" icon="server" />
+                  <div><part name="name">System packages</part><part name="line">{updates.system} to install</part></div>
+                </part>
+              </li>
+            </if>
+          </ul>
+        </part>
+      </part>
+    </if>
+    <if data="widget.size" is="large">
+      <part name="widget.header" icon="updates">Updates</part>
       <ul>
-        <repeat items="updates">
-          <li><span class="line"><span>{title}</span><small>{version}</small></span></li>
+        <repeat items="updates" limit="5">
+          <li>
+            <part name="group">
+              <part name="icon" icon="{icon}" />
+              <div><part name="name">{title}</part><part name="line">{version}</part></div>
+            </part>
+          </li>
         </repeat>
         <if data="updates.system" above="0">
-          <li><span class="line"><span>System packages</span><small>{updates.system}</small></span></li>
+          <li>
+            <part name="group">
+              <part name="icon" icon="server" />
+              <div><part name="name">System packages</part><part name="line">{updates.system} to install</part></div>
+            </part>
+          </li>
         </if>
       </ul>
+      <part name="widget.foot">
+      <part name="group" kind="apart">
+        <part name="value" value="{updates.available}" detail="ready to install" />
+        <part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates" />
+      </part>
+    </part>
     </if>
   </if>
-  <part name="button" action="open-page" target="updates">Open updates</part>
 </if>

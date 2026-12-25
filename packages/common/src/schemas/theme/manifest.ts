@@ -17,7 +17,9 @@ import {
   suggest,
   tokens as knownTokens,
   widgetData,
+  widgetIcons,
   widgetSizes,
+  widgetTints,
   type DataName,
   type Engine,
   type ListName,
@@ -25,7 +27,9 @@ import {
   type PresentationName,
   type SoundName,
   type TokenName,
+  type WidgetIcon,
   type WidgetSize,
+  type WidgetTint,
 } from './registry.js';
 import { type AttentionRule, readAttention, widgetNames } from './widget-names.js';
 import { readWidgetSource, type WidgetSource } from './widget-source.js';
@@ -74,7 +78,15 @@ export type ThemeManifest = Description & {
 };
 export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
-export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource; attention?: AttentionRule[] };
+export type WidgetManifest = Omit<Description, 'icon'> & {
+  sizes: WidgetSize[];
+  /** Stands in the heading and in the library. */
+  icon?: WidgetIcon;
+  tint?: WidgetTint;
+  data: (DataName | ListName)[];
+  source?: WidgetSource;
+  attention?: AttentionRule[];
+};
 
 const describing = [
   '$schema',
@@ -95,7 +107,7 @@ const describing = [
 ];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
-  widget: [...describing, 'sizes', 'data', 'source', 'attention'],
+  widget: [...describing, 'sizes', 'tint', 'data', 'source', 'attention'],
 };
 const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
 export const placeOfStart: Place = { line: 1, column: 1 };
@@ -183,7 +195,7 @@ function readManifest(
   const screenshots = readList(node('screenshots'), 'screenshots', 8, report).flatMap((item) => readScreenshot(item, report) ?? []);
   const views = Object.fromEntries(screenshots.flatMap(({ file, view }) => (Object.keys(view).length ? [[file, view]] : [])));
 
-  const description: Description = {
+  const description: Omit<Description, 'icon'> = {
     api,
     engine: `${api}.${minor}`,
     id: id ?? '',
@@ -194,7 +206,6 @@ function readManifest(
     ...optional('description', text('description', 500)),
     ...optional('website', address('website')),
     ...optional('repository', address('repository')),
-    ...optional('icon', icon && readAsset(icon, ['png', 'webp'], report)),
     ...optional('category', text('category', 40)),
     ...(keywords.length && { keywords }),
     screenshots: screenshots.map(({ file }) => file),
@@ -205,6 +216,8 @@ function readManifest(
   if (kind === 'theme') {
     manifest = {
       ...description,
+      // A theme brings a picture, a widget names an icon of Orbis.
+      ...optional('icon', icon && readAsset(icon, ['png', 'webp'], report)),
       tokens: readTokens(node('tokens'), api, report),
       dark: readTokens(node('dark'), api, report),
       presentation: readPresentation(node('presentation'), report),
@@ -232,6 +245,8 @@ function readManifest(
       ...description,
       sizes: readChoices(node('sizes'), 'sizes', widgetSizes, (name) => name, report),
       data: readChoices(node('data'), 'data', askable, (name) => currentName('list', currentName('data', name, api), api), report),
+      ...optional('icon', readChoice(node('icon'), 'icon', widgetIcons, report)),
+      ...optional('tint', readChoice(node('tint'), 'tint', widgetTints, report)),
       ...optional('source', source && readWidgetSource(source, report)),
     };
     // Without a source that can be read, every name of its values would look wrong too.
@@ -291,6 +306,15 @@ function readList(entry: JsonNode | undefined, name: string, longest: number, re
   }
   if (entry.items.length > longest) report(entry, `"${name}" has more than ${longest} entries.`, 'Remove some.');
   return entry.items.slice(0, longest);
+}
+
+function readChoice<Name extends string>(entry: JsonNode | undefined, name: string, allowed: readonly Name[], report: Report): Name | undefined {
+  if (!entry) return undefined;
+  const value = entry.type === 'string' ? entry.value : '';
+  const found = allowed.find((candidate) => candidate === value);
+  const near = suggest(value, allowed);
+  if (!found) report(entry, `"${value}" is not known in "${name}".`, near ? `Did you mean "${near}"?` : `It can be ${allowed.join(', ')}.`);
+  return found;
 }
 
 function readChoices<Name extends string>(

@@ -2,6 +2,7 @@ import type { ViewAction, ViewNode } from '@runtipi/common/schemas/template-view
 import { createElement, Fragment, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
+import { drawBlock } from './blocks';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
 export type Scene = Extract<ViewNode, { type: 'scene' }>;
@@ -25,6 +26,8 @@ export const own = (classes: readonly string[] = []): Record<`data-${string}`, s
 function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   const drawn = host.part?.(node, children);
   if (drawn !== undefined) return drawn;
+  const block = drawBlock(node, own(node.classes), children, node.press && host.press(node.press));
+  if (block !== undefined) return block;
   if (node.press) {
     const press = host.press(node.press);
     return press ? (

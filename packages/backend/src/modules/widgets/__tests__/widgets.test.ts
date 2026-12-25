@@ -3,6 +3,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/backup-maintenance';
+import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -10,6 +12,7 @@ import { type AgentApi, apiPath } from '@/modules/agent-access/agent-api';
 import { checkInput, ToolError } from '@/modules/agent-access/agent-input';
 import { agentTools } from '@/modules/agent-access/agent-tools';
 import { AppsService } from '@/modules/apps/apps.service';
+import { DOCKERODE } from '@/modules/docker/docker.module';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { WidgetEntry, WidgetReview } from '@runtipi/common/schemas/widgets';
@@ -17,6 +20,7 @@ import { fromAny, fromPartial } from '@total-typescript/shoehorn';
 import type { NextFunction, Request, Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
+import { AppPlacesService } from '../app-places.service';
 import { OwnSourcesService } from '../own-sources.service';
 import { digestOf, WidgetLibraryService } from '../widget-library.service';
 import { WidgetPlacesService } from '../widget-places.service';
@@ -34,6 +38,21 @@ const written: string[] = [];
 const sources = mock<WidgetSourcesService>();
 const apps = mock<AppsService>();
 const secret = 'sk-very-secret';
+const listContainers = vi.fn();
+/** What Docker says: a container of this app, and the port it answers on. */
+const container = (urn: string, port: number, change: object = {}) => ({
+  State: 'running',
+  Labels: { 'runtipi.managed': 'true', 'runtipi.appurn': urn },
+  Ports: [{ Type: 'tcp', IP: '0.0.0.0', PrivatePort: 80, PublicPort: port }],
+  ...change,
+});
+const demoPort = () => (demo.address() as AddressInfo).port;
+const installed = (urn: string, change: object = {}): Awaited<ReturnType<AppsService['getInstalledApps']>>[number] =>
+  fromAny({
+    app: { id: 3, createdAt: 100, status: 'running', openPort: true, enableAuth: false, port: demoPort(), ...change },
+    info: { urn, name: 'Demo', available: true, dynamic_config: true },
+    metadata: {},
+  });
 
 beforeEach(async () => {
   vi.resetAllMocks();
@@ -45,13 +64,8 @@ beforeEach(async () => {
   };
   demo = http.createServer((request, response) => answer(request, response));
   await new Promise<void>((resolve) => demo.listen(0, '127.0.0.1', resolve));
-  const installed = (urn: string, status = 'running'): Awaited<ReturnType<AppsService['getInstalledApps']>>[number] =>
-    fromAny({
-      app: { status, openPort: true, port: (demo.address() as AddressInfo).port },
-      info: { urn, name: 'Demo', available: true },
-      metadata: {},
-    });
-  apps.getInstalledApps.mockResolvedValue([installed('demo:store'), installed('demo:other', 'stopped')]);
+  apps.getInstalledApps.mockResolvedValue([installed('demo:store'), installed('demo:other', { status: 'stopped' })]);
+  listContainers.mockImplementation(async () => [container('demo:store', demoPort())]);
   const config = fromPartial<ConfigurationService>({
     get: (key: string) => fromAny(key === 'directories' ? { dataDir: folder, appDir: path.resolve(import.meta.dirname, '../../../..') } : 'jwt'),
     getConfig: () => fromAny({ internalIp: '127.0.0.1', userSettings: {} }),
@@ -62,9 +76,11 @@ beforeEach(async () => {
     providers: [
       WidgetLibraryService,
       WidgetPlacesService,
+      AppPlacesService,
       OwnSourcesService,
       EncryptionService,
       { provide: WidgetSourcesService, useValue: sources },
+      { provide: DOCKERODE, useValue: { listContainers } },
       { provide: AppsService, useValue: apps },
       { provide: ConfigurationService, useValue: config },
       { provide: LoggerService, useValue: { error: log, warn: log, info: log, debug: log } },
@@ -90,7 +106,7 @@ afterEach(async () => {
 });
 
 const files = (manifest: object = {}, template = '<p>{own.price}</p>') => ({
-  'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['small'], ...manifest }),
+  'widget.json': JSON.stringify({ api: 1, id: 'rate', name: 'Rate', version: '1.0.0', sizes: ['bar'], ...manifest }),
   'template.html': template,
 });
 const source = (change: object = {}) => ({
@@ -114,10 +130,26 @@ async function call<Answer = Record<string, unknown>>(who: Who, method: string, 
 }
 const draft = async (who: Who = 'person', manifest: object = { source: source() }) =>
   (await call<{ digest: string }>(who, 'POST', '/drafts', { files: files(manifest) })).body.digest;
-const approve = (digest: string, choice: object = { app: 'demo:store', secret }, who: Who = 'person') =>
-  call<{ message?: string }>(who, 'POST', '/drafts/rate/approve', { digest, ...choice });
-const data = async (who: Who = 'guest') =>
-  (await call<{ reading: { state: string; reason?: string; values: object } }>(who, 'GET', '/own/rate/data')).body.reading;
+/** Approves what the review shows, as the dialog does. */
+const approve = async (
+  digest: string,
+  choice: { app?: string; secret?: string } = { app: 'demo:store', secret },
+  who: Who = 'person',
+  id = 'rate',
+) => {
+  const { source: shown } = (await call<WidgetReview>('person', 'GET', `/drafts/${id}`)).body;
+  const place = shown?.apps?.find(({ app }) => app === choice.app)?.place;
+  return call<{ message?: string }>(who, 'POST', `/drafts/${id}/approve`, { digest, ...(place && { place }), ...choice });
+};
+const read = async (who: Who = 'guest', id = 'rate') => {
+  const { approval } = (await call<{ approval?: string }>(who, 'GET', `/own/${id}`)).body;
+  return call<{ message?: string; reading: { state: string; reason?: string; values: object } }>(
+    who,
+    'GET',
+    `/own/${id}/data?approval=${approval ?? 'none'}`,
+  );
+};
+const data = async (who: Who = 'guest') => (await read(who)).body.reading;
 
 it('lets an AI write a draft that does nothing until a person approves exactly that draft', async () => {
   const digest = await draft('ai');
@@ -163,7 +195,9 @@ it('never shows the secret again, and never sends it to a new address', async ()
     expect((await call<WidgetReview>('person', 'GET', '/drafts/rate')).body.source).toMatchObject({ changed: true, secretKept: false });
     expect(await approve(digest, { app: 'demo:store' })).toMatchObject({ status: 400, body: { message: 'Enter "API key" for this widget.' } });
   }
-  expect((await approve(await draft(), { app: 'demo:other' })).status).toBe(400);
+  apps.getInstalledApps.mockResolvedValue([installed('demo:store'), installed('demo:other', { id: 4 })]);
+  listContainers.mockResolvedValue(['demo:store', 'demo:other'].map((urn) => container(urn, demoPort())));
+  expect(await approve(await draft(), { app: 'demo:other' })).toMatchObject({ status: 400, body: { message: 'Enter "API key" for this widget.' } });
   await call('person', 'GET', '/');
   await call('person', 'GET', '/own/rate/files');
   await call('person', 'GET', '/own/rate/files?version=draft');
@@ -191,9 +225,74 @@ it('asks only the app the person chose, and says when it is stopped or gone', as
   const digest = await draft();
   expect((await approve(digest, { app: 'passwords:store', secret })).status).toBe(400);
   expect((await approve(digest, { secret })).status).toBe(400);
-  expect((await approve(digest, { app: 'demo:other', secret })).status).toBe(201);
+  expect(await approve(digest, { app: 'demo:other', secret })).toMatchObject({
+    status: 409,
+    body: { message: 'Demo is not running. Start it to see this widget.' },
+  });
+  expect((await approve(digest)).status).toBe(201);
+  apps.getInstalledApps.mockResolvedValue([installed('demo:store', { status: 'stopped' })]);
   expect(await data()).toMatchObject({ state: 'failed', reason: 'Demo is not running. Start it to see this widget.' });
   expect(asked).not.toHaveBeenCalled();
+});
+
+it('sends the secret only to the installation and the port that were approved, and only when Docker says that they belong together', async () => {
+  const now = async (app: object, containers = [container('demo:store', demoPort())]) => {
+    await approve(await draft());
+    apps.getInstalledApps.mockResolvedValue([installed('demo:store', app)]);
+    listContainers.mockResolvedValue(containers);
+    const { state, reason } = await data();
+    apps.getInstalledApps.mockResolvedValue([installed('demo:store')]);
+    listContainers.mockResolvedValue([container('demo:store', demoPort())]);
+    return `${state}: ${reason}`;
+  };
+  const again = 'failed: Demo was installed again or has another port or sign-in than the one that was approved';
+  expect(await now({ port: 8123 }, [container('demo:store', 8123)])).toContain(again);
+  expect(await now({ id: 4 })).toContain(again);
+  expect(await now({ createdAt: 200 })).toContain(again);
+  expect(await now({ enableAuth: true })).toContain(again);
+  expect(await now({}, [container('demo:store', 8123)])).toContain('does not answer on port');
+  expect(await now({}, [container('demo:store', demoPort(), { State: 'exited' })])).toContain('does not answer on port');
+  expect(await now({}, [container('other:store', demoPort())])).toContain('does not answer on port');
+  expect(await now({}, [container('demo:store', demoPort(), { HostConfig: { NetworkMode: 'host' }, Ports: [] })])).toContain('does not answer');
+  expect(await now({ openPort: false })).toContain('The port of Demo is closed');
+  expect(asked).not.toHaveBeenCalled();
+  expect(await now({})).toBe('ready: undefined');
+  expect(asked).toHaveBeenCalledOnce();
+});
+
+it('approves only the installation that the person saw', async () => {
+  const digest = await draft();
+  const seen = (await call<WidgetReview>('person', 'GET', '/drafts/rate')).body.source?.apps?.[0]?.place;
+  apps.getInstalledApps.mockResolvedValue([installed('demo:store', { id: 9 })]);
+  expect(await approve(digest, { app: 'demo:store', secret, place: seen } as object)).toMatchObject({
+    status: 409,
+    body: { message: expect.stringContaining('changed or installed again meanwhile') },
+  });
+  expect((await call('guest', 'GET', '/own/rate')).status).toBe(404);
+});
+
+it('gives out readings only together with the approval they belong to', async () => {
+  await approve(await draft());
+  const { approval } = (await call<{ approval: string }>('guest', 'GET', '/own/rate')).body;
+  expect((await call('guest', 'GET', `/own/rate/data?approval=${approval}`)).status).toBe(200);
+  await approve(await draft('person', { version: '2.0.0', source: source() }));
+  expect((await call('guest', 'GET', `/own/rate/data?approval=${approval}`)).status).toBe(409);
+  expect((await call('guest', 'GET', '/own/rate/data')).status).toBe(409);
+  expect(await data()).toMatchObject({ state: 'ready' });
+});
+
+it('does not keep a draft with a key in its address, and refuses secrets that are too short to hide', async () => {
+  for (const change of [{ path: '/price?apikey=abcd1234' }, { app: undefined, path: undefined, address: 'https://me:pass1234@api.example.com/' }]) {
+    const answer = await call('ai', 'POST', '/drafts', { files: files({ source: source(change) }) });
+    expect(answer).toMatchObject({ status: 400, body: { message: expect.stringContaining('Nothing was saved') } });
+    expect(JSON.stringify(answer.body)).not.toMatch(/abcd1234|pass1234/);
+  }
+  expect((await call('person', 'GET', '/drafts/rate')).status).toBe(404);
+  const digest = await draft();
+  expect(await approve(digest, { app: 'demo:store', secret: '4821' })).toMatchObject({
+    status: 400,
+    body: { message: expect.stringContaining('needs at least 8 characters') },
+  });
 });
 
 it('stops asking the moment a widget is removed', async () => {
@@ -326,16 +425,42 @@ it('sends nothing for a widget that is removed while its request waits for a tur
   };
   for (const id of ['a', 'b', 'c', 'd', 'e']) {
     const saved = await call<{ digest: string }>('person', 'POST', '/drafts', { files: files({ id, source: source({ path: `/${id}` }) }) });
-    await call('person', 'POST', `/drafts/${id}/approve`, { digest: saved.body.digest, app: 'demo:store', secret });
+    await approve(saved.body.digest, { app: 'demo:store', secret }, 'person', id);
   }
-  const first = ['a', 'b', 'c', 'd'].map((id) => call('guest', 'GET', `/own/${id}/data`));
+  const first = ['a', 'b', 'c', 'd'].map((id) => read('guest', id));
   await vi.waitFor(() => expect(asked).toHaveBeenCalledTimes(4));
-  const last = call('guest', 'GET', '/own/e/data');
+  const last = read('guest', 'e');
   await new Promise((resolve) => setTimeout(resolve, 100));
   await call('person', 'DELETE', '/own/e');
   for (const response of waiting.splice(0)) response.end('{"price":1}');
   await Promise.all([...first, last]);
   expect(asked.mock.calls.flat().sort()).toEqual(['/a', '/b', '/c', '/d']);
+});
+
+it('never holds up a backup, an update or a restart, and asks nobody while one is going on', async () => {
+  await approve(await draft());
+  const response = fromPartial<Response>({ setHeader: vi.fn(), once: vi.fn() });
+  const pass = vi.fn();
+  for (const url of ['/api/widgets/own/rate/data?approval=a', '/api/widgets/sources/ai-usage'])
+    backupMaintenanceMiddleware(fromPartial({ method: 'GET', originalUrl: url }), response, pass);
+  expect(pass).toHaveBeenCalledTimes(2);
+  const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
+  try {
+    expect(await data()).toMatchObject({ state: 'failed', reason: expect.stringContaining('finishing something else first') });
+    expect(asked).not.toHaveBeenCalled();
+  } finally {
+    release();
+  }
+});
+
+it('hides log lines with an address that carried a key', () => {
+  const lines = ['GET /api?mode=queue&apikey=abcd 200', 'GET /data?appid=abcd', 'GET /v1?q=vienna&unit=c 200', 'x?authkey=abcd'];
+  expect(hideSensitiveLines(lines.join('\n')).split('\n')).toEqual([
+    '[Sensitive line hidden]',
+    '[Sensitive line hidden]',
+    'GET /v1?q=vienna&unit=c 200',
+    '[Sensitive line hidden]',
+  ]);
 });
 
 it('offers the widgets of Orbis, all without a mistake, in every size', async () => {
@@ -354,7 +479,7 @@ it('offers the widgets of Orbis, all without a mistake, in every size', async ()
     expect({ id, ok: active?.ok, builtin }).toEqual({ id, ok: true, builtin: true });
     const read = async (name: string) => fs.readFile(path.resolve(import.meta.dirname, '../../../../assets/widgets', id, name), 'utf8');
     const checked = await call<{ messages: unknown[]; preview: Record<string, string> }>('ai', 'POST', '/check', {
-      files: { 'widget.json': await read('widget.json'), 'template.html': await read('template.html'), 'widget.css': await read('widget.css') },
+      files: { 'widget.json': await read('widget.json'), 'template.html': await read('template.html') },
     });
     expect(checked.body.messages).toEqual([]);
     expect(Object.keys(checked.body.preview)).toEqual(active?.manifest?.sizes);
@@ -375,15 +500,21 @@ it('shows the use of AI tools to operators only', async () => {
 
 it('keeps the widgets of each account apart and survives a damaged file', async () => {
   const widgets = [{ key: 'abcdefgh', widget: 'clock', size: 'small' }];
-  expect((await call('person', 'PUT', '/places/home', { widgets, order: ['w:abcdefgh', 'applications'] })).status).toBe(200);
+  const save = async (name: string, content: object) => {
+    const { revisions } = (await call<{ revisions: Record<string, string> }>('person', 'GET', '/places')).body;
+    return call('person', 'PUT', `/places/${name}`, content, { 'if-match': `"${revisions[name] ?? revisions.home}"` });
+  };
+  expect((await call('person', 'PUT', '/places/home', { widgets })).status).toBe(428);
+  expect((await call('person', 'PUT', '/places/home', { widgets }, { 'if-match': '*' })).status).toBe(428);
+  expect((await save('home', { widgets, order: ['w:abcdefgh', 'applications'] })).status).toBe(200);
   expect((await call('guest', 'GET', '/places')).body).toMatchObject({ places: {} });
   expect((await call('person', 'GET', '/places')).body).toMatchObject({ places: { home: { widgets, order: ['w:abcdefgh', 'applications'] } } });
-  expect((await call('person', 'PUT', '/places/bar', { widgets })).status).toBe(400);
-  expect((await call('person', 'PUT', '/places/roof', { widgets })).status).toBe(404);
-  expect((await call('person', 'PUT', '/places/home', { widgets: [...widgets, ...widgets] })).status).toBe(400);
+  expect((await save('bar', { widgets })).status).toBe(400);
+  expect((await save('roof', { widgets })).status).toBe(404);
+  expect((await save('home', { widgets: [...widgets, ...widgets] })).status).toBe(400);
   await fs.writeFile(path.join(folder, 'state/widgets/places/1.json'), '{');
   expect((await call('person', 'GET', '/places')).body).toMatchObject({ places: {} });
-  expect((await call('person', 'PUT', '/places/bar', { widgets: [{ ...widgets[0], size: 'bar' }] })).status).toBe(200);
+  expect((await save('bar', { widgets: [{ ...widgets[0], size: 'bar' }] })).status).toBe(200);
 });
 
 it('does not let one window undo what another one placed', async () => {
@@ -429,7 +560,7 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
   };
   const text = files({ data: ['cpu.percent'] }, '<p>Processor {cpu.percent}</p>');
   expect(await use('get_widget_guide')).toMatchObject({ sources: expect.any(Array), reference: expect.stringContaining('widget.json') });
-  expect(await use('check_widget', { files: text })).toEqual({ ok: true, messages: [], preview: { small: 'Processor 23%' } });
+  expect(await use('check_widget', { files: text })).toEqual({ ok: true, messages: [], preview: { bar: 'Processor 23%' } });
   expect(await fs.readdir(path.join(folder, 'state')).catch(() => [])).toEqual([]);
 
   const own = await draft('person', {});
