@@ -146,3 +146,35 @@ body:has(.theme-shell) .desktop-search-query {
   padding: 16px 12px;
   text-align: center;
 }
+.page-window-label {
+  flex: 1;
+  min-width: 0;
+}
+.page-window-label h2 {
+  margin: 0;
+  overflow: hidden;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-window-controls {
+  display: flex;
+  flex: none;
+}
+.page-window :is([part~="menubar.item"], [part~="toolbar.button"]).shell-control {
+  white-space: nowrap;
+}
+.page-window .shell-control[part~="toolbar.button"]:disabled {
+  cursor: default;
+}
+.page-window :is([part~="toolbar.button.icon"], [part~="window.address.icon"]) :is(img, svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+[part~="window.address.icon"] {
+  width: 16px;
+  height: 16px;
+}

@@ -16,7 +16,7 @@ import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
 import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { createPictures, SmallPictures, type Icons } from './pictures';
-import { pressOf, StartItem, statusOf, type Part } from './shell-parts';
+import { pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
 import { SearchField, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
 import './shell.css';
@@ -24,10 +24,6 @@ import './shell.css';
 export type ShellProps = { workspace: PageWorkspace; windows: readonly PageWindow[]; ending: boolean };
 type Task = { id: string; title: string; icon: string; active: boolean; minimised: boolean; app?: OpenApp; press: () => void };
 
-const usesPart = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
-  nodes.some((node) => (node.type === 'part' && names.includes(node.name)) || ('children' in node && usesPart(node.children, ...names)));
-const usesSlot = (nodes: readonly TemplateNode[], name: string): boolean =>
-  nodes.some((node) => (node.type === 'slot' && node.name === name) || ('children' in node && usesSlot(node.children, name)));
 const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
   nodes.some((node) => (node.type === 'part' && names.includes(node.action ?? '')) || ('children' in node && usesAction(node.children, ...names)));
 /** Pages and apps in the order they were opened. */

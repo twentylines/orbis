@@ -2,7 +2,7 @@
  * Page styles answer to the screen. Inside a window they must answer to the window, so size queries are
  * repeated as container queries for windows and kept out of them in their original form.
  */
-const windowSelector = '.page-window *';
+const windowSelector = '.page-window-body *';
 const outside = `:where(:not(${windowSelector}))`;
 const sizeFeature =
   /^\(\s*(?:(?:min|max)-)?(?:width|height|aspect-ratio)\s*(?::|[<>=])|^\(\s*orientation\s*:|^\(\s*[\d.]+[a-z]*\s*[<>]=?\s*(?:width|height)/;

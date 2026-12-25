@@ -1,4 +1,5 @@
 import type { ViewNode } from '@runtipi/common/schemas/template-view';
+import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import type { ReactNode } from 'react';
 import { own, type TemplateHost } from '@/modules/widgets/template-view';
@@ -24,3 +25,6 @@ export function StartItem({ node, open, children }: { node: Part; open: (() => v
     </button>
   ) : null;
 }
+
+export const usesPart = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
+  nodes.some((node) => (node.type === 'part' && names.includes(node.name)) || ('children' in node && usesPart(node.children, ...names)));

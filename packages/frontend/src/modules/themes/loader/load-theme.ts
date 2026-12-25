@@ -24,7 +24,7 @@ type Arrangement = {
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended'>;
 /** What stands around the windows. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell'>;
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -144,12 +144,13 @@ export async function loadTheme(
   const twice = presentation.open === 'double-click';
   let chrome: Chrome = { text: JSON.stringify([shell, start, frame, manifest.icons, twice]), source: { asset } };
   if (before?.chrome.text === chrome.text) chrome = before.chrome;
-  else if (shell && windows) {
-    const { createThemeShell } = await import('../shell/theme-shell');
+  else if ((shell || frame) && windows) {
     const { source } = chrome;
     // The icons of categories are many and small, so they only come when they are shown.
-    const find = (path: string) => source.asset(path) ?? files.assets[path];
-    chrome.shell = createThemeShell({ shell, start, asset: find, icons: manifest.icons, twice });
+    const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
+    const [bars, frames] = await Promise.all([shell && import('../shell/theme-shell'), frame && import('../shell/window-frame')]);
+    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice });
+    if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
   const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
   let session: SessionScreens = { text: JSON.stringify(covering), source: { asset } };
@@ -204,6 +205,7 @@ export async function loadTheme(
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
         ...(chrome.shell && { shell: chrome.shell }),
+        ...(chrome.window && { window: chrome.window }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(Object.keys(sounds).length ? { sounds } : {}),

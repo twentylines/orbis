@@ -98,7 +98,7 @@ export const blockAttributes = [
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
-export const templatesToCome: readonly TemplateName[] = ['window', 'login', 'question', 'page.home', 'page.apps'];
+export const templatesToCome: readonly TemplateName[] = ['login', 'question', 'page.home', 'page.apps'];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));

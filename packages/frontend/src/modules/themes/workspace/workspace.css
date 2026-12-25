@@ -16,7 +16,6 @@
   min-height: 0;
 }
 .page-window {
-  container: orbis-window / size;
   position: fixed;
   display: flex;
   flex-direction: column;
@@ -41,8 +40,13 @@
   color: var(--desktop-chrome-ink);
   background: var(--desktop-chrome);
   border-radius: 9px 9px 0 0;
+}
+.page-window-grip {
   touch-action: none;
   user-select: none;
+}
+.page-window-place {
+  display: contents;
 }
 .page-window-title h2 {
   flex: 1;
