@@ -98,6 +98,8 @@ async function fixture(
   if (!options.unseededBind) {
     await fs.mkdir(path.join(catalogue, 'data'), { mode: 0o750 });
     await fs.writeFile(path.join(catalogue, 'data/version.template'), 'seed={{VALUE}}', { mode: 0o640 });
+    await fs.mkdir(path.join(catalogue, 'data/db'));
+    await fs.writeFile(path.join(catalogue, 'data/db/.gitkeep'), '');
   }
   if (options.links) {
     await fs.symlink('version.template', path.join(catalogue, 'data/alias'));
@@ -312,7 +314,8 @@ async function fixture(
             ? [{ Type: 'volume', Source: volume(metricsAnonymous).Mountpoint, Name: metricsAnonymous, Destination: '/hidden', RW: true }]
             : [],
         });
-      if (options.helper !== undefined)
+      if (options.helper !== undefined) {
+        Object.assign(value.Config.Labels, { 'com.docker.compose.depends_on': 'setup:service_completed_successfully:false' });
         children.set(helperId, {
           ...structuredClone(value),
           Id: helperId,
@@ -320,6 +323,7 @@ async function fixture(
           HostConfig: { RestartPolicy: { Name: 'no' } },
           Mounts: [],
         });
+      }
       if (options.fault === 'create-partial') children.delete(newId);
       if (options.fault === 'create-lost' || options.fault === 'create-partial') throw new Error('Synthetic lost create reply');
     },
@@ -614,6 +618,8 @@ it.each([false, true])('runs the real fresh install and atomic baseline with his
   expect(f.starts()).toBe(skipRun ? 0 : 1);
   expect(f.phases).toEqual(['preparing', 'pulling_images', 'publishing', ...(skipRun ? [] : ['starting']), 'verifying', 'committing']);
   expect(await fs.readFile(path.join(f.data, 'data/version'), 'utf8')).toBe('seed=prepared');
+  // PostgreSQL refuses to start in a folder that holds anything.
+  expect(await fs.readdir(path.join(f.data, 'data/db'))).toEqual([]);
   expect(await requireAppImagePinUpdate(f.pins, urn)).toBeNull();
   expect((await readAppImagePins(f.pins, { appUrn: urn, project: 'demo_store' }))?.pins.services).toEqual({ web: imageId });
 });

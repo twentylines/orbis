@@ -394,6 +394,7 @@ function translateCompose(
 
   const services: Record<string, unknown> = {};
   const packaged = new Set<string>();
+  const mounted: string[] = [];
   const volume = (mount: unknown) => {
     if (typeof mount !== 'string') reject('Umbrel long volume syntax requires an adapter.');
     const [from = '', target, options, ...extra] = expand(mount as string).split(':');
@@ -421,12 +422,12 @@ function translateCompose(
     const relative = from.slice('${APP_DATA_DIR}'.length).replace(/^\/+|\/+$/g, '');
     const [top = ''] = relative.split('/');
     if (reservedPackagePaths.has(top) || !/^\$\{APP_DATA_DIR\}\//.test(from)) reject('Uses folders of the server outside this app.');
+    mounted.push(`${relative}/`);
     if (top === 'data') return `${from}${suffix}`;
     if (files.has(`${relative}.template`)) reject('Reads a settings file that Umbrel builds from a template.');
-    // Umbrel keeps packaged files next to its own. Only data belongs to the app here, so they move below it.
-    const below = [...files.keys()].filter((name) => name === top || name.startsWith(`${top}/`));
-    if (!below.some((name) => !name.endsWith('/.gitkeep'))) return `${from}${suffix}`;
-    for (const name of below) if (name === relative || name.startsWith(`${relative}/`)) packaged.add(name);
+    // Umbrel keeps packaged files next to its own. Only data belongs to the app here, so everything else moves below it.
+    // This must not depend on the files of one version, because an update would move the folder away from its content.
+    for (const name of files.keys()) if (name === relative || name.startsWith(`${relative}/`)) packaged.add(name);
     return `\${APP_DATA_DIR}/${UMBREL_FILES}/${relative}${suffix}`;
   };
   const awaited = new Set<string>();
@@ -507,21 +508,21 @@ function translateCompose(
   for (const [name, service] of Object.entries(services) as [string, Record<string, unknown>][]) {
     const restart = String(service.restart);
     // Umbrel starts its apps itself after a reboot. Here Docker does, but not with the usual `on-failure` of these packages.
-    if (awaited.has(name)) service.restart = restart.startsWith('on-failure') ? 'on-failure' : 'no';
-    else if (name !== main && ['no', 'false'].includes(restart)) service.restart = 'no';
-    else delete service.restart;
+    if (awaited.has(name)) service.restart = /^on-failure(?::\d+)?$/.test(restart) ? restart : 'no';
+    else {
+      if (name !== main && ['no', 'false'].includes(restart)) issues.add('Starts a helper without saying what it is for.');
+      delete service.restart;
+    }
   }
   // An app that needs another one, or a script Orbis does not run, already has the reason why its values are missing.
   if (missing.size && exported && !(Array.isArray(manifest.dependencies) && manifest.dependencies.length)) {
     const [first, ...rest] = [...missing].sort();
     issues.add(`Needs ${first}${rest.length ? ` and ${rest.length} more values` : ''} from Umbrel.`);
   }
-  const mounted = Object.values(services).flatMap((service) => (isRecord(service) && Array.isArray(service.volumes) ? service.volumes : []));
   for (const [name, script] of files) {
     if (!name.startsWith('hooks/') || name.endsWith('/.gitkeep')) continue;
     const folders = umbrelPreparedFolders(script.toString('utf8'));
-    const prepared = (folder: string) =>
-      mounted.some((mount) => `${String(mount).split(':')[0]}/`.startsWith(`\${APP_DATA_DIR}/${folder}/`.replace(/\/{2,}/g, '/')));
+    const prepared = (folder: string) => mounted.some((mount) => mount.startsWith(`${folder}/`.replace(/\/{2,}/g, '/')));
     if (!folders?.every(prepared)) issues.add('Runs Umbrel setup scripts that Orbis does not run.');
   }
   return {

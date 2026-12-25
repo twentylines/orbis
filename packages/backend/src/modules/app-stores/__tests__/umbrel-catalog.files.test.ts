@@ -300,14 +300,15 @@ describe('Umbrel package translation', () => {
         web: { ...definition.services.web, restart: 'on-failure', depends_on: { setup: { condition: 'service_completed_successfully' }, db: {} } },
         db: { ...base, restart: 'on-failure' },
         setup: { ...base, restart: 'on-failure:5' },
-        migrate: { ...base, restart: 'no' },
       },
     });
     if (!result.compose) throw new Error('Expected supported Compose');
     const output = parse(new DockerComposeBuilder().getDockerCompose(result.compose, protectedForm, urn, '10.0.0.0/24'));
     const names = Object.keys(result.compose.services);
     const restart = Object.keys(output.services).map((name, index) => [names[index], output.services[name].restart]);
-    expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', db: 'unless-stopped', setup: 'on-failure', migrate: 'no' });
+    expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', db: 'unless-stopped', setup: 'on-failure:5' });
+    const lost = { ...definition.services, migrate: { ...base, restart: 'no' } };
+    expect(reasons(translate({ services: lost }))).toEqual(['Starts a helper without saying what it is for.']);
   });
   it('keeps the extra names of a container on the network of the app only', () => {
     const result = translate(web({ container_name: 'recipe-web', networks: { default: { aliases: ['recipes'] } } }));
@@ -374,8 +375,12 @@ describe('Umbrel package translation', () => {
     expect(result.files).toEqual(['nginx.conf']);
     expect(result.compose?.services.web?.volumes).toEqual([
       '${APP_DATA_DIR}/data/umbrel-files/nginx.conf:/etc/nginx.conf:ro',
-      '${APP_DATA_DIR}/cache:/cache',
+      '${APP_DATA_DIR}/data/umbrel-files/cache:/cache',
     ]);
+    // A later version that brings the first file of a folder must find what the app already saved there.
+    const later = packaged({ 'nginx.conf': 'server {}', 'cache/first': 'x' }, mounts);
+    expect(later.compose?.services.web?.volumes).toEqual(result.compose?.services.web?.volumes);
+    expect(later.files).toEqual(['cache/first', 'nginx.conf']);
     expect(packaged({ 'nginx.conf': 'changed' }, mounts).info.catalog_revision).not.toBe(result.info.catalog_revision);
     expect(reasons(packaged({ 'nginx.conf.template': '' }, mounts))).toEqual(['Reads a settings file that Umbrel builds from a template.']);
     for (const name of ['', '/', '/app.env', '/docker-compose.yml', '/hooks', '/./app.env'])
@@ -658,7 +663,7 @@ describe('Umbrel catalog integration', () => {
     await packageFiles(repository);
     await fs.promises.symlink(path.join(DATA_DIR, '.env'), path.join(repository, 'data', 'secret'));
     expect((await store.getAppInfoFromAppStore(urn))?.compatibility?.supported).toBe(false);
-    await expect(store.copyAppFromRepoToInstalled(urn)).rejects.toThrow(/symbolic/);
+    await expect(store.copyAppFromRepoToInstalled(urn)).rejects.toThrow('Its files contain links');
     await fs.promises.unlink(path.join(repository, 'umbrel-app.yml'));
     await fs.promises.symlink(path.join(DATA_DIR, '.env'), path.join(repository, 'umbrel-app.yml'));
     expect(await store.getAppInfoFromAppStore(urn)).toBeUndefined();

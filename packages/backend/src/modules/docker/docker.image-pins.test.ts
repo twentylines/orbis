@@ -658,7 +658,7 @@ describe('exact activation reconstruction after a restart', () => {
     await stage?.close();
     stage = undefined;
   });
-  async function prepared(appUrn = urn, legacy = false, restart = 'unless-stopped') {
+  async function prepared(appUrn = urn, legacy = false, helper = false) {
     const installed = path.join(root, 'installed');
     const data = path.join(root, 'data');
     await fs.mkdir(installed, { mode: 0o750 });
@@ -676,7 +676,8 @@ describe('exact activation reconstruction after a restart', () => {
       services: {
         web: {
           image: manifest,
-          restart,
+          restart: 'unless-stopped',
+          ...(helper && { depends_on: { setup: { condition: 'service_completed_successfully' } } }),
           labels: {
             'runtipi.managed': 'true',
             'runtipi.appurn': appUrn,
@@ -867,7 +868,7 @@ describe('exact activation reconstruction after a restart', () => {
     [true, 'failed', { reason: 'setup stopped with an error (exit code 1).', text: 'no database' }, '600'],
     [false, 'is not there', { reason: 'web stopped with an error (exit code 1).', text: 'broken' }, '120'],
   ] as const)('decides about a failed start with a helper=%s that %s', async (helper, _name, failure, limit) => {
-    const { local } = await prepared(urn, false, helper ? 'no' : undefined);
+    const { local } = await prepared(urn, false, helper);
     if (!stage) throw new Error('Missing stage');
     const plan = await service.prepareResumedAppUpdate(urn, stage, local);
     await stage.publishTarget();

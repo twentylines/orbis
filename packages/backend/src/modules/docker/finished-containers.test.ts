@@ -3,8 +3,8 @@ import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 import { awaitedHelpers, hasFinished, hasHelpers, helpersSettled } from './finished-containers';
 
-type Options = { service?: string; needs?: string; policy?: string; labels?: Record<string, string>; ports?: object; state?: object };
-const container = ({ service = 'setup', needs = '', policy = 'no', labels = {}, ports = {}, state = {} }: Options = {}) =>
+type Options = { service?: string; needs?: string; policy?: string; state?: object };
+const container = ({ service = 'setup', needs = '', policy = 'no', state = {} }: Options = {}) =>
   ({
     Id: service,
     Config: {
@@ -13,10 +13,9 @@ const container = ({ service = 'setup', needs = '', policy = 'no', labels = {}, 
         'com.docker.compose.service': service,
         'com.docker.compose.depends_on': needs,
         'runtipi.appurn': 'demo:store',
-        ...labels,
       },
     },
-    HostConfig: { RestartPolicy: { Name: policy }, PortBindings: ports },
+    HostConfig: { RestartPolicy: { Name: policy } },
     State: { Status: 'exited', Running: false, Paused: false, Restarting: false, Dead: false, ExitCode: 0, ...state },
   }) as unknown as Dockerode.ContainerInspectInfo;
 const up = (extra = {}) => ({ Status: 'running', Running: true, ...extra });
@@ -27,14 +26,12 @@ it('recognises only helpers that ended well and that Docker leaves alone', () =>
   const awaited = awaitedHelpers([web().Config.Labels, undefined]);
   expect([...awaited]).toEqual(['demo_store/setup']);
   const alone = new Set<string>();
-  expect(hasFinished(container(), alone)).toBe(true);
-  expect(hasFinished(container({ policy: '' }), alone)).toBe(true);
+  expect(hasFinished(container(), awaited)).toBe(true);
+  expect(hasFinished(container({ policy: '' }), awaited)).toBe(true);
   expect(hasFinished(container({ policy: 'on-failure' }), awaited)).toBe(true);
   // An app that was stopped, or that Docker did not start again after a reboot, is not a helper.
-  expect(hasFinished(container({ policy: 'on-failure' }), alone)).toBe(false);
+  for (const policy of ['', 'no', 'on-failure']) expect(hasFinished(container({ policy }), alone)).toBe(false);
   for (const policy of ['unless-stopped', 'always']) for (const set of [alone, awaited]) expect(hasFinished(container({ policy }), set)).toBe(false);
-  expect(hasFinished(container({ labels: { 'traefik.enable': 'true' } }), alone)).toBe(false);
-  expect(hasFinished(container({ ports: { '80/tcp': [{ HostPort: '80' }] } }), alone)).toBe(false);
   for (const state of [{ ExitCode: 1 }, { OOMKilled: true }, { Status: 'created' }, { Status: 'restarting', Running: true, Restarting: true }, up()])
     expect(hasFinished(container({ state }), awaited)).toBe(false);
 });
@@ -43,7 +40,7 @@ it('finds helpers in a Compose file', () => {
   const db = { restart: 'unless-stopped' };
   expect(hasHelpers({ services: { db, web: { ...db, depends_on: { db: { condition: 'service_healthy' } } } } })).toBe(false);
   expect(hasHelpers({ services: { db, web: { ...db, depends_on: { db: { condition: 'service_completed_successfully' } } } } })).toBe(true);
-  expect(hasHelpers({ services: { db, setup: { restart: 'no' } } })).toBe(true);
+  expect(hasHelpers({ services: { db, setup: { restart: 'no' } } })).toBe(false);
 });
 
 const engine = (...rounds: Dockerode.ContainerInspectInfo[][]) => {

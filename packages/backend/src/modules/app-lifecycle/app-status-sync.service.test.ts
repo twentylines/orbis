@@ -162,12 +162,17 @@ it('does not read durable jobs or individual rows for already synchronized apps 
 
 it.each([
   ['running', 'a helper that ended well', { ExitCode: 0 }, 'no', true],
+  ['stopped', 'a worker that ended and nobody waited for', { ExitCode: 0 }, 'no', true, 'setup:service_started:false'],
   ['stopped', 'a helper that failed', { ExitCode: 1 }, 'no', true],
   ['stopped', 'a part of the app that ended', { ExitCode: 0 }, 'unless-stopped', true],
   ['stopped', 'a helper of an app that was stopped', { ExitCode: 0 }, 'no', false],
-] as const)('shows an app as %s with %s', async (status, _name, state, policy, webRuns) => {
+])('shows an app as %s with %s', async (status, _name, state, policy, webRuns, needs = 'setup:service_completed_successfully:false') => {
   const labels = { 'runtipi.appurn': 'fixture:store', 'com.docker.compose.project': 'fixture_store' };
-  const web = { Id: 'web', State: webRuns ? 'running' : 'exited', Labels: { ...labels, 'com.docker.compose.service': 'web' } };
+  const web = {
+    Id: 'web',
+    State: webRuns ? 'running' : 'exited',
+    Labels: { ...labels, 'com.docker.compose.service': 'web', 'com.docker.compose.depends_on': needs },
+  };
   const setup = { Id: 'setup', State: 'exited', Labels: { ...labels, 'com.docker.compose.service': 'setup' } };
   docker.listContainers.mockResolvedValue([web, setup] as unknown as Dockerode.ContainerInfo[]);
   docker.getContainer.mockReturnValue({

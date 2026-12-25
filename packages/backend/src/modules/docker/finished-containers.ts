@@ -19,27 +19,20 @@ export function awaitedHelpers(containers: Labels[]) {
   return awaited;
 }
 
-/**
- * A helper that ended well did its work, and Docker does not start it again.
- * `on-failure` alone does not prove this. Docker also leaves such a container stopped after it was restarted itself.
- */
+/** A helper that others wait for ended well, and Docker does not start it again. Any other container that ended is missing. */
 export function hasFinished(
-  container: Pick<Dockerode.ContainerInspectInfo, 'State' | 'Config'> & Partial<Dockerode.ContainerInspectInfo>,
+  { State, Config, HostConfig }: Pick<Dockerode.ContainerInspectInfo, 'State' | 'Config'> & Partial<Dockerode.ContainerInspectInfo>,
   awaited: ReadonlySet<string>,
 ) {
-  const { State, Config, HostConfig } = container;
   if (!HostConfig || State.Status !== 'exited' || State.ExitCode !== 0 || State.Running || State.Restarting || State.Dead || State.OOMKilled)
     return false;
-  const policy = HostConfig.RestartPolicy?.Name || 'no';
-  if (awaited.has(key(Config.Labels))) return ['no', 'on-failure'].includes(policy);
-  return policy === 'no' && Config.Labels?.['traefik.enable'] !== 'true' && !Object.keys(HostConfig.PortBindings ?? {}).length;
+  return awaited.has(key(Config.Labels)) && ['no', 'on-failure'].includes(HostConfig.RestartPolicy?.Name || 'no');
 }
 
 export function hasHelpers(compose: unknown) {
   const services = isRecord(compose) && isRecord(compose.services) ? Object.values(compose.services).filter(isRecord) : [];
   return services.some(
-    ({ restart, depends_on: needs }) =>
-      !restart || restart === 'no' || (isRecord(needs) && Object.values(needs).some((item) => isRecord(item) && item.condition === COMPLETED)),
+    ({ depends_on: needs }) => isRecord(needs) && Object.values(needs).some((item) => isRecord(item) && item.condition === COMPLETED),
   );
 }
 
