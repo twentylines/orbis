@@ -1,0 +1,219 @@
+.modal-content.orbis-dialog-content.assistant-panel {
+  display: flex;
+  flex-direction: column;
+  height: 720px;
+  overflow: hidden;
+}
+@media (min-width: 481px) {
+  .modal-content.orbis-dialog-content.assistant-panel {
+    --orbis-dialog-gutter: 18px;
+  }
+}
+.assistant-panel .orbis-dialog-header[data-header-actions="true"],
+body:has(.orbis-theme) .assistant-panel .orbis-dialog-header[data-header-actions="true"] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.assistant-panel .orbis-dialog-header .orbis-dialog-close[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-surface));
+}
+.assistant-answer > *,
+.assistant-action > * {
+  min-width: 0;
+  margin: 0;
+}
+.assistant-scroll > div > * {
+  min-width: 0;
+  margin: 0;
+}
+.assistant-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.assistant-scroll > div {
+  display: grid;
+  gap: 16px;
+  padding: 0 var(--orbis-dialog-gutter) var(--orbis-dialog-gutter);
+}
+.assistant-hint,
+.assistant-looked {
+  color: var(--desktop-muted);
+}
+.assistant-question {
+  justify-self: end;
+  max-width: 85%;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--desktop-accent) 14%, var(--desktop-surface));
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.assistant-answer {
+  display: grid;
+  gap: 12px;
+}
+.assistant-looked {
+  font-size: 0.9em;
+}
+.assistant-text {
+  display: grid;
+  gap: 12px;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+.assistant-text > *,
+.assistant-text > :is(h1, h2, h3, h4, h5, h6) {
+  min-width: 0;
+  margin: 0;
+}
+.assistant-text > :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+}
+.assistant-text :is(ul, ol) {
+  padding-inline-start: 20px;
+}
+.assistant-text :is(ul, ol) {
+  display: grid;
+  gap: 4px;
+}
+.assistant-text li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.assistant-text table {
+  border-spacing: 0;
+}
+.assistant-text :is(th, td) {
+  padding: 4px 16px 4px 0;
+}
+.assistant-text thead th {
+  padding-top: 0;
+}
+.assistant-text tbody tr:last-child td {
+  padding-bottom: 0;
+}
+.assistant-action {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 14px;
+}
+.assistant-action-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.assistant-action-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.assistant-action dl {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 4px 12px;
+  color: var(--desktop-muted);
+  font-size: 0.85em;
+}
+.assistant-action dl > div {
+  display: contents;
+}
+.assistant-action dt {
+  font-weight: inherit;
+}
+.assistant-action dd {
+  max-height: 12em;
+  margin: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.orbis-dialog-content .assistant-action > .orbis-action-choices {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+.orbis-dialog-content .assistant-action > .orbis-action-choices > .btn {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+}
+.assistant-tasks {
+  color: var(--desktop-accent);
+}
+.assistant-choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.assistant-compose {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  padding: var(--orbis-dialog-gutter);
+  border-top: 1px solid var(--desktop-line);
+}
+.assistant-compose > textarea {
+  field-sizing: content;
+  min-height: 44px;
+  max-height: 180px;
+  resize: none;
+}
+.assistant-compose > .btn-icon {
+  width: 44px;
+  height: 44px;
+}
+.assistant-compose p {
+  margin: 0;
+}
+.assistant-missing {
+  align-items: center;
+}
+.assistant-program {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 8px 16px;
+}
+.assistant-program > p {
+  flex: 1 1 14rem;
+  color: var(--desktop-muted);
+  font-size: 0.9em;
+}
+.assistant-conversations {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+.assistant-conversations > :where(li) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.assistant-conversations > li > button:first-child {
+  display: grid;
+  gap: 2px;
+  min-height: 44px;
+  padding: 0;
+  color: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+}
+.assistant-conversations strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.assistant-conversations small {
+  color: var(--desktop-muted);
+}

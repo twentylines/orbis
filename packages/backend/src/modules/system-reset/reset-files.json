@@ -9,5 +9,5 @@
     "wallpapers/{id}.image.saved",
     "widgets/places/{id}.json"
   ],
-  "withAccounts": ["password-change-request", "agent-keys.json", "widgets"]
+  "withAccounts": ["password-change-request", "agent-keys.json", "assistant.json", "assistant", "widgets"]
 }

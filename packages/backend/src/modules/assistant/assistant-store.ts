@@ -1,0 +1,121 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { KeyedQueue } from '@/common/keyed-queue';
+import { absent, readPrivateFile } from '@/common/read-private-file';
+import { SHA256, UUID_V4, isRecord } from '@/common/values';
+import { writePrivateFile } from '@/common/write-private-file';
+import type { Plan } from '../agent-access/agent-effects';
+import type { AssistantConversation } from '@runtipi/common/schemas/assistant';
+
+export const maximumConversation = 1024 * 1024;
+export const maximumConversations = 50;
+
+export type SavedConversation = AssistantConversation & {
+  version: 1;
+  userId: number;
+  /** What each open suggestion would do. Only the server ever reads this. */
+  suggestions: Record<string, { tool: string; input: Record<string, unknown>; plan: Plan; era: string }>;
+};
+/** The installation that a person allowed, down to the exact file. */
+export type ChosenProgram = { id: string; sha256: string };
+type Settings = {
+  version: 1;
+  /** New each time it is switched on, and gone when it is off. A suggestion counts only in its own era. */
+  era: string | null;
+  program: string | null;
+  chosen: Record<string, ChosenProgram>;
+};
+
+const isConversation = (value: unknown): value is SavedConversation =>
+  isRecord(value) &&
+  value.version === 1 &&
+  typeof value.id === 'string' &&
+  typeof value.userId === 'number' &&
+  Array.isArray(value.messages) &&
+  isRecord(value.suggestions);
+
+/** Settings that cannot be read count as off, so they can be made again. */
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
+export class AssistantStore {
+  private readonly writes = new KeyedQueue();
+
+  constructor(private readonly state: () => string) {}
+
+  private folder = () => path.join(this.state(), 'assistant');
+  private file = (id: string) => path.join(this.folder(), `${id}.json`);
+
+  /** Waits for a write in progress, because a file that is just being replaced counts as unsafe to read. */
+  settings = () => this.writes.run('settings', () => this.load());
+
+  private async load(): Promise<Settings> {
+    const file = await readPrivateFile(path.join(this.state(), 'assistant.json'), { maximum: 4096 }).catch(absent);
+    const saved = file ? parsed(file.bytes.toString()) : null;
+    const { era, program, chosen } = isRecord(saved) ? saved : {};
+    return {
+      version: 1,
+      era: typeof era === 'string' && UUID_V4.test(era) ? era : null,
+      program: typeof program === 'string' ? program : null,
+      chosen: Object.fromEntries(
+        Object.entries(isRecord(chosen) ? chosen : {}).flatMap(([kind, one]) =>
+          isRecord(one) && typeof one.id === 'string' && typeof one.sha256 === 'string' && SHA256.test(one.sha256)
+            ? [[kind, { id: one.id, sha256: one.sha256 }]]
+            : [],
+        ),
+      ),
+    };
+  }
+
+  change(edit: (saved: Settings) => Partial<Omit<Settings, 'version'>> | null) {
+    return this.writes.run('settings', async () => {
+      const saved = await this.load();
+      const next = edit(saved);
+      if (next) await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify({ ...saved, ...next }));
+    });
+  }
+
+  /** Off with nothing chosen, whatever is in the file now. */
+  reset() {
+    const empty: Settings = { version: 1, era: null, program: null, chosen: {} };
+    return this.writes.run('settings', () => writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty)));
+  }
+
+  read(id: string, userId: number): Promise<SavedConversation | null> {
+    if (!UUID_V4.test(id)) return Promise.resolve(null);
+    return this.writes.run(id, async () => {
+      const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(absent);
+      if (!file) return null;
+      const saved: unknown = JSON.parse(file.bytes.toString());
+      return isConversation(saved) && saved.userId === userId ? saved : null;
+    });
+  }
+
+  async list(userId: number) {
+    const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
+    const ids = names.flatMap((name) => (name.endsWith('.json') ? [name.slice(0, -5)] : []));
+    const found = await Promise.all(ids.map((id) => this.read(id, userId).catch(() => null)));
+    return found
+      .filter((item) => item !== null)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(({ id, title, updatedAt }) => ({ id, title, updatedAt }));
+  }
+
+  save(conversation: SavedConversation) {
+    return this.writes.run(conversation.id, async () => {
+      await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
+      await writePrivateFile(this.file(conversation.id), JSON.stringify(conversation));
+    });
+  }
+
+  remove(id: string) {
+    return this.writes.run(id, () => fs.rm(this.file(id), { force: true }));
+  }
+
+  settled = (id: string) => this.writes.settled(id);
+}

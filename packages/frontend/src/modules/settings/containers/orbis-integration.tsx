@@ -17,9 +17,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
 import { readJson, requestJson } from '@/lib/dashboard-json';
+import { useRefusal } from '@/lib/use-refusal';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
+import { AssistantSettings } from '@/modules/assistant/assistant-settings';
 import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
-import { useTranslation } from 'react-i18next';
 import { agentClients, type AgentClientId } from './agent-clients';
 import './orbis-integration.css';
 
@@ -46,14 +47,6 @@ const appState = ({ active, expiresAt, lastUsedAt }: AgentApp) =>
     : expiresAt <= Date.now()
       ? 'Expired. Connect it again.'
       : 'Disconnected by a new password. Connect it again.';
-
-function useRefusal() {
-  const { t } = useTranslation();
-  return async (response: Response) => {
-    const body = (await response.json().catch(() => null)) as { message?: string; intlParams?: Record<string, string> } | null;
-    return new Error(body?.message ? t(body.message, body.intlParams ?? {}) : 'Orbis did not answer. Try again.');
-  };
-}
 
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState<boolean>();
@@ -257,6 +250,7 @@ export function OrbisIntegration() {
           Connect an AI app
         </Button>
       </div>
+      <AssistantSettings />
       <Dialog open={connecting} onOpenChange={(open) => (open ? setConnecting(true) : close())}>
         <DialogContent size="md" restoreFocusTo={connectButton} onInteractOutside={(event) => secret && event.preventDefault()}>
           <DialogHeader>

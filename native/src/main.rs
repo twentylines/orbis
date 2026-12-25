@@ -163,6 +163,7 @@ fn main() -> ExitCode {
         Some("host") => run_host(),
         Some("backup-work") => run_backup(&arguments[1..]),
         Some("ai-usage") => orbis::host::ai_usage::work().map_err(Into::into),
+        Some("assistant-work") => Err(orbis::host::assistant::work().into()),
         Some("network-work") => run_network(arguments.get(1).map_or("", String::as_str)),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
         _ => return ExitCode::from(cli::main(&arguments) as u8),
