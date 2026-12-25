@@ -10,13 +10,17 @@ import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { homeOrder } from './home-cards';
 import { TemplateView } from './template-view';
 import { cachedPlaces, combineReadings, useWidgetPlace } from './widget-data';
-import { readFolder } from './widget-files';
+import { decode, readFolder, starter } from './widget-files';
+import { WidgetDraftPreview } from './widget-draft-preview';
 import { WidgetLibrary } from './widget-library';
 import { sharedFields, sourceSentence, WidgetReview } from './widget-review';
 import { Widget, widgetStyle } from './widget-view';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, username: 'Alex', operator: true }, userSettings: {} }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
+vi.mock('@/modules/themes/theme-frame', () => ({
+  ThemeFrame: ({ name, children }: { name: string; children: ReactNode }) => <section aria-label={`In ${name}`}>{children}</section>,
+}));
 vi.mock('./template-actions', () => ({ useTemplateActions: () => ({ press: () => undefined, question: null }) }));
 
 const reading = (change: Partial<WidgetReading> = {}): WidgetReading => ({
@@ -63,6 +67,13 @@ beforeEach(() => {
   asked.length = 0;
   answer = () => Response.json(reading());
   vi.useFakeTimers({ shouldAdvanceTime: false });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input);
     asked.push(url);
@@ -521,4 +532,48 @@ test('moves the hands of the clock every second, and only while somebody looks',
   act(() => vi.advanceTimersByTime(5000));
   expect(hand('second')).toBe('222');
   vi.useRealTimers();
+});
+
+const xp = { id: 'daymoon', name: 'Orbis XP', withdrawn: null, look: { id: 'daymoon', url: '/look' } };
+const shown = { ok: true, messages: [], from: 'ai', digest: 'a'.repeat(64), content };
+const answers = (review: object) =>
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    asked.push(String(input));
+    return Response.json(
+      String(input).endsWith('/api/themes') ? { manage: true, problem: null, themes: [xp, { ...xp, id: 'gone', look: null }] } : review,
+    );
+  });
+
+test('a review shows the widget in every theme that can be used, without asking for data', async () => {
+  answers(shown);
+  render(page(true, <WidgetReview id="load" onEdit={() => undefined} onDone={() => undefined} />, new QueryClient()));
+  await pass(50);
+  expect(screen.getAllByRole('region', { name: /^In / }).map((frame) => frame.getAttribute('aria-label'))).toEqual(['In Orbis XP']);
+  expect(screen.getAllByText('Processor 23%')).toHaveLength(2);
+  expect(screen.getByText('The values are examples.')).toBeTruthy();
+  expect(times('/widgets/sources')).toBe(0);
+});
+
+test('a draft in a conversation is shown only as the version that was meant', async () => {
+  answers(shown);
+  const client = new QueryClient();
+  const preview = (props: object = {}) => page(true, <WidgetDraftPreview id="load" digest={'a'.repeat(64)} {...props} />, client);
+  const view = render(preview());
+  expect(screen.getByLabelText('Loading the preview')).toBeTruthy();
+  await pass(50);
+  expect(screen.getByText('Processor 23%')).toBeTruthy();
+  expect(screen.queryByRole('region', { name: /^In / })).toBeNull();
+  view.rerender(preview({ theme: 'daymoon' }));
+  expect(screen.getByRole('region', { name: 'In Orbis XP' })).toBeTruthy();
+  view.rerender(preview({ theme: 'gone' }));
+  expect(screen.getByText('This theme is no longer installed.')).toBeTruthy();
+  view.rerender(preview({ digest: 'b'.repeat(64) }));
+  await pass(50);
+  expect(screen.queryByText('Processor 23%')).toBeNull();
+  expect(screen.getByText(/This draft was changed since/)).toBeTruthy();
+});
+
+test('a new widget starts without a mistake', () => {
+  expect(checkFolder(starter())).toMatchObject({ ok: true, messages: [] });
+  expect(decode(starter().get('template.html'))).toContain('widget.header');
 });

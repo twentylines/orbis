@@ -41,10 +41,12 @@ export type Tone = (typeof toneNames)[number];
 /** Something written down, or the {value} that holds it. */
 type Known<Written> = Written | { value: string };
 export const markedEntries = ['first', 'last', 'lowest', 'highest', 'now'] as const;
+/** The logo of one app, by its id. */
+export type AppIcon = `app:${string}`;
 /** What a widget says about a block. How it looks is up to Orbis and the theme. */
 export type Block = {
   kind?: StateName;
-  icon?: Known<WidgetIcon>;
+  icon?: Known<WidgetIcon | AppIcon>;
   tint?: Known<WidgetTint>;
   tone?: Known<Tone>;
   /** The most serious one that holds counts. */
@@ -384,8 +386,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           if (written) block[name] = readText(written, entry, name === 'label' ? block.items : undefined);
           break;
         case 'icon': {
-          const found = value ? field(entry, value, ['image'], 'a picture') : choose(entry, widgetIcons);
-          if (found) block.icon = value ? { value: found } : (found as WidgetIcon);
+          const found = value
+            ? field(entry, value, ['image'], 'a picture')
+            : /^app:[a-z0-9][\w.-]{0,99}:[a-z0-9][\w.-]{0,99}$/.test(written)
+              ? (written as AppIcon)
+              : choose(entry, widgetIcons);
+          if (found) block.icon = value ? { value: found } : (found as WidgetIcon | AppIcon);
           break;
         }
         case 'tint': {

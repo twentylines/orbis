@@ -111,6 +111,57 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
   outline: 1px solid var(--desktop-line);
   outline-offset: -1px;
 }
+.widget-preview figcaption strong {
+  color: var(--desktop-negative);
+  font-weight: 600;
+}
+.widget-themes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 16px;
+}
+.widget-themes > figure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+.widget-themes > figure > figcaption {
+  font-weight: 600;
+}
+/* On the wallpaper of a theme only what is wrong needs words, and those need a ground. */
+html[data-orbis-frame] .widget-preview figcaption:not(:has(strong)) {
+  display: none;
+}
+html[data-orbis-frame] .widget-preview figcaption {
+  justify-self: start;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+html[data-orbis-frame] .widget-preview :is(figcaption, .widget-preview-bar) {
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+}
+.widget-draft {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.widget-draft figcaption {
+  display: none;
+}
+.widget-draft > .widget-message {
+  margin: 0;
+  font-size: 0.8125rem;
+}
+.widget-draft-loading {
+  display: block;
+  block-size: min(230px, 48cqi);
+  border-radius: 26px;
+}
 .widget-preview-bar {
   display: flex;
   align-items: center;

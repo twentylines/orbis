@@ -23,8 +23,10 @@ import { AppsService } from '@/modules/apps/apps.service';
 import { AppPlacesService } from '@/modules/widgets/app-places.service';
 import { OwnSourcesService } from '@/modules/widgets/own-sources.service';
 import { WidgetLibraryService } from '@/modules/widgets/widget-library.service';
+import { orbisLook } from '@runtipi/common/schemas/widget-looks';
 import { WidgetPlacesService } from '@/modules/widgets/widget-places.service';
 import { WidgetSourcesService } from '@/modules/widgets/widget-sources.service';
+import { WidgetThemesService } from '@/modules/widgets/widget-themes.service';
 import { WidgetsController } from '@/modules/widgets/widgets.controller';
 import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -203,6 +205,7 @@ beforeEach(async () => {
       OwnSourcesService,
       EncryptionService,
       { provide: WidgetSourcesService, useValue: mock<WidgetSourcesService>() },
+      { provide: WidgetThemesService, useValue: { looks: async () => [{ ...orbisLook, active: true, about: '' }] } },
       { provide: AppsService, useValue: mock<AppsService>() },
       { provide: SSEService, useValue: { shutdownEvents: () => NEVER } },
       { provide: CacheService, useValue: cache },
@@ -446,8 +449,9 @@ it('saves a widget only as a draft, and asks before it replaces the draft of a p
     const guide = await use(key, 'get_widget_guide');
     tried.push(guide.error, guide.text.includes('Cut off here'));
     await use(key, 'save_widget_draft', { files: { 'widget.json': 'nothing', 'template.html': '' } });
-    await use(key, 'save_widget_draft', { files: widget('one') });
-    const { digest } = JSON.parse((await use(key, 'save_widget_draft', { files: widget('two') })).text) as { digest: string };
+    const saved = async (input: object) => JSON.parse((await use(key, 'save_widget_draft', input)).text) as { digest: string };
+    const { digest: continues } = await saved({ files: widget('one') });
+    const { digest } = await saved({ files: widget('two'), continues });
     tried.push((await widgets('POST', '/drafts/hello/approve', { digest }, { authorization: `Bearer ${key}` })).status);
     say({ text: 'It is ready to review.' });
     say({ done: true });
