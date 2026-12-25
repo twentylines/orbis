@@ -1,7 +1,18 @@
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { DesktopPreferencesService } from '@/modules/desktop-preferences/desktop-preferences.service';
-import { BadRequestException, type CanActivate, Controller, type MessageEvent, Query, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  type CanActivate,
+  Controller,
+  ForbiddenException,
+  type MessageEvent,
+  Query,
+  Req,
+  Res,
+  Sse,
+  UseGuards,
+} from '@nestjs/common';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
 import { defer, EMPTY, finalize, map, merge, Observable } from 'rxjs';
@@ -23,6 +34,14 @@ const validateLogQuery = (validate: (query: unknown) => unknown): CanActivate =>
     return true;
   },
 });
+
+/** Logs can hold anything that an app prints. */
+const requireOperator: CanActivate = {
+  canActivate(context) {
+    if (context.switchToHttp().getRequest<Request>().user?.operator !== true) throw new ForbiddenException('An operator account is required.');
+    return true;
+  },
+};
 
 const prepareTransport: CanActivate = {
   canActivate(context) {
@@ -82,7 +101,7 @@ export class SSEController {
   }
 
   @Sse('app-logs')
-  @UseGuards(validateLogQuery(streamAppQuerySchema))
+  @UseGuards(requireOperator, validateLogQuery(streamAppQuerySchema))
   async appLogsEvents(
     @Req() request: Request,
     @Query() query: StreamAppLogsQueryDto,
@@ -94,7 +113,7 @@ export class SSEController {
   }
 
   @Sse('runtipi-logs')
-  @UseGuards(validateLogQuery(streamRuntipiQuerySchema))
+  @UseGuards(requireOperator, validateLogQuery(streamRuntipiQuerySchema))
   async runtipiLogsEvents(
     @Req() request: Request,
     @Query() query: StreamRuntipiLogsQueryDto,

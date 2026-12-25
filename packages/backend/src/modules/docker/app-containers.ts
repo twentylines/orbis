@@ -1,6 +1,8 @@
 import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
 
+const status = (error: unknown) => (error as { statusCode?: number } | null)?.statusCode;
+
 export const appResourceFilters = (appUrn: AppUrn) => ({ label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] });
 
 /** A Compose project of the user can have the same name as an app, so containers have to prove whose they are.
@@ -17,4 +19,29 @@ export async function appContainers(docker: Dockerode, appUrn: AppUrn, abortSign
     (one) => labelled(one) || (!one.Labels?.['runtipi.appurn'] && (folders.has(folder(one)) || folder(one).endsWith(`/apps/${store}/${name}`))),
   );
   return { own, shared: own.length < all.length };
+}
+
+/** Without Compose, for an app whose files cannot tell which containers it has. */
+export async function stopAppContainers(docker: Dockerode, appUrn: AppUrn) {
+  for (const { Id, State } of (await appContainers(docker, appUrn)).own) {
+    const container = docker.getContainer(Id);
+    if (State === 'paused') await container.unpause().catch(() => undefined);
+    await container.stop({ t: 30 }).catch((error: unknown) => {
+      if (status(error) !== 304 && status(error) !== 404) throw error;
+    });
+  }
+  const running = (await appContainers(docker, appUrn)).own.filter(({ State }) => ['running', 'paused', 'restarting'].includes(State));
+  if (running.length) throw new Error('Docker did not stop all containers of this app. Try again.');
+}
+
+/** Their volumes stay. */
+export async function removeAppContainers(docker: Dockerode, appUrn: AppUrn) {
+  for (const { Id } of (await appContainers(docker, appUrn)).own)
+    await docker
+      .getContainer(Id)
+      .remove({ force: true })
+      .catch((error: unknown) => {
+        if (status(error) !== 404) throw error;
+      });
+  if ((await appContainers(docker, appUrn)).own.length) throw new Error('Docker did not remove all containers of this app. Try again.');
 }

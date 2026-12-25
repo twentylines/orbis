@@ -1,3 +1,4 @@
+import { syncDirectory, syncFile } from '@/common/sync-directory';
 import { absent } from '@/common/read-private-file';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -66,6 +67,7 @@ export class BackupManager implements OnModuleInit {
   }
 
   public getPendingRestores = () => this.restoreTransaction.pendingApps();
+  public discardRestore = (appUrn: AppUrn) => this.restoreTransaction.discard(appUrn);
   public hasPendingOrbisRestore = (appUrn: AppUrn) => this.restoreTransaction.isPending(appUrn);
 
   public async getRuntipiRecoveries() {
@@ -190,7 +192,14 @@ export class BackupManager implements OnModuleInit {
     };
   }
 
-  public backupApp = async (appUrn: AppUrn, snapshotReady?: () => Promise<void>, job?: AppJobContext) => {
+  public backupApp = async (
+    appUrn: AppUrn,
+    snapshotReady?: () => Promise<void>,
+    job?: AppJobContext,
+    naming?: (filename: string) => Promise<void>,
+    /** What the data went through, if the database does not say it yet. */
+    knownLedger?: AppMigrationLedger,
+  ) => {
     job?.check();
     if (await this.hasPendingRestore(appUrn)) throw new Error('Recover the interrupted restore before creating another backup');
     const { appName, appStoreId, backupDir, userConfigDir } = this.getBackupPaths(appUrn);
@@ -231,7 +240,7 @@ export class BackupManager implements OnModuleInit {
 
       const app = await this.appsRepository.getAppByUrn(appUrn);
       if (app) {
-        const ledger = appMigrationLedgerSchema.assert(await this.appsRepository.getMigrationLedger(app.id));
+        const ledger = appMigrationLedgerSchema.assert(knownLedger ?? (await this.appsRepository.getMigrationLedger(app.id)));
         // Runtipi refuses an archive with anything it does not know, so this is its own file.
         const saved: typeof runtipiLedgerSchema.infer = { version: 1, initialized: ledger.baselined, migrationIds: ledger.migrationIds };
         await fs.promises.writeFile(path.join(contentDir, runtipiLedgerFile), JSON.stringify(saved), { flag: 'wx', mode: 0o600 });
@@ -269,9 +278,14 @@ export class BackupManager implements OnModuleInit {
       }
       job?.check();
       this.validateRestoreArchiveEntries(await this.archiveManager.listTarGz(pendingPath, job?.signal));
-      const { backupPath } = this.getBackupFilePath(appUrn, `${backupName}.tar.gz`);
+      const { backupPath, sanitizedFilename } = this.getBackupFilePath(appUrn, `${backupName}.tar.gz`);
       await job?.seal();
+      // What this backup saves may be removed right after it.
+      await syncFile(pendingPath);
+      await naming?.(sanitizedFilename);
       await fs.promises.rename(pendingPath, backupPath);
+      // Up to the data directory, because these folders can be new as well.
+      for (const directory of ['.', '..', '../..', '../../..']) await syncDirectory(path.join(backupDir, directory));
 
       this.logger.info('Backup completed!');
     } finally {

@@ -66,9 +66,9 @@ describe('paired app installation', () => {
 
   it('reports installation status without returning saved configuration', async () => {
     const f = fixture();
-    f.apps.getAppByUrn.mockResolvedValue(createMockApp({ config: { PASSWORD: 'saved-secret' } }));
+    f.apps.getAppByUrn.mockResolvedValue(createMockApp({ status: 'installing', config: { PASSWORD: 'saved-secret' } }));
     const result = await f.service.context({ urn: 'tools:target-store' });
-    expect(result.installed).toBe(true);
+    expect(result).toMatchObject({ installed: true, status: 'installing' });
     expect(JSON.stringify(result)).not.toContain('saved-secret');
   });
 

@@ -171,7 +171,7 @@ describe('update delivery replay', () => {
     expect(execute).not.toHaveBeenCalled();
     expect(backups.hasPendingRestore).toHaveBeenCalledExactlyOnceWith(appUrn);
     expect(factory.resumeUpdate).toHaveBeenCalledExactlyOnceWith(data);
-    expect(reply).toHaveBeenCalledWith({ success: false, message: 'This update was interrupted. Review the app before starting a new update.' });
+    expect(reply).toHaveBeenCalledWith({ success: false, message: 'The update was cut off, and Orbis could not continue it.' });
     expect((await tasks.read()).tasks[0]?.status).toBe('interrupted');
   });
 

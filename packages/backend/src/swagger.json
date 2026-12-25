@@ -2151,6 +2151,74 @@
         ]
       }
     },
+    "/api/app-lifecycle/{urn}/unfinished-update": {
+      "get": {
+        "operationId": "appLifecycleGetUnfinishedUpdate",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnfinishedUpdateDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      },
+      "post": {
+        "operationId": "appLifecycleFinishUpdate",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishUpdateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleRequestDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      }
+    },
     "/api/app-lifecycle/{urn}/update-config": {
       "patch": {
         "operationId": "updateAppSettings",
@@ -9133,6 +9201,149 @@
         },
         "required": [
           "performBackup"
+        ]
+      },
+      "UnfinishedUpdateDto": {
+        "type": "object",
+        "properties": {
+          "unfinished": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "back": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keepsVolumes": {
+                            "type": "boolean"
+                          },
+                          "snapshot": {
+                            "type": "string"
+                          },
+                          "withData": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "keepsVolumes",
+                          "withData"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "keep": {
+                    "type": "boolean"
+                  },
+                  "requestId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "a UUID",
+                        "format": "uuid",
+                        "pattern": "[\\da-f]{8}-[\\da-f]{4}-[1-8][\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}"
+                      },
+                      {
+                        "const": "00000000-0000-0000-0000-000000000000",
+                        "description": "a UUID",
+                        "format": "uuid"
+                      },
+                      {
+                        "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                        "description": "a UUID",
+                        "format": "uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "back",
+                  "keep",
+                  "requestId"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "unfinished"
+        ]
+      },
+      "FinishUpdateBody": {
+        "type": "object",
+        "properties": {
+          "back": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "keepsVolumes": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "withData": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "keepsVolumes",
+                  "withData"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "back",
+              "keep"
+            ]
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "a UUID",
+                "format": "uuid",
+                "pattern": "[\\da-f]{8}-[\\da-f]{4}-[1-8][\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}"
+              },
+              {
+                "const": "00000000-0000-0000-0000-000000000000",
+                "description": "a UUID",
+                "format": "uuid"
+              },
+              {
+                "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "description": "a UUID",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "choice",
+          "requestId"
         ]
       },
       "LinksDto": {

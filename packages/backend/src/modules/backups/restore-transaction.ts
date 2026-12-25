@@ -40,6 +40,8 @@ type RestoreMigration = typeof restoreMigrationSchema.infer;
 type Locations = Record<Group, string>;
 type Sources = Record<Group, string | null> & Pick<Journal, 'migration' | 'tipiVersion'>;
 
+const workspaceId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
 const stat = async (file: string) => fs.promises.lstat(file).catch(absent);
 
 const requireDirectory = async (directory: string) => {
@@ -220,7 +222,7 @@ export class RestoreTransaction {
       record?.version !== 1 ||
       record.appUrn !== appUrn ||
       typeof record.id !== 'string' ||
-      !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(record.id) ||
+      !workspaceId.test(record.id) ||
       !['preparing', 'swapping', 'committed'].includes(record.phase) ||
       !Array.isArray(record.entries) ||
       record.entries.length !== groups.length ||
@@ -333,6 +335,38 @@ export class RestoreTransaction {
     this.active.add(appUrn);
     try {
       return await this.recoverUnlocked(appUrn, restore);
+    } finally {
+      this.active.delete(appUrn);
+    }
+  }
+
+  /** Only for an app that is completely removed: until then `previous` can be the only copy of its data. The journal can be what is unreadable, so it is not asked. */
+  public async discard(appUrn: AppUrn) {
+    if (this.active.has(appUrn)) throw new Error('An app restore is already in progress');
+    this.active.add(appUrn);
+    try {
+      const directory = this.directory(appUrn);
+      if (!(await stat(directory))?.isDirectory()) return;
+      for (const target of Object.values(this.locations(appUrn))) {
+        const parent = path.dirname(target);
+        const prefix = `.${path.basename(target)}.orbis-restore-`;
+        for (const entry of await fs.promises
+          .readdir(parent, { withFileTypes: true })
+          .catch(absent)
+          .then((found) => found ?? [])) {
+          if (!entry.isDirectory() || !entry.name.startsWith(prefix) || !workspaceId.test(entry.name.slice(prefix.length))) continue;
+          const workspace = path.join(parent, entry.name);
+          try {
+            await this.checkMounts(workspace);
+            await fs.promises.rm(workspace, { recursive: true });
+            await syncDirectory(parent);
+          } catch (error) {
+            this.logger.warn(`${appUrn} was removed, but ${workspace} could not be. Remove it yourself once nothing uses it.`, error);
+          }
+        }
+      }
+      await fs.promises.rm(directory, { recursive: true });
+      await syncDirectory(this.root());
     } finally {
       this.active.delete(appUrn);
     }

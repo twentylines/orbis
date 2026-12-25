@@ -27,9 +27,17 @@ type InstallContext = {
   repository?: string;
   sources?: AppSourceEntry[];
   installed: boolean;
+  /** Older servers do not tell it. */
+  status?: string;
   settings: InstallSettings;
 };
 type AcceptedInstall = { accepted: true; urn: string; requestId: string; followed?: true; message?: string } | { accepted: false; message: string };
+
+function whyNotAgain(status: string | undefined, server: string) {
+  if (status === 'installing') return `This app is being installed on ${server} right now.`;
+  if (status === 'uninstalling') return `This app is being removed from ${server}. You can install it again when that is done.`;
+  return `This app is already installed on ${server}. Choose another server to install a separate copy.`;
+}
 
 export function ClusterInstallDialog({
   urn: listedUrn,
@@ -203,7 +211,7 @@ export function ClusterInstallDialog({
                 cluster.data?.role === 'member' ? (
                   <p>Install apps from the cluster’s admin server.</p>
                 ) : installedThere ? (
-                  <p>This app is already installed on {targetName}. Choose another server to install a separate copy.</p>
+                  <p>{whyNotAgain(context?.status, targetName)}</p>
                 ) : context && !catalogueInstallAllowed(context.info) ? (
                   <p>
                     This app is not available for installation on {targetName}. {context.info.compatibility?.reasons.join(' ')}

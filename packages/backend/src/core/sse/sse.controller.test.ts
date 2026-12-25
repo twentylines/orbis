@@ -46,7 +46,8 @@ describe('SSEController log query validation', () => {
 
     app = moduleRef.createNestApplication();
     app.use(((req, _res, next) => {
-      if (req.headers.authorization === 'Bearer test') req.user = { id: 1 };
+      if (req.headers.authorization === 'Bearer test') req.user = { id: 1, operator: true };
+      if (req.headers.authorization === 'Bearer guest') req.user = { id: 2, operator: false };
       next();
     }) as NestMiddleware['use']);
     await app.init();
@@ -235,6 +236,13 @@ describe('SSEController log query validation', () => {
     expect(response.headers['content-type']).toContain('application/json');
     expect(service.getLogStreamObservable).not.toHaveBeenCalled();
     expect(service.getTopicObservable).not.toHaveBeenCalled();
+  });
+
+  it.each(['/sse/app-logs?appUrn=media:test', '/sse/runtipi-logs'])('gives %s to operators only', async (path) => {
+    const response = await request(app.getHttpServer()).get(path).set('Authorization', 'Bearer guest').timeout(3000);
+    expect(response.status).toBe(403);
+    expect(response.headers['content-type']).toContain('application/json');
+    expect(service.getLogStreamObservable).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -70,6 +70,17 @@ const createFixture = () => {
 };
 
 describe('InstallAppHandler backup retention', () => {
+  it.each([
+    ['installing', 'Wait for the current app install to finish.'],
+    ['uninstalling', 'This app is being removed.'],
+    ['running', 'This app is already installed.'],
+  ] as const)('says why a new-only install does not fit an app that is %s', async (status, reason) => {
+    const fixture = createFixture();
+    fixture.appRepository.getAppByUrn.mockResolvedValue(createMockApp({ status }));
+    await expect(fixture.handler.execute(appUrn, { form: {}, requireNew: true })).rejects.toThrow(reason);
+    expect(fixture.appRepository.createApp).not.toHaveBeenCalled();
+  });
+
   it('rejects a new-only install without changing or starting the existing app', async () => {
     const fixture = createFixture();
     const existing = createMockApp({ id: 19, config: { SECRET: 'saved' }, port: 18992 });
