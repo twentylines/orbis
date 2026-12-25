@@ -54,7 +54,7 @@ export function GpuReadings({
           return (
             <article className="monitor-gpu-card" key={gpu.id}>
               <header>
-                <span className="monitor-resource-eyebrow">GPU {index}</span>
+                <span className="monitor-resource-eyebrow">GPU {index + 1}</span>
                 <h3>{gpu.label}</h3>
                 {compact ? null : <p>{[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}</p>}
               </header>
@@ -77,7 +77,11 @@ export function GpuReadings({
               {!compact && gpu.note ? <p className="monitor-resource-note">{gpu.note}</p> : null}
               {renderLiveChart?.(gpu)}
               {reported && !renderLiveChart ? <meter min={0} max={100} value={utilisation} aria-label={`${gpu.label} utilisation`} /> : null}
-              {!compact && memory !== null ? <meter min={0} max={100} value={memory} aria-label={`${gpu.label} memory usage`} /> : null}
+              {!compact && memory !== null ? (
+                <div className="workspace-meter" aria-hidden="true">
+                  <span style={{ width: `${memory}%` }} />
+                </div>
+              ) : null}
             </article>
           );
         })}

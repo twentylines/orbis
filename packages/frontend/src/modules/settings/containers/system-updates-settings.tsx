@@ -64,7 +64,7 @@ export function SystemUpdatesSettings() {
           <AutosavedSettingSwitch label="Update system packages automatically" toggle={toggle} />
           {savedTime ? null : <p>Set an update time before enabling automatic system updates.</p>}
           {independent ? null : <p role="note">Update Orbis to configure a separate system update schedule.</p>}
-          {status.data?.pauseReason ? <p>{status.data.pauseReason}</p> : null}
+          {status.data.pauseReason && status.data.pauseReason !== status.data.lastAttempt?.message ? <p>{status.data.pauseReason}</p> : null}
           {status.data?.lastAttempt ? <p>Last system check: {status.data.lastAttempt.message ?? status.data.lastAttempt.state}</p> : null}
           {status.data?.available === false ? <p role="alert">{status.data.reason}</p> : null}
           {timeSave.error ? (

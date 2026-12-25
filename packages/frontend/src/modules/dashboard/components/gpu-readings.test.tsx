@@ -34,6 +34,8 @@ test('a card without readings says why instead of showing empty rows', () => {
   const html = renderToStaticMarkup(<GpuReadings data={{ ...data, gpus: [gpu, asleep] }} />);
   expect(html.match(/<dt>Utilisation/g)).toHaveLength(1);
   expect(html).toContain('Asleep to save power.');
+  expect(html).toContain('GPU 1<');
+  expect(html).toContain('GPU 2<');
 });
 
 test('stale GPU evidence stays labelled and Home links to the GPU performance view', () => {
