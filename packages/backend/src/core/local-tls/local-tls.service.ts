@@ -187,17 +187,18 @@ export class LocalTlsService {
   }
 
   private async restore(folder: string, stage: string, originals: string[]) {
+    const keep = () => fs.rename(stage, path.join(folder, `kept${path.basename(stage)}`));
+    // Devices may already trust the root that is there. The server's own certificate is made again if it has to be.
+    if (await this.selectRoot(folder)) return keep();
     const complete = async (cert: string, key: string) =>
       !originals.some((name) => name === cert || name === key) || Boolean(await this.readPair(stage, cert, key));
     if (!(await complete('ca.pem.backup', 'ca-key.pem.backup')) || !(await complete('cert.pem.backup', 'key.pem.backup'))) {
-      // They were still being copied, so nothing had been replaced yet.
-      await fs.rename(stage, path.join(folder, `kept${path.basename(stage)}`));
-      return;
+      return keep();
     }
     const again = await fs.mkdtemp(path.join(folder, STAGE));
     for (const name of originals) await fs.copyFile(path.join(stage, name), path.join(again, name.slice(0, -'.backup'.length)));
     await this.install(folder, again);
-    await fs.rm(stage, { recursive: true, force: true });
+    await keep();
   }
 
   private async readPair(folder: string, certName: string, keyName: string) {

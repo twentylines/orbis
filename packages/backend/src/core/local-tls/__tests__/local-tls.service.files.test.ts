@@ -332,27 +332,56 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('install it on clients'));
   });
 
-  it.each([0, 1, 2, 3, 4])('puts the originals back that an earlier version left behind after replacing %i files', async (replaced) => {
-    const original = await legacy();
+  const names = ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'];
+  const leftByEarlier = async () => {
     const stage = path.join(folder, '.local-tls-earlier');
     await fs.mkdir(stage);
-    for (const name of ['cert.pem', 'key.pem']) await fs.copyFile(path.join(folder, name), path.join(stage, `${name}.backup`));
-    const other = path.join(dataDir, 'other');
-    await fs.mkdir(other);
-    for (const [cert, key] of [
-      ['ca.pem', 'ca-key.pem'],
-      ['cert.pem', 'key.pem'],
-    ] as const)
-      await openssl('openssl', [
-        ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-subj', '/CN=other.lan', '-addext', 'basicConstraints=critical,CA:TRUE'],
-        ...['-keyout', path.join(other, key), '-out', path.join(other, cert)],
-      ]);
-    for (const name of ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'].slice(0, replaced))
-      await fs.rename(path.join(other, name), path.join(folder, name));
-    await service.ensure('new.lan');
-    expect(await read('ca.pem')).toBe(original);
+    for (const name of await fs.readdir(folder))
+      if (names.includes(name)) await fs.copyFile(path.join(folder, name), path.join(stage, `${name}.backup`));
+  };
+  const works = async (root: string) => {
+    expect(await read('ca.pem')).toBe(root);
     expect((await cert('cert.pem')).checkPrivateKey(createPrivateKey(await read('key.pem')))).toBe(true);
-    expect((await fs.readdir(folder)).sort()).toEqual(['ca-key.pem', 'ca.pem', 'cert.pem', 'key.pem']);
+    expect((await cert('cert.pem')).subjectAltName).toBe('DNS:new.lan, DNS:*.new.lan');
+    expect((await fs.readdir(folder)).filter((name) => name.startsWith('.'))).toEqual([]);
+  };
+
+  it.each([0, 1, 2, 3, 4])('goes on with the same root after an earlier version replaced %i files and was cut off', async (replaced) => {
+    const original = await legacy();
+    const later = path.join(dataDir, 'later');
+    await fs.cp(folder, later, { recursive: true });
+    await leftByEarlier();
+    const real = folder;
+    const made = mock<ConfigurationService>();
+    made.get.mockReturnValue({ dataDir: path.join(dataDir, 'made') } as never);
+    await fs.mkdir(path.join(dataDir, 'made', 'traefik'), { recursive: true });
+    await fs.rename(later, path.join(dataDir, 'made', 'traefik', 'tls'));
+    await new LocalTlsService(made, new FilesystemService(logger), logger).ensure('new.lan');
+    for (const name of names.slice(0, replaced)) await fs.copyFile(path.join(dataDir, 'made', 'traefik', 'tls', name), path.join(real, name));
+    await service.ensure('new.lan');
+    await works(original);
+  });
+
+  it('never replaces a root that works by the one an earlier version put aside', async () => {
+    await legacy();
+    await leftByEarlier();
+    for (const name of ['cert.pem', 'key.pem']) await fs.rm(path.join(folder, name));
+    const stage = path.join(folder, '.local-tls-earlier');
+    await fs.rename(stage, path.join(dataDir, 'aside'));
+    await service.ensure('new.lan');
+    const trusted = await read('ca.pem');
+    await fs.rename(path.join(dataDir, 'aside'), stage);
+    await service.ensure('new.lan');
+    await works(trusted);
+    expect(await fs.readdir(path.join(folder, 'kept.local-tls-earlier'))).toEqual(['cert.pem.backup', 'key.pem.backup']);
+  });
+
+  it('brings the root back that an earlier version put aside if none is left that works', async () => {
+    const original = await legacy();
+    await leftByEarlier();
+    for (const name of ['cert.pem', 'key.pem']) await fs.writeFile(path.join(folder, name), '');
+    await service.ensure('new.lan');
+    await works(original);
   });
 
   it('is not blocked by originals that were only half copied, and deletes none of them', async () => {
