@@ -368,4 +368,70 @@ describe('Restore transaction real filesystem and process interruptions', () => 
     expect(await fs.promises.readFile(path.join(root, 'unrelated'), 'utf8')).toBe('untouched');
     expect(await transaction.pendingApps()).toEqual([urn]);
   }, 15000);
+
+  describe('once the app itself is removed', () => {
+    const removeApp = () => Promise.all(groups.map((name) => fs.promises.rm(locations[name], { recursive: true, force: true })));
+    const left = async () => {
+      const names = await Promise.all(groups.map((name) => fs.promises.readdir(path.dirname(locations[name]))));
+      return names.flat().filter((name) => name !== 'demo');
+    };
+
+    it.each([...points, 'unreadable'])(
+      'leaves nothing of a restore that was cut off at %s',
+      async (boundary) => {
+        await interrupt(boundary === 'unreadable' ? 'old-app' : boundary);
+        if (boundary === 'unreadable') await fs.promises.writeFile(path.join(journalRoot(), urn, 'journal.json'), '{');
+        transaction = makeTransaction();
+        await removeApp();
+        await transaction.discard(urn);
+        expect([await left(), await transaction.pendingApps()]).toEqual([[], []]);
+        await transaction.discard(urn);
+      },
+      15000,
+    );
+
+    it('keeps the last copy of the data until then, so that it can still be recovered', async () => {
+      await interrupt('old-app-data');
+      transaction = makeTransaction();
+      await expect(fs.promises.lstat(locations['app-data'])).rejects.toMatchObject({ code: 'ENOENT' });
+      await fs.promises.rm(locations['user-config'], { recursive: true });
+      await expect(transaction.recover(urn)).rejects.toThrow('missing');
+      await fs.promises.mkdir(locations['user-config']);
+      await fs.promises.writeFile(path.join(locations['user-config'], 'record'), 'old-user-config');
+      await transaction.recover(urn);
+      await expectFiles('old');
+    }, 15000);
+
+    it('keeps what something still mounts, and frees the app anyway', async () => {
+      await interrupt('old-app');
+      const mounted = (directory: string) =>
+        directory.startsWith(path.dirname(locations.app) + path.sep) ? Promise.reject(new Error('Still mounted')) : Promise.resolve();
+      transaction = new RestoreTransaction(
+        filesystem,
+        { warn: vi.fn() } as unknown as LoggerService,
+        journalRoot,
+        () => locations,
+        undefined,
+        mounted,
+      );
+      await removeApp();
+      await transaction.discard(urn);
+      expect(await left()).toEqual([expect.stringMatching(/^\.demo\.orbis-restore-/)]);
+      expect(await transaction.isPending(urn)).toBe(false);
+    }, 15000);
+
+    it('touches nothing that only looks alike', async () => {
+      await interrupt('old-app');
+      const id = '00000000-0000-4000-8000-000000000001';
+      const others = [`.demo2.orbis-restore-${id}`, `.my.demo.orbis-restore-${id}`, '.demo.orbis-restore-mine', `demo.orbis-restore-${id}`];
+      for (const name of others) await fs.promises.mkdir(path.join(path.dirname(locations.app), name));
+      const linked = path.join(path.dirname(locations.app), `.demo.orbis-restore-${id}`);
+      await fs.promises.symlink(sources.app, linked);
+      transaction = makeTransaction();
+      await removeApp();
+      await transaction.discard(urn);
+      expect((await left()).sort()).toEqual([...others, path.basename(linked)].sort());
+      expect(await fs.promises.readFile(path.join(sources.app, 'record'), 'utf8')).toBe('new-app');
+    }, 15000);
+  });
 });

@@ -22,7 +22,6 @@ export type AppJobContext = {
 type LiveJob = { context: AppJobContext; controller: AbortController; cancellable: boolean; done: Promise<void>; resolve: () => void };
 const settledStates: AppJobRecord['state'][] = ['succeeded', 'failed', 'cancelled'];
 const isCut = ({ state, startedAt }: AppJobRecord) => state === 'interrupted' || (startedAt !== null && !settledStates.includes(state));
-const BACKUP_CUT = 'The backup did not finish. The app and its data were not changed. Start the app if it does not run.';
 const interrupted = (): Result => ({ success: false, message: 'This operation was interrupted. Review recovery before retrying.' });
 
 @Injectable()
@@ -65,19 +64,16 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         .run(requestId, async () => {
           const record = await this.store().read(requestId);
           if (!record) return;
-          if (isCut(record)) await this.endCut(record);
+          if (isCut(record)) await this.markCut(record);
           else if (['queued', 'cancel-requested'].includes(record.state)) await this.save(record, { state: 'failed' });
         })
         .catch(() => undefined);
     }
   }
 
-  /** A backup only copies, so nothing is left to do. An update keeps its app until it is recovered or the app is removed. */
-  private async endCut(record: AppJobRecord) {
-    if (record.command === 'backup') {
-      await this.tasks.finish(record, false, { error: BACKUP_CUT });
-      await this.save(record, { state: 'failed' });
-    } else if (record.state !== 'interrupted') await this.save(record, { state: 'interrupted' });
+  /** It keeps its app until it is settled or the app is removed. */
+  private async markCut(record: AppJobRecord) {
+    if (record.state !== 'interrupted') await this.save(record, { state: 'interrupted' });
   }
 
   private async identity(record: AppJobRecord, preparing = false) {
@@ -166,8 +162,8 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
       await this.identity(record, record.state === 'queued' || (record.state === 'cancel-requested' && record.startedAt === null));
       if (record.state === 'cancelled') return { result: { success: false, cancelled: true, statePreserved: true, message: 'Operation cancelled.' } };
       if (isCut(record) && (event.command === 'backup' || record.cancelRequestedAt !== null)) {
-        await this.endCut(record);
-        return { result: event.command === 'backup' ? { success: false, statePreserved: true, message: BACKUP_CUT } : interrupted() };
+        await this.markCut(record);
+        return { result: interrupted() };
       }
       if (record.cancelRequestedAt !== null && record.startedAt !== null) return { result: interrupted() };
       if (record.state === 'cancel-requested') {
@@ -315,18 +311,53 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     return record;
   }
 
-  /** One that ended halfway holds the app for everything except its removal. */
-  async hasUnsettledJob(appUrn: AppUrn, removing = false): Promise<boolean> {
-    const record = await (removing ? this.latest(appUrn).catch(() => null) : this.latest(appUrn));
+  /** One that ended halfway holds the app for everything except stopping or removing it. */
+  async hasUnsettledJob(appUrn: AppUrn, ending = false): Promise<boolean> {
+    const record = await (ending ? this.latest(appUrn).catch(() => null) : this.latest(appUrn));
     if (!record || settledStates.includes(record.state)) return false;
-    return !(removing && isCut(record) && !this.live.has(record.requestId));
+    return !(ending && isCut(record) && !this.live.has(record.requestId));
   }
 
   /** The app is gone, so it can be installed again without the operation that ended halfway. */
   async forgetInterrupted(appUrn: AppUrn) {
     const record = await this.latest(appUrn).catch(() => undefined);
-    if (record === undefined) await this.store().setAside(appUrn);
+    if (record === undefined) await this.setAside(appUrn);
     else if (record && isCut(record)) await this.save(record, { state: 'failed' });
+  }
+
+  setAside(appUrn: AppUrn) {
+    return this.store().setAside(appUrn);
+  }
+
+  /** The operation that began, never got an outcome, and has no worker any more. */
+  async cutOff(appUrn: AppUrn): Promise<AppJobRecord | null> {
+    const record = await this.latest(appUrn);
+    if (!record || !isCut(record) || this.live.has(record.requestId)) return null;
+    return record;
+  }
+
+  private async changeCutOff({ requestId, appUrn }: AppJobRecord, change: Partial<AppJobRecord>, tell?: (event: AppJobRecord) => Promise<void>) {
+    await this.writes.run(requestId, async () => {
+      const record = await this.cutOff(appUrn);
+      if (record?.requestId !== requestId) return;
+      // The task first: a cut in between only repeats this.
+      await tell?.(record);
+      if (Object.entries(change).some(([key, value]) => Reflect.get(record, key) !== value)) await this.save(record, change);
+    });
+  }
+
+  settle(cutOff: AppJobRecord, success: boolean, failure: TaskFailure) {
+    return this.changeCutOff(cutOff, { state: success ? 'succeeded' : 'failed' }, (event) => this.tasks.finish(event, success, failure));
+  }
+
+  hold(cutOff: AppJobRecord, failure: TaskFailure) {
+    return this.changeCutOff(cutOff, { state: 'interrupted' }, (event) => this.tasks.interrupt(event, failure));
+  }
+
+  /** The user stopped the app meanwhile, so it is not started once its operation is settled. */
+  async rememberStopped(appUrn: AppUrn) {
+    const record = await this.cutOff(appUrn).catch(() => null);
+    if (record) await this.changeCutOff(record, { previousStatus: 'stopped' });
   }
 
   async getJob(appUrn: AppUrn, requestId?: string): Promise<{ job: AppJob | null }> {

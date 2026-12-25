@@ -66,6 +66,7 @@ export class BackupManager implements OnModuleInit {
   }
 
   public getPendingRestores = () => this.restoreTransaction.pendingApps();
+  public discardRestore = (appUrn: AppUrn) => this.restoreTransaction.discard(appUrn);
   public hasPendingOrbisRestore = (appUrn: AppUrn) => this.restoreTransaction.isPending(appUrn);
 
   public async getRuntipiRecoveries() {
@@ -190,7 +191,12 @@ export class BackupManager implements OnModuleInit {
     };
   }
 
-  public backupApp = async (appUrn: AppUrn, snapshotReady?: () => Promise<void>, job?: AppJobContext) => {
+  public backupApp = async (
+    appUrn: AppUrn,
+    snapshotReady?: () => Promise<void>,
+    job?: AppJobContext,
+    naming?: (filename: string) => Promise<void>,
+  ) => {
     job?.check();
     if (await this.hasPendingRestore(appUrn)) throw new Error('Recover the interrupted restore before creating another backup');
     const { appName, appStoreId, backupDir, userConfigDir } = this.getBackupPaths(appUrn);
@@ -269,8 +275,9 @@ export class BackupManager implements OnModuleInit {
       }
       job?.check();
       this.validateRestoreArchiveEntries(await this.archiveManager.listTarGz(pendingPath, job?.signal));
-      const { backupPath } = this.getBackupFilePath(appUrn, `${backupName}.tar.gz`);
+      const { backupPath, sanitizedFilename } = this.getBackupFilePath(appUrn, `${backupName}.tar.gz`);
       await job?.seal();
+      await naming?.(sanitizedFilename);
       await fs.promises.rename(pendingPath, backupPath);
 
       this.logger.info('Backup completed!');

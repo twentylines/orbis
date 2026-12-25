@@ -41,6 +41,7 @@ export async function resumeAppUpdate(input: {
       state = await stage.read();
     }
     const context = state.context;
+    const stageId = state.id;
     if (
       !context ||
       context.purpose !== undefined ||
@@ -88,7 +89,7 @@ export async function resumeAppUpdate(input: {
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       if (input.performBackup) {
         await input.report('backing_up');
-        await captureStoppedAppBackup(input.moduleRef, input.appUrn);
+        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage });
       }
     }
     if (state.phase === 'target-ready' || state.phase === 'switching') {
@@ -108,7 +109,14 @@ export async function resumeAppUpdate(input: {
       }
     }
     await input.report('verifying');
-    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stage.id, state.pulledImages.imageIds);
+    const images = state.pulledImages.imageIds;
+    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images).catch(async (error) => {
+      if (state.phase !== 'activation-attempted' || !plan) throw error;
+      // The start itself was cut off. Starting the same containers again changes nothing about those that already run.
+      await input.report('starting');
+      await plan.activate().catch(() => undefined);
+      await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images);
+    });
     if (!(await plan.isCurrent())) throw recovery();
     await input.report('committing');
     await stage.commitOrdinary(repository, context.updateStatus === 'running' ? false : null);

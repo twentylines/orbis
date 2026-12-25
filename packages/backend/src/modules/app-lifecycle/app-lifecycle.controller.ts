@@ -16,8 +16,17 @@ import {
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import { AppLifecycleService } from './app-lifecycle.service';
-import { AppFormBody, AppJobDto, LifecycleRequestDto, UninstallAppBody, UpdateAppBody } from './dto/app-lifecycle.dto';
+import {
+  AppFormBody,
+  AppJobDto,
+  FinishUpdateBody,
+  LifecycleRequestDto,
+  UnfinishedUpdateDto,
+  UninstallAppBody,
+  UpdateAppBody,
+} from './dto/app-lifecycle.dto';
 import { ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { detailsFor } from '../tasks/task-failure';
 import { AppJobService } from './services/app-job.service';
 import type { Request } from 'express';
 import { InstallRecoveryReviewService } from './services/install-recovery-review.service';
@@ -125,6 +134,21 @@ export class AppLifecycleController {
   @ApiResponse({ type: LifecycleRequestDto })
   async updateApp(@Param('urn') urn: string, @Body() body: UpdateAppBody) {
     const res = await this.appLifecycleService.updateApp({ appUrn: castAppUrn(urn), performBackup: body.performBackup });
+    return LifecycleRequestDto.parse(res, { reportOnly: true });
+  }
+
+  @Get(':urn/unfinished-update')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiResponse({ type: UnfinishedUpdateDto })
+  async getUnfinishedUpdate(@Req() request: Request, @Param('urn') urn: string) {
+    const unfinished = await this.appLifecycleService.unfinishedUpdate(castAppUrn(urn));
+    return UnfinishedUpdateDto.parse({ unfinished: unfinished && detailsFor(request.user, unfinished) });
+  }
+
+  @Post(':urn/unfinished-update')
+  @ApiResponse({ type: LifecycleRequestDto })
+  async finishUpdate(@Param('urn') urn: string, @Body() body: FinishUpdateBody) {
+    const res = await this.appLifecycleService.finishUpdate(castAppUrn(urn), body.choice, body.requestId);
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 

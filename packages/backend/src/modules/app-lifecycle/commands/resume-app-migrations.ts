@@ -106,7 +106,7 @@ export async function resumeMigratingAppUpdate(input: {
       await input.report('stopping');
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       await input.report('backing_up');
-      if (input.performBackup) await captureStoppedAppBackup(input.moduleRef, input.appUrn);
+      if (input.performBackup) await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage: input.stage });
       await migrations.capture();
       saved = await migrations.journal.read();
     }
@@ -136,7 +136,13 @@ export async function resumeMigratingAppUpdate(input: {
       } else if (saved.phase !== 'migrations-complete') throw recovery();
     } else if (prepared !== 'activation-attempted' || saved.phase !== 'activation-attempted' || context.updateStatus !== 'running') throw recovery();
     await input.report('verifying');
-    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, state.pulledImages.imageIds);
+    const images = state.pulledImages.imageIds;
+    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images).catch(async (error) => {
+      if (prepared !== 'activation-attempted' || !plan) throw error;
+      await input.report('starting');
+      await plan.activate().catch(() => undefined);
+      await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images);
+    });
     if (!(await plan.isCurrent())) throw recovery();
     await input.report('committing');
     await migrations.beginCommit();

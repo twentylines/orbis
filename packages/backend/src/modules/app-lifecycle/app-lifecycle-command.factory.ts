@@ -4,7 +4,8 @@ import { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
 import { DockerService } from '../docker/docker.service';
 import { DOCKERODE } from '../docker/docker.module';
-import type { appEventSchema } from '../queue/entities/app-events';
+import type { AppUrn } from '@runtipi/common/types';
+import type { AppEventFormInput, appEventSchema } from '../queue/entities/app-events';
 import { BackupAppCommand } from './commands/backup-app-command';
 import { GenerateAppEnvCommand } from './commands/generate-env-command';
 import { InstallAppCommand } from './commands/install-app-command';
@@ -22,6 +23,9 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { hasInstallRequestHold, readInstallHold, type InstallRequestOwnership } from './install-request-receipt';
 import { reconcileAppUpdateCommit, resumeAppUpdate } from './commands/resume-app-update';
 import type { AppJobContext } from './services/app-job.service';
+import type { AppJobRecord } from './services/app-job.store';
+import { CutOffOperation } from './commands/settle-app-update';
+import { stopAppContainers } from '../docker/app-containers';
 
 @Injectable()
 export class AppLifecycleCommandFactory {
@@ -61,7 +65,11 @@ export class AppLifecycleCommandFactory {
             const hold = await readInstallHold(dataDir, appUrn).catch(() => null);
             command.unfinishedSince = hold?.since ?? app?.createdAt ?? Number.POSITIVE_INFINITY;
           }
-          const guard = await service.readAppImageUpdateGuard(appUrn);
+          let unreadable = false;
+          const guard = await (async () => service.readAppImageUpdateGuard(appUrn))().catch(() => {
+            unreadable = true;
+            return null;
+          });
           if (guard?.version === 2 && unfinished) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
             const released =
@@ -77,12 +85,31 @@ export class AppLifecycleCommandFactory {
               });
             }
           }
-          if (guard) await service.discardFailedAppUpdate(appUrn);
+          if (guard || unreadable) await service.discardFailedAppUpdate(appUrn);
         }
+        if (eventData.command === 'stop') return this.stop(command, appUrn, form);
         await service.requireAppImagePinUpdate(appUrn);
         return command.execute(appUrn, form);
       },
     };
+  }
+
+  /** Stopping works even when the files of the app cannot be used. */
+  private async stop(command: ReturnType<AppLifecycleCommandFactory['createUncheckedCommand']>, appUrn: AppUrn, form: AppEventFormInput) {
+    const service = this.moduleRef.get(DockerService, { strict: false });
+    const stopped = await service.requireAppImagePinUpdate(appUrn).then(
+      () => command.execute(appUrn, form),
+      (error) => ({ success: false, message: String(error) }),
+    );
+    if (stopped.success) return stopped;
+    return stopAppContainers(this.docker, appUrn).then(
+      () => ({ success: true, message: `App ${appUrn} stopped successfully` }),
+      () => stopped,
+    );
+  }
+
+  cutOff(appUrn: AppUrn, began: AppJobRecord | null) {
+    return new CutOffOperation(this.moduleRef, this.docker, appUrn, began);
   }
 
   reconcileInstall(eventData: Pick<typeof appEventSchema.infer, 'appUrn' | 'requestId' | 'form'>) {

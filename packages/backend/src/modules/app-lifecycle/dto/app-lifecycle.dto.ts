@@ -27,6 +27,19 @@ const updateAppBodySchema = type({
   performBackup: 'boolean',
 });
 
+const unfinishedUpdateSchema = type({
+  unfinished: type({
+    requestId: 'string.uuid | null',
+    error: 'string?',
+    back: type({ withData: 'boolean', keepsVolumes: 'boolean' }).or('null'),
+  }).or('null'),
+});
+
+const finishUpdateBodySchema = type({
+  choice: "'back' | 'keep'",
+  requestId: 'string.uuid | null',
+});
+
 const lifecycleRequestSchema = type({
   requestId: 'string.uuid',
 });
@@ -36,6 +49,10 @@ export class AppFormBody extends createArkDto(appFormSchema, { name: 'AppFormBod
 export class UninstallAppBody extends createArkDto(uninstallAppBodySchema, { name: 'UninstallAppBody', input: true }) {}
 
 export class UpdateAppBody extends createArkDto(updateAppBodySchema, { name: 'UpdateAppBody', input: true }) {}
+
+export class UnfinishedUpdateDto extends createArkDto(unfinishedUpdateSchema, { name: 'UnfinishedUpdateDto' }) {}
+
+export class FinishUpdateBody extends createArkDto(finishUpdateBodySchema, { name: 'FinishUpdateBody', input: true }) {}
 
 export class LifecycleRequestDto extends createArkDto(lifecycleRequestSchema, { name: 'LifecycleRequestDto' }) {}
 export class AppJobDto extends createArkDto(appJobResponseSchema, { name: 'AppJobDto' }) {}

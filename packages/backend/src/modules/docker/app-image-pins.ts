@@ -2,6 +2,7 @@ import { IMAGE_ID, SHA256, isRecord, sha256Hex, canonicalJson } from '@/common/v
 import { absent, isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import { writePrivateFile } from '@/common/write-private-file';
 import { assertPackageLinks, portablePackageLink } from '../app-stores/app-package-links';
+import { randomUUID } from 'node:crypto';
 import type { Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -148,20 +149,12 @@ export async function removeAppImagePins(directory: string, appUrn: string) {
   }
 }
 
-/** Called only after reset inventory and app identity are rechecked under the app mutex.
- * Without `env` the app itself is being removed. An earlier attempt can have removed the journal then, and the
- * folders carry the ID of the guard, so nothing else can be in them. */
-export async function discardAppImagePinUpdate(directory: string, appUrn: string, metadata: string, env: string | null) {
+/** Called only after reset inventory and app identity are rechecked under the app mutex. */
+export async function discardAppImagePinUpdate(directory: string, appUrn: string, metadata: string, env: string) {
   const guard = await updateGuard(directory, appUrn);
   if (!guard) return;
   const { staging, swap } = stagedPaths(directory, guard.id, metadata);
-  if (env === null) {
-    if (await directorySafe(swap, false)) {
-      await fs.rm(swap, { recursive: true });
-      await syncDirectory(path.dirname(metadata));
-    }
-    if (await directorySafe(staging, false)) await fs.rm(staging, { recursive: true });
-  } else if (await directorySafe(staging, false)) {
+  if (await directorySafe(staging, false)) {
     const journal = await readUpdateJournal(staging, guard);
     if (
       !isRecord(journal) ||
@@ -191,6 +184,91 @@ export async function discardAppImagePinUpdate(directory: string, appUrn: string
   await syncDirectory(directory);
 }
 
+const isDirectory = async (directory: string) => (await fs.lstat(directory).catch(absent))?.isDirectory() === true;
+
+/** The staged updates of an app, newest first. An unreadable guard names none, but every staging folder says whose it is. */
+async function stagedUpdateIds(directory: string, appUrn: string) {
+  const guard = await updateGuard(directory, appUrn).catch(() => undefined);
+  if (guard !== undefined) return guard ? [guard.id] : [];
+  const found: { id: string; written: number }[] = [];
+  for (const name of await fs.readdir(directory)) {
+    const id = /^update-([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(name)?.[1];
+    if (!id) continue;
+    const journal = path.join(directory, name, 'journal.json');
+    const owner = await readOwned(journal, 4 * 1024 * 1024, 0o077)
+      .then((bytes): unknown => JSON.parse(bytes.toString()))
+      .catch(() => null);
+    if (isRecord(owner) && owner.appUrn === appUrn) found.push({ id, written: (await fs.lstat(journal)).mtimeMs });
+  }
+  return found.sort((left, right) => right.written - left.written).map(({ id }) => id);
+}
+
+/** Puts the files of an update that nobody continues in one place, however far it got. `back` takes the version from before, `keep` what the app uses now.
+ * Only looks at what is on the disk, so it can be repeated after every cut and does not need the journal. Says which version the app has then. */
+export async function placeUpdateFiles(directory: string, appUrn: string, metadata: string, env: string, choice: 'back' | 'keep') {
+  const [id] = await stagedUpdateIds(directory, appUrn);
+  if (!id) return;
+  const staged = stagedPaths(directory, id, metadata);
+  // Earlier releases kept both versions next to the journal.
+  const swap = (await isDirectory(staged.swap)) ? staged.swap : staged.staging;
+  const previous = path.join(swap, 'previous-live');
+  const target = path.join(swap, 'target');
+  const move = async (from: string, to: string) => {
+    await fs.rename(from, to);
+    await syncDirectory(path.dirname(metadata));
+    await syncDirectory(swap);
+  };
+  const live = await isDirectory(metadata);
+  const staying = await isDirectory(target);
+  if (await isDirectory(previous)) {
+    if (choice === 'back' || !(live || staying)) {
+      if (live) await move(metadata, staying ? path.join(swap, `replaced-${randomUUID()}`) : target);
+      await move(previous, metadata);
+    } else if (!live) await move(target, metadata);
+  }
+  if (!(await isDirectory(metadata))) throw new Error('The folder of this app is missing. Restore a backup of it, or uninstall it.');
+  const version = (await isDirectory(previous)) ? 'new' : 'before';
+  const settings = await readOwned(version === 'new' ? staged.env : path.join(staged.staging, 'app.env'), 1024 * 1024, 0o077).catch(absent);
+  if (settings) {
+    const info = await fs.lstat(env).catch(absent);
+    await writePrivateFile(env, settings, { mode: info ? info.mode & 0o777 : 0o600, gid: info?.gid });
+  }
+  return version;
+}
+
+const backupNote = 'backup-before';
+export async function noteUpdateBackup(staging: string, filename: string) {
+  await writePrivateFile(path.join(staging, backupNote), filename);
+}
+
+export async function readBackupNote(staging: string) {
+  return (await readOwned(path.join(staging, backupNote), 1024, 0o077).catch(absent))?.toString() ?? null;
+}
+
+/** The backup that this very update made of the app before it changed anything. */
+export async function readUpdateBackup(directory: string, appUrn: string) {
+  const [id] = await stagedUpdateIds(directory, appUrn);
+  return id ? readBackupNote(stagedPaths(directory, id).staging) : null;
+}
+
+/** Only once no worker can continue it, and its files are in place or the app itself is removed.
+ * The guard goes first: from then on nothing can take the leftovers for an update that still has to be decided. */
+export async function discardStagedUpdate(directory: string, appUrn: string, metadata: string) {
+  if (!(await directorySafe(directory, false))) return;
+  const ids = await stagedUpdateIds(directory, appUrn);
+  await fs.rm(updatePath(directory, appUrn), { force: true });
+  await syncDirectory(directory);
+  for (const id of ids) {
+    const { staging, swap } = stagedPaths(directory, id, metadata);
+    if (await directorySafe(swap, false)) {
+      await fs.rm(swap, { recursive: true });
+      await syncDirectory(path.dirname(metadata));
+    }
+    if (await directorySafe(staging, false)) await fs.rm(staging, { recursive: true });
+  }
+  await syncDirectory(directory);
+}
+
 export type PulledUpdateImages = { activationSha256: string; imageIds: Record<string, string> };
 const validPulledImages = ({ activationSha256, imageIds }: PulledUpdateImages) =>
   SHA256.test(activationSha256) &&
@@ -208,7 +286,7 @@ export type MetadataEntry = {
   symlink?: string;
 };
 export type MetadataState = { entries: MetadataEntry[]; envSha256: string | null; envMode: number | null; envGid: number | null };
-const recovery = () => new Error('Retained app update requires explicit recovery. Its metadata and any new app writes were preserved.');
+const recovery = () => new Error('An update of this app is not finished, and all its files were kept. Open the app to choose how to go on.');
 const updatePath = (directory: string, appUrn: string) => location(directory, appUrn).replace(/\.json$/, '.update.json');
 
 function stagedPaths(directory: string, id: string, metadata?: string) {

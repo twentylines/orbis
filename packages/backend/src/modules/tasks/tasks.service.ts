@@ -320,6 +320,7 @@ export class TasksService implements OnModuleInit {
 
   interrupt(event: TaskEvent, failure?: TaskFailure) {
     return this.change(event, (task) => {
+      if (task.status === 'interrupted' && task.startedAt) task.error = failureReason(failure?.error) ?? task.error;
       if (!active.has(task.status)) return;
       this.explain(task, failure);
       this.transition(task, 'interrupted');

@@ -30,6 +30,8 @@ import { failureReason, type TaskFailure } from '../tasks/task-failure';
 import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
 import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
+import type { AppJobRecord } from './services/app-job.store';
+import type { UpdateChoice } from './commands/settle-app-update';
 import type { HandlerResult, RequestOrigin } from './handlers/app-state.handler';
 import type { QueueDelivery } from '../queue/pg-queue';
 
@@ -40,7 +42,13 @@ type UpdateEvent = Extract<AppEvent, { command: 'update' }>;
 
 const refused = (message: string, extra: Omit<AppResult, 'success' | 'message'> = {}): AppResult => ({ success: false, message, ...extra });
 const NO_RESERVATION = 'This install request no longer owns an app reservation. Review the app before retrying.';
-const UNFINISHED = 'Review the unfinished app operation before starting another app action.';
+const UNFINISHED = 'An update or backup of this app is not finished. Open the app to see how it goes on.';
+const UNDECIDED = 'This update did not finish, and Orbis cannot tell which version works. Choose how to go on.';
+const SETTLED = 'This was settled in the meantime. Look at the app again.';
+/** An app may be stopped or removed whatever became of its last operation. */
+const isEnding = (command: string) => command === 'stop' || command === 'uninstall';
+/** After a start or a failure it can still take a while until a new version is healthy. */
+const settleDelays = [15, 30, 60, 120, 300].map((seconds) => seconds * 1000);
 
 type Updatable = { app: { status: string; version: number; ignoredVersion?: number | null }; metadata: { latestVersion: number } };
 export const hasAvailableUpdate = ({ app, metadata }: Updatable) =>
@@ -60,6 +68,9 @@ export class AppLifecycleService {
   private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
   private readonly publishing = new Set<string>();
   private pairingRefusal: (pairing: string) => Promise<string | undefined> = async () => 'This server cannot check its pairing.';
+  private settling = false;
+  /** Why the last choice for an unfinished update did not work. */
+  private readonly failedChoices = new Map<AppUrn, string>();
 
   constructor(
     private readonly logger: LoggerService,
@@ -110,7 +121,11 @@ export class AppLifecycleService {
         if (!job) throw error;
         result = refused('The app operation was interrupted. Review recovery before retrying.');
       }
-      await deliver(job ? await this.jobs.finish(data as JobEvent, job, result, this.failure(data, result.message)) : result);
+      const failure = result.success ? undefined : this.failure(data, result.message);
+      if (job) result = await this.jobs.finish(data as JobEvent, job, result, failure);
+      if ('jobVersion' in data && data.jobVersion === 1 && !result.success && !result.statePreserved && !result.cancelled)
+        result = (await this.settleNow(data.appUrn, failure?.log)) ?? result;
+      await deliver(result);
     } finally {
       release();
       await leave();
@@ -149,7 +164,7 @@ export class AppLifecycleService {
       if (!job) throw new Error('The app operation worker could not be verified.');
       freshJob = begun.fresh === true;
       onJob(job);
-    } else if (await this.isBlocked(data.appUrn, data.command === 'uninstall')) {
+    } else if (await this.isBlocked(data.appUrn, isEnding(data.command))) {
       try {
         if (previous && matches && neverStarted(previous)) await this.tasks.finish(data, false, { error: UNFINISHED });
       } catch {
@@ -220,7 +235,12 @@ export class AppLifecycleService {
       if (install) {
         if (await this.backups.hasPendingRestore(data.appUrn))
           throw new Error('An interrupted restore requires recovery before installing this app.');
-      } else replaced = await this.recoverInterruptedRestore(data.appUrn, data.command, restore);
+      } else
+        replaced = await this.recoverInterruptedRestore(data.appUrn, data.command, restore).catch((error) => {
+          if (!isEnding(data.command)) throw error;
+          this.logger.warn(`${data.appUrn} has an unfinished restore that could not be recovered.`, error);
+          return false;
+        });
       // Inline reset has its own inventory and receipt. Queued removals must finish
       // under the worker's app mutex even when the original caller has gone away.
       let uninstallId: number | undefined;
@@ -243,10 +263,12 @@ export class AppLifecycleService {
         replaced,
       });
       result = await command.execute(data.appUrn, install?.form ?? data.form);
+      if (result.success && data.command === 'stop') await this.jobs.rememberStopped(data.appUrn);
       if (result.success && uninstallId !== undefined) {
         // Receipts first: without its row nothing could remove them, and the app could not be installed again.
         await this.installAppHandler.forgetRequests(data.appUrn);
         await this.jobs.forgetInterrupted(data.appUrn);
+        await this.backups.discardRestore(data.appUrn);
         await this.appRepository.deleteAppById(uninstallId);
       }
     } catch (err) {
@@ -274,10 +296,10 @@ export class AppLifecycleService {
   }
 
   /** The history, the queue reply and the live events all repeat this message, so what is private leaves it here, before any of them. */
-  private async withoutSecrets(data: AppEvent, result: AppResult): Promise<AppResult> {
+  private async withoutSecrets(data: Pick<AppEvent, 'appUrn'> & { form?: AppEvent['form'] }, result: AppResult): Promise<AppResult> {
     if (result.success) return result;
     const settings = await (async () => (await this.appRepository.getAppByUrn(data.appUrn))?.config)().catch(() => undefined);
-    return { ...result, message: failureReason(result.message, data.form, settings ?? {}) ?? 'The app operation failed.' };
+    return { ...result, message: failureReason(result.message, data.form ?? {}, settings ?? {}) ?? 'The app operation failed.' };
   }
 
   private failure({ appUrn }: Pick<AppEvent, 'appUrn'>, error?: string): TaskFailure {
@@ -318,9 +340,9 @@ export class AppLifecycleService {
     return failed?.requestId === requestId && installer?.requestId === requestId && installer.userId === userId ? failed.form : null;
   }
 
-  private async isBlocked(appUrn: AppUrn, removing: boolean) {
+  private async isBlocked(appUrn: AppUrn, ending: boolean) {
     try {
-      return await this.jobs.hasUnsettledJob(appUrn, removing);
+      return await this.jobs.hasUnsettledJob(appUrn, ending);
     } catch {
       this.logger.warn('The current app operation could not be verified. The queued action was preserved without execution.');
       return true;
@@ -418,16 +440,9 @@ export class AppLifecycleService {
           .catch((error: { statusCode?: number }) => {
             if (error.statusCode !== 404) throw error;
           });
-    try {
-      const replaced = await this.backups.recoverRestore(appUrn, command === 'restore' || command === 'uninstall', restore);
-      this.logger.info(`Recovered interrupted restore for ${appUrn}; app remains stopped`);
-      return replaced;
-    } catch (error) {
-      // What Runtipi left unfinished must not keep an app from being removed.
-      if (command !== 'uninstall' || (await this.backups.hasPendingOrbisRestore(appUrn))) throw error;
-      this.logger.warn(`${appUrn} is removed with an unfinished restore of Runtipi.`, error);
-      return false;
-    }
+    const replaced = await this.backups.recoverRestore(appUrn, command === 'restore' || command === 'uninstall', restore);
+    this.logger.info(`Recovered interrupted restore for ${appUrn}; app remains stopped`);
+    return replaced;
   }
 
   /** Commands that were still waiting when Orbis ended begin now. What the queue lost meanwhile is given back. Returns the apps that a command still waits for. */
@@ -452,7 +467,144 @@ export class AppLifecycleService {
   /** What a restore of this server or a takeover from Runtipi left to do for the apps. Nothing else waits for it. */
   async finishAppsAfterStart() {
     const report = (error: unknown) => this.logger.error('Unfinished app work could not be resumed.', error);
-    await Promise.all([this.startRestoredApps().catch(report), this.finishRuntipiRestores().catch(report)]);
+    await Promise.all([this.startRestoredApps().catch(report), this.finishRuntipiRestores().catch(report), this.keepSettling()]);
+  }
+
+  /** Until every app is free again, or waits for a choice of the user that can still become unnecessary. */
+  private async keepSettling(wait = 0) {
+    if (this.settling) return;
+    this.settling = true;
+    try {
+      await pause(wait);
+      for (let attempt = 0; await this.settleApps().catch(() => true); attempt++) await pause(settleDelays[attempt] ?? 300_000);
+    } finally {
+      this.settling = false;
+    }
+  }
+
+  /** Says whether an app is left that could not be settled. */
+  private async settleApps() {
+    let left = false;
+    for (const { appName, appStoreSlug } of await this.appRepository.getApps()) {
+      const appUrn = createAppUrn(appName, appStoreSlug);
+      try {
+        const found = await this.findCutOff(appUrn);
+        if (!found) continue;
+        // What the queue still has is continued by its worker.
+        const requestId = await found.operation.requestId();
+        if (requestId && (await this.appEventsQueue.unfinishedRequests()).has(requestId)) continue;
+        left = true;
+        const leave = await enterAppChange(appUrn, 'update');
+        const release = await this.mutex.acquire(appUrn);
+        try {
+          await this.settleCutOff(appUrn);
+        } finally {
+          release();
+          await leave();
+        }
+      } catch (error) {
+        this.logger.warn(`The unfinished operation of ${appUrn} could not be settled yet.`, error);
+      }
+    }
+    return left;
+  }
+
+  /** What an update or backup left half done, once nobody works on it any more. */
+  private async findCutOff(appUrn: AppUrn) {
+    const began = await this.jobs.cutOff(appUrn).catch(() => undefined);
+    if (began === null && (await this.jobs.hasUnsettledJob(appUrn))) return;
+    const operation = this.commandFactory.cutOff(appUrn, began ?? null);
+    if (began === null) {
+      if (!(await operation.isUpdate())) return;
+      const held = await this.installAppHandler.requireNoInstallHold(appUrn).then(
+        () => false,
+        () => true,
+      );
+      if (held) return;
+    }
+    return { began, operation };
+  }
+
+  private async settleNow(appUrn: AppUrn, log?: string) {
+    const settled = await this.settleCutOff(appUrn, { log }).catch((error) => {
+      this.logger.error(`The unfinished operation of ${appUrn} could not be settled.`, error);
+      return undefined;
+    });
+    if (!settled) void this.keepSettling(settleDelays[0]);
+    return settled;
+  }
+
+  /** The caller holds the app. Without an outcome only the user can decide, and the app then shows what they can choose. */
+  private async settleCutOff(appUrn: AppUrn, { log, choice }: { log?: string; choice?: UpdateChoice } = {}): Promise<AppResult | undefined> {
+    const found = await this.findCutOff(appUrn);
+    if (!found) return;
+    const { began, operation } = found;
+    await this.recoverInterruptedRestore(appUrn);
+    const outcome = choice
+      ? await operation.choose(choice)
+      : began === undefined && !(await operation.isUpdate())
+        ? { success: false, message: '', updateStatus: await operation.status() }
+        : await operation.settle();
+    if (began === undefined && outcome) await this.jobs.setAside(appUrn);
+    if (!outcome) {
+      if (began) await this.jobs.hold(began, { error: this.failedChoices.get(appUrn) ?? UNDECIDED, log });
+      await this.appState.show(appUrn, await operation.status());
+      return;
+    }
+    this.failedChoices.delete(appUrn);
+    const settled = await this.withoutSecrets({ appUrn }, outcome);
+    await this.appState.show(appUrn, outcome.updateStatus);
+    if (began) await this.jobs.settle(began, settled.success, { error: settled.message, log });
+    return settled;
+  }
+
+  /** What the user can choose for an update that Orbis could not settle by itself. */
+  async unfinishedUpdate(appUrn: AppUrn) {
+    const app = await this.appRepository.getAppByUrn(appUrn);
+    if (app?.status !== 'running' && app?.status !== 'stopped') return null;
+    const found = await this.findCutOff(appUrn);
+    if (!found || found.began?.command === 'backup' || (found.began && found.began.state !== 'interrupted')) return null;
+    const requestId = await found.operation.requestId();
+    const { back } = await found.operation.options();
+    const error = this.failedChoices.get(appUrn);
+    return {
+      requestId: requestId ?? null,
+      ...(error && { error }),
+      back: back && { withData: back.backup !== null, keepsVolumes: back.volumes },
+    };
+  }
+
+  /** Answers once the choice is accepted. Its task tells how it goes on. */
+  async finishUpdate(appUrn: AppUrn, choice: UpdateChoice, requestId: string | null) {
+    const work = async () => {
+      const release = await this.mutex.acquire(appUrn);
+      try {
+        const found = await this.findCutOff(appUrn);
+        if (!found || ((await found.operation.requestId()) ?? null) !== requestId) throw new ConflictException(SETTLED);
+        const task = { requestId: requestId ?? randomUUID(), appUrn, command: 'update' as const };
+        return { requestId: task.requestId, finished: this.carryOut(task, choice, found.began).finally(release) };
+      } catch (error) {
+        release();
+        throw error;
+      }
+    };
+    return this.accepted(await withAppChange(appUrn, work, 'update'));
+  }
+
+  private async carryOut(task: { requestId: string; appUrn: AppUrn; command: 'update' }, choice: UpdateChoice, began?: AppJobRecord | null) {
+    const { appUrn } = task;
+    await this.appState.show(appUrn, 'updating');
+    await this.tasks.start(task);
+    await this.tasks.progress(task, 'recovering');
+    try {
+      const settled = await this.settleCutOff(appUrn, { choice });
+      if (!began) await this.tasks.finish(task, settled?.success === true, { error: settled?.message ?? SETTLED });
+    } catch (error) {
+      const { message } = await this.withoutSecrets(task, refused(error instanceof Error ? error.message : String(error)));
+      this.failedChoices.set(appUrn, message);
+      await this.tasks.interrupt(task, { error: message });
+      await this.appState.show(appUrn, await this.commandFactory.cutOff(appUrn, null).status());
+    }
   }
 
   private async finishRuntipiRestores() {
@@ -510,15 +662,15 @@ export class AppLifecycleService {
   }
 
   private admit<T extends Pick<HandlerResult, 'finished'>>(appUrn: AppUrn, command: string, request: () => Promise<T>, allowInstallRecovery = false) {
-    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery, command === 'uninstall'), command);
+    return withAppChange(appUrn, () => this.whileIdle(appUrn, request, allowInstallRecovery, isEnding(command)), command);
   }
 
-  private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean, removing: boolean) {
-    if (await this.jobs.hasUnsettledJob(appUrn, removing)) throw new ConflictException(UNFINISHED);
+  private async whileIdle<T>(appUrn: AppUrn, request: () => Promise<T>, allowInstallRecovery: boolean, ending: boolean) {
+    if (await this.jobs.hasUnsettledJob(appUrn, ending)) throw new ConflictException(UNFINISHED);
     if (!allowInstallRecovery && this.mutex.resourceLocks.has(appUrn)) await this.installAppHandler.requireNoInstallHold(appUrn);
     const release = await this.mutex.acquire(appUrn);
     try {
-      if (await this.jobs.hasUnsettledJob(appUrn, removing)) throw new ConflictException(UNFINISHED);
+      if (await this.jobs.hasUnsettledJob(appUrn, ending)) throw new ConflictException(UNFINISHED);
       if (await hasPendingDockerAdoption(DATA_DIR, appUrn)) throw new ConflictException('Finish the pending Docker adoption first.');
       if (!allowInstallRecovery) await this.installAppHandler.requireNoInstallHold(appUrn);
       return await request();

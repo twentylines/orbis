@@ -28,6 +28,9 @@ import {
   readAppImagePins,
   removeAppImagePins,
   discardAppImagePinUpdate,
+  discardStagedUpdate,
+  placeUpdateFiles,
+  readUpdateBackup,
   withStagedUpdateOverrides,
   appUpdateStorage,
 } from './app-image-pins';
@@ -308,9 +311,32 @@ export class DockerService {
     return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'));
   }
 
-  /** Only for an app that is being removed, once no worker can continue its update. */
+  private updateFiles(appUrn: AppUrn) {
+    const { directory, metadata, env } = this.stagedAppUpdate(appUrn, '');
+    return { directory, metadata, env };
+  }
+
+  /** Only once no worker can continue it, and its files are in place or the app itself is removed. */
   public discardFailedAppUpdate(appUrn: AppUrn) {
-    return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, this.appFilesManager.getAppPaths(appUrn).appInstalledDir, null);
+    const { directory, metadata } = this.updateFiles(appUrn);
+    return discardStagedUpdate(directory, appUrn, metadata);
+  }
+
+  public peekStagedUpdate(appUrn: AppUrn) {
+    return AppUpdateStage.peek({ ...this.updateFiles(appUrn), appUrn });
+  }
+
+  public placeUpdateFiles(appUrn: AppUrn, choice: 'back' | 'keep') {
+    const { directory, metadata, env } = this.updateFiles(appUrn);
+    return placeUpdateFiles(directory, appUrn, metadata, env, choice);
+  }
+
+  public readUpdateBackup(appUrn: AppUrn) {
+    return readUpdateBackup(this.imagePinDirectory(), appUrn);
+  }
+
+  public forgetAppImagePins(appUrn: AppUrn) {
+    return removeAppImagePins(this.imagePinDirectory(), appUrn);
   }
 
   /** Retire only this deployment's active pins after a successful, guarded uninstall. Backup inventories are separate. */

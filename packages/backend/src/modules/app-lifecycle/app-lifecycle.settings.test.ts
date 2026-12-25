@@ -204,7 +204,7 @@ it.each(['job', 'restore'] as const)('refuses settings admission while a queued 
   const f = await fixture();
   if (kind === 'job') f.jobs.hasUnsettledJob.mockResolvedValue(true);
   else f.backups.hasPendingRestore.mockResolvedValue(true);
-  await expect(f.save()).rejects.toThrow('unfinished app operation');
+  await expect(f.save()).rejects.toThrow(kind === 'job' ? 'is not finished' : 'unfinished app operation');
   expect(f.queue.publish).not.toHaveBeenCalled();
   expect(f.writes).toEqual([]);
   expect(f.mutex.resourceLocks.size).toBe(0);

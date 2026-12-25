@@ -30,7 +30,7 @@ const targetImage = 'example.test/target:fixture-only';
 const previousImageId = `sha256:${'4'.repeat(64)}`;
 const capturedImageId = `sha256:${'5'.repeat(64)}`;
 const binding = { activationSha256: '6'.repeat(64), imageIds: { web: capturedImageId, worker: capturedImageId } };
-const expectedRecovery = 'App update requires explicit recovery. Its metadata and any new app writes were preserved.';
+const expectedRecovery = 'The new version did not start properly.';
 
 const fixture = ({
   performBackup = false,

@@ -741,6 +741,22 @@ export type UpdateAppBody = {
     performBackup: boolean;
 };
 
+export type UnfinishedUpdateDto = {
+    unfinished: {
+        back: {
+            keepsVolumes: boolean;
+            withData: boolean;
+        } | null;
+        error?: string;
+        requestId: string | '00000000-0000-0000-0000-000000000000' | 'ffffffff-ffff-ffff-ffff-ffffffffffff' | null;
+    } | null;
+};
+
+export type FinishUpdateBody = {
+    choice: 'back' | 'keep';
+    requestId: string | '00000000-0000-0000-0000-000000000000' | 'ffffffff-ffff-ffff-ffff-ffffffffffff' | null;
+};
+
 export type LinksDto = {
     links: Array<{
         description: string | null;
@@ -2287,6 +2303,36 @@ export type UpdateAppResponses = {
 };
 
 export type UpdateAppResponse = UpdateAppResponses[keyof UpdateAppResponses];
+
+export type AppLifecycleGetUnfinishedUpdateData = {
+    body?: never;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/app-lifecycle/{urn}/unfinished-update';
+};
+
+export type AppLifecycleGetUnfinishedUpdateResponses = {
+    default: UnfinishedUpdateDto;
+};
+
+export type AppLifecycleGetUnfinishedUpdateResponse = AppLifecycleGetUnfinishedUpdateResponses[keyof AppLifecycleGetUnfinishedUpdateResponses];
+
+export type AppLifecycleFinishUpdateData = {
+    body: FinishUpdateBody;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/app-lifecycle/{urn}/unfinished-update';
+};
+
+export type AppLifecycleFinishUpdateResponses = {
+    default: LifecycleRequestDto;
+};
+
+export type AppLifecycleFinishUpdateResponse = AppLifecycleFinishUpdateResponses[keyof AppLifecycleFinishUpdateResponses];
 
 export type UpdateAppSettingsData = {
     body: AppFormBody;

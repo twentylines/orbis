@@ -28,6 +28,8 @@ import {
   type MetadataState,
   type PulledUpdateImages,
   withOverrideSnapshot,
+  noteUpdateBackup,
+  readBackupNote,
 } from './app-image-pins';
 
 const failed = () => new Error('This app update needs recovery. Its saved files and operation records were kept.');
@@ -568,6 +570,16 @@ export class AppUpdateStage {
     }
   }
 
+  /** What the journal of an update says that nobody continues, whatever became of its files. */
+  static async peek({ directory, appUrn, metadata }: Pick<AppUpdateStageInput, 'directory' | 'appUrn' | 'metadata'>) {
+    const guard = await files.updateGuard(directory, appUrn);
+    if (guard?.version !== 2) return null;
+    const { staging } = files.stagedPaths(directory, guard.id);
+    const state = validate(JSON.parse((await files.readOwned(path.join(staging, 'journal.json'), 4 * 1024 * 1024, 0o077)).toString()));
+    if (state.id !== guard.id || state.requestId !== guard.requestId || state.appUrn !== appUrn || state.metadata !== metadata) throw failed();
+    return state;
+  }
+
   private async checkParents() {
     if (
       this.#closed ||
@@ -862,6 +874,12 @@ export class AppUpdateStage {
       const pending = context.purpose === undefined && context.targetMigrationIds.some((id) => !context.previousLedger.migrationIds.includes(id));
       await this.save({ context, ...(pending ? { migrationPreparation: { phase: 'intent' as const, operationSha256: null } } : {}) });
     });
+  }
+  async recordBackup(filename: string) {
+    return this.step(() => noteUpdateBackup(this.paths.staging, filename));
+  }
+  readBackup() {
+    return readBackupNote(this.paths.staging);
   }
   async publishTarget() {
     return this.step(async (initial) => {

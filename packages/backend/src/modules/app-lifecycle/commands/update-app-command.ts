@@ -27,7 +27,7 @@ import { AppLifecycleCommand } from './command';
 
 type RuntimeStatus = 'running' | 'stopped';
 const inspectionError = () => new Error('The current app containers could not be verified for update.');
-const recovery = (reason = '') => new Error(`${reason}App update requires explicit recovery. Its metadata and any new app writes were preserved.`);
+const recovery = (reason = '') => new Error(`${reason}The new version did not start properly.`);
 export const requestInputHash = appUpdateInputHash;
 
 async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
@@ -207,7 +207,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (stopped.status !== 'stopped' || stopped.ids.join('|') !== previous.ids.join('|')) throw inspectionError();
       if (this.performBackup) {
         await this.reportProgress('backing_up');
-        await this.captureStoppedAppBackup(appUrn);
+        await this.captureStoppedAppBackup(appUrn, { stage: update });
       }
 
       if (migrations) {

@@ -552,7 +552,7 @@ describe('retained update with actual metadata, pin validation and normal start'
     });
     const updated = await new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull', randomUUID()).execute(urn, {});
     if (failure === 'pull') expect(updated.message).toBe('The app could not be downloaded. manifest unknown');
-    if (failure === 'activation') expect(updated.message).toMatch(/^Port 8123 is already in use\. App update requires/);
+    if (failure === 'activation') expect(updated.message).toMatch(/^Port 8123 is already in use\. The new version did not start/);
     if (failure === 'override-after-stop' || failure === 'retag-after-pull') {
       expect(updated).toMatchObject({ success: true, updateStatus: 'running' });
       expect(await fs.readFile(userEnv, 'utf8')).toBe(failure === 'override-after-stop' ? 'SETTING=late-edit' : 'SETTING=kept');
@@ -632,9 +632,9 @@ describe('retained update with actual metadata, pin validation and normal start'
       expect(await fs.readFile(path.join(data, 'accepted-write'), 'utf8')).toBe('original-data');
     } else {
       expect(container.stop).toHaveBeenCalledOnce();
-      expect(updated.message).toContain('explicit recovery');
+      expect(updated.message).toContain('The new version did not start properly');
       expect(started.success).toBe(false);
-      expect(started.message).toContain('explicit recovery');
+      expect(started.message).toContain('is not finished');
       expect(docker.pruneContainers).not.toHaveBeenCalled();
       expect(helpers.generateEnvFile).not.toHaveBeenCalled();
       expect(JSON.parse(await fs.readFile(sourceFile, 'utf8'))).toEqual(next);
@@ -642,9 +642,9 @@ describe('retained update with actual metadata, pin validation and normal start'
       expect(await fs.readFile(path.join(data, 'accepted-write'), 'utf8')).toBe('accepted-new-data');
       marketplace.copyAppFromRepoToInstalled.mockClear();
       const install = new AppLifecycleCommandFactory(moduleRef, docker).createCommand({ command: 'install', appUrn: urn, form: {} } as never);
-      await expect(install.execute(urn, {})).rejects.toThrow('explicit recovery');
+      await expect(install.execute(urn, {})).rejects.toThrow('is not finished');
       expect(marketplace.copyAppFromRepoToInstalled).not.toHaveBeenCalled();
-      await expect(service.readAppImagePins(urn)).rejects.toThrow('explicit recovery');
+      await expect(service.readAppImagePins(urn)).rejects.toThrow('is not finished');
     }
   });
 });
@@ -749,7 +749,7 @@ describe('exact activation reconstruction after a restart', () => {
     setResetOperationActive(true);
     try {
       const command = (name: 'start' | 'uninstall') => factory.createCommand({ command: name, appUrn: urn, form: {}, requestId: randomUUID() });
-      await expect(command('start').execute(urn, {})).rejects.toThrow('explicit recovery');
+      await expect(command('start').execute(urn, {})).rejects.toThrow('is not finished');
       if (reason === 'reset') await factory.discardResetAppUpdate(urn);
       else await command('uninstall').execute(urn, {});
       await expect(service.prepareAppUninstallCleanup(urn)).resolves.toBeTypeOf('function');

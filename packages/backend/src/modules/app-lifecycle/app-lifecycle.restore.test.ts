@@ -176,19 +176,27 @@ describe('Interrupted restore lifecycle guards', () => {
     expect(container.remove).toHaveBeenCalledBefore(backups.recoverRestore);
   });
 
-  it('lets an app be uninstalled although what Runtipi left cannot be recovered', async () => {
+  it.each([true, false])('lets an app be uninstalled although a restore cannot be recovered, of Orbis=%s', async (ours) => {
     backups.recoverRestore.mockRejectedValue(new Error('Both directories hold data'));
     repository.getAppByUrn.mockResolvedValue({ id: 42, status: 'uninstalling' } as never);
     factory.createCommand.mockReturnValue({ execute: vi.fn().mockResolvedValue({ success: true, message: 'Removed' }) } as never);
     const data = { appUrn, command: 'uninstall', requestId: 'uninstall', form: {} } as Parameters<AppLifecycleService['invokeCommand']>[0];
     const reply = vi.fn().mockResolvedValue(undefined);
-    backups.hasPendingOrbisRestore.mockResolvedValue(true);
-    await service.invokeCommand(data, reply);
-    expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ success: false }));
-    backups.hasPendingOrbisRestore.mockResolvedValue(false);
+    backups.hasPendingOrbisRestore.mockResolvedValue(ours);
     await service.invokeCommand(data, reply);
     expect(reply).toHaveBeenLastCalledWith(expect.objectContaining({ success: true }));
     expect(repository.deleteAppById).toHaveBeenCalledExactlyOnceWith(42);
+    expect(backups.discardRestore.mock.invocationCallOrder[0]).toBeLessThan(repository.deleteAppById.mock.invocationCallOrder[0] ?? 0);
+  });
+
+  it('keeps what a restore left while its app could not be removed', async () => {
+    backups.recoverRestore.mockRejectedValue(new Error('Both directories hold data'));
+    repository.getAppByUrn.mockResolvedValue({ id: 42, status: 'uninstalling' } as never);
+    factory.createCommand.mockReturnValue({ execute: vi.fn().mockResolvedValue({ success: false, message: 'Docker is not ready' }) } as never);
+    const data = { appUrn, command: 'uninstall', requestId: 'uninstall', form: {} } as Parameters<AppLifecycleService['invokeCommand']>[0];
+    await service.invokeCommand(data, vi.fn().mockResolvedValue(undefined));
+    expect(backups.discardRestore).not.toHaveBeenCalled();
+    expect(repository.deleteAppById).not.toHaveBeenCalled();
   });
 
   it('rejects queued app commands before file access when recovery remains incomplete', async () => {

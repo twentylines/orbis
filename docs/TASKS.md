@@ -1,6 +1,6 @@
 # Persistent application operations
 
-The Task centre records the Orbis app lifecycle queue's install, start, stop, restart, update, backup, restore, reset, uninstall, and configuration commands. A request is recorded when published, marked running after its app mutex is acquired, and settled from the worker's actual result. A queue delivery error is “Awaiting confirmation,” because a timeout cannot prove that the operation failed. On restart, unresolved records become “Interrupted”; a redelivered command can subsequently settle the same request.
+The Task centre records the Orbis app lifecycle queue's install, start, stop, restart, update, backup, restore, reset, uninstall, and configuration commands. A request is recorded when published, marked running after its app mutex is acquired, and settled from the worker's actual result. A queue delivery error is “Awaiting confirmation,” because a timeout cannot prove that the operation failed. On restart, unresolved records become “Interrupted” until Orbis has settled the operation.
 
 The authenticated `GET /api/tasks` endpoint returns the last 300 records retained for up to 30 days. Records are stored atomically in `/data/state/orbis-tasks/history.json`, with a private directory and mode 0600 file. They contain the request ID, app identity, action, phase, and timestamps.
 
@@ -13,6 +13,23 @@ A failed task also keeps its reason, up to 600 characters, and the last lines of
 A failed install is undone completely. The values entered for it stay in the memory of Orbis until it restarts, so the install dialog can show them again to the operator who entered them. They are never written to disk. When they are gone, the dialog opens with its defaults.
 
 Backups, updates and the download of an install can be cancelled from their task until Orbis starts to change the app.
+
+## Updates and backups that were cut off
+
+A power cut, a crash or an error can end an update or a backup in the middle. Orbis then settles the app by itself after the restart and tries again, at the latest every five minutes, until the app is free:
+
+- A backup that was cut off is ended. The app and its data were not changed, and an app that ran before runs again.
+- An update that had not started the new version goes back to the version before. Conversions of the data that had begun are undone.
+- An update whose new version runs properly is finished.
+
+Its task ends as failed or completed with that reason, and can be tried again. Every step can be repeated, so another cut only means that it is done again.
+
+If the new version started but does not run properly, and going back could lose data, only a person can decide. The app page and the task then offer the choices:
+
+- **Go back to the version before** saves the present state as a backup and then restores the version and the data from the backup made before the update. Without such a backup only the version goes back and the data stays as it is, or, if the update had already converted the data, the choice is not offered. Data in Docker volumes is not part of backups and always stays as it is.
+- **Keep what is there** ends the update and leaves the app and its data as they are.
+
+A choice that fails says why and can be made again. If the new version starts working in the meantime, Orbis finishes the update by itself. Until then, stop and uninstall work, and other actions of this app say that the update is not finished.
 
 ## Limits
 

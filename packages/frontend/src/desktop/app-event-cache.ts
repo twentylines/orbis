@@ -1,5 +1,5 @@
 const storeQueries = new Set(['getAllAppStores', 'getEnabledAppStores', 'getInstalledApps', 'getGuestApps']);
-const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck']);
+const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck', 'appLifecycleGetUnfinishedUpdate']);
 const noUrns = new Set<string>();
 
 export function appEventAffectsQuery(

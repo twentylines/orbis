@@ -867,7 +867,7 @@ describe('Retained-storage app lifecycle', () => {
         () => appLifecycleService.uninstallApp({ appUrn: info.urn, removeBackups: true }),
         () => appLifecycleService.installApp({ appUrn: info.urn, form: { VALUE: 'must-not-save' } }),
       ])
-        await expect(request()).rejects.toThrow('unfinished app operation');
+        await expect(request()).rejects.toThrow(/not finished|unfinished app operation/);
       const result = await appEventsQueue.publish({ command: 'uninstall', appUrn: info.urn, requestId: randomUUID(), form: {}, removeBackups: true });
       expect(result).toMatchObject({ success: false, operationBlocked: true, statePreserved: true });
       expect(await appsRepository.getAppByUrn(info.urn)).toEqual(before);
