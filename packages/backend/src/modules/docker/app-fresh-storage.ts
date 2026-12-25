@@ -226,7 +226,8 @@ export class FreshAppStorage {
     const source = await stage.readTarget();
     if (!state.prepared || state.context?.purpose !== 'fresh-install') throw fail();
     const entries = state.prepared.entries
-      .filter((row) => row.name === 'data' || row.name.startsWith('data/'))
+      // Databases refuse a folder that is not empty.
+      .filter((row) => (row.name === 'data' || row.name.startsWith('data/')) && path.basename(row.name) !== '.gitkeep')
       .sort((a, b) => a.name.split('/').length - b.name.split('/').length || a.name.localeCompare(b.name));
     const result: { name: string; directory: boolean; link?: string; bytes?: Buffer }[] = [];
     let total = 0;
