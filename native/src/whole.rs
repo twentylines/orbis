@@ -18,6 +18,7 @@ use crate::fake::{Fake, FakeUnits, Fault, Folder, faulty, release};
 use crate::files;
 use crate::fresh::Wanted;
 use crate::install::{Installer, describe_change, rescue};
+use crate::json::Json;
 use crate::package::{Package, Trust, unpack};
 use crate::place::Place;
 use crate::power::{CORE, DATABASE, PROXY};
@@ -832,6 +833,167 @@ fn a_backup_says_what_it_leaves_behind_a_link() {
         format!("Not included: {}, which a link leads to.", films.display()),
     ];
     assert_eq!(notes, expected);
+}
+
+/// The history of a server, read the way a restore would.
+fn kept(server: &Server, app: Option<&str>) -> (Value, crate::history::Repository, crate::history::Id) {
+    use crate::history::{Repository, keeper, repository};
+    let moments = keeper::moments(&server.root, &server.place.state).unwrap();
+    let last = Store::new(&server.root).last_run().unwrap().id;
+    let moment = moments.each().find(|moment| moment["id"] == last.as_str()).unwrap();
+    let part = moment["parts"].each().find(|part| part["app"].as_str() == app);
+    let name = part.unwrap()["id"].text().to_owned();
+    let secret = keeper::secret(&server.place.state).unwrap().unwrap();
+    let repository = Repository::open(&keeper::place(&server.root), &secret).unwrap();
+    let tree = repository::id(&repository.snapshots().unwrap().0[&name].tree).unwrap();
+    (moments, repository, tree)
+}
+
+fn remember(server: &Server, work: impl FnOnce(&str) -> io::Result<()>) -> crate::backup::Backup {
+    let id = server.backups().remember(1, "hand").unwrap().id;
+    let _ = work(&id);
+    server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+    Store::new(&server.root).read(&id).unwrap()
+}
+
+#[test]
+fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
+    let server = Server::new("history");
+    let run = |id: &str| server.worker().run("history", id);
+    let running = || BTreeSet::from_iter(server.fake.running.lock().unwrap().clone());
+    let before = running();
+    let first = remember(&server, run);
+    assert_eq!(
+        (first.state, first.reason.as_deref()),
+        (crate::backup::State::Ready, None)
+    );
+    let text = |app: Option<&str>, path: &str| {
+        let (_, repository, tree) = kept(&server, app);
+        let node = crate::history::tree::find(&repository, &tree, Path::new(path)).unwrap()?;
+        let mut text = Vec::new();
+        crate::history::tree::read(&repository, &node, &mut text).unwrap();
+        String::from_utf8(text).ok()
+    };
+    for (app, path, expected) in [
+        (Some("photos:store"), "data/picture", Some("before")),
+        (Some("photos:store"), "app/config.json", Some("{}")),
+        (Some("photos:store"), "config/app.env", Some("x")),
+        (Some("notes:store"), "data/note", Some("before")),
+        (None, "database.dump", Some("dump")),
+        (None, "state/marker", Some("before")),
+        (None, "media/film", Some("x")),
+        (None, "app-data/shared", Some("x")),
+        (None, "app-data/store/photos/picture", None),
+        (None, "state/app-hold.json", None),
+    ] {
+        assert_eq!(text(app, path).as_deref(), expected, "{app:?} {path}");
+    }
+    assert!(
+        text(Some("photos:store"), crate::backup::SUMMARY)
+            .unwrap()
+            .contains("photos:store")
+    );
+    assert_eq!(running(), before);
+
+    server.write("app-data/store/photos/picture", "after");
+    let second = remember(&server, run);
+    assert_eq!(text(Some("photos:store"), "data/picture").as_deref(), Some("after"));
+    assert!(
+        second.size > 0 && second.size < first.size,
+        "{} {}",
+        second.size,
+        first.size
+    );
+    let (moments, repository, _) = kept(&server, None);
+    assert_eq!(moments.each().count(), 2);
+    assert!(
+        moments
+            .each()
+            .all(|moment| moment["whole"] == true && moment["parts"].each().count() == 3)
+    );
+    assert!(repository.check(0, 1).unwrap().is_empty());
+    let list = server.backups().list();
+    assert_eq!(list["backups"].each().count(), 0, "a run is no backup file");
+    assert_eq!(server.backups().history().unwrap()["run"]["id"], second.id.as_str());
+    assert!(
+        Store::new(&server.root).read(&first.id).is_err(),
+        "only the last run is remembered"
+    );
+}
+
+#[test]
+fn an_app_that_does_not_stop_costs_the_others_nothing() {
+    let server = Server::new("history");
+    let photos = server.fake.id("photos").unwrap();
+    let stuck = format!("stop {photos}");
+    server.fake.refused.lock().unwrap().insert(stuck, String::new());
+    let run = remember(&server, |id| server.worker().run("history", id));
+    assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
+    let noted = run
+        .notes
+        .iter()
+        .any(|note| note.starts_with("Not included: photos:store"));
+    assert!(noted, "{:?}", run.notes);
+    assert!(server.fake.running.lock().unwrap().contains(&photos));
+    let (moments, ..) = kept(&server, Some("notes:store"));
+    assert_eq!(moments[0]["parts"].each().count(), 2);
+}
+
+#[test]
+fn a_history_run_can_be_cut_anywhere() {
+    let places = {
+        let server = Server::new("history");
+        let mut places = 0;
+        remember(&server, |id| {
+            places = faulty(None, || server.worker().run("history", id)).0;
+            Ok(())
+        });
+        places
+    };
+    assert!(places > 40, "{places}");
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                loop {
+                    let number = next.fetch_add(1, Ordering::SeqCst);
+                    if number >= places * 2 {
+                        return;
+                    }
+                    let fault = if number.is_multiple_of(2) {
+                        Fault::Cut
+                    } else {
+                        Fault::Fail(1)
+                    };
+                    let server = Server::new("history");
+                    let see = || {
+                        let mut seen = server.see();
+                        let own = server.root.join("backups");
+                        // The next one that writes the same file removes these.
+                        seen.0.retain(|path, _| {
+                            !path.starts_with(&own) && path.extension().is_none_or(|end| end != "tmp")
+                        });
+                        seen
+                    };
+                    let before = see();
+                    remember(&server, |id| {
+                        faulty(Some((number / 2, fault)), || server.worker().run("history", id));
+                        Ok(())
+                    });
+                    server.backups().tidy();
+                    same(&before, &see(), &format!("{fault:?} at {}", number / 2));
+                    let again = remember(&server, |id| server.worker().run("history", id));
+                    assert_eq!(
+                        (again.state, again.reason),
+                        (crate::backup::State::Ready, None),
+                        "{number}"
+                    );
+                    let (_, repository, _) = kept(&server, Some("photos:store"));
+                    assert!(repository.check(0, 1).unwrap().is_empty());
+                }
+            });
+        }
+    });
 }
 
 /// A record that was cut right after this state was written down.

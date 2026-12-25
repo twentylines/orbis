@@ -1,0 +1,350 @@
+//! Adds the present state of this server to its history: one snapshot for Orbis itself and one for every app.
+//!
+//! Everything is read once while the apps run. Then each app stops for a moment, and only what changed since is read
+//! again, so a large app is not away for longer than a small one.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::moment;
+use super::repository::{self, Repository, Snapshot};
+use super::tree::{Before, Root, Saver};
+use crate::auth::random;
+use crate::backup::{self, Backup, DUMP, Database, MEDIA, PARTS, Plan, SUMMARY, Store, Worker};
+use crate::files;
+use crate::http::refuse;
+use crate::package::hex;
+use crate::pause::{self, Pause};
+
+const ORBIS: &str = "orbis";
+/// Letters and digits that nobody mixes up.
+const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const MOST_NOTES: usize = 100;
+
+pub fn place(root: &Path) -> PathBuf {
+    root.join("backups/history")
+}
+
+fn key_file(state: &Path) -> PathBuf {
+    state.join("history.key")
+}
+
+/// The recovery key of this server's history, if it has one.
+pub fn secret(state: &Path) -> io::Result<Option<String>> {
+    match files::read_trusted(&key_file(state), 256) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        text => Ok(String::from_utf8(text?).ok().map(|text| text.trim().to_owned())),
+    }
+}
+
+/// Seven groups of four, which is more than anybody can guess.
+fn new_secret(state: &Path) -> io::Result<String> {
+    let letters = random::<28>()?.map(|byte| char::from(LETTERS[usize::from(byte % 32)]));
+    let text = letters.chunks(4).map(String::from_iter).collect::<Vec<_>>().join("-");
+    files::replace(&key_file(state), text.as_bytes(), 0o600)?;
+    Ok(text)
+}
+
+fn open(root: &Path, state: &Path) -> io::Result<Repository> {
+    let at = place(root);
+    match (secret(state)?, Repository::exists(&at)) {
+        (Some(secret), true) => Repository::open(&at, &secret),
+        (None, true) => Err(refuse("The history of this server needs its recovery key.")),
+        (secret, false) => {
+            files::directory(&root.join("backups"), 0o700)?;
+            files::directory(&at, 0o700)?;
+            Repository::create(&at, &secret.map_or_else(|| new_secret(state), Ok)?)
+        }
+    }
+}
+
+/// The apps and the moments that can be gone back to, newest first.
+pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
+    let at = place(root);
+    let Some(secret) = secret(state)?.filter(|_| Repository::exists(&at)) else {
+        return Ok(json!([]));
+    };
+    let (snapshots, _) = Repository::enter(&at, &secret)?.snapshots()?;
+    let mut runs: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
+    let mut starts: HashMap<&str, i64> = HashMap::new();
+    for snapshot in snapshots.values() {
+        let start = starts
+            .entry(snapshot.tag("run:").unwrap_or_default())
+            .or_insert(i64::MAX);
+        *start = snapshot.seconds().min(*start);
+    }
+    let mut reasons: HashMap<&str, &str> = HashMap::new();
+    for (name, snapshot) in &snapshots {
+        let run = snapshot.tag("run:").unwrap_or_default();
+        reasons.insert(run, snapshot.tag("why:").unwrap_or_default());
+        runs.entry((starts[run], run.to_owned())).or_default().push(json!({
+            "id": name,
+            "app": snapshot.tag("app:"),
+            "at": snapshot.seconds() * 1000,
+            "complete": !snapshot.tags.iter().any(|tag| tag == "incomplete"),
+        }));
+    }
+    let moment = |((at, run), parts): ((i64, String), Vec<Value>)| {
+        json!({
+            "id": run,
+            "at": at * 1000,
+            "why": reasons.get(run.as_str()),
+            // The part about Orbis comes first, so a run without it was cut short.
+            "whole": parts.iter().any(|part| part["app"].is_null()),
+            "parts": parts,
+        })
+    };
+    Ok(runs.into_iter().rev().map(moment).collect())
+}
+
+struct Read {
+    before: Before,
+    unread: usize,
+    notes: Vec<String>,
+}
+
+struct Run<'a> {
+    worker: &'a Worker<'a>,
+    store: &'a Store,
+    backup: &'a mut Backup,
+    repository: Repository,
+    data: PathBuf,
+    /// What was done before the present part.
+    done: u64,
+    shown: Instant,
+}
+
+type Roots = Vec<(String, PathBuf)>;
+
+impl Run<'_> {
+    /// `running` is for places where programs still write.
+    fn read(
+        &mut self,
+        roots: &Roots,
+        texts: &[(&str, &[u8])],
+        skip: &dyn Fn(&Path) -> bool,
+        before: Option<Before>,
+        running: bool,
+    ) -> io::Result<Read> {
+        let (store, backup, shown, done) = (self.store, &mut *self.backup, &mut self.shown, self.done);
+        let mut progress = |bytes: u64| {
+            if running && shown.elapsed() > Duration::from_secs(1) {
+                *shown = Instant::now();
+                backup.done = done + bytes;
+                backup.total = backup.total.map(|total| total.max(backup.done));
+                let _ = store.save(backup);
+            }
+            Ok(())
+        };
+        let mut saver = Saver::new(&mut self.repository, skip, &mut progress);
+        let paths = roots.iter().map(|(name, path)| (name.as_str(), Root::Path(path)));
+        let texts = texts.iter().map(|(name, text)| (*name, Root::Text(text)));
+        let before = saver.save(&Vec::from_iter(paths.chain(texts)), before, running)?;
+        let inside = [&self.data, &files::real(&self.worker.root)];
+        let linked = saver.linked.iter();
+        let linked = linked.filter(|path| !inside.iter().any(|place| path.starts_with(place)));
+        let notes = saver
+            .problems
+            .iter()
+            .map(|problem| format!("Could not be read: {problem}"))
+            .chain(linked.map(|path| format!("Not included: {}, which a link leads to.", path.display())));
+        let read = Read {
+            before,
+            unread: saver.unread,
+            notes: notes.collect(),
+        };
+        if running {
+            self.done += saver.bytes;
+        }
+        Ok(read)
+    }
+
+    fn keep(&mut self, app: Option<&str>, read: Read, paths: &Roots) -> io::Result<()> {
+        for note in read.notes {
+            if self.backup.notes.len() < MOST_NOTES && !self.backup.notes.contains(&note) {
+                self.backup.notes.push(note);
+            }
+        }
+        let mut tags = vec![
+            app.map_or(ORBIS.to_owned(), |app| format!("app:{app}")),
+            format!("run:{}", self.backup.id),
+            format!("why:{}", self.backup.label.as_deref().unwrap_or("hand")),
+        ];
+        if read.unread > 0 {
+            tags.push("incomplete".to_owned());
+        }
+        self.repository.keep(&Snapshot {
+            time: moment::write(read.before.since, 0),
+            tree: hex(read.before.tree),
+            paths: paths.iter().map(|(name, _)| format!("/{name}")).collect(),
+            hostname: ORBIS.to_owned(),
+            username: ORBIS.to_owned(),
+            tags,
+            parent: None,
+            program_version: format!("Orbis {}", env!("CARGO_PKG_VERSION")),
+        })?;
+        Ok(())
+    }
+
+    /// What belongs to one app: its data, what describes it, and its storage in Docker.
+    fn of_app(&self, plan: &Plan, urn: &str) -> Roots {
+        let mut roots = Vec::new();
+        if let Some(folder) = backup::folder(urn) {
+            roots.push(("data".to_owned(), self.data.join(&folder)));
+            roots.push(("app".to_owned(), self.worker.root.join("apps").join(&folder)));
+            roots.push(("config".to_owned(), self.worker.root.join("user-config").join(&folder)));
+        }
+        for (name, path) in plan.volumes.get(urn).into_iter().flatten() {
+            roots.push((format!("volume.{name}"), path.clone()));
+        }
+        roots.retain(|(_, path)| files::real(path).is_dir());
+        roots
+    }
+
+    fn of_orbis(&self) -> Roots {
+        let root = &self.worker.root;
+        let parts = PARTS.iter().chain(self.backup.media.then_some(&MEDIA));
+        let mut roots: Roots = parts.map(|part| ((*part).to_owned(), root.join(part))).collect();
+        roots.push(("env".to_owned(), root.join(".env")));
+        roots.push(("app-data".to_owned(), self.data.clone()));
+        for store in backup::linked(&self.data) {
+            if let (true, Some(name)) = (store.parent() == Some(&self.data), store.file_name()) {
+                roots.push((format!("app-data.{}", name.to_string_lossy()), store.clone()));
+            }
+        }
+        roots
+    }
+}
+
+fn describe(plan: &Plan, urn: &str) -> io::Result<Vec<u8>> {
+    let app = plan.summary.apps.iter().find(|app| app.urn == urn);
+    let own = |name: &str| {
+        plan.volumes
+            .get(urn)
+            .is_some_and(|all| all.iter().any(|(one, _)| one == name))
+    };
+    let volumes = plan.summary.volumes.iter().filter(|volume| own(&volume.name));
+    let text = json!({
+        "app": app,
+        "volumes": Vec::from_iter(volumes),
+        "orbis": plan.summary.orbis,
+        "runtipi": plan.summary.runtipi,
+        "architecture": plan.summary.architecture,
+    });
+    Ok(serde_json::to_vec(&text)?)
+}
+
+pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()> {
+    let mut repository = open(&worker.root, &worker.state)?;
+    repository.claim()?;
+    let data = backup::app_data(worker.docker, &worker.root)?;
+    let (snapshots, _) = repository.snapshots()?;
+    let mut known: HashMap<Option<String>, Before> = HashMap::new();
+    for snapshot in snapshots.values() {
+        let before = Before {
+            tree: repository::id(&snapshot.tree)?,
+            since: snapshot.seconds(),
+        };
+        let latest = known.entry(snapshot.tag("app:").map(str::to_owned)).or_insert(before);
+        if latest.since < before.since {
+            *latest = before;
+        }
+    }
+    backup.step = "copy".to_owned();
+    store.save(backup)?;
+    let mut run = Run {
+        worker,
+        store,
+        backup,
+        repository,
+        data,
+        done: 0,
+        shown: Instant::now(),
+    };
+    let moment = [pause::HOLD, pause::CHANGES].map(|name| files::real(&worker.root.join(name)));
+    let own = |path: &Path| {
+        let temporary = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with(".orbis-");
+        moment.iter().any(|one| one == path) || path.file_name().is_some_and(temporary)
+    };
+    let places = |plan: &Plan, data: &Path| -> BTreeSet<PathBuf> {
+        let apps = plan.stages.iter().filter_map(|urn| backup::folder(urn));
+        let stores = backup::linked(data).into_iter();
+        apps.map(|folder| backup::place(data, &folder))
+            .chain(stores.filter(|path| path.parent() == Some(data)))
+            .collect()
+    };
+
+    // The long part. Nothing is stopped, and nobody is kept from changing an app.
+    let plan = worker.plan(run.backup, &run.data)?;
+    if run.backup.total.is_none() {
+        let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
+        let all = apps.chain(run.of_orbis()).map(|(_, path)| files::real(&path));
+        run.backup.total = Some(all.map(|path| crate::install::size(&path)).sum());
+    }
+    let inner = places(&plan, &run.data);
+    let skip = |path: &Path| own(path) || inner.contains(path);
+    let read = run.read(&run.of_orbis(), &[], &skip, known.get(&None).copied(), true)?;
+    known.insert(None, read.before);
+    for urn in &plan.stages {
+        let key = Some(urn.clone());
+        let read = run.read(&run.of_app(&plan, urn), &[], &own, known.get(&key).copied(), true)?;
+        known.insert(key, read.before);
+    }
+
+    let pause = Pause::everything(worker.docker, &worker.root, &run.backup.id)?;
+    run.backup.step = "database".to_owned();
+    run.backup.done = run.done;
+    run.backup.total = Some(run.done);
+    let plan = worker.plan(run.backup, &run.data)?;
+    run.backup.notes.clone_from(&plan.notes);
+    store.save(run.backup)?;
+    let dump = Database::of(worker.docker, &worker.root)?.dump(&run.backup.id, false)?;
+    let inner = places(&plan, &run.data);
+    let skip = |path: &Path| path != dump && (own(path) || inner.contains(path));
+    let mut roots = run.of_orbis();
+    roots.push((DUMP.to_owned(), dump.clone()));
+    let summary = serde_json::to_vec(&plan.summary)?;
+    let read = run.read(&roots, &[(SUMMARY, &summary)], &skip, known.get(&None).copied(), false);
+    let _ = fs::remove_file(&dump);
+    // What describes the apps is read. From here on only their own data has to stand still.
+    let mut waiting: Vec<&str> = plan.stages.iter().map(String::as_str).collect();
+    pause.only(None, &waiting)?;
+    run.keep(None, read?, &roots)?;
+
+    run.backup.step = "apps".to_owned();
+    for urn in &plan.stages {
+        pause.only(Some(urn), &waiting)?;
+        // It may have been started, stopped or recreated since this began.
+        let containers = backup::apps(worker.docker)?.remove(urn).unwrap_or_default();
+        let running = containers.into_iter().filter(|container| !container.stopped());
+        run.backup.resume.extend(running.map(|container| container.id));
+        store.save(run.backup)?;
+        let roots = run.of_app(&plan, urn);
+        let about = describe(&plan, urn)?;
+        let stopped = backup::stop_all(worker.docker, &run.backup.resume);
+        let read = match stopped {
+            Ok(()) => {
+                let before = known.get(&Some(urn.clone())).copied();
+                run.read(&roots, &[(SUMMARY, &about)], &own, before, false).map(Ok)
+            }
+            // The others still get theirs.
+            Err(error) => Ok(Err(format!("Not included: {urn}, because it did not stop: {error}"))),
+        };
+        run.backup.start_apps(worker.docker);
+        store.save(run.backup)?;
+        waiting.remove(0);
+        pause.only(None, &waiting)?;
+        match read? {
+            Ok(read) => run.keep(Some(urn), read, &roots)?,
+            Err(note) => run.backup.notes.push(note),
+        }
+    }
+    pause.check()?;
+    run.backup.size = run.repository.stored;
+    Ok(())
+}

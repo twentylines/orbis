@@ -76,6 +76,8 @@ pub enum Origin {
     #[default]
     Made,
     Brought,
+    /// A run that adds to the history. It has no file of its own.
+    History,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -201,7 +203,7 @@ fn folders(place: &Path) -> io::Result<BTreeSet<String>> {
 }
 
 /// Where an app's directory is, if its store is a link. The directory itself can still be one.
-fn place(data: &Path, folder: &Path) -> PathBuf {
+pub fn place(data: &Path, folder: &Path) -> PathBuf {
     let path = data.join(folder);
     match (path.parent(), path.file_name()) {
         (Some(store), Some(name)) => files::real(store).join(name),
@@ -266,6 +268,14 @@ pub fn start_all(docker: &Docker, containers: &[String]) -> BTreeMap<String, Str
     containers.iter().filter_map(failed).collect()
 }
 
+fn clear_exchange(outside: &Path) {
+    for item in files::items(outside) {
+        if item.file_name().to_string_lossy().starts_with(".orbis-") {
+            let _ = fs::remove_file(item.path());
+        }
+    }
+}
+
 /// How PostgreSQL inside its container is told about a file in its data directory.
 pub struct Database<'a> {
     docker: &'a Docker,
@@ -327,18 +337,18 @@ impl<'a> Database<'a> {
 
     /// Room for a file that PostgreSQL can reach, without what an interrupted run left there.
     fn exchange(&self, name: &str) -> io::Result<(String, PathBuf)> {
-        for item in fs::read_dir(&self.outside)?.flatten() {
-            if item.file_name().to_string_lossy().starts_with(".orbis-") {
-                let _ = fs::remove_file(item.path());
-            }
-        }
+        clear_exchange(&self.outside);
         Ok((format!("{}/{name}", self.inside), self.outside.join(name)))
     }
 
     /// Returns a file that has to be deleted once it was used.
-    pub fn dump(&self, id: &str) -> io::Result<PathBuf> {
+    /// One that is not compressed resembles the last one, so the history only grows by the difference.
+    pub fn dump(&self, id: &str, compressed: bool) -> io::Result<PathBuf> {
         let (inside, outside) = self.exchange(&format!(".orbis-{id}.dump"))?;
-        let command = format!("pg_dump --format=custom --no-owner --no-acl --exclude-table-data={QUEUE_TABLE}");
+        let mut command = format!("pg_dump --format=custom --no-owner --no-acl --exclude-table-data={QUEUE_TABLE}");
+        if !compressed {
+            command.push_str(" --compress=0");
+        }
         let saved = self.awake(|| self.execute(&command, &["-d", &self.name, "-f", &inside], 3600));
         saved.map_err(|error| {
             let _ = fs::remove_file(&outside);
@@ -433,12 +443,12 @@ impl Contents {
 }
 
 /// Everything one backup consists of.
-struct Plan {
-    summary: Summary,
+pub struct Plan {
+    pub summary: Summary,
     /// Every app that could write to something, also one without containers. Each is copied on its own.
-    stages: Vec<String>,
-    volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
-    notes: Vec<String>,
+    pub stages: Vec<String>,
+    pub volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
+    pub notes: Vec<String>,
 }
 
 pub struct Store {
@@ -447,7 +457,7 @@ pub struct Store {
 
 impl Backup {
     /// Starts what this backup stopped. What does not start stays in the list, and the notes name it until it does.
-    fn start_apps(&mut self, docker: &Docker) {
+    pub fn start_apps(&mut self, docker: &Docker) {
         let left = start_all(docker, &self.resume);
         self.notes.retain(|note| !note.ends_with(TRYING));
         for (id, error) in &left {
@@ -503,6 +513,11 @@ impl Store {
             .collect();
         all.sort_by_key(|backup| std::cmp::Reverse(backup.created));
         all
+    }
+
+    /// The newest run that adds to the history, going on or finished.
+    pub fn last_run(&self) -> Option<Backup> {
+        self.list().into_iter().find(|backup| backup.origin == Origin::History)
     }
 
     /// How long finished backups stay, and how often that was changed.
@@ -620,6 +635,7 @@ fn end(store: &Store, docker: &Docker, mut backup: Backup) {
     backup.start_apps(docker);
     pause::release(&store.root, &backup.id);
     backup.drop_copies();
+    clear_exchange(&store.root.join("data/postgres"));
     backup.state = State::Failed;
     backup.reason = Some(if backup.resume.is_empty() {
         "The backup was interrupted. Apps that were stopped for it run again.".to_owned()
@@ -683,12 +699,14 @@ impl Backups {
     }
 
     fn look(&self, apps: bool) {
+        let last = self.store.last_run().map(|backup| backup.id);
         let expired = |backup: &Backup| {
             let old = match backup.origin {
                 // Brought files are only a step on the way to a restore.
                 Origin::Brought => Some(backup.changed + 24 * HOUR),
                 Origin::Made if backup.failed() => Some(backup.changed + 24 * 7 * HOUR),
                 Origin::Made => backup.expires,
+                Origin::History => (Some(&backup.id) != last.as_ref()).then_some(0),
             };
             backup.state != State::Working && old.is_some_and(|old| old < now())
         };
@@ -746,7 +764,8 @@ impl Backups {
         self.tidy();
         let (hours, revision) = self.store.retention();
         let keys = self.keys();
-        let all = self.store.list().into_iter().map(|backup| {
+        let files = self.store.list().into_iter();
+        let all = files.filter(|backup| backup.origin != Origin::History).map(|backup| {
             let ready = keys
                 .get(&backup.id)
                 .map(|(_, at)| now() + REVIEWED.saturating_sub(at.elapsed()).as_millis() as u64);
@@ -831,6 +850,30 @@ impl Backups {
         let both = lock.with(&key);
         self.start(&mut backup, "make", &both)?;
         Ok(backup)
+    }
+
+    /// Adds the present state to the history. `why` is `hand`, `schedule` or `update`.
+    pub fn remember(&self, owner: u64, why: &str) -> io::Result<Backup> {
+        self.tidy();
+        self.free()?;
+        let _admitted = self.admitted()?;
+        self.alone()?;
+        let usual = self.store.last_run().filter(|last| last.state == State::Ready);
+        let mut backup = self.store.create(Origin::History, owner)?;
+        backup.media = true;
+        backup.label = Some(why.to_owned());
+        backup.total = usual.and_then(|last| last.total);
+        self.store.save(&mut backup)?;
+        self.start(&mut backup, "history", b"-")?;
+        Ok(backup)
+    }
+
+    pub fn history(&self) -> io::Result<Value> {
+        self.tidy();
+        Ok(json!({
+            "run": self.store.last_run(),
+            "moments": crate::history::keeper::moments(&self.store.root, &self.state)?,
+        }))
     }
 
     /// Only what is said here once admitted is certain.
@@ -1032,6 +1075,11 @@ impl Worker<'_> {
                 backup.start_apps(self.docker);
                 made
             }),
+            "history" => {
+                let kept = crate::history::keeper::run(self, &store, &mut backup);
+                backup.start_apps(self.docker);
+                kept
+            }
             _ => self.check(&store, &mut backup, &key),
         };
         backup.drop_copies();
@@ -1052,7 +1100,7 @@ impl Worker<'_> {
         result
     }
 
-    fn plan(&self, backup: &Backup, data: &Path) -> io::Result<Plan> {
+    pub fn plan(&self, backup: &Backup, data: &Path) -> io::Result<Plan> {
         let text = |key: &str| setting(&self.root.join(".env"), key);
         let mut plan = Plan {
             summary: Summary {
@@ -1201,7 +1249,7 @@ impl Worker<'_> {
         let summary = serde_json::to_vec(&plan.summary)?;
         packer.add(&Entry::file(SUMMARY, summary.len() as u64), &summary[..])?;
 
-        let dump = Database::of(self.docker, &self.root)?.dump(&backup.id)?;
+        let dump = Database::of(self.docker, &self.root)?.dump(&backup.id, true)?;
         let packed = File::open(&dump).and_then(|file| {
             let size = file.metadata()?.len();
             packer.add(&Entry::file(DUMP, size), file)
@@ -1601,7 +1649,7 @@ mod tests {
             "{calls:?}"
         );
         fs::write(folder.join(".orbis-x.dump"), "").unwrap();
-        database.dump("x").unwrap();
+        database.dump("x", true).unwrap();
         assert!(fake.took()[0].contains(&format!("--exclude-table-data={QUEUE_TABLE}")));
     }
 }

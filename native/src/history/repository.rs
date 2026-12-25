@@ -25,7 +25,7 @@ use crate::base64;
 use crate::files;
 use crate::http::{invalid, refuse};
 use crate::json::Json;
-use crate::package::{hex, unhex};
+use crate::package::{hex, require_space, unhex};
 use crate::tls::unbase64;
 
 pub type Id = [u8; 32];
@@ -43,6 +43,8 @@ const LIMIT: u64 = 1 << 30;
 const POLYNOMIAL: &str = "3da3358b4dc173";
 /// Locks older than this belong to programs that are gone.
 const STALE: u64 = 1800;
+/// A history must not fill the disk that everything else runs on.
+const ROOM: u64 = if cfg!(test) { 0 } else { 768 << 20 };
 const REFRESH: Duration = Duration::from_secs(300);
 /// After this many packs their list is saved, so that a cut does not cost the whole work.
 const LISTED: usize = 32;
@@ -356,6 +358,13 @@ impl Repository {
     }
 
     pub fn open(at: &Path, secret: &str) -> io::Result<Self> {
+        let mut repository = Self::enter(at, secret)?;
+        repository.refresh()?;
+        Ok(repository)
+    }
+
+    /// Enough to see which snapshots there are, without remembering where every piece is.
+    pub fn enter(at: &Path, secret: &str) -> io::Result<Self> {
         let master = unlock(at, secret)?;
         let mut repository = Self {
             at: at.to_owned(),
@@ -374,7 +383,6 @@ impl Repository {
             return Err(refuse("This history was made by a newer or much older program."));
         }
         repository.id = config["id"].as_str().ok_or_else(|| invalid(DAMAGED))?.to_owned();
-        repository.refresh()?;
         Ok(repository)
     }
 
@@ -534,6 +542,7 @@ impl Repository {
             head.extend(id);
         }
         let head = self.master.seal(&head)?;
+        require_space(&self.at, ROOM)?;
         data.extend(&head);
         data.extend((head.len() as u32).to_le_bytes());
         let id = sha(&data);

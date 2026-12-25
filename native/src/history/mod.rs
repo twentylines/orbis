@@ -3,6 +3,7 @@
 //! It is a restic repository, version 2. Whoever has the recovery key can read it without Orbis.
 
 pub mod chunks;
+pub mod keeper;
 pub mod moment;
 pub mod repository;
 pub mod tree;

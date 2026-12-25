@@ -293,8 +293,9 @@ impl<'a> Saver<'a> {
     }
 
     /// Reads everything that is not known from `before`. The result can be the `before` of the next reading.
-    pub fn save(&mut self, roots: &[(&str, Root)], before: Option<Before>) -> io::Result<Before> {
-        for (_, root) in roots {
+    /// `running` is for places where programs still write.
+    pub fn save(&mut self, roots: &[(&str, Root)], before: Option<Before>, running: bool) -> io::Result<Before> {
+        for (_, root) in roots.iter().filter(|_| running) {
             if let Root::Path(path) = root
                 && let Err(error) = settle(path)
                 && error.kind() != io::ErrorKind::NotFound
@@ -331,7 +332,6 @@ impl<'a> Saver<'a> {
             }
         }
         let tree = self.tree(nodes)?;
-        self.repository.flush()?;
         Ok(Before { tree, since: began })
     }
 

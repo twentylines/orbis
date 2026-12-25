@@ -81,7 +81,7 @@ fn seen(at: &Path) -> BTreeMap<PathBuf, String> {
 }
 
 fn save(repository: &mut Repository, from: &Path, before: Option<Before>) -> io::Result<Before> {
-    Saver::new(repository, &|_| false, &mut |_| Ok(())).save(&[("data", Root::Path(from))], before)
+    Saver::new(repository, &|_| false, &mut |_| Ok(())).save(&[("data", Root::Path(from))], before, true)
 }
 
 fn keep(repository: &mut Repository, before: Before) -> io::Result<String> {
@@ -194,14 +194,14 @@ fn an_unreadable_file_is_named_and_costs_nothing_else() {
     fs::create_dir(&from).unwrap();
     fs::write(from.join("good"), "good").unwrap();
     fs::write(from.join("locked"), "locked").unwrap();
-    fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(from.join("locked"), fs::Permissions::from_mode(0o0)).unwrap();
     if File::open(from.join("locked")).is_ok() {
         return;
     }
     let mut repository = Repository::create(&at, SECRET).unwrap();
     let (skip, mut progress) = (|_: &Path| false, |_| Ok(()));
     let mut saver = Saver::new(&mut repository, &skip, &mut progress);
-    let saved = saver.save(&[("data", Root::Path(&from))], None).unwrap();
+    let saved = saver.save(&[("data", Root::Path(&from))], None, true).unwrap();
     assert_eq!(saver.unread, 1);
     assert!(
         saver.problems[0].contains("locked: Permission denied"),
