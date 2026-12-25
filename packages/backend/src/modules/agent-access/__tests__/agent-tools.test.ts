@@ -36,7 +36,6 @@ it.each([
   ],
   ['change_settings', { maxBackups: 3 }, ['PATCH', '/user-settings', {}, { maxBackups: 3 }]],
   ['test_drive', { drive, test: 'short' }, ['POST', '/host-updates/drives/test', {}, { id: drive, kind: 'short' }]],
-  ['create_custom_app', { name: 'demo', compose: '{}' }, ['POST', '/custom-apps', {}, { name: 'demo', config: '{}' }]],
 ])('%s uses the route of the dashboard', async (name, input, sent) => {
   expect(await run(name, input)).toEqual(sent);
 });

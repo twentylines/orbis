@@ -3,9 +3,12 @@ import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
 import type { FormField } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
+import { type } from 'arktype';
+import { parse } from 'yaml';
 import type { AgentApi } from './agent-api';
 import type { AppInstallation } from '../app-lifecycle/app-lifecycle.service';
 import { INSTALLATION_HEADER } from '../app-lifecycle/app-installation.decorator';
+import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 
@@ -107,6 +110,19 @@ function summary({ app: installed, info, metadata }: InstalledApp) {
     latestVersion: metadata.latestVersion,
     updateAvailable: Boolean(installed) && Number(metadata.latestVersion) > Number(installed?.version),
   };
+}
+
+/** What the route of the dashboard takes, or why this file cannot become an app. */
+export function customApp({ name, compose }: Input) {
+  let config: unknown;
+  try {
+    config = parse(String(compose));
+  } catch (error) {
+    throw new ToolError(`The Compose file is not valid YAML. ${error instanceof Error ? error.message : ''}`.trim());
+  }
+  const body = createCustomAppSchema({ name, config });
+  if (body instanceof type.errors) throw new ToolError(`Orbis cannot use this Compose file: ${body.summary}`);
+  return body;
 }
 
 type DockerApp = { id: string; name: string; powerKey?: string; containers: { id: string; name: string }[] };
@@ -687,13 +703,23 @@ export const agentTools: Record<string, Tool> = {
     access: 'full',
     inside: true,
     title: 'Create a custom app',
-    description: 'Add an own app from a Compose file in the format that Orbis uses for apps. Install it afterwards with install_app.',
+    description: 'Add an own app from a Compose file. Install it afterwards with install_app as name:_user.',
     input: {
-      name: { type: 'string', maxLength: 50, pattern: '^[a-z0-9-]+$', description: 'Small letters, digits and hyphens' },
-      compose: { type: 'string', maxLength: 65_536 },
+      name: {
+        type: 'string',
+        maxLength: 50,
+        pattern: '^(?!create$)[a-z0-9]([a-z0-9-]*[a-z0-9])?$',
+        description: 'Small letters, digits and hyphens between them. Not "create"',
+      },
+      compose: {
+        type: 'string',
+        maxLength: 65_536,
+        description:
+          'YAML with services, each with an image, and at the top "x-runtipi: { schema_version: 2 }". The service with the web page has "x-runtipi: { is_main: true, internal_port: 80 }".',
+      },
     },
     required: ['name', 'compose'],
-    run: (input, { api }) => api.post('/custom-apps', {}, { name: input.name, config: input.compose }),
+    run: (input, { api }) => api.post('/custom-apps', {}, customApp(input)),
   },
   uninstall_app: {
     access: 'full',

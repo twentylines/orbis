@@ -9,6 +9,7 @@ import {
   type Target,
   changedLink,
   changedSettings,
+  customApp,
   readApp,
   readDockerApp,
   readLink,
@@ -276,7 +277,10 @@ export const agentEffects: Record<string, Effects> = {
       row('Used', 'After the next restart of the app'),
     ];
   },
-  create_custom_app: (input) => [row('Name', input.name), row('Compose file', input.compose), row('Starts', 'Only after you install it')],
+  create_custom_app: (input) => {
+    customApp(input);
+    return [row('Name', input.name), row('Compose file', input.compose), row('Starts', 'Only after you install it')];
+  },
   uninstall_app: async (input, api) => {
     await installed(input, api);
     return [
