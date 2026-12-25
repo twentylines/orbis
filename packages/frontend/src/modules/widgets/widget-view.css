@@ -1,0 +1,125 @@
+/* A theme may set these for everything. Without one they are the shape of Orbis. */
+:where(:root) {
+  --theme-radius: 14px;
+  --theme-font-size: 14px;
+  --theme-font: inherit;
+}
+/* Only containment keeps a widget inside its box: its own styles may place things absolutely. */
+.widget-view {
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  overflow: clip;
+  min-width: 0;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  --theme-accent: var(--desktop-accent);
+  --theme-ink: var(--desktop-ink);
+  --theme-muted: var(--desktop-muted);
+  --theme-surface: var(--desktop-surface);
+  --theme-chrome: var(--desktop-chrome);
+  --theme-background: var(--desktop-wallpaper-base);
+  --theme-line: var(--desktop-line);
+  --theme-danger: var(--desktop-negative);
+  --theme-focus: var(--desktop-focus);
+}
+.widget-view[data-size="bar"],
+.widget-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.widget-view[data-size="bar"] {
+  color: inherit;
+  font: inherit;
+}
+.widget-card {
+  border: 0;
+  border-radius: var(--widget-radius, 24px);
+  background: var(--widget-face, var(--desktop-home-surface));
+  color: var(--desktop-ink);
+  backdrop-filter: var(--workspace-backdrop, var(--desktop-pane-filter));
+}
+.widget-card > :is(.widget-view, .widget-message) {
+  display: flow-root;
+  padding: 28px;
+  border-radius: inherit;
+}
+.widget-message p,
+.widget-note {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.widget-card > .widget-note {
+  margin: 0;
+  padding: 0 28px 28px;
+}
+.widget-card > .widget-view:has(+ .widget-note) {
+  padding-bottom: 12px;
+}
+/* What a widget looks like without a word of its own CSS. Every rule of the widget wins over these. */
+:where(.widget-view, .widget-message) > :where(:first-child, style + *) {
+  margin-block-start: 0;
+}
+:where(.widget-view, .widget-message) > :where(:last-child) {
+  margin-block-end: 0;
+}
+:where(.widget-view, .widget-message) :where(h2) {
+  margin: 0 0 16px;
+  font-size: var(--orbis-compact-section, 1.5rem);
+  line-height: 1.25;
+  letter-spacing: -0.045em;
+}
+:where(.widget-view) :where(h3) {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  line-height: 1.35;
+}
+:where(.widget-view, .widget-message) :where(p) {
+  margin: 0 0 12px;
+}
+:where(.widget-view) :where(small) {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+}
+:where(.widget-view) :where(ul) {
+  display: grid;
+  gap: 14px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+:where(.widget-view) :where(li) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+:where(.widget-view) :where(img) {
+  max-width: 100%;
+  height: auto;
+}
+:where(.widget-view) :where([part="card"]) {
+  padding: 12px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 14px;
+}
+:where(.widget-view) :where([part="button"]) {
+  margin-block-start: 4px;
+}
+:where(.template-progress) {
+  block-size: 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
+}
+:where(.template-progress > span) {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--desktop-accent);
+}

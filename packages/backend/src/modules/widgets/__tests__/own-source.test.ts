@@ -6,9 +6,9 @@ import { fetchOwnSource, pickValues } from '../own-source';
 import * as addresses from '../public-address';
 
 const open: net.Server[] = [];
-async function listen<Server extends net.Server>(server: Server, host = '127.0.0.1') {
+async function listen(server: net.Server, host = '127.0.0.1', port = 0) {
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
   open.push(server);
-  await new Promise<void>((resolve) => server.listen(0, host, resolve));
   return (server.address() as AddressInfo).port;
 }
 /** An app of this server: the address is known to Orbis, so nothing is looked up. */
@@ -70,12 +70,12 @@ it('connects to the very address it checked, whatever the name says a moment lat
       reached.push(name);
       socket.destroy();
     });
-  const port = await listen(note('checked'), '127.0.0.2');
-  await new Promise<void>((resolve) => {
-    const inside = note('inside');
-    open.push(inside);
-    inside.listen(port, '127.0.0.1', resolve);
-  });
+  // The same port has to be free on both addresses.
+  let port = 0;
+  for (let attempt = 0; !port && attempt < 20; attempt++) {
+    const free = await listen(note('inside'));
+    port = await listen(note('checked'), '127.0.0.2', free).catch(() => 0);
+  }
   const answers = ['127.0.0.2', '127.0.0.1'];
   const resolve = vi.fn(async () => [{ address: answers.shift() ?? '127.0.0.1', family: 4 }]);
   await expect(fetchOwnSource({ url: new URL(`https://rates.example:${port}/`) }, undefined, limits, resolve)).rejects.toThrow(
