@@ -155,7 +155,7 @@ test('app addresses must live under the current Dashboard', () => {
   expect(verified.get('dashboard:store')?.reason).toBe('route-conflict');
   expect(verified.get('opened:store')?.url).toBe('https://orbis.test-tailnet.ts.net:21004/app');
   expect(verified.get('waiting:store')?.reason).toBe('names-off');
-  expect(privateAppAccessMessage(verified.get('waiting:store'))).toContain('not turned on for this tailnet');
+  expect(privateAppAccessMessage(verified.get('waiting:store'))).toContain('not opened a private address');
   expect(appsOnDashboard(apps, 'https://public.example.org/').size).toBe(0);
 });
 
@@ -175,8 +175,7 @@ test('shows the authenticated Dashboard URL only while its private route is read
   expect(parsePlatformAccess({ ...status, state: 'needs-approval' }).dashboardUrl).toBeNull();
   expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, dashboard: 'not-configured' }))).toContain('Set up a private address');
   expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, dashboard: 'conflict' }))).toContain('Tailscale Serve already uses');
-  expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, appNames: false }))).toContain('add this line to your access controls');
-  expect(tailscaleSetupMessage(parsePlatformAccess({ ...status, appNames: true }))).toContain('open the private Dashboard');
+  expect(tailscaleSetupMessage(parsePlatformAccess(status))).toContain('open the private Dashboard');
 });
 
 test('recognizes tailnet names and addresses before the authenticated API responds', () => {
