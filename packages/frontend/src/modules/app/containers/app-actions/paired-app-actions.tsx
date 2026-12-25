@@ -1,5 +1,3 @@
-import { approvePairedAddress } from '@/desktop/app-opening';
-import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { IconDots, IconDownload, IconExternalLink, IconPlayerPause, IconPlayerPlay, IconRotateClockwise, IconTrash } from '@tabler/icons-react';
@@ -53,7 +51,6 @@ export function PairedAppActions({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const access = usePlatformAccess();
   const queryClient = useQueryClient();
   const { app, info, metadata } = entry;
   const stopAnchor = useRef<HTMLButtonElement>(null);
@@ -109,9 +106,7 @@ export function PairedAppActions({
     ...(settingsUrl
       ? [
           menuItem('settings', IconExternalLink, `Settings on ${server.name}`, {
-            onSelect: () => {
-              if (access.restricted || approvePairedAddress(server, settingsUrl)) window.open(settingsUrl, '_blank', 'noopener,noreferrer');
-            },
+            onSelect: () => void window.open(settingsUrl, '_blank', 'noopener,noreferrer'),
           }),
         ]
       : []),

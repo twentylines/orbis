@@ -3,7 +3,7 @@ import { useQueries, type Query } from '@tanstack/react-query';
 import type { GetAppDto } from '@/api-client';
 import { appDestinations, type AppDestinationData } from './app-destinations';
 import { useBlockedAppEmbeds } from './app-embedding';
-import { appOpeningMode, appUrl, approvePairedAddress, primaryAppAddress } from './app-opening';
+import { appOpeningMode, appUrl, primaryAppAddress } from './app-opening';
 import type { AppLaunchRequest } from './app-window-state';
 import { clusterRequest, type Cluster, type ClusterServer } from './cluster';
 import { ClusterContext } from './cluster-context';
@@ -83,6 +83,14 @@ export function pairedDashboard(server: ClusterServer, addresses: ServerApps['ad
   return paired?.origin;
 }
 
+function knownHost(host: string, server: ClusterServer, addresses: ServerApps['addresses']) {
+  if (host === appUrl(server.url)?.hostname || host === pairedHost(server, addresses)?.hostname) return true;
+  return [addresses.localDomain, addresses.domain].some((value) => {
+    const domain = value?.toLowerCase();
+    return domain && (host === domain || host.endsWith(`.${domain}`));
+  });
+}
+
 export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inventory: ServerApps, stale: boolean, browser: Browser): ClusterApp {
   const { access, paired, location } = browser;
   const { app, info, metadata } = entry;
@@ -132,7 +140,7 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
         : {
             ...request,
             serverName: server.name,
-            pairedServer: access.restricted ? undefined : server,
+            pairedServer: access.restricted || knownHost(new URL(launchUrl).hostname, server, inventory.addresses) ? undefined : server,
             logoUrl,
             manageUrl: dashboard && `${dashboard}/apps/${store}${encodeURIComponent(appId)}`,
           },
@@ -151,13 +159,15 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
 }
 
 /** Opens an app like the own ones. A click that asks for a tab or a window keeps its usual meaning. */
-export function openFromLink(event: MouseEvent<HTMLElement>, openApp: (request: AppLaunchRequest) => boolean, request: AppLaunchRequest | undefined) {
+export function openFromLink(
+  event: MouseEvent<HTMLElement>,
+  openApp: (request: AppLaunchRequest, tab?: boolean) => boolean,
+  request: AppLaunchRequest | undefined,
+) {
   if (!request || event.button === 2) return;
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-    if (!approvePairedAddress(request.pairedServer, request.launchUrl ?? '')) event.preventDefault();
-    return;
-  }
-  if (openApp(request)) event.preventDefault();
+  const tab = event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+  if (tab && !request.pairedServer) return;
+  if (openApp(request, tab)) event.preventDefault();
 }
 
 export function useBrowser(needed: boolean): Browser {

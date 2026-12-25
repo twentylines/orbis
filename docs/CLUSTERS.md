@@ -22,7 +22,7 @@ Apps of a paired server open like own ones: from Apps, Home, search and the page
 - Every signed-in account on a member can see the admin server’s app names, states, versions and addresses. Guests cannot see them. App settings and passwords stay on the server that runs the app. Only operators on the admin server can send commands.
 - The admin server offers its list every minute and when apps change. It sends the list only after a fresh signed reply from the current member asks for it. An older member can still return its own list over trusted HTTPS.
 - The member keeps the list and last contact time across restarts. After four minutes without contact, the apps show as offline and cannot be opened. Leaving or renewing the pairing makes the old list unavailable immediately.
-- On Tailscale, Orbis uses only private routes on the same tailnet. From a public dashboard, Orbis uses HTTPS and avoids LAN addresses. An app can have its own public address even when its server’s dashboard is unreachable. Orbis asks before opening an unfamiliar host. Check the address before continuing.
+- On Tailscale, Orbis uses only private routes on the same tailnet. From a public dashboard, Orbis uses HTTPS and avoids LAN addresses. An app can have its own public address even when its server’s dashboard is unreachable. Orbis asks before opening an unfamiliar host. Check the address before continuing. This browser remembers approval for that server and address, including the port.
 
 ## Manage apps
 

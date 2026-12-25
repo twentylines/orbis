@@ -1,4 +1,3 @@
-import { pairedLink } from '@/desktop/app-opening';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
@@ -102,7 +101,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   );
   const dashboardButton = dashboard ? (
     <Button asChild>
-      <a {...pairedLink(access.restricted ? undefined : server)} href={dashboard} target="_blank" rel="noopener noreferrer">
+      <a href={dashboard} target="_blank" rel="noopener noreferrer">
         Open {server.name}
       </a>
     </Button>

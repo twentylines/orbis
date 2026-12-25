@@ -26,7 +26,8 @@ import { useDesktopWindows } from './window-viewport';
 import { dockNavigationFocusTarget } from './dock';
 import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
-import { appRestorePlan, approvePairedAddress } from './app-opening';
+import { useReviewedAppLaunch } from './paired-address-confirmation';
+import { appRestorePlan } from './app-opening';
 import { readOpenedApps, rememberOpenedApp, type OpenedApps } from './app-library';
 import { appWindowReducer, appWorkspace, minimizedAppGroups, type AppLaunchRequest } from './app-window-state';
 import { useAppWindowArea } from './app-window-area';
@@ -47,7 +48,7 @@ const appWindowLayer = createLazy(
 const AppWindowLayer = appWindowLayer.Component;
 const trayMemberSelector = (urn: string) => `[data-tray-member="${CSS.escape(urn)}"]`;
 
-const AppLauncherContext = createContext<(request: AppLaunchRequest) => boolean>(() => false);
+const AppLauncherContext = createContext<(request: AppLaunchRequest, tab?: boolean) => boolean>(() => false);
 const AppTrayContext = createContext<ReactNode>(null);
 const OpenedAppsContext = createContext<OpenedApps>({});
 export const useOpenedApps = () => useContext(OpenedAppsContext);
@@ -145,8 +146,8 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
       permits(request) ? appRestorePlan(preferences.appLaunch, request, members.filter(permitsFrame), window.location.origin, desktop) : undefined,
     [desktop, preferences.appLaunch, permits, permitsFrame],
   );
-  const openApp = useCallback(
-    (request: AppLaunchRequest) => {
+  const launch = useCallback(
+    (request: AppLaunchRequest, tab = false) => {
       if (!permits(request)) {
         reportPrivateAccess(request.urn);
         return true;
@@ -154,10 +155,9 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
       const group = minimizedAppGroups(latestState.current).find((members) => members.some((item) => item.request.urn === request.urn));
       const plan = planRestore(request, group?.map((item) => item.request) ?? []);
       if (!plan) return false;
-      if (!approvePairedAddress(request.pairedServer, plan.url)) return true;
 
       remember(request);
-      if (plan.mode === 'tab') {
+      if (tab || plan.mode === 'tab') {
         window.open(plan.url, '_blank', 'noopener,noreferrer');
         if (document.activeElement?.closest('.orbis-app-tray')) dockNavigationFocusTarget()?.focus({ preventScroll: true });
         dispatch({ type: 'remove', urn: request.urn });
@@ -180,6 +180,7 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
     },
     [planRestore, remember, trayButton, captureOpener, permits, permitsFrame, reportPrivateAccess],
   );
+  const { openApp, confirmation } = useReviewedAppLaunch(launch);
   useEffect(() => {
     const launch = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
@@ -319,6 +320,7 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
         <AppLauncherContext.Provider value={openApp}>
           <AppTrayContext.Provider value={minimizedApps}>
             {children}
+            {confirmation}
             {launchableWindows.length > 0 && typeof document !== 'undefined' ? (
               <Suspense fallback={null}>
                 <AppWindowLayer

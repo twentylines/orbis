@@ -1,4 +1,3 @@
-import { pairedLink } from './app-opening';
 import { Suspense, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { useQueries, type UseQueryResult } from '@tanstack/react-query';
@@ -289,7 +288,6 @@ function ClusterAppTile({ app, paired, opensInTab }: { app: ClusterApp; paired: 
 
 /** A container that Orbis did not install. It is managed in the dashboard of its own server. */
 function DockerTile({ app, server, stale, dashboard }: { app: DockerApp; server: ClusterServer; stale: boolean; dashboard?: string }) {
-  const access = usePlatformAccess();
   const tile = (
     <div className="card card-sm card-link app-tile">
       <div className="card-body d-flex gap-3 align-items-start app-tile-body">
@@ -314,7 +312,6 @@ function DockerTile({ app, server, stale, dashboard }: { app: DockerApp; server:
   return (
     <a
       className="app-link p-2"
-      {...pairedLink(access.restricted ? undefined : server)}
       href={`${dashboard}/apps#${dockerCardId(app.id)}`}
       target="_blank"
       rel="noopener noreferrer"
@@ -327,7 +324,6 @@ function DockerTile({ app, server, stale, dashboard }: { app: DockerApp; server:
 
 function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps; filters: LibraryFilters; docker?: UseQueryResult<DockerApps> }) {
   const { server, query, inventory, apps, dashboard } = list;
-  const access = usePlatformAccess();
   const opened = useOpenedApps();
   const opensInTab = useOpensInTab();
   const [state] = useServerStates([server]);
@@ -356,13 +352,7 @@ function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps;
       <ServerHeading name={server.name} state={state ?? { kind: 'checking', label: 'Checking' }}>
         {dashboard ? (
           <Button asChild>
-            <a
-              {...pairedLink(access.restricted ? undefined : server)}
-              href={dashboard}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`Open the dashboard of ${server.name}`}
-            >
+            <a href={dashboard} target="_blank" rel="noopener noreferrer" aria-label={`Open the dashboard of ${server.name}`}>
               Open dashboard
             </a>
           </Button>

@@ -1,6 +1,5 @@
-import { describe, expect, test, mock } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import type { Cluster, ClusterServer } from './cluster';
-import { approvePairedAddress } from './app-opening';
 import { pairedServers } from './cluster-data';
 import { clusterApp, pairedDashboard, pairedPinIsGone, serverAppsQuery, type ClusterManagedApp, type ServerApps } from './paired-apps';
 import { serverState } from './server-state';
@@ -110,25 +109,22 @@ describe('opening apps of paired servers', () => {
       expect(open(admin, entry(), lan, { installed: [], addresses: { internalIp } }).request).toBeUndefined();
     }
   });
-  test('checks an alternate origin on first use and again after a port or pairing change', () => {
-    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window');
-    const confirm = mock(() => true).mockReturnValueOnce(false);
-    Object.defineProperty(globalThis, 'window', { value: { confirm }, configurable: true });
-    try {
-      expect(approvePairedAddress(hades, 'http://192.168.0.20:8081')).toBe(true);
-      expect(confirm).not.toHaveBeenCalled();
-      expect(approvePairedAddress(hades, 'https://photos.test')).toBe(false);
-      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('https://photos.test'));
-      expect(approvePairedAddress(hades, 'https://photos.test')).toBe(true);
-      expect(approvePairedAddress(hades, 'https://photos.test/other')).toBe(true);
-      expect(confirm).toHaveBeenCalledTimes(2);
-      approvePairedAddress(hades, 'https://photos.test:8443');
-      approvePairedAddress({ ...hades, pairing: 'next' }, 'https://photos.test');
-      expect(confirm).toHaveBeenCalledTimes(4);
-    } finally {
-      if (descriptor) Object.defineProperty(globalThis, 'window', descriptor);
-      else Reflect.deleteProperty(globalThis, 'window');
+  test('asks only for hosts outside the paired address, LAN, known domains and tailnet', () => {
+    const list = { ...inventory, addresses: { ...inventory.addresses, domain: 'hades.org' } };
+    const domain = (name: string) => open(hades, entry({ openPort: false, exposed: true, domain: name }), lan, list).request;
+    for (const request of [
+      open(hades).request,
+      open(admin).request,
+      open(hades, entry(), tailnet).request,
+      domain('hades.org'),
+      domain('photos.hades.org'),
+      domain('photos.b.lan'),
+    ]) {
+      expect(request).toBeDefined();
+      expect(request?.pairedServer).toBeUndefined();
     }
+    expect(domain('nothades.org')?.pairedServer).toBe(hades);
+    expect(domain('hades.org.other.org')?.pairedServer).toBe(hades);
   });
   test('says why a running app cannot be opened', () => {
     const app = open(hades, entry({ openPort: false }));
