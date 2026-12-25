@@ -24,6 +24,8 @@ type Context = {
   api: AgentApi;
   /** Only set after a confirmation. Nothing but these may be touched. */
   targets?: Target[];
+  /** The version of the settings or containers that the person saw. A later one is refused. */
+  seen?: string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
@@ -149,13 +151,21 @@ export async function readDockerApp(api: AgentApi, id: unknown) {
   return { ...found, powerKey: found.powerKey };
 }
 
+type Task = { id: string; finishedAt: string | null; error?: string; log?: string };
+/** What a failed task says comes from the logs of an app. */
+const readableTask = ({ error, log, ...task }: Task) => ({
+  ...task,
+  ...(error && { error: hidePaths(error) }),
+  ...(log && { log: hidePaths(log) }),
+});
+
 async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
   const until = Date.now() + Number(input.wait_seconds ?? 0) * 1000;
   for (;;) {
-    const { tasks } = (await api.get('/tasks')) as { tasks: { id: string; finishedAt: string | null }[] };
+    const { tasks } = (await api.get('/tasks')) as { tasks: Task[] };
     const task = tasks.find((item) => item.id === input.task);
     if (!task) throw new ToolError('Orbis has no task with this id.');
-    if (task.finishedAt || Date.now() >= until) return task;
+    if (task.finishedAt || Date.now() >= until) return readableTask(task);
     await wait(1000);
   }
 }
@@ -374,7 +384,7 @@ export const agentTools: Record<string, Tool> = {
     title: 'Recent tasks',
     description: 'The latest app tasks and how they ended.',
     input: { limit: { type: 'integer', minimum: 1, maximum: 100 } },
-    run: async (input, { api }) => ((await api.get('/tasks')) as { tasks: unknown[] }).tasks.slice(0, Number(input.limit ?? 20)),
+    run: async (input, { api }) => ((await api.get('/tasks')) as { tasks: Task[] }).tasks.slice(0, Number(input.limit ?? 20)).map(readableTask),
   },
   list_app_backups: {
     access: 'view',
@@ -439,7 +449,10 @@ export const agentTools: Record<string, Tool> = {
       const found = await readDockerApp(api, input.id);
       const container = input.container ? found.containers.find((item) => item.name === input.container) : found.containers[0];
       if (!container) throw new ToolError(`Choose one of ${found.containers.map((item) => item.name).join(', ')}.`);
-      return api.post('/docker-apps/:id/logs', { id: found.id }, { containerId: container.id, powerKey: found.powerKey });
+      const { text } = (await api.post('/docker-apps/:id/logs', { id: found.id }, { containerId: container.id, powerKey: found.powerKey })) as {
+        text: string;
+      };
+      return { log: hidePaths(text) };
     },
   },
   list_links: {
@@ -585,10 +598,10 @@ export const agentTools: Record<string, Tool> = {
     description: 'Change only the named settings of an installed app and keep the rest. Restart the app afterwards to use them.',
     input: { app, settings },
     required: ['app', 'settings'],
-    run: async (input, { api, targets }) => {
+    run: async (input, { api, targets, seen }) => {
       const { next, revision } = await changedSettings(input, api);
       return started(
-        await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next, { ...ifMatch(revision), ...only(input, targets) }),
+        await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next, { ...ifMatch(seen ?? revision), ...only(input, targets) }),
       );
     },
   },
@@ -680,9 +693,9 @@ export const agentTools: Record<string, Tool> = {
     description: 'Start, stop or restart a Docker app that was not installed through Orbis.',
     input: { id: dockerApp, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['id', 'action'],
-    run: async (input, { api }) => {
+    run: async (input, { api, seen }) => {
       const { id, powerKey } = await readDockerApp(api, input.id);
-      return api.post('/docker-apps/:id/power', { id }, { action: input.action, powerKey });
+      return api.post('/docker-apps/:id/power', { id }, { action: input.action, powerKey: seen ?? powerKey });
     },
   },
   save_link: {
@@ -767,7 +780,7 @@ export const agentTools: Record<string, Tool> = {
     input: { app, compose: { type: 'string', maxLength: 65_536 }, env: { type: 'string', maxLength: 65_536 }, enabled: { type: 'boolean' } },
     required: ['app'],
     destructive: true,
-    run: async (input, { api }) => {
+    run: async (input, { api, seen }) => {
       const urn = input.app;
       if (input.compose !== undefined || input.env !== undefined) {
         const saved = (await api.get('/user-config/:urn', { urn })) as { dockerCompose: string | null; appEnv: string | null; revision?: string };
@@ -777,7 +790,7 @@ export const agentTools: Record<string, Tool> = {
           '/user-config/:urn',
           { urn },
           { dockerCompose: text(input.compose, saved.dockerCompose), appEnv: text(input.env, saved.appEnv) },
-          ifMatch(saved.revision),
+          ifMatch(seen ?? saved.revision),
         );
       } else if (input.enabled === undefined) throw new ToolError('Give compose, env or enabled.');
       if (input.enabled !== undefined) await api.post('/user-config/:urn/:state', { urn, state: input.enabled ? 'enable' : 'disable' });

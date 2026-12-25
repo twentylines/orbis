@@ -266,3 +266,69 @@ it('saves app settings only over those it has just read', async () => {
     },
   );
 });
+
+it('holds a decision to the settings that were there, also to those a card hides or leaves out', async () => {
+  const container = { id: 'b'.repeat(64), name: 'web' };
+  const link = { id: 1, title: 'Old', url: 'https://a.test/s/abc' };
+  const saved = { dockerCompose: null, appEnv: 'KEY=a', isEnabled: true, revision: 'o1' };
+  const docker = { id: 'a'.repeat(64), name: 'Web', powerKey: 'c'.repeat(64), containers: [container] };
+  const other: Record<string, unknown> = { '/links': { links: [link] }, '/user-config/:urn': saved, '/docker-apps': { apps: [docker] } };
+  const patch = vi.fn(async (..._values: unknown[]) => ({ requestId: 'x' }));
+  const [put, post] = [vi.fn(async (..._values: unknown[]) => null), vi.fn(async (..._values: unknown[]) => null)];
+  const look = async (route: string) => other[route] ?? answers[route];
+  const from = fromPartial<AgentApi>({ get: look, call: (_method: string, route: string) => look(route), patch, put, post });
+  const cases = [
+    ['change_app_settings', { app: urn, settings: { USERNAME: 'you' } }],
+    ['set_app_overrides', { app: urn, env: 'KEY=b' }],
+    ['control_docker_app', { id: docker.id, action: 'stop' }],
+    ['remove_link', { id: 1 }],
+  ] as const;
+  const plans = () => Promise.all(cases.map(([name, input]) => planOf(name, input, from)));
+  const before = await plans();
+  expect(before.map(({ seen }) => seen)).toEqual(['r1', 'o1', docker.powerKey, expect.any(String)]);
+  expect(await plans()).toEqual(before);
+
+  const { app: installed } = answers['/apps/:urn'] as { app: Record<string, unknown> };
+  Object.assign(installed, { settingsRevision: 'r2' });
+  Object.assign(link, { url: 'https://a.test/s/xyz' });
+  Object.assign(saved, { appEnv: 'KEY=c', revision: 'o2' });
+  Object.assign(docker, { powerKey: 'd'.repeat(64) });
+  const after = await plans();
+  expect(after.map(({ effects }) => effects)).toEqual(before.map(({ effects }) => effects));
+  for (const [index, plan] of after.entries()) expect(plan).not.toEqual(before[index]);
+
+  // Changed after even that last look: the server is told what was seen, and refuses it.
+  for (const [index, [name, input]] of cases.slice(0, 3).entries())
+    await agentTools[name]?.run(input, fromPartial({ api: from, seen: before[index]?.seen }));
+  expect(patch.mock.calls[0]?.[3]).toEqual({ 'if-match': '"r1"' });
+  expect(put.mock.calls[0]?.[3]).toEqual({ 'if-match': '"o1"' });
+  expect(post.mock.calls[0]?.[2]).toEqual({ action: 'stop', powerKey: 'c'.repeat(64) });
+  Object.assign(installed, { settingsRevision: 'r1' });
+});
+
+it('leaves private paths out of every log and failure', async () => {
+  const line = 'GET https://cloud.test/s/Ab3x 200';
+  const docker = { id: 'a'.repeat(64), name: 'Web', powerKey: 'c'.repeat(64), containers: [{ id: 'b'.repeat(64), name: 'web' }] };
+  const all: Record<string, unknown> = {
+    '/docker-apps': { apps: [docker] },
+    '/tasks': { tasks: [{ id: task, status: 'failed', finishedAt: 'now', error: line, log: line }] },
+    '/user-config/:urn': { dockerCompose: `HOOK: ${line}`, appEnv: null, sourceCompose: null, isEnabled: true },
+  };
+  const context = {
+    api: fromPartial<AgentApi>({ get: async (route: string) => all[route], post: async () => ({ text: line }) }),
+    logs: async () => ({ text: line, truncated: false }),
+  };
+  const said = await Promise.all(
+    [
+      ['get_app_logs', { app }],
+      ['get_docker_app_logs', { id: docker.id }],
+      ['list_tasks', {}],
+      ['get_task', { task }],
+      ['get_app_overrides', { app }],
+    ].map(([name, input]) => agentTools[String(name)]?.run(input as Record<string, unknown>, fromPartial(context))),
+  );
+  for (const one of said) {
+    expect(JSON.stringify(one)).toContain('https://cloud.test/s/[hidden] 200');
+    expect(JSON.stringify(one)).not.toContain('Ab3x');
+  }
+});

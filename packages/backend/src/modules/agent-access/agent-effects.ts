@@ -1,3 +1,4 @@
+import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
@@ -340,12 +341,29 @@ async function targetsOf(tool: string, input: Input, api: AgentApi): Promise<Tar
   return input.app === undefined ? [] : targetOf(await readApp(api, input.app), backup);
 }
 
+/** The version of what a change starts from. A card hides some values and leaves out all that stays, so its rows alone do not tell when those change. */
+async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknown> {
+  switch (tool) {
+    case 'change_app_settings':
+      return (await changedSettings(input, api)).revision;
+    case 'set_app_overrides':
+      return ((await api.get('/user-config/:urn', { urn: input.app })) as Input).revision;
+    case 'control_docker_app':
+      return (await readDockerApp(api, input.id)).powerKey;
+    case 'save_link':
+    case 'remove_link':
+      return input.id === undefined ? undefined : revisionOf(await readLink(input.id, api));
+    default:
+      return undefined;
+  }
+}
+
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { effects: Effect[]; targets: Target[] };
+export type Plan = { effects: Effect[]; targets: Target[]; seen?: string };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
-  const [effects, targets] = await Promise.all([describe(input, api), targetsOf(tool, input, api)]);
-  return { effects, targets };
+  const [effects, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
+  return { effects, targets, ...(typeof seen === 'string' && { seen }) };
 }

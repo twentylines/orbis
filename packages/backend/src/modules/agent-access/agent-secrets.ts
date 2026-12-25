@@ -72,7 +72,7 @@ export function onlyPlace(saved: unknown) {
 export const hideSecretLines = (text: string) =>
   text
     .split('\n')
-    .map((line) => hideCredentials(line.replace(secretLine, `$1${HIDDEN}`)))
+    .map((line) => hidePaths(line.replace(secretLine, `$1${HIDDEN}`)))
     .join('\n');
 
 /** Puts back the values that were hidden when this text was read, so an edit never overwrites a secret it could not see. */

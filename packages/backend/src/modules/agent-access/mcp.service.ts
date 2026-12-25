@@ -8,7 +8,7 @@ import { I18nService } from '../i18n/i18n.service';
 import { AgentApi } from './agent-api';
 import { checkInput, objectSchema, ToolError } from './agent-input';
 import { type Plan, planOf } from './agent-effects';
-import { HIDDEN, hideCredentials, hideSecretsDeep } from './agent-secrets';
+import { HIDDEN, hidePaths, hideSecretsDeep } from './agent-secrets';
 import type { TicketAgent } from './agent-tickets';
 import { type AgentAccess, agentTools, allows, subjectOf } from './agent-tools';
 
@@ -141,6 +141,7 @@ export class McpService {
       const value = await tool.run(values, {
         api,
         targets: agent.confirmed?.targets,
+        seen: agent.confirmed?.seen,
         logs: (lines: number, app?: AppUrn) => this.docker.getLogsSnapshot(lines, app),
         wait: (milliseconds) => delay(milliseconds),
       });
@@ -149,7 +150,7 @@ export class McpService {
       return answer(text.length > maximumAnswer ? `${text.slice(0, maximumAnswer)}\n[Cut off here. Ask for less at once.]` : text);
     } catch (error) {
       if (!(error instanceof ToolError)) this.logger.error(`AI app "${agent.name}" could not run ${name}`, error);
-      return answer(error instanceof ToolError ? hideCredentials(error.message) : 'Orbis could not finish this. The Orbis log has the reason.', true);
+      return answer(error instanceof ToolError ? hidePaths(error.message) : 'Orbis could not finish this. The Orbis log has the reason.', true);
     }
   }
 }
