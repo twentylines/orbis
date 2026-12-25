@@ -15,7 +15,29 @@ import './Dialog.css';
 export type Sizes = 'sm' | 'md' | 'lg' | 'xl';
 export type ModalType = 'default' | 'primary' | 'success' | 'info' | 'warning' | 'danger';
 
+const levels = { success: 'success', warning: 'warning', danger: 'error', default: undefined, primary: undefined, info: undefined } as const;
+
+const names = {
+  dialog: {
+    whole: { part: 'dialog' },
+    title: { part: 'dialog.title' },
+    text: { part: 'dialog.text' },
+    body: { part: 'dialog.body' },
+    actions: { part: 'dialog.actions' },
+  },
+  question: {
+    whole: { part: 'question' },
+    title: { part: 'question.title' },
+    text: { part: 'question.text' },
+    body: { part: 'question.text' },
+    actions: { part: 'question.actions' },
+  },
+  shutdown: { whole: { part: 'shutdown' }, title: { part: 'shutdown.title' }, text: { part: 'shutdown.text' }, body: undefined, actions: undefined },
+} as const;
+export type DialogKind = keyof typeof names;
+
 type ModalProps = {
+  kind?: DialogKind;
   size?: Sizes;
   type?: ModalType;
 };
@@ -52,6 +74,8 @@ const DialogTrigger = DialogPrimitive.Trigger;
 
 const DialogPortal = DialogPrimitive.Portal;
 export const DialogVisibilityContext = createContext(true);
+const DialogKindContext = createContext<DialogKind>('dialog');
+const useNames = () => names[useContext(DialogKindContext)];
 const DialogCloseContext = createContext({ disabled: false, inHeader: false, hidden: false });
 
 const DialogCloseButton = () => {
@@ -59,7 +83,14 @@ const DialogCloseButton = () => {
   if (hidden) return null;
   return (
     <DialogPrimitive.Close asChild>
-      <Button disabled={disabled} className="orbis-dialog-close" size="icon" aria-label="Close dialog" data-testid="modal-close-button">
+      <Button
+        part="dialog.close"
+        disabled={disabled}
+        className="orbis-dialog-close"
+        size="icon"
+        aria-label="Close dialog"
+        data-testid="modal-close-button"
+      >
         <IconX size={20} aria-hidden="true" />
       </Button>
     </DialogPrimitive.Close>
@@ -133,6 +164,7 @@ const DialogContent = ({
   overlayClassName,
   size = 'lg',
   presentation = 'dialog',
+  kind = 'dialog',
   type,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> &
@@ -161,9 +193,18 @@ const DialogContent = ({
   return (
     <DialogPortal>
       {presentation !== 'anchored' ? (
-        <DialogOverlay data-reduced={Boolean(reduced)} data-presentation={presentation} className={overlayClassName} />
+        <DialogOverlay
+          {...(presentation === 'scene' ? undefined : { part: 'dialog.backdrop' })}
+          data-reduced={Boolean(reduced)}
+          data-presentation={presentation}
+          className={overlayClassName}
+        />
       ) : null}
       <DialogPrimitive.Content
+        {...names[kind].whole}
+        data-level={levels[type ?? 'default']}
+        data-destructive={type === 'danger' || undefined}
+        data-status={kind === 'question' && closeDisabled ? 'busy' : undefined}
         className={clsx('modal-content', 'orbis-dialog-content', 'orbis-modal-frame', className)}
         data-size={size}
         data-presentation={presentation}
@@ -233,14 +274,16 @@ const DialogContent = ({
           }
         }}
       >
-        <RetainedDialogContents>
-          <DialogCloseContext.Provider value={{ disabled: closeDisabled, inHeader: hasHeader, hidden: hideClose }}>
-            <div data-testid="modal-status" className={clsx('modal-status', type ? `bg-${type}` : 'd-none')} />
-            {children}
-            {hasHeader ? null : <DialogCloseButton />}
-            <span hidden aria-hidden="true" ref={presentation === 'dialog' ? observeDialogSize : undefined} />
-          </DialogCloseContext.Provider>
-        </RetainedDialogContents>
+        <DialogKindContext.Provider value={kind}>
+          <RetainedDialogContents>
+            <DialogCloseContext.Provider value={{ disabled: closeDisabled, inHeader: hasHeader, hidden: hideClose }}>
+              <div data-testid="modal-status" className={clsx('modal-status', type ? `bg-${type}` : 'd-none')} />
+              {children}
+              {hasHeader ? null : <DialogCloseButton />}
+              <span hidden aria-hidden="true" ref={presentation === 'dialog' ? observeDialogSize : undefined} />
+            </DialogCloseContext.Provider>
+          </RetainedDialogContents>
+        </DialogKindContext.Provider>
       </DialogPrimitive.Content>
     </DialogPortal>
   );
@@ -270,24 +313,27 @@ const DialogHeader = ({ className, children, actions, ...props }: React.HTMLAttr
 DialogHeader.displayName = 'DialogHeader';
 
 const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={clsx('modal-footer', className)} {...props} />
+  <div {...useNames().actions} className={clsx('modal-footer', className)} {...props} />
 );
 DialogFooter.displayName = 'DialogFooter';
 
 const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) => (
-  <DialogPrimitive.Title className={clsx('modal-title', className)} {...props}>
+  <DialogPrimitive.Title {...useNames().title} className={clsx('modal-title', className)} {...props}>
     {typeof children === 'string' ? <WrapWords text={children} /> : children}
   </DialogPrimitive.Title>
 );
 
-const DialogDescription = ({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) => (
-  <DialogPrimitive.Description asChild {...props}>
-    <div className={clsx('modal-body', className)}>{props.children}</div>
-  </DialogPrimitive.Description>
-);
+const DialogDescription = ({ className, ...props }: React.ComponentProps<typeof DialogPrimitive.Description>) => {
+  const { text, body } = useNames();
+  return (
+    <DialogPrimitive.Description asChild {...(typeof props.children === 'string' ? text : body)} {...props}>
+      <div className={clsx('modal-body', className)}>{props.children}</div>
+    </DialogPrimitive.Description>
+  );
+};
 
 const DialogSection = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={clsx('orbis-dialog-section', className)} {...props} />
+  <div {...useNames().body} className={clsx('orbis-dialog-section', className)} {...props} />
 );
 
 const DialogFeedback = ({ className, ...props }: AlertProps) => <InlineFeedback className={clsx('orbis-dialog-feedback', className)} {...props} />;

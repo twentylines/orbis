@@ -106,6 +106,9 @@ export function TimeField({
   };
   return (
     <fieldset
+      part="form.row"
+      data-invalid={Boolean(error) || undefined}
+      data-disabled={disabled || undefined}
       className="orbis-time-field"
       aria-describedby={description}
       onBlur={
@@ -116,7 +119,7 @@ export function TimeField({
           : undefined
       }
     >
-      <legend>{label}</legend>
+      <legend part="form.label">{label}</legend>
       <div className="orbis-time-parts" data-format={format}>
         {(['hour', 'minute'] as const).map((part) => (
           <Fragment key={part}>
@@ -126,6 +129,7 @@ export function TimeField({
               </span>
             ) : null}
             <input
+              part="field"
               ref={part === 'minute' ? minute : undefined}
               id={`${id}-${part}`}
               className="form-control orbis-time-input"
@@ -174,9 +178,15 @@ export function TimeField({
           </Select>
         ) : null}
       </div>
-      {error ? <InlineFeedback id={`${id}-error`}>{error}</InlineFeedback> : null}
+      {error ? (
+        <InlineFeedback part="notice form.problem" id={`${id}-error`}>
+          {error}
+        </InlineFeedback>
+      ) : null}
       <div className="orbis-time-format">
-        <span id={`${id}-format-label`}>Time format</span>
+        <span part="form.label" id={`${id}-format-label`}>
+          Time format
+        </span>
         <Select
           value={format}
           disabled={disabled}

@@ -5,6 +5,7 @@ import { IconChevronDown } from '@tabler/icons-react';
 import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import { nameChildren } from '../parts';
 import { dropdownBoundaryOptions } from './dropdown-boundary';
 
 const MenuOpenContext = createContext(false);
@@ -82,6 +83,7 @@ const DropdownMenuContent = ({
   return (
     <DropdownMenuPrimitive.Portal {...boundary.portal}>
       <DropdownMenuPrimitive.Content
+        part="menu"
         {...boundary.content}
         sideOffset={sideOffset}
         className={clsx('orbis-dropdown-menu d-block position-relative', className)}
@@ -111,11 +113,18 @@ const DropdownMenuItem = ({
   inset?: boolean;
 }) => (
   <DropdownMenuPrimitive.Item
+    part="menu.item"
     asChild={asChild}
     className={clsx('dropdown-item orbis-menu-item cursor-pointer', inset && 'ps-1', className)}
     {...props}
   >
-    {asChild ? children : Children.map(children, (child) => (typeof child === 'string' || typeof child === 'number' ? <span>{child}</span> : child))}
+    {asChild
+      ? children
+      : nameChildren(
+          Children.map(children, (child) => (typeof child === 'string' || typeof child === 'number' ? <span>{child}</span> : child)),
+          { part: 'menu.item.icon' },
+          { part: 'menu.item.label' },
+        )}
   </DropdownMenuPrimitive.Item>
 );
 
@@ -128,7 +137,7 @@ const DropdownMenuLabel = ({
 }) => <DropdownMenuPrimitive.Label className={clsx('dropdown-header', inset && 'pl-8', className)} {...props} />;
 
 const DropdownMenuSeparator = ({ className, ...props }: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) => (
-  <DropdownMenuPrimitive.Separator className={clsx('dropdown-divider', className)} {...props} />
+  <DropdownMenuPrimitive.Separator part="menu.separator" className={clsx('dropdown-divider', className)} {...props} />
 );
 
 export { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuGroup, DropdownMenuSeparator };
