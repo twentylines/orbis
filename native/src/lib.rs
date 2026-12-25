@@ -26,6 +26,7 @@ pub mod launch;
 pub mod observer;
 pub mod operate;
 pub mod package;
+pub mod passage;
 pub mod passkey;
 pub mod pause;
 pub mod place;

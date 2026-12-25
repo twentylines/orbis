@@ -3,6 +3,7 @@
 mod battery;
 pub mod counters;
 mod dbus;
+mod doors;
 pub mod drives;
 mod nearby;
 pub mod packages;
@@ -143,6 +144,7 @@ impl Host {
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),
+            ("POST", "/v1/tailscale/apps") => answered(200, self.tailscale.open(&body)),
             ("GET", "/v1/packages") => answer(self.packages.inventory()),
             ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
             ("GET", "/v1/packages/changelog") => {
