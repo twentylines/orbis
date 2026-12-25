@@ -3,7 +3,7 @@
   <span>RAM {memory.percent}</span>
 </if>
 <if data="widget.size" is="small">
-  <if data="theme" is="orbis-xp">
+  <if data="theme" is="daymoon">
     <part name="widget.header" icon="processor">Processor</part>
     <part name="group">
       <part name="gauge" kind="bar" value="{cpu.percent}" label="Processor" />
@@ -21,7 +21,7 @@
     <part name="fact" label="Usage">{cpu.percent}</part>
     <part name="fact" label="Memory">{memory.used} of {memory.total}</part>
   </if>
-  <if data="theme" is="orbis-xp" not>
+  <if data="theme" is="daymoon" not>
     <if data="theme" is="flint" not>
       <part name="widget.header" icon="processor">Processor</part>
       <part name="value" value="{cpu.percent}" />
