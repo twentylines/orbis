@@ -288,6 +288,111 @@ fn a_cut_at_any_moment_leaves_a_history_that_works() {
     assert!(cuts > 30, "{cuts}");
 }
 
+/// Three states of an app, of which only the last is still wanted.
+fn grown(root: &Path) -> (PathBuf, PathBuf) {
+    let (from, at) = (root.join("app"), root.join("history"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("same"), noise(600_000, 1)).unwrap();
+    let mut repository = Repository::create(&at, SECRET).unwrap();
+    for state in 2..5 {
+        fs::write(from.join("changing"), noise(900_000, state)).unwrap();
+        let saved = save(&mut repository, &from, None).unwrap();
+        keep(&mut repository, saved).unwrap();
+    }
+    let latest = fs::read(from.join("changing")).unwrap();
+    for (name, snapshot) in repository.snapshots().unwrap().0 {
+        let file = tree::find(&repository, &id(&snapshot.tree).unwrap(), Path::new("data/changing"));
+        let mut text = Vec::new();
+        tree::read(&repository, &file.unwrap().unwrap(), &mut text).unwrap();
+        if text != latest {
+            repository.forget(&name).unwrap();
+        }
+    }
+    (from, at)
+}
+
+/// Makes every pack as old as this, so that nothing has to wait.
+fn age(at: &Path) {
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(48 * 3600);
+    for item in files::items(at.join("data")) {
+        for pack in files::items(item.path()) {
+            File::open(pack.path()).unwrap().set_modified(then).unwrap();
+        }
+    }
+}
+
+fn whole(at: &Path, from: &Path, to: &Path) {
+    let repository = Repository::open(at, SECRET).unwrap();
+    assert!(repository.check(0, 1).unwrap().is_empty());
+    let (snapshots, damaged) = repository.snapshots().unwrap();
+    assert_eq!((snapshots.len(), damaged.len()), (1, 0));
+    let tree = id(&snapshots.values().next().unwrap().tree).unwrap();
+    restore(&repository, &data(&repository, &tree), to);
+    assert_eq!(seen(to), seen(from));
+    fs::remove_dir_all(to).unwrap();
+}
+
+#[test]
+fn cleaning_up_frees_only_what_nobody_needs_and_only_later() {
+    let root = Folder::new("history");
+    let (from, at) = grown(&root);
+    age(&at);
+    let size = || crate::install::size(&at.join("data"));
+    let before = size();
+    let clean = || Repository::open(&at, SECRET).unwrap().clean().unwrap();
+    assert_eq!(clean(), 0, "nothing is deleted at once");
+    assert!(size() >= before);
+    whole(&at, &from, &root.join("back"));
+    assert_eq!(clean(), 0);
+    age(&at);
+    assert!(clean() > 1_500_000);
+    assert!(size() < 1_700_000, "{}", size());
+    whole(&at, &from, &root.join("back"));
+    if let Some(program) = std::env::var_os("ORBIS_RESTIC") {
+        let check = Command::new(program)
+            .args(["--no-cache", "check", "--read-data", "-r"])
+            .arg(&at)
+            .env("RESTIC_PASSWORD", SECRET)
+            .output()
+            .unwrap();
+        assert!(check.status.success(), "{}", String::from_utf8_lossy(&check.stderr));
+    }
+
+    // Whatever is unclear costs nothing.
+    let index = files::items(at.join("index")).next().unwrap().path();
+    fs::write(at.join("snapshots").join("0".repeat(64)), "nonsense").unwrap();
+    let before = size();
+    age(&at);
+    assert!(Repository::open(&at, SECRET).unwrap().clean().is_err());
+    fs::remove_file(at.join("snapshots").join("0".repeat(64))).unwrap();
+    fs::rename(&index, root.join("aside")).unwrap();
+    assert!(Repository::open(&at, SECRET).unwrap().clean().is_err());
+    assert_eq!(size(), before);
+}
+
+#[test]
+fn cleaning_up_can_be_cut_anywhere() {
+    let source = Folder::new("history");
+    let (from, at) = grown(&source);
+    age(&at);
+    for number in 0.. {
+        let root = Folder::new("history");
+        let place = root.join("history");
+        crate::change::copy(&at, &place).unwrap();
+        let fault = if number % 2 == 0 { Fault::Cut } else { Fault::Fail(1) };
+        let run = || Repository::open(&place, SECRET)?.clean();
+        let finished = matches!(faulty(Some((number / 2, fault)), run).1, Some(Ok(_)));
+        whole(&place, &from, &root.join("back"));
+        age(&place);
+        run().unwrap();
+        whole(&place, &from, &root.join("back"));
+        if finished {
+            assert!(number > 20, "{number}");
+            break;
+        }
+    }
+}
+
 /// The promise that nobody needs Orbis to get their files back. Runs where `ORBIS_RESTIC` names the program.
 #[test]
 fn restic_understands_the_history() {

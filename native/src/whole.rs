@@ -562,8 +562,6 @@ fn put_back(server: &Server) -> Work<'_> {
     let run = remember(server, |id| server.worker().run("history", id));
     server.fill("after");
     server.write("app-data/store/photos/later", "after");
-    let photos = server.fake.id("photos").unwrap();
-    server.docker.halt(&photos, 1).unwrap();
     Box::new(move || server.put(&run.id, Some("photos:store"), &Source::Moment(&run.id)))
 }
 
@@ -578,6 +576,8 @@ fn one_app_goes_back_alone_or_not_at_all_wherever_that_is_cut() {
             assert_eq!(server.read(path), "after", "{path}");
         }
         assert!(!server.root.join("state/restored-apps.json").exists());
+        assert!(!server.root.join(crate::pause::HOLD).exists());
+        assert!(server.fake.runs("photos") && server.fake.runs("runtipi"));
         // What was replaced can be brought back as well.
         let moments = crate::history::keeper::moments(&server.root, &server.place.state).unwrap();
         let kept = moments.each().find(|moment| moment["why"] == "before").unwrap();
@@ -614,7 +614,7 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
         same(&before, &server.see(), reason);
     };
     refused(None, "nothing of photos:store");
-    refused(Some("photos:store"), "Stop this app first");
+    refused(Some("photos:store"), "nothing of photos:store");
     assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
     assert!(server.backups().go_back("somewhere", None).is_err());
 }
@@ -1026,11 +1026,134 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
     assert!(repository.check(0, 1).unwrap().is_empty());
     let list = server.backups().list();
     assert_eq!(list["backups"].each().count(), 0, "a run is no backup file");
-    assert_eq!(server.backups().history().unwrap()["run"]["id"], second.id.as_str());
+    assert_eq!(server.backups().history()["run"]["id"], second.id.as_str());
     assert!(
         Store::new(&server.root).read(&first.id).is_err(),
         "only the last run is remembered"
     );
+}
+
+#[test]
+fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
+    use crate::history::{keeper, schedule::Schedule};
+    let server = Server::new("history-time");
+    let (backups, store) = (server.backups(), Store::new(&server.root));
+    backups.on_time();
+    assert!(store.last_run().is_none(), "nobody asked for it");
+    let chosen = backups.schedule(&json!({ "every": "day", "hour": 3 })).unwrap();
+    assert!(chosen["next"].as_u64().unwrap() > crate::backup::now());
+    assert!(backups.schedule(&json!({ "every": "day", "hour": 24 })).is_err());
+    assert!(backups.schedule(&json!({ "every": "hour" })).is_err());
+    backups.on_time();
+    assert!(store.last_run().is_none(), "it was chosen after that time");
+
+    let missed = Schedule {
+        since: 0,
+        ..Schedule::read(&server.root)
+    };
+    missed.save(&server.root).unwrap();
+    backups.on_time();
+    let run = store.last_run().unwrap();
+    assert_eq!(run.label.as_deref(), Some("schedule"));
+    server.worker().run("history", &run.id).unwrap();
+    backups.on_time();
+    assert_eq!(store.last_run().unwrap().id, run.id, "once is enough");
+    let run = store.last_run().unwrap();
+    assert_eq!(
+        (run.state, run.notes.len()),
+        (crate::backup::State::Ready, 0),
+        "{:?}",
+        run.notes
+    );
+
+    // Its unit still cleans up. Nobody waits for that.
+    assert!(server.units.busy(crate::backup::UNITS));
+    let by_hand = backups.remember(1, "hand").unwrap();
+    server.worker().run("history", &by_hand.id).unwrap();
+    assert_eq!(backups.history()["moments"].each().count(), 2);
+    let left = backups.forget(&run.id).unwrap();
+    assert_eq!(left["problem"], Value::Null);
+    assert_eq!(
+        Vec::from_iter(left["moments"].each().map(|one| one["id"].text())),
+        [&by_hand.id]
+    );
+    assert!(keeper::tidy(&server.root, &server.place.state).unwrap().is_empty());
+    let key = backups.history_key().unwrap();
+    assert_eq!(key["key"].text().len(), 34);
+}
+
+#[test]
+fn single_files_come_out_of_the_history_and_secrets_do_not() {
+    use crate::history::browse::{self, Spot};
+    let server = Server::new("history-files");
+    server.write("app-data/store/photos/deep/er/one", "first");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let spot = |app: Option<&str>, path: &str| Spot {
+        moment: run.id.clone(),
+        app: app.map(str::to_owned),
+        path: path.to_owned(),
+    };
+    let photos = Some("photos:store");
+    let names = |app, path| {
+        browse::list(&server.root, &server.place.state, &spot(app, path)).map(|found| {
+            assert_eq!(found["more"], false);
+            Vec::from_iter(
+                found["items"]
+                    .each()
+                    .map(|item| format!("{} {}", item["kind"].text(), item["name"].text())),
+            )
+        })
+    };
+    let places = names(photos, "").unwrap();
+    assert!(places.contains(&"folder data".to_owned()), "{places:?}");
+    assert!(
+        !places
+            .iter()
+            .any(|place| place.contains("config") || place.contains("backup.json")),
+        "{places:?}"
+    );
+    assert_eq!(names(photos, "data/deep").unwrap(), ["folder er"]);
+    assert_eq!(names(photos, "data/deep/er").unwrap(), ["file one"]);
+    for (app, path) in [
+        (None, "env"),
+        (None, "state/settings.json"),
+        (None, "database.dump"),
+        (photos, "config"),
+        (photos, "/data"),
+        (photos, "data/../backup.json"),
+        (photos, "data/nothing"),
+        (Some("unknown:store"), "data"),
+    ] {
+        assert!(names(app, path).is_err(), "{app:?} {path}");
+    }
+    assert!(names(None, "").unwrap().iter().all(|place| place == "folder media"));
+
+    let backups = server.backups();
+    let take = |spot: &Spot| {
+        let id = backups.take_out(1, spot).unwrap().id;
+        let _ = server.worker().run("take", &id);
+        server.units.active.lock().unwrap().clear();
+        backups.taken(&id).unwrap()
+    };
+    let file = |id: &str| fs::read(Store::new(&server.root).of(id).join(crate::backup::FILE)).unwrap();
+    let one = take(&spot(photos, "data/deep/er/one"));
+    assert_eq!((one.label.as_deref(), one.size), (Some("one"), 5));
+    assert_eq!(file(&one.id), b"first");
+    let all = take(&spot(photos, "data"));
+    assert_eq!(all.label.as_deref(), Some("photos.tar"));
+    let mut unpacker = crate::archive::Unpacker::new(io::Cursor::new(file(&all.id)));
+    let mut paths = Vec::new();
+    while let Some(entry) = unpacker.advance().unwrap() {
+        paths.push(entry.path);
+    }
+    assert!(
+        paths.contains(&"photos/deep/er/one".into()) && paths.contains(&"photos/picture".into()),
+        "{paths:?}"
+    );
+    let refused = take(&spot(None, "env"));
+    assert_eq!(refused.state, crate::backup::State::Failed);
+    assert!(backups.taken(&run.id).is_err());
+    assert_eq!(backups.list()["backups"].each().count(), 0);
 }
 
 #[test]

@@ -13,11 +13,13 @@ use serde_json::{Value, json};
 
 use super::moment;
 use super::repository::{self, DAMAGED, Id, Repository, Snapshot};
+use super::schedule::{Age, outdated};
 use super::tree::{self, Before, Restorer, Root, Saver};
 use crate::auth::random;
 use crate::backup::{self, Backup, DUMP, Database, MEDIA, PARTS, Plan, SUMMARY, Store, Summary, Volume, Worker};
 use crate::files;
 use crate::http::{invalid, refuse};
+use crate::json::Json;
 use crate::package::hex;
 use crate::pause::{self, Pause};
 
@@ -26,6 +28,7 @@ const ORBIS: &str = "orbis";
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 const MOST_NOTES: usize = 100;
+const PARTS_TO_READ: i64 = 30;
 
 pub fn place(root: &Path) -> PathBuf {
     root.join("backups/history")
@@ -103,9 +106,52 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
     Ok(runs.into_iter().rev().map(moment).collect())
 }
 
+fn remove(repository: &Repository, snapshots: &BTreeMap<String, Snapshot>, run: &str) -> io::Result<()> {
+    let own = snapshots.iter().filter(|(_, one)| one.tag("run:") == Some(run));
+    // Without its part about Orbis a moment no longer counts as whole, so that goes first.
+    let (apps, orbis): (Vec<_>, Vec<_>) = own.partition(|(_, one)| one.tag("app:").is_some());
+    for (name, _) in orbis.into_iter().chain(apps) {
+        repository.forget(name)?;
+    }
+    Ok(())
+}
+
+/// Removes one moment for good. The next run frees its space.
+pub fn forget(root: &Path, state: &Path, run: &str) -> io::Result<()> {
+    let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
+    let mut repository = Repository::enter(&place(root), &secret)?;
+    repository.claim()?;
+    let (snapshots, _) = repository.snapshots()?;
+    remove(&repository, &snapshots, run)
+}
+
+/// Lets go of what became too old and frees its space. Then it reads a part of the history, so that everything was read
+/// once after a month of daily runs. Returns the damaged parts.
+pub fn tidy(root: &Path, state: &Path) -> io::Result<Vec<String>> {
+    let mut repository = open(root, state)?;
+    repository.claim()?;
+    let known = moments(root, state)?;
+    let ages = known.each().map(|moment| Age {
+        id: moment["id"].text(),
+        at: moment["at"].as_i64().unwrap_or_default() / 1000,
+        why: moment["why"].text(),
+        whole: moment["whole"] == true,
+    });
+    let now = files::clock().as_secs() as i64;
+    let (ages, (snapshots, _)) = (Vec::from_iter(ages), repository.snapshots()?);
+    for run in outdated(&ages, now) {
+        remove(&repository, &snapshots, run)?;
+    }
+    repository.clean()?;
+    repository.check(
+        now.div_euclid(86_400).rem_euclid(PARTS_TO_READ) as usize,
+        PARTS_TO_READ as usize,
+    )
+}
+
 /// One moment, opened to take something out of it.
 pub struct Moment {
-    repository: Repository,
+    pub repository: Repository,
     orbis: Option<Id>,
     apps: BTreeMap<String, Id>,
 }
@@ -140,6 +186,11 @@ impl Moment {
     fn app(&self, urn: &str) -> io::Result<&Id> {
         let missing = || refuse(format!("This moment has nothing of {urn}. Choose another one."));
         self.apps.get(urn).ok_or_else(missing)
+    }
+
+    pub fn tree(&self, app: Option<&str>) -> io::Result<&Id> {
+        let missing = || refuse("This moment does not hold Orbis itself. Choose another one.");
+        app.map_or_else(|| self.orbis.as_ref().ok_or_else(missing), |urn| self.app(urn))
     }
 
     fn text(&self, tree: &Id, name: &str) -> io::Result<Vec<u8>> {
@@ -234,11 +285,11 @@ impl Moment {
     }
 }
 
-/// Adds the present state of one stopped app, so that putting back something older can be taken back as well.
-pub fn keep_app(worker: &Worker, urn: &str, id: &str) -> io::Result<()> {
+/// Reads one app. `known` is what was read while it still ran. Only with that a new moment is added.
+fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::Result<Before> {
     let mut repository = open(&worker.root, &worker.state)?;
     repository.claim()?;
-    let known = latest(&repository)?.remove(&Some(urn.to_owned()));
+    let latest = latest(&repository)?.remove(&Some(urn.to_owned()));
     let mut backup = Backup {
         id: id.to_owned(),
         label: Some("before".to_owned()),
@@ -253,11 +304,30 @@ pub fn keep_app(worker: &Worker, urn: &str, id: &str) -> io::Result<()> {
         repository,
         data,
         done: 0,
-        shown: Instant::now(),
+        // There is no record of this to show progress in.
+        shown: None,
     };
-    let roots = run.of_app(&plan, urn);
-    let read = run.read(&roots, &[(SUMMARY, &describe(&plan, urn)?)], &|_| false, known, false)?;
-    run.keep(Some(urn), read, &roots)
+    let (roots, about) = (run.of_app(&plan, urn), describe(&plan, urn)?);
+    let texts: &[(&str, &[u8])] = &[(SUMMARY, &about)];
+    let running = known.is_none();
+    let read = run.read(&roots, texts, &|_| false, known.or(latest), running)?;
+    let before = read.before;
+    if running {
+        run.repository.flush()?;
+    } else {
+        run.keep(Some(urn), read, &roots)?;
+    }
+    Ok(before)
+}
+
+/// The long part of `keep_app`, while the app still runs.
+pub fn read_app(worker: &Worker, urn: &str, id: &str) -> io::Result<Before> {
+    one_app(worker, urn, id, None)
+}
+
+/// Adds the present state of one stopped app, so that putting back something older can be taken back as well.
+pub fn keep_app(worker: &Worker, urn: &str, id: &str, known: Before) -> io::Result<()> {
+    one_app(worker, urn, id, Some(known)).map(drop)
 }
 
 /// The last reading of Orbis and of every app.
@@ -290,7 +360,7 @@ struct Run<'a> {
     data: PathBuf,
     /// What was done before the present part.
     done: u64,
-    shown: Instant,
+    shown: Option<Instant>,
 }
 
 type Roots = Vec<(String, PathBuf)>;
@@ -307,8 +377,8 @@ impl Run<'_> {
     ) -> io::Result<Read> {
         let (store, backup, shown, done) = (self.store, &mut *self.backup, &mut self.shown, self.done);
         let mut progress = |bytes: u64| {
-            if running && shown.elapsed() > Duration::from_secs(1) {
-                *shown = Instant::now();
+            if running && shown.is_some_and(|shown| shown.elapsed() > Duration::from_secs(1)) {
+                *shown = Some(Instant::now());
                 backup.done = done + bytes;
                 backup.total = backup.total.map(|total| total.max(backup.done));
                 let _ = store.save(backup);
@@ -427,7 +497,7 @@ pub fn run(worker: &Worker, store: &Store, backup: &mut Backup) -> io::Result<()
         repository,
         data,
         done: 0,
-        shown: Instant::now(),
+        shown: Some(Instant::now()),
     };
     let moment = [pause::HOLD, pause::CHANGES].map(|name| files::real(&worker.root.join(name)));
     let own = |path: &Path| {

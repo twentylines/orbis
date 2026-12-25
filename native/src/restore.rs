@@ -7,6 +7,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::archive::{self, Entry, Kind};
@@ -18,15 +19,16 @@ use crate::change::{self, Change, Record, State, Undo, gone, now};
 use crate::docker::{self, Docker};
 use crate::files::{self, setting};
 use crate::guard::identifier;
-use crate::history::keeper::{Moment, keep_app};
+use crate::history::keeper::{Moment, keep_app, read_app};
+use crate::history::tree::Before;
 use crate::http::refuse;
 use crate::install::{dashboard_answers, own, ports, set};
 use crate::json::Json;
 use crate::launch::{self, last};
 use crate::package::require_spaces;
-use crate::pause;
+use crate::pause::{self, Pause};
 use crate::place::Place;
-use crate::power::{CORE, DATABASE, Orbis, PROXY, called};
+use crate::power::{CORE, DATABASE, Orbis, PROXY, add_waiting_apps, called};
 use crate::seal::Key;
 use crate::systemd::Units;
 
@@ -95,7 +97,11 @@ pub fn finish(docker: &Docker, record: &mut Record) -> io::Result<()> {
     }
     let extra = &record.change.extra;
     if extra.contains_key("app") {
-        // The dashboard that asked for this starts the app again.
+        // One that does not start now is tried again and again.
+        let left = backup::start_all(docker, &Vec::<String>::deserialize(&extra["start"]).unwrap_or_default());
+        if !left.is_empty() {
+            add_waiting_apps(record.directory(), &Vec::from_iter(left.into_keys()))?;
+        }
         return record.settle();
     }
     // The containers of the old apps are gone, so the new ones can take their names.
@@ -177,6 +183,7 @@ pub fn begin(
     let mut extra = json!({ "kind": "restore", "backup": backup, "root": root });
     if let Some(app) = app {
         extra["app"] = app.into();
+        extra["start"] = json!([]);
     }
     let change = Change::new(&identifier(), Some(version.clone()), &version, extra);
     launch::start(place, docker, units, change, send)?;
@@ -360,39 +367,45 @@ impl Restorer<'_> {
         Ok(summary)
     }
 
-    /// Exchanges what one stopped app stored. The app itself stays the version it is.
+    /// Exchanges what one app stored. The app itself stays the version it is, and it is only away for the last part.
     fn put_back(&self, record: &mut Record, moment: &str, app: &str) -> io::Result<()> {
         let data = backup::app_data(self.docker, &self.root)?;
         let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
         let id = record.change.id.clone();
         let near = data.join(format!(".orbis-restore-{id}"));
-        let stopped = || -> io::Result<Vec<String>> {
-            let containers = backup::apps(self.docker)?.remove(app).unwrap_or_default();
-            if containers.iter().any(|container| !container.stopped()) {
-                return Err(refuse("Stop this app first."));
-            }
-            Ok(containers.into_iter().map(|container| container.id).collect())
+        let worker = Worker {
+            root: self.root.clone(),
+            state: self.place.state.clone(),
+            docker: self.docker,
         };
         let open = |record: &mut Record| {
-            stopped()?;
             record.step("open", Duration::from_secs(3600))?;
             let moment = Moment::open(&self.root, &self.place.state, moment)?;
             let (_, total) = moment.sizes(Some(app))?;
             require_spaces(&[(&data, total)])?;
             self.make_room(record, &[&near])?;
             let volumes = moment.unpack_app(app, &near, &mut |done| self.show(record, done, total))?;
-            let worker = Worker {
-                root: self.root.clone(),
-                state: self.place.state.clone(),
-                docker: self.docker,
-            };
-            keep_app(&worker, app, &id)?;
-            Ok(volumes)
+            Ok((volumes, read_app(&worker, app, &id)?))
         };
-        let work = |record: &mut Record, volumes: &Vec<Volume>| {
+        let work = |record: &mut Record, (volumes, known): &(Vec<Volume>, Before)| {
             self.go_ahead(record)?;
-            let writers = stopped()?;
-            record.write(|change| change.writers = writers)?;
+            backup::give_way(&self.root, self.docker, self.units);
+            // After a cut this file must not hold the app back.
+            record.write(|change| change.copies.push(self.root.join(pause::HOLD)))?;
+            let pause = Pause::everything(self.docker, &self.root, &id)?;
+            pause.only(Some(app), &[])?;
+            let containers = backup::apps(self.docker)?.remove(app).unwrap_or_default();
+            let running = containers.iter().filter(|container| !container.stopped());
+            let running = Vec::from_iter(running.map(|container| container.id.clone()));
+            record.write(|change| {
+                change.writers = containers.into_iter().map(|container| container.id).collect();
+                change.extra.insert("start".to_owned(), json!(running));
+            })?;
+            record.can_undo(Undo::StartContainers { names: running.clone() })?;
+            backup::stop_all(self.docker, &running)?;
+            // What is replaced can be brought back as well.
+            keep_app(&worker, app, &id, *known)?;
+            pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
             let mut fixed = files::mounts()?;
             fixed.extend(backup::linked(&data));
@@ -405,7 +418,7 @@ impl Restorer<'_> {
             record.complete(&Vec::from_iter(written.iter().map(PathBuf::as_path)))
         };
         let _held = record.carry_out(self.docker, self.units, open, work)?.1;
-        record.settle()
+        finish(self.docker, record)
     }
 
     fn fill_volumes(

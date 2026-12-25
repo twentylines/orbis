@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Read};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -79,6 +79,11 @@ fn run_backup(arguments: &[String]) -> Outcome {
         state: config.state.clone(),
         docker: &docker,
     };
+    if action == "browse" {
+        let spot = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = orbis::history::browse::list(&root, &config.state, &spot)?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
     if action != "restore" && action != "go-back" {
         return Ok(worker.run(action, id)?);
     }

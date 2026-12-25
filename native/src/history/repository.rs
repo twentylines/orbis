@@ -3,7 +3,7 @@
 //! Everything is first written under another name and gets its own once it is safe. The order is packs, lists,
 //! snapshots, so whatever a cut leaves behind is never missing something.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -45,6 +45,8 @@ const POLYNOMIAL: &str = "3da3358b4dc173";
 const STALE: u64 = 1800;
 /// A history must not fill the disk that everything else runs on.
 const ROOM: u64 = if cfg!(test) { 0 } else { 768 << 20 };
+/// Until a pack that nobody needs is deleted.
+const DELAY: Duration = Duration::from_secs(24 * 3600);
 const REFRESH: Duration = Duration::from_secs(300);
 /// After this many packs their list is saved, so that a cut does not cost the whole work.
 const LISTED: usize = 32;
@@ -226,6 +228,9 @@ pub struct Repository {
     waiting: Vec<Listed>,
     squeeze: zstd::bulk::Compressor<'static>,
     lock: Option<Lock>,
+    exclusive: bool,
+    /// This server, and since when it runs.
+    here: (String, String),
     /// How much this run added.
     pub stored: u64,
 }
@@ -324,6 +329,15 @@ fn squeezer() -> io::Result<zstd::bulk::Compressor<'static>> {
     zstd::bulk::Compressor::new(3)
 }
 
+fn here() -> (String, String) {
+    let text = |path: &str| fs::read_to_string(path).unwrap_or_default().trim().to_owned();
+    let server = hex(sha(text("/etc/machine-id").as_bytes()));
+    (
+        format!("orbis-{}", &server[..12]),
+        text("/proc/sys/kernel/random/boot_id"),
+    )
+}
+
 impl Repository {
     pub fn exists(at: &Path) -> bool {
         at.join("config").is_file()
@@ -376,6 +390,8 @@ impl Repository {
             waiting: Vec::new(),
             squeeze: squeezer()?,
             lock: None,
+            exclusive: false,
+            here: here(),
             stored: 0,
         };
         let config: Value = repository.document(&read_small(&at.join("config"))?)?;
@@ -424,29 +440,46 @@ impl Repository {
 
     /// From now on nobody else may clean up here.
     pub fn claim(&mut self) -> io::Result<()> {
+        self.claim_as(false)
+    }
+
+    fn claim_as(&mut self, exclusive: bool) -> io::Result<()> {
         for name in names(&self.at.join("locks"))? {
             let lock: io::Result<Value> = self.read("locks", &name);
             let Ok(lock) = lock else { continue };
             let since = moment::read(lock["time"].text()).unwrap_or_default().0;
             let old = files::clock().as_secs().saturating_sub(since.max(0) as u64) > STALE;
-            if lock["exclusive"] == true && !old {
-                return Err(refuse("Another program is cleaning up this history. Try again later."));
+            let own = self.lock.as_ref().is_some_and(|own| own.path.ends_with(&name));
+            let over = old || !own && self.is_dead(&lock);
+            if (exclusive || lock["exclusive"] == true) && !over && !own {
+                return Err(refuse("Another program is working with this history. Try again later."));
             }
-            if old {
+            if over {
                 let _ = fs::remove_file(self.at.join("locks").join(name));
             }
         }
         for item in files::items(self.at.join(DRAFTS)) {
             let _ = fs::remove_file(item.path());
         }
+        self.exclusive = exclusive;
         self.renew()
+    }
+
+    /// Whether the program that wrote this lock is gone for certain. In one program nothing works here twice.
+    fn is_dead(&self, lock: &Value) -> bool {
+        let (host, boot) = &self.here;
+        let process = lock["pid"].as_u64().unwrap_or_default();
+        let gone =
+            || process == u64::from(std::process::id()) || !Path::new("/proc").join(process.to_string()).exists();
+        lock["hostname"] == host.as_str() && lock["boot"].is_string() && (lock["boot"] != boot.as_str() || gone())
     }
 
     fn renew(&mut self) -> io::Result<()> {
         let lock = json!({
             "time": now(),
-            "exclusive": false,
-            "hostname": "orbis",
+            "exclusive": self.exclusive,
+            "hostname": self.here.0,
+            "boot": self.here.1,
             "username": "orbis",
             "pid": std::process::id(),
             "uid": 0,
@@ -643,6 +676,111 @@ impl Repository {
         Ok((found, damaged))
     }
 
+    pub fn forget(&self, snapshot: &str) -> io::Result<()> {
+        files::point()?;
+        fs::remove_file(self.at.join("snapshots").join(snapshot))
+    }
+
+    fn mark(&self, tree: &Id, used: &mut [HashSet<Id>; 2]) -> io::Result<()> {
+        if !used[Kind::Tree as usize].insert(*tree) {
+            return Ok(());
+        }
+        for node in super::tree::list(self, tree)? {
+            for piece in node.pieces() {
+                let piece = piece?;
+                if !self.has(Kind::Data, &piece) {
+                    return Err(invalid(DAMAGED));
+                }
+                used[Kind::Data as usize].insert(piece);
+            }
+            if node.kind == "dir" {
+                self.mark(&node.subtree()?, used)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Frees what no snapshot needs any more. If anything is unclear, nothing is removed.
+    ///
+    /// A pack first disappears from the lists and is deleted a day later. Until then a mistake can be repaired.
+    pub fn clean(&mut self) -> io::Result<u64> {
+        self.flush()?;
+        self.claim_as(true)?;
+        self.refresh()?;
+        let (snapshots, damaged) = self.snapshots()?;
+        if !damaged.is_empty() {
+            return Err(invalid(DAMAGED));
+        }
+        let mut used = [HashSet::new(), HashSet::new()];
+        for snapshot in snapshots.values() {
+            self.mark(&id(&snapshot.tree)?, &mut used)?;
+            self.alive()?;
+        }
+        let listed: HashSet<Id> = self.packs.iter().copied().collect();
+        let mut freed = 0;
+        for directory in fs::read_dir(self.at.join("data"))? {
+            for name in names(&directory?.path())? {
+                let pack = self.at.join("data").join(&name[..2]).join(&name);
+                let info = fs::metadata(&pack)?;
+                let age = info.modified()?.elapsed().unwrap_or_default();
+                if !listed.contains(&id(&name)?) && age > DELAY {
+                    files::point()?;
+                    fs::remove_file(&pack)?;
+                    freed += info.len();
+                }
+            }
+        }
+
+        let mut needed = vec![0u64; self.packs.len()];
+        for (kind, used) in used.iter().enumerate() {
+            for piece in used {
+                let spot = self.known[kind].get(piece).ok_or_else(|| invalid(DAMAGED))?;
+                needed[spot.pack as usize] += u64::from(spot.length);
+            }
+        }
+        let mut dropped = HashSet::new();
+        for (number, needed) in needed.iter().enumerate() {
+            let size = fs::metadata(self.pack(number as u32))?.len();
+            // One that is mostly needed stays as it is.
+            if needed * 3 < size * 2 {
+                dropped.insert(number as u32);
+            }
+        }
+        if dropped.is_empty() {
+            return Ok(freed);
+        }
+        for (kind, used) in [Kind::Data, Kind::Tree].into_iter().zip(&used) {
+            for piece in used {
+                if dropped.contains(&self.known[kind as usize][piece].pack) {
+                    let data = self.piece(kind, piece)?;
+                    self.known[kind as usize].remove(piece);
+                    self.add(kind, &data)?;
+                }
+            }
+        }
+        let old = names(&self.at.join("index"))?;
+        self.flush()?;
+        let gone: HashSet<String> = dropped.iter().map(|number| hex(self.packs[*number as usize])).collect();
+        // The pieces that are still needed are in new packs, and those are in a list already.
+        for name in old {
+            let mut index: Index = self.read("index", &name)?;
+            let before = index.packs.len();
+            index.packs.retain(|pack| !gone.contains(&pack.id));
+            if index.packs.len() < before {
+                if !index.packs.is_empty() {
+                    self.write("index", &index)?;
+                }
+                files::point()?;
+                fs::remove_file(self.at.join("index").join(name))?;
+            }
+        }
+        for number in dropped {
+            let _ = File::open(self.pack(number)).and_then(|pack| pack.set_modified(std::time::SystemTime::now()));
+        }
+        self.refresh()?;
+        Ok(freed)
+    }
+
     /// Finds packs that are gone or too short. `part` of `parts` is read completely.
     pub fn check(&self, part: usize, parts: usize) -> io::Result<Vec<String>> {
         let mut ends = vec![0; self.packs.len()];
@@ -679,5 +817,27 @@ impl Drop for Repository {
         if let Some(lock) = &self.lock {
             let _ = fs::remove_file(&lock.path);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_ends_with_the_program_that_wrote_it() {
+        let root = crate::fake::Folder::new("locks");
+        let repository = Repository::create(&root.join("history"), "secret").unwrap();
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        let (host, boot) = &repository.here;
+        let dead = |host: &str, boot: &str, process: u32| {
+            repository.is_dead(&json!({ "hostname": host, "boot": boot, "pid": process }))
+        };
+        assert!(dead(host, boot, child.id()));
+        assert!(dead(host, "an earlier one", 1));
+        assert!(!dead(host, boot, 1));
+        assert!(!dead("another server", "an earlier one", child.id()));
+        assert!(!repository.is_dead(&json!({ "hostname": host, "pid": child.id() })));
     }
 }

@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use super::chunks::Chunker;
 use super::moment;
 use super::repository::{DAMAGED, Id, Kind, Repository, id};
+use crate::archive::{self, Entry};
 use crate::base64;
 use crate::files;
 use crate::http::invalid;
@@ -146,8 +147,46 @@ impl Node {
         id(self.subtree.as_deref().unwrap_or_default())
     }
 
-    fn pieces(&self) -> impl Iterator<Item = io::Result<Id>> {
+    pub fn pieces(&self) -> impl Iterator<Item = io::Result<Id>> {
         self.content.iter().flatten().map(|piece| id(piece))
+    }
+
+    /// Its permissions as Linux writes them.
+    fn permissions(&self) -> u32 {
+        let special = SPECIAL.iter().filter(|(_, go)| self.mode & go != 0);
+        self.mode & 0o777 | special.map(|(linux, _)| linux).sum::<u32>()
+    }
+
+    /// When it was changed last, in seconds.
+    pub fn changed(&self) -> i64 {
+        moment::read(&self.mtime).unwrap_or_default().0
+    }
+
+    fn target(&self) -> io::Result<OsString> {
+        Ok(match &self.linktarget_raw {
+            Some(raw) => OsString::from_vec(unbase64(raw).ok_or_else(|| invalid(DAMAGED))?),
+            None => OsString::from(&self.linktarget),
+        })
+    }
+
+    /// As a part of an archive. Nothing for what archives do not hold.
+    pub fn entry(&self, path: PathBuf) -> io::Result<Option<Entry>> {
+        let (kind, size, target) = match self.kind.as_str() {
+            "dir" => (archive::Kind::Directory, 0, PathBuf::new()),
+            "file" => (archive::Kind::File, self.size, PathBuf::new()),
+            "symlink" => (archive::Kind::Link, 0, self.target()?.into()),
+            _ => return Ok(None),
+        };
+        Ok(Some(Entry {
+            path,
+            kind,
+            size,
+            mode: self.permissions(),
+            owner: self.uid,
+            group: self.gid,
+            changed: self.changed(),
+            target,
+        }))
     }
 
     fn of(name: &OsStr, info: &fs::Metadata) -> Self {
@@ -529,11 +568,7 @@ impl<'a> Restorer<'a> {
                 }
             }
             "symlink" => {
-                let target = match &node.linktarget_raw {
-                    Some(raw) => OsString::from_vec(unbase64(raw).ok_or_else(|| invalid(DAMAGED))?),
-                    None => OsString::from(&node.linktarget),
-                };
-                symlink(target, to)?;
+                symlink(node.target()?, to)?;
             }
             "file" => {
                 // The number of a deleted file is used again, so its time has to be the same as well.
@@ -604,9 +639,7 @@ impl<'a> Restorer<'a> {
             }
         }
         if node.kind != "symlink" {
-            let special = SPECIAL.iter().filter(|(_, go)| node.mode & go != 0);
-            let mode = node.mode & 0o777 | special.map(|(linux, _)| linux).sum::<u32>();
-            fs::set_permissions(to, fs::Permissions::from_mode(mode))?;
+            fs::set_permissions(to, fs::Permissions::from_mode(node.permissions()))?;
         }
         let (seconds, nanos) = moment::read(&node.mtime).ok_or_else(|| invalid(DAMAGED))?;
         let mut time: libc::timespec = unsafe { std::mem::zeroed() };

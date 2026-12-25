@@ -550,7 +550,7 @@ impl Record {
         }
     }
 
-    fn directory(&self) -> &Path {
+    pub fn directory(&self) -> &Path {
         &self.turn.directory
     }
 
