@@ -25,7 +25,7 @@ import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { DockerService } from '@/modules/docker/docker.service';
 import { AppUpdateStage } from '@/modules/docker/app-update-stage';
-import { appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
+import { discardAppImagePinUpdate, appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
 import { AppStorageWitness, AppStorageWitnessError, type AppStorageObservation } from '@/modules/host-updates/app-storage-observation';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
 import { AppJobService } from '@/modules/app-lifecycle/services/app-job.service';
@@ -330,6 +330,7 @@ async function fixture(
   };
   const service = {
     prepareAppUninstallCleanup: async () => async () => {},
+    discardFailedAppUpdate: () => discardAppImagePinUpdate(pins, urn, metadata, null),
     composeApp: async () => {
       throw new Error('No Compose file');
     },
