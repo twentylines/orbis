@@ -798,6 +798,7 @@ pub struct Backups {
     docker: Docker,
     units: Box<dyn Units>,
     program: PathBuf,
+    apart: bool,
     /// Keys of checked backups, so nobody has to type a password twice.
     keys: Mutex<HashMap<String, (Key, Instant)>>,
     moments: Mutex<Option<(SystemTime, Value)>>,
@@ -813,6 +814,7 @@ impl Backups {
             docker,
             units,
             program,
+            apart: false,
             keys: Mutex::default(),
             moments: Mutex::default(),
             looks: Mutex::default(),
@@ -1149,9 +1151,25 @@ impl Backups {
         Ok(found)
     }
 
+    /// For a caller with too little memory for a large history. systemd runs those programs elsewhere.
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
+        self
+    }
+
     /// Reads in the history in a program of its own, which gives its memory back when it is done.
     fn ask(&self, action: &str, question: &impl Serialize) -> io::Result<Value> {
-        let mut child = Command::new(&self.program)
+        let mut command = Command::new(if self.apart {
+            "systemd-run".as_ref()
+        } else {
+            self.program.as_os_str()
+        });
+        if self.apart {
+            command
+                .args(["--quiet", "--collect", "--pipe", "--wait", "--"])
+                .arg(&self.program);
+        }
+        let mut child = command
             .args(["backup-work", action, "-"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

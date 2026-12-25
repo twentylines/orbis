@@ -102,7 +102,7 @@ impl Sentinel {
             &target,
             &[(crate::guard::FROM, from)],
             body.as_ref(),
-            1 << 20,
+            4 << 20,
             timeout,
         ) {
             Ok(reply) if reply.status == 204 => Response::empty(204),

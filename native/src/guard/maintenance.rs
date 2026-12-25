@@ -422,7 +422,7 @@ impl Guard {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::change::{Change, Turn};
     use crate::docker::Docker;
@@ -451,10 +451,11 @@ mod tests {
             certificates: server.folder.join("certificates"),
             place: Place::under(&server.folder),
             releases,
+            backups: server.backups(),
         })
     }
 
-    fn usual(server: &Server) -> Guard {
+    pub fn usual(server: &Server) -> Guard {
         guard(server, server.fake.docker(), Releases::new(Some(NOWHERE.into())))
     }
 

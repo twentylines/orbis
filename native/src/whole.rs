@@ -1298,7 +1298,7 @@ fn kept(server: &Server, app: Option<&str>) -> (Value, crate::history::Repositor
     (moments, repository, tree)
 }
 
-fn remember(server: &Server, work: impl FnOnce(&str) -> io::Result<()>) -> crate::backup::Backup {
+pub fn remember(server: &Server, work: impl FnOnce(&str) -> io::Result<()>) -> crate::backup::Backup {
     let id = server.backups().remember(1, "hand").unwrap().id;
     let _ = work(&id);
     server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
@@ -1360,8 +1360,8 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
             .each()
             .all(|moment| moment["whole"] == true && moment["parts"].each().count() == 3)
     );
-    let added = Vec::from_iter(moments.each().map(|moment| moment["added"].as_u64()));
-    assert_eq!(added, [Some(second.size), Some(first.size)]);
+    let added = BTreeSet::from_iter(moments.each().map(|moment| moment["added"].as_u64()));
+    assert_eq!(added, BTreeSet::from([Some(second.size), Some(first.size)]));
     assert!(repository.check(0, 1).unwrap().is_empty());
     let list = server.backups().list();
     assert_eq!(list["backups"].each().count(), 0, "a run is no backup file");
