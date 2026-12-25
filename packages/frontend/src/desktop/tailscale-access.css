@@ -109,9 +109,3 @@ body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
-
-.tailscale-names-setting {
-  display: block;
-  overflow-wrap: anywhere;
-  user-select: all;
-}
