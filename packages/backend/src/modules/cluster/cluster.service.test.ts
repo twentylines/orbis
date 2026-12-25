@@ -87,7 +87,7 @@ const peerFixture = () => {
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {
   const { state, lifecycle, service } = peerFixture();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   const info = createMockAppInfo({ id: 'ready' });
   lifecycle.getAppsWithAvailableUpdates.mockResolvedValue([
     { app: createMockApp({ status: 'stopped' }), info, metadata: { latestVersion: 2, latestDockerVersion: '2', localSubdomain: 'ready' } },
@@ -105,7 +105,7 @@ it('renews remote sampling only after peer authentication and valid monitoring p
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'telemetry' })).rejects.toThrow('Invalid signature');
   expect(activity.touchPeer).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   for (const body of [
     { action: 'read', resource: 'unknown' },
     { action: 'read', resource: 'history', params: { range: 'forever' } },
@@ -134,7 +134,7 @@ it('reads drive health through authenticated peers without starting unrelated te
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'drives' })).rejects.toThrow('Invalid signature');
   expect(drives.read).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   const sample = { available: false as const, reason: 'Drive is sleeping.' };
   drives.read.mockResolvedValue(sample);
   expect(await service.peer({}, { action: 'read', resource: 'drives' })).toEqual(sample);
@@ -148,7 +148,7 @@ it('dispatches a signed drive self-test and rejects additional or missing parame
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload })).rejects.toThrow('Invalid signature');
   expect(updates.driveTest).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   for (const invalid of [{}, { id: payload.id }, { ...payload, force: true }, { ...payload, path: '/dev/sda' }]) {
     await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload: invalid })).rejects.toThrow(
       'Choose one drive and a supported self-test.',

@@ -126,7 +126,7 @@ test('an app without a page gets no link to one', () => {
 });
 
 test('an operation on a paired server names it, says why it failed and stays apart from the same app here', () => {
-  const server = { id: '9adb06f2-0745-4d08-83cc-409a599fef41', name: 'Attic' };
+  const server = { id: '9adb06f2-0745-4d08-83cc-409a599fef41', name: 'Attic', pairing: 'p' };
   const remote = {
     ...task(2),
     appUrn: `${server.id}/archivebox:main` as TaskRecord['appUrn'],

@@ -29,6 +29,7 @@ export const taskPhaseSchema = type.enumerated(
   'committing',
   'recovering',
 );
+const shortText = type('string').moreThanLength(0).atMostLength(64);
 export const taskErrorLimit = 600;
 export const taskLogLimit = 3000;
 const timestamp = type('string').narrow((value) => Number.isFinite(Date.parse(value)));
@@ -48,7 +49,7 @@ export const taskRecordSchema = type({
   cancellable: 'boolean?',
   error: type('string').atMostLength(taskErrorLimit).optional(),
   log: type('string').atMostLength(taskLogLimit).optional(),
-  server: type({ id: type('string').moreThanLength(0).atMostLength(64), name: type('string').moreThanLength(0).atMostLength(64) }).optional(),
+  server: type({ id: shortText, name: shortText, pairing: shortText }).optional(),
 });
 
 export const taskHistorySchema = type({

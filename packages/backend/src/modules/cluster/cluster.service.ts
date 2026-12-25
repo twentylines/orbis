@@ -22,7 +22,7 @@ import { ClusterStateService, clusterName } from './cluster-state.service';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
-import { clusterAppActions, clusterAppLog, clusterLogRequest, UNSUPPORTED_COMMAND } from './cluster-app.schema';
+import { clusterAppActions, clusterAppLog, clusterLogRequest, newestLines, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { colorizeLogs } from '../docker/helpers/colorize-logs';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 
@@ -89,23 +89,24 @@ export class ClusterService {
     if (action === 'update-apps') return this.appTasks.updateAll(id);
     if (action === 'app-logs') {
       const request = clusterLogRequest(payload);
-      const { text, truncated } = clusterAppLog(await this.state.send(id, { action: 'command', command: action, payload: request }));
-      return { lines: await colorizeLogs(text.split(/\r\n|\r|\n/).filter(Boolean)), truncated };
+      const answer = clusterAppLog(await this.state.send(id, { action: 'command', command: action, payload: request }));
+      const { lines, truncated } = newestLines(answer, request.lines);
+      return { lines: await colorizeLogs(lines), truncated };
     }
     if (action === 'app-results') throw new BadRequestException(UNSUPPORTED_COMMAND);
     return this.state.send(id, { action: 'command', command: action, payload });
   }
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
-    await this.state.authorize(headers, body);
+    const pairing = await this.state.authorize(headers, body);
     await this.state.transaction((state) => {
       state.name = clusterName(body.clusterName, state.name);
       if (state.admin) state.admin.name = clusterName(body.adminName, state.admin.name);
     });
     if (body.action === 'leave') return this.state.leave();
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
-    if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload));
-    if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload));
+    if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload), pairing);
+    if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
     if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload));
     throw new BadRequestException('Unsupported cluster request.');

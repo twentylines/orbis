@@ -26,8 +26,8 @@ const isTimestamp = (v: unknown): v is string => typeof v === 'string' && Number
 const opt = (obj: Record<string, unknown>, key: string, check: (v: unknown) => boolean) => !Object.hasOwn(obj, key) || check(obj[key]);
 
 const isServer = (v: unknown) => {
-  const server = v as { id?: unknown; name?: unknown } | null;
-  return [server?.id, server?.name].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 64);
+  const server = v as { id?: unknown; name?: unknown; pairing?: unknown } | null;
+  return [server?.id, server?.name, server?.pairing].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 64);
 };
 
 function isTaskRecord(v: unknown): v is TaskRecord {

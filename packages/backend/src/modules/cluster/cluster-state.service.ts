@@ -6,7 +6,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { clusterOrigin, clusterRequest, accountPairingCodeHash, equalSecret, signedHeaders } from './cluster-transport';
-import { clusterCertificateTrustSchema, pairedClusterCertificate } from './cluster-certificate';
+import { clusterCertificateTrustSchema, pairedClusterCertificate, pairingId } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
 
 const peerSchema = type({
@@ -88,12 +88,12 @@ export class ClusterStateService {
     return this.transaction((state) => structuredClone(state));
   }
 
-  /** Sends one signed request to a paired server. Only the admin server may do that. */
-  async send<T>(id: string, body: object): Promise<T> {
+  /** Sends one signed request to a paired server. Only the admin server may do that. With a pairing, only as long as that one lasts. */
+  async send<T>(id: string, body: object, pairing?: string): Promise<T> {
     const state = await this.read();
     if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const peer = state.peers.find((entry) => entry.id === id);
-    if (!peer) throw new NotFoundException('Paired server not found.');
+    if (!peer || (pairing && pairing !== pairingId(state.id, id, peer.secret))) throw new NotFoundException('Paired server not found.');
     const envelope = { ...body, clusterName: state.name, adminName: state.serverName };
     return clusterRequest<T>(
       peer.url,
@@ -149,9 +149,10 @@ export class ClusterStateService {
     });
   }
 
+  /** Answers with the pairing that the request belongs to. */
   async authorize(headers: Record<string, unknown>, body: object) {
-    await this.authorizeMembership(headers, body);
-    return true;
+    const { adminId, memberId, secret } = await this.authorizeMembership(headers, body);
+    return pairingId(adminId, memberId, secret);
   }
 
   authorizeMembership(headers: Record<string, unknown>, body: object) {

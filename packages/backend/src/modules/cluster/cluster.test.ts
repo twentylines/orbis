@@ -55,7 +55,7 @@ describe('cluster pairing and authority', () => {
     await expect(state.authorize(signedHeaders(admin.id, admin.secret, JSON.stringify(body), String(Date.now() - 61_000)), body)).rejects.toThrow(
       'signature',
     );
-    expect(await state.authorize(headers, body)).toBe(true);
+    expect(await state.authorize(headers, body)).toMatch(/^[a-f0-9]{64}$/);
     await expect(state.authorize(headers, body)).rejects.toThrow('already been used');
     await expect(new ClusterStateService(config).authorize(headers, body)).rejects.toThrow('already been used');
     await state.leave();

@@ -13,8 +13,13 @@ import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialo
 import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/uninstall-dialog';
 import { ActionButton, menuItem } from './app-actions';
 
-type PairedAppCommand = { action: 'start' | 'stop' | 'restart' | 'update' } | { action: 'uninstall'; removeBackups: boolean };
+type Installation = { id: number; createdAt: number };
+type PairedAppCommand = { installation: Installation } & (
+  | { action: 'start' | 'stop' | 'restart' | 'update' }
+  | { action: 'uninstall'; removeBackups: boolean }
+);
 type PairedAppAction = PairedAppCommand['action'];
+type Confirming = { action: Exclude<PairedAppAction, 'start'>; installation: Installation };
 type Answer = { accepted: true; requestId: string } | { accepted: false; message: string };
 
 /** The latest action that this server asked for. While it is open, the app cannot be asked for another one. */
@@ -48,7 +53,7 @@ export function PairedAppActions({
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
   const confirmedItem = useRef<HTMLElement | null>(null);
-  const [confirming, setConfirming] = useState<Exclude<PairedAppAction, 'start'> | null>(null);
+  const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [point, setPoint] = useState<ConfirmationPoint>();
   const command = useMutation({
     meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
@@ -62,6 +67,9 @@ export function PairedAppActions({
     onError: (error) => void toast.error(error.message),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
   });
+  const installation = { id: app.id, createdAt: app.createdAt };
+  // The question is about the app as it was when it was asked, even when the list changes underneath.
+  const ask = (action: Confirming['action']) => setConfirming({ action, installation });
   const can = (action: PairedAppAction) => offered.includes(action);
   const confirm = (action: 'restart' | 'update' | 'uninstall') => ({
     onClick: (event: MouseEvent<HTMLElement>) => {
@@ -70,7 +78,7 @@ export function PairedAppActions({
     },
     onSelect: (event: Event) => {
       event.preventDefault();
-      setConfirming(action);
+      ask(action);
     },
   });
   const working = busy || command.isPending || !['running', 'stopped', 'missing'].includes(app.status);
@@ -103,12 +111,12 @@ export function PairedAppActions({
         <AppLifecycleDialog
           key={action}
           action={action}
-          run={() => command.mutate({ action })}
+          run={() => confirming && command.mutate({ action, installation: confirming.installation })}
           anchor={action === 'stop' ? stopAnchor : moreAnchor}
           point={point}
           menuItem={action === 'stop' ? undefined : confirmedItem}
           info={named}
-          isOpen={confirming === action}
+          isOpen={confirming?.action === action}
           onClose={() => setConfirming(null)}
         />
       ))}
@@ -116,8 +124,8 @@ export function PairedAppActions({
         anchor={moreAnchor}
         menuItem={confirmedItem}
         info={named}
-        run={(removeBackups) => command.mutate({ action: 'uninstall', removeBackups })}
-        isOpen={confirming === 'uninstall'}
+        run={(removeBackups) => confirming && command.mutate({ action: 'uninstall', removeBackups, installation: confirming.installation })}
+        isOpen={confirming?.action === 'uninstall'}
         onClose={() => setConfirming(null)}
       />
       <fieldset className="app-actions" aria-label="Application actions" tabIndex={-1} data-dialog-focus-fallback>
@@ -130,10 +138,10 @@ export function PairedAppActions({
               ref={stopAnchor}
               IconComponent={IconPlayerPause}
               aria-haspopup="dialog"
-              aria-expanded={confirming === 'stop'}
+              aria-expanded={confirming?.action === 'stop'}
               onClick={(event) => {
                 setPoint(confirmationPointer(event, stopAnchor.current));
-                setConfirming('stop');
+                ask('stop');
               }}
               title={t('APP_ACTION_STOP')}
               intent="default"
@@ -141,7 +149,7 @@ export function PairedAppActions({
           ) : app.status === 'stopped' && can('start') ? (
             <ActionButton
               IconComponent={IconPlayerPlay}
-              onClick={() => command.mutate({ action: 'start' })}
+              onClick={() => command.mutate({ action: 'start', installation })}
               title={t('APP_ACTION_START')}
               intent="success"
             />

@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, type OnApplicationBootstrap } from '@nestjs/common';
 import { type } from 'arktype';
 import { pause } from '@/common/app-changes';
 import { TranslatableError } from '@/common/error/translatable-error';
@@ -15,14 +15,27 @@ import { failureReason } from '../tasks/task-failure';
 import { TasksService } from '../tasks/tasks.service';
 import { DockerService } from '../docker/docker.service';
 import { ClusterInstallService } from './cluster-install.service';
-import { clusterAppCommand, clusterLogRequest, requestId, requestIds, type ClusterAppCommand, type ClusterAppReport } from './cluster-app.schema';
+import {
+  clusterAppCommand,
+  clusterLogRequest,
+  inOrderOfTime,
+  newestLines,
+  requestId,
+  resultRequests,
+  type ClusterAppCommand,
+  type ClusterAppReport,
+} from './cluster-app.schema';
 
-const entrySchema = type({ id: requestId, at: 'number', 'refused?': 'string', 'never?': 'true' });
-const ledgerSchema = type({ version: '1', requests: entrySchema.array() });
+const entrySchema = type({ id: requestId, at: 'number', pairing: 'string', 'refused?': 'string', 'missing?': "'never' | 'unknown'" });
+/** Every request that came in after `since` is listed. */
+const ledgerSchema = type({ version: '1', since: 'number', requests: entrySchema.array() });
 type Entry = typeof entrySchema.infer;
+type Ledger = typeof ledgerSchema.infer;
 
 const limit = 1000;
 const retention = 30 * 24 * 60 * 60 * 1000;
+/** The clocks of the two servers may differ by a minute each way. */
+const clockMargin = 2 * 60 * 1000;
 /** Long enough for nearly every refusal, and well below the time after which the admin server gives up on an answer. */
 const admissionWait = 5000;
 
@@ -42,7 +55,7 @@ const refusal = (error: unknown, command: ClusterAppCommand) =>
 
 /** Carries out what the admin server asks for. Each request is written down before it begins, so that it can never begin twice. */
 @Injectable()
-export class ClusterAppCommandsService {
+export class ClusterAppCommandsService implements OnApplicationBootstrap {
   private readonly admitting = new Map<string, Promise<void>>();
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -56,61 +69,66 @@ export class ClusterAppCommandsService {
     private readonly logger: LoggerService,
   ) {}
 
+  onApplicationBootstrap() {
+    void this.change(() => undefined).catch((error) => this.logger.warn('The list of admin server requests could not be prepared.', error));
+  }
+
   private file() {
     return path.join(this.config.get('directories').dataDir, 'state', 'cluster-app-requests.json');
   }
 
-  private async load(): Promise<Entry[]> {
+  private async load(): Promise<Ledger | undefined> {
     const file = this.file();
     try {
       const { bytes } = await readPrivateFile(file, { maximum: 2 * 1024 * 1024 });
       const ledger = ledgerSchema(JSON.parse(bytes.toString()));
       if (ledger instanceof type.errors) throw new SyntaxError(ledger.summary);
-      return ledger.requests;
+      return ledger;
     } catch (error) {
-      if (isMissing(error)) return [];
+      if (isMissing(error)) return undefined;
       if (!(error instanceof SyntaxError)) throw error;
-      // The signature already refuses a repeated request, and task history still knows what began.
       this.logger.warn('The saved requests of the admin server were unreadable and have been set aside.', error);
       await fs.rename(file, `${file}.unreadable`);
-      return [];
+      return undefined;
     }
   }
 
-  private change<T>(update: (entries: Entry[]) => T): Promise<T> {
+  private change<T>(update: (ledger: Ledger) => T): Promise<T> {
     const pending = this.queue.then(async () => {
-      const entries = await this.load();
-      const before = JSON.stringify(entries);
-      const result = update(entries);
-      if (JSON.stringify(entries) === before) return result;
+      const saved = await this.load();
+      const ledger = structuredClone(saved ?? { version: 1 as const, since: Date.now(), requests: [] });
+      const result = update(ledger);
+      if (saved && JSON.stringify(ledger) === JSON.stringify(saved)) return result;
       const oldest = Date.now() - retention;
-      const requests = entries.filter(({ at }) => at >= oldest).slice(-limit);
+      const requests = ledger.requests.filter(({ at }) => at >= oldest).slice(-limit);
+      const kept = new Set(requests);
+      const since = Math.max(ledger.since, ...ledger.requests.filter((entry) => !kept.has(entry)).map(({ at }) => at));
       const file = this.file();
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await writePrivateFile(file, `${JSON.stringify({ version: 1, requests })}\n`);
+      await writePrivateFile(file, `${JSON.stringify({ version: 1, since, requests })}\n`);
       return result;
     });
     this.queue = pending.catch(() => undefined);
     return pending;
   }
 
-  async run(payload: Record<string, unknown>): Promise<ClusterAppReport> {
+  async run(payload: Record<string, unknown>, pairing: string): Promise<ClusterAppReport> {
     const { id, command: value, ...rest } = payload;
     const command = clusterAppCommand(value);
     if (!requestId.allows(id) || Object.keys(rest).length) throw new BadRequestException('Check the app command.');
     let work = this.admitting.get(id);
     if (!work) {
-      work = this.admit(id, command).finally(() => this.admitting.delete(id));
+      work = this.admit(id, command, pairing).finally(() => this.admitting.delete(id));
       this.admitting.set(id, work);
     }
     await Promise.race([work, pause(admissionWait)]);
-    return this.report(id);
+    return this.report({ id, at: Date.now() }, pairing);
   }
 
-  private async admit(id: string, command: ClusterAppCommand) {
-    const known = await this.change((entries) => {
-      if (entries.some((entry) => entry.id === id)) return true;
-      entries.push({ id, at: Date.now() });
+  private async admit(id: string, command: ClusterAppCommand, pairing: string) {
+    const known = await this.change(({ requests }) => {
+      if (requests.some((entry) => entry.id === id)) return true;
+      requests.push({ id, at: Date.now(), pairing });
       return false;
     }).catch((error) => {
       this.logger.error('A request of the admin server could not be saved.', error);
@@ -122,8 +140,8 @@ export class ClusterAppCommandsService {
     } catch (error) {
       const refused = refusal(error, command);
       this.logger.warn(`The admin server asked to ${command.action} ${command.urn}, which was refused: ${refused}`);
-      await this.change((entries) => {
-        const entry = entries.find((candidate) => candidate.id === id);
+      await this.change(({ requests }) => {
+        const entry = requests.find((candidate) => candidate.id === id);
         if (entry) entry.refused = refused;
       }).catch((failure) => this.logger.error('The refusal could not be saved.', failure));
     }
@@ -147,15 +165,15 @@ export class ClusterAppCommandsService {
         return;
       }
       case 'start':
-        return this.lifecycle.startApp({ appUrn, requestId });
+        return this.lifecycle.startApp({ appUrn, requestId, installation: command.installation });
       case 'stop':
-        return this.lifecycle.stopApp({ appUrn, requestId });
+        return this.lifecycle.stopApp({ appUrn, requestId, installation: command.installation });
       case 'restart':
-        return this.lifecycle.restartApp({ appUrn, requestId });
+        return this.lifecycle.restartApp({ appUrn, requestId, installation: command.installation });
       case 'update':
-        return this.lifecycle.updateApp({ appUrn, performBackup: true, requestId });
+        return this.lifecycle.updateApp({ appUrn, performBackup: true, requestId, installation: command.installation });
       case 'uninstall':
-        return this.lifecycle.uninstallApp({ appUrn, removeBackups: command.removeBackups, requestId });
+        return this.lifecycle.uninstallApp({ appUrn, removeBackups: command.removeBackups, requestId, installation: command.installation });
     }
   }
 
@@ -163,46 +181,45 @@ export class ClusterAppCommandsService {
     const { urn: appUrn, lines } = clusterLogRequest(payload);
     if (!(await this.apps.getAppByUrn(appUrn))) throw new NotFoundException('This app is not installed on this server.');
     try {
-      return await this.docker.getLogsSnapshot(lines, appUrn);
+      const { text, truncated } = await this.docker.getLogsSnapshot(lines, appUrn);
+      const newest = newestLines({ text: inOrderOfTime(text), truncated }, lines);
+      return { text: newest.lines.join('\n'), truncated: newest.truncated };
     } catch (error) {
       this.logger.error(`The log of ${appUrn} could not be read for the admin server.`, error);
       throw new ConflictException('Docker could not read the log of this app. Try again, or open the app on that server.');
     }
   }
 
-  async results(payload: Record<string, unknown>) {
-    if (!requestIds.allows(payload.ids) || Object.keys(payload).length !== 1) throw new BadRequestException('Check the requested results.');
+  async results(payload: Record<string, unknown>, pairing: string) {
+    if (!resultRequests.allows(payload.requests) || Object.keys(payload).length !== 1) throw new BadRequestException('Check the requested results.');
     const results: ClusterAppReport[] = [];
-    for (const id of payload.ids) results.push(await this.report(id));
+    for (const request of payload.requests) results.push(await this.report(request, pairing));
     return { results };
   }
 
-  private async task(id: string) {
-    return (await this.tasks.read()).tasks.find((task) => task.id === id && !task.server);
-  }
-
-  private async report(id: string): Promise<ClusterAppReport> {
-    if (this.admitting.has(id)) return { id, known: true, settled: false, status: 'queued' };
-    const before = await this.task(id);
-    if (before?.status === 'succeeded') return { id, known: true, settled: true, status: 'succeeded' };
-    const unfinished = await this.lifecycle.isUnfinished(id);
-    const task = await this.task(id);
+  private async report({ id, at }: { id: string; at: number }, pairing: string): Promise<ClusterAppReport> {
     // Asking for a request that never came in closes it: if it still arrives late, it is not carried out any more.
-    const entry = await this.change((entries): Entry => {
-      const found = entries.find((candidate) => candidate.id === id);
+    const entry = await this.change(({ since, requests }): Entry => {
+      const found = requests.find((candidate) => candidate.id === id);
       if (found) return found;
-      const added: Entry = { id, at: Date.now(), ...(task || unfinished ? {} : { never: true }) };
-      entries.push(added);
+      const added: Entry = { id, at: Date.now(), pairing, missing: at > since + clockMargin ? 'never' : 'unknown' };
+      requests.push(added);
       return added;
     });
-    if (entry.never) return { id, known: false };
+    if (entry.pairing !== pairing || entry.missing === 'unknown') return { id, known: false, unsure: true };
+    if (entry.missing) return { id, known: false };
+    if (this.admitting.has(id)) return { id, known: true, settled: false, status: 'queued' };
     if (entry.refused) return { id, known: true, settled: true, status: 'failed', reason: entry.refused };
+    // In this order, a task that is no longer unfinished has its final state.
+    const unfinished = await this.lifecycle.isUnfinished(id);
+    const task = (await this.tasks.read()).tasks.find((candidate) => candidate.id === id && !candidate.server);
     if (task?.status === 'succeeded') return { id, known: true, settled: true, status: 'succeeded' };
     if (unfinished) {
       const status = task && ['queued', 'cancelling'].includes(task.status) ? task.status : 'running';
       return { id, known: true, settled: false, status, ...(task?.phase ? { phase: task.phase } : {}) };
     }
     const status = task?.status === 'failed' || task?.status === 'cancelled' ? task.status : 'interrupted';
-    return { id, known: true, settled: true, status, ...(task?.error ? { reason: task.error } : {}) };
+    const reason = task ? task.error : 'That server has no record of how this ended. Check the app there.';
+    return { id, known: true, settled: true, status, ...(reason ? { reason } : {}) };
   }
 }

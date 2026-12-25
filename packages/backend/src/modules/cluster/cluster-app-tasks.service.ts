@@ -23,6 +23,7 @@ import {
   type ClusterAppCommand,
   type ClusterAppReport,
 } from './cluster-app.schema';
+import { pairingId } from './cluster-certificate';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterNotCarriedOutException } from './cluster-transport';
 
@@ -30,7 +31,8 @@ type Server = NonNullable<TaskRecord['server']>;
 type RemoteTask = TaskRecord & { server: Server };
 type Event = ReturnType<typeof eventOf>;
 type Prepared = { event: Event; command: ClusterAppCommand };
-type Line = { failures: number; next: number };
+type Line = { failures: number; asking: boolean; timer?: NodeJS.Timeout };
+const UNSAVED = 'This server could not save the task, so nothing was sent. Check its free space, or try again when other tasks have finished.';
 const isOpen = (task: TaskRecord): task is RemoteTask => task.server !== undefined && !task.finishedAt;
 const remoteUrn = (server: Server, command: ClusterAppCommand) => `${server.id}/${command.urn}` as AppUrn;
 const validName = (name: unknown): name is string => typeof name === 'string' && name.trim() !== '' && name.length <= 200 && !/\p{Cc}/u.test(name);
@@ -42,6 +44,8 @@ export const nothingHappened = (error: unknown) =>
 export const isUnsupported = (error: unknown) => error instanceof ClusterNotCarriedOutException && error.detail === UNSUPPORTED_COMMAND;
 
 function refusal(error: unknown, server: string) {
+  if (error instanceof NotFoundException)
+    return `${server} was removed or paired again in the meantime, so nothing was changed. Look at it again first.`;
   if (!(error instanceof ClusterNotCarriedOutException)) return error instanceof Error ? error.message : String(error);
   if (isUnsupported(error)) return `${server} runs an older Orbis that cannot do this from here. Update Orbis on ${server} first.`;
   if (error.kind === 'unreachable')
@@ -65,7 +69,6 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
   private readonly sending = new Set<string>();
   private readonly starting = new Set<string>();
   private readonly lines = new Map<string, Line>();
-  private timer?: NodeJS.Timeout;
   private stopped = false;
 
   constructor(
@@ -75,12 +78,12 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
   ) {}
 
   onApplicationBootstrap() {
-    this.schedule(0);
+    void this.poll();
   }
 
   onModuleDestroy() {
     this.stopped = true;
-    clearTimeout(this.timer);
+    for (const { timer } of this.lines.values()) clearTimeout(timer);
   }
 
   private async open() {
@@ -91,7 +94,7 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     const state = await this.state.read();
     const peer = state.role === 'admin' && state.peers.find((entry) => entry.id === id);
     if (!peer) throw new NotFoundException('Paired server not found.');
-    return { id, name: peer.name };
+    return { id, name: peer.name, pairing: pairingId(state.id, id, peer.secret) };
   }
 
   async run(serverId: string, payload: Record<string, unknown>) {
@@ -105,7 +108,7 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     const { name, urn, form, ...rest } = payload;
     const server = await this.server(serverId);
     if (Object.keys(rest).length || !(await this.inventory(server)).actions.includes('install'))
-      return this.state.send(serverId, { action: 'command', command: 'install-app', payload: { ...rest, urn, form } });
+      return this.state.send(serverId, { action: 'command', command: 'install-app', payload: { ...rest, urn, form } }, server.pairing);
     const command = clusterAppCommand({ action: 'install', urn, form });
     return this.start(server, command, validName(name) ? name : (command.urn.split(':')[0] as string));
   }
@@ -113,22 +116,26 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
   async updateAll(serverId: string) {
     const server = await this.server(serverId);
     const { actions, installed } = await this.inventory(server);
-    if (!actions.includes('update')) return this.state.send(serverId, { action: 'command', command: 'update-apps', payload: {} });
+    if (!actions.includes('update')) return this.state.send(serverId, { action: 'command', command: 'update-apps', payload: {} }, server.pairing);
     const open = new Set((await this.open()).map((task) => task.appUrn));
-    const updates = installed.filter(hasAvailableUpdate).flatMap(({ info }) => {
-      const command = clusterAppCommand({ action: 'update', urn: info.urn });
+    const updates = installed.filter(hasAvailableUpdate).flatMap(({ app, info }) => {
+      const command = clusterAppCommand({ action: 'update', urn: info.urn, installation: { id: app.id, createdAt: app.createdAt } });
       return open.has(remoteUrn(server, command)) || this.starting.has(remoteUrn(server, command))
         ? []
         : [this.prepare(server, command, validName(info.name) ? info.name : info.urn)];
     });
-    for (const { event } of updates) await this.tasks.enqueue(event);
-    void this.sendAll(updates).catch((error) => this.logger.warn('Not every update could be requested.', error));
-    return { queued: updates.length, failed: 0, followed: true };
+    const saved: Prepared[] = [];
+    for (const update of updates) {
+      if (await this.save(update)) saved.push(update);
+      else this.release(update);
+    }
+    void this.sendAll(saved).catch((error) => this.logger.warn('Not every update could be requested.', error));
+    return { queued: saved.length, failed: updates.length - saved.length, followed: true };
   }
 
   private async inventory(server: Server) {
     try {
-      return clusterAppInventory(await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }));
+      return clusterAppInventory(await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing));
     } catch (error) {
       throw nothingHappened(error) ? new ServiceUnavailableException(refusal(error, server.name)) : error;
     }
@@ -141,10 +148,17 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     return { event, command };
   }
 
+  /** Known here before it leaves, so that a crash of this server cannot lose it. */
+  private async save({ event }: Prepared) {
+    if (await this.tasks.save(event)) return true;
+    await this.tasks.follow(event, { status: 'failed', settled: true, reason: UNSAVED });
+    return false;
+  }
+
   private release({ event }: Prepared) {
     this.starting.delete(event.appUrn);
     this.sending.delete(event.requestId);
-    this.schedule(500);
+    this.watch(event.server.id, 500);
   }
 
   private async sendAll(all: Prepared[]) {
@@ -172,11 +186,10 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     const { requestId } = prepared.event;
     try {
       if ((await this.open()).some((task) => task.appUrn === appUrn)) throw this.busy(name, server);
-      // Known here before it leaves, so that a crash of this server cannot lose it.
-      await this.tasks.enqueue(prepared.event);
+      if (!(await this.save(prepared))) return { accepted: false as const, message: UNSAVED };
       const error = await this.send(prepared);
       const task = (await this.tasks.read()).tasks.find(({ id }) => id === requestId);
-      if (task?.status === 'failed' && task.error) return { accepted: false as const, message: task.error };
+      if (task?.finishedAt && task.status !== 'succeeded' && task.error) return { accepted: false as const, message: task.error };
       return {
         accepted: true as const,
         requestId,
@@ -192,7 +205,7 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
   private async send({ event, command }: Prepared): Promise<unknown> {
     const { server, requestId } = event;
     try {
-      const answer = await this.state.send(server.id, { action: 'command', command: 'app', payload: { id: requestId, command } });
+      const answer = await this.state.send(server.id, { action: 'command', command: 'app', payload: { id: requestId, command } }, server.pairing);
       await this.apply(event, clusterAppReport(answer));
     } catch (error) {
       if (nothingHappened(error)) await this.tasks.follow(event, { status: 'failed', settled: true, reason: refusal(error, server.name) });
@@ -208,6 +221,12 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
   private async apply(event: Event, report: ClusterAppReport) {
     if (report.id !== event.requestId) throw new Error('The paired server answered for another request.');
     const { name } = event.server;
+    if (!report.known && report.unsure)
+      return this.tasks.follow(event, {
+        status: 'interrupted',
+        settled: true,
+        reason: `${name} does not know this request any more, so the result is not certain. Check the app there.`,
+      });
     if (!report.known)
       return this.tasks.follow(event, {
         status: 'failed',
@@ -229,70 +248,92 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     return this.tasks.follow(event, { status, phase, settled, reason });
   }
 
-  private schedule(delay: number) {
+  private line(id: string) {
+    const line = this.lines.get(id) ?? { failures: 0, asking: false };
+    this.lines.set(id, line);
+    return line;
+  }
+
+  private watch(id: string, delay: number) {
     if (this.stopped) return;
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      void this.poll().catch((error) => {
-        this.logger.warn('The results of paired servers could not be read.', error);
-        this.schedule(60_000);
-      });
+    const line = this.line(id);
+    clearTimeout(line.timer);
+    line.timer = setTimeout(() => {
+      line.timer = undefined;
+      void this.ask(id);
     }, delay).unref();
   }
 
   async poll() {
-    const servers = new Map<string, RemoteTask[]>();
-    for (const task of await this.open()) if (!this.sending.has(task.id)) servers.set(task.server.id, [...(servers.get(task.server.id) ?? []), task]);
-    for (const id of this.lines.keys()) if (!servers.has(id)) this.lines.delete(id);
-    if (!servers.size) return;
-    await Promise.all([...servers].map(([id, tasks]) => this.ask(id, tasks)));
-    const now = Date.now();
-    this.schedule(Math.max(500, Math.min(60_000, ...[...this.lines.values()].map(({ next }) => next - now))));
+    await Promise.all([...new Set((await this.open()).map(({ server }) => server.id))].map((id) => this.ask(id)));
   }
 
-  private async ask(id: string, tasks: RemoteTask[]) {
-    const line = this.lines.get(id) ?? { failures: 0, next: 0 };
-    this.lines.set(id, line);
-    if (line.next > Date.now()) return;
-    line.next = Date.now() + 15_000;
+  /** Every server has its own rhythm, so that a silent one does not hold up the others. */
+  private async ask(id: string) {
+    const line = this.line(id);
+    if (line.asking) return this.watch(id, 1000);
+    line.asking = true;
     try {
-      await this.server(id);
+      const tasks = (await this.open()).filter((task) => task.server.id === id && !this.sending.has(task.id));
+      if (tasks.length) this.watch(id, await this.follow(id, tasks, line));
+      else if (!line.timer) this.lines.delete(id);
+    } catch (error) {
+      this.logger.warn('The results of a paired server could not be read.', error);
+      this.watch(id, 60_000);
+    } finally {
+      line.asking = false;
+    }
+  }
+
+  private async end(tasks: RemoteTask[], why: (name: string) => string) {
+    for (const task of tasks)
+      await this.tasks.follow(eventOf(task), {
+        status: 'interrupted',
+        settled: true,
+        reason: `${why(task.server.name)}, so the result is not certain. Check the app there.`,
+      });
+  }
+
+  /** Returns when to ask again. */
+  private async follow(id: string, open: RemoteTask[], line: Line) {
+    let tasks = open;
+    try {
+      const pairing = await this.server(id).then(
+        (server) => server.pairing,
+        (error) => {
+          if (error instanceof NotFoundException) return undefined;
+          throw error;
+        },
+      );
+      const ended = open.filter((task) => task.server.pairing !== pairing);
+      await this.end(ended, (name) => `The pairing with ${name} has ended`);
+      tasks = open.filter((task) => task.server.pairing === pairing);
       for (let start = 0; start < tasks.length; start += RESULT_BATCH) {
         const batch = tasks.slice(start, start + RESULT_BATCH);
-        const answer = await this.state.send<{ results?: unknown }>(id, {
-          action: 'command',
-          command: 'app-results',
-          payload: { ids: batch.map((task) => task.id) },
-        });
+        const requests = batch.map((task) => ({ id: task.id, at: Date.parse(task.createdAt) }));
+        const answer = await this.state.send<{ results?: unknown }>(
+          id,
+          { action: 'command', command: 'app-results', payload: { requests } },
+          pairing,
+        );
         if (!Array.isArray(answer?.results) || answer.results.length !== batch.length)
           throw new Error('The paired server returned an invalid result.');
         for (const [index, task] of batch.entries()) await this.apply(eventOf(task), clusterAppReport(answer.results[index]));
       }
-      const young = tasks.some((task) => Date.now() - Date.parse(task.createdAt) < 60_000);
-      Object.assign(line, { failures: 0, next: Date.now() + (young ? 2000 : 5000) });
+      line.failures = 0;
+      return tasks.some((task) => Date.now() - Date.parse(task.createdAt) < 60_000) ? 2000 : 5000;
     } catch (error) {
-      const gone = error instanceof NotFoundException;
-      if (gone || isUnsupported(error)) {
-        const why = (name: string) => (gone ? `${name} is no longer paired with this server` : `${name} went back to an older Orbis`);
-        for (const task of tasks)
-          await this.tasks.follow(eventOf(task), {
-            status: 'interrupted',
-            settled: true,
-            reason: `${why(task.server.name)}, so the result is not certain. Check the app there.`,
-          });
-        this.lines.delete(id);
-        return;
+      if (error instanceof NotFoundException) return 0;
+      if (isUnsupported(error)) {
+        await this.end(tasks, (name) => `${name} went back to an older Orbis`);
+        return 0;
       }
       line.failures++;
-      line.next = Date.now() + Math.min(60_000, 2000 * 2 ** Math.min(line.failures - 1, 5));
-      if (line.failures < 2) return;
-      for (const task of tasks)
-        if (task.status !== 'unconfirmed')
-          await this.tasks.follow(eventOf(task), {
-            status: 'unconfirmed',
-            settled: false,
-            reason: silence(error, task.server.name),
-          });
+      if (line.failures >= 2)
+        for (const task of tasks)
+          if (task.status !== 'unconfirmed')
+            await this.tasks.follow(eventOf(task), { status: 'unconfirmed', settled: false, reason: silence(error, task.server.name) });
+      return Math.min(60_000, 2000 * 2 ** Math.min(line.failures - 1, 5));
     }
   }
 }
