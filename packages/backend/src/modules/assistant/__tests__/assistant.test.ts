@@ -68,8 +68,8 @@ class DashboardRoutes {
   }
 
   @Delete('app-lifecycle/:urn/uninstall')
-  uninstall(@Body() body: unknown) {
-    received(body);
+  uninstall(@Req() request: Request, @Body() body: unknown) {
+    received(body, request.headers['x-orbis-installation']);
     return { requestId: 'task-2' };
   }
 
@@ -108,7 +108,7 @@ const session = { cookie: 'session=browser' };
 beforeEach(async () => {
   received.mockReset();
   questions = [];
-  installed = { status: 'running', version: 1, config: {} };
+  installed = { id: 7, createdAt: 5, status: 'running', version: 1, config: {} };
   fields = [];
   hash = 'a'.repeat(64);
   everyone = false;
@@ -410,6 +410,23 @@ it('carries out exactly what the person confirms, once', async () => {
   expect(received).toHaveBeenLastCalledWith({ planId: 'plan-1' });
   expect((await decide(id, String(first?.id), true)).status).toBe(409);
   expect(actions(await ended(id))).toMatchObject([{ state: 'done', result: expect.stringContaining('task-1') }, { state: 'done' }]);
+});
+
+it('does not touch an app that was installed again since the suggestion', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'uninstall_app', { app: 'photos:store' });
+    say({ done: true });
+  };
+  const { id } = await ask('Remove Photos');
+  const [action] = actions(await ended(id));
+  installed = { ...installed, id: 8, createdAt: 6 };
+  await decide(id, String(action?.id), true);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'failed', result: expect.stringContaining('has changed meanwhile') }]);
+  expect(received).not.toHaveBeenCalled();
+  await ask('Again', id);
+  await decide(id, String(actions(await ended(id))[0]?.id), true);
+  expect(received).toHaveBeenCalledExactlyOnceWith({ removeBackups: false }, '8-6');
 });
 
 it('keeps both results when two suggestions are confirmed at the same time', async () => {

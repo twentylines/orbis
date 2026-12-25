@@ -2,14 +2,15 @@ import { fromPartial } from '@total-typescript/shoehorn';
 import { expect, it, vi } from 'vitest';
 import type { AgentApi } from '../agent-api';
 import { checkInput } from '../agent-input';
-import { agentEffects } from '../agent-effects';
-import { agentTools } from '../agent-tools';
+import { ToolError } from '../agent-input';
+import { agentEffects, planOf } from '../agent-effects';
+import { type Target, agentTools } from '../agent-tools';
 
 const app = 'demo:store';
 const task = 'a'.repeat(36);
 const drive = `drive:${'a'.repeat(24)}`;
 
-const run = async (name: string, input: Record<string, unknown>) => {
+const run = async (name: string, input: Record<string, unknown>, targets?: Target[]) => {
   const sent: unknown[] = [];
   const method =
     (verb: string) =>
@@ -19,12 +20,11 @@ const run = async (name: string, input: Record<string, unknown>) => {
   const api = fromPartial<AgentApi>({ get: method('GET'), post: method('POST'), put: method('PUT'), patch: method('PATCH') });
   const tool = agentTools[name];
   if (!tool) throw new Error(`There is no ${name}.`);
-  await tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api, logs: vi.fn() }));
+  await tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api, targets, logs: vi.fn() }));
   return sent;
 };
 
 it.each([
-  ['control_all_apps', { action: 'stop' }, ['POST', '/app-lifecycle/:action', { action: 'stop-all' }]],
   ['cancel_task', { app, task }, ['POST', '/app-lifecycle/:urn/jobs/:task/cancel', { urn: app, task }]],
   ['skip_app_update', { app }, ['PATCH', '/apps/:urn/:change', { urn: app, change: 'ignore-version' }]],
   ['skip_app_update', { app, skip: false }, ['PATCH', '/apps/:urn/:change', { urn: app, change: 'unignore-version' }]],
@@ -61,8 +61,19 @@ it('can show what every changing tool would do', () => {
 const urn = 'demo:store';
 const answers: Record<string, unknown> = {
   '/apps/:urn': {
-    app: { status: 'running', version: 1, openPort: true, port: 8080, exposed: false, config: { USERNAME: 'me', LOGIN: 'old', maxBackups: 2 } },
+    app: {
+      id: 7,
+      createdAt: 5,
+      status: 'running',
+      version: 1,
+      openPort: true,
+      port: 8080,
+      exposed: false,
+      config: { USERNAME: 'me', LOGIN: 'old', maxBackups: 2 },
+      settingsRevision: 'r1',
+    },
     info: {
+      urn,
       name: 'Demo',
       version: '1.0',
       port: 8080,
@@ -76,9 +87,22 @@ const answers: Record<string, unknown> = {
   '/api/app-context': { userSettings: { localDomain: 'home.test', maxBackups: 3, guestDashboard: false } },
   '/apps/installed': {
     installed: [
-      { app: { status: 'running', version: 1 }, info: { name: 'Demo' }, metadata: { latestVersion: 2 } },
-      { app: { status: 'running', version: 1, ignoredVersion: 2 }, info: { name: 'Skipped' }, metadata: { latestVersion: 2 } },
-      { app: { status: 'stopped', version: 2 }, info: { name: 'Quiet' }, metadata: { latestVersion: 2 } },
+      {
+        app: { id: 7, createdAt: 5, status: 'running', version: 1 },
+        info: { urn, name: 'Demo', version: '1.0' },
+        metadata: { latestVersion: 2, latestDockerVersion: '1.1' },
+      },
+      {
+        app: { id: 8, createdAt: 6, status: 'running', version: 1 },
+        info: { urn: 'demo:other', name: 'Demo', version: '3' },
+        metadata: { latestVersion: 2, latestDockerVersion: '4' },
+      },
+      {
+        app: { id: 9, createdAt: 6, status: 'running', version: 1, ignoredVersion: 2 },
+        info: { urn: 'skipped:store', name: 'Skipped' },
+        metadata: { latestVersion: 2 },
+      },
+      { app: { id: 10, createdAt: 6, status: 'stopped', version: 2 }, info: { urn: 'quiet:store', name: 'Quiet' }, metadata: { latestVersion: 2 } },
     ],
   },
   '/links': { links: [{ id: 1, title: 'Old', url: 'https://a.test', isVisibleOnGuestDashboard: false }] },
@@ -87,9 +111,9 @@ const answers: Record<string, unknown> = {
   '/host-updates/automatic/apps/:urn': { rule: { mode: 'disabled' }, shared: { time: '03:00' }, available: true },
   '/backups/:urn': { data: [{ id: 'one.tar.gz', date: Date.UTC(2026, 0, 2, 3, 4) }], lastPage: 1 },
 };
+const get = async (route: string) => answers[route];
+const api = fromPartial<AgentApi>({ get, call: (_method: string, route: string) => get(route) });
 const effects = async (name: string, input: Record<string, unknown>) => {
-  const get = async (route: string) => answers[route];
-  const api = fromPartial<AgentApi>({ get, call: (_method: string, route: string) => get(route) });
   return (await agentEffects[name]?.(input, api))?.map(({ label, value }) => `${label}: ${value}`);
 };
 
@@ -112,9 +136,17 @@ it.each([
     [`App: ${urn}`, 'Version: 1.0 → 1.1', 'Backup first: Yes', 'Backups that are kept: The last 2, older ones are deleted'],
   ],
   ['update_app', { app: urn, back_up: false }, [`App: ${urn}`, 'Version: 1.0 → 1.1', 'Backup first: No']],
-  ['update_all_apps', {}, ['Apps: Demo', 'Backup first: Yes', 'Backups that are kept: As set for each app, older ones are deleted']],
-  ['control_all_apps', { action: 'stop' }, ['Apps: Demo, Skipped']],
-  ['control_all_apps', { action: 'start' }, ['Apps: Quiet']],
+  [
+    'update_all_apps',
+    {},
+    [
+      'Apps: Demo (demo:store): 1.0 → 1.1\nDemo (demo:other): 3 → 4',
+      'Backup first: Yes',
+      'Backups that are kept: As set for each app, older ones are deleted',
+    ],
+  ],
+  ['control_all_apps', { action: 'stop' }, ['Apps: Demo (demo:store)\nDemo (demo:other)\nSkipped (skipped:store)']],
+  ['control_all_apps', { action: 'start' }, ['Apps: Quiet (quiet:store)']],
   ['save_link', { id: 1, title: 'New' }, ['Title: Old → New', 'Everything else: Stays as it is']],
   [
     'save_link',
@@ -143,4 +175,91 @@ it.each([
   ['remove_link', { id: 9 }],
 ])('%s is not suggested when it could not do anything', async (name, input) => {
   await expect(effects(name, input)).rejects.toThrow();
+});
+
+it('never promises a backup that the server skips', async () => {
+  const saved = answers['/api/app-context'];
+  answers['/api/app-context'] = { userSettings: { maxBackups: 3, backupBeforeAppUpdate: false } };
+  const no = 'Backup first: No, this is switched off in the settings';
+  expect(await effects('update_app', { app: urn })).toEqual([`App: ${urn}`, 'Version: 1.0 → 1.1', no]);
+  expect((await effects('update_all_apps', {}))?.slice(1)).toEqual([no]);
+  const { targets } = await planOf('update_app', { app: urn }, api);
+  expect(targets).toMatchObject([{ performBackup: false }]);
+  answers['/api/app-context'] = saved;
+});
+
+it('holds a decision to the installations and versions that were shown', async () => {
+  const first = { app: urn, id: 7, createdAt: 5 };
+  const second = { app: 'demo:other', id: 8, createdAt: 6 };
+  const update = { version: 1, latestVersion: 2, performBackup: true };
+  expect((await planOf('uninstall_app', { app: urn }, api)).targets).toEqual([first]);
+  expect((await planOf('refresh_app_stores', {}, api)).targets).toEqual([]);
+  expect((await planOf('update_all_apps', {}, api)).targets).toEqual([
+    { ...first, ...update },
+    { ...second, ...update },
+  ]);
+  expect((await planOf('control_all_apps', { action: 'start' }, api)).targets).toEqual([{ app: 'quiet:store', id: 10, createdAt: 6 }]);
+});
+
+it('changes only the installations that a person confirmed', async () => {
+  const only = { 'x-orbis-installation': '7-5' };
+  const target = { app: urn, id: 7, createdAt: 5 };
+  const expected = { version: 1, latestVersion: 2 };
+  const update = ['PATCH', '/app-lifecycle/:urn/update', { urn }, { performBackup: false, expected }, only];
+  const versions = { ...target, ...expected, performBackup: false };
+  expect(await run('control_app', { app: urn, action: 'stop' }, [target])).toEqual([
+    'POST',
+    '/app-lifecycle/:urn/:action',
+    { urn, action: 'stop' },
+    {},
+    only,
+  ]);
+  expect(await run('reset_app', { app: urn }, [target])).toEqual(['POST', '/app-lifecycle/:urn/reset', { urn }, {}, only]);
+  expect(await run('restore_app_backup', { app: urn, backup: 'one.tar.gz' }, [target])).toEqual([
+    'POST',
+    '/app-lifecycle/:urn/restore',
+    { urn },
+    { filename: 'one.tar.gz' },
+    only,
+  ]);
+  expect(await run('update_app', { app: urn }, [versions])).toEqual(update);
+  expect(await run('update_all_apps', {}, [versions])).toEqual(update);
+  expect(await run('control_all_apps', { action: 'stop' }, [target])).toEqual([
+    'POST',
+    '/app-lifecycle/:urn/:action',
+    { urn, action: 'stop' },
+    {},
+    only,
+  ]);
+  expect(await run('update_all_apps', {})).toEqual(['PATCH', '/app-lifecycle/update-all']);
+});
+
+it('says which of several apps could not be changed', async () => {
+  const post = vi.fn(async (_route: string, { urn: name }: Record<string, unknown>) => {
+    if (name === urn) throw new ToolError('It was installed again.');
+  });
+  const targets = [urn, 'demo:other'].map((name, id) => ({ app: name, id, createdAt: 5 }));
+  const stop = (chosen: Target[]) =>
+    agentTools.control_all_apps?.run({ action: 'stop' }, fromPartial({ api: fromPartial<AgentApi>({ post }), targets: chosen }));
+  expect(await stop(targets)).toMatchObject({ notStarted: ['demo:store: It was installed again.'] });
+  expect(post).toHaveBeenCalledTimes(2);
+  await expect(stop(targets.slice(0, 1))).rejects.toThrow('It was installed again.');
+});
+
+it('saves app settings only over those it has just read', async () => {
+  const patch = vi.fn(async (..._values: unknown[]) => ({ requestId: 'x' }));
+  const input = { app: urn, settings: { USERNAME: 'you' } };
+  await agentTools.change_app_settings?.run(
+    input,
+    fromPartial({ api: fromPartial<AgentApi>({ get, patch }), targets: [{ app: urn, id: 7, createdAt: 5 }] }),
+  );
+  expect(patch).toHaveBeenCalledExactlyOnceWith(
+    '/app-lifecycle/:urn/update-config',
+    { urn },
+    expect.objectContaining({ USERNAME: 'you', LOGIN: 'old' }),
+    {
+      'if-match': '"r1"',
+      'x-orbis-installation': '7-5',
+    },
+  );
 });

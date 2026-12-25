@@ -114,6 +114,9 @@ it.each([
   ['restart', () => service.restartApp({ appUrn: urn, installation: meant })],
   ['update', () => service.updateApp({ appUrn: urn, performBackup: true, installation: meant })],
   ['uninstall', () => service.uninstallApp({ appUrn: urn, removeBackups: true, installation: meant })],
+  ['reset', () => service.resetApp({ appUrn: urn, installation: meant })],
+  ['restore', () => service.restoreApp({ appUrn: urn, filename: 'saved.tar.gz', installation: meant })],
+  ['save the settings of', () => service.updateAppSettings({ appUrn: urn, form: {}, installation: meant })],
 ])('does not %s an app that was installed again since it was asked for', async (_action, ask) => {
   for (const app of [{ id: 8 }, { createdAt: 6 }]) {
     repository.getAppByUrn.mockImplementation(async () => {

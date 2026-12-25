@@ -2,9 +2,11 @@ import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
 import { hidesSetting } from './agent-secrets';
+import { hasAvailableUpdate } from '../app-lifecycle/app-lifecycle.service';
 import {
   type AppField,
   type InstalledApp,
+  type Target,
   changedLink,
   changedSettings,
   readApp,
@@ -30,13 +32,20 @@ const change = (label: string, from: unknown, to: unknown): Effect => {
   return { label, value: before === after ? `${after}, as now` : `${before} → ${after}` };
 };
 const kept = (limit: unknown) => (Number(limit) ? `The last ${limit}, older ones are deleted` : 'All');
+const switchedOff = 'No, this is switched off in the settings';
 const moment = (at: number) => `${new Date(at).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
 
 const installedApps = async (api: AgentApi) => ((await api.get('/apps/installed')) as { installed: InstalledApp[] }).installed;
-const names = (apps: InstalledApp[]) => {
+const listed = (apps: InstalledApp[], words = ({ info }: InstalledApp) => `${info.name} (${info.urn})`) => {
   if (!apps.length) throw new ToolError('This would not change any app.');
-  return apps.map(({ info }) => info.name).join(', ');
+  return apps.map(words).join('\n');
 };
+const waitingForUpdate = async (api: AgentApi) =>
+  (await installedApps(api)).filter(({ app, metadata }) => app && hasAvailableUpdate({ app, metadata } as Parameters<typeof hasAvailableUpdate>[0]));
+const withStatus = async ({ action }: Input, api: AgentApi) =>
+  (await installedApps(api)).filter(({ app }) => app?.status === (action === 'start' ? 'stopped' : 'running'));
+/** Orbis makes no backup before an update while that is switched off, whatever was asked for. */
+const backsUpFirst = async (input: Input, api: AgentApi) => input.back_up !== false && (await readSettings(api)).backupBeforeAppUpdate !== false;
 async function installed(input: Input, api: AgentApi) {
   const found = await readApp(api, input.app);
   if (!found.app) throw new ToolError('This app is not installed.');
@@ -126,23 +135,23 @@ export const agentEffects: Record<string, Effects> = {
   update_app: async (input, api) => {
     const { app, info, metadata } = await installed(input, api);
     if (!(Number(metadata.latestVersion) > Number(app.version))) throw new ToolError('This app has no update.');
-    const backup = input.back_up !== false;
+    const backup = await backsUpFirst(input, api);
     return [
       row('App', input.app),
       change('Version', info.version, metadata.latestDockerVersion ?? 'latest'),
-      row('Backup first', backup),
+      row('Backup first', backup || input.back_up === false ? backup : switchedOff),
       ...(backup ? [row('Backups that are kept', kept(await backupLimit(app, api)))] : []),
     ];
   },
-  update_all_apps: async (_input, api) => {
-    const waiting = (await installedApps(api)).filter(
-      ({ app, metadata }) =>
-        app &&
-        ['running', 'stopped'].includes(String(app.status)) &&
-        Number(metadata.latestVersion) > Number(app.version) &&
-        app.ignoredVersion !== metadata.latestVersion,
-    );
-    return [row('Apps', names(waiting)), row('Backup first', true), row('Backups that are kept', 'As set for each app, older ones are deleted')];
+  update_all_apps: async (input, api) => {
+    const [waiting, backup] = await Promise.all([waitingForUpdate(api), backsUpFirst(input, api)]);
+    const versions = ({ info, metadata }: InstalledApp) =>
+      `${info.name} (${info.urn}): ${info.version} → ${metadata.latestDockerVersion ?? metadata.latestVersion}`;
+    return [
+      row('Apps', listed(waiting, versions)),
+      row('Backup first', backup || switchedOff),
+      ...(backup ? [row('Backups that are kept', 'As set for each app, older ones are deleted')] : []),
+    ];
   },
   change_app_settings: async (input, api) => {
     const [{ info, saved, next }, general] = await Promise.all([changedSettings(input, api), readSettings(api)]);
@@ -155,10 +164,7 @@ export const agentEffects: Record<string, Effects> = {
     if (!changed.length) throw new ToolError('These settings are already like this.');
     return [row('App', input.app), ...changed, row('Everything else', 'Stays as it is'), row('Used', 'After the next restart of the app')];
   },
-  control_all_apps: async (input, api) => {
-    const status = input.action === 'start' ? 'stopped' : 'running';
-    return [row('Apps', names((await installedApps(api)).filter(({ app }) => app?.status === status)))];
-  },
+  control_all_apps: async (input, api) => [row('Apps', listed(await withStatus(input, api)))],
   cancel_task: async (input, api) => {
     const { tasks } = (await api.get('/tasks')) as { tasks: { id: string; appUrn: string; action: string; finishedAt: string | null }[] };
     const task = tasks.find(({ id, appUrn }) => id === input.task && appUrn === input.app);
@@ -307,3 +313,33 @@ export const agentEffects: Record<string, Effects> = {
   restart_server: () => [row('This server', 'Everything on it stops for a few minutes')],
   install_orbis_update: () => [row('Orbis', 'Is away for a few minutes'), row('Apps', 'Keep running')],
 };
+
+const targetOf = ({ app, info, metadata }: InstalledApp, performBackup?: boolean): Target[] =>
+  app
+    ? [
+        {
+          app: String(info.urn),
+          id: Number(app.id),
+          createdAt: Number(app.createdAt),
+          ...(performBackup === undefined ? {} : { version: Number(app.version), latestVersion: Number(metadata.latestVersion), performBackup }),
+        },
+      ]
+    : [];
+
+/** Names look the same after an app was installed again, so a decision also holds on to the installation itself. */
+async function targetsOf(tool: string, input: Input, api: AgentApi): Promise<Target[]> {
+  const backup = tool === 'update_app' || tool === 'update_all_apps' ? await backsUpFirst(input, api) : undefined;
+  if (tool === 'update_all_apps') return (await waitingForUpdate(api)).flatMap((one) => targetOf(one, backup));
+  if (tool === 'control_all_apps') return (await withStatus(input, api)).flatMap((one) => targetOf(one));
+  return input.app === undefined ? [] : targetOf(await readApp(api, input.app), backup);
+}
+
+/** What a person decides about: everything they see, and what exactly it is about. */
+export type Plan = { effects: Effect[]; targets: Target[] };
+
+export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
+  const describe = agentEffects[tool];
+  if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
+  const [effects, targets] = await Promise.all([describe(input, api), targetsOf(tool, input, api)]);
+  return { effects, targets };
+}

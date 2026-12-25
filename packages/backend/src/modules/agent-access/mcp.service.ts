@@ -7,7 +7,7 @@ import { DockerService } from '../docker/docker.service';
 import { I18nService } from '../i18n/i18n.service';
 import { AgentApi } from './agent-api';
 import { checkInput, objectSchema, ToolError } from './agent-input';
-import { type Effect, agentEffects } from './agent-effects';
+import { type Plan, planOf } from './agent-effects';
 import { HIDDEN, hideCredentials, hideSecretsDeep } from './agent-secrets';
 import { type AgentAccess, agentTools, allows, subjectOf } from './agent-tools';
 
@@ -27,12 +27,12 @@ export type Agent = {
   port: number;
   /** Set for the assistant in Orbis: it only suggests changes, and a person decides about each one. */
   person?: {
-    suggest: (name: string, input: Record<string, unknown>, effects: Effect[], subject?: { name: string; app?: string }) => Promise<string>;
+    suggest: (name: string, input: Record<string, unknown>, plan: Plan, subject?: { name: string; app?: string }) => Promise<string>;
     /** Told about everything it reads, and about plans that a later suggestion may refer to. */
     used: (name: string, input: Record<string, unknown>, value: unknown) => void;
   };
-  /** Set when a person confirmed a suggestion: exactly what they saw that it would do. */
-  confirmed?: Effect[];
+  /** Set when a person confirmed a suggestion: exactly what they saw that it would do, and to what. */
+  confirmed?: Plan;
 };
 type Reply = { jsonrpc: '2.0'; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
 
@@ -129,16 +129,15 @@ export class McpService {
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
       if (agent.confirmed || (agent.person && tool.access !== 'view' && !tool.prepares)) {
-        const describe = agentEffects[name];
-        if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
-        const effects = await describe(values, api);
-        if (agent.person) return answer(await agent.person.suggest(name, values, effects, await subjectOf(values, api).catch(() => undefined)));
-        if (!sameJson(effects, agent.confirmed)) throw new ToolError('What this would do has changed meanwhile. Ask for it again.');
+        const plan = await planOf(name, values, api);
+        if (agent.person) return answer(await agent.person.suggest(name, values, plan, await subjectOf(values, api).catch(() => undefined)));
+        if (!sameJson(plan, agent.confirmed)) throw new ToolError('What this would do has changed meanwhile. Ask for it again.');
       }
       if (tool.access !== 'view')
         this.logger.info(`AI app "${agent.name}" runs ${name}${typeof values.app === 'string' ? ` for ${values.app}` : ''}`);
       const value = await tool.run(values, {
         api,
+        targets: agent.confirmed?.targets,
         logs: (lines: number, app?: AppUrn) => this.docker.getLogsSnapshot(lines, app),
         wait: (milliseconds) => delay(milliseconds),
       });

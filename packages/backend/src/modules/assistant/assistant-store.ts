@@ -4,7 +4,7 @@ import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { SHA256, UUID_V4, isRecord } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
-import type { Effect } from '../agent-access/agent-effects';
+import type { Plan } from '../agent-access/agent-effects';
 import type { AssistantConversation } from '@runtipi/common/schemas/assistant';
 
 export const maximumConversation = 1024 * 1024;
@@ -14,7 +14,7 @@ export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
   /** What each open suggestion would do. Only the server ever reads this. */
-  suggestions: Record<string, { tool: string; input: Record<string, unknown>; effects: Effect[]; era: string }>;
+  suggestions: Record<string, { tool: string; input: Record<string, unknown>; plan: Plan; era: string }>;
 };
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string };

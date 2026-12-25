@@ -25,6 +25,12 @@ const uninstallAppBodySchema = type({
 
 const updateAppBodySchema = type({
   performBackup: 'boolean',
+  /** The update that was looked at. Another one, or another decision about the backup, is refused. */
+  'expected?': { version: 'number', latestVersion: 'number' },
+});
+
+const restoreAppBodySchema = type({
+  filename: /^[a-zA-Z0-9._:-]{1,248}\.tar\.gz$/,
 });
 
 const lifecycleRequestSchema = type({
@@ -36,6 +42,8 @@ export class AppFormBody extends createArkDto(appFormSchema, { name: 'AppFormBod
 export class UninstallAppBody extends createArkDto(uninstallAppBodySchema, { name: 'UninstallAppBody', input: true }) {}
 
 export class UpdateAppBody extends createArkDto(updateAppBodySchema, { name: 'UpdateAppBody', input: true }) {}
+
+export class RestoreAppBody extends createArkDto(restoreAppBodySchema, { name: 'RestoreAppBody', input: true }) {}
 
 export class LifecycleRequestDto extends createArkDto(lifecycleRequestSchema, { name: 'LifecycleRequestDto' }) {}
 export class AppJobDto extends createArkDto(appJobResponseSchema, { name: 'AppJobDto' }) {}

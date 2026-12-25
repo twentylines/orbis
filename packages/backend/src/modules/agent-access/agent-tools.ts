@@ -4,6 +4,8 @@ import { isRecord } from '@/common/values';
 import type { FormField } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
+import type { AppInstallation } from '../app-lifecycle/app-lifecycle.service';
+import { INSTALLATION_HEADER } from '../app-lifecycle/app-installation.decorator';
 import { type ToolInput, ToolError } from './agent-input';
 import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
 
@@ -11,8 +13,12 @@ export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
 export type AgentAccess = (typeof AGENT_ACCESS)[number];
 
 type Input = Record<string, unknown>;
+/** The very installation that a person saw when confirming, and for updates the versions. */
+export type Target = AppInstallation & { app: string; version?: number; latestVersion?: number; performBackup?: boolean };
 type Context = {
   api: AgentApi;
+  /** Only set after a confirmation. Nothing but these may be touched. */
+  targets?: Target[];
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
@@ -123,6 +129,33 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
   }
 }
 
+const onlyFor = (target?: Target): Record<string, string> => (target ? { [INSTALLATION_HEADER]: `${target.id}-${target.createdAt}` } : {});
+const only = ({ app: urn }: Input, targets?: Target[]) => onlyFor(targets?.find((target) => target.app === urn));
+const ifMatch = (revision: unknown): Record<string, string> => (typeof revision === 'string' ? { 'if-match': `"${revision}"` } : {});
+
+/** Each confirmed app by itself, so that none joins later and one that cannot be changed does not keep the others from it. */
+async function forEachTarget(targets: Target[], change: (target: Target) => Promise<unknown>) {
+  const failed: string[] = [];
+  for (const target of targets) {
+    try {
+      await change(target);
+    } catch (error) {
+      if (!(error instanceof ToolError)) throw error;
+      failed.push(`${target.app}: ${error.message}`);
+    }
+  }
+  if (failed.length === targets.length) throw new ToolError(failed.join('\n'));
+  return { next: `${startedAsTask} Use list_tasks to see how it ends.`, ...(failed.length ? { notStarted: failed } : {}) };
+}
+
+const updateTarget = (api: AgentApi, { performBackup = true, version, latestVersion, ...target }: Target) =>
+  api.patch(
+    '/app-lifecycle/:urn/update',
+    { urn: target.app },
+    { performBackup, ...(version === undefined || latestVersion === undefined ? {} : { expected: { version, latestVersion } }) },
+    onlyFor(target),
+  );
+
 export async function readSettings(api: AgentApi) {
   const answer = (await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' })) as { userSettings: Input };
   return answer.userSettings;
@@ -136,7 +169,7 @@ export async function changedSettings(input: Input, api: AgentApi) {
   if (!Object.keys(changes).length) throw new ToolError('Name at least one setting to change.');
   const config = isRecord(installed.config) ? installed.config : {};
   const saved: Input = { ...pick(installed, settingNames), ...pick(config, Object.keys(config)) };
-  return { info, saved, next: { ...saved, ...changes } as Input };
+  return { info, saved, next: { ...saved, ...changes } as Input, revision: installed.settingsRevision };
 }
 
 /** The name of what a change is about, so that a person never has to recognise an id. */
@@ -414,22 +447,31 @@ export const agentTools: Record<string, Tool> = {
     description: 'Start, stop or restart one installed app.',
     input: { app, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['app', 'action'],
-    run: async (input, { api }) => started(await api.post('/app-lifecycle/:urn/:action', { urn: input.app, action: input.action })),
+    run: async (input, { api, targets }) =>
+      started(await api.post('/app-lifecycle/:urn/:action', { urn: input.app, action: input.action }, {}, only(input, targets))),
   },
   update_app: {
     access: 'manage',
     title: 'Update an app',
-    description: 'Update one app to its latest version. A backup is made first unless back_up is false.',
+    description:
+      'Update one app to its latest version. A backup is made first unless back_up is false or backups before updates are off in the settings.',
     input: { app, back_up: { type: 'boolean' } },
     required: ['app'],
-    run: async (input, { api }) =>
-      started(await api.patch('/app-lifecycle/:urn/update', { urn: input.app }, { performBackup: input.back_up !== false })),
+    run: async (input, { api, targets: [target] = [] }) =>
+      started(
+        target
+          ? await updateTarget(api, target)
+          : await api.patch('/app-lifecycle/:urn/update', { urn: input.app }, { performBackup: input.back_up !== false }),
+      ),
   },
   update_all_apps: {
     access: 'manage',
     title: 'Update all apps',
     description: 'Update every app that has an update. Follow it with list_tasks.',
-    run: async (_input, { api }) => (await api.patch('/app-lifecycle/update-all')) ?? { next: `${startedAsTask} Use list_tasks to see how it ends.` },
+    run: async (_input, { api, targets }) =>
+      targets
+        ? forEachTarget(targets, (target) => updateTarget(api, target))
+        : ((await api.patch('/app-lifecycle/update-all')) ?? { next: `${startedAsTask} Use list_tasks to see how it ends.` }),
   },
   change_app_settings: {
     access: 'manage',
@@ -437,9 +479,11 @@ export const agentTools: Record<string, Tool> = {
     description: 'Change only the named settings of an installed app and keep the rest. Restart the app afterwards to use them.',
     input: { app, settings },
     required: ['app', 'settings'],
-    run: async (input, { api }) => {
-      const { next } = await changedSettings(input, api);
-      return started(await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next));
+    run: async (input, { api, targets }) => {
+      const { next, revision } = await changedSettings(input, api);
+      return started(
+        await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next, { ...ifMatch(revision), ...only(input, targets) }),
+      );
     },
   },
   control_all_apps: {
@@ -449,10 +493,8 @@ export const agentTools: Record<string, Tool> = {
     description: 'Start, stop or restart every installed app. Follow it with list_tasks.',
     input: { action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['action'],
-    run: async (input, { api }) =>
-      (await api.post('/app-lifecycle/:action', { action: `${input.action}-all` })) ?? {
-        next: `${startedAsTask} Use list_tasks to see how it ends.`,
-      },
+    run: (input, { api, targets = [] }) =>
+      forEachTarget(targets, (target) => api.post('/app-lifecycle/:urn/:action', { urn: target.app, action: input.action }, {}, onlyFor(target))),
   },
   cancel_task: {
     access: 'manage',
@@ -621,13 +663,14 @@ export const agentTools: Record<string, Tool> = {
     run: async (input, { api }) => {
       const urn = input.app;
       if (input.compose !== undefined || input.env !== undefined) {
-        const saved = (await api.get('/user-config/:urn', { urn })) as { dockerCompose: string | null; appEnv: string | null };
+        const saved = (await api.get('/user-config/:urn', { urn })) as { dockerCompose: string | null; appEnv: string | null; revision?: string };
         const text = (edited: unknown, current: string | null) =>
           edited === undefined ? (current ?? '') : restoreSecretLines(String(edited), current ?? '');
         await api.put(
           '/user-config/:urn',
           { urn },
           { dockerCompose: text(input.compose, saved.dockerCompose), appEnv: text(input.env, saved.appEnv) },
+          ifMatch(saved.revision),
         );
       } else if (input.enabled === undefined) throw new ToolError('Give compose, env or enabled.');
       if (input.enabled !== undefined) await api.post('/user-config/:urn/:state', { urn, state: input.enabled ? 'enable' : 'disable' });
@@ -653,8 +696,10 @@ export const agentTools: Record<string, Tool> = {
     input: { app, remove_backups: { type: 'boolean' } },
     required: ['app'],
     destructive: true,
-    run: async (input, { api }) =>
-      started(await api.remove('/app-lifecycle/:urn/uninstall', { urn: input.app }, { removeBackups: input.remove_backups === true })),
+    run: async (input, { api, targets }) =>
+      started(
+        await api.remove('/app-lifecycle/:urn/uninstall', { urn: input.app }, { removeBackups: input.remove_backups === true }, only(input, targets)),
+      ),
   },
   reset_app: {
     access: 'full',
@@ -663,7 +708,7 @@ export const agentTools: Record<string, Tool> = {
     input: { app },
     required: ['app'],
     destructive: true,
-    run: async (input, { api }) => started(await api.post('/app-lifecycle/:urn/reset', { urn: input.app })),
+    run: async (input, { api, targets }) => started(await api.post('/app-lifecycle/:urn/reset', { urn: input.app }, {}, only(input, targets))),
   },
   restore_app_backup: {
     access: 'full',
@@ -672,7 +717,8 @@ export const agentTools: Record<string, Tool> = {
     input: { app, backup: { type: 'string', maxLength: 255, description: 'File name from list_app_backups' } },
     required: ['app', 'backup'],
     destructive: true,
-    run: async (input, { api }) => started(await api.post('/backups/:urn/restore', { urn: input.app }, { filename: input.backup })),
+    run: async (input, { api, targets }) =>
+      started(await api.post('/app-lifecycle/:urn/restore', { urn: input.app }, { filename: input.backup }, only(input, targets))),
   },
   delete_app_backup: {
     access: 'full',

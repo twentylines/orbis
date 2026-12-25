@@ -12,7 +12,11 @@ import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 import { AppJobService, type JobEvent } from '../services/app-job.service';
 
-export type UpdateAppParams = RequestOrigin & { performBackup: boolean };
+export type UpdateAppParams = RequestOrigin & {
+  performBackup: boolean;
+  /** The update that somebody looked at and agreed to. */
+  expected?: { version: number; latestVersion: number };
+};
 
 @Injectable()
 export class UpdateAppHandler {
@@ -39,10 +43,16 @@ export class UpdateAppHandler {
 
     const version = this.config.get('version');
 
-    const { minTipiVersion } = await this.marketplaceService.getAppUpdateInfo(appUrn);
+    const { minTipiVersion, latestVersion } = await this.marketplaceService.getAppUpdateInfo(appUrn);
     if (minTipiVersion && semver.valid(version) && semver.lt(version, minTipiVersion)) {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
+
+    if (
+      params?.expected &&
+      (app.version !== params.expected.version || latestVersion !== params.expected.latestVersion || performBackup !== params.performBackup)
+    )
+      throw new ConflictException('This is not the update that was looked at any more, so nothing was changed. Look at it again first.');
 
     const requestId = params?.requestId ?? randomUUID();
     const pairing = params?.pairing ? { pairing: params.pairing } : {};

@@ -13,7 +13,7 @@ import type {
   AssistantStatus,
 } from '@runtipi/common/schemas/assistant';
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
-import type { Effect } from '../agent-access/agent-effects';
+import type { Plan } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
 import { agentTools, startedAsTask } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
@@ -349,10 +349,10 @@ export class AssistantService implements OnModuleDestroy {
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
         changed.next();
       },
-      suggest: async (tool: string, input: Record<string, unknown>, effects: Effect[], subject?: AssistantAction['subject']) => {
+      suggest: async (tool: string, input: Record<string, unknown>, plan: Plan, subject?: AssistantAction['subject']) => {
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
-        const plan = input.plan ?? input.review;
-        const review = typeof plan === 'string' ? reviews.get(plan) : [];
+        const reviewed = input.plan ?? input.review;
+        const review = typeof reviewed === 'string' ? reviews.get(reviewed) : [];
         if (!review) throw new ToolError('Review this first in the same answer, then use the plan from that review.');
         const waiting = Object.values(conversation.suggestions);
         if (waiting.some((one) => one.tool === tool && JSON.stringify(one.input) === JSON.stringify(input)))
@@ -362,13 +362,13 @@ export class AssistantService implements OnModuleDestroy {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('This conversation has ended.');
         const id = randomUUID();
-        conversation.suggestions[id] = { tool, input, effects, era };
+        conversation.suggestions[id] = { tool, input, plan, era };
         message.parts.push({
           type: 'action',
           id,
           title: describeAction(tool, input, subject?.name),
           subject,
-          details: [...review, ...effects],
+          details: [...review, ...plan.effects],
           destructive: agentTools[tool]?.destructive === true,
           state: 'waiting',
           at: Date.now(),
@@ -404,7 +404,7 @@ export class AssistantService implements OnModuleDestroy {
           name: 'Assistant',
           access: 'full',
           port,
-          confirmed: suggestion.effects,
+          confirmed: suggestion.plan,
         });
         action.state = answer.isError ? 'failed' : 'done';
         action.result = answer.content
