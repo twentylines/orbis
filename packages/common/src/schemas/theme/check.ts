@@ -161,6 +161,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   };
   if (manifest) {
     manifest.screenshots.forEach(missing);
+    if (manifest.icon) missing(manifest.icon);
     if ('sounds' in manifest) {
       for (const path of Object.values(manifest.sounds)) missing(path);
       for (const path of new Set(Object.values(manifest.icons).flatMap(({ small, large }) => [small, large]))) missing(path);

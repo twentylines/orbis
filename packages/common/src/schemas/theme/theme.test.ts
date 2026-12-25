@@ -306,6 +306,38 @@ describe('theme.json', () => {
     expect(checkManifest(source, 'theme').messages.map((entry) => entry.message)).toContain(message);
   });
 
+  it('reads the store page the reference shows', () => {
+    const page = JSON.parse(/## Store page.*\n(\{[\s\S]*?\n\})\n/.exec(referenceText())?.[1] ?? '');
+    for (const kind of ['theme', 'widget'] as const)
+      expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], ...page }), kind as 'theme')).toMatchObject({
+        manifest: {
+          ...page,
+          screenshots: ['assets/desktop.webp', 'assets/phone.webp'],
+          views: { 'assets/phone.webp': { on: 'phone', mode: 'dark' } },
+        },
+      });
+    expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), ...page }), 'theme').messages).toEqual([]);
+  });
+
+  it.each([
+    [{ repository: 'http://example.com' }, 'This is not a web address.'],
+    [{ icon: 'https://example.com/a.png' }, 'This is not a file in assets.'],
+    [{ category: 'x'.repeat(41) }, '"category" is longer than 40 characters.'],
+    [{ keywords: 'blue' }, '"keywords" is a list.'],
+    [{ keywords: Array.from({ length: 21 }, (_, index) => `word ${index}`) }, '"keywords" has more than 20 entries.'],
+    [{ screenshots: [{ on: 'phone' }] }, 'This screenshot has no "file".'],
+    [{ screenshots: [{ file: 'assets/a.png', on: 'watch' }] }, 'This is not known in "on".'],
+    [{ screenshots: [{ file: 'assets/a.png', constructor: 'x' }] }, '"constructor" is not known in a screenshot.'],
+  ])('explains a store page with %j', (extra, message) => {
+    const { messages } = checkManifest(JSON.stringify({ ...JSON.parse(minimal), ...extra }), 'theme');
+    expect(messages.map((entry) => entry.message)).toEqual([message]);
+  });
+
+  it('asks for the icon of the store page', () => {
+    const files = new Map([['theme.json', bytes(minimal.replace('{', '{"icon":"assets/icon.png",'))]]);
+    expect(checkFolder(files).messages).toMatchObject([{ message: 'The file "assets/icon.png" is missing.' }]);
+  });
+
   it('reads colour schemes, wallpapers and icons in two sizes', () => {
     const sage = { id: 'sage', name: 'Sage', tokens: { accent: '#75854a' }, wallpaper: 'assets/sage.webp' };
     const source = {
