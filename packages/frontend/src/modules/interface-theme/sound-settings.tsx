@@ -60,15 +60,26 @@ export function SoundList({ accountId, theme }: { accountId: number; theme: { na
                 <span part="list.item.label">{label}</span>
                 <small part="list.item.detail">{mine?.name ?? theme.name}</small>
               </span>
-              <Button size="icon" variant="ghost" aria-label={`Play ${label}`} onClick={() => publishThemeSound(event)}>
-                <IconPlayerPlay size={18} aria-hidden="true" />
-              </Button>
-              <Button aria-label={`Choose a file for ${label}`} disabled={busy} onClick={() => choose(event)}>
-                Choose
-              </Button>
-              <Button aria-label={`Reset ${label}`} disabled={busy || !mine} onClick={() => change.mutate({ event, file: null })}>
-                Reset
-              </Button>
+              <span className="sound-settings-buttons">
+                {mine ? (
+                  <Button
+                    aria-label={`Reset ${label}`}
+                    disabled={busy}
+                    onClick={({ currentTarget }) => {
+                      if (currentTarget.nextElementSibling instanceof HTMLElement) currentTarget.nextElementSibling.focus();
+                      change.mutate({ event, file: null });
+                    }}
+                  >
+                    Reset
+                  </Button>
+                ) : null}
+                <Button size="icon" variant="ghost" aria-label={`Play ${label}`} onClick={() => publishThemeSound(event)}>
+                  <IconPlayerPlay size={18} aria-hidden="true" />
+                </Button>
+                <Button aria-label={`Choose a file for ${label}`} disabled={busy} onClick={() => choose(event)}>
+                  Choose
+                </Button>
+              </span>
             </li>
           );
         })}

@@ -10,6 +10,7 @@
 }
 .sound-settings-list > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding-block: 8px;
@@ -20,8 +21,13 @@
 }
 .sound-settings-name {
   display: grid;
-  flex: 1;
+  flex: 1 1 6rem;
   min-inline-size: 0;
+}
+.sound-settings-buttons {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
 }
 .sound-settings-name > * {
   overflow: hidden;

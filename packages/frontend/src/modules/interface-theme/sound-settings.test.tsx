@@ -38,6 +38,7 @@ test('a file replaces the sound of the theme, and Reset brings it back', async (
   show();
   await screen.findByText('tada.wav');
   fireEvent.click(screen.getByLabelText('Reset Startup'));
+  expect(document.activeElement).toBe(screen.getByLabelText('Play Startup'));
   await waitFor(() => expect(sent).toEqual([['/api/themes/sounds/session.startup', 'DELETE']]));
   await waitFor(() => expect(screen.getByLabelText('Choose a file for Startup')).toHaveProperty('disabled', false));
   fireEvent.click(screen.getByLabelText('Choose a file for Startup'));
@@ -49,6 +50,7 @@ test('a file the server refuses gives its reason', async () => {
   state.refuse = 'This sound is longer than 10 seconds.';
   show();
   await screen.findByText('Hills');
+  expect(screen.queryByLabelText('Reset Startup')).toBeNull();
   await waitFor(() => expect(screen.getByLabelText('Choose a file for Startup')).toHaveProperty('disabled', false));
   fireEvent.click(screen.getByLabelText('Choose a file for Startup'));
   fireEvent.change(screen.getByLabelText('Sound file'), { target: { files: [new File(['x'], 'long.mp3')] } });

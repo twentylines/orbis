@@ -1,7 +1,7 @@
 .desktop.page-workspace {
   isolation: auto;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   box-sizing: border-box;
   height: var(--orbis-tab-height, 100dvh);
   min-height: 0;
