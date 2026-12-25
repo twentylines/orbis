@@ -24,10 +24,13 @@ export function namesIn(nodes: readonly TemplateNode[]): Set<string> {
       if (node.type === 'part') {
         text(node.target);
         if (node.value) names.add(node.value);
+        if (node.of) names.add(node.of);
         for (const flag of [node.block?.off, node.block?.checked]) if (flag) names.add(flag.value);
       }
       if (node.type === 'slot') names.add(`slot ${node.name}`);
-      if (node.type === 'repeat') names.add(node.items);
+      if (node.type === 'repeat' || node.type === 'chosen' || node.type === 'table') names.add(node.items);
+      if (node.type === 'table') for (const { label } of node.columns) text(label);
+      if (node.type === 'tab') text(node.label);
       if (node.type === 'if') names.add(node.data);
       if ('children' in node) walk(node.children);
     }

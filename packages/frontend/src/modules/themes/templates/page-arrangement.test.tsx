@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { modules as contract } from '@runtipi/common/schemas/theme/registry';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { useState, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PageArrangementsContext, type PageArrangement } from '@/desktop/page-modules';
 import { settingsSections, type SettingsSection } from '@/modules/settings/helpers/settings-catalogue';
@@ -11,7 +12,11 @@ import { createPageArrangement } from './page-arrangement';
 vi.mock('./theme-scope', () => ({
   useThemeScope: () => ({ types: { values: { 'server.name': 'text' }, lists: {} }, values: { 'server.name': serverName }, lists: {} }),
 }));
-vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () => ({ press: () => undefined, question: null }) }));
+vi.mock('./page-readings', () => ({ liveNames: new Set(), usePageReadings: () => ({ values: {}, lists: {}, readings: 0 }) }));
+vi.mock('@/modules/widgets/template-actions', () => ({
+  pageAddress: (name: string) => `/${name.replace('.', '?section=')}`,
+  useTemplateActions: () => ({ press: () => undefined, able: () => false, question: null }),
+}));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
 
 beforeEach(() => {
@@ -75,7 +80,7 @@ test('a template orders, groups and opens modules, and what it leaves out is und
     <module name="settings.security" as="icon" class="big"/>
     <module name="settings.about"/>
     <module name="settings.general" as="list"/>`);
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   const root = view.container.querySelector('.page-arrangement') as HTMLElement;
   expect(root.textContent).toContain('Settings of Attic');
   const more = root.querySelector('.page-more') as HTMLElement;
@@ -94,7 +99,7 @@ test('a template orders, groups and opens modules, and what it leaves out is und
 
 test('a module shown inside the page exists once, one that opens gets the page alone', async () => {
   const arrangement = arrange('<module name="settings.about"/><module name="settings.security" as="card"/><slot name="more"/>');
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   fireEvent.click(view.getByRole('button', { name: /^Security/ }));
   await vi.waitFor(() => expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull());
   expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true);
@@ -102,14 +107,14 @@ test('a module shown inside the page exists once, one that opens gets the page a
 });
 
 test('nothing changes without a template', () => {
-  const view = render(<Settings />);
+  const view = render(<Settings />, { wrapper: MemoryRouter });
   expect(view.container.querySelector('.settings-index, [data-module], [data-arranged]')).toBeNull();
   expect(view.getByRole('navigation', { name: 'Settings categories' }).className).toBe('settings-sidebar');
 });
 
 test('changing a condition before a group keeps its draft', () => {
   const arrangement = arrange('<if data="server.name"><p>{server.name}</p></if><div><module name="settings.security"/></div>');
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   const draft = view.getByLabelText('Draft security');
   serverName = '';
   view.rerender(<Settings arrangement={arrangement} />);
@@ -118,7 +123,7 @@ test('changing a condition before a group keeps its draft', () => {
 });
 
 test('opening a category from More mounts only the visible panel', async () => {
-  const view = render(<Settings arrangement={arrange('<module name="settings.about"/>')} />);
+  const view = render(<Settings arrangement={arrange('<module name="settings.about"/>')} />, { wrapper: MemoryRouter });
   fireEvent.click(view.getByRole('button', { name: /^Security/ }));
   await vi.waitFor(() => expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true));
   expect(view.getAllByLabelText('Draft security')).toHaveLength(1);

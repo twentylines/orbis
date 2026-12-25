@@ -18,7 +18,13 @@ import { pageIds, pagePath } from '../workspace/page-registry';
 import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
-export type Given = { values?: Record<string, WidgetValue | undefined>; lists?: Partial<Record<ListName, WidgetRow[]>> };
+export type Given = {
+  values?: Record<string, WidgetValue | undefined>;
+  lists?: Partial<Record<ListName, WidgetRow[]>>;
+  /** Names somebody else reads. */
+  elsewhere?: ReadonlySet<string>;
+};
+const nothing: ReadonlySet<string> = new Set();
 
 const known = (values: Record<string, WidgetValue | undefined> = {}) =>
   Object.fromEntries(Object.entries(values).filter((entry): entry is [string, WidgetValue] => entry[1] !== undefined));
@@ -33,6 +39,10 @@ const newFor = 3 * 86_400_000;
 type Translate = (key: string, options: { defaultValue: string }) => string;
 export const categoryName = (category: string, t: Translate) =>
   t(`APP_CATEGORY_${category.toUpperCase()}`, { defaultValue: category.replaceAll('-', ' ') });
+const stateWords = (status: string) => {
+  const words = status.replaceAll('_', ' ');
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+};
 /** What a list and a menu know about one app. */
 export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translate; opened: OpenedApps; pinned: readonly string[] }): WidgetRow {
   const { info, app } = found;
@@ -42,6 +52,7 @@ export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translat
     title: info.name,
     icon: info.urn,
     status: app.status,
+    state: stateWords(app.status),
     running: app.status === 'running',
     update: hasAppUpdate(found),
     pinned: pinned.includes(info.urn),
@@ -51,7 +62,7 @@ export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translat
     ...(category && { category: categoryName(category, t), categoryId: category }),
   };
 }
-const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs'];
+const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers'];
 
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {
@@ -59,12 +70,13 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const { user, version } = useAppContext();
   const { preferences } = useDesktopPreferences();
   const names = useMemo(() => namesIn(nodes), [nodes]);
+  const { elsewhere = nothing } = given;
   const sources = useMemo(
     () =>
-      sourcesFor([...names].filter((name) => name !== 'apps' && name !== 'server.name')).filter(
+      sourcesFor([...names].filter((name) => name !== 'apps' && name !== 'server.name' && !elsewhere.has(name))).filter(
         (name): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer',
       ),
-    [names],
+    [names, elsewhere],
   );
   const readings = useQueries({
     queries: sources.map((name) =>

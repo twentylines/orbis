@@ -6,6 +6,8 @@ import { drawBlock } from './blocks';
 import './template-view.css';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
+/** What only the page of a theme has: something to choose from. */
+export type PageNode = Extract<ViewNode, { type: 'tabs' | 'table' | 'choices' }>;
 export type Scene = Extract<ViewNode, { type: 'scene' }>;
 /** What stands behind a template. A widget knows its assets and actions, a theme adds the modules, slots and parts of its pages. */
 export type TemplateHost = {
@@ -13,6 +15,8 @@ export type TemplateHost = {
   asset: (path: string) => string | undefined;
   /** Answers what a click does, or nothing when the action cannot be done here. Its button is then left out. */
   press: (action: ViewAction) => (() => void) | undefined;
+  /** Whether a button that cannot be pressed now is drawn grey instead of being left out. */
+  grey?: (action: ViewAction) => boolean;
   module?: (node: Extract<ViewNode, { type: 'module' }>) => ReactNode;
   /** Draws a named picture, such as the icon of a page. Without an answer it is the logo of an app. */
   picture?: (name: string, alt: string, classes: string[]) => ReactNode | undefined;
@@ -21,6 +25,7 @@ export type TemplateHost = {
   scenes?: (scenes: Scene[]) => ReactNode;
   /** Draws parts that need more than their place, for example a window button of the taskbar. */
   part?: (node: Part, children: ReactNode) => ReactNode | undefined;
+  page?: (node: PageNode) => ReactNode;
 };
 
 /** The checker turns the class names of a template into this attribute, so they never meet the classes of Orbis. */
@@ -29,12 +34,13 @@ export const own = (classes: readonly string[] = []): Record<`data-${string}`, s
 function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   const drawn = host.part?.(node, children);
   if (drawn !== undefined) return drawn;
-  const block = drawBlock(node, own(node.classes), children, node.press && host.press(node.press));
+  const press = node.press && host.press(node.press);
+  const grey = Boolean(node.press && !press && host.grey?.(node.press));
+  const block = drawBlock(node, own(node.classes), children, press, grey);
   if (block !== undefined) return block;
   if (node.press) {
-    const press = host.press(node.press);
-    return press ? (
-      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press}>
+    return press || grey ? (
+      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press} disabled={grey || undefined}>
         {children}
       </Button>
     ) : null;
@@ -79,6 +85,10 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
           <TemplateView nodes={node.children} host={host} />
         </div>
       );
+    case 'tabs':
+    case 'table':
+    case 'choices':
+      return host.page?.(node);
     case 'part':
       return drawPart(node, <TemplateView nodes={node.children} host={host} />, host);
     default: {

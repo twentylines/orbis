@@ -1,6 +1,7 @@
 import type { PageName } from '@runtipi/common/schemas/theme/registry';
 import { IconChevronLeft } from '@tabler/icons-react';
 import { useEffect, useId, useRef } from 'react';
+import { useLocation } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { useDockBack } from './dock-back';
 import { usePageFrame } from './page-frame';
@@ -8,12 +9,21 @@ import { usePageArrangement, type PageArrangement, type PageModule } from './pag
 
 export type Shown = { arrangement: PageArrangement | null; alone: string | null };
 
+/** In an address: shows a module as Orbis draws it, although the theme has a drawing of its own for it. */
+export const wholeModule = 'whole';
+
 /** What a theme or a window of its own shows of a page. Null in the look of Orbis: the page then draws its own arrangement. */
 export function useShownModules(page: PageName, current: string | null): Shown | null {
   const only = usePageFrame()?.only;
   const arrangement = usePageArrangement(page);
+  const whole = new URLSearchParams(useLocation().search).get(wholeModule) === current;
   if (only !== undefined) return { arrangement: null, alone: only };
-  return arrangement && { arrangement, alone: current !== null && !arrangement.shows(current) ? current : null };
+  return (
+    arrangement && {
+      arrangement,
+      alone: current !== null && (whole || !(arrangement.shows(current) || arrangement.covers?.(current))) ? current : null,
+    }
+  );
 }
 
 /** Whether the contents of a module are in view, so that nothing is read for the others. */
@@ -37,12 +47,15 @@ export function ShownModules({
   const title = useId();
   const section = useRef<HTMLElement>(null);
   const windowed = usePageFrame()?.only !== undefined;
+  const drawn = usePageArrangement(`${page}.${alone ?? ''}`);
+  const whole = new URLSearchParams(useLocation().search).get(wholeModule) === alone;
   const docked = useDockBack(alone !== null && !windowed ? back.label : null, back.run);
   useEffect(() => {
     if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus();
   }, [alone, windowed]);
   if (alone === null) return arrangement ? <arrangement.View modules={modules} current={current} open={open} /> : null;
   const module = modules.find(({ id, available }) => available && id === alone);
+  if (drawn && module && !whole) return <drawn.View modules={modules} current={null} open={open} about={alone} />;
   return (
     <>
       {windowed || docked ? null : (

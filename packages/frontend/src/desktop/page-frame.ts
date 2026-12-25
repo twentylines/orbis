@@ -9,6 +9,8 @@ export type PageFrame = {
   only?: string;
   /** Keys that belong to no control go to the window in use. */
   inUse: () => boolean;
+  /** The whole inside of the window, for a page a theme draws itself. */
+  place?: HTMLElement | null;
 };
 
 /** Set only for a page inside a themed window. Without it a page fills the screen, as in the default look. */

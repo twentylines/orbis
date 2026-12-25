@@ -3,10 +3,12 @@ import {
   contractVersion,
   engineVersion,
   data,
+  filesOf,
   iconNames,
   limits,
   lists,
   modules,
+  pages,
   partInfo,
   parts,
   presentation,
@@ -19,7 +21,7 @@ import {
   widgetSizes,
   type ModuleName,
 } from './registry.js';
-import { moduleViews, plainTags } from './template.js';
+import { moduleViews, plainTags, writings } from './template.js';
 import { widgetReference } from './widget-guide.js';
 
 const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter(Boolean).join(': ')}`).join('\n');
@@ -82,15 +84,22 @@ No hover tooltips: no title="...", and no words that appear when something is po
 screen readers. Charts still show their values at the pointer.
 
 ## Templates
-Files: ${templateNames
-    .filter((name) => name !== 'widget')
-    .map((name) => `templates/${name}.html`)
-    .join(', ')}. A widget has template.html.
+Files in templates: ${filesOf(templateNames.filter((name) => name !== 'widget'))}. A widget has template.html.
+<name> of a page is ${pages.join(', ')}, app (one app), or a category such as settings.security.
 Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file.
 {value} shows a value. <repeat items="windows">...</repeat> repeats for each entry of a list, <repeat items="pinned" limit="6"> for the first six.
 In a list of pages, apps, pinned or results, start.item and desktop.icon open their entry. Anywhere else they take action and target like a button.
 <if data="battery.percent" below="20">...</if> with is, above, below or not.
 <module name="settings.security" as="${moduleViews.join('|')}" size="${widgetSizes.join('|')}"/> puts a piece of a page. What a page template leaves out appears under More.
+A page has more. What a person can press always does something: a control without a function is an error, one that cannot be done now is [disabled].
+<tabs><tab label="Processes" category="monitor.usage">...</tab></tabs> draws tab.list, tab and tab.panel. With category the address opens that tab. <tabs side> puts
+the tabs beside the panel.
+<table items="processes" sort="cpu" order="down" selects><column field="title" label="Name" icon="{icon}"/></table> draws table, table.head, table.sort, row
+and table.cell. A click on a head sorts. action="open-app" is what a double click or Enter does.
+<repeat items="apps" selects="first|none"> lets somebody choose an entry: {selected} is there inside it.
+<chosen items="apps">...</chosen> shows the chosen one with its {fields}, and buttons in it act on it. With not it shows without a choice, with always both
+times. <part name="search.field" for="apps"/> and <part name="select" for="apps" by="category|sort"/> change what the list shows.
+{memory.used as ${writings.join('|')}} writes a number another way, also <column as="...">.
 startup.html and shutdown.html show scenes: <scene seconds="2">...</scene> <scene>...</scene>. They play in order, the last one stays until Orbis is
 ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when Orbis is ready they end within ${limits.sceneOvertime} seconds, a person can always skip them,
 and an update or power action never waits for them. <if data="session.reason" is="update"> chooses between them.
@@ -102,7 +111,7 @@ ${table(
   Object.keys(parts).flatMap((name) => {
     const template = partInfo(name)?.template;
     if (!template) return [];
-    const where = template.in.length === templateNames.length ? 'every template' : template.in.map((entry) => `${entry}.html`).join(', ');
+    const where = template.in.length === templateNames.length ? 'every template' : filesOf(template.in);
     return [
       [
         name,
@@ -113,7 +122,7 @@ ${table(
 )}
 
 ## Slots
-${table(Object.entries(slots).map(([name, { about, required, in: where }]) => [name, `${where.map((entry) => `${entry}.html`).join(', ')}. ${about}${required ? ' Required.' : ''}`]))}
+${table(Object.entries(slots).map(([name, { about, required, in: where }]) => [name, `${filesOf(where)}. ${about}${required ? ' Required.' : ''}`]))}
 
 ## Actions (<part name="button" action="..." target="...">)
 ${table(Object.entries(actions).map(([name, { about, target }]) => [name, `${about}${target ? ` target: ${target}.` : ''}`]))}
@@ -122,7 +131,7 @@ ${table(Object.entries(actions).map(([name, { about, target }]) => [name, `${abo
 ${table(
   Object.keys(data).map((name) => {
     const info = valueInfo(name);
-    const where = info?.in && info.in.length < 6 ? ` Only in ${info.in.map((entry) => `${entry}.html`).join(', ')}.` : '';
+    const where = info?.in && filesOf(info.in).length < 120 ? ` Only in ${filesOf(info.in)}.` : '';
     return [name, `${info?.type}. ${info?.about}${info?.values ? ` One of ${info.values.join(', ')}.` : ''}${where}`];
   }),
 )}

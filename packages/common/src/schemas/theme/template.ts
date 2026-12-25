@@ -7,6 +7,7 @@ import {
   contractVersion,
   currentName,
   data as knownData,
+  filesOf,
   limits,
   lists as knownLists,
   modules,
@@ -17,6 +18,7 @@ import {
   shellLists,
   slots,
   suggest,
+  targetLists,
   widgetSizes,
   widgetIcons,
   widgetTints,
@@ -37,7 +39,11 @@ import {
 export const plainTags = ['div', 'span', 'p', 'strong', 'small', 'h2', 'h3', 'ul', 'li', 'img'] as const;
 export const moduleViews = ['card', 'list', 'icon', 'window'] as const;
 export type PlainTag = (typeof plainTags)[number];
-export type Text = (string | { value: string })[];
+/** Another way to write a number: {memory.used as kilobytes}. */
+export const writings = ['kilobytes', 'kilobytes-short', 'kilobytes-number', 'clock', 'digits', 'number'] as const;
+export type Writing = (typeof writings)[number];
+export type Text = (string | { value: string; as?: Writing })[];
+export type TableColumn = { field: string; label: Text; icon?: string; as?: Writing };
 type Common = { classes?: string[]; children: TemplateNode[] };
 export const toneNames = ['success', 'warning', 'error'] as const;
 export type Tone = (typeof toneNames)[number];
@@ -67,17 +73,47 @@ export type Block = {
   first?: Text;
   middle?: Text;
   last?: Text;
+  /** Pixels a live line moves with every reading. */
+  step?: number;
 };
 export type TemplateNode =
   | { type: 'text'; text: Text }
   | ({ type: 'element'; tag: PlainTag; src?: string; alt?: Text } & Common)
-  | ({ type: 'part'; name: PartName; action?: ActionName; target?: Text; value?: string; block?: Block } & Common)
+  | ({
+      type: 'part';
+      name: PartName;
+      action?: ActionName;
+      target?: Text;
+      value?: string;
+      block?: Block;
+      /** The list a search field or a box of choices works on, and what it chooses by. */
+      of?: string;
+      by?: (typeof choosers)[number];
+      folds?: string;
+    } & Common)
   | { type: 'module'; name: ModuleName | (string & {}); as?: (typeof moduleViews)[number]; size?: WidgetSize; classes?: string[] }
   | { type: 'slot'; name: SlotName; classes?: string[] }
-  | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number } & Common)
+  | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number; selects?: Selects } & Common)
+  /** Shows one of its tabs. `id` tells it apart from others on the page. */
+  | ({ type: 'tabs'; id: number; side?: true } & Common)
+  | ({ type: 'tab'; label: Text; icon?: string; categories?: string[] } & Common)
+  | ({
+      type: 'table';
+      items: ListName | (string & {});
+      columns: TableColumn[];
+      sort?: string;
+      down?: true;
+      selects?: Selects;
+      action?: ActionName;
+    } & Common)
+  /** Its fields are those of the chosen entry. `always` stays without one, with its buttons greyed. */
+  | ({ type: 'chosen'; items: ListName | (string & {}); when: 'some' | 'none' | 'always' } & Common)
   /** Scenes beside each other play in order. The last one stays until Orbis is ready. */
   | ({ type: 'scene'; seconds?: number } & Common)
   | ({ type: 'if'; data: string; test: 'exists' | 'is' | 'above' | 'below'; than?: string; not: boolean } & Common);
+
+export type Selects = 'first' | 'none';
+export const choosers = ['category', 'sort', 'server'] as const;
 
 export type TemplateOptions = {
   file?: string;
@@ -105,6 +141,11 @@ type Open = {
   /** The one reason a session template stands for here. */
   reason?: string;
   repeat?: string;
+  selects?: boolean;
+  /** Not a list, but one entry of it. */
+  single?: boolean;
+  tabs?: { count: number };
+  columns?: TableColumn[];
   seconds?: number;
   nodes: number;
 };
@@ -127,11 +168,17 @@ const allowedAttributes: Record<string, readonly string[]> = {
   part: ['name', 'class'],
   module: ['name', 'as', 'size', 'class'],
   slot: ['name', 'class'],
-  repeat: ['items', 'limit', 'class'],
+  repeat: ['items', 'limit', 'selects', 'class'],
+  tabs: ['side', 'class'],
+  tab: ['label', 'icon', 'category', 'class'],
+  table: ['items', 'sort', 'order', 'selects', 'action', 'class'],
+  column: ['field', 'label', 'icon', 'as'],
+  chosen: ['items', 'not', 'always', 'class'],
   scene: ['seconds', 'class'],
   if: ['data', 'is', 'above', 'below', 'not'],
 };
-const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if'];
+const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if', 'tabs', 'tab', 'table', 'column', 'chosen'];
+const togglable: readonly PartName[] = ['page.side'];
 const amounts: readonly ValueType[] = ['percent', 'number', 'bytes', 'rate', 'duration', 'temperature'];
 const moments: readonly ValueType[] = ['time', 'hour'];
 const openable = ['pages', ...appLists, 'results', 'links'];
@@ -235,7 +282,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const api = options.api ?? contractVersion;
   const values: Record<string, { type: ValueType }> =
     options.data ?? Object.fromEntries(Object.entries(knownData).filter(([, entry]) => belongsTo(entry, name)));
-  const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> = options.lists ?? (belongsTo({}, name) ? knownLists : {});
+  const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> =
+    options.lists ?? Object.fromEntries(Object.entries(knownLists).filter(([, entry]) => belongsTo(entry, name)));
   const assets = options.assets ? new Set(options.assets) : null;
   const classes = new Set<string>();
   const usedAssets = new Set<string>();
@@ -244,7 +292,9 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const usedParts = new Set<string>();
   const top: TemplateNode[] = [];
   const stack: Open[] = [];
-  const page = name.startsWith('page.') ? name.slice(5) : null;
+  const page = name.startsWith('page.') ? (name.slice(5).split('.')[0] ?? null) : null;
+  const usedCategories = new Set<string>();
+  let tabRows = 0;
   const sequence = name === 'startup' || name === 'shutdown';
   let count = 0;
   let opensPages = false;
@@ -262,7 +312,9 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     const holder = stack.findLastIndex(({ control }) => control);
     return holder >= 0 && !stack.slice(holder).some(({ panel }) => panel);
   };
-  const fields = (list = around()) => (list ? (lists[list]?.fields ?? {}) : {});
+  const selecting = () => Boolean(stack.findLast(({ repeat }) => repeat)?.selects);
+  const fields = (list = around()): Record<string, ValueType> =>
+    list ? { ...lists[list]?.fields, ...(list === around() && selecting() && { selected: 'flag' as const }) } : {};
   const typeOf = (value: string, list?: string) => own(fields(list), value) ?? own(values, value)?.type;
   const checkValue = (value: string, place: Place, within?: string): string | null => {
     const current = Object.hasOwn(values, value) ? value : currentName('data', value, api);
@@ -287,15 +339,25 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       list
         ? `{${value}} works inside <repeat items="${list}">.`
         : valueInfo(value)?.in
-          ? `It works in ${valueInfo(value)
-              ?.in?.map((entry) => `${entry}.html`)
-              .join(', ')}.`
+          ? `It works in ${filesOf(valueInfo(value)?.in ?? [])}.`
           : near
             ? `Did you mean {${near}}?`
             : 'See the list of values in the reference.',
       list || valueInfo(value) ? 'error' : 'compatibility',
     );
     return null;
+  };
+  const readWriting = (as: string, type: ValueType | undefined, place: Place): Writing | undefined => {
+    const found = writings.find((entry) => entry === as);
+    if (!found) {
+      const near = suggest(as, writings);
+      report(place, `"as ${as}" is not known.`, near ? `Did you mean "${near}"?` : `It can be ${writings.join(', ')}.`);
+      return undefined;
+    }
+    const fits =
+      as === 'clock' ? type === 'duration' : as.startsWith('kilobytes') ? type === 'bytes' || type === 'rate' : type && amounts.includes(type);
+    if (!fits) report(place, `This value cannot be written as ${as}.`, 'Write it without "as".');
+    return fits ? found : undefined;
   };
   const readText = (raw: string, place: Place, within?: string): Text => {
     const text: Text = [];
@@ -321,10 +383,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const before = raw.slice(last, match.index);
       add(before);
       move(before);
-      const value = checkValue((match[1] ?? '').trim(), { line, column }, within);
+      const [, written = '', as] = /^(.*?)(?:\s+as\s+([\w-]+))?$/.exec((match[1] ?? '').trim()) ?? [];
+      const value = checkValue(written, { line, column }, within);
+      const writing = as === undefined || !value ? undefined : readWriting(as, typeOf(value, within), { line, column });
       if (value && typeOf(value, within) === 'series')
         report({ line, column }, `{${value}} is a row of numbers.`, `Draw it: <part name="chart" kind="line" value="{${value}}"/>.`);
-      else if (value) text.push({ value });
+      else if (value) text.push({ value, ...(writing && { as: writing }) });
       move(match[0]);
       last = match.index + match[0].length;
     }
@@ -435,6 +499,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           if (found) block[name] = { value: found };
           break;
         }
+        case 'step': {
+          const pixels = Number(written);
+          if (pixels >= 1 && pixels <= 20) block.step = pixels;
+          else refuse(entry, 'step is a number of pixels from 1 to 20.', 'Write for example step="2".');
+          break;
+        }
         case 'full': {
           const number = Number(written);
           if (value) {
@@ -474,6 +544,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     return good ? block : null;
   };
 
+  const needsChoice: { tag: Tag; items: string }[] = [];
+  const selectable = new Set<string>();
+  const readSelects = (written: Attribute | undefined): Selects | null | undefined => {
+    if (!written) return undefined;
+    const value = written.value ?? 'none';
+    if (value === 'first' || value === 'none') return value;
+    report(written, `selects="${value}" is not known.`, 'It can be first or none: whether the first entry is chosen in the beginning.');
+    return null;
+  };
   const start = (tag: Tag): Omit<Open, 'tag' | 'children' | 'nodes'> | null => {
     const given = new Map<string, Attribute>();
     const part = tag.name === 'part' ? currentName('part', tag.attributes.find((entry) => entry.name === 'name')?.value ?? '', api) : null;
@@ -532,9 +611,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(
           place,
           partRules ? `"${part}" does not belong in ${name}.html.` : `"${part}" is drawn by Orbis and cannot be placed.`,
-          partRules
-            ? `It can be used in ${partRules.in.map((entry) => `${entry}.html`).join(', ')}.`
-            : `Change how it looks in the css file with [part="${part}"].`,
+          partRules ? `It can be used in ${filesOf(partRules.in)}.` : `Change how it looks in the css file with [part="${part}"].`,
         );
         return null;
       }
@@ -543,7 +620,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(place, `"${part}" stands for one entry of a list.`, `Put it inside <repeat items="${partRules.within}">.`);
         return null;
       }
-      if (partRules.once && (usedParts.has(part) || inside)) {
+      const once = partRules.once || (part === 'search.field' && !page);
+      if (once && (usedParts.has(part) || inside)) {
         report(place, `"${part}" can only be there once.`, 'Remove the others.');
         return null;
       }
@@ -563,40 +641,64 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       usedParts.add(part);
       let action: ActionName | undefined;
       let target: Text | undefined;
-      const entry = part !== 'button' && openable.includes(inside ?? '');
+      const inFrame = page !== null || name === 'window';
+      const entry = part !== 'button' && !inFrame && openable.includes(inside ?? '');
       if (entry && (given.has('action') || given.has('target'))) {
         report(given.get('action') ?? given.get('target') ?? tag, `Here "${part}" opens its entry of the list.`, 'Remove action and target.');
         return null;
       }
       const opens = partRules.opens;
-      if (partRules.attributes?.includes('action') && !entry && !(opens && !given.has('action') && !given.has('target'))) {
+      const plain = opens || part === 'list.item';
+      if (part === 'list.item' && !selecting() && !given.has('action') && given.has('target'))
+        report(given.get('target') ?? tag, 'target needs an action.', 'Add action="...".');
+      if (partRules.attributes?.includes('action') && !entry && !(plain && !given.has('action') && !given.has('target'))) {
         const written = given.get('action');
         if (written?.value) written.value = currentName('action', written.value, api);
-        const chosen = choice('action', sequence ? sessionActions : (Object.keys(actions) as ActionName[]));
+        const chosen = choice('action', sequence ? sessionActions : (Object.keys(actions) as ActionName[]).filter((entry) => worksIn(entry, name)));
         if (!chosen) return null;
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        const app = (kind === 'app' && (name === 'menu.app' || appLists.includes(inside ?? ''))) || (kind === 'link' && inside === 'links');
+        const app = Boolean(kind && ((kind === 'app' && name === 'menu.app') || targetLists[kind]?.includes(inside ?? '')));
         if (chosen === 'open-page') opensPages = true;
+        if (part === 'checkbox' && chosen !== 'set-view' && chosen !== 'toggle-part') {
+          report(written ?? tag, `A tick box cannot do "${chosen}".`, 'It takes set-view or toggle-part. Use a button for the rest.');
+          return null;
+        }
         if (kind && !to?.value && !app) {
           report(
             written ?? tag,
             `"${chosen}" needs target="...".`,
             kind === 'app'
               ? 'Write the id of the app, or use it inside <repeat items="apps">.'
-              : kind === 'link'
-                ? 'Use it inside <repeat items="links">.'
-                : 'Write a page such as target="store".',
+              : kind === 'link' || kind === 'server'
+                ? `Use it inside <repeat items="${targetLists[kind]?.[0]}">.`
+                : kind === 'view'
+                  ? 'Write a name of your own such as target="classic", or "default".'
+                  : kind === 'part'
+                    ? 'Write target="page.side".'
+                    : 'Write a page such as target="store".',
           );
           return null;
         }
         if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
-        if (kind === 'link' && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
+        if ((kind === 'link' || kind === 'server') && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
         else if (kind && to?.value) {
           if (kind === 'app') {
             if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {
               report(to, `"${to.value}" is not the id of an app.`, 'Write it as the store shows it in the address, for example "jellyfin:runtipi".');
+              return null;
+            }
+            target = [to.value];
+          } else if (kind === 'view') {
+            if (!/^[a-z][a-z0-9-]{0,39}$/.test(to.value)) {
+              report(to, `"${to.value}" cannot be the name of a view.`, 'Use small letters, digits and hyphens, for example "classic".');
+              return null;
+            }
+            target = [to.value];
+          } else if (kind === 'part') {
+            if (!(togglable as readonly string[]).includes(to.value)) {
+              report(to, `"${to.value}" cannot be hidden this way.`, `It can be ${togglable.join(', ')}.`);
               return null;
             }
             target = [to.value];
@@ -611,6 +713,29 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             target = [known];
           }
         }
+      }
+      let of: string | undefined;
+      let by: (typeof choosers)[number] | undefined;
+      if (page && (part === 'search.field' || part === 'select')) {
+        if (part === 'select') {
+          const found = choice('by', choosers);
+          if (!found) return null;
+          by = found;
+        }
+        if (by !== 'server') {
+          const items = choice('for', Object.keys(lists));
+          if (!items) return null;
+          if (by === 'category' && !Object.hasOwn(lists[items]?.fields ?? {}, 'category')) {
+            report(given.get('for') ?? tag, `The entries of "${items}" have no category.`, 'Use a list of apps.');
+            return null;
+          }
+          of = items;
+        } else if (given.has('for')) report(given.get('for') ?? tag, 'The choice of a server counts for the whole page.', 'Remove for.');
+      } else if (given.has('for') && !page) report(given.get('for') ?? tag, 'for belongs in the template of a page.', 'Remove it.');
+      const folds = given.get('folds')?.value;
+      if (given.has('folds') && !/^[a-z][a-z0-9-]{0,39}$/.test(folds ?? '')) {
+        report(given.get('folds') ?? tag, 'folds needs a name of your own.', 'Write for example folds="tasks".');
+        return null;
       }
       let value: string | undefined;
       if (part === 'progress') {
@@ -639,7 +764,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const { shown, ...block } = read;
       value ??= shown;
       return {
-        control: Boolean(partRules.control),
+        control: Boolean(partRules.control) || (part === 'list.item' && Boolean(action) && !selecting()),
         ...(opens && !action && { opens }),
         panel: part === 'menu' || part === 'start.flyout',
         progress: part === 'progress',
@@ -652,6 +777,9 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           ...(target && { target }),
           ...(value && { value }),
           ...(Object.keys(block).length && { block }),
+          ...(of && { of }),
+          ...(by && { by }),
+          ...(folds && { folds }),
           children,
         }),
       };
@@ -763,7 +891,164 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(most ?? tag, `limit is a whole number from 1 to ${limits.listEntries}.`, 'Write for example limit="6".');
         return null;
       }
-      return { control: false, repeat: items, finish: (children) => ({ type: 'repeat', items, ...(limit && { limit }), ...common, children }) };
+      const selects = readSelects(given.get('selects'));
+      if (selects === null) return null;
+      return {
+        control: false,
+        repeat: items,
+        selects: Boolean(selects),
+        finish: (children) => ({ type: 'repeat', items, ...(limit && { limit }), ...(selects && { selects }), ...common, children }),
+      };
+    }
+
+    if (['tabs', 'tab', 'table', 'column', 'chosen'].includes(tag.name) && !page) {
+      report(tag, `<${tag.name}> belongs in the template of a page.`, 'Use it in page.<name>.html.');
+      return null;
+    }
+    if (tag.name === 'tabs') {
+      if (stack.some(({ tabs, repeat }) => tabs || repeat)) {
+        report(tag, 'Tabs cannot stand inside other tabs or a list.', 'Move them out of it.');
+        return null;
+      }
+      const id = tabRows++;
+      const tabs = { count: 0 };
+      return {
+        control: false,
+        tabs,
+        finish: (children) => {
+          const only = children.filter((child) => child.type === 'tab');
+          if (!only.length) report(tag, 'These tabs are empty.', 'Put <tab label="...">...</tab> inside.');
+          else if (only.length < children.length) report(tag, 'Only <tab> can stand directly inside <tabs>.', 'Move the rest into a tab.');
+          return only.length ? { type: 'tabs', id, ...(given.has('side') && { side: true as const }), ...common, children: only } : null;
+        },
+      };
+    }
+    if (tag.name === 'tab') {
+      if (!stack.at(-1)?.tabs) {
+        report(tag, '<tab> belongs directly inside <tabs>.', 'Write <tabs><tab label="...">...</tab></tabs>.');
+        return null;
+      }
+      const label = given.get('label');
+      if (!label?.value?.trim()) {
+        report(label ?? tag, 'A tab needs its name.', 'Add label="...".');
+        return null;
+      }
+      const icon = given.get('icon') && checkImage({ ...(given.get('icon') as Attribute) });
+      const categories = (given.get('category')?.value ?? '').split(/\s+/).filter(Boolean);
+      for (const category of categories) {
+        const near = suggest(category, Object.keys(modules));
+        if (!Object.hasOwn(modules, category) || modules[category as ModuleName].page !== page)
+          report(
+            given.get('category') ?? tag,
+            `This page has no category "${category}".`,
+            near ? `Did you mean "${near}"?` : 'See the list of modules.',
+          );
+        else if (usedCategories.has(category)) report(given.get('category') ?? tag, `Two tabs stand for "${category}".`, 'Remove it from one.');
+        usedCategories.add(category);
+      }
+      const words = readText(label.value, label);
+      return {
+        control: false,
+        finish: (children) => ({
+          type: 'tab',
+          label: words,
+          ...(icon && { icon }),
+          ...(categories.length && { categories }),
+          ...common,
+          children,
+        }),
+      };
+    }
+    if (tag.name === 'table') {
+      if (stack.some(({ repeat }) => repeat) || inButton()) {
+        report(tag, 'A table cannot stand inside a list or a button.', 'Move it out of it.');
+        return null;
+      }
+      const items = choice('items', Object.keys(lists));
+      const order = choice('order', ['up', 'down'] as const, false);
+      const selects = readSelects(given.get('selects'));
+      if (!items || order === null || selects === null) return null;
+      const sort = given.get('sort')?.value;
+      if (sort && !checkValue(sort, given.get('sort') ?? tag, items)) return null;
+      let action: ActionName | undefined;
+      if (given.has('action')) {
+        const possible = (Object.keys(actions) as ActionName[]).filter((entry) => targetLists[actions[entry].target ?? '']?.includes(items));
+        const found = possible.length ? choice('action', possible) : null;
+        if (!possible.length) report(given.get('action') ?? tag, `Nothing can be done with an entry of "${items}".`, 'Remove action.');
+        if (found) action = found;
+      }
+      const columns: TableColumn[] = [];
+      return {
+        control: false,
+        columns,
+        repeat: items,
+        finish: (children) => {
+          if (children.length) report(tag, 'Only <column> can stand inside <table>.', 'Write <column field="title" label="Name"/>.');
+          if (!columns.length) report(tag, 'This table has no columns.', 'Write <column field="title" label="Name"/>.');
+          return columns.length
+            ? {
+                type: 'table',
+                items,
+                columns,
+                ...(sort && { sort }),
+                ...(order === 'down' && { down: true as const }),
+                ...(selects && { selects }),
+                ...(action && { action }),
+                ...common,
+                children: [],
+              }
+            : null;
+        },
+      };
+    }
+    if (tag.name === 'column') {
+      const table = stack.at(-1);
+      const field = given.get('field');
+      const label = given.get('label');
+      if (!table?.columns || !table.repeat) {
+        report(tag, '<column> belongs directly inside <table>.', 'Write <table items="apps"><column field="title" label="Name"/></table>.');
+        return null;
+      }
+      if (!field?.value || !label) {
+        report(tag, 'A column needs field="..." and label="...".', 'Write <column field="title" label="Name"/>.');
+        return null;
+      }
+      const found = checkValue(field.value, field, table.repeat);
+      if (!found) return null;
+      const type = typeOf(found, table.repeat);
+      if (type === 'image' || type === 'series') {
+        report(field, `A column cannot show "${found}".`, 'Use a field with words or a number. A picture goes into icon="{icon}".');
+        return null;
+      }
+      const as = given.get('as') && readWriting(given.get('as')?.value ?? '', type, given.get('as') ?? tag);
+      const picture = given.get('icon');
+      const icon = picture && single(picture.value ?? '');
+      if (picture && (!icon || typeOf(icon, table.repeat) !== 'image')) {
+        report(picture, 'The icon of a column is a picture of its entry.', 'Write icon="{icon}".');
+        return null;
+      }
+      table.columns.push({ field: found, label: readText(label.value ?? '', label), ...(icon && { icon }), ...(as && { as }) });
+      return { control: false, finish: () => null };
+    }
+    if (tag.name === 'chosen') {
+      if (stack.some(({ repeat }) => repeat)) {
+        report(tag, '<chosen> cannot stand inside a list.', 'Move it out of it.');
+        return null;
+      }
+      const items = choice('items', Object.keys(lists));
+      if (!items) return null;
+      const [not, always] = [given.get('not'), given.get('always')];
+      if (not && always) {
+        report(not, '<chosen> is there without a choice, or always.', 'Remove not or always.');
+        return null;
+      }
+      needsChoice.push({ tag, items });
+      const when = not ? 'none' : always ? 'always' : 'some';
+      return {
+        control: false,
+        ...(!not && { repeat: items, single: true }),
+        finish: (children) => ({ type: 'chosen', items, when, ...common, children }),
+      };
     }
 
     if (tag.name === 'scene') {
@@ -836,7 +1121,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       report(
         tag,
         `<${tag.name}> is not allowed.`,
-        own(replacements, tag.name) ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat, scene or if.`),
+        own(replacements, tag.name) ??
+          (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat, scene, if, tabs, table or chosen.`),
       );
       return null;
     }
@@ -861,7 +1147,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     if (node) (stack.at(-1)?.children ?? top).push(node);
     if (open.opens && node && !holdsPart(open.children, open.opens))
       report(open.tag, 'Nothing happens here when somebody presses it.', `Give it action="...", or put <part name="${open.opens}"> inside it.`);
-    if (open.repeat && count - open.nodes > limits.repeatNodes)
+    if (open.repeat && !open.single && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
     if (open.control && !open.named && node?.type === 'part' && !node.block?.label && !hasText(node.children))
       report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
@@ -894,7 +1180,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       }
       const started = start(tag);
       const open: Open = { tag, children: [], nodes: count, ...(started ?? { control: false, finish: () => null }) };
-      const empty = tag.name === 'img' || tag.name === 'module' || tag.name === 'slot';
+      const empty = tag.name === 'column' || tag.name === 'img' || tag.name === 'module' || tag.name === 'slot';
       if (tag.closed || tag.name === 'img') finish(open);
       else {
         stack.push(open);
@@ -925,6 +1211,16 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     finish(open);
   }
 
+  const note = (nodes: readonly TemplateNode[]) => {
+    for (const node of nodes) {
+      if ((node.type === 'repeat' || node.type === 'table') && node.selects) selectable.add(node.items);
+      if ('children' in node) note(node.children);
+    }
+  };
+  note(top);
+  for (const { tag, items } of needsChoice)
+    if (!selectable.has(items))
+      report(tag, `Nothing here lets somebody choose one of "${items}".`, `Add selects to <repeat items="${items}"> or <table items="${items}">.`);
   const end = { line: source.split('\n').length, column: 1 };
   for (const slot of Object.keys(slots) as SlotName[])
     if (slots[slot].required && (slots[slot].in as readonly string[]).includes(name) && !usedSlots.has(slot))
@@ -975,11 +1271,18 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   return result();
 }
 
+const worksIn = (action: ActionName, name: TemplateName) => {
+  const info: { target: string | null; in?: readonly TemplateName[] } = actions[action];
+  return !info.in || info.in.includes(name);
+};
+
 const actionsIn = (nodes: readonly TemplateNode[]): string[] =>
   nodes.flatMap((node) => ('children' in node ? [...(node.type === 'part' && node.action ? [node.action] : []), ...actionsIn(node.children)] : []));
 
 const holdsPart = (nodes: readonly TemplateNode[], name: PartName): boolean =>
-  nodes.some((node) => (node.type === 'part' && node.name === name) || (node.type === 'if' && holdsPart(node.children, name)));
+  nodes.some(
+    (node) => (node.type === 'part' && node.name === name) || ((node.type === 'if' || node.type === 'chosen') && holdsPart(node.children, name)),
+  );
 
 function hasText(nodes: readonly TemplateNode[]): boolean {
   return nodes.some((node) => {

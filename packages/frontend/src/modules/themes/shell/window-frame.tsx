@@ -2,7 +2,7 @@ import { resolveTemplate } from '@runtipi/common/schemas/template-view';
 import type { WindowBar } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { IconArrowLeft, IconArrowRight, IconRefresh, type Icon as Drawing } from '@tabler/icons-react';
-import { useCallback, useContext, useSyncExternalStore, type ComponentType, type ReactNode } from 'react';
+import { useContext, useState, type ComponentType, type ReactNode } from 'react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,28 +16,27 @@ import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/templ
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
-import { pageCategories, pageDetails, pageIds } from '../workspace/page-registry';
-import { stackId, type PageWindow } from '../workspace/page-workspace';
+import { pageDetails, pageIds } from '../workspace/page-registry';
+import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
+import { useWindowPlace, useWindowSteps } from '../workspace/window-steps';
+import { AddressField, placeOf, useAddresses, type Typed } from './address-field';
+import { drawBarPart, MenuRow } from './bar-parts';
 import { createPictures, SmallPictures, type Icons } from './pictures';
 import { usesPart, usesSlot } from './shell-parts';
 import './shell.css';
 
 /** Where the page of a window is, and what it is doing. */
-function useWindowPage({ handle, page }: PageWindow) {
-  const state = useSyncExternalStore(
-    useCallback((listener: () => void) => handle.router.subscribe(listener), [handle]),
-    () => handle.router.state,
-  );
-  const categories = pageCategories[page];
-  const current = categories?.current(state.location);
-  const category = current ? categories?.list.find(({ id }) => id === current) : undefined;
+function useWindowPage(item: PageWindow, workspace: PageWorkspace) {
+  const { page, handle } = item;
+  const { category, loading } = useWindowPlace(item);
+  const steps = useWindowSteps(item, workspace);
   return {
     address: [pageDetails(page)?.label ?? page, ...(category ? [category.label] : [])].join(' › '),
     icon: category ? `${page}.${category.id}` : `page.${page}`,
-    loading: state.navigation.state !== 'idle' || state.revalidation === 'loading',
-    back: handle.keyAt(-1) === undefined ? undefined : () => void handle.router.navigate(-1),
-    forward: handle.keyAt(1) === undefined ? undefined : () => void handle.router.navigate(1),
+    loading,
+    back: steps['go-back'],
+    forward: steps['go-forward'],
     refresh: () => void handle.router.revalidate(),
   };
 }
@@ -134,6 +133,7 @@ export function createWindowFrame({
   const picture = createPictures(icons, asset);
   const named = usesPart(nodes, 'window.label');
   const asks = usesSlot(nodes, 'questions');
+  const writes = usesPart(nodes, 'window.address.field');
   const drawing = (name: string, Drawn: Drawing) => {
     const address = icons[name] && asset(icons[name].small);
     return address ? <img src={address} alt="" draggable={false} /> : <Drawn stroke={1.75} aria-hidden="true" />;
@@ -142,12 +142,31 @@ export function createWindowFrame({
   return function WindowFrame(props) {
     const { item, workspace, titleId, active, small, maximised, look, handle, body, question: asking } = props;
     const shows = (bar: WindowBar) => !look?.bars || look.bars.includes(bar);
-    const page = useWindowPage(item);
+    const page = useWindowPage(item, workspace);
     const { serverName } = useDesktopPreferences().preferences;
     const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
     const scope = useThemeScope(nodes, { values: { 'window.title': item.title, 'window.icon': icon, 'window.address': page.address } });
     const format = useFormat();
-    const { press, question } = useTemplateActions();
+    const { press, able, question } = useTemplateActions();
+    const [typed, type] = useState<Typed>(null);
+    const addresses = useAddresses(writes && active);
+    const goTo = (target: { path: string } | { app: string }) =>
+      'app' in target ? press({ action: 'open-app', target: target.app })?.() : void workspace.navigate(target.path);
+    const wanted = placeOf(addresses, typed);
+    const go = wanted
+      ? () => {
+          type(null);
+          goTo(wanted);
+        }
+      : undefined;
+    const standardTools = (
+      <>
+        <Tool label="Back" worded icon={drawing('window.back', IconArrowLeft)} press={page.back} />
+        <Tool label="Forward" icon={drawing('window.forward', IconArrowRight)} press={page.forward} />
+        <span part="toolbar.separator" />
+        <Tool label="Refresh" icon={drawing('window.refresh', IconRefresh)} press={page.refresh} />
+      </>
+    );
     const host: TemplateHost = {
       asset,
       picture,
@@ -196,31 +215,43 @@ export function createWindowFrame({
             );
           case 'window.menubar':
             return small || !shows('menubar') ? null : (
-              <div {...bar}>
-                <Menus {...props} page={page} />
-              </div>
+              <div {...bar}>{node.children.length ? <MenuRow>{children}</MenuRow> : <Menus {...props} page={page} />}</div>
             );
           case 'window.toolbar':
             return shows('toolbar') ? (
               <div {...bar} role="toolbar" aria-label={`${item.title} tools`}>
-                <Tool label="Back" worded icon={drawing('window.back', IconArrowLeft)} press={page.back} />
-                <Tool label="Forward" icon={drawing('window.forward', IconArrowRight)} press={page.forward} />
-                <span part="toolbar.separator" />
-                <Tool label="Refresh" icon={<IconRefresh stroke={1.75} aria-hidden="true" />} press={page.refresh} />
+                {node.children.length ? children : standardTools}
               </div>
             ) : null;
+          case 'menubar.item':
+          case 'toolbar.button':
+            return drawBarPart(
+              node,
+              host,
+              ({ press: action }) => {
+                if (!action) return null;
+                const run = action.action === 'go' ? go : press(action);
+                return run ? { run } : action.action === 'go' || able(action.action) ? { grey: true } : null;
+              },
+              () => topWindow() === stackId(item.key),
+            );
           case 'window.address':
             return small || !shows('address') ? null : (
               <div {...bar}>
                 <span part="window.address.icon" aria-hidden="true">
                   {picture(page.icon, '', [])}
                 </span>
-                <span part="window.address.label">{page.address}</span>
+                {writes ? children : <span part="window.address.label">{page.address}</span>}
               </div>
+            );
+          case 'window.address.field':
+            return (
+              <AddressField shown={page.address} typed={typed} type={type} rows={addresses} go={goTo} picture={picture} classes={node.classes} />
             );
           case 'window.status':
             return small || !shows('status') ? null : (
               <div {...bar}>
+                {children}
                 <span part="status.cell">{page.loading ? 'Loading' : item.unsaved ? 'Changes not saved' : 'Ready'}</span>
                 <span part="status.cell">{serverName}</span>
               </div>

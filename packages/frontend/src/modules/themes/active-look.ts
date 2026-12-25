@@ -1,5 +1,5 @@
 import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
-import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
+import type { SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { QuestionForm } from '@/components/ui/Dialog/question-form';
@@ -25,7 +25,7 @@ export type ThemeOfLook = {
   appearance: (personal: DesktopAppearance) => DesktopAppearance;
   /** Null is the plain background colour, undefined leaves the wallpaper of the account. */
   wallpaper?: string | null;
-  pages: Partial<Record<PageName, PageArrangement>>;
+  pages: Partial<Record<string, PageArrangement>>;
   /** Bars, icons and the start menu around the windows. Without it Orbis draws a plain taskbar. */
   shell?: ComponentType<ShellProps>;
   /** The title bar and everything else between the edge of a page window and its page. */

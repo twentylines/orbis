@@ -1,16 +1,33 @@
-import { createFormat, resolveTemplate, type ViewNode } from '@runtipi/common/schemas/template-view';
+import { createFormat, openTabs, resolveTemplate, type TemplateScope, type ViewAction, type ViewNode } from '@runtipi/common/schemas/template-view';
+import { actions, modules as contract, type ActionName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
-import { useEffect, useId, useMemo, useRef, type ReactNode } from 'react';
+import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
+import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/Button';
+import { DropdownMenuItem } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { usePageFrame } from '@/desktop/page-frame';
 import type { PageArrangement, PageArrangementProps, PageModule } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
-import { useTemplateActions } from '@/modules/widgets/template-actions';
+import { wholeModule } from '@/desktop/shown-modules';
+import { pageAddress, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
+import type { MenuLine } from '../shell/menu-lines';
+import { usesSlot, type Part } from '../shell/shell-parts';
+import { pageHost } from './page-parts';
+import { liveNames, usePageReadings } from './page-readings';
+import { usePageState } from './page-state';
+import { namesIn } from './template-names';
 import { useThemeScope } from './theme-scope';
 import './page-arrangement.css';
 
+const noRows: WidgetRow[] = [];
+const needsTarget = (action: string) => Boolean(actions[action as ActionName]?.target);
+const known = (values: Record<string, WidgetValue | undefined>) =>
+  Object.fromEntries(Object.entries(values).filter((entry): entry is [string, WidgetValue] => entry[1] !== undefined));
 type Placement = Extract<TemplateNode, { type: 'module' | 'slot' }>;
 
 const placements = (nodes: readonly (TemplateNode | ViewNode)[]): Placement[] =>
@@ -25,55 +42,140 @@ export function useFormat() {
   return useMemo(() => createFormat({ hour12: timeFormat === '12h' }), [timeFormat]);
 }
 
-/** Turns the checked template of a page into its arrangement. `asset` finds the files of the theme. */
-export function createPageArrangement(page: string, nodes: readonly TemplateNode[], asset: TemplateHost['asset']): PageArrangement {
+const covered = (nodes: readonly TemplateNode[]): string[] =>
+  nodes.flatMap((node) => ('children' in node ? [...(node.type === 'tab' ? (node.categories ?? []) : []), ...covered(node.children)] : []));
+const inWholeBefore = (names: ReadonlySet<string>) => [...names].filter((name) => name.endsWith('.live') || name === 'cores');
+
+/** Turns the checked template of a page, or of one of its categories, into its arrangement. `asset` finds the files of the theme. */
+export function createPageArrangement(
+  name: string,
+  nodes: readonly TemplateNode[],
+  asset: TemplateHost['asset'],
+  picture?: TemplateHost['picture'],
+): PageArrangement {
+  const [page = ''] = name.split('.');
   const inside = new Set(placements(nodes).flatMap((node) => (node.type === 'module' && !node.as ? [node.name] : [])));
+  const tabbed = new Set(covered(nodes));
+  const lively = inWholeBefore(namesIn(nodes));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
-  function View({ modules, current, open }: PageArrangementProps) {
+  function View({ modules, current, open, about }: PageArrangementProps) {
     const root = useRef<HTMLDivElement>(null);
-    const scope = useThemeScope(nodes);
+    const place = usePageFrame()?.place;
+    const navigate = useNavigate();
+    const controls = usePageState(name, nodes, current);
+    const { state, view: chosenView, hidden } = controls;
+    const opened = useMemo(() => openTabs(nodes, state), [nodes, state]);
+    const names = useMemo(() => new Set([...namesIn(opened), ...lively]), [opened]);
+    const categories = useMemo(
+      () =>
+        modules
+          .filter(({ id, available, disabled }) => available && !disabled && Object.hasOwn(contract, `${page}.${id}`))
+          .map(({ id, label, description }) => ({
+            id: `category:${page}.${id}`,
+            title: label,
+            icon: `${page}.${id}`,
+            ...(description && { detail: description }),
+          })),
+      [modules],
+    );
+    const base = useThemeScope(opened, { values: { 'page.view': chosenView }, lists: { categories }, elsewhere: liveNames });
+    const live = usePageReadings(names, base.lists.apps ?? noRows);
+    const scope: TemplateScope = {
+      ...base,
+      values: { ...base.values, ...known(live.values) },
+      lists: { ...base.lists, ...live.lists },
+      readings: live.readings,
+      page: state,
+    };
     const format = useFormat();
-    const { press, question } = useTemplateActions();
+    const { press, able, question } = useTemplateActions();
+    const pressHere = ({ action, target, waits }: ViewAction) => {
+      if (waits && needsTarget(action)) return undefined;
+      if (action === 'set-view' && target) return () => controls.setView(target);
+      if (action === 'toggle-part' && target) return () => controls.togglePart(target);
+      return press({ action, ...(target && { target }) });
+    };
+    const lineOf = (node: Part): MenuLine | null => {
+      if (!node.press) return null;
+      const { action, target } = node.press;
+      const run = pressHere(node.press);
+      if (!run) return able(action) ? { grey: true } : null;
+      if (action === 'set-view')
+        return { run: node.name === 'checkbox' && chosenView === target ? () => controls.setView('default') : run, ticked: chosenView === target };
+      return { run, ...(action === 'toggle-part' && target && { ticked: !hidden.includes(target) }) };
+    };
     const view = resolveTemplate(nodes, scope, format);
     const available = modules.filter((module) => module.available);
+    const closed = new Set(placements(opened).flatMap((node) => (node.type === 'module' ? [node.name] : [])));
     const drawn = placements(view);
-    const there = new Set(drawn.flatMap((node) => (node.type === 'module' ? [node.name] : [])));
-    const rest = available.filter(({ id }) => !there.has(`${page}.${id}`));
+    const there = new Set([
+      ...drawn.flatMap((node) => (node.type === 'module' ? [node.name] : [])),
+      ...[...inside].filter((entry) => !closed.has(entry)),
+    ]);
+    const rest = available.filter(({ id }) => !there.has(`${page}.${id}`) && (about === undefined || id === about));
     const byName = new Map(available.map((module) => [`${page}.${module.id}`, module]));
-    const more = <More key="more" page={page} modules={rest} current={current} open={open} />;
-    const hasSlot = drawn.some((node) => node.type === 'slot' && node.name === 'more');
+    // The theme draws this category itself. What Orbis has beyond that opens as Orbis draws it.
+    const openRest =
+      open &&
+      ((id: string) => {
+        if (!tabbed.has(`${page}.${id}`) && about === undefined) return open(id);
+        const address = pageAddress(`${page}.${id}`);
+        void navigate(`${address}${address.includes('?') ? '&' : '?'}${wholeModule}=${id}`);
+      });
+    const more = <More key="more" page={page} modules={rest} current={current} open={openRest} />;
+    const lines =
+      openRest &&
+      rest.map(({ id, label, disabled }) => (
+        <DropdownMenuItem key={id} disabled={disabled} onSelect={() => openRest(id)}>
+          <span part="menu.item.label">{label}</span>
+        </DropdownMenuItem>
+      ));
+    const hasSlot = usesSlot(opened, 'more');
     useEffect(() => {
       if (!current) return;
       const target = root.current?.querySelector<HTMLElement>(`section[data-module="${CSS.escape(current)}"]`);
       target?.scrollIntoView({ block: 'start' });
       target?.focus({ preventScroll: true });
     }, [current]);
-    return (
-      <div ref={root} className="page-arrangement">
-        <TemplateView
-          nodes={view}
-          host={{
-            asset,
-            press,
-            module: ({ name, as, classes }) => {
-              const module = byName.get(name);
-              if (!module) return null;
-              return as && open ? (
-                <Entry module={module} view={as} open={open} classes={classes} />
-              ) : (
-                <Contents page={page} module={module} classes={classes} />
-              );
-            },
-            slot: () => more,
-          }}
-        />
+    useLayoutEffect(() => {
+      if (!place) return;
+      place.dataset.drawn = '';
+      return () => {
+        delete place.dataset.drawn;
+      };
+    }, [place]);
+    const host = pageHost(
+      {
+        asset,
+        picture,
+        press: pressHere,
+        grey: ({ action }) => able(action),
+        module: ({ name, as, classes }) => {
+          const module = byName.get(name);
+          if (!module) return null;
+          return as && open ? (
+            <Entry module={module} view={as} open={open} classes={classes} />
+          ) : (
+            <Contents page={page} module={module} classes={classes} />
+          );
+        },
+      },
+      controls,
+      scope.lists,
+      lineOf,
+      { slot: more, inMenu: lines },
+    );
+    const contents = (
+      <div ref={root} className="page-arrangement" data-page-template={name}>
+        <TemplateView nodes={view} host={host} />
         {hasSlot ? null : more}
         {question}
       </div>
     );
+    return place ? createPortal(contents, place) : contents;
   }
-  return { View, shows };
+  return { View, shows, covers: (id) => tabbed.has(`${page}.${id}`) };
 }
 
 function Entry({ module, view, open, classes }: { module: PageModule; view: string; open: (id: string) => void; classes?: string[] }) {

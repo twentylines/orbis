@@ -1,5 +1,5 @@
 import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
-import { menuTemplates, type PageName, type TemplateName } from '@runtipi/common/schemas/theme/registry';
+import { menuTemplates, type TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
@@ -18,7 +18,7 @@ export type ThemeFiles = {
 type Arrangement = {
   /** What it was made of. */
   text: string;
-  pages: Partial<Record<PageName, PageArrangement>>;
+  pages: Partial<Record<string, PageArrangement>>;
   /** Where its pictures are, which changes with the files of the theme. */
   source: { asset: (path: string) => string | undefined };
 };
@@ -59,7 +59,7 @@ const widgetIcons = ({ icons }: ThemeManifest) => Object.entries(icons ?? {}).fi
 function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | null) {
   const used = new Set<string>();
   for (const [, path] of css.matchAll(/orbis-asset:(assets\/[\w./-]+)/g)) if (path) used.add(path);
-  for (const [, path] of JSON.stringify(templates).matchAll(/"src":"(assets\/[\w./-]+)"/g)) if (path) used.add(path);
+  for (const [, path] of JSON.stringify(templates).matchAll(/"(?:src|icon)":"(assets\/[\w./-]+)"/g)) if (path) used.add(path);
   for (const { small, large } of widgetIcons(manifest).map(([, icon]) => icon)) used.add(small).add(large);
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const font = mergeTokens(manifest, scheme).light.font;
@@ -90,7 +90,7 @@ export async function loadTheme(
     signal: AbortSignal;
     complete: boolean;
     before?: Pick<LoadedTheme, 'arrangement' | 'chrome' | 'session'> | undefined;
-    onPageFailed: (page: PageName, error: unknown) => void;
+    onPageFailed: (page: string, error: unknown) => void;
     /** It is only drawn in a document of its own. */
     elsewhere?: boolean;
   },
@@ -130,10 +130,8 @@ export async function loadTheme(
   const presentation = { ...manifest.presentation, ...(on === 'desktop' ? {} : manifest[on]) };
   // A phone has no room for windows unless the theme says how.
   const windows = (on === 'phone' ? manifest.phone.pages : presentation.pages) === 'window';
-  const arranged = Object.entries(templates).flatMap(([name, nodes]) =>
-    name.startsWith('page.') && nodes ? [[name.slice(5) as PageName, nodes] as const] : [],
-  );
-  const text = JSON.stringify(arranged);
+  const arranged = Object.entries(templates).flatMap(([name, nodes]) => (name.startsWith('page.') && nodes ? [[name.slice(5), nodes] as const] : []));
+  const text = JSON.stringify([arranged, arranged.length && manifest.icons]);
   let arrangement: Arrangement = { text, pages: {}, source: { asset } };
   // The same pages have to be the same components, or React would draw them anew and lose what somebody is typing.
   if (before?.arrangement.text === text) arrangement = before.arrangement;
@@ -144,7 +142,8 @@ export async function loadTheme(
       pages[page] = createThemePage(
         page,
         nodes,
-        (path) => source.asset(path),
+        (path) => source.asset(path) ?? files.assets[path],
+        manifest.icons,
         (error) => onPageFailed(page, error),
       );
   }

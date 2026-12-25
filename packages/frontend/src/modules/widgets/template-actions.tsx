@@ -12,6 +12,7 @@ import { useAppLauncher, useOpenApps } from '@/desktop/app-launcher';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import { openCommandSearch } from '@/desktop/command-search-event';
 import SearchAppActionDialog from '@/desktop/command-search-app-action';
+import { ClusterContext } from '@/desktop/cluster-context';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { copyText } from '@/lib/clipboard';
@@ -41,10 +42,27 @@ export const AskAppContext = createContext<((question: AppQuestion) => void) | n
 export const hasAppUpdate = ({ app, metadata }: InstalledApp) =>
   Number(app.version ?? 0) < Number(metadata?.latestVersion || 0) && app.ignoredVersion !== metadata.latestVersion;
 const isAppAction = (action: string): action is AppActionName => (appActions as readonly string[]).includes(action);
+const forOperators: ReadonlySet<string> = new Set([
+  'start-app',
+  'stop-app',
+  'restart-app',
+  'update-app',
+  'app-settings',
+  'uninstall-app',
+  'add-app',
+  'open-sentinel',
+]);
+/** What nothing but the shell or the window around it can do. */
+const shellOnly = (action: string) => action.startsWith('go-') || action.endsWith('-window') || action.includes('-windows');
 const settled = (status: string) => status === 'running' || status === 'stopped';
 
 /** What the buttons of a template do. `question` has to stand on the page, because apps are only started and stopped after asking. */
-export function useTemplateActions(given?: ShellActions): { press: (action: ViewAction) => (() => void) | undefined; question: ReactNode } {
+export function useTemplateActions(given?: ShellActions): {
+  press: (action: ViewAction) => (() => void) | undefined;
+  /** Whether this account can do it at all, if not right now. */
+  able: (action: string) => boolean;
+  question: ReactNode;
+} {
   const navigate = useNavigate();
   const client = useQueryClient();
   const openApp = useAppLauncher();
@@ -57,6 +75,7 @@ export function useTemplateActions(given?: ShellActions): { press: (action: View
   const outer = useContext(AskAppContext);
   const [asked, askHere] = useState<AppQuestion>();
   const { workspace } = preferences;
+  const servers = useContext(ClusterContext)?.data?.servers;
   const press = useMemo(() => {
     // An app may be written with its store or without it.
     const match = (target: string, installed?: InstalledApp[]) =>
@@ -162,7 +181,7 @@ export function useTemplateActions(given?: ShellActions): { press: (action: View
       if (link) window.open(link.url, '_blank', 'noopener,noreferrer');
     };
     return ({ action, target: written = '' }: ViewAction) => {
-      const target = written.replace(/^(?:app|link):/, '');
+      const target = written.replace(/^(?:app|link|page|category|server):/, '');
       if (isAppAction(action)) return possible(action, target) ? () => void run(action, target).catch(failed) : undefined;
       switch (action) {
         case 'open-page':
@@ -175,6 +194,11 @@ export function useTemplateActions(given?: ShellActions): { press: (action: View
           return user.operator ? () => navigate('/apps/create') : undefined;
         case 'add-link':
           return outer ? () => outer({ kind: 'add-link' }) : () => navigate('/apps');
+        case 'open-server': {
+          const server = servers?.find(({ id }) => id === target);
+          if (server?.local) return () => navigate(pageAddress('home'));
+          return server?.url ? () => window.open(server.url, '_blank', 'noopener,noreferrer') : undefined;
+        }
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
@@ -187,9 +211,11 @@ export function useTemplateActions(given?: ShellActions): { press: (action: View
           return shell[action as ActionName];
       }
     };
-  }, [access, client, navigate, openApp, openAs, opened, outer, resolvedMode, shell, update, user.operator, userSettings, workspace]);
+  }, [access, client, navigate, openApp, openAs, opened, outer, resolvedMode, shell, update, user.operator, userSettings, workspace, servers]);
+  const able = (action: string) => !(forOperators.has(action) && !user.operator) && (!shellOnly(action) || Object.hasOwn(shell, action));
   return {
     press,
+    able,
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (
         <SearchAppActionDialog

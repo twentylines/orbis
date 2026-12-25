@@ -1,4 +1,3 @@
-import type { PageName } from '@runtipi/common/schemas/theme/registry';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
@@ -20,7 +19,7 @@ let finish: (() => void) | undefined;
 let trial: AbortController | undefined;
 type Named = ThemeChoice & { look: LookAddress };
 
-const failedPage = (page: PageName, error: unknown) => {
+const failedPage = (page: string, error: unknown) => {
   console.error(`The page ${page} of this theme broke, so Orbis arranges it.`, error);
   const look = currentLook();
   if (!look?.theme) return;

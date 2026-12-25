@@ -16,6 +16,7 @@ import { useLook } from '../active-look';
 import { pageDetails } from './page-registry';
 import { stackId, windowName, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
 import { windowActionsOf } from './workspace-actions';
+import { useWindowSteps } from './window-steps';
 import { WindowTitleContext } from './window-title';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from './window-parts';
 import { firstWindowDepth, topWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
@@ -105,6 +106,7 @@ export const PageWindow = memo(function PageWindow({
   const [question] = useState(newQuestion);
   const lastFocus = useRef<HTMLElement | null>(null);
   const [wide, setWide] = useState(true);
+  const [place, setPlace] = useState<HTMLElement | null>(null);
   const [saved, setSaved] = useState(() => {
     const first = firstBounds(area, item.order, category !== undefined, own);
     return item.bounds ? { ...item.bounds, ...(own?.fixed && { width: first.width, height: first.height }) } : first;
@@ -151,7 +153,7 @@ export const PageWindow = memo(function PageWindow({
   // biome-ignore lint/correctness/useExhaustiveDependencies: The workspace keeps the title of a window itself.
   const drafts = useMemo(() => workspace.drafts(id, title), [workspace, id]);
   const inUse = useCallback(() => topWindow() === stackId(id), [id]);
-  const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse }), [wide, categories, category, inUse]);
+  const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse, place }), [wide, categories, category, inUse, place]);
   const Frame = look?.theme?.window ?? PlainFrame;
   const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question };
 
@@ -159,9 +161,10 @@ export const PageWindow = memo(function PageWindow({
   const outer = useContext(ShellActionsContext);
   const { maximised: filled } = item;
   const fixed = Boolean(own?.fixed);
+  const steps = useWindowSteps(item, workspace);
   const actions = useMemo(
-    () => ({ ...outer, ...windowActionsOf({ key: id, minimised, maximised: filled }, workspace, { small, fixed, client }) }),
-    [outer, id, minimised, filled, workspace, small, fixed, client],
+    () => ({ ...outer, ...steps, ...windowActionsOf({ key: id, minimised, maximised: filled }, workspace, { small, fixed, client }) }),
+    [outer, steps, id, minimised, filled, workspace, small, fixed, client],
   );
 
   return (
@@ -201,6 +204,7 @@ export const PageWindow = memo(function PageWindow({
         {createPortal(
           // biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the label is the control.
           <div
+            ref={setPlace}
             part="page"
             className="desktop-main"
             data-page={category ? `${page}.${category}` : page}

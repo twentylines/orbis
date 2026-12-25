@@ -24,14 +24,19 @@ export type PageArrangementProps = {
   current?: string | null;
   /** Shows one module alone. Without it modules only show where they stand. */
   open?: (id: string) => void;
+  /** The one module this page is about, when it is drawn for a category alone. */
+  about?: string;
 };
 /** The arrangement a theme gives one page. */
 export type PageArrangement = {
   View: ComponentType<PageArrangementProps>;
   /** Whether it shows the contents of this module itself instead of a way to open it. */
   shows: (id: string) => boolean;
+  /** Whether it has a place of its own for what the address of this module stands for. */
+  covers?: (id: string) => boolean;
 };
 
-export const PageArrangementsContext = createContext<Partial<Record<PageName, PageArrangement>>>({});
-/** Null in the look of Orbis: the page then draws its own arrangement. */
-export const usePageArrangement = (page: PageName): PageArrangement | null => useContext(PageArrangementsContext)[page] ?? null;
+export const PageArrangementsContext = createContext<Partial<Record<string, PageArrangement>>>({});
+/** By page, or by "settings.security" for one of its categories. Null in the look of Orbis: the page then draws its own arrangement. */
+export const usePageArrangement = (page: PageName | `${PageName}.${string}`): PageArrangement | null =>
+  useContext(PageArrangementsContext)[page] ?? null;

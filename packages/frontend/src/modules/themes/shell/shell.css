@@ -282,3 +282,60 @@ body:has(.theme-shell) .desktop-search-query {
   min-width: 32px;
   text-align: center;
 }
+:where([part~="menu.item.icon"], [part~="table.cell.icon"], [part~="toolbar.button.icon"], [part~="start.flyout"] [part~="start.item.icon"]) {
+  display: inline-block;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+:is([part~="menu.item.icon"], [part~="table.cell.icon"], [part~="toolbar.button.icon"], [part~="start.flyout"] [part~="start.item.icon"])
+  :is(img, svg) {
+  --app-logo-size: 100%;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+:where([part~="menu.item"][data-submenu])::after {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  content: "›";
+}
+.address-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+:where([part~="window.address"]) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+:where([part~="window.address.open"]) {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  padding: 0;
+}
+.address-list {
+  position: fixed;
+  z-index: 2000;
+  box-sizing: border-box;
+  overflow-y: auto;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+:where(.address-entry) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  cursor: default;
+}
+:where(.address-entry)[data-highlighted] {
+  color: var(--desktop-accent-ink, #fff);
+  background: var(--desktop-accent);
+}

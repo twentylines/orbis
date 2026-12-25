@@ -7,7 +7,7 @@ import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen'
 import { own } from '@/modules/widgets/template-view';
 import { pageCategories, pageDetails, pageIds } from '../workspace/page-registry';
 
-const places: WidgetRow[] = pageIds.flatMap((page) => {
+export const places: WidgetRow[] = pageIds.flatMap((page) => {
   const title = pageDetails(page)?.label;
   if (!title) return [];
   const categories = (pageCategories[page]?.list ?? []).map(({ id, label }) => ({

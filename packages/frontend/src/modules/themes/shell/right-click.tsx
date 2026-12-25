@@ -2,7 +2,6 @@ import { resolveTemplate } from '@runtipi/common/schemas/template-view';
 import { appActions, type ActionName, type menuTemplates } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
-import * as Menu from '@radix-ui/react-dropdown-menu';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -12,9 +11,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/compon
 import { useOpenedApps } from '@/desktop/app-launcher';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useTemplateActions, type ShellActions } from '@/modules/widgets/template-actions';
-import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
+import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { appRow, useThemeScope } from '../templates/theme-scope';
+import { drawMenuPart } from './menu-lines';
 import { SmallPictures } from './pictures';
 import type { Part } from './shell-parts';
 
@@ -218,44 +218,7 @@ function OpenMenu({
   const menuHost: TemplateHost = {
     ...host,
     press,
-    part: (node, children) => {
-      if (node.name === 'menu.separator') return <Menu.Separator part="menu.separator" className="dropdown-divider" {...own(node.classes)} />;
-      if (node.name !== 'menu.item') return undefined;
-      const inner = node.children.find((child) => child.type === 'part' && child.name === 'menu');
-      const marks = {
-        part: 'menu.item',
-        className: 'dropdown-item orbis-menu-item cursor-pointer',
-        'data-kind': node.block?.kind,
-        ...own(node.classes),
-      };
-      const off = node.block?.off === true;
-      if (inner && 'children' in inner)
-        return (
-          <Menu.Sub>
-            <Menu.SubTrigger {...marks} disabled={off}>
-              <TemplateView nodes={node.children.filter((child) => child !== inner)} host={menuHost} />
-            </Menu.SubTrigger>
-            <Menu.Portal>
-              <Menu.SubContent part="menu" className="orbis-dropdown-menu d-block" {...('classes' in inner ? own(inner.classes) : {})}>
-                <TemplateView nodes={inner.children} host={menuHost} />
-              </Menu.SubContent>
-            </Menu.Portal>
-          </Menu.Sub>
-        );
-      const act = run(node);
-      if (!act && !off) return null;
-      const ticked = node.block?.checked;
-      const shared = { ...marks, disabled: off || !act, onSelect: () => act?.() };
-      return ticked === undefined ? (
-        <Menu.Item {...shared} data-destructive={node.press?.action === 'uninstall-app' || undefined}>
-          {children}
-        </Menu.Item>
-      ) : (
-        <Menu.CheckboxItem {...shared} checked={ticked}>
-          {children}
-        </Menu.CheckboxItem>
-      );
-    },
+    part: (node, children) => drawMenuPart(node, children, menuHost, (line) => ({ run: run(line) })),
   };
   const lines: ReactNode = <TemplateView nodes={resolveTemplate(every, scope, format)} host={menuHost} />;
   return (

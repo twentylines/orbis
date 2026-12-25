@@ -140,8 +140,20 @@ function Line({ entries: read }: { entries: readonly ChartEntry[] }) {
     </svg>
   );
 }
+/** Every reading keeps its distance to the next, so the line moves to the left like the paper of a recorder. */
+function LiveLine({ entries, step }: { entries: readonly ChartEntry[]; step: number }) {
+  if (entries.length < 2) return null;
+  const width = (entries.length - 1) * step;
+  const points = entries.map(({ value }, at) => `${at * step},${point(100 - value)}`).join(' ');
+  return (
+    <svg className="block-live" style={{ width }} viewBox={`0 0 ${width} 100`} preserveAspectRatio="none" aria-hidden="true">
+      <polygon part="chart.area" points={`${points} ${width},100 0,100`} />
+      <polyline part="chart.line" points={points} fill="none" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
 function Chart({ block, own }: { block: DrawnBlock; own: Own }) {
-  const { kind = 'line', entries = [], labels, each, text, label, from } = block;
+  const { kind = 'line', entries = [], labels, each, text, label, from, step, moved } = block;
   return (
     <div
       part="chart"
@@ -152,12 +164,16 @@ function Chart({ block, own }: { block: DrawnBlock; own: Own }) {
       data-picked={entries.some(({ marked }) => marked) || undefined}
       role="img"
       aria-label={[label, text].filter(Boolean).join(': ')}
-      style={numbers({ '--orbis-from': from ?? 0, '--orbis-count': Math.max(1, entries.length) })}
+      style={numbers({ '--orbis-from': from ?? 0, '--orbis-count': Math.max(1, entries.length), '--orbis-step': moved })}
       {...own}
     >
       <div part="chart.plot">
         {kind === 'line' ? (
-          <Line entries={entries} />
+          step ? (
+            <LiveLine entries={entries} step={step} />
+          ) : (
+            <Line entries={entries} />
+          )
         ) : (
           entries.map(({ value, from: start, tone, marked }, at) => (
             <span
@@ -270,7 +286,7 @@ function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
 }
 
 /** Draws one block, or answers undefined for what is not one. */
-export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (() => void) | undefined): ReactNode | undefined {
+export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (() => void) | undefined, grey = false): ReactNode | undefined {
   const { name, block } = node;
   if (!block) return undefined;
   const shared = { 'data-kind': block.kind, 'data-level': block.tone, 'data-tint': block.tint, ...own };
@@ -319,13 +335,20 @@ export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (()
         </div>
       );
     case 'button': {
-      if (!press) return null;
+      if (!press && !grey) return null;
       const icon = block.icon ? (
         <span part="button.icon" aria-hidden="true">
           <WidgetPicture name={block.icon} small />
         </span>
       ) : null;
-      const pressed = { type: 'button', part: 'button', 'data-action': node.press?.action, ...shared, onClick: press } as const;
+      const pressed = {
+        type: 'button',
+        part: 'button',
+        'data-action': node.press?.action,
+        ...shared,
+        onClick: press,
+        ...(grey && { disabled: true }),
+      } as const;
       return block.kind === 'round' ? (
         <button {...pressed} aria-label={block.label}>
           {icon}
