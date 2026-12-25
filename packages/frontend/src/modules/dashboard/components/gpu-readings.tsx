@@ -50,37 +50,45 @@ export function GpuReadings({
           const utilisation = gpu.utilizationPercent;
           const reported = utilisation !== null && Number.isFinite(utilisation) && utilisation >= 0 && utilisation <= 100;
           const memory = usagePercent(gpu.memoryUsedBytes, gpu.memoryTotalBytes);
+          const showsMemory = !compact && gpu.memoryUsedBytes !== null;
           return (
             <article className="monitor-gpu-card" key={gpu.id}>
               <header>
-                <span className="monitor-resource-eyebrow">GPU {index}</span>
+                <span className="monitor-resource-eyebrow">GPU {index + 1}</span>
                 <h3>{gpu.label}</h3>
                 {compact ? null : <p>{[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}</p>}
               </header>
-              <dl className="monitor-resource-facts">
-                <div>
-                  <dt>Utilisation</dt>
-                  <dd>{reported ? `${utilisation.toFixed(1)}%` : 'Not reported'}</dd>
-                </div>
-                {compact ? null : (
-                  <div>
-                    <dt>GPU memory</dt>
-                    <dd>
-                      {gpu.memoryUsedBytes === null ? 'Not reported' : `${statusBytes(gpu.memoryUsedBytes)} / ${statusBytes(gpu.memoryTotalBytes)}`}
-                    </dd>
-                  </div>
-                )}
-              </dl>
+              {reported || showsMemory ? (
+                <dl className="monitor-resource-facts">
+                  {reported ? (
+                    <div>
+                      <dt>Utilisation</dt>
+                      <dd>{utilisation.toFixed(1)}%</dd>
+                    </div>
+                  ) : null}
+                  {showsMemory ? (
+                    <div>
+                      <dt>GPU memory</dt>
+                      <dd>{`${statusBytes(gpu.memoryUsedBytes)} / ${statusBytes(gpu.memoryTotalBytes)}`}</dd>
+                    </div>
+                  ) : null}
+                </dl>
+              ) : null}
+              {!compact && gpu.note ? <p className="monitor-resource-note">{gpu.note}</p> : null}
               {renderLiveChart?.(gpu)}
               {reported && !renderLiveChart ? <meter min={0} max={100} value={utilisation} aria-label={`${gpu.label} utilisation`} /> : null}
-              {!compact && memory !== null ? <meter min={0} max={100} value={memory} aria-label={`${gpu.label} memory usage`} /> : null}
+              {!compact && memory !== null ? (
+                <div className="workspace-meter" aria-hidden="true">
+                  <span style={{ width: `${memory}%` }} />
+                </div>
+              ) : null}
             </article>
           );
         })}
       </div>
       {gpus.length ? (
         compact ? null : (
-          <p className="monitor-resource-note">Utilisation and GPU memory depend on driver support. Unreported metrics are not treated as zero.</p>
+          <p className="monitor-resource-note">Utilisation and GPU memory are shown when the driver reports them.</p>
         )
       ) : (
         <p className="monitor-resource-empty">

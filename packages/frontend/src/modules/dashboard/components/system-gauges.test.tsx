@@ -55,13 +55,15 @@ test('Home hides unavailable GPU utilisation but retains a reported idle GPU alo
   expect(html).toContain('/monitor?section=performance&amp;metric=gpu');
 });
 
-test('multiple reporting GPUs have separate, correctly valued system dials', () => {
+test('multiple reporting GPUs keep the numbers they have in Monitor, also when one gives no reading', () => {
   const html = render(undefined, [
-    { id: 'card0', label: 'GPU 0', utilizationPercent: 18.2 },
-    { id: 'card1', label: 'GPU 1', utilizationPercent: 99 },
+    { id: 'card0', label: 'card0', utilizationPercent: 18.2 },
+    { id: 'card1', label: 'card1', utilizationPercent: null },
+    { id: 'card2', label: 'card2', utilizationPercent: 99 },
   ]);
   expect(html).toContain('GPU 1, 18.2 percent');
-  expect(html).toContain('GPU 2, 99.0 percent, high');
+  expect(html).not.toContain('GPU 2');
+  expect(html).toContain('GPU 3, 99.0 percent, high');
 });
 
 test('a simulated preview reading is identified in the accessible GPU label', () => {

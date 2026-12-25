@@ -113,7 +113,7 @@ test('preload script matches the detected i18next translation URL, drops unknown
   const ciMode = runPreloadScript(script, { pathname: '/dashboard', search: '?lng=cimode', htmlLang: 'en' });
   expect(ciMode.some((link) => link.href.includes('/api/i18n/'))).toBe(false);
 
-  for (const path of ['/login', '/register', '/reset-password', '/playground', '/recovery', '/recovery/']) {
+  for (const path of ['/login', '/register', '/reset-password', '/recovery', '/recovery/']) {
     const links = runPreloadScript(script, { pathname: path, htmlLang: 'en' });
     expect(links.some((link) => link.href.startsWith('/assets/'))).toBe(false);
   }

@@ -14,12 +14,13 @@ import { useTranslation } from 'react-i18next';
 interface IProps {
   anchor: RefObject<HTMLElement | null>;
   menuItem: RefObject<HTMLElement | null>;
-  info: AppInfo;
+  info: Pick<AppInfo, 'urn' | 'name'>;
+  run?: (removeBackups: boolean) => void;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IProps) => {
+export const UninstallDialog = ({ anchor, menuItem, info, run, isOpen, onClose }: IProps) => {
   const { t } = useTranslation();
   const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
@@ -69,7 +70,14 @@ export const UninstallDialog = ({ anchor, menuItem, info, isOpen, onClose }: IPr
           <Button type="button" data-confirmation-cancel variant="outline" onClick={closeDialog}>
             {t('CANCEL')}
           </Button>
-          <Button onClick={() => uninstallMutation.mutate({ path: { urn: info.urn }, body: { removeBackups: shouldRemoveBackups } })} intent="danger">
+          <Button
+            onClick={() => {
+              if (!run) return uninstallMutation.mutate({ path: { urn: info.urn }, body: { removeBackups: shouldRemoveBackups } });
+              closeDialog();
+              run(shouldRemoveBackups);
+            }}
+            intent="danger"
+          >
             {t('APP_UNINSTALL_FORM_SUBMIT')}
           </Button>
         </DialogFooter>

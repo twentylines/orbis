@@ -78,6 +78,18 @@ export class AppJobStore {
     if (value && value.appUrn !== appUrn) throw jobStoreError();
     return value;
   }
+  /** The latest operation of every app. One that cannot be read keeps its app held for a review. */
+  async list(): Promise<AppJobRecord[]> {
+    const directory = await this.directory(false);
+    if (!directory) return [];
+    const names = (await fs.readdir(directory)).filter((name) => /^app-[a-f0-9]{64}\.json$/.test(name));
+    const latest = async (name: string) => {
+      const current = await this.readFile(directory, path.join(directory, name));
+      return current && this.read(current.requestId);
+    };
+    const records = await Promise.all(names.map((name) => latest(name).catch(() => null)));
+    return records.filter((record) => record !== null);
+  }
   private async readFile(directory: string, filename: string): Promise<AppJobRecord | null> {
     const parent = await fs.lstat(directory);
     const file = await readPrivateFile(filename, { maximum: 8192, exact: true, fail: jobStoreError }).catch(absent);

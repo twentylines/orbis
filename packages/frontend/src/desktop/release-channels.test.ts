@@ -21,27 +21,22 @@ async function captureError(run: () => Promise<unknown> | unknown): Promise<unkn
   }
 }
 
-test('a host capability code says what to check', async () => {
-  await withResponse(
-    Response.json({ code: 'host-channel-support-required', message: 'private internal exception details' }, { status: 503 }),
-    async () => {
-      const error = await captureError(() => enrollOrbisReleaseChannel('nightly', 'revision-1', true));
-      expect(error).toBeInstanceOf(ReleaseChannelRequestError);
-      expect(error).toMatchObject({
-        message: 'Orbis Host did not answer. Check it in Sentinel, then try again.',
-        canForce: false,
-      });
-      expect((error as Error).message).not.toContain('private internal');
-    },
-  );
+test('a refused channel change says what the server says', async () => {
+  await withResponse(Response.json({ message: 'The Orbis host service is not running.' }, { status: 503 }), async () => {
+    const error = await captureError(() => enrollOrbisReleaseChannel('nightly', 'revision-1', true));
+    expect(error).toBeInstanceOf(ReleaseChannelRequestError);
+    expect(error).toMatchObject({
+      message: 'The Orbis host service is not running.',
+      canForce: false,
+    });
+  });
 });
 
-test('unknown and malformed mutation errors never expose response text', async () => {
-  await withResponse(Response.json({ code: 'unrecognized-code', message: 'internal stack trace' }, { status: 503 }), async () => {
+test('an internal error or an answer of a proxy falls back to safe copy', async () => {
+  await withResponse(Response.json({ message: 'Internal server error' }, { status: 500 }), async () => {
     const error = await captureError(() => enrollOrbisReleaseChannel('stable', 'revision-2'));
     expect(error).toBeInstanceOf(ReleaseChannelRequestError);
-    expect(error).toMatchObject({ message: 'The host could not complete the release channel request (HTTP 503). Try again.' });
-    expect((error as Error).message).not.toContain('internal stack trace');
+    expect(error).toMatchObject({ message: 'The host could not complete the release channel request (HTTP 500). Try again.' });
   });
 
   await withResponse(new Response('<html>private gateway detail</html>', { status: 502 }), async () => {
@@ -51,14 +46,16 @@ test('unknown and malformed mutation errors never expose response text', async (
   });
 });
 
-test('the existing canForce signal remains available with allowlisted error parsing', async () => {
-  await withResponse(Response.json({ code: 'other-code', canForce: true, message: 'internal compatibility detail' }, { status: 400 }), async () => {
-    const error = await captureError(() => enrollOrbisReleaseChannel('stable', 'revision-4'));
-    expect(error).toBeInstanceOf(ReleaseChannelRequestError);
-    expect(error).toMatchObject({ canForce: true });
-    expect((error as Error).message).toBe('The release channel change could not be completed. Refresh the status and try again.');
-    expect((error as Error).message).not.toContain('internal compatibility detail');
-  });
+test('the canForce signal comes with the reason of the refusal', async () => {
+  await withResponse(
+    Response.json({ canForce: true, message: 'This release cannot read the installed database schema.' }, { status: 400 }),
+    async () => {
+      const error = await captureError(() => enrollOrbisReleaseChannel('stable', 'revision-4'));
+      expect(error).toBeInstanceOf(ReleaseChannelRequestError);
+      expect(error).toMatchObject({ canForce: true });
+      expect((error as Error).message).toBe('This release cannot read the installed database schema.');
+    },
+  );
 });
 
 test('unknown or malformed channel status bodies fall back to safe status copy', async () => {

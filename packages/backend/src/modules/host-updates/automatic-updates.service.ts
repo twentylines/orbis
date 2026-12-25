@@ -6,6 +6,7 @@ import path from 'node:path';
 import {
   BadRequestException,
   ConflictException,
+  HttpException,
   Injectable,
   ServiceUnavailableException,
   type OnModuleDestroy,
@@ -26,7 +27,7 @@ import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
-import { HostUpdatesService, type HostUpdateStatus } from './host-updates.service';
+import { HostUpdatesService, MAX_PACKAGES, type HostUpdateStatus } from './host-updates.service';
 import {
   automaticUpdateStateSchema,
   automaticScheduleRequestSchema,
@@ -54,6 +55,7 @@ import { writePrivateFile } from '@/common/write-private-file';
 import { syncExactDirectory } from '@/common/sync-directory';
 
 const QUIET_MS = 10 * 60_000;
+const SYSTEM_WAIT_MS = 60 * 60_000;
 const normalApp = new Set(['running', 'stopped']);
 const stableApp = new Set(['running', 'stopped', 'missing']);
 const busyHost = new Set(['queued', 'running', 'recovering', 'interrupted']);
@@ -71,6 +73,10 @@ function validTimezone(value: unknown): value is string {
     return false;
   }
 }
+const spoken = (text: string) => {
+  const line = text.trim().slice(0, 180);
+  return /[.!?]$/.test(line) ? line : `${line}.`;
+};
 const forgetSystemRun = (next: SystemUpdateState) =>
   Object.assign(next, { attempt: null, phase: null, settingsRevision: null, policyRevision: null });
 
@@ -99,6 +105,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     attempt: null,
     pauseReason: null,
   };
+  private systemJobLostAt: number | null = null;
   private readonly startedAt = Date.now();
 
   constructor(
@@ -505,6 +512,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     await this.load();
     const reason = this.systemError ?? this.storageError;
     const shared = this.effectiveSchedule();
+    const unsupported = this.systemUnsupported(await this.host.status());
     return {
       settings: { enabled: this.system.enabled, schedule: this.effectiveSystemSchedule() },
       revision: this.system.revision,
@@ -513,9 +521,15 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       serverTime: this.serverTime(shared.timezone),
       available: !reason,
       ...(reason ? { reason } : {}),
+      unsupported,
       pauseReason: this.system.pauseReason,
       lastAttempt: this.system.attempt,
     };
+  }
+  /** Why a schedule cannot work on this server at all. */
+  private systemUnsupported(status: HostUpdateStatus) {
+    if (status.automaticPackages?.available) return null;
+    return status.automaticPackages?.reason ?? status.reason ?? 'Update the Orbis host service to enable automatic system updates.';
   }
   async updateSystem(raw: unknown) {
     const settings = systemUpdateSettingsSchema(raw);
@@ -531,15 +545,8 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Choose and save a system update time before enabling automatic system updates.');
     const settingsRevision = this.state.revision;
     if (settings.enabled) {
-      const status = await this.host.status();
-      if (status.capabilities?.includes('packages.external.v1'))
-        throw new BadRequestException('Schedule operating system updates with the host package manager.');
-      if (!status.capabilities?.includes('packages.refresh.v1'))
-        throw new BadRequestException('Update the Orbis host service to enable automatic system updates.');
-      if (!this.healthy(status)) throw new BadRequestException('Automatic system updates require a healthy enrolled Orbis server.');
-      const inventory = await this.host.packages();
-      if (!inventory.available || inventory.manager !== 'apt')
-        throw new BadRequestException(inventory.reason ?? 'Automatic system updates require a supported APT host.');
+      const unsupported = this.systemUnsupported(await this.host.status());
+      if (unsupported) throw new BadRequestException(unsupported);
     }
     await this.changeSystem(
       (next) => {
@@ -796,7 +803,18 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         jobId: result.jobId,
         message: phase === 'refresh' ? 'The host is refreshing system package lists.' : 'The host accepted the scheduled system update.',
       });
-    } catch {
+    } catch (error) {
+      // The host only answers this when it started nothing.
+      const refused = error instanceof HttpException && error.getStatus() === 409;
+      if (refused || phase === 'refresh') {
+        const reason = refused ? spoken(error.message) : 'The host service did not confirm that it refreshes the package lists.';
+        await this.recordSystem({
+          ...attempt,
+          state: refused ? 'failed' : 'interrupted',
+          message: `Nothing was installed. ${reason} Orbis tries again tomorrow.`,
+        });
+        return;
+      }
       await this.recordSystem(
         { ...attempt, state: 'interrupted', message: 'The system operation could not be confirmed. Review Updates before enabling it again.' },
         true,
@@ -808,9 +826,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   }
   private async systemIdle() {
     const status = await this.host.status();
-    if (!this.systemReady()) return false;
-    if (!this.healthy(status)) throw new Error('Host not ready');
-    return (await this.appsStable()) && this.systemReady();
+    return this.healthy(status) && (await this.appsStable()) && this.systemReady();
   }
   private async continueSystem() {
     const previous = this.system.attempt;
@@ -820,18 +836,37 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       return true;
     };
     if (!previous.jobId || !this.system.phase) return settle('interrupted', 'The system update job could not be verified. Review Updates.', true);
+    const refreshing = this.system.phase === 'refresh';
     let job: Awaited<ReturnType<HostUpdatesService['packageJob']>>['job'];
     try {
       job = (await this.host.packageJob()).job;
-    } catch {
-      return true;
+      this.systemJobLostAt = null;
+    } catch (error) {
+      this.systemJobLostAt ??= Date.now();
+      if (Date.now() - this.systemJobLostAt < SYSTEM_WAIT_MS) return true;
+      this.systemJobLostAt = null;
+      const reason = error instanceof HttpException ? ` ${spoken(error.message)}` : '';
+      if (refreshing)
+        return settle(
+          'failed',
+          `Nothing was installed. The refresh of the package lists could not be followed for an hour.${reason} Orbis tries again tomorrow.`,
+        );
+      return settle(
+        'interrupted',
+        `The scheduled system update could not be followed for an hour.${reason} Check Updates, then turn this on again.`,
+        true,
+      );
     }
-    if (!job || job.id !== previous.jobId || !['queued', 'running', 'complete'].includes(job.state))
-      return settle('interrupted', 'The scheduled system job needs review in Updates.', true);
-    if ((job.kind === 'refresh') !== (this.system.phase === 'refresh'))
-      return settle('interrupted', 'The scheduled system job type changed. Review Updates.', true);
+    const own = job?.id === previous.jobId && (job.kind === 'refresh') === refreshing;
+    if (!job || !own || !['queued', 'running', 'complete'].includes(job.state)) {
+      const reason = own && job?.message ? ` ${spoken(job.message)}` : '';
+      if (refreshing)
+        return settle('failed', `Nothing was installed. The package lists could not be refreshed.${reason} Orbis tries again tomorrow.`);
+      if (own && job?.untouched) return settle('failed', `Nothing was installed.${reason} Orbis tries again tomorrow.`);
+      return settle('interrupted', `The scheduled system update did not finish.${reason} Check Updates, then turn this on again.`, true);
+    }
     if (job.state !== 'complete') return true;
-    if (this.system.phase === 'install')
+    if (!refreshing)
       return settle(
         'complete',
         job.rebootRequired
@@ -839,17 +874,21 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
           : 'System packages updated successfully.',
       );
     if (!this.systemReady()) return settle('complete', 'Package lists refreshed. Changed settings stopped the automatic installation.');
+    const wait = () =>
+      Date.now() - previous.at < SYSTEM_WAIT_MS
+        ? true
+        : settle('deferred', 'Nothing was installed because Orbis or an app was busy for an hour. Orbis tries again tomorrow.');
     try {
-      if (!(await this.systemIdle())) return true;
+      if (!(await this.systemIdle())) return wait();
       const inventory = await this.host.packages();
       if (!this.systemReady()) return true;
+      if (!inventory.available) throw new ServiceUnavailableException(inventory.reason ?? 'The available updates could not be read.');
       if (
-        !inventory.available ||
-        inventory.manager !== 'apt' ||
+        inventory.fullUpgradeOnly ||
         inventory.truncated ||
         !Array.isArray(inventory.packages) ||
         inventory.packageCount !== inventory.packages.length ||
-        inventory.packages.length > 250
+        inventory.packages.length > MAX_PACKAGES
       )
         throw new Error('Inventory requires manual review');
       const names = inventory.packages.filter((item) => item.ready !== false).map((item) => item.name);
@@ -867,7 +906,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         !Array.isArray(plan.selected) ||
         !Array.isArray(plan.operations) ||
         !plan.operations.length ||
-        plan.operations.length > 250 ||
+        plan.operations.length > MAX_PACKAGES ||
         plan.selected.length !== names.length ||
         new Set(plan.selected.map((item) => item.name)).size !== names.length ||
         plan.operations.some((item) => !['install', 'upgrade'].includes(item.action)) ||
@@ -882,9 +921,10 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         )
       )
         throw new Error('Package plan changed');
-      if (!(await this.systemIdle())) return true;
+      if (!(await this.systemIdle())) return wait();
       await this.dispatchSystem('install', previous.slot, plan.planId);
-    } catch {
+    } catch (error) {
+      if (error instanceof HttpException) return settle('failed', `Nothing was installed. ${spoken(error.message)} Orbis tries again tomorrow.`);
       return settle('failed', 'Automatic system updates are paused. Review package changes in Updates.', true);
     }
     return true;
@@ -1021,7 +1061,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       await this.runCore(slot.key, state.revision);
       return;
     }
-    if (dueSystem && this.healthy(status) && status.capabilities?.includes('packages.refresh.v1') && (await this.appsStable())) {
+    if (dueSystem && this.healthy(status) && !this.systemUnsupported(status) && (await this.appsStable())) {
       if (this.system.revision !== systemRevision || this.state.revision !== state.revision) return;
       await this.changeSystem((next) => {
         next.policyRevision = systemRevision;

@@ -25,7 +25,7 @@ import { AppHelpers } from '@/modules/apps/app.helpers';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { DockerService } from '@/modules/docker/docker.service';
 import { AppUpdateStage } from '@/modules/docker/app-update-stage';
-import { appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
+import { discardAppImagePinUpdate, appUpdateStorage, readAppImagePins, requireAppImagePinUpdate } from '@/modules/docker/app-image-pins';
 import { AppStorageWitness, AppStorageWitnessError, type AppStorageObservation } from '@/modules/host-updates/app-storage-observation';
 import { MarketplaceService } from '@/modules/marketplace/marketplace.service';
 import { AppJobService } from '@/modules/app-lifecycle/services/app-job.service';
@@ -168,7 +168,10 @@ async function fixture(
     });
   const calls: string[] = [];
   const docker = {
-    listContainers: async () => [...children.values()].filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store'),
+    listContainers: async () =>
+      [...children.values()]
+        .filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store')
+        .map((child) => ({ ...child, Labels: child.Config.Labels })),
     getContainer: (id: string) => ({ remove: async () => children.delete(id), inspect: async () => children.get(id) }),
     listNetworks: async () => [],
     listVolumes: async () => ({ Volumes: [...volumes.values()] }),
@@ -327,6 +330,8 @@ async function fixture(
   };
   const service = {
     prepareAppUninstallCleanup: async () => async () => {},
+    takeFailureLog: () => undefined,
+    discardFailedAppUpdate: () => discardAppImagePinUpdate(pins, urn, metadata, null),
     composeApp: async () => {
       throw new Error('No Compose file');
     },
@@ -490,6 +495,7 @@ it('allows uninstall after a verified failed first start only', async () => {
   f.sql.row().status = 'uninstalling';
   await f.releaseFailed();
   await requireAppImagePinUpdate(f.pins, urn);
+  expect(await hasInstallRequestHold(root, urn)).toBe(true);
   expect(await fs.readdir(f.metadata)).toContain('config.json');
 });
 
@@ -627,11 +633,11 @@ it.each(['download', 'changed-input', 'create-partial', 'already-started', 'star
     await requireAppImagePinUpdate(f.pins, urn);
     expect(await f.containers()).toEqual([]);
     expect([...f.volumes.keys()]).toEqual([]);
-    expect(await hasInstallRequestHold(root, urn)).toBe(false);
+    expect(await hasInstallRequestHold(root, urn)).toBe(true);
     await expect(fs.stat(f.metadata)).rejects.toThrow('ENOENT');
   },
 );
-it.each(['witness', 'download', 'changed-input', 'create-partial', 'already-started', 'never-started'])(
+it.each(['witness', 'download', 'changed-input', 'create-partial', 'never-started'])(
   'leaves nothing behind when an install fails before the app starts: %s',
   async (fault) => {
     const f = await fixture({ fault, named: true, readonlyVolume: true });
@@ -647,8 +653,15 @@ it.each(['witness', 'download', 'changed-input', 'create-partial', 'already-star
     expect(await hasInstallRequestHold(root, urn)).toBe(false);
   },
 );
-it('keeps an app that may have started for its logs', async () => {
-  const f = await fixture({ fault: 'start-partial' });
+it('names a volume of an earlier install that is in the way, and leaves it alone', async () => {
+  const f = await fixture({ oldVolume: true });
+  expect((await f.execute()).message).toContain('docker volume rm demo_store_db');
+  await stage?.close();
+  expect(await f.undo()).toBe(true);
+  expect([...f.volumes.keys()]).toEqual(['demo_store_db']);
+});
+it.each(['already-started', 'start-partial'])('keeps an app that may have started for its logs: %s', async (fault) => {
+  const f = await fixture({ fault });
   expect((await f.execute()).success).toBe(false);
   await stage?.close();
   expect(await f.undo()).toBe(false);

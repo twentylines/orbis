@@ -191,6 +191,17 @@ describe('retained update metadata barrier', () => {
     expect(await fs.readFile(path.join(f.metadata, 'source.json'), 'utf8')).toBe('old-source');
   });
 
+  it('releases a removed app even when an earlier attempt already took part of its update away', async () => {
+    const f = await staged();
+    await fs.unlink(path.join(directory, `update-${f.transaction.id}`, 'journal.json'));
+    await expect(discardAppImagePinUpdate(directory, source.appUrn, f.metadata, f.env)).rejects.toThrow();
+    await discardAppImagePinUpdate(directory, source.appUrn, f.metadata, null);
+    await expect(requireAppImagePinUpdate(directory, source.appUrn)).resolves.toBeNull();
+    await expect(fs.stat(f.transaction.targetDirectory)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await fs.readdir(directory)).toEqual([]);
+    await f.expectOriginal();
+  });
+
   it('preserves malformed guards and staging that cannot be bound to this reset target', async () => {
     const f = await staged();
     const guard = appUpdateStorage.updatePath(directory, source.appUrn);

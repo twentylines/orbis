@@ -400,18 +400,38 @@ it('restores queued controls after restart only from the durable current operati
   await renewed.cancel(urn, data.requestId);
 });
 
-it('frees the app of a queued operation that the queue lost, but not of one that had begun', async () => {
-  const lost = event();
-  await admit(lost);
-  const renewedTasks = new TasksService(config, mock<LoggerService>());
-  const renewed = new AppJobService(config, repository, renewedTasks);
+it.each(['backup', 'update'] as const)(
+  'frees the app of a queued %s that the queue lost, also when the history never heard of it',
+  async (command) => {
+    const lost = event(command);
+    vi.spyOn(tasks, 'enqueue').mockRejectedValue(new Error('Orbis was killed'));
+    await expect(jobs.admit(lost, app)).rejects.toThrow('killed');
+    const renewedTasks = new TasksService(config, mock<LoggerService>());
+    const renewed = new AppJobService(config, repository, renewedTasks);
+    expect((await renewedTasks.read()).tasks).toEqual([]);
+    await renewed.release(new Set([lost.requestId]));
+    expect(await renewed.hasUnsettledJob(urn, true)).toBe(true);
+    await renewed.release(new Set());
+    expect(await renewed.hasUnsettledJob(urn)).toBe(false);
+    await renewed.admit(event(command), app);
+  },
+);
+
+it('does not release an update that had begun', async () => {
+  const data = event();
+  await admit(data);
+  await begin(data);
+  const renewed = new AppJobService(config, repository, new TasksService(config, mock<LoggerService>()));
+  await renewed.release(new Set());
   expect(await renewed.hasUnsettledJob(urn)).toBe(true);
-  await renewed.release(await renewedTasks.settleInherited(new Set([lost.requestId])));
-  expect(await renewed.hasUnsettledJob(urn)).toBe(true);
-  const again = new TasksService(config, mock<LoggerService>());
-  await renewed.release(await again.settleInherited(new Set()));
-  expect(await renewed.hasUnsettledJob(urn)).toBe(false);
-  expect((await again.read()).tasks[0]?.status).toBe('interrupted');
+});
+
+it('still frees the other apps when one operation record cannot be read', async () => {
+  const data = event();
+  await admit(data);
+  await fs.writeFile(path.join(directory, 'state', 'orbis-app-jobs', `app-${'0'.repeat(64)}.json`), 'unreadable', { mode: 0o600 });
+  await jobs.release(new Set());
+  expect(await jobs.hasUnsettledJob(urn)).toBe(false);
 });
 
 it('rejects different requests, applications and changed input without starting a worker', async () => {
@@ -581,8 +601,10 @@ it.each(['queued', 'running', 'cancel-requested', 'sealed', 'interrupted', 'succ
       new AsyncMutex(),
       restarted,
     );
-    expect(await sync.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: unsettled ? 0 : 1, skippedCount: unsettled ? 1 : 0 });
-    if (unsettled) expect(repository.updateAppById).not.toHaveBeenCalled();
+    // Nothing works on an interrupted operation any more, so the dashboard shows what the app really does and offers its removal.
+    const held = unsettled && state !== 'interrupted';
+    expect(await sync.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: held ? 0 : 1, skippedCount: held ? 1 : 0 });
+    if (held) expect(repository.updateAppById).not.toHaveBeenCalled();
     else expect(repository.updateAppById).toHaveBeenCalledWith(app.id, { status: 'stopped' });
   },
 );
@@ -660,13 +682,19 @@ it.each([
     () => service.stopApp({ appUrn: urn }),
     () => service.restartApp({ appUrn: urn }),
     () => service.resetApp({ appUrn: urn }),
-    () => service.uninstallApp({ appUrn: urn, removeBackups: true }),
+    ...(state === 'queued' ? [() => service.uninstallApp({ appUrn: urn, removeBackups: true })] : []),
     () => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' }),
     () => service.updateApp({ appUrn: urn, performBackup: false }),
     () => service.backupApp({ appUrn: urn }),
   ])
     await expect(request()).rejects.toThrow('unfinished app operation');
-  const delayed = appEventSchema.assert({ command: 'uninstall', appUrn: urn, requestId: randomUUID(), form: {}, removeBackups: true });
+  const delayed = appEventSchema.assert({
+    command: state === 'queued' ? 'uninstall' : 'start',
+    appUrn: urn,
+    requestId: randomUUID(),
+    form: {},
+    removeBackups: true,
+  });
   const reply = vi.fn(async (_result: unknown) => {});
   await service.invokeCommand(delayed, reply);
   expect(reply.mock.calls[0]?.[0]).toMatchObject({ success: false, operationBlocked: true });
@@ -674,4 +702,22 @@ it.each([
   expect(repository.updateAppById).not.toHaveBeenCalled();
   expect(await fs.readFile(retained, 'utf8')).toBe('retained fixture bytes');
   expect((await store.read(data.requestId))?.state).toBe(state);
+  if (state === 'queued') return;
+  app = { ...app, status: 'uninstalling' };
+  await service.invokeCommand({ ...delayed, command: 'uninstall', requestId: randomUUID() } as never, reply);
+  expect(reply.mock.lastCall?.[0]).toMatchObject({ success: true });
+  expect((await store.read(data.requestId))?.state).toBe('failed');
+});
+
+it('lets an app be removed after its update ended halfway, and installed again', async () => {
+  const data = event();
+  await admit(data);
+  const context = await begin(data);
+  expect(await jobs.hasUnsettledJob(urn, true)).toBe(true);
+  await jobs.finish(data, context, { success: false, statePreserved: false, message: 'Recovery required' });
+  expect(await jobs.hasUnsettledJob(urn)).toBe(true);
+  expect(await jobs.hasUnsettledJob(urn, true)).toBe(false);
+  await jobs.forgetInterrupted(urn);
+  expect(await jobs.hasUnsettledJob(urn)).toBe(false);
+  expect(await jobs.begin(data, true)).toMatchObject({ result: { success: false } });
 });

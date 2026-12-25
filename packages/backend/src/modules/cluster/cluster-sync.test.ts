@@ -47,7 +47,13 @@ const categories: SyncCategory[] = ['customisation', 'orbis-updates', 'app-updat
 const users = { getUserDtoById: vi.fn(async (id: number) => ({ id, operator: id === 1 || id === 2 })) };
 const logger = { warn: vi.fn() };
 const lifecycle = { updateApp: vi.fn() };
-const host = { apply: vi.fn(), plan: vi.fn(), packageApply: vi.fn(), packageRefresh: vi.fn() };
+const host = {
+  apply: vi.fn(),
+  plan: vi.fn(),
+  packageApply: vi.fn(),
+  packageRefresh: vi.fn(),
+  status: async () => ({ automaticPackages: { available: true, reason: null } }),
+};
 const sourceApps = { getApps: vi.fn(), getAppByUrn: vi.fn() };
 const targetApps = { getApps: vi.fn(), getAppByUrn: vi.fn() };
 function config(directory: string, timezone: string): ConfigurationService {

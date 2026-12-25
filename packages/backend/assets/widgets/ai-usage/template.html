@@ -1,0 +1,36 @@
+<if data="widget.size" is="bar">
+  <if data="ai.left"><span>AI {ai.left} left</span></if>
+  <if data="ai.left" not><span>AI {ai.today} tokens today</span></if>
+</if>
+<if data="widget.size" is="small">
+  <h2>AI usage</h2>
+  <if data="ai.left">
+    <p class="figure">{ai.left} left</p>
+    <part name="progress" value="{ai.left}"></part>
+    <if data="ai.resets"><p><small>Starts again in {ai.resets}</small></p></if>
+  </if>
+  <if data="ai.left" not><p class="figure">{ai.today} tokens today</p></if>
+  <p>{ai.week} tokens in 7 days</p>
+</if>
+<if data="widget.size" is="medium">
+  <h2>AI usage</h2>
+  <ul>
+    <repeat items="ai-tools">
+      <li>
+        <strong>{title}</strong>
+        <small>{today} tokens today, {week} in 7 days</small>
+        <if data="sessionLeft">
+          <span class="line"><span>Session</span><span>{sessionLeft} left</span></span>
+          <part name="progress" value="{sessionLeft}"></part>
+          <if data="sessionResets"><small>Starts again in {sessionResets}</small></if>
+        </if>
+        <if data="weekLeft">
+          <span class="line"><span>Week</span><span>{weekLeft} left</span></span>
+          <part name="progress" value="{weekLeft}"></part>
+          <if data="weekResets"><small>Starts again in {weekResets}</small></if>
+        </if>
+        <if data="note"><small>{note}</small></if>
+      </li>
+    </repeat>
+  </ul>
+</if>

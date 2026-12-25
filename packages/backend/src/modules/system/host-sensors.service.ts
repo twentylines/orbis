@@ -56,8 +56,6 @@ export function parseHostSensors(value: unknown, now = Date.now()): HostSensors 
     const memoryTotalBytes = number(row.memoryTotalBytes, 1, Number.MAX_SAFE_INTEGER, true);
     if (memoryUsedBytes !== null && memoryTotalBytes !== null && memoryUsedBytes > memoryTotalBytes) throw new Error('Invalid GPU memory');
     const utilizationPercent = number(row.utilizationPercent, 0, 100);
-    if (row.driver !== 'amdgpu' && (utilizationPercent !== null || memoryUsedBytes !== null || memoryTotalBytes !== null))
-      throw new Error('Unsupported GPU metric source');
     return {
       id: row.id as string,
       label: text(row.label),
@@ -66,6 +64,7 @@ export function parseHostSensors(value: unknown, now = Date.now()): HostSensors 
       utilizationPercent,
       memoryUsedBytes,
       memoryTotalBytes,
+      note: row.note === null || row.note === undefined ? null : hostName(row.note, 256),
     };
   });
   const omitted = hostRecord(data.omitted);

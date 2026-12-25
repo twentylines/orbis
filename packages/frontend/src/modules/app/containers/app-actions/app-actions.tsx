@@ -67,14 +67,20 @@ interface IProps {
   sslPort?: number;
 }
 
-const ActionButton = ({ IconComponent, loading, title, className, ...rest }: ButtonProps & { IconComponent?: typeof IconDownload }) => (
+export const ActionButton = ({ IconComponent, loading, title, className, ...rest }: ButtonProps & { IconComponent?: typeof IconDownload }) => (
   <Button data-testid={loading ? 'action-button-loading' : undefined} loading={loading} {...rest} className={clsx('action-button', className)}>
     {title}
     {IconComponent && <IconComponent className="ms-1" size={14} />}
   </Button>
 );
 
-const menuItem = (key: string, Icon: typeof IconDownload, label: ReactNode, props: ComponentProps<typeof DropdownMenuItem>, extra?: ReactNode) => (
+export const menuItem = (
+  key: string,
+  Icon: typeof IconDownload,
+  label: ReactNode,
+  props: ComponentProps<typeof DropdownMenuItem>,
+  extra?: ReactNode,
+) => (
   <DropdownMenuItem key={key} {...props}>
     <Icon className="me-2" size={16} />
     {label}

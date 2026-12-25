@@ -38,8 +38,8 @@ export type WidgetSource = {
   path?: string;
   /** Seconds between two readings while somebody looks. */
   every: number;
-  /** Orbis asks for it when the widget is approved, keeps it on the server and sends it only in this header. */
-  secret?: { label: string; header: string; before?: string };
+  /** Orbis asks for it when the widget is approved, keeps it on the server and sends it only in this header or query value. */
+  secret?: { label: string; before?: string } & ({ header: string; query?: never } | { query: string; header?: never });
   values: Record<string, Field>;
   lists: Record<string, { from: string; limit: number; fields: Record<string, Field> }>;
 };
@@ -48,8 +48,29 @@ export type WidgetSource = {
 const ownHeaders =
   /^(?:host|connection|content-.*|transfer-.*|upgrade|te|trailer|expect|proxy-.*|forwarded|x-forwarded-.*|cookie|origin|referer|accept.*)$/i;
 
+/** Names under which services take a key: "api_key", "accessToken", "appid". */
+const isKeyName = (name: string) =>
+  /(?:^|[^a-z])(?:key|apikey|appid|token|secret|password|passwd|passphrase|pwd|pass|auth|authorization|signature|sig|credentials?|session|sid|jwt|bearer)(?:$|[^a-z])/.test(
+    name.replace(/([a-z\d])([A-Z])/g, '$1_$2').toLowerCase(),
+  );
+/** Long, without a word in it: likely a key, though it can be the name of a thing as well. */
+const looksLikeKey = (text: string) =>
+  /^[\w~+/=:.-]{20,}$/.test(text) &&
+  /\d/.test(text) &&
+  /[a-z]/i.test(text) &&
+  !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(text) &&
+  !/[a-z]{12}/i.test(text);
+
 /** Steps to a place in an answer: "data.items.0.price". */
 export const sourceSteps = (from: string) => (from ? from.split('.') : []);
+
+const decoded = (step: string) => {
+  try {
+    return decodeURIComponent(step);
+  } catch {
+    return step;
+  }
+};
 
 export function readWidgetSource(root: JsonNode, report: Report): WidgetSource | undefined {
   let good = true;
@@ -102,6 +123,25 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
   if (at('path') && !at('app')) refuse(at('path') ?? root, '"path" belongs to "app".', 'Write the whole address in "address".');
   if (at('app') && !at('path')) refuse(at('app') ?? root, '"path" is missing.', 'Say what to ask the app for, for example "path": "/api/status".');
 
+  const written = at('address') ?? at('path');
+  const goes = URL.parse(address ?? path ?? '', 'https://app.invalid');
+  if (written && goes) {
+    const named = [...goes.searchParams.keys()].find(isKeyName);
+    if (named !== undefined)
+      refuse(
+        written,
+        `The address holds "${named}", and everybody who gets the files of this widget could read it.`,
+        `Take it out of the address and write "secret": { "label": "API key", "query": "${named}" }. Orbis asks for it and keeps it on the server.`,
+      );
+    else if ([...goes.searchParams.values(), ...goes.pathname.split('/').map((step) => decoded(step))].some(looksLikeKey))
+      report(
+        written,
+        'Part of this address looks like a key.',
+        'If it is one, do not write it here. Use "secret" with "header" or "query".',
+        'warning',
+      );
+  }
+
   const speed = at('every');
   const every = speed?.type === 'number' && Number.isInteger(speed.value) ? speed.value : 0;
   if (every < sourceLimits.fastest || every > sourceLimits.slowest)
@@ -113,7 +153,7 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
 
   let secret: WidgetSource['secret'];
   const locked = at('secret');
-  const entries = locked && object(locked, 'secret', ['label', 'header', 'before']);
+  const entries = locked && object(locked, 'secret', ['label', 'header', 'query', 'before']);
   if (locked && entries) {
     const label = text(
       entries.get('label')?.node ?? locked,
@@ -121,11 +161,20 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
       '"label" is missing or cannot be used.',
       'Say in up to 40 characters what the person has to enter, for example "API key". Never write the key itself into the folder.',
     );
+    const places = [entries.get('header')?.node, entries.get('query')?.node];
+    if (places.every(Boolean) || !places.some(Boolean))
+      refuse(locked, 'A secret goes to one place.', 'Give either "header": "Authorization" or "query": "api_key", as the service asks for it.');
     const header = text(
-      entries.get('header')?.node ?? locked,
+      places[0],
       (value) => /^[a-z][a-z0-9-]{0,63}$/i.test(value) && !ownHeaders.test(value),
-      '"header" is missing or cannot be used.',
+      '"header" cannot be used.',
       'Name the header that carries the key, for example "Authorization" or "X-Api-Key".',
+    );
+    const query = text(
+      places[1],
+      (value) => /^[a-z][\w.-]{0,63}$/i.test(value) && !goes?.searchParams.has(value),
+      '"query" cannot be used.',
+      'Name the value of the address that carries the key, for example "api_key", and leave it out of the address itself.',
     );
     const before = text(
       entries.get('before')?.node,
@@ -134,6 +183,7 @@ export function readWidgetSource(root: JsonNode, report: Report): WidgetSource |
       'Write for example "Bearer ".',
     );
     if (label && header) secret = { label, header, ...(before && { before }) };
+    else if (label && query) secret = { label, query, ...(before && { before }) };
   }
 
   const named = <Value>(node: JsonNode | undefined, name: string, most: number, read: (entry: JsonNode, key: string) => Value | undefined) => {

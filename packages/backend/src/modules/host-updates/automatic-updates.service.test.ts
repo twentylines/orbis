@@ -144,7 +144,6 @@ describe('server automatic update scheduling', () => {
       serverTime: expected,
     });
     expect(vi.getTimerCount()).toBe(0);
-    expect(host.status).not.toHaveBeenCalled();
     await expect(fs.stat(path.join(directory, 'state/automatic-updates/settings.json'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 

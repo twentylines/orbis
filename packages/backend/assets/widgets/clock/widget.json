@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "clock",
+  "name": "Clock",
+  "version": "1.0.0",
+  "description": "The time and the date where you are.",
+  "sizes": ["bar", "small"],
+  "data": ["clock.time", "clock.date"]
+}

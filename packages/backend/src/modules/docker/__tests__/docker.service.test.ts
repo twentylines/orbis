@@ -63,3 +63,31 @@ describe('base compose arguments', () => {
     }
   });
 });
+
+describe('an app log', () => {
+  it('is cut to its newest whole lines when it is too long', async () => {
+    const fs = await import('node:fs/promises');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'compose-logs-'));
+    try {
+      const service = new DockerService({} as never, {} as never, {} as never, {} as never);
+      vi.spyOn(service, 'getBaseComposeArgsApp').mockResolvedValue({ args: [] } as never);
+      vi.stubEnv('PATH', `${root}:${process.env.PATH}`);
+      const answer = (script: string) => fs.writeFile(path.join(root, 'docker-compose'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      await answer('seq 1 100000');
+      const long = await service.getLogsSnapshot(1000, 'app:store' as AppUrn);
+      expect(long.truncated).toBe(true);
+      expect(long.text.length).toBeLessThanOrEqual(256 * 1024);
+      expect(long.text).toMatch(/^\d{5}\n/);
+      expect(long.text.endsWith('99999\n100000\n')).toBe(true);
+      await answer('echo ready');
+      expect(await service.getLogsSnapshot(10, 'app:store' as AppUrn)).toEqual({ text: 'ready\n', truncated: false });
+      await answer('exit 1');
+      await expect(service.getLogsSnapshot(10, 'app:store' as AppUrn)).rejects.toThrow('could not be read');
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+});

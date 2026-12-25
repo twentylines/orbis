@@ -1,8 +1,11 @@
 //! What the dashboard may ask of the server itself.
 
+mod ai_programs;
+pub mod ai_usage;
 mod battery;
 pub mod counters;
 mod dbus;
+mod doors;
 pub mod drives;
 mod nearby;
 pub mod packages;
@@ -27,6 +30,7 @@ use crate::docker::Docker;
 use crate::http::{Request, Response};
 use crate::json::Json;
 use crate::systemd::Systemd;
+use ai_usage::AiUsage;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
@@ -40,6 +44,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    ai_usage: AiUsage,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
@@ -83,15 +88,17 @@ impl Host {
             let docker = Docker::context(&config.context);
             Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
+        let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
+            ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
             drives: Drives::new(state),
             nearby: Nearby::new(state),
             updates: Updates::new(&config, program.clone(), Box::new(Systemd)),
-            packages: Packages::new(state, program, Box::new(Systemd)),
-            restart: Restart::new(state, Box::new(Systemd)),
+            packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
+            restart,
             backups,
             tailscale: Tailscale::new(&config, Box::new(Systemd)),
             config,
@@ -110,6 +117,7 @@ impl Host {
         let mut capabilities = packages::capabilities();
         capabilities.push("release-channels.v1");
         status["capabilities"] = capabilities.into();
+        status["automaticPackages"] = packages::automatic();
         status
     }
 
@@ -122,6 +130,7 @@ impl Host {
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
+            ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
@@ -141,6 +150,7 @@ impl Host {
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),
+            ("POST", "/v1/tailscale/apps") => answered(200, self.tailscale.open(&body)),
             ("GET", "/v1/packages") => answer(self.packages.inventory()),
             ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
             ("GET", "/v1/packages/changelog") => {

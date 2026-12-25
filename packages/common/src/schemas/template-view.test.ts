@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createFormat, resolveTemplate, type TemplateScope, viewText } from './template-view.js';
+import { attentionOf, createFormat, resolveTemplate, type TemplateScope, viewText } from './template-view.js';
 import { checkFolder } from './theme/check.js';
 import { sampleScope } from './widget-preview.js';
 
@@ -55,6 +55,29 @@ describe('a template with its values', () => {
     );
     expect(low?.[0]).toMatchObject({ percent: 0 });
     expect(high?.[0]).toMatchObject({ percent: 100 });
+  });
+});
+
+describe('attention', () => {
+  const rules = (attention: object[]) => compile('{cpu.percent}', { ...system, attention }).manifest.attention ?? [];
+  const full = rules([
+    { level: 'critical', items: 'disks', data: 'percent', above: 97, text: '{title} is {percent} full <now> & here' },
+    { level: 'warn', items: 'disks', data: 'percent', above: 90, text: '{title} is {percent} full' },
+    { level: 'notice', data: 'cpu.percent', below: 5, not: true, text: 'The processor works: {cpu.percent}' },
+  ]);
+  const disks = (...percents: number[]) => ({ disks: percents.map((percent, at) => ({ title: `Disk ${at + 1}`, percent })) });
+
+  it('takes the first rule that holds, and any entry of a list', () => {
+    expect(attentionOf(full, scope({}, disks(20, 92, 99)), format)).toEqual({ level: 'critical', text: 'Disk 3 is 99% full <now> & here' });
+    expect(attentionOf(full, scope({ 'cpu.percent': 50 }, disks(20, 92)), format)).toEqual({ level: 'warn', text: 'Disk 2 is 92% full' });
+    expect(attentionOf(full, scope({ 'cpu.percent': 50 }, disks(20)), format)).toEqual({ level: 'notice', text: 'The processor works: 50%' });
+    expect(attentionOf(full, scope({ 'cpu.percent': 1 }, disks(20)), format)).toEqual({ level: 'none' });
+  });
+
+  it('never makes an alarm out of a value that is not known', () => {
+    expect(attentionOf(full, scope({}), format)).toEqual({ level: 'none' });
+    expect(attentionOf(rules([{ level: 'critical', data: 'cpu.percent', not: true, text: 'x' }]), scope({}), format)).toEqual({ level: 'none' });
+    expect(attentionOf(full, scope({}, { disks: [{ title: 'Unknown' }] }), format)).toEqual({ level: 'none' });
   });
 });
 

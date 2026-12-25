@@ -65,7 +65,7 @@ it('stops delivery and closes the existing stream when its actual session is del
   const received: unknown[] = [];
   const complete = vi.fn();
   const subscription = controller
-    .appEvents({ user: { id: 1 }, authMethod: 'session', cookies: { [SESSION_COOKIE_NAME]: sessionId } } as never)
+    .appEvents({ user: { id: 1, operator: true }, authMethod: 'session', cookies: { [SESSION_COOKIE_NAME]: sessionId } } as never)
     .subscribe({ next: (event) => received.push(event), complete });
   events.next({ data: { event: 'before' } });
   await sessions.deleteSession(sessionId);
@@ -76,7 +76,7 @@ it('stops delivery and closes the existing stream when its actual session is del
 });
 
 const browser = (sessionId: string, userId = 1) =>
-  ({ user: { id: userId }, authMethod: 'session', cookies: { [SESSION_COOKIE_NAME]: sessionId } }) as never;
+  ({ user: { id: userId, operator: true }, authMethod: 'session', cookies: { [SESSION_COOKIE_NAME]: sessionId } }) as never;
 
 it('revokes all account streams without disconnecting a different account', async () => {
   const first = await sessions.createSession(1);
@@ -218,7 +218,7 @@ async function stalledTransport(session: string, highWaterMark = 1, authMethod: 
     method: 'GET',
     url: '/sse/app',
     query: {},
-    user: { id: 1 },
+    user: { id: 1, operator: true },
     authMethod,
     cookies: { [SESSION_COOKIE_NAME]: session },
     destroyed: false,

@@ -421,6 +421,7 @@ export const data = {
   'apps.running': { type: 'number', about: 'Apps running now.' },
   'apps.installed': { type: 'number', about: 'Installed apps.' },
   'apps.attention': { type: 'number', about: 'Apps that are stopped, not healthy or have an update.' },
+  'apps.failing': { type: 'number', about: 'Apps that were started but do not run, or are not healthy. Absent when Docker does not answer.' },
   'updates.available': { type: 'number', about: 'Apps and Orbis with an update.' },
   'updates.orbis': { type: 'flag', about: 'Orbis itself has an update.' },
   'updates.system': { type: 'number', about: 'System packages with an update. Absent when it is not known.' },

@@ -20,6 +20,7 @@ import {
   type ModuleName,
 } from './registry.js';
 import { moduleViews, plainTags } from './template.js';
+import { attentionLevels } from './widget-names.js';
 import { sourceLimits, sourceTypes } from './widget-source.js';
 
 const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter(Boolean).join(': ')}`).join('\n');
@@ -152,7 +153,16 @@ small, medium and large are cards. In one template <if data="widget.size" is="ba
 }
 The template uses {own.price} and <repeat items="own.items">{title}</repeat>. For an app on this server write "app": "jellyfin" and "path": "/api/status"
 instead of "address". The answer has to be JSON of at most ${sourceLimits.bytes / 1024} KB. "every" is ${sourceLimits.fastest} to ${sourceLimits.slowest} seconds, and nothing is asked while nobody looks.
-Types: ${sourceTypes.join(', ')}. Only what is named reaches the template. The person has to approve the address, and enters the secret in Orbis.
+Types: ${sourceTypes.join(', ')}. Only what is named and used reaches the widget, and every account that shows the widget can see it.
+Never write a key into the files or the address. "secret" says where it belongs: "header", or "query" for a value in the address such as "api_key".
+The person has to approve the address, and enters the secret in Orbis.
+"attention" says when the widget needs somebody, also while it is folded away in a bar. The first entry that holds decides:
+[
+  { "level": "critical", "items": "disks", "data": "percent", "above": 97, "text": "{title} is {percent} full" },
+  { "level": "warn", "data": "storage.percent", "above": 90, "text": "The disk is {storage.percent} full" }
+]
+Levels: ${attentionLevels.join(', ')}. The condition is that of <if>: is, above, below or not. With "items" it looks at every entry of a list.
+"text" is read aloud, so it says what is wrong without a colour. A value that is old or not known never raises attention.
 
 ## Modules
 ${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}

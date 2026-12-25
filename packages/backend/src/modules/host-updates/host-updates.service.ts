@@ -21,6 +21,8 @@ const PACKAGE_NAME = /^[a-zA-Z0-9_+][a-zA-Z0-9_+.-]*(?::[a-zA-Z0-9][a-zA-Z0-9_+-
 const MAX_RESPONSE_BYTES = 64 * 1024;
 const CORE_APPLY_TIMEOUT_MS = 120_000;
 const PACKAGE_PLAN_TTL_SECONDS = 15 * 60;
+/** The host lists and reviews no more than this at once. */
+export const MAX_PACKAGES = 1000;
 
 /** These answer with the job that they started. */
 const startsJob = /\/(?:apply|recover)$|^\/v1\/packages\/(?:setup|refresh)$/;
@@ -28,18 +30,21 @@ const startsJob = /\/(?:apply|recover)$|^\/v1\/packages\/(?:setup|refresh)$/;
 const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/plan') return 90_000;
   if (endpoint === '/v1/apply') return CORE_APPLY_TIMEOUT_MS;
-  if (/^\/v1\/(?:packages\/(?:plan|apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
+  // PackageKit reads every repository first, which takes a small server long.
+  if (endpoint === '/v1/packages/plan') return 150_000;
+  if (endpoint === '/v1/packages') return 90_000;
+  if (/^\/v1\/(?:packages\/(?:apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
   if (endpoint === '/v1/drives/test') return 35_000;
   if (endpoint.startsWith('/v1/backups/')) return 120_000;
-  if (endpoint === '/v1/packages' || endpoint === '/v1/backups') return 30_000;
+  if (endpoint === '/v1/backups') return 30_000;
   if (endpoint.startsWith('/v1/packages/changelog')) return 25_000;
   return 10_000;
 };
 
 const responseLimit = (endpoint: string) => {
   if (endpoint.startsWith('/v1/backups')) return 8 * 1024 * 1024;
-  if (endpoint === '/v1/packages') return 1024 * 1024;
-  return endpoint === '/v1/packages/plan' ? 256 * 1024 : MAX_RESPONSE_BYTES;
+  // A job answers with the end of up to two logs.
+  return ['/v1/packages', '/v1/packages/plan', '/v1/packages/job'].includes(endpoint) ? 1024 * 1024 : MAX_RESPONSE_BYTES;
 };
 
 class HostFailure extends Error {}
@@ -59,6 +64,7 @@ export type HostDownloadProgress = {
 export type HostUpdateStatus = {
   available: boolean;
   capabilities?: string[];
+  automaticPackages?: { available: boolean; reason: string | null };
   publisherSignatureRequiredFrom?: string;
   enrolled?: boolean;
   currentTag?: string | null;
@@ -156,6 +162,8 @@ type HostPackageJob = {
   exitCode?: number;
   rebootRequired?: boolean;
   operationCount?: number;
+  /** It ended before it changed any package. */
+  untouched?: boolean;
   output?: { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
 };
 
@@ -444,11 +452,11 @@ export class HostUpdatesService {
     if (
       !Array.isArray(names) ||
       names.length < 1 ||
-      names.length > 250 ||
+      names.length > MAX_PACKAGES ||
       !names.every((name) => typeof name === 'string' && name.length <= 180 && PACKAGE_NAME.test(name)) ||
       new Set(names).size !== names.length
     ) {
-      throw new BadRequestException('Choose 1 to 250 distinct host packages.');
+      throw new BadRequestException(`Choose 1 to ${MAX_PACKAGES} distinct host packages.`);
     }
     return this.call<Omit<HostPackagePlan, 'expiresAt'> & { expiresAt?: number }>('/v1/packages/plan', { names }).then((plan) => {
       // Earlier v1 helpers omit the deadline but use the same fifteen-minute lifetime.

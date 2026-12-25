@@ -3,10 +3,11 @@ import { ConflictException, Injectable, type OnModuleDestroy, type OnModuleInit 
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsRepository } from '@/modules/apps/apps.repository';
 import { neverStarted, TasksService } from '@/modules/tasks/tasks.service';
-import type { AppJob, TaskRecord } from '@runtipi/common/schemas';
+import type { AppJob } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AppEvent, appEventResultSchema } from '@/modules/queue/entities/app-events';
 import { AppJobStore, jobInputHash, jobStoreError, type AppJobRecord } from './app-job.store';
+import type { TaskFailure } from '@/modules/tasks/task-failure';
 import type { TaskPhase } from '@runtipi/common/schemas/task-history';
 
 export type JobEvent = AppEvent & { command: 'backup' | 'update' };
@@ -54,16 +55,17 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     }
   }
 
-  /** The queue lost these before a worker began, so they must not keep their apps reserved. */
-  async release(tasks: TaskRecord[]) {
-    for (const { id } of tasks) {
+  /** What the queue lost before a worker began must not keep its app reserved, whether the history knows it or not. Runs before any command. */
+  async release(queued: ReadonlySet<string>) {
+    for (const { requestId } of await this.store().list()) {
+      if (queued.has(requestId)) continue;
       await this.writes
-        .run(id, async () => {
-          const record = await this.store().read(id);
+        .run(requestId, async () => {
+          const record = await this.store().read(requestId);
           if (record && ['queued', 'cancel-requested'].includes(record.state) && record.startedAt === null)
             await this.save(record, { state: 'failed' });
         })
-        .catch(() => undefined); // An unreadable record keeps its app held for a review.
+        .catch(() => undefined);
     }
   }
 
@@ -137,12 +139,12 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     await this.tasks.setCancellable(event, true);
   }
 
-  async abandon(event: JobEvent) {
+  async abandon(event: JobEvent, error = 'The app could not be prepared for this. Nothing was changed.') {
     await this.writes.run(event.requestId, async () => {
       const record = await this.recorded(event);
       if (record.startedAt !== null) throw jobStoreError();
       await this.save(record, { state: 'failed' });
-      await this.tasks.finish(event, false);
+      await this.tasks.finish(event, false, { error });
     });
   }
 
@@ -214,7 +216,7 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     });
   }
 
-  async finish(event: JobEvent, context: AppJobContext, response: Result): Promise<Result> {
+  async finish(event: JobEvent, context: AppJobContext, response: Result, failure?: TaskFailure): Promise<Result> {
     let result = response;
     return this.writes.run(event.requestId, async () => {
       const entry = this.live.get(event.requestId);
@@ -227,8 +229,8 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
         const state = result.success ? 'succeeded' : cancelled ? 'cancelled' : result.statePreserved === true ? 'failed' : 'interrupted';
         await this.save(record, { state });
         if (cancelled) await this.tasks.cancelled(event);
-        else if (state === 'interrupted') await this.tasks.interrupt(event);
-        else await this.tasks.finish(event, result.success);
+        else if (state === 'interrupted') await this.tasks.interrupt(event, failure);
+        else await this.tasks.finish(event, result.success, failure);
         return cancelled ? { ...result, cancelled: true, message: 'Operation cancelled. The previous app state was preserved.' } : result;
       } finally {
         this.live.delete(event.requestId);
@@ -292,12 +294,25 @@ export class AppJobService implements OnModuleDestroy, OnModuleInit {
     });
   }
 
-  async hasUnsettledJob(appUrn: AppUrn): Promise<boolean> {
+  private async latest(appUrn: AppUrn) {
     const current = await this.store().current(appUrn);
-    if (!current) return false;
+    if (!current) return null;
     const record = await this.store().read(current.requestId);
     if (!record || record.appUrn !== appUrn || record.command !== current.command) throw jobStoreError();
-    return !settledStates.includes(record.state);
+    return record;
+  }
+
+  /** One that ended halfway holds the app for everything except its removal. */
+  async hasUnsettledJob(appUrn: AppUrn, removing = false): Promise<boolean> {
+    const record = await this.latest(appUrn);
+    if (!record || settledStates.includes(record.state)) return false;
+    return !(removing && record.state === 'interrupted' && !this.live.has(record.requestId));
+  }
+
+  /** The app is gone, so it can be installed again without the operation that ended halfway. */
+  async forgetInterrupted(appUrn: AppUrn) {
+    const record = await this.latest(appUrn);
+    if (record?.state === 'interrupted') await this.save(record, { state: 'failed' });
   }
 
   async getJob(appUrn: AppUrn, requestId?: string): Promise<{ job: AppJob | null }> {

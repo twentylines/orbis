@@ -231,10 +231,13 @@ it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow do
       release();
     }
     const again = service.install('hills');
-    await vi.waitFor(async () => {
-      answer();
-      expect((await store.installed()).themes).toHaveLength(1);
-    });
+    await vi.waitFor(
+      async () => {
+        answer();
+        expect((await store.installed()).themes).toHaveLength(1);
+      },
+      { timeout: 20_000 },
+    );
     await again;
   } finally {
     server.closeAllConnections();

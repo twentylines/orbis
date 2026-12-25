@@ -2189,7 +2189,9 @@ export type InstallAppData = {
     path: {
         urn: string;
     };
-    query?: never;
+    query?: {
+        requireNew?: boolean;
+    };
     url: '/api/app-lifecycle/{urn}/install';
 };
 

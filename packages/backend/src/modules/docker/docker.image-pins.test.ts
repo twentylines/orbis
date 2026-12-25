@@ -24,7 +24,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
-import { STAGED_UPDATE_DEFAULT_PLATFORM, readAppImagePins, writeAppImagePins } from './app-image-pins';
+import { STAGED_UPDATE_DEFAULT_PLATFORM, readAppImagePins, removeAppImagePins, writeAppImagePins } from './app-image-pins';
 import { DockerService } from './docker.service';
 import type { AppUrn } from '@runtipi/common/types';
 import { createMockApp } from '@/tests/helpers/app-mocks';
@@ -40,6 +40,8 @@ vi.mock('./app-volume-invocation', async (original) => ({
   readEffectiveAppCompose,
   prepareFrozenUpdateInvocation,
 }));
+const readFailedContainers = vi.hoisted(() => vi.fn());
+vi.mock('./container-logs', async (original) => ({ ...(await original<typeof import('./container-logs')>()), readFailedContainers }));
 const urn = 'app:test' as AppUrn;
 const image = `sha256:${'9'.repeat(64)}`;
 const manifest = `nginx@sha256:${'a'.repeat(64)}`;
@@ -69,6 +71,7 @@ beforeEach(async () => {
   service = new DockerService(mock<LoggerService>(), config, files, apps);
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
+  readFailedContainers.mockReset().mockResolvedValue({ reason: '', text: '' });
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({
     args: ['--project-name', project, '--project-directory', projectDirectory, '--file', '/proc/self/fd/3'],
     fd: 71 + prepareFrozenUpdateInvocation.mock.calls.length,
@@ -131,6 +134,28 @@ describe('uninstall active-image cleanup', () => {
   it('supports uninstall with no active image record', async () => {
     const f = await installed();
     const finish = await service.prepareAppUninstallCleanup(urn);
+    await fs.rm(f.appInstalledDir, { recursive: true });
+    await fs.rm(f.appDataDir, { recursive: true });
+    await finish();
+    expect(await f.read()).toBeNull();
+  });
+
+  it('supports uninstall after the app files are already gone', async () => {
+    const f = await installed();
+    await retain();
+    await fs.rm(f.appInstalledDir, { recursive: true });
+    await fs.rm(f.appDataDir, { recursive: true });
+    files.getGeneratedDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
+    files.getSourceDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
+    await (await service.prepareAppUninstallCleanup(urn))();
+    expect(await f.read()).toBeNull();
+  });
+
+  it('finishes when preparing Compose already removed the record of an edited app', async () => {
+    const f = await installed();
+    await retain();
+    const finish = await service.prepareAppUninstallCleanup(urn);
+    await removeAppImagePins(f.directory, urn);
     await fs.rm(f.appInstalledDir, { recursive: true });
     await fs.rm(f.appDataDir, { recursive: true });
     await finish();
@@ -209,6 +234,37 @@ it('escalates an unresponsive compose process after cancellation', async () => {
     vi.useRealTimers();
   }
 });
+describe('a start that fails', () => {
+  const fail = (output: string) =>
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from(output));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+
+  it('keeps what the app printed once, without its settings', async () => {
+    fail(' Container app-web-1  Creating\ndependency failed to start: container app-web-1 exited (1)\n');
+    files.getAppEnv.mockResolvedValue({ path: '/app.env', content: 'DB_KEY=generated-by-orbis' });
+    readFailedContainers.mockResolvedValue({ reason: 'web stopped with exit code 1.', text: 'web  | generated-by-orbis was refused, kept too' });
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow(/^dependency failed to start: container app-web-1 exited \(1\)$/);
+    expect(service.takeFailureLog(urn)).toBe('web  | [hidden] was refused, [hidden] too');
+    expect(service.takeFailureLog(urn)).toBeUndefined();
+  });
+
+  it('still says why when the app log cannot be read, and reads none for a stop', async () => {
+    fail('Error response from daemon: driver failed: Bind for 0.0.0.0:8096 failed: port is already allocated');
+    readFailedContainers.mockRejectedValue(new Error('Docker is busy'));
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('Port 8096 is already in use.');
+    expect(service.takeFailureLog(urn)).toBeUndefined();
+    readFailedContainers.mockClear();
+    await expect(service.composeApp(urn, 'down')).rejects.toThrow('Port 8096');
+    expect(readFailedContainers).not.toHaveBeenCalled();
+  });
+});
+
 describe('DockerService retained image composition', () => {
   it('keeps ordinary apps unchanged and makes no pin state on a read', async () => {
     expect((await service.getBaseComposeArgsApp(urn)).args).toEqual([
@@ -677,22 +733,25 @@ describe('exact activation reconstruction after a restart', () => {
     readEffectiveAppCompose.mockResolvedValue({ ...effective, services: { web: { ...effective.services.web, image: 'changed:tag' } } });
     return { docker, local, dial, binding, installed };
   }
-  it('releases a request-bound staged update only during an authorized reset and leaves live files alone', async () => {
+  it.each(['reset', 'uninstall'])('releases the staged update of an app that is removed by %s and leaves live files alone', async (reason) => {
     const { installed } = await prepared();
     if (!stage) throw new Error('Missing stage');
     const target = stage.targetDirectory;
     await stage.close();
     stage = undefined;
     const config = { get: () => ({ dataDir: path.join(target, 'none') }) };
-    const ref = { get: (key: unknown) => (key === ConfigurationService ? config : service) } as unknown as ModuleRef;
+    const ref = {
+      get: (key: unknown) => (key === ConfigurationService ? config : key === AppsRepository ? mock<AppsRepository>() : service),
+    } as unknown as ModuleRef;
     const factory = new AppLifecycleCommandFactory(ref, mock<Dockerode>());
     expect(() => factory.discardResetAppUpdate(urn)).toThrow('maintenance');
     const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
     setResetOperationActive(true);
     try {
-      const ordinary = factory.createCommand({ command: 'uninstall', appUrn: urn, form: {}, requestId: randomUUID(), removeBackups: false });
-      await expect(ordinary.execute(urn, {})).rejects.toThrow('explicit recovery');
-      await factory.discardResetAppUpdate(urn);
+      const command = (name: 'start' | 'uninstall') => factory.createCommand({ command: name, appUrn: urn, form: {}, requestId: randomUUID() });
+      await expect(command('start').execute(urn, {})).rejects.toThrow('explicit recovery');
+      if (reason === 'reset') await factory.discardResetAppUpdate(urn);
+      else await command('uninstall').execute(urn, {});
       await expect(service.prepareAppUninstallCleanup(urn)).resolves.toBeTypeOf('function');
       await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
       expect(await fs.readFile(path.join(installed, 'source.json'), 'utf8')).toBe('old');

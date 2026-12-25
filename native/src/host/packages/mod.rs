@@ -6,15 +6,16 @@ mod packagekit;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 
-use super::restart::now;
+use super::restart::{Restart, now};
 use super::sample;
 use crate::guard::is_identifier;
 use crate::json::Json;
@@ -27,6 +28,8 @@ const MOST: usize = 1000;
 const REVIEW: u64 = 15 * 60;
 const OUTPUT: u64 = 48 << 10;
 const RESTART: &str = "/run/orbis-package-reboot-required";
+/// Building a graphics driver for a new kernel takes minutes. Nothing should take this long.
+const PATIENCE: Duration = Duration::from_secs(20 * 60);
 const SMART: &str = "smartmontools";
 
 const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
@@ -86,7 +89,24 @@ impl System {
 
     /// Updating only part of these systems breaks them.
     fn whole(&self) -> bool {
-        self.is(&ARCH) || self.id == "opensuse-tumbleweed"
+        self.is(&ARCH) || matches!(&*self.id, "opensuse-tumbleweed" | "opensuse-slowroll")
+    }
+
+    /// Why the packages here cannot be updated on a schedule, with nobody looking.
+    fn needs_someone(&self, manager: io::Result<Manager>) -> Option<String> {
+        match manager {
+            Err(error) => Some(super::reason(&error)),
+            Ok(Manager::Apt) => None,
+            Ok(Manager::PackageKit) if self.whole() => Some(format!(
+                "{} is always updated as a whole, which needs you to be there. Install its updates in Updates.",
+                self.name
+            )),
+            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&SUSE) => None,
+            Ok(Manager::PackageKit) => Some(format!(
+                "Orbis does not update {} by itself. Install its updates in Updates.",
+                self.name
+            )),
+        }
     }
 
     fn manager(&self) -> io::Result<Manager> {
@@ -97,7 +117,12 @@ impl System {
             return Ok(Manager::Apt);
         }
         if packagekit::present() {
-            return Ok(Manager::PackageKit);
+            return match packagekit::turned_off(Path::new("/")) {
+                true => Err(refuse(
+                    "PackageKit is turned off on this server. Turn it on with: sudo systemctl unmask packagekit",
+                )),
+                false => Ok(Manager::PackageKit),
+            };
         }
         Err(refuse("Install PackageKit to update this system from Orbis."))
     }
@@ -114,8 +139,11 @@ impl System {
             return None;
         };
         let command = words(command);
-        (self.manager().is_err() && Path::new(&command[0]).is_file() && !Path::new("/run/ostree-booted").exists())
-            .then_some(command)
+        (self.manager().is_err()
+            && !packagekit::present()
+            && Path::new(&command[0]).is_file()
+            && !Path::new("/run/ostree-booted").exists())
+        .then_some(command)
     }
 }
 
@@ -170,10 +198,56 @@ pub fn capabilities() -> Vec<&'static str> {
     all
 }
 
+/// Whether a schedule can update this system, and why not.
+pub fn automatic() -> Value {
+    let system = System::read();
+    let reason = system.needs_someone(system.manager());
+    json!({ "available": reason.is_none(), "reason": reason })
+}
+
 pub fn restart_needed() -> bool {
     ["/run/reboot-required", RESTART]
         .iter()
         .any(|path| Path::new(path).exists())
+}
+
+/// Which other program changes packages now. Starting next to it only leads to an error about a lock.
+fn at_work(root: &Path) -> Option<&'static str> {
+    let akmods = fs::File::open(root.join("run/akmods/akmods.lock"));
+    if akmods.is_ok_and(|file| {
+        let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } != 0;
+        taken && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+    }) {
+        return Some("This server is building drivers for a new kernel.");
+    }
+    let locks = [
+        "var/lib/dpkg/lock-frontend",
+        "var/lib/dpkg/lock",
+        "var/lib/apt/lists/lock",
+        "usr/lib/sysimage/rpm/.rpm.lock",
+        "var/lib/rpm/.rpm.lock",
+        "var/lib/dnf/system-repo.lock",
+    ];
+    locks
+        .iter()
+        .any(|path| crate::power::record_locked(&root.join(path)))
+        .then_some("Another program is installing or updating packages.")
+}
+
+fn wait_for_others(root: &Path, limit: Duration, pause: Duration, say: &mut dyn FnMut(&str)) -> io::Result<()> {
+    let start = std::time::Instant::now();
+    let mut said = None;
+    while let Some(reason) = at_work(root) {
+        if start.elapsed() >= limit {
+            return Err(refuse(format!("{reason} It has not finished, so nothing was changed.")));
+        }
+        if said != Some(reason) {
+            say(&format!("{reason} Waiting for it to finish."));
+            said = Some(reason);
+        }
+        std::thread::sleep(pause);
+    }
+    Ok(())
 }
 
 fn list(system: &System, manager: Manager) -> io::Result<Vec<Value>> {
@@ -274,6 +348,7 @@ pub struct Packages {
     state: PathBuf,
     program: PathBuf,
     units: Box<dyn Units>,
+    restart: Arc<Restart>,
     lock: Mutex<()>,
 }
 
@@ -286,11 +361,12 @@ fn unfinished(job: &Value) -> bool {
 }
 
 impl Packages {
-    pub fn new(state: &Path, program: PathBuf, units: Box<dyn Units>) -> Self {
+    pub fn new(state: &Path, program: PathBuf, units: Box<dyn Units>, restart: Arc<Restart>) -> Self {
         Self {
             state: state.to_owned(),
             program,
             units,
+            restart,
             lock: Mutex::default(),
         }
     }
@@ -383,7 +459,7 @@ impl Packages {
         json!({
             "id": job["id"], "state": job["state"], "createdAt": job["createdAt"], "startedAt": job["startedAt"],
             "finishedAt": job["finishedAt"], "message": job["message"], "exitCode": job["exitCode"],
-            "operationCount": job["operationCount"],
+            "operationCount": job["operationCount"], "untouched": job["untouched"] == true,
             "output": self.output(job["id"].text()).unwrap_or_default(),
         })
     }
@@ -509,21 +585,23 @@ impl Packages {
 
     fn start(&self, mut job: Value) -> io::Result<Value> {
         let id = job["id"].text().to_owned();
-        job["state"] = "queued".into();
-        job["createdAt"] = now().into();
-        self.write("package-job.json", &job)?;
-        let program = [
-            self.program.display().to_string(),
-            "system-packages".to_owned(),
-            id.clone(),
-        ];
-        if let Err(error) = self.units.detach(&unit(&id), &program)
-            && !self.alive(&id)
-        {
-            end(&mut job, "failed", format!("Installing could not start: {error}"));
+        self.restart.before(|| {
+            job["state"] = "queued".into();
+            job["createdAt"] = now().into();
             self.write("package-job.json", &job)?;
-        }
-        Ok(json!({ "jobId": id, "state": job["state"] }))
+            let program = [
+                self.program.display().to_string(),
+                "system-packages".to_owned(),
+                id.clone(),
+            ];
+            if let Err(error) = self.units.detach(&unit(&id), &program)
+                && !self.alive(&id)
+            {
+                end(&mut job, "failed", format!("Installing could not start: {error}"));
+                self.write("package-job.json", &job)?;
+            }
+            Ok(json!({ "jobId": id, "state": job["state"] }))
+        })
     }
 
     pub fn apply(&self, id: &str, kind: Option<&str>) -> io::Result<Value> {
@@ -626,6 +704,8 @@ impl Packages {
             ))),
         };
         let long = Duration::from_secs(6 * 3600);
+        job["untouched"] = true.into();
+        wait_for_others(Path::new("/"), PATIENCE, Duration::from_secs(5), &mut say)?;
         match job["kind"].as_str() {
             Some("setup") => {
                 let Some(command) = system.missing_tool() else {
@@ -661,7 +741,10 @@ impl Packages {
                         "The available packages changed since the review. Review them again.",
                     ));
                 }
-                match system.manager()? {
+                let manager = system.manager()?;
+                job["untouched"] = false.into();
+                self.write("package-job.json", job)?;
+                match manager {
                     Manager::Apt => done(
                         self.run(&apt::commands(&checked), log, long)?,
                         "System packages installed.",
@@ -708,6 +791,122 @@ impl Packages {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::FakeUnits;
+
+    fn packages(root: &Path, units: &FakeUnits) -> Packages {
+        let restart = Restart::new(root, Box::new(units.clone()));
+        Packages::new(root, "/bin/true".into(), Box::new(units.clone()), restart)
+    }
+
+    /// `cargo test --lib updates_of_this_machine -- --ignored --nocapture`. Only asks what is available.
+    #[test]
+    #[ignore = "asks the package manager of this machine"]
+    fn updates_of_this_machine() {
+        let system = System::read();
+        let start = std::time::Instant::now();
+        let rows = list(&system, system.manager().unwrap()).unwrap();
+        println!("{} {} updates in {:?}", automatic(), rows.len(), start.elapsed());
+    }
+
+    #[test]
+    fn waits_for_other_package_managers_but_not_forever() {
+        let root = crate::fake::Folder::new("others");
+        let lock = root.join("run/akmods/akmods.lock");
+        fs::create_dir_all(lock.parent().unwrap()).unwrap();
+        let mut lines = Vec::new();
+        let short = Duration::from_millis(5);
+        let mut wait = |limit| wait_for_others(&root, limit, short, &mut |line: &str| lines.push(line.to_owned()));
+        wait(Duration::ZERO).unwrap();
+        let held = File::create(&lock).unwrap();
+        wait(Duration::ZERO).unwrap();
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let error = wait(Duration::from_millis(20)).unwrap_err().to_string();
+        assert!(
+            error.contains("building drivers") && error.contains("nothing was changed"),
+            "{error}"
+        );
+        let builder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+        });
+        wait(Duration::from_secs(10)).unwrap();
+        builder.join().unwrap();
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn packages_and_a_restart_never_start_together() {
+        for turn in 0..40 {
+            let root = crate::fake::Folder::new("entrance");
+            fs::create_dir_all(&*root).unwrap();
+            let units = FakeUnits::default();
+            let packages = packages(&root, &units);
+            let id = crate::guard::identifier();
+            let plan = json!({ "id": id, "kind": "smart-tools", "createdAt": now(), "operations": [{}] });
+            packages.write(&format!("package-plan-{id}.json"), &plan).unwrap();
+            let review = packages.restart.review().unwrap();
+            let together = std::sync::Barrier::new(2);
+            let (install, restart) = std::thread::scope(|scope| {
+                let install = scope.spawn(|| {
+                    together.wait();
+                    std::thread::sleep(Duration::from_micros(turn % 4 * 50));
+                    packages.apply(&id, Some("smart-tools"))
+                });
+                together.wait();
+                let restart = packages.restart.apply(review["planId"].text());
+                (install.join().unwrap(), restart)
+            });
+            assert!(install.is_ok() != restart.is_ok(), "{install:?} {restart:?}");
+            assert_eq!(units.runs(&unit(&id)), install.is_ok());
+            if let Err(error) = install {
+                assert!(error.to_string().contains("restarting"), "{error}");
+                assert!(packages.job().is_null());
+            }
+        }
+    }
+
+    #[test]
+    fn a_failure_on_record_stops_nothing() {
+        let root = crate::fake::Folder::new("record");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = packages(&root, &FakeUnits::default());
+        let job =
+            json!({ "id": crate::guard::identifier(), "state": "failed", "createdAt": 1.0, "message": "Locked." });
+        packages.write("package-job.json", &job).unwrap();
+        assert!(!packages.busy());
+        packages.require_free().unwrap();
+        assert_eq!(packages.status().unwrap()["job"]["untouched"], false);
+    }
+
+    #[test]
+    fn only_systems_that_take_single_updates_are_updated_by_themselves() {
+        let ask = |id: &str, like: &str, manager| {
+            let like = format!("{id} {like}");
+            let (id, name) = (id.to_owned(), "This system".to_owned());
+            System { id, like, name }.needs_someone(manager)
+        };
+        let kit = || Ok(Manager::PackageKit);
+        for (id, like) in [
+            ("fedora", ""),
+            ("rhel", "fedora"),
+            ("almalinux", "rhel centos fedora"),
+            ("opensuse-leap", "suse opensuse"),
+        ] {
+            assert_eq!(ask(id, like, kit()), None, "{id}");
+        }
+        assert_eq!(ask("ubuntu", "debian", Ok(Manager::Apt)), None);
+        for (id, like) in [
+            ("arch", ""),
+            ("manjaro", "arch"),
+            ("opensuse-tumbleweed", "opensuse suse"),
+            ("opensuse-slowroll", "opensuse suse opensuse-tumbleweed"),
+        ] {
+            assert!(ask(id, like, kit()).unwrap().contains("as a whole"), "{id}");
+        }
+        assert!(ask("mageia", "", kit()).unwrap().contains("by itself"));
+        let missing = "Install PackageKit to update this system from Orbis.";
+        assert_eq!(ask("fedora", "", Err(refuse(missing))).as_deref(), Some(missing));
+    }
 
     #[test]
     fn hides_secrets_and_control_characters() {

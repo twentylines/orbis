@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clusterRequest } from './cluster-transport';
+import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -82,5 +82,36 @@ describe('paired server responses', () => {
   it('continues returning successful JSON responses', async () => {
     respond(200, JSON.stringify({ planId: 'reviewed-plan' }));
     await expect(read()).resolves.toEqual({ planId: 'reviewed-plan' });
+  });
+
+  it.each([
+    [false, true],
+    [true, false],
+  ])('knows whether the request may have arrived when the connection ends, connected: %s', async (connected, nothingHappened) => {
+    const socket = new EventEmitter();
+    const request = Object.assign(new EventEmitter(), {
+      end: () => {
+        request.emit('socket', socket);
+        if (connected) socket.emit('connect');
+        request.emit('error', new Error('socket hang up'));
+        request.emit('close');
+      },
+      destroy: vi.fn(),
+    });
+    vi.spyOn(http, 'request').mockReturnValue(request as unknown as http.ClientRequest);
+    const error = await read().catch((reason: unknown) => reason);
+    expect(error instanceof ClusterNotCarriedOutException).toBe(nothingHappened);
+  });
+
+  it.each([
+    [404, true],
+    [409, true],
+    [500, false],
+    [502, false],
+    [504, false],
+  ])('knows from status %s that nothing was carried out: %s', async (status, nothingHappened) => {
+    respond(status, '');
+    const error = await read().catch((reason: unknown) => reason);
+    expect(error instanceof ClusterNotCarriedOutException).toBe(nothingHappened);
   });
 });

@@ -1110,6 +1110,7 @@ it.each([
     [
       DockerToken,
       {
+        takeFailureLog: () => undefined,
         requireAppImagePinUpdate: async () => requireAppImagePinUpdate(pinDirectory, operation.appUrn),
         beginStagedAppUpdate: async () => {
           updateStage = await AppUpdateStage.create({

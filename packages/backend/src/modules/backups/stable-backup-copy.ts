@@ -1,11 +1,11 @@
 import fs, { type BigIntStats } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import path from 'node:path';
-import { validateBackupTree } from './backup-links';
+import { readBackupNames, validateBackupTree } from './backup-links';
 import { preserveTreeMetadata } from './restore-transaction';
 
 type CopyOptions = { signal?: AbortSignal; check?: () => void };
-type FileCopyOptions = CopyOptions & { beforeWrite?: (size: bigint) => Promise<void> };
+type FileCopyOptions = CopyOptions & { beforeWrite?: (size: bigint) => Promise<void>; severalNames?: boolean };
 const maxNodes = 1_000_000;
 const maxBytes = 1024n ** 4n;
 const maxDepth = 128;
@@ -34,7 +34,7 @@ const descriptorPath = (handle: FileHandle, fallback: string) => (process.platfo
 export async function copyStableBackupFile(source: string, destination: string, options: FileCopyOptions = {}, remainingBytes = maxBytes) {
   check(options);
   const before = await fs.promises.lstat(source, { bigint: true });
-  if (!before.isFile() || before.nlink !== 1n) throw new Error('Backup input is not a single-link regular file');
+  if (!before.isFile() || (before.nlink !== 1n && !options.severalNames)) throw new Error('Backup input is not a single-link regular file');
   if (before.size > remainingBytes) throw new Error('Backup copy exceeds its byte limit');
   const input = await fs.promises.open(source, readFlags);
   let output: FileHandle | undefined;
@@ -82,7 +82,10 @@ export async function copyStableBackupFile(source: string, destination: string, 
 
 type Captured = { original: BigIntStats; copied: BigIntStats; target?: string; children?: string[] };
 
-/** Linux traversal pins every ancestor until its children have been checked. */
+/**
+ * Linux traversal pins every ancestor until its children have been checked. A file with several names becomes one file per
+ * name, and sockets and pipes are left out.
+ */
 export async function copyStableBackupTree(source: string, destination: string, options: CopyOptions = {}) {
   check(options);
   const original = await fs.promises.lstat(source, { bigint: true });
@@ -100,7 +103,7 @@ export async function copyStableBackupTree(source: string, destination: string, 
       if (depth > maxDepth || captured.size >= maxNodes) throw new Error('Backup copy exceeds its tree limit');
       const entry = await fs.promises.lstat(from, { bigint: true });
       if (entry.isFile()) {
-        const copied = await copyStableBackupFile(from, to, options, maxBytes - bytes);
+        const copied = await copyStableBackupFile(from, to, { ...options, severalNames: true }, maxBytes - bytes);
         bytes += copied.original.size;
         captured.set(relative, copied);
       } else if (entry.isSymbolicLink()) {
@@ -114,7 +117,7 @@ export async function copyStableBackupTree(source: string, destination: string, 
           requireSame(entry, await directory.stat({ bigint: true }));
           if (relative) await fs.promises.mkdir(to, { mode: 0o700 });
           const pinned = descriptorPath(directory, from);
-          const children = (await fs.promises.readdir(pinned)).sort();
+          const children = await readBackupNames(pinned, true);
           captured.set(relative, { original: entry, copied: await fs.promises.lstat(to, { bigint: true }), children });
           for (const name of children) await visit(path.join(pinned, name), path.join(to, name), path.join(relative, name), depth + 1);
           requireSame(entry, await directory.stat({ bigint: true }));
@@ -154,7 +157,7 @@ export async function copyStableBackupTree(source: string, destination: string, 
           requireSame(entry.original, await directory.stat({ bigint: true }));
           const pinned = descriptorPath(directory, from);
           if (
-            JSON.stringify((await fs.promises.readdir(pinned)).sort()) !== JSON.stringify(entry.children) ||
+            JSON.stringify(await readBackupNames(pinned, true)) !== JSON.stringify(entry.children) ||
             JSON.stringify((await fs.promises.readdir(to)).sort()) !== JSON.stringify(entry.children)
           )
             throw changed();
@@ -170,7 +173,7 @@ export async function copyStableBackupTree(source: string, destination: string, 
     await validateBackupTree(destination, options.signal);
     // The bulk pass only applies attributes. Captured inode/metadata checks on
     // both sides keep a later pathname lookup from authorizing different input.
-    await preserveTreeMetadata(pinnedRoot, destination, options.signal);
+    await preserveTreeMetadata(pinnedRoot, destination, options.signal, true);
     await verify(pinnedRoot, destination, '', true);
     requireSame(original, await fs.promises.lstat(source, { bigint: true }));
     check(options);

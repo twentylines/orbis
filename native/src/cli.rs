@@ -42,7 +42,8 @@ Orbis   /   Local operator
   orbis reset-password        Choose a new operator password
 
   orbis apps                  List installed apps and their IDs
-  orbis app start ID          Also stop, restart, backup and update
+  orbis app start ID          Also stop, restart and backup
+  orbis app update ID         Update one app. Add --no-backup to skip the backup
   orbis app update all        Update every app that has an update
 ";
 

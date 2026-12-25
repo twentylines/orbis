@@ -145,6 +145,7 @@ test('app addresses must live under the current Dashboard', () => {
       'photos:store': entry(current),
       'neighbour:store': entry('https://photos.test-tailnet.ts.net/'),
       'dashboard:store': entry('https://orbis.test-tailnet.ts.net:9443/app'),
+      'opened:store': entry('https://orbis.test-tailnet.ts.net:21004/app'),
       'waiting:store': { state: 'unavailable', url: null, reason: 'names-off' },
     },
   });
@@ -152,6 +153,7 @@ test('app addresses must live under the current Dashboard', () => {
   expect(verified.get('photos:store')?.url).toBe(current);
   expect(verified.get('neighbour:store')?.reason).toBe('route-conflict');
   expect(verified.get('dashboard:store')?.reason).toBe('route-conflict');
+  expect(verified.get('opened:store')?.url).toBe('https://orbis.test-tailnet.ts.net:21004/app');
   expect(verified.get('waiting:store')?.reason).toBe('names-off');
   expect(privateAppAccessMessage(verified.get('waiting:store'))).toContain('not turned on for this tailnet');
   expect(appsOnDashboard(apps, 'https://public.example.org/').size).toBe(0);

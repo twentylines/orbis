@@ -10,7 +10,7 @@ import { readSettingsJsonPart } from './settings-backup-json-parts';
 type Imported = Awaited<ReturnType<typeof importSettingsBundle>>;
 export type SettingsBundlePart = Imported['parts'][number];
 export type SettingsBundleInspection = Readonly<{ items: number }>;
-type OtherKind = 'wallpapers' | 'themes' | 'sounds';
+type OtherKind = 'wallpapers' | 'themes' | 'sounds' | 'widgets';
 const fail = () => new Error('Review this backup again before restoring. No settings were restored.');
 const freeze = <T>(value: T): T => {
   if (value && typeof value === 'object') {
@@ -39,8 +39,8 @@ export async function openSettingsBackupReview(options: {
   const reviewId = randomUUID();
   // Files from earlier versions can also hold Time Machine captures. Those cannot be opened any more.
   const known = opened.parts.flatMap((part) => (part.kind === 'time-machine' ? [] : [{ ...part, kind: part.kind }]));
-  // Own sounds are chosen and counted with the themes, so nobody has to know that they are a part of their own.
-  const section = (kind: (typeof known)[number]['kind']) => (kind === 'sounds' ? 'themes' : kind);
+  // Own sounds are chosen and counted with the themes and widgets with the dashboard, so nobody has to know that they are parts of their own.
+  const section = (kind: (typeof known)[number]['kind']) => (kind === 'sounds' ? 'themes' : kind === 'widgets' ? 'dashboard' : kind);
   const read = async (part: (typeof known)[number]) => {
     options.signal.throwIfAborted();
     if (part.kind === 'settings' || part.kind === 'dashboard') {
@@ -55,7 +55,7 @@ export async function openSettingsBackupReview(options: {
   };
   try {
     if (options.expectedBundleId !== undefined && opened.manifest.id !== options.expectedBundleId) throw fail();
-    const contents: { kind: Exclude<(typeof known)[number]['kind'], 'sounds'>; id: string | null; bytes: number; items: number }[] = [];
+    const contents: { kind: Exclude<(typeof known)[number]['kind'], 'sounds' | 'widgets'>; id: string | null; bytes: number; items: number }[] = [];
     const available: SettingsBackupSelection = { version: 1, settings: false, dashboard: false, wallpapers: false, themes: false, timeMachine: [] };
     for (const part of known) {
       const { inspection } = await read(part);

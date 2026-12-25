@@ -151,12 +151,10 @@ export function SentinelVersions({ token, blocked, onSubmitting }: { token: stri
               {data.complete ? null : <output>Only part of the release history is available.</output>}
               {plan.isError ? (
                 <p role="alert">
-                  {'canForce' in plan.error && plan.error.canForce
-                    ? 'This version cannot safely use your current data. Choose another version.'
-                    : 'Orbis could not verify this version. Try again or choose another release.'}
+                  {'status' in plan.error ? plan.error.message : 'Orbis could not verify this version. Try again or choose another release.'}
                 </p>
               ) : null}
-              {apply.isError ? <p role="alert">The installation was declined. Review the version again.</p> : null}
+              {apply.isError ? <p role="alert">{apply.error.message || 'The installation was declined. Review the version again.'}</p> : null}
             </>
           )}
           {downgrade ? <p>A downgrade removes newer features and security fixes.</p> : null}

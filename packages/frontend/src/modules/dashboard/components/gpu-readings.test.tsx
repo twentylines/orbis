@@ -22,8 +22,20 @@ test('a measured zero is distinct from unsupported GPU utilisation and memory', 
     { available: true }
   >;
   const unavailable = renderToStaticMarkup(<GpuReadings data={unknown} />);
-  expect(unavailable).toContain('Not reported');
+  expect(unavailable).toContain('Example Radeon');
+  expect(unavailable).not.toContain('<dt>');
   expect(unavailable).not.toContain('<meter');
+});
+
+test('a card without readings says why instead of showing empty rows', () => {
+  const [gpu] = data.gpus;
+  if (!gpu) throw new Error('Missing GPU');
+  const asleep = { ...gpu, utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null, note: 'Asleep to save power.' };
+  const html = renderToStaticMarkup(<GpuReadings data={{ ...data, gpus: [gpu, asleep] }} />);
+  expect(html.match(/<dt>Utilisation/g)).toHaveLength(1);
+  expect(html).toContain('Asleep to save power.');
+  expect(html).toContain('GPU 1<');
+  expect(html).toContain('GPU 2<');
 });
 
 test('stale GPU evidence stays labelled and Home links to the GPU performance view', () => {

@@ -9,6 +9,7 @@ import { StreamAppLogsQueryDto, StreamRuntipiLogsQueryDto, streamAppQuerySchema,
 import { SSEService } from './sse.service';
 import { MonitoringActivityService } from '../monitoring/monitoring-activity.service';
 import { observeClientStatusChanges } from '@/common/restoration-status';
+import { detailsFor } from '@/modules/tasks/task-failure';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { CacheService } from '../cache/cache.service';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
@@ -58,7 +59,10 @@ export class SSEController {
     @Res({ passthrough: true }) response?: Response,
     @Query('telemetry') telemetry?: string,
   ): Observable<MessageEvent> {
-    const observable = this.sseService.getTopicObservable('app');
+    const events = this.sseService.getTopicObservable('app');
+    const observable = request.user?.operator
+      ? events
+      : events.pipe(map(({ type, data }) => ({ type, data: JSON.stringify(detailsFor(request.user, JSON.parse(String(data)))) })));
     if (!request.user?.id) return observable;
     const stream = merge(
       observable,

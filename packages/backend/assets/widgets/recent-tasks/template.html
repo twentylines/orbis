@@ -1,0 +1,22 @@
+<if data="widget.size" is="bar">
+  <if data="tasks.running" above="0"><span>Tasks running: {tasks.running}</span></if>
+  <if data="tasks.running" is="0"><span>No tasks running</span></if>
+</if>
+<if data="widget.size" is="bar" not>
+  <h2>Tasks</h2>
+  <if data="widget.size" is="small">
+    <p class="figure">{tasks.running} running</p>
+    <if data="tasks.failed" above="0"><p>{tasks.failed} failed in the last day.</p></if>
+  </if>
+  <if data="widget.size" is="medium">
+    <ul>
+      <repeat items="tasks">
+        <li>
+          <span class="line"><span>{title}</span><small>{time}</small></span>
+          <small>{status}</small>
+        </li>
+      </repeat>
+    </ul>
+  </if>
+  <part name="button" action="open-page" target="tasks">Open tasks</part>
+</if>

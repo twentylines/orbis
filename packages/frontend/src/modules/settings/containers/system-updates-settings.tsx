@@ -11,7 +11,7 @@ import { TimeField } from '@/components/ui/TimeField/TimeField';
 import { useScheduleSave } from '../hooks/use-schedule-save';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { AutosavedSettingSwitch } from '../components/autosaved-setting-switch';
-import { systemSettingsScope, useSystemUpdateToggle } from '../hooks/use-update-setting-toggles';
+import { systemScheduleOffered, systemSettingsScope, useSystemUpdateToggle } from '../hooks/use-update-setting-toggles';
 
 export function SystemUpdatesSettings() {
   const id = useId();
@@ -51,7 +51,8 @@ export function SystemUpdatesSettings() {
           </button>
         </p>
       ) : null}
-      {status.data ? (
+      {status.data?.unsupported ? <p>{status.data.unsupported}</p> : null}
+      {status.data && systemScheduleOffered(status.data) ? (
         <fieldset className="settings-save-fields" disabled={!independent}>
           <TimeField
             control={time}
@@ -63,7 +64,7 @@ export function SystemUpdatesSettings() {
           <AutosavedSettingSwitch label="Update system packages automatically" toggle={toggle} />
           {savedTime ? null : <p>Set an update time before enabling automatic system updates.</p>}
           {independent ? null : <p role="note">Update Orbis to configure a separate system update schedule.</p>}
-          {status.data?.pauseReason ? <p>{status.data.pauseReason}</p> : null}
+          {status.data.pauseReason && status.data.pauseReason !== status.data.lastAttempt?.message ? <p>{status.data.pauseReason}</p> : null}
           {status.data?.lastAttempt ? <p>Last system check: {status.data.lastAttempt.message ?? status.data.lastAttempt.state}</p> : null}
           {status.data?.available === false ? <p role="alert">{status.data.reason}</p> : null}
           {timeSave.error ? (

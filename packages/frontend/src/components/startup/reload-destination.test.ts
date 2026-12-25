@@ -13,3 +13,6 @@ test('direct visits, history navigation, auth/onboarding and explicit authentica
     expect(reloadDestination({ ...base, pathname })).toBeNull();
   expect(reloadDestination({ ...base, authHandoff: true })).toBeNull();
 });
+test('an app of a paired server stays open after a reload', () => {
+  expect(reloadDestination({ ...base, pathname: '/apps/servers/11111111-1111-4111-8111-111111111111/main/photos' })).toBeNull();
+});

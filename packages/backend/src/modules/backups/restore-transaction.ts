@@ -11,7 +11,7 @@ import { type } from 'arktype';
 import type { AppUrn } from '@runtipi/common/types';
 import { assertNoRestoreMounts } from './restore-mounts';
 import { appMigrationLedgerSchema } from '../apps/app-migration-ledger';
-import { validateBackupTree } from './backup-links';
+import { readBackupNames, validateBackupTree } from './backup-links';
 import { syncDirectory } from '@/common/sync-directory';
 
 const groups = ['app-data', 'app', 'user-config'] as const;
@@ -52,7 +52,7 @@ const ensureDirectory = async (directory: string) => {
   await requireDirectory(directory);
 };
 
-const visitCopiedTree = async (source: string, destination: string, apply: boolean, signal?: AbortSignal) => {
+const visitCopiedTree = async (source: string, destination: string, apply: boolean, signal?: AbortSignal, live = false) => {
   signal?.throwIfAborted();
   const original = await fs.promises.lstat(source, { bigint: true });
   const copied = await fs.promises.lstat(destination, { bigint: true });
@@ -71,7 +71,8 @@ const visitCopiedTree = async (source: string, destination: string, apply: boole
     return;
   }
   if (original.isDirectory()) {
-    for (const name of await fs.promises.readdir(source)) await visitCopiedTree(path.join(source, name), path.join(destination, name), apply, signal);
+    for (const name of await readBackupNames(source, live))
+      await visitCopiedTree(path.join(source, name), path.join(destination, name), apply, signal, live);
   }
   if (apply) {
     if (original.isSymbolicLink()) {
@@ -87,20 +88,37 @@ const visitCopiedTree = async (source: string, destination: string, apply: boole
   }
 };
 
-const verifyCopiedMetadata = async (source: string, destination: string, signal?: AbortSignal): Promise<void> => {
+const verifyCopiedMetadata = async (source: string, destination: string, signal?: AbortSignal, live = false): Promise<void> => {
   signal?.throwIfAborted();
   const original = await fs.promises.lstat(source, { bigint: true });
   const copied = await fs.promises.lstat(destination, { bigint: true });
   if (original.uid !== copied.uid || original.gid !== copied.gid || original.mode !== copied.mode || original.mtimeNs !== copied.mtimeNs)
     throw new Error('Backup copy did not preserve file metadata');
   if (original.isDirectory())
-    for (const name of await fs.promises.readdir(source)) await verifyCopiedMetadata(path.join(source, name), path.join(destination, name), signal);
+    for (const name of await readBackupNames(source, live))
+      await verifyCopiedMetadata(path.join(source, name), path.join(destination, name), signal, live);
 };
 
-export const preserveTreeMetadata = async (source: string, destination: string, signal?: AbortSignal) => {
+/** GNU cp also creates sockets and pipes. Removing one changes the time of its directory. */
+const removeSpecialFiles = async (source: string, destination: string, signal?: AbortSignal): Promise<void> => {
   signal?.throwIfAborted();
-  await validateBackupTree(source, signal);
-  await visitCopiedTree(source, destination, process.platform !== 'linux', signal);
+  const kept = await readBackupNames(source, true);
+  const special = (await fs.promises.readdir(source)).filter((name) => !kept.includes(name));
+  for (const name of special) await fs.promises.rm(path.join(destination, name), { force: true });
+  for (const name of kept) {
+    const from = path.join(source, name);
+    if ((await fs.promises.lstat(from)).isDirectory()) await removeSpecialFiles(from, path.join(destination, name), signal);
+  }
+  if (!special.length) return;
+  const result = await spawnAsync('touch', ['-r', `${source}/.`, '--', destination], { signal });
+  if (result.stderr.trim()) throw new Error('Backup timestamps could not be preserved');
+};
+
+/** `live`: the source is in use by an app, so it can hold sockets, pipes and files with several names. */
+export const preserveTreeMetadata = async (source: string, destination: string, signal?: AbortSignal, live = false) => {
+  signal?.throwIfAborted();
+  await validateBackupTree(source, signal, live);
+  await visitCopiedTree(source, destination, process.platform !== 'linux', signal, live);
   if (process.platform === 'linux') {
     // One metadata pass per tree avoids a process per file and does not recopy data.
     const reference = (await fs.promises.lstat(source)).isDirectory() ? `${source}/.` : source;
@@ -110,8 +128,9 @@ export const preserveTreeMetadata = async (source: string, destination: string, 
       { signal },
     );
     if (result.stderr.trim()) throw new Error('Backup file metadata could not be preserved');
+    if (live) await removeSpecialFiles(source, destination, signal);
   }
-  await verifyCopiedMetadata(source, destination, signal);
+  await verifyCopiedMetadata(source, destination, signal, live);
   signal?.throwIfAborted();
 };
 

@@ -180,7 +180,7 @@ impl Docker {
         let containers = self.get("/containers/json", 20).unwrap_or_default();
         let container = containers.each().find(|one| {
             let mut ports = one["Ports"].each();
-            ports.any(|open| open["PublicPort"].as_u64() == Some(port.into()))
+            ports.any(|open| open["PublicPort"].as_u64() == Some(port.into()) && open["Type"] == "tcp")
         });
         let holder = match container {
             Some(one) => Some(format!(

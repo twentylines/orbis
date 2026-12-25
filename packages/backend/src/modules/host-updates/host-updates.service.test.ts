@@ -460,6 +460,13 @@ describe('a host service that does not answer properly', () => {
     await expect(service.restartPlan()).rejects.toThrow(new RegExp(`${problem}\\.$`));
   });
 
+  it('reads a package job with two full logs', async () => {
+    const output = { text: '"\n'.repeat(24 * 1024), bytes: 1 << 20, truncated: true, updatedAt: 1 };
+    const job = { id: '00000000-0000-4000-8000-000000000000', kind: 'refresh', state: 'complete', output, lastUpdate: { output } };
+    answer = (_request, response) => void response.end(JSON.stringify({ available: true, job }));
+    expect(await service.packageJob()).toEqual({ available: true, job });
+  });
+
   it.each(['null', '[]', '{}', '{"jobId":5}'])('does not take %s for the start of a job', async (body) => {
     answer = (_request, response) => void response.end(body);
     const id = '00000000-0000-4000-8000-000000000000';

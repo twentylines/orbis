@@ -8,6 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   hasInstallRequestHold,
   installRequestDirectory,
+  onlySpentInstallRequests,
   reserveInstallRequest,
   reopenSpentInstallRequest,
   takeInstallRequestReceipt,
@@ -168,4 +169,16 @@ it('allows erasure only for a spent installation matching the stopped app', asyn
   expect(await hasInstallRequestHold(root, urn)).toBe(true);
   await receipt?.retire();
   expect(await hasInstallRequestHold(root, urn)).toBe(false);
+});
+
+it('tells requests that a worker took from one that still waits', async () => {
+  const directory = installRequestDirectory(root, urn);
+  const id = randomUUID();
+  expect(await onlySpentInstallRequests(root, urn)).toBe(false);
+  await fs.mkdir(path.join(directory, `completed-${id}`), { recursive: true, mode: 0o700 });
+  expect(await onlySpentInstallRequests(root, urn)).toBe(true);
+  await fs.mkdir(path.join(directory, 'spent-abcdef'));
+  expect(await onlySpentInstallRequests(root, urn)).toBe(true);
+  await fs.writeFile(path.join(directory, id), '', { mode: 0o600 });
+  expect(await onlySpentInstallRequests(root, urn)).toBe(false);
 });
