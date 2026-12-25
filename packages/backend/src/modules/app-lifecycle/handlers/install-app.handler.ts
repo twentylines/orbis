@@ -271,7 +271,8 @@ export class InstallAppHandler {
     try {
       const app = await this.appRepository.getAppByUrn(appUrn);
       if (app) {
-        if (requireNew) throw new ConflictException('This app is already installed on the selected server.');
+        // A custom app that is not installed has its draft here.
+        if (requireNew && !(appStoreId === '_user' && app.status === 'missing')) throw new ConflictException('This app is already installed.');
         if (app.status === 'installing') throw new ConflictException('Wait for the current app install to finish.');
         if (appStoreId === '_user' && app.status === 'missing') {
           if (app.migrationsBaselined) throw new ConflictException('Review the existing app storage before installing this app again.');

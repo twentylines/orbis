@@ -537,22 +537,28 @@ describe('install reservation through queue delivery', () => {
 
   it('records why an install failed, and keeps what was entered out of the history but ready for another try', async () => {
     const f = await fixture();
-    const { requestId } = await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' } });
+    const { requestId } = await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' }, userId: 7 });
     const data = appEventSchema.assert(f.sentEvent());
     f.factory.takeFailureLog.mockReturnValue('web  | could not bind');
     f.factory.undoInstall.mockResolvedValue(true);
     f.execute.mockResolvedValue({ success: false, message: 'Error: very-private was refused' });
-    await f.deliver(data);
+    const reply = vi.fn(async () => undefined);
+    await f.deliver(data, reply);
 
+    expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, message: '[hidden] was refused' }));
+    expect(f.statusManager.emitEvent).toHaveBeenCalledWith(expect.objectContaining({ event: 'install_error', error: '[hidden] was refused' }));
     expect((await f.tasks.read()).tasks[0]).toMatchObject({ status: 'failed', error: '[hidden] was refused', log: 'web  | could not bind' });
     expect(await fs.readFile(path.join(directory, 'state', 'orbis-tasks', 'history.json'), 'utf8')).not.toContain('very-private');
-    expect(f.service.failedInstallForm(appUrn, requestId)).toMatchObject({ ADMIN_PASSWORD: 'very-private' });
-    expect(f.service.failedInstallForm(appUrn, randomUUID())).toBeNull();
+    const form = f.service.failedInstallForm(appUrn, requestId, 7);
+    expect(form).toMatchObject({ ADMIN_PASSWORD: 'very-private' });
+    for (const internal of ['skipRun', 'skipPull', 'skipEnv']) expect(form).not.toHaveProperty(internal);
+    expect(f.service.failedInstallForm(appUrn, requestId, 8), 'another account').toBeNull();
+    expect(f.service.failedInstallForm(appUrn, randomUUID(), 7), 'another request').toBeNull();
 
-    await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' } });
+    await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' }, userId: 7 });
     f.execute.mockResolvedValue({ success: true, message: 'Installed' });
     await f.deliver(appEventSchema.assert(f.sentEvent()));
-    expect(f.service.failedInstallForm(appUrn, requestId)).toBeNull();
+    expect(f.service.failedInstallForm(appUrn, requestId, 7)).toBeNull();
   });
 
   it('can install an app again after removing one whose install failed', async () => {

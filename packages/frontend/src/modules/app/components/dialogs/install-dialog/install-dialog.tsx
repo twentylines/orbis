@@ -28,6 +28,7 @@ type IProps = {
   checking?: boolean;
   onClose: () => void;
   initialValues?: Record<string, unknown>;
+  requireNew?: boolean;
 } & (
   | { info: AppInfo; anchor?: never; preview?: never }
   | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
@@ -52,7 +53,7 @@ export const InstallDialog: React.FC<IProps> = (props) => {
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew }) => {
   const urn = preview ? preview.urn : info.urn;
   const { t } = useTranslation();
   const showError = useErrorToast();
@@ -84,7 +85,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
       toast.error('This app is unavailable for installation.');
       return;
     }
-    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data) });
+    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), ...(requireNew && { query: { requireNew } }) });
   };
   const content = info && (
     <>

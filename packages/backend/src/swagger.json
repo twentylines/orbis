@@ -2145,6 +2145,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "requireNew",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "requestBody": {

@@ -153,10 +153,11 @@ describe('install recovery review', () => {
 
   it('serves an operator-session review only, with no caching or mutation route', async () => {
     const f = setup();
+    const lifecycle = mock<AppLifecycleService>();
     const module = await Test.createTestingModule({
       controllers: [AppLifecycleController],
       providers: [
-        { provide: AppLifecycleService, useValue: mock<AppLifecycleService>() },
+        { provide: AppLifecycleService, useValue: lifecycle },
         { provide: AppJobService, useValue: mock<AppJobService>() },
         { provide: InstallRecoveryReviewService, useValue: f.review },
         { provide: LoggerService, useValue: mock<LoggerService>() },
@@ -185,6 +186,24 @@ describe('install recovery review', () => {
       const response = await api.get(reviewUrl).set('x-fixture-actor', 'operator').expect(200).expect('Cache-Control', 'private, no-store');
       expect(installRecoveryReviewSchema.assert(response.body)).toMatchObject({ state: 'held', hold: { requestId: record.requestId } });
       await api.post(reviewUrl).set('x-fixture-actor', 'operator').send({ confirmation: 'release' }).expect(404);
+
+      lifecycle.failedInstallForm.mockReturnValue({ ADMIN_PASSWORD: 'entered' });
+      const formUrl = `/app-lifecycle/${encodeURIComponent(urn)}/jobs/${record.requestId}/install-form`;
+      await api.get(formUrl).expect(401);
+      for (const actor of ['cli', 'member']) await api.get(formUrl).set('x-fixture-actor', actor).expect(403);
+      expect(lifecycle.failedInstallForm).not.toHaveBeenCalled();
+      const form = await api.get(formUrl).set('x-fixture-actor', 'operator').expect(200).expect('Cache-Control', 'private, no-store');
+      expect(form.body).toEqual({ form: { ADMIN_PASSWORD: 'entered' } });
+      expect(lifecycle.failedInstallForm).toHaveBeenCalledExactlyOnceWith(urn, record.requestId, 7);
+
+      lifecycle.installApp.mockResolvedValue({ requestId: record.requestId });
+      const install = `/app-lifecycle/${encodeURIComponent(urn)}/install`;
+      for (const url of [install, `${install}?requireNew=true`])
+        await api.post(url).set({ 'x-fixture-actor': 'operator', Host: 'orbis.test', Origin: 'http://orbis.test' }).send({}).expect(201);
+      expect(lifecycle.installApp.mock.calls.map(([{ requireNew, userId }]) => [requireNew, userId])).toEqual([
+        [false, 7],
+        [true, 7],
+      ]);
     } finally {
       await server.close();
     }

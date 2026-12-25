@@ -175,7 +175,7 @@ export function ClusterInstallDialog({
                     formFields={context.info.form_fields}
                     info={context.info}
                     formId={formId}
-                    initialValues={initialValues}
+                    initialValues={choice === serverId ? initialValues : undefined}
                     targetSettings={context.settings}
                     getTargetPort={() => clusterRequest(`/servers/${encodeURIComponent(choice)}/read/install-port`)}
                     loading={install.isPending}

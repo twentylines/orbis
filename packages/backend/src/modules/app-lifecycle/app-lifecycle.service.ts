@@ -45,6 +45,7 @@ const UNFINISHED = 'Review the unfinished app operation before starting another 
 export class AppLifecycleService {
   /** What the user entered for an install that failed. It can hold secrets, so it never leaves this process except to the install form. */
   private readonly failedInstalls = new Map<AppUrn, { requestId: string; form: AppEvent['form'] }>();
+  private readonly installers = new Map<AppUrn, { requestId: string; userId?: number }>();
 
   constructor(
     private readonly logger: LoggerService,
@@ -75,7 +76,7 @@ export class AppLifecycleService {
   ) {
     await this.tasks.enqueue(data);
     const leave = await waitForAppChange(data.appUrn, data.command).catch(async (error) => {
-      await this.tasks.finish(data, false, this.failure(data, error instanceof Error ? error.message : undefined));
+      await this.tasks.finish(data, false, this.failure(data, failureReason(error instanceof Error ? error.message : undefined)));
       throw error;
     });
     const release = await this.mutex.acquire(data.appUrn);
@@ -230,6 +231,7 @@ export class AppLifecycleService {
       this.logger.error('Error invoking command:', err);
       result = refused(String(err));
     }
+    result = await this.withoutSecrets(data, result);
     if (install) {
       if (!result.success && result.statePreserved !== true) {
         if (!result.cancelled) result = (await this.reconcileInstall(data)) ?? result;
@@ -249,12 +251,18 @@ export class AppLifecycleService {
     return result;
   }
 
-  private failure({ appUrn, form }: Pick<AppEvent, 'appUrn' | 'form'>, message?: string): TaskFailure {
-    const failure = { error: failureReason(message, form) };
+  /** The history, the queue reply and the live events all repeat this message, so what is private leaves it here, before any of them. */
+  private async withoutSecrets(data: AppEvent, result: AppResult): Promise<AppResult> {
+    if (result.success) return result;
+    const app = await this.appRepository.getAppByUrn(data.appUrn).catch(() => undefined);
+    return { ...result, message: failureReason(result.message, data.form, app?.config ?? {}) ?? 'The app operation failed.' };
+  }
+
+  private failure({ appUrn }: Pick<AppEvent, 'appUrn'>, error?: string): TaskFailure {
     try {
-      return { ...failure, log: this.commandFactory.takeFailureLog(appUrn) };
+      return { error, log: this.commandFactory.takeFailureLog(appUrn) };
     } catch {
-      return failure;
+      return { error };
     }
   }
 
@@ -266,15 +274,17 @@ export class AppLifecycleService {
   private keepForm({ appUrn, requestId, form }: AppEvent, { success, cancelled }: AppResult) {
     this.failedInstalls.delete(appUrn);
     if (success || cancelled) return;
-    this.failedInstalls.set(appUrn, { requestId, form });
+    const entered = Object.entries(form).filter(([name]) => !['skipRun', 'skipPull', 'skipEnv'].includes(name));
+    this.failedInstalls.set(appUrn, { requestId, form: Object.fromEntries(entered) });
     const oldest = this.failedInstalls.size > 20 && this.failedInstalls.keys().next().value;
     if (oldest) this.failedInstalls.delete(oldest);
   }
 
-  /** Nothing after a restart of Orbis: the install form then opens as it does the first time. */
-  failedInstallForm(appUrn: AppUrn, requestId: string) {
+  /** Only for whoever entered it. Nothing after a restart of Orbis: the install form then opens as it does the first time. */
+  failedInstallForm(appUrn: AppUrn, requestId: string, userId: number) {
     const failed = this.failedInstalls.get(appUrn);
-    return failed?.requestId === requestId ? failed.form : null;
+    const installer = this.installers.get(appUrn);
+    return failed?.requestId === requestId && installer?.requestId === requestId && installer.userId === userId ? failed.form : null;
   }
 
   private async isBlocked(appUrn: AppUrn, removing: boolean) {
@@ -299,6 +309,7 @@ export class AppLifecycleService {
       await this.tasks.start(data);
       resumed = await this.commandFactory.resumeUpdate(data);
       if (!resumed) throw new Error('The saved update could not be verified.');
+      resumed = await this.withoutSecrets(data, resumed);
     } catch {
       resumed = refused('This update was interrupted. Review the app before starting a new update.');
     }
@@ -472,9 +483,10 @@ export class AppLifecycleService {
     return this.admitAppRequest(params.appUrn, 'start', () => this.appState.start(params.appUrn, { skipPull: params.skipPull }));
   }
 
-  async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean }) {
-    const { appUrn, ...rest } = params;
+  async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; userId?: number }) {
+    const { appUrn, userId, ...rest } = params;
     const { requestId } = await withAppChange(appUrn, () => this.installAppHandler.execute(appUrn, rest), 'install');
+    this.installers.set(appUrn, { requestId, userId });
     return { requestId };
   }
 

@@ -52,8 +52,10 @@ export class AppLifecycleController {
 
   @Get(':urn/jobs/:requestId/install-form')
   @Header('Cache-Control', 'private, no-store')
-  failedInstallForm(@Param('urn') urn: string, @Param('requestId') requestId: string) {
-    return { form: this.appLifecycleService.failedInstallForm(castAppUrn(urn), requestId) };
+  failedInstallForm(@Req() request: Request, @Param('urn') urn: string, @Param('requestId') requestId: string) {
+    if (request.authMethod !== 'session' || request.user?.operator !== true)
+      throw new ForbiddenException('An operator session is required to read what was entered for an install.');
+    return { form: this.appLifecycleService.failedInstallForm(castAppUrn(urn), requestId, request.user.id) };
   }
 
   @Get(':urn/install-recovery')
@@ -73,8 +75,14 @@ export class AppLifecycleController {
 
   @Post(':urn/install')
   @ApiResponse({ type: LifecycleRequestDto })
-  async installApp(@Param('urn') urn: string, @Body() body: AppFormBody) {
-    const res = await this.appLifecycleService.installApp({ appUrn: castAppUrn(urn), form: body });
+  @ApiQuery({ name: 'requireNew', required: false, type: Boolean })
+  async installApp(@Req() request: Request, @Param('urn') urn: string, @Body() body: AppFormBody, @Query('requireNew') requireNew?: string) {
+    const res = await this.appLifecycleService.installApp({
+      appUrn: castAppUrn(urn),
+      form: body,
+      requireNew: requireNew === 'true',
+      userId: request.user?.id,
+    });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 

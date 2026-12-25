@@ -54,7 +54,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
         Try again
       </button>
       {action === 'install' ? (
-        <InstallDialog info={dialog?.info ?? app.data.info} initialValues={dialog?.form} isOpen={!!dialog} onClose={close} />
+        <InstallDialog requireNew info={dialog?.info ?? app.data.info} initialValues={dialog?.form} isOpen={!!dialog} onClose={close} />
       ) : null}
       {action === 'uninstall' ? (
         <UninstallDialog anchor={button} menuItem={noMenuItem} info={app.data.info} isOpen={!!dialog} onClose={close} />

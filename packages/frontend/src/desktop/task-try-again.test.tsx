@@ -17,8 +17,8 @@ vi.mock('@/api-client/sdk.gen', () => ({
 vi.mock('@/lib/dashboard-json', () => ({ readJson: api.form }));
 vi.mock('@/lib/hooks/use-error-toast', () => ({ useErrorToast: () => api.error }));
 vi.mock('@/modules/app/components/dialogs/install-dialog/install-dialog', () => ({
-  InstallDialog: (props: { isOpen: boolean; initialValues?: object }) => {
-    if (props.isOpen) api.install(props.initialValues);
+  InstallDialog: (props: { isOpen: boolean; initialValues?: object; requireNew?: boolean }) => {
+    if (props.isOpen) api.install(props.initialValues, props.requireNew);
     return null;
   },
 }));
@@ -95,6 +95,6 @@ it.each([
   answer();
   const view = show('install');
   fireEvent.click(await view.findByText('Try again'));
-  await waitFor(() => expect(api.install).toHaveBeenLastCalledWith(values));
+  await waitFor(() => expect(api.install).toHaveBeenLastCalledWith(values, true));
   expect(view.accepted).not.toHaveBeenCalled();
 });
