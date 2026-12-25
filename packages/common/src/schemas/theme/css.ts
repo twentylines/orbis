@@ -93,7 +93,7 @@ const mediaFeatures = new Set([
   'max-resolution',
 ]);
 const animatable = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'animation-timing-function', 'offset']);
-const endless = new Set(['progress', 'progress.bar', 'startup']);
+const endless = new Set(['progress', 'progress.bar', 'startup', 'power.wake']);
 const plainOnly = new Set(['position', 'z-index', 'display', 'visibility', 'content', 'pointer-events', 'animation']);
 const placed = new Set(['window', 'window.title', 'window.icon', 'page', 'page.header', 'category', 'desktop.icon', 'taskbar.task', 'start.item']);
 const closing: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
@@ -883,7 +883,9 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
         }
       }
       if (forever && !mayRepeat)
-        return fail('This animation never stops.', 'Give it a number of repeats. Only progress and startup may run without end.');
+        return fail('This animation never stops.', 'Give it a number of repeats. Only progress, startup and power.wake may run without end.');
+      if (forever && subjects.includes('power.wake') && (time ?? 0) < 2)
+        return fail('This light breathes too quickly.', 'Give one round of power.wake at least 2s.');
       if (!forever && (time ?? 0) * count > limits.animationSeconds)
         return fail(`This animation runs longer than ${limits.animationSeconds} seconds.`, 'Shorten it or repeat it less often.');
       if ((forever || count > 1) && time !== null && time < 0.2)

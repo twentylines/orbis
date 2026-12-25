@@ -13,6 +13,7 @@ const priority: Record<SoundName, number> = {
   'session.logout': 8,
   'session.startup': 8,
   'session.shutdown': 8,
+  'session.wake': 8,
   'dialog.error': 7,
   navigation: 7,
   'window.open': 6,

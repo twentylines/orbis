@@ -232,7 +232,13 @@ describe('templates', () => {
     ['login', '<h2>{server.name}</h2><slot name="form"/>'],
     ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.consequence}</p></if><slot name="answers"/>'],
     ['startup', '<if data="session.reason" is="logon"><scene seconds="2">Hello</scene><scene>{user.name}</scene></if>'],
-    ['shutdown', '<p>{session.step}</p><if data="session.progress"><part name="progress" value="{session.progress}"/></if>'],
+    [
+      'shutdown',
+      `<p>{session.step}</p><if data="session.progress"><part name="progress" value="{session.progress}"/></if>
+      <if data="session.progress" not><part name="progress"/></if>
+      <if data="session.reason" is="suspend"><if data="session.over"><part name="power.wake"/></if></if>
+      <if data="session.failed"><p>{session.problem}</p><part name="button" action="open-sentinel">Open Sentinel</part></if>`,
+    ],
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
   ] as const)('accepts a %s template', (name, source) => {
     expect(checkTemplate(source, name).messages).toEqual([]);
@@ -251,6 +257,11 @@ describe('templates', () => {
     ['shutdown', '<scene seconds="900">a</scene>', 'seconds is a number from 0.2 to 12.'],
     ['shutdown', '<scene><scene>a</scene></scene>', 'A scene cannot stand inside another scene.'],
     ['shutdown', '<if data="session.reason" is="updat">x</if>', '"session.reason" is never "updat".'],
+    ['shutdown', '<if data="session.reason" is="off"><part name="power.wake"/></if>', 'There is nothing to press after "off".'],
+    ['shutdown', '<part name="button" action="power">x</part>', '"power" is not known here.'],
+    ['shutdown', '<p>Good night</p>', 'Nothing here wakes Orbis after Suspend.'],
+    ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],
+    ['startup', '<part name="progress" value=""/>', 'value="..." of "progress" is empty.'],
     ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],
     ['start', '<repeat items="apps" limit="900">{title}</repeat>', 'limit is a whole number from 1 to 60.'],
     ['start', '<part name="start.item">x</part>', '<part> needs action="...".'],

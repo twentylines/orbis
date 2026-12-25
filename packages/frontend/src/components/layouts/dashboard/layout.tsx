@@ -5,6 +5,7 @@ import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { useLook } from '@/modules/themes/active-look';
+import { rememberCoverPerson } from '@/modules/themes/session/session-cover';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
@@ -66,6 +67,9 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const { isLoggedIn } = useUserContext();
   const { user } = useAppContext();
   const { requiresOnboarding } = useDesktopPreferences();
+  useLayoutEffect(() => {
+    if (isLoggedIn) rememberCoverPerson({ user: user.username });
+  }, [isLoggedIn, user.username]);
   const look = useLook();
   const usual = <DefaultDashboard>{children}</DefaultDashboard>;
   const sounds = isLoggedIn && look?.theme?.sounds;

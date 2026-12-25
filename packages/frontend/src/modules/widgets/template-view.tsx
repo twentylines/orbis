@@ -35,18 +35,20 @@ function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   }
   if (node.name === 'progress') {
     const percent = node.percent ?? null;
+    const busy = node.percent === undefined;
     return (
       <div
         part="progress"
         className="template-progress"
         {...own(node.classes)}
         role="progressbar"
-        aria-label={percent === null ? 'Not known' : `${Math.round(percent)}%`}
+        aria-label={busy ? 'In progress' : percent === null ? 'Not known' : `${Math.round(percent)}%`}
+        aria-busy={busy || undefined}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent === null ? undefined : Math.round(percent)}
       >
-        <span part="progress.bar" style={{ inlineSize: `${percent ?? 0}%` }} />
+        <span part="progress.bar" style={busy ? undefined : { inlineSize: `${percent ?? 0}%` }} />
       </div>
     );
   }

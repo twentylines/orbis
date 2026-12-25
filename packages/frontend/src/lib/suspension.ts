@@ -1,3 +1,4 @@
+import { currentLook } from '@/modules/themes/active-look';
 import { leaveForGood } from './departure';
 
 // Only a response from this dashboard can switch a tab to the power screen.
@@ -5,10 +6,12 @@ import { leaveForGood } from './departure';
 // and whoever opened Sentinel keeps it.
 let navigating = false;
 let lastResponse = 0;
+let shown = false;
 
 export function openSuspensionScreen() {
   if (navigating) return;
   navigating = true;
+  shown = false;
   leaveForGood();
   window.location.replace('/');
   // The browser can still call it off, and then this tab has to notice the next answer.
@@ -24,7 +27,12 @@ export function observeSuspension(response: Response) {
     if (response.ok) lastResponse = Date.now();
     return;
   }
-  if (!window.location.pathname.startsWith('/recovery')) openSuspensionScreen();
+  if (window.location.pathname.startsWith('/recovery')) return;
+  const inLook = currentLook()?.theme?.suspended;
+  if (!inLook) return openSuspensionScreen();
+  if (shown) return;
+  shown = true;
+  inLook();
 }
 
 export function watchSuspension() {

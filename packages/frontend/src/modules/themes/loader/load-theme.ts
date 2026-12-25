@@ -3,7 +3,7 @@ import type { PageName, TemplateName } from '@runtipi/common/schemas/theme/regis
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
-import type { Look } from '../active-look';
+import type { Look, ThemeOfLook } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
 import { paint, valueSheet } from './paint';
 
@@ -21,8 +21,11 @@ type Arrangement = {
   /** Where its pictures are, which changes with the files of the theme. */
   source: { asset: (path: string) => string | undefined };
 };
+/** What covers the screen while a session begins or ends. */
+type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
+  session: SessionScreens;
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
@@ -33,6 +36,7 @@ export type LoadedTheme = {
   dispose: () => void;
 };
 
+const sessionTemplates = ['startup', 'shutdown'] as const;
 const missingPicture = 'data:,';
 const mark = 'data-orbis-theme-style';
 
@@ -66,7 +70,12 @@ export async function loadTheme(
     complete,
     before,
     onPageFailed,
-  }: { signal: AbortSignal; complete: boolean; before?: Arrangement | undefined; onPageFailed: (page: PageName, error: unknown) => void },
+  }: {
+    signal: AbortSignal;
+    complete: boolean;
+    before?: Pick<LoadedTheme, 'arrangement' | 'session'> | undefined;
+    onPageFailed: (page: PageName, error: unknown) => void;
+  },
 ): Promise<LoadedTheme> {
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
   const { manifest, templates } = files;
@@ -109,7 +118,7 @@ export async function loadTheme(
   const text = JSON.stringify(arranged);
   let arrangement: Arrangement = { text, pages: {}, source: { asset } };
   // The same pages have to be the same components, or React would draw them anew and lose what somebody is typing.
-  if (before?.text === text) arrangement = before;
+  if (before?.arrangement.text === text) arrangement = before.arrangement;
   else if (arranged.length) {
     const { createThemePage } = await import('./theme-page');
     const { source, pages } = arrangement;
@@ -120,6 +129,15 @@ export async function loadTheme(
         (path) => source.asset(path),
         (error) => onPageFailed(page, error),
       );
+  }
+  const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
+  let session: SessionScreens = { text: JSON.stringify(covering), source: { asset } };
+  if (before?.session.text === session.text) session = before.session;
+  else if (covering.length) {
+    const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
+    const { source } = session;
+    session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
+    if (templates.shutdown) session.suspended = showSuspended;
   }
   const css = [
     valueSheet(tokens, asset),
@@ -134,6 +152,7 @@ export async function loadTheme(
     address: choice.look,
     choice: { theme, mode, scheme },
     arrangement,
+    session,
     shape: JSON.stringify([windows, presentation.categories ?? null, text]),
     look: {
       id: manifest.id,
@@ -155,11 +174,14 @@ export async function loadTheme(
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
+        ...(session.screens && { screens: session.screens }),
+        ...(session.suspended && { suspended: session.suspended }),
         ...(Object.keys(sounds).length ? { sounds } : {}),
       },
     },
     show() {
       arrangement.source.asset = asset;
+      session.source.asset = asset;
       if (sheets.length) return;
       for (const text of css) {
         const sheet = document.createElement('style');

@@ -28,7 +28,7 @@ const failedPage = (page: PageName, error: unknown) => {
   setLook({ ...look, theme: { ...look.theme, pages } });
 };
 const load = (choice: Named, signal: AbortSignal, complete = false) =>
-  loadTheme(choice, { signal, complete, before: shown?.arrangement, onPageFailed: failedPage });
+  loadTheme(choice, { signal, complete, before: shown, onPageFailed: failedPage });
 
 /** Whatever was on its way stops when another look is shown or the session ends, and an offer that nobody took goes. */
 let waiting = new AbortController();

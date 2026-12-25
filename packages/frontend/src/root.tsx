@@ -25,6 +25,7 @@ import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdow
 import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
 import { openPages } from './desktop/open-pages';
 import { readChoiceEarly } from './modules/themes/theme-choice';
+import { SessionCoverHost } from './modules/themes/session/session-cover-host';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
@@ -182,6 +183,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>
           {shutdown ? <SentinelShutdown host={shutdown === 'shutdown'} /> : <OperationBoundary>{children}</OperationBoundary>}
+          <SessionCoverHost />
           <ScrollRestoration />
           <Scripts />
         </main>

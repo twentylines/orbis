@@ -57,17 +57,7 @@ export const templateNames = [
 ] as const;
 
 /** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
-export const templatesToCome: readonly TemplateName[] = [
-  'shell',
-  'start',
-  'window',
-  'login',
-  'startup',
-  'shutdown',
-  'question',
-  'page.home',
-  'page.apps',
-];
+export const templatesToCome: readonly TemplateName[] = ['shell', 'start', 'window', 'login', 'question', 'page.home', 'page.apps'];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
@@ -252,7 +242,7 @@ const named = {
     states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected'],
     pieces: ['icon', 'label'],
     essential: true,
-    template: { in: signedIn, control: true, attributes: ['action', 'target'] },
+    template: { in: [...signedIn, 'startup', 'shutdown'], control: true, attributes: ['action', 'target'] },
   },
   link: { about: 'A link in text.', essential: true },
   'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
@@ -325,6 +315,12 @@ const named = {
   'power.choice': { about: 'One of its answers.', states: ['highlighted', 'disabled'], pieces: item, essential: true },
   startup: { about: 'What covers Orbis from signing in until it is ready.', pieces: ['icon', 'title', 'text'] },
   shutdown: { about: 'What covers Orbis when the session, the server or an update ends it.', pieces: ['icon', 'title', 'text'] },
+  'power.wake': {
+    about: 'Starts Orbis again. It is only there while Orbis is suspended, and Orbis gives it its name.',
+    states: ['busy'],
+    essential: true,
+    template: { in: ['shutdown'], once: true, control: true },
+  },
   skip: { about: 'Ends startup or shutdown screens at once. Orbis always draws it.', essential: true },
 } as const satisfies Record<string, Part>;
 
@@ -461,9 +457,12 @@ export const data = {
     about: 'Why Orbis starts or ends.',
   },
   'session.after-restart': { type: 'flag', in: sequences, about: 'Orbis was started since this browser last saw it.' },
-  'session.step': { type: 'text', in: sequences, about: 'What is happening now, in words. Absent when nothing is known.' },
+  'session.over': { type: 'flag', in: ['shutdown'], about: 'It has happened: Orbis is suspended or off. The screen stays until Orbis is back.' },
+  'session.target': { type: 'text', in: ['shutdown'], values: ['orbis', 'server'], about: 'What is suspended, turned off or restarted.' },
+  'session.step': { type: 'text', in: sequences, about: 'What is happening now, in words.' },
   'session.progress': { type: 'percent', in: sequences, about: 'Real progress. Absent while it is not known.' },
-  'session.problem': { type: 'text', in: sequences, about: 'Why an update was undone or something failed.' },
+  'session.problem': { type: 'text', in: sequences, about: 'Why an update was undone, or why it takes longer.' },
+  'session.failed': { type: 'flag', in: sequences, about: 'Orbis has stopped trying. Without it Orbis still waits, also beside a problem.' },
   'cpu.percent': { type: 'percent', about: 'Processor use.' },
   'memory.percent': { type: 'percent', about: 'Memory use.' },
   'memory.used': { type: 'bytes', about: 'Memory in use.' },
@@ -552,6 +551,8 @@ export const actions = {
   'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
 } as const satisfies Record<string, { target: string | null; about: string }>;
 export type ActionName = keyof typeof actions;
+/** Orbis itself is not there while these templates show, so nothing else would work. */
+export const sessionActions: readonly ActionName[] = ['open-sentinel'];
 
 export const slots = {
   windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
@@ -609,6 +610,7 @@ export const sounds = {
   'session.logout': 'When the session ends.',
   'session.startup': 'Orbis is ready after signing in.',
   'session.shutdown': 'The server restarts, turns off or is updated.',
+  'session.wake': 'The button that wakes Orbis is pressed.',
   'window.open': 'A window opens.',
   'window.close': 'A window closes.',
   'window.minimise': 'A window is minimised.',

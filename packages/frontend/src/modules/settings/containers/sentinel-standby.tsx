@@ -1,6 +1,7 @@
 import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
 import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { coreJobIsActive, coreUpdatePhaseMessage, type CoreUpdateStatus } from '@/desktop/core-update-state';
+import { orbisAnswers } from '@/lib/orbis-answers';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { sentinelReason, sentinelRequest } from './sentinel-access';
@@ -22,14 +23,7 @@ export function SentinelStandby({ reload = () => window.location.reload() }: { r
   }, []);
   const health = useQuery({
     queryKey: ['standby-health'],
-    queryFn: async ({ signal }) => {
-      const response = await fetch('/api/health', {
-        cache: 'no-store',
-        credentials: 'omit',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
-      });
-      return response.ok && !response.headers.has('X-Orbis-Console');
-    },
+    queryFn: ({ signal }) => orbisAnswers(signal),
     retry: false,
     refetchInterval: 1500,
   });

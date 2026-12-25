@@ -12,7 +12,7 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
 import { pageIds, pagePath } from '../workspace/page-registry';
 
-const types: TemplateScope['types'] = {
+export const themeTypes: TemplateScope['types'] = {
   values: Object.fromEntries(Object.entries(knownData).map(([name, { type }]) => [name, type])),
   lists: Object.fromEntries(Object.entries(knownLists).map(([name, { fields }]) => [name, fields])),
 };
@@ -92,7 +92,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
     [installed, wantsApps],
   );
   return {
-    types,
+    types: themeTypes,
     values: {
       ...readings.values,
       'clock.time': now,

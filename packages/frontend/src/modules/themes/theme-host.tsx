@@ -4,6 +4,16 @@ import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { currentLook, endLookSession, setLook, staysPlain, useLook, type Who } from './active-look';
+import {
+  afterCover,
+  coverSession,
+  endSessionCover,
+  goodbyePlayed,
+  keepAfterCover,
+  rememberCoverPerson,
+  takeArrival,
+  takeRestarted,
+} from './session/session-cover';
 import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choice';
 
 /** A start waits this long for a theme. Then the look of Orbis is there. */
@@ -18,6 +28,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
   const who: Who = isLoggedIn ? 'mine' : 'sign-in';
   const look = useLook();
   const started = useStartupComplete();
+  const isSignedIn = useRef(isLoggedIn);
   const startedNow = useRef(started);
   startedNow.current = started;
   const [settled, setSettled] = useState<object | null>(null);
@@ -33,28 +44,24 @@ export function ThemeHost({ children }: PropsWithChildren) {
     const settle = () => {
       if (!signal.aborted) setSettled(sessionEpoch);
     };
-    if (staysPlain(who)) {
-      if (currentLook()?.theme) {
-        void loader().then(({ hideTheme }) => {
+    let timer: number | undefined;
+    const begin = async () => {
+      if (staysPlain(who)) {
+        if (currentLook()?.theme) {
+          const { hideTheme } = await loader();
           if (signal.aborted) return;
           hideTheme();
-          settle();
+        }
+        return settle();
+      }
+      if (!expected.value && currentLook()?.theme)
+        void loader().then(({ hideTheme }) => {
+          if (!signal.aborted) hideTheme();
         });
-      } else settle();
-      return () => {
-        controller.abort();
-        endLookSession();
-      };
-    }
-    if (!expected.value && currentLook()?.theme)
-      void loader().then(({ hideTheme }) => {
-        if (!signal.aborted) hideTheme();
-      });
-    const timer = window.setTimeout(() => {
-      late = true;
-      settle();
-    }, patience);
-    void (async () => {
+      timer = window.setTimeout(() => {
+        late = true;
+        settle();
+      }, patience);
       try {
         const choice = await firstChoice(who, signal);
         if (choice.look || choice.problem || currentLook()?.theme) {
@@ -67,7 +74,14 @@ export function ThemeHost({ children }: PropsWithChildren) {
         window.clearTimeout(timer);
         settle();
       }
-    })();
+    };
+    // The look of the session that just ended says goodbye first.
+    const goodbye = who === 'sign-in' ? goodbyePlayed() : undefined;
+    if (goodbye)
+      void goodbye.then(() => {
+        if (!signal.aborted) void begin();
+      });
+    else void begin();
     return () => {
       controller.abort();
       endLookSession();
@@ -103,7 +117,8 @@ export function ThemeHost({ children }: PropsWithChildren) {
     };
   }, [who, sessionEpoch]);
 
-  const { mode } = useDesktopPreferences().preferences;
+  const { mode, serverName } = useDesktopPreferences().preferences;
+  useLayoutEffect(() => rememberCoverPerson({ server: serverName }), [serverName]);
   const lastMode = useRef(mode);
   useEffect(() => {
     if (lastMode.current === mode) return;
@@ -115,13 +130,20 @@ export function ThemeHost({ children }: PropsWithChildren) {
   useEffect(() => {
     if (look?.theme && started) void loader().then(({ finishStart }) => finishStart());
   }, [look, started]);
-  useEffect(
-    () => () => {
-      if (currentLook()?.theme) void loader().then(({ hideTheme }) => hideTheme());
-      setLook(null);
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    const arrival = takeArrival();
+    if (!arrival || !isSignedIn.current) return;
+    coverSession({ template: 'startup', ...arrival, step: 'Loading your workspace', afterRestart: arrival.reason !== 'logon' && takeRestarted() });
+    return endSessionCover;
+  }, []);
+  useEffect(() => {
+    keepAfterCover();
+    return () =>
+      afterCover(() => {
+        if (currentLook()?.theme) void loader().then(({ hideTheme }) => hideTheme());
+        setLook(null);
+      });
+  }, []);
 
   return <PageArrangementsContext.Provider value={look?.theme?.pages ?? none}>{held ? null : children}</PageArrangementsContext.Provider>;
 }

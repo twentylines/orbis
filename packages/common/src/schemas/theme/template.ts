@@ -11,6 +11,7 @@ import {
   pages,
   partInfo,
   parts,
+  sessionActions,
   shellLists,
   slots,
   suggest,
@@ -60,6 +61,9 @@ type Open = {
   finish: (children: TemplateNode[]) => TemplateNode | null;
   control: boolean;
   progress?: boolean;
+  named?: boolean;
+  /** The one reason a session template stands for here. */
+  reason?: string;
   repeat?: string;
   seconds?: number;
   nodes: number;
@@ -199,6 +203,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const top: TemplateNode[] = [];
   const stack: Open[] = [];
   const page = name.startsWith('page.') ? name.slice(5) : null;
+  const sequence = name === 'startup' || name === 'shutdown';
   let count = 0;
   let opensPages = false;
   let seconds = 0;
@@ -373,6 +378,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         report(place, 'A button cannot stand inside another button.', 'Move it next to the other one.');
         return null;
       }
+      const reason = stack.findLast((open) => open.reason)?.reason;
+      if (part === 'power.wake' && reason && reason !== 'suspend') {
+        report(
+          place,
+          `There is nothing to press after "${reason}".`,
+          'Move it into <if data="session.reason" is="suspend">. Orbis comes back by itself, or somebody runs orbis in the terminal of the server.',
+        );
+        return null;
+      }
       usedParts.add(part);
       let action: ActionName | undefined;
       let target: Text | undefined;
@@ -384,7 +398,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       if (partRules.attributes?.includes('action') && !entry) {
         const written = given.get('action');
         if (written?.value) written.value = currentName('action', written.value, api);
-        const chosen = choice('action', Object.keys(actions) as ActionName[]);
+        const chosen = choice('action', sequence ? sessionActions : (Object.keys(actions) as ActionName[]));
         if (!chosen) return null;
         action = chosen;
         const kind = actions[chosen].target;
@@ -423,22 +437,29 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       if (partRules.attributes?.includes('value')) {
         const written = given.get('value');
         const wanted = written?.value?.replace(/^\{\s*|\s*\}$/g, '');
-        if (!written || !wanted) {
-          report(written ?? tag, `"${part}" needs value="...".`, 'Write for example value="{cpu.percent}".');
+        if (written && !wanted) {
+          report(
+            written,
+            `value="..." of "${part}" is empty.`,
+            'Write for example value="{cpu.percent}", or leave it out for a bar that only shows that something happens.',
+          );
           return null;
         }
-        const found = checkValue(wanted, written);
-        if (!found) return null;
-        const type = own(fields(), found) ?? own(values, found)?.type;
-        if (type !== 'percent') {
-          report(written, `{${found}} is not a percentage.`, 'Use a value from 0 to 100, such as {memory.percent}.');
-          return null;
+        if (written && wanted) {
+          const found = checkValue(wanted, written);
+          if (!found) return null;
+          const type = own(fields(), found) ?? own(values, found)?.type;
+          if (type !== 'percent') {
+            report(written, `{${found}} is not a percentage.`, 'Use a value from 0 to 100, such as {memory.percent}.');
+            return null;
+          }
+          value = found;
         }
-        value = found;
       }
       return {
         control: Boolean(partRules.control),
         progress: part === 'progress',
+        named: part === 'power.wake',
         finish: (children) => ({
           type: 'part',
           name: part as PartName,
@@ -561,7 +582,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     }
 
     if (tag.name === 'scene') {
-      if (name !== 'startup' && name !== 'shutdown') {
+      if (!sequence) {
         report(tag, '<scene> belongs in startup.html and shutdown.html.', 'Remove it.');
         return null;
       }
@@ -612,6 +633,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       if (!value) return null;
       return {
         control: false,
+        ...(value === 'session.reason' && test === 'is' && !not && than?.value && { reason: than.value }),
         finish: (children) => ({
           type: 'if',
           data: value,
@@ -654,7 +676,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     if (node) (stack.at(-1)?.children ?? top).push(node);
     if (open.repeat && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
-    if (open.control && node?.type === 'part' && !hasText(node.children))
+    if (open.control && !open.named && node?.type === 'part' && !hasText(node.children))
       report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
   };
 
@@ -730,6 +752,13 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       ['window.controls', 'Add <part name="window.controls"/>. Orbis puts the buttons there.'],
     ] as const)
       if (!usedParts.has(part)) report(end, `This window has no "${part}".`, fix);
+  if (name === 'shutdown' && !usedParts.has('power.wake'))
+    report(
+      end,
+      'Nothing here wakes Orbis after Suspend.',
+      'Add <part name="power.wake"/> inside <if data="session.reason" is="suspend">. Until then Orbis adds its own button.',
+      'warning',
+    );
   if (name === 'shell') {
     if (!opensPages && !['taskbar.start', 'start.item', 'desktop.icon', 'search.field'].some((part) => usedParts.has(part)))
       report(

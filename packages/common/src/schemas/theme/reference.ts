@@ -79,7 +79,7 @@ Every part also has :hover, :active, :focus-visible, :first-child, :last-child, 
 A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks one page: [part="page"][page="settings"].
 ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses var(--own-name).']])}
 At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform and opacity and end within ${limits.animationSeconds} seconds;
-only progress and startup may repeat without end. No !important, @import, nesting or position: fixed.
+only progress, startup and power.wake may repeat without end. No !important, @import, nesting or position: fixed.
 No hover tooltips: no title="...", and no words that appear when something is pointed at. Show the words, or give the picture alt="...", which names it for
 screen readers. Charts still show their values at the pointer.
 
@@ -96,6 +96,8 @@ In a list of pages, apps, pinned or results, start.item and desktop.icon open th
 startup.html and shutdown.html show scenes: <scene seconds="2">...</scene> <scene>...</scene>. They play in order, the last one stays until Orbis is
 ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when Orbis is ready they end within ${limits.sceneOvertime} seconds, a person can always skip them,
 and an update or power action never waits for them. <if data="session.reason" is="update"> chooses between them.
+shutdown.html stays while session.over holds. After suspend it needs <part name="power.wake">, which gets [busy] at the click; after off there is nothing to press.
+Both may offer <part name="button" action="open-sentinel">, no other action. <part name="progress"/> without a value is [busy] until Orbis goes on.
 question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
 <part name="..."> places a control that Orbis operates:
 ${table(
