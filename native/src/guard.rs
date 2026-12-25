@@ -728,7 +728,7 @@ mod tests {
         }
         let choices = ["sign-in.json", "accounts/1.json", "accounts/2.json"].map(|name| themes.join(name));
         choices.iter().for_each(|path| fs::write(path, "{}").unwrap());
-        let left = || choices.each_ref().map(|path| path.exists());
+        let left = || choices.each_ref().map(|path| fs::read_to_string(path).unwrap() == "{}");
         let mut accounts: Value = serde_json::from_str(include_str!("../tests/fixtures/recovery.json")).unwrap();
         accounts["operators"][0]["totp"] = Value::Null;
         fs::write(root.join("state/auth/recovery.json"), accounts.to_string()).unwrap();

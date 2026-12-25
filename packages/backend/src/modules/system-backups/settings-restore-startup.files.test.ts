@@ -51,6 +51,36 @@ it('keeps newer settings and lets Orbis start when it cannot be taken back', asy
   expect(await SettingsBackupTransaction.active(root)).toBeNull();
 });
 
+const plain = '{"theme":null}\n';
+it.each([
+  ['changed to another theme', 'lake', plain],
+  ['taken away', null, plain],
+  ['changed on a full disk', 'lake', null],
+])('takes everything else back when the look was reset after it was %s', async (_, after, reset) => {
+  const looks = ['themes/accounts/7.json', 'themes/sign-in.json'];
+  const place = (name: string) => path.join(root, 'state', name);
+  await fs.mkdir(place('themes/accounts'), { recursive: true, mode: 0o700 });
+  await fs.chmod(place('themes'), 0o700);
+  for (const name of looks) await fs.writeFile(place(name), '{"theme":"hills"}', { mode: 0o600 });
+  const { signal } = new AbortController();
+  const identity = { importId: randomUUID(), reviewId: randomUUID(), archiveSha256: 'a'.repeat(64) };
+  const transaction = await SettingsBackupTransaction.reserve({ dataDir: root, ownerId: 7, ...identity });
+  const data = () => after && Buffer.from(JSON.stringify({ theme: after }));
+  await transaction.prepare(
+    [{ relative: 'settings.json', data: Buffer.from('after') }, ...looks.map((relative) => ({ relative, data: data() || null }))],
+    signal,
+  );
+  await transaction.applyFiles(signal);
+  for (const name of looks) {
+    await fs.rm(place(name), { force: true });
+    if (reset) await fs.writeFile(place(name), reset, { mode: 0o600 });
+  }
+  await finishSettingsRestore(root);
+  expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('rolled-back');
+  expect(await fs.readFile(settings(), 'utf8')).toBe('before');
+  for (const name of looks) expect(await fs.readFile(place(name), 'utf8').catch(() => null)).toBe(reset);
+});
+
 it('sets a damaged note aside, and does nothing on a first start', async () => {
   await finishSettingsRestore(root);
   await expect(fs.stat(path.join(root, 'backups'))).rejects.toMatchObject({ code: 'ENOENT' });

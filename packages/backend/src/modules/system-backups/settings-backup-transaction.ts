@@ -39,6 +39,10 @@ export type SettingsTransactionState = typeof stateSchema.infer;
 const fail = () => new Error('The settings restore needs recovery. Saved backups and Docker apps were kept.');
 const terminal = (phase: SettingsTransactionState['phase']) => phase === 'complete' || phase === 'rolled-back';
 
+const isLook = (relative: string) => relative === 'themes/sign-in.json' || /^themes\/accounts\/[1-9]\d*\.json$/.test(relative);
+/** What Sentinel writes when somebody resets the look. Orbis itself never writes a choice like this. */
+const resetLook = '{"theme":null}\n';
+
 function targetAllowed(relative: string, ownerId: number) {
   return (
     relative === 'settings.json' ||
@@ -48,6 +52,7 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === `wallpapers/${ownerId}.image.saved` ||
     relative === `theme-packs/${ownerId}/registry.json` ||
     relative === 'themes/installed.json' ||
+    relative === 'themes/installed.saved.json' ||
     relative === 'themes/sign-in.json' ||
     relative === `themes/accounts/${ownerId}.json` ||
     /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
@@ -245,6 +250,13 @@ export class SettingsBackupTransaction {
       current.data.fill(0);
     }
   }
+  /** Sentinel can reset the look between a restore that was cut short and taking it back. The reset is newer than both. */
+  private async lookWasReset({ relative, before, after }: SettingsTransactionState['files'][number]) {
+    if (!isLook(relative)) return false;
+    const current = await this.readTarget(relative);
+    // On a full disk Sentinel can only remove the choice.
+    return current ? current.data.toString() === resetLook : before !== null && after !== null;
+  }
   private async restoreFile(index: number, direction: 'before' | 'after', signal: AbortSignal) {
     signal.throwIfAborted();
     const entry = this.current.files[index];
@@ -252,6 +264,7 @@ export class SettingsBackupTransaction {
     await this.clearTemporary(index);
     const other = entry[direction === 'after' ? 'before' : 'after'];
     if (await this.holds(entry.relative, entry[direction])) return;
+    if (direction === 'before' && (await this.lookWasReset(entry))) return;
     const assertUnchanged = async () => {
       if (!(await this.holds(entry.relative, other))) throw fail();
     };
