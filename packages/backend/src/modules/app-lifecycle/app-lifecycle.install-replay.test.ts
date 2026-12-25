@@ -535,6 +535,62 @@ describe('install reservation through queue delivery', () => {
     await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
   });
 
+  describe('after a cut in the middle of an install', () => {
+    const cut = async () => {
+      const f = await fixture();
+      const data = await f.publish();
+      f.execute.mockReturnValue(new Promise(() => undefined));
+      void f.deliver(data);
+      await vi.waitFor(() => expect(f.execute).toHaveBeenCalled());
+      f.mutex.resourceLocks.clear();
+      await f.restart(data.requestId);
+      return { f, data };
+    };
+
+    it('undoes it if the app never started, and lets it be installed again', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      const reply = vi.fn(async () => undefined);
+      await f.deliver(data, reply, true);
+      expect(reply).toHaveBeenCalledWith(expect.objectContaining({ success: false, statePreserved: true }));
+      expect(f.current()).toBeUndefined();
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+      expect((await f.tasks.read()).tasks[0]).toMatchObject({
+        status: 'failed',
+        error: expect.stringContaining('it was undone. Install the app again'),
+      });
+      await expect(f.service.installApp({ appUrn, form: {} })).resolves.toMatchObject({ requestId: expect.any(String) });
+    });
+
+    it('finishes undoing it after another cut', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      f.replace(undefined);
+      await f.deliver(data, undefined, true);
+      expect(await hasInstallRequestHold(directory, appUrn)).toBe(false);
+    });
+
+    it('keeps an app that may have started, and says what to do', async () => {
+      const { f, data } = await cut();
+      await f.deliver(data, undefined, true);
+      expect(f.current()?.status).toBe('installing');
+      expect((await f.tasks.read()).tasks[0]).toMatchObject({
+        status: 'interrupted',
+        error: expect.stringContaining('Uninstall it, then install it again'),
+      });
+    });
+
+    it('never touches a later install of the same app', async () => {
+      const { f, data } = await cut();
+      f.factory.undoInstall.mockResolvedValue(true);
+      const later = createMockApp({ id: 43, createdAt: 1001, appName: 'demo', appStoreSlug: 'store', status: 'installing' });
+      f.replace(later);
+      await f.deliver(data, undefined, true);
+      expect(f.factory.undoInstall).not.toHaveBeenCalled();
+      expect(f.current()).toBe(later);
+    });
+  });
+
   it('records why an install failed, and keeps what was entered out of the history but ready for another try', async () => {
     const f = await fixture();
     const { requestId } = await f.service.installApp({ appUrn, form: { ADMIN_PASSWORD: 'very-private' }, userId: 7 });

@@ -30,7 +30,9 @@ In all other cases, such as a new version that runs but is not healthy, only a p
 - **Go back to the version before** saves the present state as a backup and then restores the version and the data from the backup made before the update. Without such a backup only the version goes back and the data stays as it is, or, if the update had already converted the data, the choice is not offered. Data in Docker volumes is not part of backups and always stays as it is.
 - **Keep what is there** ends the update and leaves the app and its data as they are.
 
-A choice that fails says why and can be made again. If the new version starts working in the meantime, Orbis finishes the update by itself. Until then, stop and uninstall work, and other actions of this app say that the update is not finished.
+The task and the app page keep the reason why the update failed. A choice that fails says why and can be made again. If the new version starts working in the meantime, Orbis finishes the update by itself. Until then, stop and uninstall work, and other actions of this app say that the update is not finished.
+
+An install that was cut off before the app started is undone after the restart, and can be made again. If the app may have started, its files stay, and its task says to uninstall the app and install it again.
 
 ## Limits
 

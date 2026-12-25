@@ -41,7 +41,8 @@ type AppResult = typeof appEventResultSchema.infer;
 type UpdateEvent = Extract<AppEvent, { command: 'update' }>;
 
 const refused = (message: string, extra: Omit<AppResult, 'success' | 'message'> = {}): AppResult => ({ success: false, message, ...extra });
-const NO_RESERVATION = 'This install request no longer owns an app reservation. Review the app before retrying.';
+const NOT_INSTALLED = 'The install of this app did not finish. Uninstall it, then install it again.';
+const INSTALL_UNDONE = 'The install was cut off, so it was undone. Install the app again.';
 const UNFINISHED = 'An update or backup of this app is not finished. Open the app to see how it goes on.';
 const CHOOSE = ' Choose how to go on.';
 const UNDECIDED = `This update did not finish, and Orbis cannot tell which version works.${CHOOSE}`;
@@ -193,9 +194,17 @@ export class AppLifecycleService {
       }
       if (!install) {
         const completed = await this.reconcileInstall(data);
-        if (completed) await this.tasks.finish(data, true);
-        else await this.tasks.interrupt(data, { error: NO_RESERVATION });
-        return completed ?? refused(NO_RESERVATION);
+        if (completed) {
+          await this.tasks.finish(data, true);
+          return completed;
+        }
+        if (await this.installAppHandler.takeBack(data.appUrn, data.requestId, () => this.undoInstall(data), INSTALL_UNDONE)) {
+          this.keepForm(data, refused(INSTALL_UNDONE));
+          await this.tasks.finish(data, false, { error: INSTALL_UNDONE });
+          return refused(INSTALL_UNDONE, { statePreserved: true });
+        }
+        await this.tasks.interrupt(data, { error: NOT_INSTALLED });
+        return refused(NOT_INSTALLED);
       }
     } else if (data.command !== 'stop' && data.command !== 'uninstall') {
       try {

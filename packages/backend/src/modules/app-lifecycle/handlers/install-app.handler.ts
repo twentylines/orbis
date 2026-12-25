@@ -24,6 +24,7 @@ import {
   installRequestDirectory,
   onlySpentInstallRequests,
   readUnclaimedInstallRequests,
+  reopenSpentInstallRequest,
   reserveInstallRequest,
   takeInstallRequestReceipt,
 } from '../install-request-receipt';
@@ -134,6 +135,17 @@ export class InstallAppHandler {
     if (!receipt?.reserved || !(await this.retire(receipt.remove, receipt.reserved.app))) return;
     const { preserveExisting } = receipt.reserved.app;
     this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
+  }
+
+  /** For an install whose worker was cut off. Its own receipt tells it from a later install of the same app. The caller holds the app. */
+  async takeBack(appUrn: AppUrn, requestId: string, undo: () => Promise<boolean>, error: string) {
+    const spent = await reopenSpentInstallRequest(this.config.get('directories').dataDir, appUrn, requestId).catch(() => undefined);
+    const row = await this.appRepository.getAppByUrn(appUrn);
+    if (!spent?.reservation || (row && (row.status !== 'installing' || !sameReservation(row, spent.reservation)))) return false;
+    if (!(await undo()) || !(await this.retire(() => spent.retire(), spent.reservation))) return false;
+    const { preserveExisting } = spent.reservation;
+    this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
+    return true;
   }
 
   /** What a killed Orbis had only reserved goes on with its request if that still waits, and is given back otherwise. Runs before any command. */
