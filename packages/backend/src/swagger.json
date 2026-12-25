@@ -2385,6 +2385,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The revision the editor began with.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3028,6 +3037,15 @@
             "name": "urn",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The revision the editor began with.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6287,6 +6305,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "settingsRevision": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7503,6 +7524,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "settingsRevision": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -9529,6 +9553,9 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "type": "string"
           }
         },
         "required": [

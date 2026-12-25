@@ -152,6 +152,7 @@ export type MyAppsDto = {
             };
             enableAuth?: boolean;
             localSubdomain?: string | null;
+            settingsRevision?: string;
         };
         info: {
             author: string;
@@ -399,6 +400,7 @@ export type GetAppDto = {
         };
         enableAuth?: boolean;
         localSubdomain?: string | null;
+        settingsRevision?: string;
     } | null;
 };
 
@@ -801,6 +803,7 @@ export type GetUserConfigDto = {
     dockerCompose: string | null;
     isEnabled: boolean;
     sourceCompose: string | null;
+    revision?: string;
 };
 
 export type UpdateUserConfigDto = {
@@ -2288,6 +2291,12 @@ export type UpdateAppResponse = UpdateAppResponses[keyof UpdateAppResponses];
 
 export type UpdateAppSettingsData = {
     body: AppFormBody;
+    headers?: {
+        /**
+         * The revision the editor began with.
+         */
+        'if-match'?: string;
+    };
     path: {
         urn: string;
     };
@@ -2586,6 +2595,12 @@ export type GetUserConfigResponse = GetUserConfigResponses[keyof GetUserConfigRe
 
 export type UpdateUserConfigData = {
     body: UpdateUserConfigDto;
+    headers?: {
+        /**
+         * The revision the editor began with.
+         */
+        'if-match'?: string;
+    };
     path: {
         urn: string;
     };
