@@ -17,6 +17,7 @@ import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import type { useGeneralSettingToggles } from '../../hooks/use-general-setting-toggles';
 import type { TranslatableError } from '@/types/error.types';
 import { isNetworkField } from '../../helpers/network-change';
+import { WaitingApps } from '../waiting-apps/waiting-apps';
 import { AutosavedSettingSwitch } from '../autosaved-setting-switch';
 
 const TimeZoneSelector = lazy(() =>
@@ -250,6 +251,7 @@ export const UserSettingsForm = (props: IProps) => {
             'orbis.lan',
             { disabled: !advancedSettings || pending.has('localDomain') },
           )}
+          <WaitingApps />
           <Button id="setting-certificate" className="mt-2 mb-2" onClick={downloadCertificate}>
             {t('SETTINGS_GENERAL_DOWNLOAD_CERTIFICATE')}
           </Button>

@@ -392,6 +392,8 @@
   "SETTINGS_GENERAL_INVALID_DOMAIN": "Invalid domain",
   "SETTINGS_GENERAL_INVALID_URL": "Invalid URL",
   "SETTINGS_GENERAL_LOCAL_DOMAIN": "Local domain",
+  "SETTINGS_GENERAL_LOCAL_DOMAIN_RESTART": "Apps keep their old name until they restart. Waiting for a restart: {{apps}}.",
+  "SETTINGS_GENERAL_LOCAL_DOMAIN_RESTART_SUBMIT": "Restart these apps",
   "SETTINGS_GENERAL_LOCAL_DOMAIN_HINT": "The name of Orbis in your local network. Apps are found at app-name.local-domain and move to a new name when they next start.",
   "SETTINGS_GENERAL_APP_DATA_PATH": "App data path",
   "SETTINGS_GENERAL_APP_DATA_PATH_HINT": "The location in which app data are stored.",

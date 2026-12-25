@@ -8,6 +8,7 @@ import { ConfigurationService, NETWORK_SETTINGS, type NetworkSettings, parseTrus
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LocalTlsService } from '@/core/local-tls/local-tls.service';
 import { LoggerService } from '@/core/logger/logger.service';
+import { AppsRepository } from '../apps/apps.repository';
 import { forwardAuthProblem, isExternalForwardAuth } from '../auth/external-forward-auth';
 import { HostUpdatesService } from '../host-updates/host-updates.service';
 
@@ -23,6 +24,7 @@ export class NetworkSettingsService {
     private readonly localTls: LocalTlsService,
     private readonly filesystem: FilesystemService,
     private readonly logger: LoggerService,
+    private readonly apps: AppsRepository,
   ) {}
 
   /** Saves settings. Those of the network only count once Host made them work, which `status` tells. */
@@ -71,7 +73,7 @@ export class NetworkSettingsService {
       });
     }
     const id = await this.host.changeNetwork(wanted, await this.proxyFile(current, wanted));
-    this.followed = { id, done: this.follow(id, wanted) };
+    this.followed = { id, done: this.follow(id, current, wanted) };
     return id;
   }
 
@@ -83,18 +85,27 @@ export class NetworkSettingsService {
     return template && traefikConfig(template, parseTrustedProxyIps(wanted.trustedProxyIps).trustedProxyIps);
   }
 
-  private async follow(id: string, wanted: NetworkSettings) {
+  private async follow(id: string, before: NetworkSettings, wanted: NetworkSettings) {
     const end = Date.now() + LONGEST;
     while (Date.now() < end) {
       await delay(500, undefined, { ref: false });
       try {
         const { state } = await this.host.networkStatus(id);
         if (state === 'running') continue;
-        if (state === 'complete') await this.config.adoptNetworkSettings(wanted);
+        if (state !== 'complete') return;
+        await this.config.adoptNetworkSettings(wanted);
+        if (wanted.localDomain !== before.localDomain) await this.markApps();
         return;
       } catch (error) {
         if (error instanceof HttpException && error.getStatus() === 409) return;
       }
     }
+  }
+
+  /** Apps learn their own local name when they start. Restarting them is up to the user. */
+  private async markApps() {
+    const apps = await this.apps.getApps();
+    for (const app of apps.filter(({ exposedLocal, status }) => exposedLocal && status !== 'stopped'))
+      await this.apps.updateAppById(app.id, { pendingRestart: true });
   }
 }

@@ -5,6 +5,7 @@ import type { ConfigurationService, NetworkSettings } from '@/core/config/config
 import type { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { LocalTlsService } from '@/core/local-tls/local-tls.service';
 import type { LoggerService } from '@/core/logger/logger.service';
+import type { AppsRepository } from '../apps/apps.repository';
 import type { HostUpdatesService } from '../host-updates/host-updates.service';
 import { NetworkSettingsService } from './network-settings.service';
 
@@ -38,7 +39,13 @@ function fixture(persistTraefikConfig = false) {
   tls.ensure.mockResolvedValue(undefined);
   const files = mock<FilesystemService>();
   files.readTextFile.mockResolvedValue('entryPoints:\n  web:\n    address: ":80"\n');
-  return { config, host, tls, service: new NetworkSettingsService(config, host, tls, files, mock<LoggerService>()) };
+  const apps = mock<AppsRepository>();
+  apps.getApps.mockResolvedValue([
+    { id: 1, exposedLocal: true, status: 'running' },
+    { id: 2, exposedLocal: false, status: 'running' },
+    { id: 3, exposedLocal: true, status: 'stopped' },
+  ] as never);
+  return { config, host, tls, apps, service: new NetworkSettingsService(config, host, tls, files, mock<LoggerService>(), apps) };
 }
 
 beforeEach(() => problem.mockReset());
@@ -107,4 +114,19 @@ it('asks a sign-in service first whether it decides at all', async () => {
   expect(host.changeNetwork).not.toHaveBeenCalled();
   await service.save({ forwardAuthUrl: 'https://auth.example.com/verify' });
   expect(host.changeNetwork).toHaveBeenCalledOnce();
+});
+
+it('marks running apps with a local name for a restart after that name changed, and only then', async () => {
+  const { apps, host, service } = fixture();
+  await service.save({ port: 8080 });
+  await service.status('change-1');
+  expect(apps.updateAppById).not.toHaveBeenCalled();
+  await service.save({ localDomain: 'home.lan' });
+  await service.status('change-1');
+  expect(apps.updateAppById.mock.calls).toEqual([[1, { pendingRestart: true }]]);
+  apps.updateAppById.mockClear();
+  host.networkStatus.mockResolvedValue({ id: 'change-1', state: 'undone', reason: 'No.' });
+  await service.save({ localDomain: 'other.lan' });
+  await new Promise((resolve) => setTimeout(resolve, 700));
+  expect(apps.updateAppById).not.toHaveBeenCalled();
 });

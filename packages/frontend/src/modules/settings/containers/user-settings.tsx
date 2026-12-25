@@ -1,9 +1,10 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
+import { getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { updateUserSettings } from '@/api-client/sdk.gen';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { lazy } from 'react';
 import { type SettingsFormValues, UserSettingsForm } from '../components/user-settings-form/user-settings-form';
 import { UpdateSchedules } from './automatic-updates-settings';
@@ -26,6 +27,7 @@ type Props = {
 
 export const UserSettingsContainer = ({ initialValues, section = 'general' }: Props) => {
   const showError = useErrorToast();
+  const queryClient = useQueryClient();
   const { refreshAppContext, user, userSettings } = useAppContext();
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
   const toggles = useGeneralSettingToggles(section === 'general');
@@ -48,10 +50,11 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     onError: (e: TranslatableError, { body, signal }) => {
       if (!signal.aborted && !Object.keys(body).every(isNetworkField)) showError(e);
     },
-    onSuccess: (_, { signal }) => {
+    onSuccess: (_, { body, signal }) => {
       if (signal.aborted) return;
       refreshAppContext();
       refreshUserContext();
+      if (body.localDomain) void queryClient.invalidateQueries({ queryKey: getInstalledAppsQueryKey() });
     },
   });
 
