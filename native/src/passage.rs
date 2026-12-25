@@ -29,6 +29,7 @@ const LOCKED: &str = "This app needs a sign-in, and Orbis is not running to chec
 
 /// Where a request goes.
 pub struct Way {
+    pub dashboard: Option<String>,
     /// The app's port on the server's Tailscale name.
     pub port: u16,
     /// Where the app may answer, best first.
@@ -226,10 +227,12 @@ struct Asked {
     host: Vec<u8>,
     port: u16,
     upgrade: bool,
+    frame: Option<String>,
 }
 
 /// The request as the app gets it, without the secret in front of its path.
-fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
+fn ask(head: &mut Head, path: &[u8], way: &Way) -> io::Result<Asked> {
+    let port = way.port;
     let words: Vec<&[u8]> = head.first.split(|byte| *byte == b' ').collect();
     let [method, _, b"HTTP/1.1" | b"HTTP/1.0"] = words[..] else {
         return Err(invalid("Malformed request"));
@@ -238,9 +241,21 @@ fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
     let host = head.find("host").ok_or_else(|| invalid("Malformed request"))?.to_vec();
     let asked = Asked {
         cookies: Cookies::read(head, port),
-        host,
         port,
         upgrade: head.upgrades(),
+        frame: way
+            .dashboard
+            .as_deref()
+            .filter(|name| {
+                name.ends_with(".ts.net")
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b".-".contains(&byte))
+                    && host.eq_ignore_ascii_case(format!("{name}:{port}").as_bytes())
+                    && head.find("sec-fetch-dest") == Some(b"iframe")
+            })
+            .map(|name| format!("https://{name}")),
+        host,
     };
     head.lines
         .retain(|line| !starts(name(line), "tailscale-") && !starts(name(line), "x-orbis-"));
@@ -274,6 +289,37 @@ fn ask(head: &mut Head, path: &[u8], port: u16) -> io::Result<Asked> {
     Ok(asked)
 }
 
+fn allow_frame(head: &mut Head, parent: &str) {
+    head.drop(&["x-frame-options"]);
+    let rule = format!("frame-ancestors {parent}");
+    let mut replaced = false;
+    for line in head.lines.iter_mut().filter(|line| is(line, "content-security-policy")) {
+        let start = name(line).len() + 1;
+        let mut out = line[..start].to_vec();
+        for part in line[start..].split_inclusive(|byte| b";,".contains(byte)) {
+            let text = part.trim_ascii_start();
+            let name = text
+                .split(|byte| byte.is_ascii_whitespace() || b";,".contains(byte))
+                .next();
+            if name.is_some_and(|name| name.eq_ignore_ascii_case(b"frame-ancestors")) {
+                out.extend(&part[..part.len() - text.len()]);
+                out.extend(rule.as_bytes());
+                if let Some(&separator @ (b';' | b',')) = part.last() {
+                    out.push(separator);
+                }
+                replaced = true;
+            } else {
+                out.extend(part);
+            }
+        }
+        *line = out;
+    }
+    if !replaced {
+        head.add("Content-Security-Policy", rule.as_bytes());
+    }
+    head.add("Vary", b"Sec-Fetch-Dest");
+}
+
 /// The answer as the browser gets it.
 fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
     let upgraded = head.first.get(9..12) == Some(b"101");
@@ -282,6 +328,9 @@ fn answer(head: &mut Head, asked: &Asked, from_orbis: bool) {
     if !upgraded {
         head.drop(&["connection"]);
         head.add("Connection", b"close");
+    }
+    if !from_orbis && let Some(parent) = &asked.frame {
+        allow_frame(head, parent);
     }
     let plain = [b"http://", &asked.host[..]].concat();
     head.lines = std::mem::take(&mut head.lines)
@@ -702,7 +751,7 @@ fn carry(client: &mut TcpStream, find: &dyn Fn(&str) -> Option<Way>, tls: &Arc<C
     if !path.starts_with(b"/") {
         path.insert(0, b'/');
     }
-    let asked = ask(&mut head, &path, way.port)?;
+    let asked = ask(&mut head, &path, &way)?;
     match refused(&way, &head, &asked, &path) {
         Ok(None) => {}
         Ok(Some(instead)) => return client.write_all(&instead),
@@ -767,6 +816,7 @@ mod tests {
     fn way(address: SocketAddr) -> Way {
         Way {
             port: 21001,
+            dashboard: Some("home.tail1234.ts.net".into()),
             addresses: vec![address],
             secure: false,
             sign_in: None,
@@ -828,6 +878,39 @@ mod tests {
         assert!(answer.contains("Set-Cookie: theme=dark\r\n") && answer.ends_with("\r\n\r\nhi"));
         for hidden in ["Strict", "stolen", "Domain", "21002"] {
             assert!(!answer.contains(hidden), "{hidden} in {answer}");
+        }
+    }
+
+    #[test]
+    fn only_the_dashboard_can_frame_an_app_and_tabs_keep_the_original_policy() {
+        let (address, _) = app(
+            b"HTTP/1.1 200 OK\r\nX-Frame-Options: DENY\r\nX-Frame-Options: SAMEORIGIN\r\n\
+            Content-Security-Policy: default-src 'none'; FRAME-ANCESTORS 'none',frame-ancestors *; img-src https:\r\n\
+            Content-Security-Policy: frame-ancestors; script-src 'self'\r\n\
+            Content-Security-Policy-Report-Only: frame-ancestors 'none'\r\n\r\n<script>top.location='/'</script>",
+        );
+        let load = |host: &str, dest: &str| {
+            visit(
+                way(address),
+                &format!("GET /orbis-1/ HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Dest: {dest}\r\n\r\n"),
+            )
+        };
+        let answer = load(HOST, "iframe");
+        let rule = "frame-ancestors https://home.tail1234.ts.net";
+        assert_eq!(answer.matches(rule).count(), 3);
+        assert!(answer.contains(&format!("default-src 'none'; {rule},{rule}; img-src https:")));
+        assert!(answer.contains(&format!("{rule}; script-src 'self'")));
+        assert!(answer.contains("Content-Security-Policy-Report-Only: frame-ancestors 'none'"));
+        assert!(!answer.contains("X-Frame-Options"));
+        assert!(answer.ends_with("<script>top.location='/'</script>"));
+        for other in [load(HOST, "document"), load("other.ts.net:21001", "iframe")] {
+            assert!(other.contains("X-Frame-Options: DENY") && !other.contains(rule));
+        }
+        for option in ["DENY", "SAMEORIGIN"] {
+            let mut head =
+                Head::parse(format!("HTTP/1.1 200 OK\r\nX-Frame-Options: {option}\r\n\r\n").as_bytes()).unwrap();
+            allow_frame(&mut head, "https://home.tail1234.ts.net");
+            assert_eq!(head.find("content-security-policy"), Some(rule.as_bytes()));
         }
     }
 

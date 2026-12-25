@@ -76,6 +76,7 @@ pub struct Doors {
     file: PathBuf,
     docker: Docker,
     register: Mutex<Register>,
+    dashboard: Mutex<Option<String>>,
     seen: Mutex<Seen>,
     /// What answered like a web page, and whether over HTTPS.
     pages: Mutex<HashMap<u16, (Option<bool>, Instant)>>,
@@ -293,6 +294,7 @@ impl Doors {
             register: Mutex::new(files::load(&file, 4 << 20).unwrap_or_default()),
             file,
             docker,
+            dashboard: Mutex::default(),
             seen: Mutex::default(),
             pages: Mutex::default(),
             open: AtomicUsize::new(0),
@@ -381,6 +383,7 @@ impl Doors {
         // Some networks cannot be reached from the server itself.
         addresses.extend(place.published.map(|port| SocketAddr::from((HERE, port))));
         Some(Way {
+            dashboard: locked(&self.dashboard).clone(),
             port,
             addresses,
             secure: place.secure,
@@ -410,6 +413,7 @@ impl Doors {
     }
 
     pub fn serve(&self, serve: &Value, name: &str) -> Value {
+        *locked(&self.dashboard) = Some(name.to_owned());
         with_doors(serve, name, &locked(&self.register))
     }
 
