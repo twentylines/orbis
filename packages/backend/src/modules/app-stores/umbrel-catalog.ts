@@ -429,7 +429,7 @@ function translateCompose(
     for (const name of below) if (name === relative || name.startsWith(`${relative}/`)) packaged.add(name);
     return `\${APP_DATA_DIR}/${UMBREL_FILES}/${relative}${suffix}`;
   };
-  const finishes = new Set<string>();
+  const awaited = new Set<string>();
   for (const name of names) {
     const source = input.services[name] as Record<string, unknown>;
     if (typeof source.image !== 'string' || !source.image.trim() || /[\s$]/.test(source.image)) {
@@ -485,10 +485,9 @@ function translateCompose(
       else {
         service.depends_on = source.depends_on;
         for (const [dependency, settings] of Object.entries(dependencies))
-          if (isRecord(settings) && settings.condition === 'service_completed_successfully') finishes.add(dependency);
+          if (isRecord(settings) && settings.condition === 'service_completed_successfully') awaited.add(dependency);
       }
     }
-    if (['no', 'false'].includes(String(source.restart))) finishes.add(name);
     const published = ports.get(name);
     if (published) {
       const extra = published.filter((entry) => name !== main || entry.udp || internalPort < entry.target || internalPort > entry.targetEnd);
@@ -505,6 +504,13 @@ function translateCompose(
     if (name === main) service['x-runtipi'] = { is_main: true, internal_port: internalPort };
     services[name] = service;
   }
+  for (const [name, service] of Object.entries(services) as [string, Record<string, unknown>][]) {
+    const restart = String(service.restart);
+    // Umbrel starts its apps itself after a reboot. Here Docker does, but not with the usual `on-failure` of these packages.
+    if (awaited.has(name)) service.restart = restart.startsWith('on-failure') ? 'on-failure' : 'no';
+    else if (name !== main && ['no', 'false'].includes(restart)) service.restart = 'no';
+    else delete service.restart;
+  }
   // An app that needs another one, or a script Orbis does not run, already has the reason why its values are missing.
   if (missing.size && exported && !(Array.isArray(manifest.dependencies) && manifest.dependencies.length)) {
     const [first, ...rest] = [...missing].sort();
@@ -518,7 +524,6 @@ function translateCompose(
       mounted.some((mount) => `${String(mount).split(':')[0]}/`.startsWith(`\${APP_DATA_DIR}/${folder}/`.replace(/\/{2,}/g, '/')));
     if (!folders?.every(prepared)) issues.add('Runs Umbrel setup scripts that Orbis does not run.');
   }
-  if (finishes.size) issues.add('Starts a helper that stops when it is done. Orbis would report the app as stopped.');
   return {
     services,
     requiresAuth,

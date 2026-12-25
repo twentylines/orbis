@@ -42,6 +42,8 @@ vi.mock('./app-volume-invocation', async (original) => ({
 }));
 const readFailedContainers = vi.hoisted(() => vi.fn());
 vi.mock('./container-logs', async (original) => ({ ...(await original<typeof import('./container-logs')>()), readFailedContainers }));
+const helpersSettled = vi.hoisted(() => vi.fn());
+vi.mock('./finished-containers', async (original) => ({ ...(await original<typeof import('./finished-containers')>()), helpersSettled }));
 const urn = 'app:test' as AppUrn;
 const image = `sha256:${'9'.repeat(64)}`;
 const manifest = `nginx@sha256:${'a'.repeat(64)}`;
@@ -72,6 +74,7 @@ beforeEach(async () => {
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
   readFailedContainers.mockReset().mockResolvedValue({ reason: '', text: '' });
+  helpersSettled.mockReset().mockImplementation(async (_urn, { composeFailed }) => !composeFailed);
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({
     args: ['--project-name', project, '--project-directory', projectDirectory, '--file', '/proc/self/fd/3'],
     fd: 71 + prepareFrozenUpdateInvocation.mock.calls.length,
@@ -655,7 +658,7 @@ describe('exact activation reconstruction after a restart', () => {
     await stage?.close();
     stage = undefined;
   });
-  async function prepared(appUrn = urn, legacy = false) {
+  async function prepared(appUrn = urn, legacy = false, restart = 'unless-stopped') {
     const installed = path.join(root, 'installed');
     const data = path.join(root, 'data');
     await fs.mkdir(installed, { mode: 0o750 });
@@ -673,6 +676,7 @@ describe('exact activation reconstruction after a restart', () => {
       services: {
         web: {
           image: manifest,
+          restart,
           labels: {
             'runtipi.managed': 'true',
             'runtipi.appurn': appUrn,
@@ -856,6 +860,36 @@ describe('exact activation reconstruction after a restart', () => {
     expect(await plan.isCurrent()).toBe(false);
     await expect(plan.activate()).rejects.toThrow();
     expect(spawn).not.toHaveBeenCalled();
+    await plan.release();
+  });
+  it.each([
+    [true, 'did its work', undefined, '600'],
+    [true, 'failed', { reason: 'setup stopped with an error (exit code 1).', text: 'no database' }, '600'],
+    [false, 'is not there', { reason: 'web stopped with an error (exit code 1).', text: 'broken' }, '120'],
+  ] as const)('decides about a failed start with a helper=%s that %s', async (helper, _name, failure, limit) => {
+    const { local } = await prepared(urn, false, helper ? 'no' : undefined);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    helpersSettled.mockResolvedValue(!failure);
+    if (failure) readFailedContainers.mockResolvedValue(failure);
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('container app_test-setup-1 exited (0)'));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+    if (failure) await expect(plan.activate()).rejects.toThrow(failure.reason);
+    else await plan.activate();
+    expect(helpersSettled).toHaveBeenCalledTimes(helper ? 1 : 0);
+    const args = spawn.mock.lastCall?.[1];
+    expect(args[args.indexOf('--wait-timeout') + 1]).toBe(limit);
+    const log = service.takeFailureLog(urn);
+    if (failure) expect(log).toContain(failure.text);
+    else expect(log).toBeUndefined();
     await plan.release();
   });
   it('reads only explicit sealed target and user environment values for selected migration definitions', async () => {

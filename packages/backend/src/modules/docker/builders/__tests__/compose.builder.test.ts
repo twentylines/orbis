@@ -224,6 +224,32 @@ services:
       const result = build(doc);
       expect(result.services.web.restart).toBe('unless-stopped');
     });
+
+    it('does not start a helper again that others wait for', () => {
+      const result = build(`x-runtipi:
+  schema-version: 2
+
+services:
+  web:
+    image: nginx:alpine
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+      own:
+        condition: service_completed_successfully
+      db:
+        condition: service_started
+  setup:
+    image: nginx:alpine
+  own:
+    image: nginx:alpine
+    restart: on-failure
+  db:
+    image: nginx:alpine
+`);
+      const restart = Object.entries(result.services as Record<string, { restart: string }>).map(([name, service]) => [name, service.restart]);
+      expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', setup: 'no', own: 'on-failure', db: 'unless-stopped' });
+    });
   });
 
   describe('Network configuration', () => {

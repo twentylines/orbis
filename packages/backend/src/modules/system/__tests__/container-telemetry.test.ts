@@ -55,6 +55,26 @@ describe('Docker telemetry', () => {
     expect(other.containers.map((item) => item.displayName)).toEqual([undefined, undefined]);
   });
 
+  it('marks helpers of an app that did their work', async () => {
+    const docker = mock<Dockerode>();
+    const apps = mock<AppsRepository>();
+    apps.getApps.mockResolvedValue([]);
+    const container = (name: string, exit?: number) => {
+      const Labels = { 'com.docker.compose.service': name, 'com.docker.compose.project': 'demo_store', 'runtipi.appurn': 'demo:store' };
+      const State = exit === undefined ? { Status: 'running', Running: true } : { Status: 'exited', ExitCode: exit };
+      return { Id: name, Names: [`/${name}`], State: State.Status, Labels, inspected: { State, Config: { Labels }, HostConfig: {} } };
+    };
+    const all = [container('failed', 1), container('setup', 0), container('web')];
+    docker.listContainers.mockResolvedValue(all as never);
+    docker.getContainer.mockImplementation((id) => ({ inspect: async () => all.find(({ Id }) => Id === id)?.inspected }) as never);
+    const { containers } = await new ContainerTelemetryService(docker, apps).read('health');
+    expect(containers.map(({ name, finished }) => [name, finished])).toEqual([
+      ['failed', undefined],
+      ['setup', true],
+      ['web', undefined],
+    ]);
+  });
+
   it('uses Docker CPU deltas and excludes reclaimable file cache on both cgroup layouts', () => {
     expect(containerUsage(statistics())).toMatchObject({
       cpuPercent: 5,

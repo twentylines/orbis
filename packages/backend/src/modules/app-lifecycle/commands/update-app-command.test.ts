@@ -74,7 +74,13 @@ const fixture = ({
       'runtipi.appurn': appUrn,
     };
     container.inspect.mockImplementation(async () =>
-      fromPartial({ Id: id, Config: { Labels: labels }, State: { ...state, Pid: state.Running ? 42 : 0 }, Image: identity.image }),
+      fromPartial({
+        Id: id,
+        Config: { Labels: labels },
+        HostConfig: { RestartPolicy: { Name: index === 0 ? 'unless-stopped' : 'no' } },
+        State: { Status: state.Running ? 'running' : 'exited', ...state, Pid: state.Running ? 42 : 0 },
+        Image: identity.image,
+      }),
     );
     container.stop.mockImplementation(async () => {
       steps.push(`stop:owned-${index}`);
@@ -253,6 +259,20 @@ describe('staged app update', () => {
     expect(f.transaction.recordContext).toHaveBeenCalledWith(expect.objectContaining({ originalContainers: original }));
     expect(f.plan.activate).toHaveBeenCalledOnce();
     expect(f.transaction.commitOrdinary).toHaveBeenCalledTimes(runtime === 'exact' ? 1 : 0);
+  });
+
+  it.each([
+    [0, true],
+    [1, false],
+  ])('updates an app beside a helper that ended with %i: %s', async (ExitCode, success) => {
+    const f = fixture({ states: [{ Running: true }, { Running: false, ExitCode: 0 }] });
+    f.plan.activate.mockImplementationOnce(async () => {
+      const [, helper] = f.activateTarget();
+      Object.assign(helper?.state ?? {}, { Running: false, ExitCode });
+    });
+    const result = await f.command.execute(appUrn, {});
+    expect(result.success, result.message).toBe(success);
+    expect(f.transaction.commitOrdinary).toHaveBeenCalledTimes(success ? 1 : 0);
   });
 
   function controlled(f: ReturnType<typeof fixture>) {

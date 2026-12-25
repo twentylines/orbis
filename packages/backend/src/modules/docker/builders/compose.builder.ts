@@ -173,6 +173,7 @@ export class DockerComposeBuilder {
     hasMultipleServices: boolean,
     privateAliases?: string[],
     publicPaths?: string[],
+    awaited = false,
   ) => {
     const { appName, appStoreId } = extractAppUrn(appUrn);
 
@@ -229,7 +230,7 @@ export class DockerComposeBuilder {
     serviceCopy.labels = { ...serviceCopy.labels, 'runtipi.managed': 'true', 'runtipi.appurn': appUrn };
 
     if (!service.restart) {
-      serviceCopy.restart = 'unless-stopped';
+      serviceCopy.restart = awaited ? 'no' : 'unless-stopped';
     }
 
     return serviceCopy as NormalizedComposeService;
@@ -296,11 +297,28 @@ export class DockerComposeBuilder {
     const defaultAppPort = appInfo?.form_fields?.some((field) => field.env_variable === 'APP_PORT') ? undefined : appInfo?.port;
     const publicationForm = { ...form, port: form.port ?? defaultAppPort };
 
+    // Docker would start such a helper again and again, and the services that wait for its end would never start.
+    const awaited = new Set(
+      services.flatMap(({ depends_on: needs }) =>
+        isRecord(needs)
+          ? Object.keys(needs).filter((name) => isRecord(needs[name]) && needs[name].condition === 'service_completed_successfully')
+          : [],
+      ),
+    );
+
     for (const serviceName in inputCopy.services) {
       const service = inputCopy.services[serviceName];
       if (!service) continue;
 
-      const built = this.buildService(service, publicationForm, appUrn, hasMultipleServices, privateAliases.get(serviceName), umbrel?.public_paths);
+      const built = this.buildService(
+        service,
+        publicationForm,
+        appUrn,
+        hasMultipleServices,
+        privateAliases.get(serviceName),
+        umbrel?.public_paths,
+        awaited.has(serviceName),
+      );
 
       if (built.labels) {
         built.labels = interpolateLabels(built.labels, appId);

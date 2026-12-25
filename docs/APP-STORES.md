@@ -20,7 +20,7 @@ Orbis reads Umbrel packages as data and never runs their scripts. It supports:
 - `exports.sh` files that only contain constants and generated secrets, and hooks that only prepare folders of the app.
 - Settings files next to the Compose file. They are stored in `data/umbrel-files` of the app and keep your changes when the app is updated.
 
-Orbis refuses apps that need privileged containers, devices, extra rights, the network of the server, folders outside the app, other Umbrel apps, other setup scripts, or a helper container that stops when it is done. Graphics cards are not passed to Umbrel apps. Apps that can also run on the processor say so in their description.
+Orbis refuses apps that need privileged containers, devices, extra rights, the network of the server, folders outside the app, other Umbrel apps or other setup scripts. Graphics cards are not passed to Umbrel apps. Apps that can also run on the processor say so in their description.
 
 Where Umbrel would show a generated password, you choose one during installation. Passwords that an app always starts with are part of its description.
 

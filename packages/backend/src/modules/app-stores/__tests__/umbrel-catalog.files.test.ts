@@ -286,11 +286,28 @@ describe('Umbrel package translation', () => {
     [{ deploy: { resources: { reservations: { devices: [{ driver: 'nvidia' }] } } } }, false],
     [{ extra_hosts: ['umbrel:10.21.0.1'] }, false],
     [{ networks: { default: { ipv4_address: '10.21.21.5' } } }, false],
-    [{ restart: 'no' }, false],
+    [{ restart: 'no' }, true],
     [{ environment: { NODE: 'bitcoin_bitcoind_1' } }, false],
     [{ environment: { PROXY: '10.21.0.0/16' } }, false],
   ])('separates harmless container options from risky ones %j', (fields, supported) => {
     expect(translate(web(fields)).info.available).toBe(supported);
+  });
+  it('lets Docker start an app again after a reboot, but never a helper that did its work', () => {
+    const base = { image: definition.services.web.image };
+    const result = translate({
+      services: {
+        ...definition.services,
+        web: { ...definition.services.web, restart: 'on-failure', depends_on: { setup: { condition: 'service_completed_successfully' }, db: {} } },
+        db: { ...base, restart: 'on-failure' },
+        setup: { ...base, restart: 'on-failure:5' },
+        migrate: { ...base, restart: 'no' },
+      },
+    });
+    if (!result.compose) throw new Error('Expected supported Compose');
+    const output = parse(new DockerComposeBuilder().getDockerCompose(result.compose, protectedForm, urn, '10.0.0.0/24'));
+    const names = Object.keys(result.compose.services);
+    const restart = Object.keys(output.services).map((name, index) => [names[index], output.services[name].restart]);
+    expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', db: 'unless-stopped', setup: 'on-failure', migrate: 'no' });
   });
   it('keeps the extra names of a container on the network of the app only', () => {
     const result = translate(web({ container_name: 'recipe-web', networks: { default: { aliases: ['recipes'] } } }));

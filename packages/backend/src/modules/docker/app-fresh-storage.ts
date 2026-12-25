@@ -13,6 +13,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { AppStorageWitness, type AppStorageObservation } from '../host-updates/app-storage-observation';
 import { migrationStorageHash } from '../backups/app-migration-journal';
 import { AppUpdateStage, type FreshInstallState } from './app-update-stage';
+import { awaitedHelpers, hasFinished } from './finished-containers';
 import { MigrationEngineError, migrationEngineRequest, migrationStopped } from './app-migration-engine';
 
 // A new directory holds nothing yet that a program with access to the whole server could have written.
@@ -518,6 +519,10 @@ export class FreshAppStorage {
       const fresh = state.freshInstall;
       if (!fresh || !fresh.containers.length || fresh.storageSha256 !== this.storageSha256) throw fail();
       const own = await noForeignWriters(docker, observed, new Set(fresh.containers.map(({ id }) => id)), new Set(Object.keys(fresh.allocations)));
+      const inspected = own as unknown as Dockerode.ContainerInspectInfo[];
+      const awaited = awaitedHelpers(inspected.map(({ Config }) => Config?.Labels));
+      const finished = new Set(running ? inspected.filter((item) => isRecord(item.State) && hasFinished(item, awaited)).map(({ Id }) => Id) : []);
+      if (running && fresh.containers.every(({ id, active }) => !active || finished.has(id))) throw fail();
       for (const expected of fresh.containers) {
         const value = own.find(({ Id }) => Id === expected.id);
         if (
@@ -533,6 +538,7 @@ export class FreshAppStorage {
           !isRecord(value.State)
         )
           throw fail();
+        if (expected.active && finished.has(expected.id)) continue;
         const runtime = value.State;
         if (
           running && expected.active
