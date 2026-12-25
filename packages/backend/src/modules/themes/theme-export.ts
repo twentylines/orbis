@@ -2,7 +2,17 @@ import { SHA256, sha256Hex } from '@/common/values';
 import { compareVersions } from '@runtipi/common/schemas/theme/version';
 import { type } from 'arktype';
 import type { ListedTheme } from './theme-list';
-import { type Choice, choiceSchema, savedThemeSchema, maximumStored, maximumThemes, noChoice, type ThemeRecord } from './theme-schemas';
+import {
+  type Choice,
+  choiceSchema,
+  savedThemeSchema,
+  maximumStored,
+  maximumThemes,
+  noChoice,
+  type ThemeRecord,
+  rememberOrigins,
+  sameOrigin,
+} from './theme-schemas';
 import type { ThemeStoreService } from './theme-store.service';
 
 /** Earlier releases read assets of at most this size, and skip what they do not know. */
@@ -70,13 +80,23 @@ const encode = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
 /** What was withdrawn on this server stays so, and what the backup says is added where nobody here has said anything since. */
 function mergeRecord(record: ThemeRecord, themes: ListedTheme[]): ThemeRecord {
   const own = [...record.own];
-  for (const { id, version, withdrawn } of themes) {
-    if (!withdrawn || (withdrawn.by === 'catalogue' && record.stores.length)) continue;
+  const stores = [...record.stores];
+  for (const { id, version, withdrawn, origin } of themes) {
+    if (!withdrawn) continue;
+    if (withdrawn.by === 'catalogue' && origin) {
+      if (record.stores.some(({ key }) => key === origin.store)) continue;
+      let store = stores.find(({ key }) => key === origin.store);
+      if (!store) {
+        store = { key: origin.store, issue: 0, withdrawn: [] };
+        stores.push(store);
+      }
+      store.withdrawn.push({ id, versions: [version], reason: withdrawn.reason });
+      continue;
+    }
     const entry = { id, ...(withdrawn.by === 'catalogue' ? { version } : {}), reason: withdrawn.reason };
     if (!own.some((known) => known.id === id && known.version === entry.version)) own.push(entry);
   }
-  const fromStore = themes.flatMap(({ source, digest }) => (source === 'catalogue' ? [digest] : []));
-  return { ...record, own, fromStore: [...new Set([...record.fromStore, ...fromStore])] };
+  return { ...record, own, stores };
 }
 
 /**
@@ -129,6 +149,10 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
       );
       continue;
     }
+    if (other && !sameOrigin(here.origin, theme.origin)) {
+      leaveOut(theme, 'The installed copy has a different or unknown store or publisher. Remove it first if you want to switch.');
+      continue;
+    }
     if (other && compareVersions(here.version, theme.version) > 0) {
       if (theme.source === 'file') leaveOut(theme, `The newer version ${here.version} is installed here.`);
       continue;
@@ -167,8 +191,10 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
         relative: 'themes/withdrawals.json',
         data: encode(
           mergeRecord(
-            known.record,
-            state.themes.filter(({ id, digest }) => themes.get(id)?.digest === digest),
+            rememberOrigins(known.record, list),
+            state.themes.filter(
+              ({ id, digest, origin }) => themes.get(id)?.digest === digest && (!origin || sameOrigin(origin, themes.get(id)?.origin)),
+            ),
           ),
         ),
       },

@@ -97,7 +97,7 @@ export class ThemesController {
         withdrawn: theme.withdrawn?.reason ?? null,
         problem: 'reason' in loaded ? loaded.reason : null,
         look: 'reason' in loaded ? null : lookAddress(theme, loaded),
-        update: source === 'catalogue' ? this.catalogue.updateFor(id, version) : null,
+        update: source === 'catalogue' ? this.catalogue.updateFor(theme) : null,
       });
     }
     return { manage: request.user?.operator === true, problem: known.state === 'unknown' ? known.reason : null, themes };

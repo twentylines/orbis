@@ -2,7 +2,7 @@ import { SHA256 } from '@/common/values';
 import { type } from 'arktype';
 import { createPrivateKey, createPublicKey, type KeyObject, sign, verify } from 'node:crypto';
 import { maximumPackage } from './theme-files';
-import { themeIdSchema, versionSchema } from './theme-schemas';
+import { publicKeySchema, themeIdSchema, versionSchema } from './theme-schemas';
 
 /** Signed in front of the text, so a signature for anything else is worthless here. */
 const signedAs = 'orbis-theme-publication-v1\n';
@@ -10,7 +10,7 @@ const signedAs = 'orbis-theme-publication-v1\n';
 const ed25519 = Buffer.from('302a300506032b6570032100', 'hex');
 
 export const publicKeyText = (key: KeyObject) => createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
-export const publicKeySchema = type(/^[A-Za-z0-9+/]{43}=$/);
+export { publicKeySchema };
 export function readPublicKey(text: string): KeyObject | null {
   const raw = Buffer.from(text, 'base64');
   return raw.length === 32 ? createPublicKey({ key: Buffer.concat([ed25519, raw]), format: 'der', type: 'spki' }) : null;

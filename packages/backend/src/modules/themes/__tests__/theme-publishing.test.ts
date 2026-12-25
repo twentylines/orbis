@@ -208,7 +208,7 @@ describe('a published theme', () => {
     await expect(publish(one)).rejects.toThrow('Version 1.0.0 is already public. Give this one a higher version.');
     expect(await publish(one, theme('1.1.0'))).toMatchObject({ version: '1.1.0', next: null });
     await two.catalogue.latest({ afresh: true });
-    expect(two.catalogue.updateFor('hills', '1.0.0')).toMatchObject({ version: '1.1.0', notes: 'About 1.1.0' });
+    expect(two.catalogue.updateFor((await two.store.installed()).themes[0])).toMatchObject({ version: '1.1.0', notes: 'About 1.1.0' });
 
     await two.store.remove('hills');
     await expect(publish(two, theme('2.0.0'))).rejects.toThrow('Somebody else already published a theme with the id "hills".');
@@ -462,7 +462,10 @@ describe('the whole way', () => {
     await makePublic(paper('1.1.0', '#81c3d7'));
     await script('accept', folder);
     await look();
-    expect(reader.catalogue.updateFor('paper-boat', '1.0.0')).toMatchObject({ version: '1.1.0', notes: 'The water is #81c3d7.' });
+    expect(reader.catalogue.updateFor((await reader.store.installed()).themes[0])).toMatchObject({
+      version: '1.1.0',
+      notes: 'The water is #81c3d7.',
+    });
     await installOffer(reader, 'paper-boat');
 
     await maker.publishing.withdraw('paper-boat', 'The water is too bright.', ['1.1.0']);
@@ -532,6 +535,6 @@ describe('the page of a theme', () => {
     expect(await two.catalogue.picture('hills', sha256Hex(text))).toBeNull();
     await expect(two.catalogue.install('hills', { version: '1.1.0', sha256: entry.versions[1].package.sha256 })).rejects.toThrow('offer changed');
     await installOffer(two, 'hills');
-    expect(two.catalogue.updateFor('hills', '1.0.0')).toBeNull();
+    expect(two.catalogue.updateFor((await two.store.installed()).themes[0])).toBeNull();
   });
 });

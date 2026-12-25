@@ -24,6 +24,7 @@ import { fits, isUsable } from './theme-fits';
 import { PackageProblem, readPackage } from './theme-files';
 import { pictureOf } from './theme-pictures';
 import { readPublicKey } from './theme-publication';
+import { type InstalledTheme, sameOrigin } from './theme-schemas';
 import { RefusedTheme, ThemeStoreService } from './theme-store.service';
 
 const maximumCatalogue = 4 * 1024 * 1024;
@@ -165,9 +166,16 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     return { problem: first ? `It was withdrawn: ${first.withdrawn}` : (judged[0]?.reasons[0] ?? 'It cannot be used here.') };
   }
 
-  private card(entry: Entry, installed?: string) {
+  private supplies(entry: Entry, installed: InstalledTheme) {
+    return !!this.source && sameOrigin(installed.origin, { store: this.source.keyText, publisher: entry.publisher?.key ?? null });
+  }
+
+  private card(entry: Entry, installed?: InstalledTheme) {
     const { id, name, publisher, licence, description, category, keywords = [], icon } = entry;
-    const offer = this.offer(entry);
+    const offer =
+      installed?.source === 'catalogue' && !this.supplies(entry, installed)
+        ? { problem: 'The installed copy comes from a different or unknown store or publisher. Remove it first if you want to switch.' }
+        : this.offer(entry);
     const newest = 'newest' in offer ? offer.newest : null;
     return {
       id,
@@ -179,7 +187,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       category: category ?? null,
       keywords,
       icon: icon ? pictureAddress(id, icon) : null,
-      installed: installed ?? null,
+      installed: installed?.version ?? null,
       newest: newest && this.version(entry, newest),
       problem: 'problem' in offer ? offer.problem : null,
     };
@@ -193,7 +201,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   async list({ search = '', category }: { search?: string; category?: string } = {}) {
     if (!this.source) return { available: false, problem: this.problem, categories: [], themes: [] };
     await this.latest();
-    const installed = new Map((await this.store.installed()).themes.map((theme) => [theme.id, theme.version]));
+    const installed = new Map((await this.store.installed()).themes.map((theme) => [theme.id, theme]));
     const all = (this.known?.themes ?? []).filter(({ kind }) => kind === 'theme');
     const match = createSearchMatcher(search);
     const themes = all
@@ -224,7 +232,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     const { about = '', website = null, source = null, pictures = [], contents = null } = entry;
     const installed = (await this.store.installed()).themes.find((theme) => theme.id === id);
     return {
-      ...this.card(entry, installed?.version),
+      ...this.card(entry, installed),
       about,
       website,
       source,
@@ -277,10 +285,13 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   }
 
   /** Never asks the store itself, so a list of themes is there at once. */
-  updateFor(id: string, version: string) {
+  updateFor(installed?: InstalledTheme) {
+    if (!installed) return null;
+    const { id, version } = installed;
     const entry = this.known?.themes.find((theme) => theme.id === id && theme.kind === 'theme');
-    const offer = entry && this.offer(entry);
-    if (!offer || !('newest' in offer) || compareVersions(offer.newest.version, version) <= 0) return null;
+    if (!entry || !this.supplies(entry, installed)) return null;
+    const offer = this.offer(entry);
+    if (!('newest' in offer) || compareVersions(offer.newest.version, version) <= 0) return null;
     return { version: offer.newest.version, sha256: offer.newest.package.sha256, notes: offer.newest.notes ?? '' };
   }
 
@@ -292,7 +303,12 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       const current = this.known?.themes.find((theme) => theme.kind === 'theme' && theme.id === id);
       const offer = current && this.offer(current);
       if (offer && 'problem' in offer) throw new ConflictException(`${entry.name} cannot be installed. ${offer.problem}`);
-      if (!offer || offer.newest.version !== wanted.version || offer.newest.package.sha256 !== wanted.sha256)
+      if (
+        current?.publisher?.key !== entry.publisher?.key ||
+        !offer ||
+        offer.newest.version !== wanted.version ||
+        offer.newest.package.sha256 !== wanted.sha256
+      )
         throw new ConflictException('The theme store offer changed. Review the current version before installing it.');
       return offer.newest;
     };
@@ -314,7 +330,9 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
         throw new ConflictException(`Orbis was reset or restored meanwhile, so ${entry.name} was not installed.`);
       await confirm();
       checkOffer();
-      return this.store.install(files, 'catalogue', { expected: { id, version: newest.version } });
+      return this.store.install(files, 'catalogue', {
+        expected: { id, version: newest.version, origin: { store: source.keyText, publisher: entry.publisher?.key ?? null } },
+      });
     };
     return this.changing('theme from the store', store).catch((error) => {
       throw error instanceof Busy ? new ServiceUnavailableException(error.message) : error;

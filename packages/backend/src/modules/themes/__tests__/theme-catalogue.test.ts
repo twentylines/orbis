@@ -10,6 +10,7 @@ import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { exportThemes, importThemes, isThemesState } from '../theme-export';
 import type { Catalogue } from '../theme-catalogue-schema';
 import { addVersion, sealCatalogue } from '../theme-catalogue-writer';
 import { ThemeCatalogueService } from '../theme-catalogue.service';
@@ -104,14 +105,48 @@ it('installs the newest version that fits, and offers and installs updates', asy
   });
   await first.service.install('hills', wanted('1.10.0'));
   await first.store.choose(7, { theme: 'hills' });
-  expect(first.service.updateFor('hills', '1.10.0')).toBeNull();
+  expect(first.service.updateFor((await first.store.installed()).themes[0])).toBeNull();
 
   vi.stubEnv('ORBIS_VERSION', '0.9.16');
   const next = start();
   await next.service.list();
-  expect(next.service.updateFor('hills', '1.10.0')).toEqual({ ...wanted('2.0.0'), notes: 'About 2.0.0' });
+  expect(next.service.updateFor((await next.store.installed()).themes[0])).toEqual({ ...wanted('2.0.0'), notes: 'About 2.0.0' });
   await next.service.install('hills', wanted('2.0.0'));
   expect((await next.store.current(7)).look?.version).toBe('2.0.0');
+});
+
+it.each(['store', 'publisher'])('keeps the original %s on disk, in backups and through repairs', async (change) => {
+  const publisher = publicKeyText(generateKeyPairSync('ed25519').privateKey);
+  const setPublisher = (value: Catalogue) => {
+    const entry = value.themes[0];
+    if (entry) entry.publisher = { name: 'Maker', key: publisher };
+  };
+  await publish(setPublisher);
+  const first = start();
+  await first.service.install('hills', wanted());
+  await first.store.choose('sign-in', { theme: 'hills' });
+  const origin = { store: publicKeyText(key), publisher };
+  const { saved } = await exportThemes(first.store, 7);
+  if (!saved || !isThemesState(saved.state)) throw new Error('no backup');
+  expect(saved.state.themes[0]?.origin).toEqual(origin);
+  await first.store.remove('hills');
+  const { files } = await importThemes(first.store, 7, saved);
+  for (const { relative, data } of files) await fs.writeFile(path.join(root, 'state', relative), data, { mode: 0o600 });
+  await fs.rm(path.join(root, 'state/themes/installed.json'));
+  expect((await first.store.installed()).themes[0]?.origin).toEqual(origin);
+  if (change === 'store') key = generateKeyPairSync('ed25519').privateKey;
+  await add('hills', '2.0.0');
+  await publish((value) => {
+    setPublisher(value);
+    const entry = value.themes[0];
+    if (change === 'publisher' && entry?.publisher) entry.publisher.key = publicKeyText(generateKeyPairSync('ed25519').privateKey);
+    if (change === 'store') value.withdrawn = [{ id: 'hills', versions: ['1.0.0'], reason: 'Different store' }];
+  });
+  const second = start();
+  expect((await second.service.list()).themes[0]).toMatchObject({ newest: null, problem: expect.stringContaining('publisher') });
+  expect(second.service.updateFor((await second.store.installed()).themes[0])).toBeNull();
+  await expect(second.service.install('hills', wanted('2.0.0'))).rejects.toThrow('store or publisher differs');
+  expect((await second.store.current('sign-in')).look?.version).toBe('1.0.0');
 });
 
 it('says that a theme needs a newer Orbis', async () => {

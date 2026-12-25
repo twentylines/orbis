@@ -28,7 +28,18 @@ import { type Place, maximumPackage, readPackage, writePackage } from './theme-f
 import { checkTheme, themeOf } from './theme-check';
 import { PUBLISHER, readPublisher } from './theme-publication';
 import { type Known, type ListedTheme, type Readable, ThemeList, withdrawalOf } from './theme-list';
-import { type Choice, choiceSchema, type InstalledTheme, maximumStored, maximumThemes, noChoice, type ThemeRecord } from './theme-schemas';
+import {
+  type Choice,
+  choiceSchema,
+  type InstalledTheme,
+  maximumStored,
+  maximumThemes,
+  noChoice,
+  type ThemeRecord,
+  type Origin,
+  rememberOrigins,
+  sameOrigin,
+} from './theme-schemas';
 
 type Asset = Place & { type: string };
 export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
@@ -163,7 +174,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   async install(
     files: Map<string, Uint8Array>,
     source: InstalledTheme['source'],
-    options: { replace?: string | undefined; expected?: { id: string; version: string } } = {},
+    options: { replace?: string | undefined; expected?: { id: string; version: string; origin: Origin } } = {},
   ) {
     const checked = checkTheme(files);
     if (checked.kind === 'widget') throw new RefusedTheme([{ ...start, file: 'widget.json', message: 'This is a widget.', fix: 'Add it on Home.' }]);
@@ -177,7 +188,17 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       throw new RefusedTheme([{ ...start, message: 'The packed theme is larger than 32 MB.', fix: 'Save pictures smaller, for example as webp.' }]);
     const digest = sha256Hex(bytes);
     const { id, name, version, api } = manifest;
-    const theme: InstalledTheme = { id, name, version, api, digest, bytes: bytes.length, addedAt: Date.now(), source };
+    const theme: InstalledTheme = {
+      id,
+      name,
+      version,
+      api,
+      digest,
+      bytes: bytes.length,
+      addedAt: Date.now(),
+      source,
+      ...(expected ? { origin: expected.origin } : {}),
+    };
     const withdrawn = await this.change(async ({ themes, record }) => {
       const current = themes.find((entry) => entry.id === id);
       if (source === 'file' && current?.digest !== replace) {
@@ -190,8 +211,12 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       }
       const stopped = withdrawalOf(record, theme);
       if (stopped?.by === 'catalogue') throw new ConflictException(`${name} cannot be installed. It was withdrawn: ${stopped.reason}`);
-      if (source === 'catalogue' && themes.some((entry) => entry.id === id && entry.source === 'file' && entry.digest !== digest))
+      if (source === 'catalogue' && current?.source === 'file')
         throw new ConflictException(`Your own copy of ${name} is installed here. Remove it first, then install the one from the store.`);
+      if (source === 'catalogue' && current && !sameOrigin(current.origin, theme.origin))
+        throw new ConflictException(
+          'This store or publisher differs from the installed copy. Remove the installed theme first if you want to switch.',
+        );
       const others = themes.filter((entry) => entry.id !== id);
 
       if (others.length >= maximumThemes) throw new ConflictException(`This server already has ${maximumThemes} themes. Remove one, then try again.`);
@@ -203,8 +228,8 @@ export class ThemeStoreService implements OnApplicationBootstrap {
         this.logger.error(`The stored package of ${id} cannot be used`, error);
         throw new InternalServerErrorException(`${name} could not be stored correctly. Nothing was changed. Try again.`);
       });
-      if (source === 'catalogue' && !record.fromStore.includes(digest))
-        await this.list.writeRecord({ ...record, fromStore: [...record.fromStore, digest] });
+      const next = rememberOrigins(record, [theme]);
+      if (!sameJson(record.fromStore, next.fromStore)) await this.list.writeRecord(next);
       // Left over from a removal that a power cut interrupted. Nobody chose the theme that is installed now.
       if (!current) await this.forgetChoices((chosen) => chosen === id);
       await this.list.writeList([...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)));
