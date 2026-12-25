@@ -48,6 +48,7 @@ import {
   type AppEmbeddingCheck,
 } from './app-opening';
 import { useWindowVisible } from './window-visibility';
+import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
 
@@ -87,7 +88,7 @@ export function AppWindow({
   item,
   area,
   ratio,
-  active,
+  active: chosen,
   desktop,
   serverName,
   internalIp,
@@ -137,6 +138,7 @@ export function AppWindow({
   onSave: (bounds: DesktopWindowBounds) => void;
 }) {
   const { request, status, mode } = item;
+  const { active, zIndex, raise } = useStackedWindow(`app:${request.urn}`, chosen, status === 'visible');
   const boundary = appEmbeddingBoundary(request.launchUrl, window.location.origin);
   const blocked = Boolean(boundary);
   const titleId = useId();
@@ -411,9 +413,9 @@ export function AppWindow({
         data-gesturing={geometry.gestureKind || undefined}
         data-minimizing={status === 'minimizing'}
         data-closing={status === 'closing'}
-        style={{ ...rectStyle(geometry.bounds), zIndex: active ? 46 : 45 }}
-        onPointerDownCapture={onFocus}
-        onFocusCapture={onFocus}
+        style={{ ...rectStyle(geometry.bounds), zIndex }}
+        onPointerDownCapture={raise(onFocus)}
+        onFocusCapture={raise(onFocus)}
         onKeyDown={(event) => {
           if (event.defaultPrevented || isComposingInput(event.nativeEvent)) return;
           geometry.keyboard(event);
@@ -576,7 +578,7 @@ export function AppWindow({
                 aria-label={`Activate ${request.name} window`}
                 onPointerDown={(event) => event.preventDefault()}
                 onFocus={focusBar}
-                onClick={onFocus}
+                onClick={raise(onFocus)}
               />
             ) : null}
             <AppFrame

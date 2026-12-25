@@ -21,6 +21,7 @@ import {
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { DialogVisibilityContext } from '@/components/ui/Dialog/Dialog';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { usePageFrame } from '@/desktop/page-frame';
 import { useDockBack } from '@/desktop/dock-back';
 import { useDockSections } from '@/desktop/dock-sections';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
@@ -253,8 +254,12 @@ export function SettingsWorkspace({
   panels: Record<SettingsSection, ReactNode>;
 }) {
   const root = useRef<HTMLDivElement>(null);
-  const compact = useCompactSettings(root);
-  const index = compact && browsing;
+  const frame = usePageFrame();
+  const single = frame?.only !== undefined;
+  const separate = frame?.categories === 'windows' && !single;
+  const narrow = useCompactSettings(root);
+  const compact = narrow || single || separate;
+  const index = compact && browsing && !single;
   // The page sliding away keeps its category instead of falling back to the first.
   const shown = useRef(current);
   if (!index) shown.current = current;
@@ -264,7 +269,7 @@ export function SettingsWorkspace({
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
   }, [active]);
-  const docked = useDockBack(compact && !index && onBrowse ? 'All settings' : null, () => onBrowse?.());
+  const docked = useDockBack(compact && !index && !single && onBrowse ? 'All settings' : null, () => onBrowse?.());
   const ActiveIcon = sectionIcons[active];
   const sections = settingsSections.filter(
     (entry) => (entry.id !== 'https' || access.http === true) && (entry.id !== 'time-machine' || access.operator),
@@ -286,7 +291,7 @@ export function SettingsWorkspace({
   return (
     <div ref={root} className="settings-workspace" data-compact={compact || undefined}>
       <RouteHeaderToolbar>
-        {compact && !index ? (
+        {compact && !index && !single ? (
           <div className={`settings-mobile-heading${docked ? ' desktop-page-title' : ''}`}>
             {docked ? (
               <span className="desktop-window-icon" aria-hidden="true">

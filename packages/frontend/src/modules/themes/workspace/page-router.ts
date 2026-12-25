@@ -1,0 +1,77 @@
+import { createMemoryRouter, matchRoutes, parsePath, resolvePath, type RouteObject, type To } from 'react-router';
+import type { PageLocation } from './page-registry';
+
+export type PageRouter = ReturnType<typeof createMemoryRouter>;
+export type HistoryEntry = PageLocation & { key: string; state?: unknown };
+const closedPath = '/closed';
+
+export function historyKeys(keys: readonly string[], index: number, action: string, key: string) {
+  if (action === 'PUSH') return { keys: [...keys.slice(0, index + 1), key], index: index + 1 };
+  const known = keys.indexOf(key);
+  if (action === 'POP') return known < 0 ? { keys: [key], index: 0 } : { keys: [...keys], index: known };
+  return { keys: keys.map((value, at) => (at === index ? key : value)), index };
+}
+
+/** One window's own router: its history, its scroll keys and its loaders, over the pages every window shares. */
+export function createPageRouter(
+  routes: RouteObject[],
+  start: PageLocation & { state?: unknown },
+  events: {
+    belongs: (location: PageLocation) => boolean;
+    openElsewhere: (location: PageLocation, state?: unknown) => void;
+    moved: (location: HistoryEntry, action: 'PUSH' | 'REPLACE' | 'POP') => void;
+    /** A page asked before leaving, and the answer was to stay. */
+    stayed: () => void;
+    closed: () => void;
+  },
+) {
+  const router = createMemoryRouter([...routes, { path: closedPath }], {
+    initialEntries: [{ pathname: start.pathname, search: start.search, hash: start.hash, state: start.state ?? null }],
+  });
+  let history = { keys: [router.state.location.key], index: 0 };
+  let last = router.state.location.key;
+  const move = router.navigate.bind(router) as (to: To | number | null, options?: object) => Promise<void>;
+  const navigate = (to: To | number | null, options?: { replace?: boolean; state?: unknown }) => {
+    if (typeof to === 'number' || to === null) return move(to, options);
+    const target = resolvePath(typeof to === 'string' ? parsePath(to) : to, router.state.location.pathname);
+    if (events.belongs(target) && matchRoutes(routes, target)) return move(to, options);
+    events.openElsewhere(target, options?.state);
+    return Promise.resolve();
+  };
+  router.navigate = navigate as typeof router.navigate;
+  const asking = () => [...router.state.blockers.values()].some(({ state }) => state === 'blocked');
+  let asked = false;
+  const unsubscribe = router.subscribe((state) => {
+    const { location, historyAction } = state;
+    if (location.key === last) {
+      const held = asked;
+      asked = asking();
+      if (held && [...state.blockers.values()].every((blocker) => blocker.state === 'unblocked') && state.navigation.state === 'idle')
+        events.stayed();
+      return;
+    }
+    asked = false;
+    last = location.key;
+    if (location.pathname === closedPath) return events.closed();
+    history = historyKeys(history.keys, history.index, historyAction, location.key);
+    events.moved(location, historyAction);
+  });
+  return {
+    router,
+    key: () => router.state.location.key,
+    /** Follow the browser's own Back and Forward inside this window. */
+    follow(location: PageLocation, key?: string, state?: unknown) {
+      const at = key ? history.keys.indexOf(key) : -1;
+      if (at === history.index && at >= 0) return;
+      void move(at < 0 ? location : at - history.index, at < 0 ? { state, replace: key !== undefined } : undefined);
+    },
+    go: (location: PageLocation, state?: unknown) => void move(location, { state }),
+    /** Leaving through the router lets a page ask about unsaved work first. */
+    close: () => void move(closedPath),
+    dispose() {
+      unsubscribe();
+      router.dispose();
+    },
+  };
+}
+export type PageRouterHandle = ReturnType<typeof createPageRouter>;
