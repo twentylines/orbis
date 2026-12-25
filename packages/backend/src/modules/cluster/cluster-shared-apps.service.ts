@@ -156,8 +156,10 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   /** What a paired server may know about the apps here. Settings and secrets of an app are never part of it. */
   async inventory() {
     const settings = this.config.get('userSettings');
+    const { installed, omitted } = await this.apps.getInstalledInventory({ includeDescription: false });
     return {
-      installed: (await this.apps.getInstalledApps({ includeDescription: false })).map(({ app, info, metadata }) => ({
+      ...(omitted ? { omitted } : {}),
+      installed: installed.map(({ app, info, metadata }) => ({
         app: {
           id: app.id,
           createdAt: app.createdAt,
@@ -230,13 +232,13 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async prepare(): Promise<Share> {
-    const { installed, addresses } = await this.inventory();
+    const { installed, addresses, omitted = 0 } = await this.inventory();
     const { dashboardUrl } = await this.access.status(undefined);
     const launches = dashboardUrl ? await this.access.launches() : undefined;
     const share = {
       version: 1 as const,
       installed: [] as unknown[],
-      omitted: 0,
+      omitted,
       addresses,
       ...(launches && dashboardUrl ? { privateAccess: { version: 1, dashboardUrl, apps: {} as Record<string, unknown> } } : {}),
     };
@@ -245,7 +247,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
       const route = launches?.apps[entry.info.urn];
       size += Buffer.byteLength(JSON.stringify([entry, entry.info.urn, route]));
       if (size > listLimit) {
-        share.omitted = installed.length - share.installed.length;
+        share.omitted += installed.length - share.installed.length;
         break;
       }
       share.installed.push(entry);

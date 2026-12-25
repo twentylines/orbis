@@ -76,7 +76,7 @@ beforeEach(async () => {
   });
   adminId = (await admin.state.read()).id;
   await joinCluster(member.state, { id: adminId, name: 'Hades', secret });
-  apps.getInstalledApps.mockResolvedValue([installed()]);
+  apps.getInstalledInventory.mockResolvedValue({ installed: [installed()], omitted: 0 });
   access.status.mockResolvedValue(fromAny({ mode: 'lan', dashboardUrl: null }));
   peer = async (body, headers) => JSON.parse(JSON.stringify(await member.service.peer(headers, JSON.parse(JSON.stringify(body)))));
   vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => peer(body as Body, headers as Body) as Promise<never>);
@@ -126,7 +126,7 @@ it('sends the list again only when it changed or was lost', async () => {
   await admin.shared.share();
   expect(sent()).toHaveLength(1);
   expect(requests('offer-apps')).toHaveLength(2);
-  apps.getInstalledApps.mockResolvedValue([installed('photos', { status: 'stopped' })]);
+  apps.getInstalledInventory.mockResolvedValue({ installed: [installed('photos', { status: 'stopped' })], omitted: 0 });
   await admin.shared.share();
   expect(sent()).toHaveLength(2);
   expect(await member.service.read(adminId, 'apps', {}, boss)).toMatchObject({ installed: [{ app: { status: 'stopped' } }] });
@@ -233,12 +233,12 @@ it('drops what could lead a browser somewhere else, and refuses a list that is n
 });
 
 it('leaves out what does not fit into one request, and says how much that is', async () => {
-  apps.getInstalledApps.mockResolvedValue(Array.from({ length: 400 }, (_, index) => installed(`app-${index}`)));
+  apps.getInstalledInventory.mockResolvedValue({ installed: Array.from({ length: 400 }, (_, index) => installed(`app-${index}`)), omitted: 2 });
   await admin.shared.share();
   expect(Buffer.byteLength(JSON.stringify(sent()[0]))).toBeLessThan(100_000);
   const { installed: kept, omitted } = await member.shared.read(adminId, boss);
   expect(kept.length).toBeGreaterThan(100);
-  expect(kept.length + (omitted ?? 0)).toBe(400);
+  expect(kept.length + (omitted ?? 0)).toBe(402);
 });
 
 it('says since when the other server is away, in both directions and after a restart, without offering anything', async () => {

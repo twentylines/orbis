@@ -175,13 +175,19 @@ export const usePairedServers = () => {
 export function pairedPinIsGone(
   pin: string,
   cluster: Cluster | undefined,
-  lists: Pick<ClusterServerApps, 'server' | 'inventory' | 'stale'>[],
+  lists: (Pick<ClusterServerApps, 'server' | 'inventory' | 'stale'> & { query?: { isStale: boolean } })[],
 ): boolean {
   if (!cluster) return false;
   const [serverId, urn] = pin.split('/');
   if (cluster.admin?.id !== serverId && !cluster.servers.some((server) => !server.local && server.id === serverId)) return true;
   const list = lists.find(({ server }) => server.id === serverId);
-  return Boolean(list?.inventory && !list.stale && !list.inventory.omitted && !list.inventory.installed.some(({ info }) => info.urn === urn));
+  return Boolean(
+    list?.inventory &&
+      !list.stale &&
+      !list.query?.isStale &&
+      !list.inventory.omitted &&
+      !list.inventory.installed.some(({ info }) => info.urn === urn),
+  );
 }
 
 /** The apps of several servers, each with the way to open it from here. */

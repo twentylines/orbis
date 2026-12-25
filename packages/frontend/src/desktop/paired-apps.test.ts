@@ -165,6 +165,7 @@ describe('paired servers', () => {
     expect(pairedPinIsGone(pin, cluster({ role: 'member', servers: [home], admin: { id: 'hades', name: 'Hades' } }), [])).toBe(false);
     expect(pairedPinIsGone(pin, cluster({}), [])).toBe(false);
     expect(pairedPinIsGone(pin, cluster({}), [{ ...list, stale: true }])).toBe(false);
+    expect(pairedPinIsGone(pin, cluster({}), [{ ...list, query: { isStale: true } }])).toBe(false);
     expect(pairedPinIsGone(pin, cluster({}), [{ ...list, inventory: { ...inventory, omitted: 1 } }])).toBe(false);
     expect(pairedPinIsGone(pin, cluster({}), [{ ...list, inventory: { ...inventory, installed: [entry()] } }])).toBe(false);
     expect(pairedPinIsGone(pin, cluster({}), [list])).toBe(true);

@@ -90,9 +90,13 @@ export class AppsService {
    * Get the installed apps
    */
   public async getInstalledApps({ includeDescription = true } = {}) {
-    const apps = await this.appsRepository.getApps();
+    return (await this.getInstalledInventory({ includeDescription })).installed;
+  }
 
-    return this.populateAppInfo(apps, includeDescription);
+  public async getInstalledInventory({ includeDescription = true } = {}) {
+    const apps = await this.appsRepository.getApps();
+    const installed = await this.populateAppInfo(apps, includeDescription);
+    return { installed, omitted: apps.length - installed.length };
   }
 
   public async getGuestDashboardApps() {

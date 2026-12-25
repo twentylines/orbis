@@ -152,7 +152,7 @@ beforeEach(async () => {
   lifecycle.updateApp.mockImplementation(accept('update'));
   lifecycle.uninstallApp.mockImplementation(accept('uninstall'));
   installs.install.mockImplementation(async (_payload, origin) => ({ ...(await accept('install')(origin ?? {})), urn, accepted: true }));
-  inventory.getInstalledApps.mockResolvedValue([]);
+  inventory.getInstalledInventory.mockResolvedValue({ installed: [], omitted: 0 });
   wire = deliver;
   vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => wire(body as Body, headers as Body) as Promise<never>);
 });
@@ -488,9 +488,12 @@ describe('a main server that cannot save its tasks', () => {
     await fs.rm(directory, { recursive: true, force: true });
     await fs.writeFile(directory, 'in the way');
     expect(await run()).toEqual({ accepted: false, message: expect.stringContaining('could not save the task, so nothing was sent') });
-    inventory.getInstalledApps.mockResolvedValue([
-      fromAny({ app: { ...installation, status: 'running', version: 1 }, info: { urn, name: 'Photos' }, metadata: { latestVersion: 2 } }),
-    ]);
+    inventory.getInstalledInventory.mockResolvedValue({
+      omitted: 0,
+      installed: [
+        fromAny({ app: { ...installation, status: 'running', version: 1 }, info: { urn, name: 'Photos' }, metadata: { latestVersion: 2 } }),
+      ],
+    });
     expect(await service.command(memberId, 'update-apps', {})).toEqual({ queued: 0, failed: 1, followed: true });
     expect(lifecycle.startApp).not.toHaveBeenCalled();
     expect(lifecycle.updateApp).not.toHaveBeenCalled();
@@ -690,14 +693,17 @@ describe('updating all apps of a paired server', () => {
   const updateAll = () => service.command(memberId, 'update-apps', {});
   const settle = () => vi.waitFor(() => expect(fromAny<{ sending: Set<string> }, unknown>(tracker).sending.size).toBe(0), { timeout: 10_000 });
   beforeEach(() => {
-    inventory.getInstalledApps.mockResolvedValue([
-      entry('photos'),
-      entry('music'),
-      entry('current', { version: 2 }),
-      entry('ignored', { ignoredVersion: 2 }),
-      entry('busy', { status: 'updating' }),
-      entry('broken', { version: null }),
-    ]);
+    inventory.getInstalledInventory.mockResolvedValue({
+      omitted: 0,
+      installed: [
+        entry('photos'),
+        entry('music'),
+        entry('current', { version: 2 }),
+        entry('ignored', { ignoredVersion: 2 }),
+        entry('busy', { status: 'updating' }),
+        entry('broken', { version: null }),
+      ],
+    });
   });
 
   it('follows every app on its own', async () => {
