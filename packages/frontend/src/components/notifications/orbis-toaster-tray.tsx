@@ -92,6 +92,7 @@ function NotificationCard({
   const present = useIsPresent();
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
+  const message = item.type === 'prompt' ? item.message : resolveValue(item.message, item);
   useEffect(() => {
     if (!present || kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');
@@ -103,6 +104,8 @@ function NotificationCard({
   return (
     <motion.div
       layout={!reducedMotion}
+      part="notification"
+      data-level={alert ? (kind === 'error' ? 'error' : 'warning') : kind === 'success' ? 'success' : undefined}
       className="orbis-notification"
       data-notification-type={item.type}
       data-notification-alert={alert || undefined}
@@ -126,7 +129,7 @@ function NotificationCard({
       exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : retract}
       transition={reducedMotion ? { duration: 0 } : { layout: spring, y: spring, scale: spring, opacity: { duration: 0.13 } }}
     >
-      <motion.span {...contentMotion} className="orbis-notification-icon" aria-hidden="true">
+      <motion.span {...contentMotion} part="notification.icon" className="orbis-notification-icon" aria-hidden="true">
         {(!alert && item.type !== 'prompt' && item.icon) || <Icon size={alert || kind === 'loading' ? 24 : 34} />}
         {kind === 'success' && !alert && (
           <span className="orbis-notification-check">
@@ -134,33 +137,40 @@ function NotificationCard({
           </span>
         )}
       </motion.span>
-      <motion.div {...contentMotion} className="orbis-notification-message">
-        {item.type === 'prompt' ? item.message : resolveValue(item.message, item)}
+      <motion.div
+        {...contentMotion}
+        {...(typeof message === 'string' ? { part: 'notification.text' } : undefined)}
+        className="orbis-notification-message"
+      >
+        {message}
       </motion.div>
       {item.type === 'prompt' ? (
-        <motion.div {...contentMotion} className="orbis-notification-choices">
+        <motion.div {...contentMotion} part="notification.actions" className="orbis-notification-choices">
           <button
+            part="button"
             type="button"
             className="orbis-notification-dismiss"
             disabled={!present}
             aria-label={item.cancelLabel}
             onClick={() => onDismiss(item.id)}
           >
-            <IconX size={20} aria-hidden="true" />
+            <IconX part="button.icon" size={20} aria-hidden="true" />
           </button>
           <button
+            part="button"
             type="button"
             className="orbis-notification-action"
             disabled={!present || item.disabled}
             aria-label={item.confirmLabel}
             onClick={item.onConfirm}
           >
-            <IconCheck size={20} aria-hidden="true" />
+            <IconCheck part="button.icon" size={20} aria-hidden="true" />
           </button>
         </motion.div>
       ) : (
         <motion.button
           {...contentMotion}
+          part="notification.close"
           type="button"
           className="orbis-notification-dismiss"
           disabled={!present}

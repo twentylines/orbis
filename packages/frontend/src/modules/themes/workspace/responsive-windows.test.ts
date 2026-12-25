@@ -14,6 +14,6 @@ it('asks the window about sizes and the device about everything else', () => {
 });
 
 it('keeps the original rule out of windows without changing its weight', () => {
-  const outside = ':where(:not([data-page-frame] *))';
+  const outside = ':where(:not(.page-window *))';
   expect(outsideWindows('.a .b, .c:is(.d, .e)::before')).toBe(`.a .b${outside}, .c:is(.d, .e)${outside}::before`);
 });

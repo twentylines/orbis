@@ -14,6 +14,8 @@ import { acquireBackupMaintenance, backupMaintenanceActive, setSettingsRestoreRe
 import { AuthService } from '../auth/auth.service';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { importThemes } from '../themes/theme-export';
+import { importSounds } from '../themes/sounds-export';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { importWidgets } from '../widgets/widget-export';
 import { WidgetLibraryService } from '../widgets/widget-library.service';
@@ -25,7 +27,7 @@ import { SettingsBackupTransaction } from './settings-backup-transaction';
 
 type Credentials = { password: string; totpCode?: string };
 type Selected = Parameters<Parameters<SettingsBackupImportsService['withSelection']>[5]>[0];
-type Assets = Map<SettingsPreferenceSection | 'widgets', Awaited<ReturnType<typeof readSettingsAssetPart>>>;
+type Assets = Map<SettingsPreferenceSection | 'sounds' | 'widgets', Awaited<ReturnType<typeof readSettingsAssetPart>>>;
 const fail = () => new ConflictException('The settings restore could not finish. Review its status before trying again.');
 const finished = (phase: string) => phase === 'complete' || phase === 'rolled-back';
 const encode = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
@@ -42,6 +44,7 @@ export class SettingsBackupApplyService {
     private readonly imports: SettingsBackupImportsService,
     private readonly desktop: DesktopPreferencesService,
     private readonly themes: ThemeStoreService,
+    private readonly sounds: ThemeSoundsService,
     private readonly widgetLibrary: WidgetLibraryService,
     private readonly widgetPlaces: WidgetPlacesService,
   ) {}
@@ -216,7 +219,7 @@ export class SettingsBackupApplyService {
     let server: Record<string, unknown> | undefined;
     for (const item of value.parts) {
       if (item.part.kind === 'settings') server = item.payload?.server;
-      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes' || item.part.kind === 'widgets') {
+      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes' || item.part.kind === 'sounds' || item.part.kind === 'widgets') {
         assets.set(item.part.kind, await readSettingsAssetPart({ ...item.part, kind: item.part.kind, directory: staging, passphrase, signal }));
       }
     }
@@ -253,6 +256,12 @@ export class SettingsBackupApplyService {
         const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
         files.push(...themes.files);
         notes.push(...themes.notes);
+      } else if (kind === 'sounds') {
+        const payload = assets.get(kind);
+        if (!payload) throw fail();
+        const sounds = await importSounds(this.sounds, ownerId, 'sounds' in payload ? { state: payload.sounds, assets: payload.assets } : undefined);
+        files.push(...sounds.files);
+        notes.push(...sounds.notes);
       } else if (kind === 'widgets') {
         const payload = assets.get(kind);
         if (!payload) throw fail();
@@ -268,7 +277,7 @@ export class SettingsBackupApplyService {
         data: encode(mergeSettingsPreferences(await this.desktop.backupSnapshot(ownerId), patches)),
       });
     }
-    return { files, notes };
+    return { files, notes: notes.slice(0, 30) };
   }
   async rollback(id: string, ownerId: number, request: Request, credentials: Credentials) {
     const actor = await this.auth.operatorActionContext(request);

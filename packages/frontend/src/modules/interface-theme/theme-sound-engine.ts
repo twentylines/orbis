@@ -1,8 +1,7 @@
-import type { FrameworkSoundEventId } from '@runtipi/common/schemas/theme-framework-registry';
-import type { FrameworkAsset } from '@runtipi/common/schemas/theme-framework-contract';
-import { validateThemeFrameworkDocument } from '@runtipi/common/schemas/theme-framework-validation';
+import type { SoundName } from '@runtipi/common/schemas/theme/registry';
 
-type AudioAsset = Extract<FrameworkAsset, { kind: 'audio' }>;
+/** Where the sound of each event is. */
+export type ThemeSounds = Partial<Record<SoundName, string>>;
 type Decoded = { durationMs: number; bytes: number };
 export interface SoundTransport<T extends Decoded> {
   resume(): Promise<boolean>;
@@ -11,7 +10,7 @@ export interface SoundTransport<T extends Decoded> {
   play(buffer: T, gain: number, ended: () => void): () => void;
   close(): Promise<void>;
 }
-type Reader = (asset: AudioAsset, signal: AbortSignal) => Promise<ArrayBuffer>;
+type Reader = (url: string, signal: AbortSignal) => Promise<ArrayBuffer>;
 type Result = 'scheduled' | 'silent' | 'blocked' | 'limited' | 'stale' | 'failed';
 const MAX_ENCODED = 2 * 1024 * 1024;
 const MAX_DECODED = 8 * 1024 * 1024;
@@ -21,7 +20,7 @@ const MAX_ACTIVE = 3;
 const MIN_INTERVAL_MS = 100;
 
 export class ThemeSoundEngine<T extends Decoded> {
-  private sounds = new Map<FrameworkSoundEventId, { asset: AudioAsset; gain: number }>();
+  private sounds: ThemeSounds = {};
   private transport: SoundTransport<T> | null = null;
   private cache = new Map<string, T>();
   private active = new Set<() => void>();
@@ -41,16 +40,9 @@ export class ThemeSoundEngine<T extends Decoded> {
     private readonly now = () => performance.now(),
   ) {}
 
-  setTheme(value: unknown): void {
-    const result = validateThemeFrameworkDocument(value);
-    if (!result.valid) throw new TypeError('Invalid theme framework document');
+  use(sounds: ThemeSounds): void {
     this.reset();
-    const { assets, sounds } = structuredClone(result.document);
-    for (const { event, asset: id, gain } of sounds) {
-      if (!id || gain === 0) continue;
-      const asset = assets.find((entry) => entry.id === id);
-      if (asset?.kind === 'audio') this.sounds.set(event, { asset, gain });
-    }
+    this.sounds = { ...sounds };
   }
 
   private reset(): void {
@@ -58,7 +50,7 @@ export class ThemeSoundEngine<T extends Decoded> {
     this.controller.abort();
     this.controller = new AbortController();
     this.unlocked = false;
-    this.sounds.clear();
+    this.sounds = {};
     this.cache.clear();
     for (const stop of this.active) stop();
     this.active.clear();
@@ -98,7 +90,7 @@ export class ThemeSoundEngine<T extends Decoded> {
 
   // Call synchronously from a trusted user gesture. Browser policy can still refuse it.
   async unlock(): Promise<boolean> {
-    if (this.disposed || !this.visible || this.muted || this.volume <= 0 || this.sounds.size === 0) return false;
+    if (this.disposed || !this.visible || this.muted || this.volume <= 0 || Object.keys(this.sounds).length === 0) return false;
     const generation = this.generation;
     this.unlocked = false;
     try {
@@ -116,33 +108,31 @@ export class ThemeSoundEngine<T extends Decoded> {
     }
   }
 
-  async emit(event: FrameworkSoundEventId): Promise<Result> {
+  async emit(event: SoundName): Promise<Result> {
     if (this.disposed || !this.unlocked || !this.visible || this.muted || this.volume <= 0) return 'silent';
-    const resolved = this.sounds.get(event);
-    if (!resolved) return 'silent';
+    const url = this.sounds[event];
+    if (!url) return 'silent';
     const transport = this.transport;
     if (!transport || !this.unlocked) return 'blocked';
     const time = this.now();
     if (this.pending || this.active.size >= MAX_ACTIVE || !Number.isFinite(time) || time - this.lastStart < MIN_INTERVAL_MS) return 'limited';
-    if (resolved.asset.bytes > MAX_ENCODED || resolved.asset.durationMs > MAX_DURATION_MS) return 'limited';
     this.pending = true;
     const generation = this.generation;
     const signal = this.controller.signal;
     const stale = () =>
       generation !== this.generation || signal.aborted || this.disposed || !this.visible || !this.unlocked || this.muted || this.volume <= 0;
     try {
-      let buffer = this.cache.get(resolved.asset.id);
+      let buffer = this.cache.get(url);
       if (!buffer) {
-        const bytes = await this.reader(resolved.asset, signal);
+        const bytes = await this.reader(url, signal);
         if (stale()) return 'stale';
-        if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== resolved.asset.bytes || bytes.byteLength > MAX_ENCODED) return 'failed';
+        if (bytes.byteLength === 0 || bytes.byteLength > MAX_ENCODED) return 'failed';
         buffer = await transport.decode(bytes);
         if (stale()) return 'stale';
         if (
           !Number.isFinite(buffer.durationMs) ||
           buffer.durationMs <= 0 ||
           buffer.durationMs > MAX_DURATION_MS ||
-          buffer.durationMs > resolved.asset.durationMs + 100 ||
           !Number.isSafeInteger(buffer.bytes) ||
           buffer.bytes <= 0 ||
           buffer.bytes > MAX_DECODED
@@ -153,14 +143,14 @@ export class ThemeSoundEngine<T extends Decoded> {
           if (oldest === undefined) return 'failed';
           this.cache.delete(oldest);
         }
-        this.cache.set(resolved.asset.id, buffer);
+        this.cache.set(url, buffer);
       }
       if (stale()) return 'stale';
       const startTime = this.now();
       if (!Number.isFinite(startTime) || startTime - this.lastStart < MIN_INTERVAL_MS || this.active.size >= MAX_ACTIVE) return 'limited';
       let stop: (() => void) | undefined;
       let ended = false;
-      stop = transport.play(buffer, resolved.gain * this.volume, () => {
+      stop = transport.play(buffer, this.volume, () => {
         ended = true;
         if (stop) this.active.delete(stop);
       });

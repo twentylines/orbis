@@ -358,6 +358,7 @@ export function createPageWorkspace({
           for (const window of windows) if (window.handle.router.state.location.pathname === from) window.handle.leave(resolvePath(to));
         },
         mayLeave,
+        unsaved: () => unsavedOf().length > 0,
         drafts: draftsOf,
       });
       return () => {

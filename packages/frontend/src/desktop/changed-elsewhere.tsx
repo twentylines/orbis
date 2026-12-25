@@ -70,7 +70,7 @@ export function useChangedElsewhere<Value>({
   };
   const question = conflict ? (
     <Dialog open onOpenChange={(open) => !open && setConflict(null)}>
-      <DialogContent size="sm">
+      <DialogContent kind="question" data-destructive size="sm">
         <DialogHeader>
           <DialogTitle>Changed in another window</DialogTitle>
         </DialogHeader>

@@ -28,7 +28,7 @@ function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   if (node.press) {
     const press = host.press(node.press);
     return press ? (
-      <Button type="button" part={node.name} {...own(node.classes)} onClick={press}>
+      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press}>
         {children}
       </Button>
     ) : null;

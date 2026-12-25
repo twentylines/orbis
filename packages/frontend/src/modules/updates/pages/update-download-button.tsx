@@ -17,8 +17,9 @@ function Control({ busy, ref, ...props }: Props) {
       exit={{ opacity: 0, scale: reduced ? 1 : 0.52 }}
       transition={{ duration: reduced ? 0 : 0.22 }}
     >
-      <button ref={ref} type="button" aria-busy={busy} {...props}>
+      <button part="button" ref={ref} type="button" aria-busy={busy} {...props}>
         <svg
+          part="button.icon"
           width="26"
           height="26"
           viewBox="0 0 24 24"

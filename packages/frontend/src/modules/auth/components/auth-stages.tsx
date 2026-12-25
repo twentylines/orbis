@@ -117,9 +117,9 @@ export function AuthStages({ stage, children }: { stage: AuthStage; children: Re
 export function AuthError({ message, id }: { message?: string; id: string }) {
   if (!message) return null;
   return (
-    <div className="desktop-auth-feedback" role="alert" id={id}>
-      <IconAlertCircle size={20} aria-hidden="true" />
-      <p>{message}</p>
+    <div part="notice" data-level="error" className="desktop-auth-feedback" role="alert" id={id}>
+      <IconAlertCircle part="notice.icon" size={20} aria-hidden="true" />
+      <p part="notice.text">{message}</p>
     </div>
   );
 }

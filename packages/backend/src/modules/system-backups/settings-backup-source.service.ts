@@ -11,6 +11,8 @@ import { acquireBackupMaintenance, enterBackupMutation } from '@/common/backup-m
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
 import { exportThemes } from '../themes/theme-export';
+import { exportSounds } from '../themes/sounds-export';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { exportWidgets } from '../widgets/widget-export';
 import { WidgetLibraryService } from '../widgets/widget-library.service';
@@ -30,6 +32,8 @@ type SourceOptions = {
   signal: AbortSignal;
   recheck: () => Promise<void>;
   progress?: (value: SettingsBackupSourceProgress) => void;
+  /** Told what could not be put into the backup. */
+  leftOut?: (notes: string[]) => void;
 };
 export type SettingsBackupSourceProgress = {
   stage: 'preparing' | 'encrypting' | 'packaging' | 'verifying' | 'complete';
@@ -52,19 +56,21 @@ export class SettingsBackupSourceService {
     private readonly desktop: DesktopPreferencesService,
     private readonly wallpaper: DesktopWallpaperService,
     private readonly themes: ThemeStoreService,
+    private readonly sounds: ThemeSoundsService,
     private readonly widgetLibrary: WidgetLibraryService,
     private readonly widgetPlaces: WidgetPlacesService,
   ) {}
 
   inspectors(passphrase: string, directory: string) {
     const assets = async (part: SettingsBundlePart, signal: AbortSignal): Promise<SettingsBundleInspection> => {
-      if (part.kind !== 'wallpapers' && part.kind !== 'themes' && part.kind !== 'widgets') throw fail();
+      if (part.kind !== 'wallpapers' && part.kind !== 'themes' && part.kind !== 'sounds' && part.kind !== 'widgets') throw fail();
       const value = await readSettingsAssetPart({ ...part, kind: part.kind, passphrase, directory, signal });
+      if ('sounds' in value) return { items: Object.keys(value.sounds.sounds).length };
       if ('widgets' in value) return { items: value.widgets.items };
       const things = 'state' in value ? value.state.themes.length : value.assets.length;
       return { items: Object.keys(value.desktop).length + things };
     };
-    return { wallpapers: assets, themes: assets, widgets: assets };
+    return { wallpapers: assets, themes: assets, sounds: assets, widgets: assets };
   }
 
   async write(options: SourceOptions) {
@@ -159,20 +165,38 @@ export class SettingsBackupSourceService {
           );
         }
         if (selection.themes) {
-          const saved = await exportThemes(this.themes, options.ownerId);
+          const { left, saved, notes } = await exportThemes(this.themes, options.ownerId);
+          if (notes.length) options.leftOut?.(notes);
+          if (!left)
+            parts.push(
+              await writeSettingsAssetPart({
+                kind: 'themes',
+                desktop: preferences.themes,
+                assets: saved?.assets ?? [],
+                state: saved?.state,
+                destination: path.join(work, 'themes.orbis'),
+                passphrase: options.passphrase,
+                signal: options.signal,
+                progress: (done, total) => progress('encrypting', done, total),
+              }),
+            );
+        }
+        const sounds = selection.themes ? await exportSounds(this.sounds, options.ownerId) : null;
+        if (sounds?.notes.length) options.leftOut?.(sounds.notes);
+        // Without own sounds the backup keeps the form that earlier releases can read.
+        if (sounds?.saved)
           parts.push(
             await writeSettingsAssetPart({
-              kind: 'themes',
-              desktop: preferences.themes,
-              assets: saved?.assets ?? [],
-              state: saved?.state,
-              destination: path.join(work, 'themes.orbis'),
+              kind: 'sounds',
+              desktop: {},
+              ...sounds.saved,
+              destination: path.join(work, 'sounds.orbis'),
               passphrase: options.passphrase,
               signal: options.signal,
               progress: (done, total) => progress('encrypting', done, total),
             }),
           );
-        }
+        if (!parts.length) throw fail();
         release?.();
         release = null;
       }

@@ -224,6 +224,26 @@ pub fn linked(data: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Whether more than empty directories is here. Docker makes those by itself when the disk below them is not there.
+pub fn holds(folder: &Path) -> bool {
+    files::items(folder).any(|item| !item.file_type().is_ok_and(|kind| kind.is_dir()) || holds(&item.path()))
+}
+
+/// Whether the data of an app is where it belongs.
+pub fn has_data(data: &Path, urn: &str) -> bool {
+    folder(urn).is_some_and(|folder| holds(&files::real(&data.join(folder))))
+}
+
+/// What is said when it is not. An empty backup would look like a good one.
+fn lost(apps: &[&str], data: &Path) -> io::Error {
+    let names = Vec::from_iter(apps.iter().take(5).map(|urn| urn.split(':').next().unwrap_or(urn)));
+    refuse(format!(
+        "The data of {} is not in {}. Connect the disk it is on, or uninstall what you no longer need.",
+        names.join(", "),
+        data.display()
+    ))
+}
+
 pub fn stop_all(docker: &Docker, containers: &[String]) -> io::Result<()> {
     std::thread::scope(|scope| {
         let work: Vec<_> = containers
@@ -1056,6 +1076,20 @@ impl Worker<'_> {
         };
         let mut known = apps(self.docker)?;
         let listed: BTreeSet<String> = known.keys().cloned().chain(folders(&self.root.join("apps"))?).collect();
+        let gone = Vec::from_iter(listed.iter().map(String::as_str).filter(|urn| !has_data(data, urn)));
+        let away = |urn: &&str| {
+            let path = folder(urn).map(|folder| data.join(folder)).unwrap_or_default();
+            let link = |path: &Path| path.is_symlink() && !path.exists();
+            known.contains_key(*urn) || link(&path) || path.parent().is_some_and(link)
+        };
+        // What an app left behind that is no longer installed is no reason to make no backups at all.
+        if !gone.is_empty() && (gone.len() == listed.len() || gone.iter().any(away)) {
+            return Err(lost(&gone, data));
+        }
+        for urn in gone {
+            plan.notes
+                .push(format!("Not included: the data of {urn}, which is not there."));
+        }
         for urn in listed.iter().cloned().chain(folders(data)?) {
             known.entry(urn).or_default();
         }
@@ -1136,6 +1170,8 @@ impl Worker<'_> {
         let data = app_data(self.docker, &self.root)?;
         let plan = self.plan(backup, &data)?;
         backup.notes.clone_from(&plan.notes);
+        let every = plan.summary.apps.iter().map(|app| app.urn.as_str());
+        let there = Vec::from_iter(every.filter(|urn| has_data(&data, urn)));
         let parts: Vec<&str> = PARTS.iter().chain(backup.media.then_some(&MEDIA)).copied().collect();
         let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
         let total = parts
@@ -1257,6 +1293,11 @@ impl Worker<'_> {
             backup.drop_copies();
         }
         pause.check()?;
+        // A disk that went away in the meantime looks as if the apps had deleted everything.
+        let gone = Vec::from_iter(there.iter().copied().filter(|urn| !has_data(&data, urn)));
+        if !gone.is_empty() {
+            return Err(lost(&gone, &data));
+        }
 
         let inside = [&data, &files::real(&self.root)];
         for path in &packer.linked {

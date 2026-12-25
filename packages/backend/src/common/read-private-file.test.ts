@@ -55,6 +55,18 @@ it.each<[string, () => Promise<unknown>, object?]>([
   await expect(read(options)).rejects.toThrow('refused');
 });
 
+it('removes the temporary name that a cut left behind, and no other', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const temporary = `${file}.${id}.tmp`;
+  await fs.link(file, temporary);
+  await fs.writeFile(`${file}.${id.replace('1', '2')}.tmp`, 'other');
+  expect((await read({ exact: true })).bytes.toString()).toBe('content');
+  expect((await fs.readdir(directory)).sort()).toEqual(['state.json', `state.json.${id.replace('1', '2')}.tmp`]);
+  await fs.link(file, `${file}.mine.tmp`);
+  await expect(read()).rejects.toThrow('refused');
+  expect(await fs.readdir(directory)).toContain('state.json.mine.tmp');
+});
+
 it('reads what a caller allows', async () => {
   await fs.chmod(file, 0o644);
   vi.spyOn(process, 'geteuid').mockReturnValue(4_000_000);

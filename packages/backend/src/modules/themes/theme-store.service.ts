@@ -23,6 +23,7 @@ import { assetTypes, contractVersion } from '@runtipi/common/schemas/theme/regis
 import { type } from 'arktype';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { settingsRestoreWaits } from '../system-backups/settings-restore-startup';
 import { type Place, maximumPackage, readPackage, writePackage } from './theme-files';
 import { checkTheme, themeOf } from './theme-check';
 import { type Known, type ListedTheme, type Readable, ThemeList, withdrawalOf } from './theme-list';
@@ -31,10 +32,17 @@ import { type Choice, choiceSchema, type InstalledTheme, maximumStored, maximumT
 type Asset = Place & { type: string };
 export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
 export type Problem = { name: string; reason: string };
-export type Current = Choice & { look: { id: string; name: string; version: string; api: number; url: string } | null; problem?: Problem };
+export type Current = Choice & { look: ReturnType<typeof lookAddress> | null; problem?: Problem };
 
 export const filesUrl = (digest: string, file: string) => `/api/themes/files/${digest}/${file}`;
 const lookName = (hash: string) => `look.${hash}.json`;
+export const lookAddress = ({ digest }: Pick<InstalledTheme, 'digest'>, { manifest: { id, name, version, api }, lookHash }: LoadedTheme) => ({
+  id,
+  name,
+  version,
+  api,
+  url: filesUrl(digest, lookName(lookHash)),
+});
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
@@ -71,7 +79,12 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       const { id, name, version, api } = (await this.open(bytes)).manifest;
       return { id, name, version, api };
     };
-    this.list = new ThemeList((...names) => this.place(...names), describe, logger);
+    this.list = new ThemeList(
+      (...names) => this.place(...names),
+      describe,
+      () => settingsRestoreWaits(this.config.get('directories').dataDir),
+      logger,
+    );
   }
 
   private place(...names: string[]) {
@@ -116,7 +129,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   /** Nothing changes while it is unknown what is there. */
   private change<T>(work: (known: Readable) => Promise<T>): Promise<T> {
     return this.writes.run('themes', async () => {
-      const known = await this.list.settle();
+      const known = await this.list.settleForChange();
       if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
       await this.directory('packs');
       await this.list.begin(known.record);
@@ -147,6 +160,8 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     const withdrawn = await this.change(async ({ themes, record }) => {
       const stopped = withdrawalOf(record, theme);
       if (stopped?.by === 'catalogue') throw new ConflictException(`${name} cannot be installed. It was withdrawn: ${stopped.reason}`);
+      if (source === 'catalogue' && themes.some((entry) => entry.id === id && entry.source === 'file' && entry.digest !== digest))
+        throw new ConflictException(`Your own copy of ${name} is installed here. Remove it first, then install the one from the store.`);
       const others = themes.filter((entry) => entry.id !== id);
       const known = others.length !== themes.length;
       if (others.length >= maximumThemes) throw new ConflictException(`This server already has ${maximumThemes} themes. Remove one, then try again.`);
@@ -185,8 +200,9 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       if (reason === null && theme?.withdrawn?.by === 'catalogue')
         throw new ConflictException('The theme store withdrew it, so only the store can allow it again. You can still install it from a file.');
       const others = record.own.filter((entry) => entry.id !== id);
-      const now =
-        reason === null ? said.map((entry) => ({ ...entry, reason })) : [...said.filter(({ version }) => version !== undefined), { id, reason }];
+      const versions = said.filter(({ version }) => version !== undefined);
+      const whole = { id, reason };
+      const now = reason === null ? [...versions.map((entry) => ({ ...entry, reason })), whole] : [...versions, whole];
       await this.list.writeRecord({ ...record, own: [...others, ...now] });
     });
   }
@@ -263,7 +279,11 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   async describe(bytes: Buffer) {
     const { manifest, checked } = await this.open(bytes);
     const refusal = checked.messages.find(({ level }) => level === 'error');
-    return { id: manifest.id, refusal: checked.ok ? null : `${refusal?.message ?? unaccepted} ${refusal?.fix ?? ''}`.trim() };
+    return {
+      id: manifest.id,
+      version: manifest.version,
+      refusal: checked.ok ? null : `${refusal?.message ?? unaccepted} ${refusal?.fix ?? ''}`.trim(),
+    };
   }
 
   private async read(digest: string): Promise<LoadedTheme> {
@@ -287,13 +307,21 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return { manifest, look, lookHash: sha256Hex(look).slice(0, 32), assets };
   }
 
+  /** What is withdrawn is decided by the list, so the package has to be what the list says. */
+  private async readListed({ id, version, digest }: ListedTheme) {
+    const loaded = await this.read(digest);
+    if (loaded.manifest.id !== id || loaded.manifest.version !== version)
+      throw new Error(`The package is ${loaded.manifest.id} ${loaded.manifest.version}, and the list says ${id} ${version}.`);
+    return loaded;
+  }
+
   async load(theme: ListedTheme): Promise<LoadedTheme | { reason: string }> {
     if (theme.withdrawn) return { reason: `It was withdrawn: ${theme.withdrawn.reason}` };
     if (theme.api > contractVersion) return { reason: 'It was made for a newer Orbis. Update Orbis to use it.' };
     const known = this.loaded.get(theme.digest);
     const result = known && (await known);
     if (result && (!('until' in result) || result.until > Date.now())) return result;
-    const loading = this.read(theme.digest).catch((error) => {
+    const loading = this.readListed(theme).catch((error) => {
       this.logger.error(`The theme ${theme.id} cannot be used`, error);
       return { reason: error instanceof RefusedTheme ? unaccepted : damaged, until: Date.now() + retryAfter };
     });
@@ -316,11 +344,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (!theme) return { ...noChoice, look: null };
     const loaded = await this.load(theme);
     if ('reason' in loaded) return { ...choice, look: null, problem: { name: theme.name, reason: loaded.reason } };
-    const { id, name, version, api } = loaded.manifest;
     return {
       ...choice,
       scheme: choice.scheme !== null && schemesOf(loaded.manifest).includes(choice.scheme) ? choice.scheme : null,
-      look: { id, name, version, api, url: filesUrl(theme.digest, lookName(loaded.lookHash)) },
+      look: lookAddress(theme, loaded),
     };
   }
 

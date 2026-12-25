@@ -99,6 +99,7 @@ export function MetricPlot({
   return (
     <div className="metric-chart" data-metric={metricKey ?? unit}>
       <div
+        part="graph"
         className="metric-chart-plot"
         data-empty={!hasPlot || undefined}
         role="slider"
@@ -184,7 +185,7 @@ export function MetricPlot({
         </div>
       </div>
       {hasPlot && selected && summary ? (
-        <output className="metric-chart-tooltip" aria-live="off">
+        <output part="tooltip" className="metric-chart-tooltip" aria-live="off">
           <span className="metric-chart-sample-range">
             <time dateTime={selected.at}>{new Date(selected.at).toLocaleString()}</time>
             {selected.until !== selected.at ? (

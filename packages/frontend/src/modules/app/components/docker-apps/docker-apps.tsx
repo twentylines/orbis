@@ -167,6 +167,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
   // Animate from the click using inventory details. Only a fresh review can authorize removal.
   const details = review.data ?? reviewTargets.map((app) => ({ app, storage: undefined }));
   const reviewContentProps = {
+    kind: 'question',
     type: 'danger',
     size: 'md',
     className: 'docker-app-removal',

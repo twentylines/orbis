@@ -1,12 +1,12 @@
-import type { FrameworkSoundEventId } from '@runtipi/common/schemas/theme-framework-registry';
+import type { SoundName } from '@runtipi/common/schemas/theme/registry';
 
-const listeners = new Set<(event: FrameworkSoundEventId) => void>();
+const listeners = new Set<(event: SoundName) => void>();
 
-export function publishThemeSound(event: FrameworkSoundEventId) {
+export function publishThemeSound(event: SoundName) {
   for (const listener of listeners) listener(event);
 }
 
-export function subscribeThemeSound(listener: (event: FrameworkSoundEventId) => void) {
+export function subscribeThemeSound(listener: (event: SoundName) => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);

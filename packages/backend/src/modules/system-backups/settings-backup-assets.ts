@@ -9,9 +9,10 @@ import { imageDimensionsFromData } from 'image-dimensions';
 import { backupCipherOverhead, decryptBackup, encryptBackupStream } from './backup-crypto';
 import { validateSettingsPreferencePatch } from './settings-backup-preferences';
 import { isThemesState } from '../themes/theme-export';
+import { isSoundsState } from '../themes/sounds-export';
 import { isWidgetsState } from '../widgets/widget-export';
 
-type Kind = 'wallpapers' | 'themes' | 'widgets';
+type Kind = 'wallpapers' | 'themes' | 'sounds' | 'widgets';
 type Asset = { id: string; data: Buffer };
 const magic = Buffer.from('ORBISSA1');
 const headerLimit = 256 * 1024;
@@ -23,8 +24,11 @@ const retiredThemes = {
 const headerKeys: Record<Kind, string[]> = {
   wallpapers: ['version', 'kind', 'desktop', 'assets'],
   themes: ['version', 'kind', 'desktop', 'state', 'themeSettings', 'assets'],
+  sounds: ['version', 'kind', 'desktop', 'state', 'assets'],
   widgets: ['version', 'kind', 'desktop', 'state', 'assets'],
 };
+const maximumAssets: Record<Kind, number> = { wallpapers: 1, themes: 24, sounds: 24, widgets: 24 };
+const maximumAsset: Record<Kind, number> = { wallpapers: 32 * 1024 ** 2, themes: 4 * 1024 ** 2, sounds: 5 * 1024 ** 2, widgets: 4 * 1024 ** 2 };
 const maxPlain = headerLimit + 12 + 24 * 4 * 1024 ** 2 + 32 * 1024 ** 2;
 const fail = () => new Error('The settings backup contents could not be verified. No settings were restored.');
 const exact = (value: unknown, keys: string[]): value is Record<string, unknown> =>
@@ -35,11 +39,12 @@ const identity = (a: Awaited<ReturnType<typeof fs.stat>>, b: Awaited<ReturnType<
 const hashId = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
 
 function validate(kind: Kind, desktop: unknown, assets: Asset[]) {
-  if (kind !== 'wallpapers' && kind !== 'themes' && kind !== 'widgets') throw fail();
-  // Widgets have no settings of their own in the desktop preferences.
-  if (kind === 'widgets' && !exact(desktop, [])) throw fail();
-  const patch = kind === 'widgets' ? {} : validateSettingsPreferencePatch(kind, desktop);
-  if (!Array.isArray(assets) || assets.length > (kind === 'wallpapers' ? 1 : 24)) throw fail();
+  if (!Object.hasOwn(headerKeys, kind)) throw fail();
+  // Sounds and widgets have no settings of their own in the desktop preferences.
+  const plain = kind === 'sounds' || kind === 'widgets';
+  if (plain && !exact(desktop, [])) throw fail();
+  const patch = plain ? {} : validateSettingsPreferencePatch(kind, desktop);
+  if (!Array.isArray(assets) || assets.length > maximumAssets[kind]) throw fail();
   const ids = new Set<string>();
   for (const asset of assets) {
     if (!exact(asset, ['id', 'data']) || !hashId(asset.id) || !Buffer.isBuffer(asset.data) || ids.has(asset.id) || sha256Hex(asset.data) !== asset.id)
@@ -77,7 +82,7 @@ export async function writeSettingsAssetPart(options: {
   kind: Kind;
   desktop: unknown;
   assets: Asset[];
-  /** What the themes or the widgets need to put their assets back. */
+  /** What the themes, the sounds or the widgets need to put their assets back. */
   state?: unknown;
   destination: string;
   passphrase: string;
@@ -97,7 +102,7 @@ export async function writeSettingsAssetPart(options: {
       kind: options.kind,
       desktop: payload.desktop,
       ...(options.kind === 'themes' ? { ...retiredThemes, state: options.state ?? retiredThemes.state } : {}),
-      ...(options.kind === 'widgets' ? { state: options.state } : {}),
+      ...(options.kind === 'sounds' || options.kind === 'widgets' ? { state: options.state } : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
   );
@@ -234,7 +239,7 @@ export async function readSettingsAssetPart(options: {
         header.version !== 1 ||
         header.kind !== options.kind ||
         !Array.isArray(header.assets) ||
-        header.assets.length > (options.kind === 'wallpapers' ? 1 : 24)
+        header.assets.length > maximumAssets[options.kind]
       )
         throw fail();
       const assets: Asset[] = [];
@@ -245,7 +250,7 @@ export async function readSettingsAssetPart(options: {
           typeof entry.bytes !== 'number' ||
           !Number.isSafeInteger(entry.bytes) ||
           entry.bytes < 1 ||
-          entry.bytes > (options.kind === 'wallpapers' ? 32 * 1024 ** 2 : 4 * 1024 ** 2) ||
+          entry.bytes > maximumAsset[options.kind] ||
           position + entry.bytes > stat.size
         )
           throw fail();
@@ -254,6 +259,7 @@ export async function readSettingsAssetPart(options: {
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
       const payload = validate(options.kind, header.desktop, assets);
       if (options.kind === 'themes' && isThemesState(header.state)) return { ...payload, state: header.state };
+      if (options.kind === 'sounds' && isSoundsState(header.state)) return { ...payload, sounds: header.state };
       if (options.kind === 'widgets' && isWidgetsState(header.state)) return { ...payload, widgets: header.state };
       return options.kind === 'wallpapers' ? payload : { ...payload, assets: [] };
     } finally {

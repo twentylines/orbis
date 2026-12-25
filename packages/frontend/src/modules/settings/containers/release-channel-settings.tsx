@@ -263,7 +263,7 @@ export function ReleaseChannelSettings() {
       </div>
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
-        <DialogContent size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
+        <DialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
           <DialogHeader>
             <DialogTitle>Choose Preview?</DialogTitle>
           </DialogHeader>
@@ -283,7 +283,14 @@ export function ReleaseChannelSettings() {
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>
-        <DialogContent size="md" presentation="confirmation" className="release-channel-dialog" aria-describedby={`${id}-stable-description`}>
+        <DialogContent
+          kind="question"
+          busy={busy}
+          size="md"
+          presentation="confirmation"
+          className="release-channel-dialog"
+          aria-describedby={`${id}-stable-description`}
+        >
           <DialogHeader>
             <DialogTitle>Switch to Stable</DialogTitle>
           </DialogHeader>

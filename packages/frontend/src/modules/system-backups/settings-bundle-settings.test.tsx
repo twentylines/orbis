@@ -120,6 +120,7 @@ test('shows verified contents and download for a ready backup', () => {
         bytes: 64,
         sha256: 'a'.repeat(64),
         selection: available,
+        notes: ['Themes are not in this backup.'],
       },
     ],
   });
@@ -192,6 +193,7 @@ test('shows verified contents and download for a ready backup', () => {
     .find({ queryKey: ['orbis-settings-bundles', 7, 'exports'] })
     ?.setState({ status: 'error', error: new Error('unavailable') });
   failed = render();
+  expect(failed).toContain('Themes are not in this backup.');
   expect(failed).toContain('Ready to download');
   expect(failed).toMatch(/disabled=""[^>]*>Download<\/button>/);
   client.clear();

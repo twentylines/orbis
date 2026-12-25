@@ -149,6 +149,7 @@ function LocalApps() {
           updateAvailable={updateAvailable}
           pendingRestart={app.pendingRestart}
           opensInTab={opensInTab}
+          selected={preview?.split === true && preview.selectedUrn === info.urn}
           recentlyInstalled={app.createdAt * 1000 > Date.now() - 7 * 86400000}
           docker={{ data: containers.data, stale: containers.isError }}
         />

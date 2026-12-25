@@ -22,6 +22,8 @@ export type Known = Readable | { state: 'unknown'; themes: []; reason: string };
 
 const unreadable = 'Orbis cannot read which themes are installed or withdrawn, so it uses its own look and changes nothing.';
 export const unknownReason = `${unreadable} Check the disk and restart the server. If that does not help, an operator can repair the themes.`;
+const waitingReason =
+  'A settings restore was cut short and still has to be taken back, so themes stay as they are. Open Settings > Backup & recovery and choose Roll back.';
 const recordLost = 'Orbis lost its record of withdrawn themes. Allow this theme again if you trust it.';
 const retryAfter = 30_000;
 const LIST = 'installed.json';
@@ -35,6 +37,8 @@ const plain = ({ withdrawn: _withdrawn, ...theme }: ListedTheme): InstalledTheme
 export function withdrawalOf(record: ThemeRecord, { id, version, source }: Pick<InstalledTheme, 'id' | 'version' | 'source'>): Withdrawn | undefined {
   const own = record.own.find((entry) => entry.id === id && entry.reason !== null && (entry.version ?? version) === version);
   if (own?.reason) return { reason: own.reason, by: 'operator' };
+  const decided = record.own.some((entry) => entry.id === id && entry.version === undefined);
+  if (record.lost && !decided) return { reason: recordLost, by: 'operator' };
   if (source !== 'catalogue') return undefined;
   const entries = record.stores.flatMap((store) => store.withdrawn);
   const found = entries.find((entry) => entry.id === id && (entry.versions?.includes(version) ?? true));
@@ -54,6 +58,8 @@ export class ThemeList {
   constructor(
     private readonly place: (...names: string[]) => string,
     private readonly describe: (bytes: Buffer) => Promise<Pick<InstalledTheme, 'id' | 'name' | 'version' | 'api'>>,
+    /** Whether a settings restore still needs everything here as it is. */
+    private readonly waiting: () => Promise<boolean>,
     private readonly logger: LoggerService,
   ) {}
 
@@ -115,6 +121,7 @@ export class ThemeList {
   async settle(): Promise<Known> {
     const seen = await this.look();
     if (seen !== 'repairable') return seen;
+    if (await this.waiting()) return { state: 'unknown', themes: [], reason: waitingReason };
     try {
       const { record } = await this.contents();
       if (typeof record !== 'object') throw new Error(`${RECORD} is ${record}`);
@@ -128,11 +135,16 @@ export class ThemeList {
     }
   }
 
+  /** The same, for whoever is going to change something. */
+  async settleForChange(): Promise<Known> {
+    return (await this.waiting()) ? { state: 'unknown', themes: [], reason: waitingReason } : this.settle();
+  }
+
   /** An operator asked for it. Without the old record every theme stays off until it is allowed again. */
   async repair(): Promise<Known> {
     this.failedUntil = 0;
-    const seen = await this.settle();
-    if (seen.state !== 'unknown') return seen;
+    const seen = await this.settleForChange();
+    if (seen.state !== 'unknown' || seen.reason === waitingReason) return seen;
     this.failedUntil = 0;
     try {
       const { record, list } = await this.contents();
@@ -143,7 +155,7 @@ export class ThemeList {
           ? known
           : {
               ...known,
-              own: themes.map(({ id }) => ({ id, reason: recordLost })),
+              lost: true,
               fromStore: themes.flatMap(({ source, digest }) => (source === 'catalogue' ? [digest] : [])),
             };
       await fs.mkdir(this.place(), { recursive: true, mode: 0o700 });

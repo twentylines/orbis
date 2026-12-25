@@ -27,9 +27,10 @@ import { type } from 'arktype';
 import type { Request, Response } from 'express';
 import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
+import { harmless } from './harmless';
 import { PackageProblem } from './theme-files';
 import { withdrawnSchema } from './theme-schemas';
-import { filesUrl, RefusedTheme, ThemeStoreService } from './theme-store.service';
+import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
@@ -74,6 +75,7 @@ export class ThemesController {
         version,
         author: about?.author,
         description: about?.description,
+        schemes: about?.schemes.map(({ id, name }) => ({ id, name })) ?? [],
         licence: about?.licence,
         website: about?.website,
         screenshots: about?.screenshots.map((file) => filesUrl(digest, file)) ?? [],
@@ -83,6 +85,7 @@ export class ThemesController {
         source,
         withdrawn: theme.withdrawn?.reason ?? null,
         problem: 'reason' in loaded ? loaded.reason : null,
+        look: 'reason' in loaded ? null : lookAddress(theme, loaded),
         update: source === 'catalogue' ? this.catalogue.updateFor(id, version) : null,
       });
     }
@@ -92,8 +95,8 @@ export class ThemesController {
   @Get('mine')
   @UseGuards(AuthGuard)
   @Header('Cache-Control', 'private, no-store')
-  mine(@Req() request: Request) {
-    return this.store.current(person(request));
+  async mine(@Req() request: Request) {
+    return { ...(await this.store.current(person(request))), manage: request.user?.operator === true };
   }
 
   @Put('mine')
@@ -173,14 +176,7 @@ export class ThemesController {
     const signedIn = isSignedIn(request);
     const found = await this.store.file(digest, [file].flat().join('/'), signedIn);
     // Without a session every other address answers the same, whether there is something or not.
-    response.set({
-      'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-    });
+    response.set(harmless);
     if (!found) {
       response
         .status(signedIn ? 404 : 401)
@@ -189,7 +185,6 @@ export class ThemesController {
     }
     response.set({
       'Content-Type': found.type,
-      'Content-Disposition': 'attachment',
       'Cache-Control': 'private, max-age=31536000, immutable',
     });
     response.send(found.bytes);

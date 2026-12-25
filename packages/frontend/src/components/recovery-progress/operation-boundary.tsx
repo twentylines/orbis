@@ -850,13 +850,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
         progressContent={
           interrupted && core ? (
-            <dl className="recovery-report">
-              <dt>Last step</dt>
-              <dd>{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
-              <dt>Stop code</dt>
-              <dd>{[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}</dd>
-              <dt>Update ID</dt>
-              <dd>{core.id}</dd>
+            <dl part="facts" className="recovery-report">
+              <dt part="facts.name">Last step</dt>
+              <dd part="facts.value">{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
+              <dt part="facts.name">Stop code</dt>
+              <dd part="facts.value">
+                {[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}
+              </dd>
+              <dt part="facts.name">Update ID</dt>
+              <dd part="facts.value">{core.id}</dd>
             </dl>
           ) : download ? (
             <UpdateDownloadProgress value={download} />

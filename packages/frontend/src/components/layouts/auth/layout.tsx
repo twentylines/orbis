@@ -93,6 +93,7 @@ export const AuthLayout = ({
   const signInOpacity = material.materialMode === 'custom' ? (material.surfaceOpacity ?? 90) / 100 : 0.9;
   return (
     <div
+      {...(setup ? undefined : { part: 'login' })}
       style={!setup && glassAllowed ? ({ '--orbis-auth-opacity': signInOpacity } as CSSProperties) : undefined}
       className={`page page-center desktop-auth orbis-theme${setup ? ' desktop-auth-setup' : ''}`}
       data-desktop-preset={preferences.preset}
@@ -116,15 +117,17 @@ export const AuthLayout = ({
             {progress}
           </>
         ) : null}
-        <div className="card card-md">
+        <div part="card" className="card card-md">
           {glass && !setup ? <RefractiveScene /> : null}
           {setup ? null : (
             <header className="desktop-auth-identity">
               <div className="desktop-auth-brand">
-                <OrbisLogo size={42} plain animated />
+                <OrbisLogo part="login.picture" size={42} plain animated />
                 <span className="desktop-auth-product">Orbis</span>
               </div>
-              <p className="desktop-auth-server">{preferences.serverName}</p>
+              <p part="login.text" className="desktop-auth-server">
+                {preferences.serverName}
+              </p>
             </header>
           )}
           <div className="card-body">{children}</div>

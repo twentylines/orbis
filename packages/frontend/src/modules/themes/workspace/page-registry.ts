@@ -1,6 +1,8 @@
 import { desktopNavigation } from '@/desktop/navigation';
 import { resolveSettingsSection, settingsCatalogue, settingsSections } from '@/modules/settings/helpers/settings-catalogue';
 import { monitorSection, monitorSections } from '@/modules/dashboard/pages/monitor-navigation';
+import { updateSections } from '@/modules/updates/pages/update-sections';
+import { taskSections } from '@/desktop/task-sections';
 
 export type PageLocation = { pathname: string; search: string; hash: string };
 export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks';
@@ -27,6 +29,11 @@ type Categories = {
   current: (location: PageLocation) => string | null;
 };
 
+const namedSection = (list: Categories['list']): Categories => ({
+  list,
+  current: ({ search }) => new URLSearchParams(search).get('section'),
+});
+
 export const pageCategories: Partial<Record<PageId, Categories>> = {
   settings: {
     list: settingsSections,
@@ -45,6 +52,8 @@ export const pageCategories: Partial<Record<PageId, Categories>> = {
       return requested || hash ? monitorSection(requested, hash) : null;
     },
   },
+  updates: namedSection(updateSections),
+  tasks: namedSection(taskSections),
 };
 
 export function windowTarget(location: PageLocation, opensInWindows: (page: PageId) => boolean): WindowTarget | null {

@@ -28,9 +28,9 @@ function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease;
     return () => title.removeEventListener('wheel', scrollNotes);
   }, [scrollable]);
   return (
-    <article className="desktop-release-note">
+    <article part="section" className="desktop-release-note">
       <header ref={header}>
-        <span>{formatOrbisVersion(release.tag)}</span>
+        <span part="section.title">{formatOrbisVersion(release.tag)}</span>
         {release.publishedAt ? <time dateTime={release.publishedAt}>{new Date(release.publishedAt).toLocaleDateString()}</time> : null}
       </header>
       <div
@@ -47,7 +47,7 @@ function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease;
         ) : (
           <p>
             No changelog provided.{' '}
-            <a href={release.url} target="_blank" rel="noreferrer">
+            <a part="link" href={release.url} target="_blank" rel="noreferrer">
               View this release on GitHub
             </a>
             .
@@ -62,8 +62,8 @@ function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease;
 function IncludedNotes({ releases }: { releases: OrbisRelease[] }) {
   if (!releases.length) return null;
   return (
-    <div className="desktop-release-revisions">
-      <h4>Earlier included updates</h4>
+    <div part="section" className="desktop-release-revisions">
+      <h4 part="section.title">Earlier included updates</h4>
       {releases.map((release) => (
         <ReleaseNote key={release.tag} release={release} />
       ))}
@@ -106,9 +106,11 @@ export function OrbisReleaseNotes({
     ) : null,
   );
   return (
-    <section className="desktop-release-history" aria-labelledby={titleId}>
+    <section part="section" className="desktop-release-history" aria-labelledby={titleId}>
       <div className="desktop-release-heading">
-        <h3 id={titleId}>Changelog</h3>
+        <h3 part="card.title" id={titleId}>
+          Changelog
+        </h3>
         {action}
       </div>
       {!compact && options.enabled ? (
@@ -116,7 +118,11 @@ export function OrbisReleaseNotes({
           This update includes all changes since {orbisRelease(installed ?? '')}, including any updates you skipped.
         </p>
       ) : null}
-      {!compact && options.enabled && history.isPending ? <output>Reading included release notes…</output> : null}
+      {!compact && options.enabled && history.isPending ? (
+        <output part="status" data-status="busy">
+          Reading included release notes…
+        </output>
+      ) : null}
       <div className="desktop-release-history-list">
         <ReleaseNote key={latest.tag} release={latest} scrollable={compact}>
           <IncludedNotes releases={earlierUpdates} />
