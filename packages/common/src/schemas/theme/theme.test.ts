@@ -565,3 +565,10 @@ it('blocks broken manifests, required widget templates and unsafe rules even on 
     expect(checked.fit.state).toBe('blocked');
   }
 });
+
+it('does not count modules or slots hidden inside a progress bar', () => {
+  for (const child of ['<module name="settings.security"/>', '<slot name="more"/>']) {
+    const { messages } = checkTemplate(`<part name="progress" value="{cpu.percent}"><div>${child}</div></part>${child}`, 'page.settings');
+    expect(messages.map(({ message }) => message)).toEqual(['A progress bar cannot show a module or slot.']);
+  }
+});
