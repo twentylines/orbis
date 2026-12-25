@@ -1,6 +1,8 @@
 //! The half of Sentinel that has power. It has no network access, checks the operator itself and runs one of a
 //! fixed set of actions. systemd starts it on demand and it leaves when nobody needs it.
 
+mod maintenance;
+
 use std::io;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -18,6 +20,7 @@ use crate::launch;
 use crate::passkey::Answer;
 use crate::place::Place;
 use crate::power::{self, Orbis};
+use crate::releases::Releases;
 use crate::systemd::{HostPower, Units};
 
 pub const SOCKET: &str = "/run/orbis-guard/guard.sock";
@@ -34,12 +37,14 @@ pub struct Setup {
     /// Where the door finds its certificates.
     pub certificates: PathBuf,
     pub place: Place,
+    pub releases: Releases,
 }
 
 pub struct Guard {
     setup: Setup,
     gate: Mutex<Gate>,
     working: Mutex<()>,
+    task: Mutex<Option<maintenance::Task>>,
     repairs: Mutex<Vec<Instant>>,
     /// Since when a command kept the door closed, and when that was last seen.
     kept: Waiting,
@@ -67,6 +72,15 @@ type Work = Box<dyn FnOnce(&Guard) + Send>;
 
 pub fn problem(status: u16, message: &str) -> Response {
     Response::json(status, &json!({ "message": message }))
+}
+
+fn refusal(reason: &Refusal) -> Response {
+    match reason {
+        Refusal::Password => problem(400, "AUTH_ERROR_INVALID_PASSWORD"),
+        Refusal::Code => problem(400, "AUTH_ERROR_TOTP_INVALID_CODE"),
+        Refusal::TooMany => problem(429, "Wait a minute before trying again."),
+        Refusal::Unavailable => problem(503, "Sentinel could not check your password."),
+    }
 }
 
 pub fn identifier() -> String {
@@ -110,6 +124,7 @@ impl Guard {
             setup,
             gate,
             working: Mutex::new(()),
+            task: Mutex::default(),
             repairs: Mutex::default(),
             kept: Waiting::default(),
             lost: Waiting::default(),
@@ -225,11 +240,11 @@ impl Guard {
                     &json!({ "recoveryToken": token, "lifetime": LIFETIME.as_millis() as u64 }),
                 ),
                 Err(Refusal::Password) if body.contains_key("passkey") => problem(400, "AUTH_ERROR_INVALID_PASSKEY"),
-                Err(Refusal::Password) => problem(400, "AUTH_ERROR_INVALID_PASSWORD"),
-                Err(Refusal::Code) => problem(400, "AUTH_ERROR_TOTP_INVALID_CODE"),
-                Err(Refusal::TooMany) => problem(429, "Wait a minute before trying again."),
-                Err(Refusal::Unavailable) => problem(503, "Sentinel could not check your password."),
+                Err(error) => refusal(&error),
             });
+        }
+        if let Some(task) = body.get("taskId").filter(|_| request.path == "/status") {
+            return done(self.task(task));
         }
         let token = text("recoveryToken").unwrap_or_default();
         if !self.gate().granted(token) {
@@ -246,7 +261,10 @@ impl Guard {
                 self.gate().revoke(token);
                 done(Response::empty(204))
             }
-            _ => self.control(&body),
+            _ => {
+                let from = request.header(FROM).unwrap_or_default();
+                self.maintain(from, &body).unwrap_or_else(|| self.control(&body))
+            }
         }
     }
 
@@ -288,23 +306,11 @@ impl Guard {
                 (accept("accepted", &job), Some(work))
             }
             "restart-orbis" => {
-                let change = crate::change::read(&self.setup.place.state).ok().flatten();
-                if change.is_some_and(|change| launch::at_work(&*self.setup.units, &change).unwrap_or(false)) {
-                    let message = "Orbis is updating and starts by itself afterwards. Stop the update to go back now.";
-                    return (problem(409, message), None);
+                if let Some(busy) = self.updating() {
+                    return (busy, None);
                 }
                 let work: Work = Box::new(|guard| {
                     guard.bring_back(None, |orbis| orbis.restart(|_| ()));
-                });
-                (accept("accepted", &job), Some(work))
-            }
-            "uninstall" if confirmed("UNINSTALL ORBIS") => {
-                let work: Work = Box::new(|guard| {
-                    guard.exclusive(|orbis| {
-                        if let Err(error) = orbis.remove_dashboard() {
-                            eprintln!("The dashboard was not removed: {error}");
-                        }
-                    })
                 });
                 (accept("accepted", &job), Some(work))
             }
@@ -592,6 +598,7 @@ mod tests {
             grace: 1,
             certificates: root.join("certificates"),
             place: Place::under(&root),
+            releases: Releases::new(None),
         });
         let id = identifier();
         let ask = |action: &str, id: Value| {

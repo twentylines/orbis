@@ -156,6 +156,7 @@ impl Lab {
                 state: self.root.clone(),
                 ..orbis::place::Place::under(&self.root)
             },
+            releases: orbis::releases::Releases::new(None),
         });
         std::thread::spawn(move || guard.run(listener, false));
         socket

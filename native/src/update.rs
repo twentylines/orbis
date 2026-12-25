@@ -17,7 +17,7 @@ use crate::install::{Product, fetch};
 use crate::launch::launch;
 use crate::package::{Package, Trust, unpack, unpacked};
 use crate::place::Place;
-use crate::releases::{Releases, same, unpublished};
+use crate::releases::{Releases, compare, same, unpublished};
 use crate::systemd::Units;
 use crate::web::Web;
 
@@ -159,6 +159,18 @@ impl Updater<'_> {
         Ok(package)
     }
 
+    /// Nothing may bring the newer release back by itself. Failing at that is no reason not to go back.
+    fn keep_older(&self, package: &Package) {
+        let installed = Package::open(&self.place.current()).map(|package| package.manifest.version);
+        let older = installed
+            .is_ok_and(|installed| compare(&package.manifest.version, &installed) == Some(std::cmp::Ordering::Less));
+        if let (true, Some(root)) = (older, files::setting(&self.place.settings, "ORBIS_ROOT"))
+            && let Err(error) = crate::schedules::pause(Path::new(&root))
+        {
+            eprintln!("Automatic updates could not be paused: {error}");
+        }
+    }
+
     /// Downloads a release, and installs it if that was asked for.
     pub fn run(&self, order: &Order, show: impl FnMut(&Job)) -> io::Result<()> {
         self.place.create()?;
@@ -183,6 +195,7 @@ impl Updater<'_> {
             if !order.install {
                 return Ok(());
             }
+            self.keep_older(&package);
             launch(self.place, self.docker, self.units, &package, order.id, order.extra).map(drop)
         });
         match &result {

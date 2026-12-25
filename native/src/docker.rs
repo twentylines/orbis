@@ -286,6 +286,11 @@ impl Docker {
 
     /// Runs a program inside a container. If it fails, its own words are the error.
     pub fn execute(&self, id: &str, command: &[&str], environment: &[String], limit: Duration) -> io::Result<()> {
+        self.output(id, command, environment, limit).map(drop)
+    }
+
+    /// The same for what the program says.
+    pub fn output(&self, id: &str, command: &[&str], environment: &[String], limit: Duration) -> io::Result<String> {
         let quick = Duration::from_secs(30);
         let body =
             json!({ "Cmd": command, "Env": environment, "AttachStdout": true, "AttachStderr": true, "Tty": true });
@@ -299,7 +304,7 @@ impl Docker {
         let said = self.send("POST", &format!("/exec/{job}/start"), Some(&body), limit)?;
         let result = self.get(&format!("/exec/{job}/json"), 30)?;
         if result["ExitCode"] == 0 {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&said.body).into_owned());
         }
         let last = crate::command::last_words(&said.body);
         Err(refuse(if last.is_empty() {

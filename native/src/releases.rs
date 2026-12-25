@@ -183,6 +183,41 @@ impl Releases {
         Err(io::Error::new(io::ErrorKind::NotFound, "No release is available yet."))
     }
 
+    /// Every release, and whether that is certain. The feed only ever shows a few at once.
+    pub fn all(&self) -> io::Result<(Vec<String>, bool)> {
+        let (web, feed) = (Web::default(), format!("{}/releases.atom", self.home));
+        let mut all: Vec<String> = Vec::new();
+        for page in 0..20 {
+            let next = all.last().map(|last| format!("{feed}?after={last}"));
+            let text = match web.text(next.as_ref().unwrap_or(&feed), 1 << 20) {
+                Err(error) if page == 0 => return Err(error),
+                Err(_) => return Ok((all, false)),
+                Ok(text) => text,
+            };
+            let known = all.len();
+            for tag in tags(&text) {
+                if !all.iter().any(|one| one == tag) {
+                    all.push(tag.to_owned());
+                }
+            }
+            if all.len() == known {
+                return Ok((all, true));
+            }
+        }
+        Ok((all, false))
+    }
+
+    /// What the release says about the data it can read. It is not signed, so it only ever serves as advice.
+    pub fn migrations(&self, tag: &str) -> io::Result<String> {
+        let text = Web::default().text(
+            &format!("{}/releases/download/{tag}/release-manifest.json", self.home),
+            1 << 16,
+        )?;
+        let manifest: Value = serde_json::from_str(&text)?;
+        let known = manifest["migrationFingerprint"].as_str();
+        known.map(str::to_owned).ok_or_else(|| io::ErrorKind::NotFound.into())
+    }
+
     /// The release somebody means by its version or by its build.
     pub fn named(&self, name: &str) -> io::Result<Option<String>> {
         if Version::parse(name).is_some() {

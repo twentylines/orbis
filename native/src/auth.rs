@@ -104,6 +104,11 @@ impl Gate {
         self.grant(binding)
     }
 
+    /// Once more for what cannot be taken back, although Sentinel is open.
+    pub fn confirm(&mut self, from: &str, password: &str, code: Option<&str>) -> Result<(), Refusal> {
+        self.guess(from, |gate| gate.verify(password, code)).map(drop)
+    }
+
     /// What a passkey for this address has to sign, if there is one.
     pub fn challenge(&mut self, host: &str) -> io::Result<Option<String>> {
         let (accounts, _) = self.load()?;
@@ -287,7 +292,7 @@ fn one_time_code(secret: &[u8], step: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
@@ -316,7 +321,7 @@ mod tests {
         }
     }
 
-    fn code() -> String {
+    pub(crate) fn code() -> String {
         let step = files::clock().as_secs() / 30;
         one_time_code(&base32(SECRET).unwrap(), step)
     }
