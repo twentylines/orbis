@@ -421,6 +421,8 @@ describe('what a paired server answers about a request', () => {
     const { id } = await only();
     await memberTasks.finish(event(id), true);
     unfinished.delete(id);
+    await ask();
+    expect(await only()).toMatchObject({ status: 'succeeded' });
     const saved = JSON.parse(await fs.readFile(ledger(), 'utf8'));
     saved.requests[0].at -= 40 * 24 * 60 * 60 * 1000;
     await fs.writeFile(ledger(), JSON.stringify(saved));
