@@ -5,6 +5,7 @@ import { checkManifest } from './manifest.js';
 import { referenceText } from './reference.js';
 import { actions, currentName, data, lists, modules, partInfo, parts, sounds, tokens } from './registry.js';
 import { checkTemplate } from './template.js';
+import { compareVersions, parseVersion } from './version.js';
 
 const css = (source: string, options = {}) => checkCss(source, options);
 const problems = (source: string, options = {}) => css(source, options).messages.map(({ line, message }) => `${line} ${message}`);
@@ -46,6 +47,7 @@ describe('theme css', () => {
     expect(css).toContain('var(--theme-accent)');
     expect(css).toContain('[data-page="settings"]');
     expect(css).toContain('animation:t-rise .2s ease-out');
+    expect(css).toMatch(/prefers-reduced-motion:reduce\)\{[^}]*\[part~="window"\]\{animation:none;transition:none\}/);
     expect(css).toContain('url("orbis-asset:assets/hills.jpg")');
   });
 
@@ -64,6 +66,7 @@ describe('theme css', () => {
     ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops.'],
     ['[part="window"] { animation: spin 5s 100 }', 'This animation runs longer than 10 seconds.'],
     ['[part="window"] { animation: spin calc(1s * 9999) }', 'The length of an animation has to be a plain number.'],
+    ['[part="window"] { animation-duration: 4s }', '"animation-duration" is not allowed.'],
     ['@keyframes a { to { left: 9px } }', '"left" cannot be animated.'],
     ['[part="window"] { backdrop-filter: blur(900px) }', 'A blur of 900px is too slow for many devices.'],
     ['[part="window"] { color: red !important }', '!important is not needed.'],
@@ -104,6 +107,26 @@ describe('theme css', () => {
     const { css } = checkCss(':root[dark] { --a: #000 } [part="card"], .line { color: red }', { scope: '[data-widget="load"]', classes: ['line'] });
     for (const selector of css.split('\n').flatMap((rule) => rule.slice(0, rule.indexOf('{')).split(/,(?=:is\(:root)/)))
       expect(selector).toContain('[data-widget="load"]');
+  });
+
+  it('gives shared names to one folder only', () => {
+    const source = `@font-face { font-family: "Retro UI"; src: url(assets/a.woff2) format( "woff2" ); font-weight: 400 }
+      @keyframes fade { to { opacity: 0 } }
+      [part="card"] { animation: fade 1s; --size: 2px; width: var(--size); font-family: Retro UI, sans-serif }`;
+    const [one, two] = ['one', 'two'].map((id) => checkCss(source, { id }));
+    expect(one?.messages).toEqual([]);
+    expect(one?.css).toContain('@keyframes t-one-fade');
+    expect(one?.css).toContain('animation:t-one-fade 1s');
+    expect(one?.css).toContain('font-family:"t-one-retro ui";src:url("orbis-asset:assets/a.woff2");font-weight:400');
+    expect(one?.css).toContain('font-family:"t-one-retro ui",sans-serif');
+    expect(one?.css).toContain('var(--t-one-size)');
+    expect(two?.css).not.toContain('t-one');
+  });
+
+  it('refuses a folder with an error behind many warnings', () => {
+    const extra = Object.fromEntries(Array.from({ length: 300 }, (_, index) => [`unknown${index}`, 1]));
+    const { messages } = checkManifest(JSON.stringify({ ...JSON.parse(minimal), ...extra, tokens: { accent: 'nothing' } }), 'theme');
+    expect(messages.at(-1)).toMatchObject({ level: 'error', message: '"accent" is not a colour.' });
   });
 
   it('refuses huge files without reading them', () => {
@@ -165,6 +188,13 @@ describe('templates', () => {
     const { messages } = checkTemplate(source, 'page.home');
     expect(messages.map((entry) => entry.message)).toContain(message);
     expect(messages.every(({ fix, line }) => fix && line === 1)).toBe(true);
+  });
+
+  it('leaves names outside the pages of Orbis to other widgets', () => {
+    expect(checkTemplate('<module name="clock.status"/>', 'page.home').messages).toMatchObject([{ level: 'warning' }]);
+    expect(checkTemplate('<module name="home.statos"/>', 'page.home').messages).toMatchObject([
+      { level: 'error', fix: 'Did you mean "home.status"?' },
+    ]);
   });
 
   it('says when a shell would lock people in', () => {
@@ -273,6 +303,42 @@ describe('a whole folder', () => {
     expect(checked).toMatchObject({ ok: true, messages: [], kind: 'widget', manifest: { sizes: ['bar', 'small'] } });
     expect(checked.css).toContain('[data-widget="load"]');
   });
+});
+
+it('shows a widget only what it asks for', () => {
+  const widget = (data: string[], template: string, options = {}) =>
+    checkFolder(
+      new Map(
+        Object.entries({ 'widget.json': JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], data }), 'template.html': template }).map(
+          ([path, text]) => [path, bytes(text)],
+        ),
+      ),
+      options,
+    );
+  expect(widget(['cpu.percent'], '<p>{memory.percent}</p>').ok).toBe(false);
+  expect(widget([], '<repeat items="apps">{title}</repeat>').ok).toBe(false);
+  expect(widget(['apps', 'cpu.percent'], '<p>{cpu.percent}</p><repeat items="apps">{title}</repeat>').ok).toBe(true);
+  expect(widget([], '<p>{tokens.used}</p>', { data: { 'tokens.used': { type: 'number' } } }).ok).toBe(true);
+});
+
+it('orders versions as the standard does', () => {
+  const ordered = [
+    '1.0.0-alpha',
+    '1.0.0-alpha.1',
+    '1.0.0-alpha.beta',
+    '1.0.0-beta.2',
+    '1.0.0-beta.11',
+    '1.0.0-rc.1',
+    '1.0.0',
+    '1.0.1',
+    '1.10.0',
+    '2.0.0',
+  ];
+  expect(ordered.toReversed().sort(compareVersions)).toEqual(ordered);
+  expect(compareVersions('1.0.0+one', '1.0.0+two')).toBe(0);
+  for (const bad of ['01.0.0', '1.0', '1.0.0-beta..2', '1.0.0-01', 'v1.0.0', '1.0.0+', `1.0.0-${'a'.repeat(60)}`])
+    expect(parseVersion(bad), bad).toBeNull();
+  for (const good of ['1.0.0+build.2', '1.0.0-0a.x-y', '0.0.0']) expect(parseVersion(good), good).not.toBeNull();
 });
 
 describe('the contract', () => {

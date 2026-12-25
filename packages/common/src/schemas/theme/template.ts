@@ -1,4 +1,4 @@
-import { assetPath, createReport, type Message, type Place, type Report } from './messages.js';
+import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
   actions,
   contractVersion,
@@ -169,6 +169,13 @@ function readTags(
 
 export function checkTemplate(source: string, name: TemplateName, options: TemplateOptions = {}): CheckedTemplate {
   const messages: Message[] = [];
+  return untilTooMany(
+    () => readTemplate(source, name, options, messages),
+    () => ({ messages, nodes: [], classes: [], assets: [], modules: [] }),
+  );
+}
+
+function readTemplate(source: string, name: TemplateName, options: TemplateOptions, messages: Message[]): CheckedTemplate {
   const report = createReport(options.file ?? `templates/${name}.html`, messages);
   const api = options.api ?? contractVersion;
   const values: Record<string, { type: ValueType }> = options.data ?? knownData;
@@ -212,7 +219,7 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
       const written = value.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|[a-z]+);/gi, (whole, code: string) => {
         const point = /^#x/i.test(code) ? Number.parseInt(code.slice(2), 16) : code.startsWith('#') ? Number(code.slice(1)) : null;
         if (point !== null) return point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff) ? String.fromCodePoint(point) : '\ufffd';
-        const char = entities[code.toLowerCase()];
+        const char = own(entities, code.toLowerCase());
         if (!char) report(place, `"${whole}" is not known.`, 'Write the character itself.');
         return char ?? '';
       });
@@ -242,7 +249,7 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
     const value = attribute.value ?? '';
     if (/^\{[^{}]+\}$/.test(value)) {
       const field = value.slice(1, -1).trim();
-      const type = fields()[field] ?? values[field]?.type;
+      const type = own(fields(), field) ?? own(values, field)?.type;
       if (type === 'image') return `{${field}}`;
       if (checkValue(field, attribute)) report(attribute, `{${field}} is not a picture.`, 'Use a value that is a picture, such as {icon}.');
       return undefined;
@@ -269,7 +276,7 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
     const given = new Map<string, Attribute>();
     const part = tag.name === 'part' ? currentName('part', tag.attributes.find((entry) => entry.name === 'name')?.value ?? '', api) : null;
     const partRules = part ? partInfo(part)?.template : undefined;
-    const allowed = [...(allowedAttributes[tag.name] ?? ['class']), ...(partRules?.attributes ?? [])];
+    const allowed = [...(own(allowedAttributes, tag.name) ?? ['class']), ...(partRules?.attributes ?? [])];
     for (const attribute of tag.attributes) {
       if (given.has(attribute.name)) report(attribute, `${attribute.name} is written twice.`, 'Remove one.');
       else if (allowed.includes(attribute.name)) given.set(attribute.name, attribute);
@@ -284,11 +291,11 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
               : `It knows ${allowed.join(', ')}.`,
         );
     }
-    const own = (given.get('class')?.value ?? '').split(/\s+/).filter(Boolean);
-    for (const entry of own)
+    const classList = (given.get('class')?.value ?? '').split(/\s+/).filter(Boolean);
+    for (const entry of classList)
       if (/^[A-Za-z][\w-]*$/.test(entry)) classes.add(entry);
       else report(given.get('class') ?? tag, `"${entry}" is not a usable class name.`, 'Use letters, digits and hyphens.');
-    const common = own.length ? { classes: own } : {};
+    const common = classList.length ? { classes: classList } : {};
     const choice = <Name extends string>(attribute: string, names: Iterable<Name>, required = true): Name | null | undefined => {
       const entry = given.get(attribute);
       if (!entry?.value) {
@@ -387,7 +394,7 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
         }
         const found = checkValue(wanted, written);
         if (!found) return null;
-        const type = fields()[found] ?? values[found]?.type;
+        const type = own(fields(), found) ?? own(values, found)?.type;
         if (type !== 'percent') {
           report(written, `{${found}} is not a percentage.`, 'Use a value from 0 to 100, such as {memory.percent}.');
           return null;
@@ -412,10 +419,10 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
       const written = given.get('name');
       const module = currentName('module', written?.value ?? '', api);
       const info = Object.hasOwn(modules, module) ? modules[module as ModuleName] : null;
-      const near = info ? undefined : suggest(module, Object.keys(modules));
+      const near = suggest(module, Object.keys(modules));
       if (
         !info &&
-        (near || !/^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/.test(module) || (pages as readonly string[]).includes(module.split('.')[0] ?? ''))
+        (!/^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/.test(module) || (pages as readonly string[]).includes(module.split('.')[0] ?? ''))
       ) {
         report(
           written ?? tag,
@@ -448,7 +455,13 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
         report(written ?? tag, `"${module}" can only be placed once.`, 'Remove the others.');
         return null;
       }
-      if (!info) report(written ?? tag, `"${module}" is not part of Orbis.`, 'It stays empty where this widget is not installed.', 'warning');
+      if (!info)
+        report(
+          written ?? tag,
+          `"${module}" is not part of Orbis.`,
+          `It stays empty where this widget is not installed.${near ? ` For the one of Orbis write "${near}".` : ''}`,
+          'warning',
+        );
       const as = choice('as', moduleViews, false);
       const size = choice('size', widgetSizes, false);
       if (as === null || size === null) return null;
@@ -526,7 +539,7 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
       report(
         tag,
         `<${tag.name}> is not allowed.`,
-        replacements[tag.name] ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat or if.`),
+        own(replacements, tag.name) ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat or if.`),
       );
       return null;
     }

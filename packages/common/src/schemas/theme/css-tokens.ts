@@ -53,6 +53,11 @@ export function tokenize(source: string, report: Report): Token[] {
     return end < source.length ? { value, end: end + 1 } : null;
   };
 
+  // What is left out still separates its neighbours: url/**/(x) must not become url(x).
+  const gap = (start: Place) => {
+    if (tokens.at(-1)?.type !== 'space') tokens.push({ ...start, type: 'space', value: ' ' });
+  };
+
   while (at < source.length) {
     const start = place();
     const char = source[at] ?? '';
@@ -60,13 +65,14 @@ export function tokenize(source: string, report: Report): Token[] {
       const end = source.indexOf('*/', at + 2);
       if (end < 0) report(start, 'This comment is never closed.', 'Add */ at its end.');
       advance(end < 0 ? source.length : end + 2);
+      gap(start);
       continue;
     }
     if (/\s/.test(char)) {
       let end = at;
       while (end < source.length && /\s/.test(source[end] ?? '')) end++;
       advance(end);
-      if (tokens.at(-1)?.type !== 'space') tokens.push({ ...start, type: 'space', value: ' ' });
+      gap(start);
       continue;
     }
     if (char === '"' || char === "'") {
@@ -75,6 +81,7 @@ export function tokenize(source: string, report: Report): Token[] {
         report(start, 'This text in quotes is never closed.', `Add ${char} at its end, on the same line.`);
         const end = source.indexOf('\n', at);
         advance(end < 0 ? source.length : end);
+        gap(start);
         continue;
       }
       advance(text.end);
@@ -84,6 +91,7 @@ export function tokenize(source: string, report: Report): Token[] {
     if (char === '\\') {
       report(start, 'A backslash is only allowed inside quotes.', 'Write the name out in plain letters.');
       advance(at + 1);
+      gap(start);
       continue;
     }
     numberAt.lastIndex = at;
@@ -135,6 +143,17 @@ export const is = (token: Token | undefined, value: string) => token?.type === '
 
 const quoted = (value: string) =>
   `"${value.replace(/["\\<\n\r\f\0]/g, (char) => (char === '"' || char === '\\' ? `\\${char}` : `\\${char.codePointAt(0)?.toString(16)} `))}"`;
+
+export function balanced(tokens: readonly Token[]) {
+  const open: string[] = [];
+  for (const token of tokens) {
+    if (token.type === 'function' || is(token, '(')) open.push(')');
+    else if (is(token, '[')) open.push(']');
+    else if (is(token, '{')) open.push('}');
+    else if ((is(token, ')') || is(token, ']') || is(token, '}')) && open.pop() !== token.value) return false;
+  }
+  return !open.length;
+}
 
 /** Written from the tokens, never copied from the source. */
 export function writeTokens(tokens: readonly Token[]) {

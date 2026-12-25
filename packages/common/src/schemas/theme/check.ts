@@ -1,7 +1,7 @@
 import { checkCss, type CheckedCss } from './css.js';
-import { checkManifest, folderFile, placeOfStart, type FolderKind, type ThemeManifest, type WidgetManifest } from './manifest.js';
+import { checkManifest, folderFile, isId, placeOfStart, type FolderKind, type ThemeManifest, type WidgetManifest } from './manifest.js';
 import { assetPath, createReport, type Message } from './messages.js';
-import { assetTypes, limits, suggest, templateNames, type TemplateName } from './registry.js';
+import { assetTypes, data as knownData, limits, lists as knownLists, suggest, templateNames, type TemplateName, type ValueType } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
 
 export type Files = ReadonlyMap<string, Uint8Array>;
@@ -15,6 +15,7 @@ export type CheckedFolder = {
   /** Only files something refers to. */
   assets: string[];
 };
+/** What a widget's own source offers, beside what its manifest asks Orbis for. */
 export type FolderOptions = Pick<TemplateOptions, 'data' | 'lists'>;
 
 /** Checks a whole theme or widget. Plain data in, plain data out: the installer, the live preview, tests and agents all call this. */
@@ -38,7 +39,10 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     note('theme.json', 'The folder has no theme.json.', 'Add one with api, id, name and version. A widget has widget.json instead.');
     return result();
   }
-  if (files.size > limits.files) note(folderFile(kind), `The folder has more than ${limits.files} files.`, 'Remove files you do not use.');
+  if (files.size > limits.files) {
+    note(folderFile(kind), `The folder has more than ${limits.files} files.`, 'Remove files you do not use.');
+    return result();
+  }
   let bytes = 0;
   const assets = new Set<string>();
   for (const [path, contents] of files) {
@@ -110,7 +114,11 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
 
   const classes = new Set<string>();
   const templates: Partial<Record<TemplateName, TemplateNode[]>> = {};
-  const data = manifest && 'sizes' in manifest && !options.data ? undefined : options.data;
+  const asked = manifest && 'sizes' in manifest ? new Set<string>(manifest.data) : null;
+  const offered = <Entry>(all: Readonly<Record<string, Entry>>, more?: Readonly<Record<string, Entry>>) =>
+    asked ? { ...Object.fromEntries(Object.entries(all).filter(([name]) => asked.has(name))), ...more } : { ...all };
+  const data = offered<{ type: ValueType }>(knownData, options.data);
+  const lists = offered<{ fields: Record<string, ValueType> }>(knownLists, options.lists);
   for (const name of kind === 'widget' ? (['widget'] as const) : templateNames) {
     const path = name === 'widget' ? 'template.html' : `templates/${name}.html`;
     const text = kind === 'theme' && name === 'widget' ? null : read(path);
@@ -122,8 +130,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       file: path,
       assets,
       ...(api && { api }),
-      ...(data && { data }),
-      ...(options.lists && { lists: options.lists }),
+      data,
+      lists,
     });
     messages.push(...template.messages);
     templates[name] = template.nodes;
@@ -139,7 +147,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       classes,
       assets,
       ...(api && { api }),
-      ...(kind === 'widget' && manifest && { scope: `[data-widget="${manifest.id}"]` }),
+      ...(manifest && isId(manifest.id) && { id: manifest.id }),
+      ...(kind === 'widget' && { scope: `[data-widget="${manifest && isId(manifest.id) ? manifest.id : 'invalid'}"]` }),
     });
     messages.push(...css.messages);
     for (const entry of css.assets) used.add(entry);

@@ -1,10 +1,12 @@
 import { readJson, type JsonNode } from './json.js';
-import { assetPath, createReport, type Message, type Place, type Report } from './messages.js';
+import { parseVersion } from './version.js';
+import { assetPath, createReport, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
   contractVersion,
   currentName,
   iconNames,
   data as knownData,
+  lists as knownLists,
   modules,
   pages,
   presentation as choices,
@@ -13,6 +15,7 @@ import {
   tokens as knownTokens,
   widgetSizes,
   type DataName,
+  type ListName,
   type PageName,
   type PresentationName,
   type SoundName,
@@ -49,16 +52,16 @@ export type ThemeManifest = Description & {
   sounds: Partial<Record<SoundName, string>>;
   icons: Record<string, string>;
 };
-export type WidgetManifest = Description & { sizes: WidgetSize[]; data: DataName[] };
+export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[] };
 
 const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons'],
   widget: [...describing, 'sizes', 'data', 'source'],
 };
-const versionPattern = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,40})?$/;
 export const placeOfStart: Place = { line: 1, column: 1 };
 
+export const isId = (id: string) => id.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
 export const folderFile = (kind: FolderKind) => `${kind}.json`;
 
 export function checkManifest(source: string, kind: 'theme'): { messages: Message[]; manifest: ThemeManifest | null };
@@ -66,6 +69,18 @@ export function checkManifest(source: string, kind: 'widget'): { messages: Messa
 export function checkManifest(source: string, kind: FolderKind): { messages: Message[]; manifest: ThemeManifest | WidgetManifest | null } {
   const messages: Message[] = [];
   const report = createReport(folderFile(kind), messages);
+  return untilTooMany(
+    () => readManifest(source, kind, messages, report),
+    () => ({ messages, manifest: null }),
+  );
+}
+
+function readManifest(
+  source: string,
+  kind: FolderKind,
+  messages: Message[],
+  report: Report,
+): { messages: Message[]; manifest: ThemeManifest | WidgetManifest | null } {
   const root = readJson(source, report);
   if (!root) return { messages, manifest: null };
   if (root.type !== 'object') {
@@ -103,12 +118,12 @@ export function checkManifest(source: string, kind: FolderKind): { messages: Mes
   else api = apiNode.value;
 
   const id = text('id', 60, true);
-  if (id && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))
+  if (id && !isId(id))
     report(node('id') ?? root, `"${id}" cannot be used as id.`, 'Use small letters, digits and single hyphens, for example "blue-hills".');
   else if (id && ([...pages, 'default', 'orbis'] as string[]).includes(id))
     report(node('id') ?? root, `"${id}" is a name Orbis uses itself.`, 'Choose another id.');
   const version = text('version', 60, true);
-  if (version && !versionPattern.test(version))
+  if (version && !parseVersion(version))
     report(node('version') ?? root, `"${version}" is not a version.`, 'Write three numbers, for example "1.0.0".');
   const website = text('website', 300);
   if (website && !isWebAddress(website)) report(node('website') ?? root, 'This is not a web address.', 'Start it with https://.');
@@ -146,7 +161,13 @@ export function checkManifest(source: string, kind: FolderKind): { messages: Mes
     manifest = {
       ...description,
       sizes: readChoices(node('sizes'), 'sizes', widgetSizes, (name) => name, report),
-      data: readChoices(node('data'), 'data', Object.keys(knownData) as DataName[], (name) => currentName('data', name, api), report),
+      data: readChoices(
+        node('data'),
+        'data',
+        [...Object.keys(knownData), ...Object.keys(knownLists)] as (DataName | ListName)[],
+        (name) => currentName('data', name, api),
+        report,
+      ),
     };
     if (node('sizes') && !manifest.sizes.length) report(node('sizes') ?? root, 'A widget needs at least one size.', `Use ${widgetSizes.join(', ')}.`);
   }
@@ -254,7 +275,7 @@ function readChange(entry: JsonNode, report: Report): Change | undefined {
   const version = read('version', 60);
   const date = read('date', 10);
   const notes = read('notes', 2000);
-  if (version && !versionPattern.test(version)) report(entry, `"${version}" is not a version.`, 'Write three numbers, for example "1.0.1".');
+  if (version && !parseVersion(version)) report(entry, `"${version}" is not a version.`, 'Write three numbers, for example "1.0.1".');
   if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) report(entry, `"${date}" is not a date.`, 'Write year-month-day, for example "2026-12-25".');
   return version && date && notes ? { version, date, notes } : undefined;
 }

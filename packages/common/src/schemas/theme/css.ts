@@ -1,5 +1,5 @@
-import { is, tokenize, writeTokens, type Token } from './css-tokens.js';
-import { assetPath, createReport, type Message, type Place, type Report } from './messages.js';
+import { balanced, is, tokenize, writeTokens, type Token } from './css-tokens.js';
+import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import { contractVersion, currentName, limits, modules, pages, partInfo, parts, states, suggest, tokens as themeTokens } from './registry.js';
 
 export type CssOptions = {
@@ -11,6 +11,8 @@ export type CssOptions = {
   assets?: Iterable<string>;
   /** Widgets may only paint what is inside them. */
   scope?: string;
+  /** The folder's id. Names that are shared by the whole document, such as @keyframes, get it in front. */
+  id?: string;
 };
 export type CheckedCss = { messages: Message[]; css: string; assets: string[]; parts: string[] };
 
@@ -35,6 +37,8 @@ const refusedProperties: Record<string, string> = {
   'view-transition-name': 'Remove it. Use transition or @keyframes.',
   'anchor-name': 'Remove it. Use position: absolute inside the part.',
   'position-anchor': 'Remove it. Use position: absolute inside the part.',
+  'animation-duration': 'Write everything in one line, for example animation: slide 0.3s ease-out 2.',
+  'animation-iteration-count': 'Write everything in one line, for example animation: slide 0.3s ease-out 2.',
 };
 const pseudoClasses = new Set([
   'hover',
@@ -75,17 +79,7 @@ const mediaFeatures = new Set([
 ]);
 const animatable = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'animation-timing-function', 'offset']);
 const endless = new Set(['progress', 'progress.bar', 'startup']);
-const plainOnly = new Set([
-  'position',
-  'z-index',
-  'display',
-  'visibility',
-  'content',
-  'pointer-events',
-  'animation',
-  'animation-duration',
-  'animation-iteration-count',
-]);
+const plainOnly = new Set(['position', 'z-index', 'display', 'visibility', 'content', 'pointer-events', 'animation']);
 const placed = new Set(['window', 'window.title', 'window.icon', 'page', 'page.header', 'category', 'desktop.icon', 'taskbar.task', 'start.item']);
 const closing: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
 const raise = ':is(:root,#orbis#orbis)';
@@ -135,16 +129,51 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     scope: options.scope,
     used,
     usedParts,
+    prefix: /^[a-z0-9-]{1,60}$/.test(options.id ?? '') ? `t-${options.id}-` : 't-',
     keyframes: new Set(),
+    fonts: new Set(),
+    moving: [],
     rules: 0,
   };
-  const tokens = tokenize(source, report);
-  for (const [index, token] of tokens.entries()) {
-    const name = tokens[index + 2];
-    if (token.type === 'at' && token.value === 'keyframes' && name?.type === 'ident') context.keyframes.add(name.value);
-  }
-  const css = checkRules(tokens, context, true);
+  const css = untilTooMany(
+    () => {
+      const tokens = tokenize(source, report);
+      collectNames(tokens, context);
+      const rules = checkRules(tokens, context, true);
+      const still = context.moving.length
+        ? `\n@media (prefers-reduced-motion:reduce){${context.moving.map((rule) => `${rule}{animation:none;transition:none}`).join('')}}`
+        : '';
+      return rules + still;
+    },
+    () => '',
+  );
   return { messages, css, assets: [...used], parts: [...usedParts] };
+}
+
+function collectNames(list: readonly Token[], { keyframes, fonts }: Context) {
+  for (const [index, token] of list.entries()) {
+    if (token.type !== 'at') continue;
+    const name = list[index + 2];
+    if (token.value === 'keyframes' && name?.type === 'ident') keyframes.add(name.value);
+    if (token.value !== 'font-face') continue;
+    for (let at = index + 1; at < list.length && !is(list[at], '}'); at++) {
+      if (list[at]?.type !== 'ident' || list[at]?.value.toLowerCase() !== 'font-family') continue;
+      const value: Token[] = [];
+      for (at++; at < list.length && !is(list[at], ';') && !is(list[at], '}'); at++) {
+        const part = list[at];
+        if (part && !is(part, ':')) value.push(part);
+      }
+      const family = familyName(trim(value));
+      if (family) fonts.add(family);
+      break;
+    }
+  }
+}
+
+/** Families are the same with or without quotes and in any case. */
+function familyName(value: readonly Token[]) {
+  if (value.length === 1 && value[0]?.type === 'string') return value[0].value.trim().toLowerCase();
+  return value.every(({ type }) => type === 'ident' || type === 'space') ? writeTokens(value).toLowerCase() : '';
 }
 
 type Context = {
@@ -155,7 +184,11 @@ type Context = {
   scope?: string;
   used: Set<string>;
   usedParts: Set<string>;
+  prefix: string;
   keyframes: Set<string>;
+  fonts: Set<string>;
+  /** Selectors that move, for people who asked for less motion. */
+  moving: string[];
   rules: number;
 };
 
@@ -219,7 +252,10 @@ function checkRules(list: readonly Token[], context: Context, top: boolean): str
       const subjects: string[] = [];
       const selector = checkSelectors(prelude, context, subjects);
       const declarations = checkDeclarations(body, context, { subjects, rootOnly: selector?.root === true, pseudo: selector?.pseudo === true });
-      if (selector && declarations) output.push(`${selector.css}{${declarations}}`);
+      if (selector && declarations) {
+        output.push(`${selector.css}{${declarations}}`);
+        if (/(?:^|;)(?:animation|transition)/.test(declarations)) context.moving.push(selector.css);
+      }
       continue;
     }
     const condition = trim(prelude.slice(1));
@@ -242,6 +278,10 @@ function checkRules(list: readonly Token[], context: Context, top: boolean): str
 }
 
 function checkMedia(condition: Token[], { report }: Context) {
+  if (!balanced(condition)) {
+    report(condition[0] ?? { line: 1, column: 1 }, 'The brackets of this @media do not match.', 'Count ( and ).');
+    return false;
+  }
   let depth = 0;
   for (const [index, token] of condition.entries()) {
     if (token.type === 'function' || token.type === 'string' || token.type === 'url' || token.type === 'hash') {
@@ -599,9 +639,9 @@ function checkDeclarations(list: Token[], context: Context, target: Target) {
   return output.join(';');
 }
 
-function customName(name: string, { api }: Context) {
+function customName(name: string, { api, prefix }: Context) {
   const short = currentName('token', name.slice(2), api);
-  return Object.hasOwn(themeTokens, short) ? `--theme-${short}` : `--t-${name.slice(2)}`;
+  return Object.hasOwn(themeTokens, short) ? `--theme-${short}` : `--${prefix}${name.slice(2)}`;
 }
 
 function checkDeclaration(property: Token, value: Token[], context: Context, target: Target): string | null {
@@ -612,7 +652,7 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
     report(property, `:root only holds own variables, not "${name}".`, 'Write --name: value here, and the property on a part.');
     return null;
   }
-  const refused = refusedProperties[name];
+  const refused = own(refusedProperties, name);
   if (refused) {
     report(property, `"${name}" is not allowed.`, refused);
     return null;
@@ -668,18 +708,16 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
     }
     checked.push(token);
   }
-  let depth = 0;
-  for (const token of value) {
-    if (token.type === 'function' || is(token, '(') || is(token, '[')) depth++;
-    if (is(token, ')') || is(token, ']')) depth--;
-    if (depth < 0) break;
-  }
-  if (depth) {
+  if (!balanced(value)) {
     report(property, 'The brackets in this value do not match.', 'Count ( and ).');
     return null;
   }
   if (!checkMeaning(name, property, value, context, target)) return null;
-  const written = name.startsWith('animation') ? renameKeyframes(checked, context) : checked;
+  const written = name.startsWith('animation')
+    ? renameKeyframes(checked, context)
+    : name === 'font-family' || name === 'font' || custom
+      ? renameFonts(checked, context, name !== 'font-family')
+      : checked;
   return `${custom ? customName(name, context) : name}:${writeTokens(written)}`;
 }
 
@@ -742,42 +780,54 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
       (name === 'pointer-events' && words.includes('none'));
     if (hidden) return fail(`"${essential}" cannot be hidden, because people need it.`, 'Change how it looks instead.');
   }
-  if (name === 'animation' || name === 'animation-iteration-count' || name === 'animation-duration') {
+  if (name.startsWith('transition') && value.some((token) => (seconds(token) ?? 0) > limits.animationSeconds))
+    return fail(`This change takes longer than ${limits.animationSeconds} seconds.`, 'Use less than a second, for example 0.2s.');
+  if (name === 'animation') {
     const mayRepeat = subjects.length > 0 && subjects.every((subject) => endless.has(subject));
-    const computed = value.find((token) => token.type === 'function' && !['cubic-bezier', 'steps', 'linear'].includes(token.value));
-    if (computed) return fail('The length of an animation has to be a plain number.', 'Write for example 0.3s.');
+    if (value.some((token) => token.type === 'function' && !['cubic-bezier', 'steps', 'linear'].includes(token.value)))
+      return fail('The length of an animation has to be a plain number.', 'Write for example 0.3s.');
     for (const item of splitAt(value, ',')) {
-      const time = item.map(seconds).find((entry) => entry !== null) ?? null;
-      const forever = item.some((token) => token.type === 'ident' && token.value.toLowerCase() === 'infinite');
-      const plain = item.find(
-        (token) => token.type === 'number' && !token.unit && previousFunction(item, item.indexOf(token)) === null && !insideFunction(item, token),
-      );
-      const count = plain ? Number(plain.value) : 1;
+      let depth = 0;
+      let forever = false;
+      let time: number | null = null;
+      let count = 1;
+      for (const token of item) {
+        if (token.type === 'function') depth++;
+        else if (is(token, ')')) depth--;
+        else if (depth) continue;
+        else if (token.type === 'ident') forever ||= token.value.toLowerCase() === 'infinite';
+        else if (token.type === 'number') {
+          time ??= seconds(token);
+          if (!token.unit) count = Math.max(count, Number(token.value));
+        }
+      }
       if (forever && !mayRepeat)
         return fail('This animation never stops.', 'Give it a number of repeats. Only progress and startup may run without end.');
       if (!forever && (time ?? 0) * count > limits.animationSeconds)
         return fail(`This animation runs longer than ${limits.animationSeconds} seconds.`, 'Shorten it or repeat it less often.');
       if ((forever || count > 1) && time !== null && time < 0.2)
         return fail('This would flash too quickly.', 'Use at least 0.2s for something that repeats.');
-      if (name === 'animation-iteration-count' && count > limits.animationSeconds)
-        return fail('This animation repeats too often.', `Use at most ${limits.animationSeconds}.`);
     }
   }
   return true;
 }
 
-function insideFunction(list: readonly Token[], target: Token) {
-  let depth = 0;
-  for (const token of list) {
-    if (token === target) return depth > 0;
-    if (token.type === 'function') depth++;
-    if (is(token, ')')) depth--;
-  }
-  return false;
-}
+const renameKeyframes = (value: Token[], { keyframes, prefix }: Context) =>
+  value.map((token) => (token.type === 'ident' && keyframes.has(token.value) ? { ...token, value: prefix + token.value } : token));
 
-const renameKeyframes = (value: Token[], { keyframes }: Context) =>
-  value.map((token) => (token.type === 'ident' && keyframes.has(token.value) ? { ...token, value: `t-${token.value}` } : token));
+function renameFonts(value: Token[], { fonts, prefix }: Context, quotedOnly: boolean): Token[] {
+  if (!fonts.size) return value;
+  if (quotedOnly)
+    return value.map((token) =>
+      token.type === 'string' && fonts.has(token.value.trim().toLowerCase()) ? { ...token, value: prefix + token.value.trim().toLowerCase() } : token,
+    );
+  return splitAt(value, ',').flatMap((item, index) => {
+    const first = item[0];
+    const family = familyName(item);
+    const written: Token[] = first && fonts.has(family) ? [{ ...first, type: 'string', value: prefix + family }] : item;
+    return index && first ? [{ ...first, type: 'mark' as const, value: ',' }, ...written] : written;
+  });
+}
 
 function checkKeyframes(condition: Token[], body: Token[], context: Context) {
   const { report } = context;
@@ -800,7 +850,7 @@ function checkKeyframes(condition: Token[], body: Token[], context: Context) {
     const declarations = checkDeclarations(frame, context, { subjects: [], rootOnly: false, pseudo: false, allowed: animatable });
     if (declarations) frames.push(`${steps.map(writeTokens).join(',')}{${declarations}}`);
   }
-  return `@keyframes t-${name.value}{${frames.join('')}}`;
+  return `@keyframes ${context.prefix}${name.value}{${frames.join('')}}`;
 }
 
 const fontProperties = new Set(['font-family', 'src', 'font-weight', 'font-style', 'font-display', 'font-stretch', 'unicode-range', 'size-adjust']);
@@ -808,11 +858,13 @@ const fontProperties = new Set(['font-family', 'src', 'font-weight', 'font-style
 function checkFontFace(body: Token[], context: Context) {
   const { report } = context;
   const place = body[0] ?? { line: 1, column: 1 };
-  const kept = body.filter((token, index) => {
-    if (token.type === 'function' && token.value === 'format') return false;
-    const inFormat = previousFunction(body, index) === 'format';
-    return !inFormat && !(is(token, ')') && body[index - 2]?.value === 'format');
-  });
+  const kept: Token[] = [];
+  let format = 0;
+  for (const token of body) {
+    if (format) format += token.type === 'function' || is(token, '(') ? 1 : is(token, ')') ? -1 : 0;
+    else if (token.type === 'function' && token.value === 'format') format = 1;
+    else kept.push(token);
+  }
   const names = splitAt(kept, ';').flatMap((item) => (item[0]?.type === 'ident' ? [item[0]] : []));
   for (const name of names)
     if (!fontProperties.has(name.value)) {

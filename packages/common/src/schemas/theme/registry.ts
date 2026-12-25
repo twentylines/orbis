@@ -328,7 +328,11 @@ export function currentName(kind: RenamedKind, name: string, api: number, table 
 export function suggest(name: string, known: Iterable<string>): string | undefined {
   let best: string | undefined;
   let distance = Math.max(2, Math.floor(name.length / 3)) + 1;
+  let compared = 0;
+  if (name.length > 60) return undefined;
   for (const candidate of known) {
+    if (++compared > 300) break;
+    if (Math.abs(candidate.length - name.length) >= distance) continue;
     let row = Array.from({ length: candidate.length + 1 }, (_, index) => index);
     for (let i = 1; i <= name.length; i++) {
       const next = [i];
