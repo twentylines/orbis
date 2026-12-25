@@ -51,6 +51,14 @@ pub fn admit(state: &Path, limit: Duration) -> io::Result<File> {
     take(state, ADMISSION, limit, || {})
 }
 
+pub fn idle(state: &Path) -> io::Result<Option<File>> {
+    let admission = open(state, ADMISSION)?;
+    if !files::try_lock(&admission)? {
+        return Ok(None);
+    }
+    attempt(state, Duration::ZERO)
+}
+
 /// The power lock, if nobody has it for that long.
 pub fn attempt(state: &Path, limit: Duration) -> io::Result<Option<File>> {
     let file = open(state, POWER)?;

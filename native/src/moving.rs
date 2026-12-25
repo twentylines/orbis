@@ -184,8 +184,8 @@ fn everywhere(case: &Case) {
         let look = || mover(&server).bring_back(Disk::read(&server.place.state).unwrap().as_ref());
         // The lock is still held by what another test is just starting, and Host tries again as well.
         for _ in 0..100 {
-            look().unwrap_or_else(|error| panic!("{told}: {error}"));
-            if disk::missing(&server.place.state).is_none() {
+            let finished = look().unwrap_or_else(|error| panic!("{told}: {error}"));
+            if finished && disk::missing(&server.place.state).is_none() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -824,4 +824,56 @@ fn a_returning_disk_waits_for_changes_and_only_retries_unfinished_apps() {
     assert!(look().unwrap());
     assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
     assert_eq!(server.fake.took(), [format!("start {photos}")]);
+}
+
+#[test]
+fn an_app_stopped_after_the_move_stays_off_when_the_disk_returns() {
+    let server = Server::new("off");
+    let (new, away) = (drive(&server, "new"), server.folder.join("away"));
+    relocate(&server, &new).unwrap();
+    let mover = mover(&server);
+    server.units.active.lock().unwrap().insert("docker.service".into());
+    let photos = server.fake.id("photos").unwrap();
+    server.docker.stop(&photos, 1).unwrap();
+    mover.remember(&mut Default::default()).unwrap();
+    fs::rename(&new, &away).unwrap();
+    boot(&server, &AtomicUsize::new(0));
+    let disk = Disk::read(&server.place.state).unwrap();
+    assert!(!mover.bring_back(disk.as_ref()).unwrap());
+    fs::rename(&away, &new).unwrap();
+    server.fake.took();
+    assert!(mover.bring_back(disk.as_ref()).unwrap());
+    assert!(!server.fake.runs(&photos));
+    assert!(!server.fake.took().iter().any(|call| call.contains(&photos)));
+}
+
+#[test]
+fn recovery_can_be_cut_before_or_after_each_container_operation() {
+    let once = |fault| {
+        let server = Server::new("return-cut");
+        let (new, away) = (drive(&server, "new"), server.folder.join("away"));
+        relocate(&server, &new).unwrap();
+        let mover = mover(&server);
+        let disk = Disk::read(&server.place.state).unwrap();
+        let look = || mover.bring_back(disk.as_ref());
+        fs::rename(&new, &away).unwrap();
+        boot(&server, &AtomicUsize::new(0));
+        assert!(!look().unwrap());
+        fs::rename(&away, &new).unwrap();
+        let (passed, result) = faulty(fault, look);
+        if fault.is_none() {
+            assert!(result.unwrap().unwrap());
+        }
+        assert!(look().unwrap(), "{fault:?}");
+        assert!(disk.as_ref().unwrap().is_shown());
+        assert!(server.fake.runs(CORE) && server.fake.runs("photos") && !server.fake.runs("notes"));
+        assert_eq!(picture(&server), "before");
+        server.fake.took();
+        assert!(look().unwrap());
+        assert!(server.fake.took().is_empty());
+        passed
+    };
+    for at in 0..once(None) {
+        once(Some((at, Fault::Cut)));
+    }
 }

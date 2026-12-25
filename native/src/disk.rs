@@ -133,11 +133,22 @@ impl Disk {
     /// Whether the usual place shows this very folder. A disk that was taken out and put back is another device, and what
     /// was shown from it before is dead.
     pub fn is_shown(&self) -> bool {
+        self.check_shown().unwrap_or(false)
+    }
+
+    pub(crate) fn check_shown(&self) -> io::Result<bool> {
         if cfg!(test) {
-            return self.shown_here();
+            return Ok(self.shown_here());
         }
-        serde_json::to_string(self)
-            .is_ok_and(|record| probe("disk-check", &record, 2).is_ok_and(|answer| answer == "yes"))
+        let record = serde_json::to_string(self)?;
+        probe("disk-check", &record, 2)
+            .map(|answer| answer == "yes")
+            .map_err(|e| {
+                refuse(format!(
+                    "Could not check the app data at {}. {e} Check the disk and its connection.",
+                    self.mark.path.display()
+                ))
+            })
     }
 
     fn shown_here(&self) -> bool {
@@ -204,6 +215,7 @@ pub fn attach(units: &dyn Units, state: &Path) -> io::Result<()> {
     units.manage("daemon-reload", &[])?;
     units.manage("restart", &unit())?;
     if disk.is_shown() {
+        let _ = returning::observe(state, &disk);
         return Ok(());
     }
     Err(refuse(disk.words(state)))

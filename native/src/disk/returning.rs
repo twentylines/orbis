@@ -69,6 +69,9 @@ pub(super) fn on_disk(disk: &Disk, path: &Path) -> bool {
     let Some(dev) = device(&disk.mark.uuid) else {
         return false;
     };
+    if !Path::new("/sys/dev/block").join(&dev).exists() {
+        return false;
+    }
     mounts().is_ok_and(|all| {
         of(&all, path)
             .is_some_and(|mount| mount.device == dev || mount.kind == "btrfs" && number(path) == disk.mark.uuid)
@@ -102,8 +105,9 @@ fn remember(state: &Path, disk: &Disk) -> io::Result<()> {
     let Some(home) = all.iter().find(|m| m.place == disk.home) else {
         return Ok(());
     };
-    let dev = home.device.clone();
-    all.retain(|m| m.device == dev);
+    let (dev, root) = (home.device.clone(), home.root.clone());
+    let inner = disk.inner.strip_prefix("/").map_err(|_| io::ErrorKind::InvalidData)?;
+    all.retain(|m| m.device == dev && (m.place == disk.home || m.root.join(inner) == root));
     let seen = Seen {
         boot: boot()?,
         disk: disk.clone(),
@@ -171,11 +175,19 @@ fn configured(text: &str, path: &Path, uuid: &str) -> io::Result<String> {
             path.display()
         )));
     }
-    if value("Requires=").contains("systemd-fsck") || value("Wants=").contains("systemd-fsck") {
-        return Err(refuse(format!(
-            "The server requires a filesystem check. Check the disk and mount it at {}.",
-            path.display()
-        )));
+    for service in [value("Requires="), value("Wants=")]
+        .into_iter()
+        .flat_map(str::split_whitespace)
+    {
+        if ["systemd-fsck", "systemd-makefs", "systemd-growfs", "systemd-cryptsetup"]
+            .iter()
+            .any(|name| service.starts_with(name))
+        {
+            return Err(refuse(format!(
+                "The mount would start {service}. Check the disk and mount it manually at {}.",
+                path.display()
+            )));
+        }
     }
     Ok(unit)
 }
@@ -219,8 +231,13 @@ fn mount_disk(path: &Path, uuid: &str) -> io::Result<()> {
     } else {
         let name = format!("{}.mount", escape(path));
         let fields = "--property=LoadState,FragmentPath,What,Where,Requires,Wants";
-        let text = run("systemctl", &["show", fields, "--", &name], LIMIT)?;
-        let unit = configured(&text, path, uuid)?;
+        let shown = crate::command::output("systemctl", &["show", fields, "--", &name], 1 << 20, LIMIT)?;
+        let text = if shown.status == Some(4) {
+            Vec::new()
+        } else {
+            shown.good("systemctl")?
+        };
+        let unit = configured(&String::from_utf8_lossy(&text), path, uuid)?;
         run("systemctl", &["start", "--", &unit], LIMIT)
     };
     result.map_err(|e| {
@@ -297,8 +314,14 @@ pub fn recover(state: &Path, disk: &Disk) -> io::Result<()> {
         };
         let gone = !mount.device.starts_with("0:") && !Path::new("/sys/dev/block").join(&mount.device).try_exists()?;
         let folder = if path == base { &disk.mark.path } else { path };
-        let error = || files::read_trusted(&folder.join(MARKER), 256).err()?.raw_os_error();
-        if dead(mount, known, gone, if gone { None } else { error() }) {
+        let error = if gone || !known.contains(mount) {
+            None
+        } else {
+            files::read_trusted(&folder.join(MARKER), 256)
+                .err()
+                .and_then(|e| e.raw_os_error())
+        };
+        if path != Path::new("/") && dead(mount, known, gone, error) {
             detach(mount)?;
         } else if path == disk.home || !on_disk(disk, path) {
             return Err(refuse(format!(

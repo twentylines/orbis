@@ -1197,12 +1197,15 @@ impl<'a> Mover<'a> {
 
     fn available(&self, disk: Option<&Disk>) -> io::Result<Option<fs::File>> {
         let state = &self.place.state;
-        let Some(power) = hold::attempt(state, Duration::ZERO)? else {
+        let Some(power) = hold::idle(state)? else {
             return Ok(None);
         };
         if change::read(state)?.is_some()
             || Disk::read(state)?.as_ref() != disk
-            || !self.units.active(backup::UNITS)?.is_empty()
+            || !self
+                .units
+                .active_within(backup::UNITS, Duration::from_secs(1))?
+                .is_empty()
         {
             return Ok(None);
         }
@@ -1215,8 +1218,11 @@ impl<'a> Mover<'a> {
         if change::read(state)?.is_some() {
             return Ok(false);
         }
-        if let Some(disk) = disk.filter(|disk| !disk.is_shown()) {
-            let Some(_power) = self.available(Some(disk))? else {
+        if let Some(disk) = disk
+            && !disk.check_shown()?
+        {
+            let missing = disk::returning::missing_reason(disk);
+            let Some(power) = self.available(Some(disk))? else {
                 return Ok(false);
             };
             if !away.exists() || away.metadata()?.len() != 0 {
@@ -1228,22 +1234,28 @@ impl<'a> Mover<'a> {
                 }
                 disk::attach(self.units, state)?;
             } else {
-                if let Some(reason) = disk::returning::missing_reason(disk) {
+                if let Some(reason) = missing {
                     disk::report(state, disk, &reason)?;
                     return Ok(false);
                 }
-                let result = disk::probe("recover", &disk.mark.marker, 5)?;
+                let result = disk::probe("recover", &disk.mark.marker, 5).map_err(|e| {
+                    refuse(format!(
+                        "Could not reconnect the app data at {}. {e} Check the disk and its mount settings.",
+                        disk.mark.path.display()
+                    ))
+                })?;
                 if !result.is_empty() {
                     return Err(refuse(result));
                 }
             }
-        }
-        if let Some(disk) = disk {
+            drop(power);
             if !disk.is_shown() {
                 return Err(refuse(
                     "The app data disk did not answer. Check the disk and its connection.",
                 ));
             }
+        }
+        if let Some(disk) = disk {
             disk::returning::observe(state, disk)?;
         }
         if !away.exists() {
@@ -1286,6 +1298,9 @@ impl<'a> Mover<'a> {
                 let restart = || {
                     if one.runs() {
                         docker.stop(&one.id, 3)?;
+                    }
+                    if disk.is_some_and(|disk| !disk.is_shown()) {
+                        return Err(refuse("The app data disk stopped responding. Check its connection."));
                     }
                     docker.start(&one.id)
                 };
@@ -1340,6 +1355,13 @@ impl<'a> Mover<'a> {
         if now == before || !before.is_subset(&now) && !self.units.busy("docker.service") {
             return Ok(());
         }
+        let disk = Disk::read(&self.place.state)?;
+        if disk.as_ref().is_none_or(|disk| !disk.is_shown()) {
+            return Ok(());
+        }
+        let Some(_power) = self.available(disk.as_ref())? else {
+            return Ok(());
+        };
         files::save(&path, &now)
     }
 }

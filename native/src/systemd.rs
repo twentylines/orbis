@@ -45,6 +45,9 @@ fn told(unit: &str, journal: &str) -> Option<String> {
 
 pub trait Units: Send + Sync {
     fn active(&self, pattern: &str) -> io::Result<Vec<String>>;
+    fn active_within(&self, pattern: &str, _limit: Duration) -> io::Result<Vec<String>> {
+        self.active(pattern)
+    }
     /// Whether any of them certainly works right now.
     fn busy(&self, pattern: &str) -> bool {
         self.active(pattern).is_ok_and(|units| !units.is_empty())
@@ -148,11 +151,15 @@ impl Systemd {
 
 impl Units for Systemd {
     fn active(&self, pattern: &str) -> io::Result<Vec<String>> {
+        self.active_within(pattern, Duration::from_secs(10))
+    }
+
+    fn active_within(&self, pattern: &str, limit: Duration) -> io::Result<Vec<String>> {
         let states = "--state=active,activating,deactivating,reloading";
         let text = run(
             "systemctl",
             &["list-units", states, "--plain", "--no-legend", "--no-pager", pattern],
-            Duration::from_secs(10),
+            limit,
         )?;
         Ok(text
             .lines()
