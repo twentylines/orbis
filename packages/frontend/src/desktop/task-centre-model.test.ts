@@ -115,3 +115,12 @@ test('expiry is unconfirmed transfer state, not proof that a backup worker stopp
     status: 'Expired · outcome unconfirmed',
   });
 });
+
+test('an app without a page gets no link to one', () => {
+  const links = (appUrn: string, names?: Map<string, string>) =>
+    taskCentreRecords({ tasks: [{ ...task(1), appUrn: appUrn as TaskRecord['appUrn'] }], names })[0]?.actions.map(({ path }) => path);
+  expect(links('photos:main')).toContain('/apps/main/photos');
+  expect(links('mine:_user', new Map([['mine:_user', 'Mine']]))).toContain('/apps/mine');
+  expect(links('mine:_user')).toEqual(['/settings?tab=logs']);
+  expect(links('docker-abc:external')).toEqual(['/settings?tab=logs']);
+});

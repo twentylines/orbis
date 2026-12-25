@@ -42,7 +42,9 @@ function isTaskRecord(v: unknown): v is TaskRecord {
     (o.startedAt === null || isTimestamp(o.startedAt)) &&
     (o.finishedAt === null || isTimestamp(o.finishedAt)) &&
     opt(o, 'attentionRevision', (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2147483647) &&
-    opt(o, 'cancellable', (value) => typeof value === 'boolean')
+    opt(o, 'cancellable', (value) => typeof value === 'boolean') &&
+    opt(o, 'error', (value) => typeof value === 'string' && value.length <= 600) &&
+    opt(o, 'log', (value) => typeof value === 'string' && value.length <= 3000)
   );
 }
 

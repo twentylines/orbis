@@ -30,12 +30,14 @@ export function ClusterInstallDialog({
   urn,
   serverId,
   name,
+  initialValues,
   isOpen,
   onClose,
 }: {
   urn: string;
   serverId: string;
   name: string;
+  initialValues?: Record<string, unknown>;
   isOpen: boolean;
   onClose: () => void;
 }) {
@@ -173,6 +175,7 @@ export function ClusterInstallDialog({
                     formFields={context.info.form_fields}
                     info={context.info}
                     formId={formId}
+                    initialValues={initialValues}
                     targetSettings={context.settings}
                     getTargetPort={() => clusterRequest(`/servers/${encodeURIComponent(choice)}/read/install-port`)}
                     loading={install.isPending}

@@ -2,6 +2,8 @@ import { expect, mock, test } from 'bun:test';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { createAppQueryClient } from '@/lib/query-client';
 import { DesktopTaskPanel, TaskDetails } from './desktop-task-panel';
 import { panelPosition } from './use-panel-position';
 import { groupTaskCentreAttempts, taskCentreRecords } from './task-centre-model';
@@ -126,18 +128,35 @@ test('detail view retains exact attempts and supported diagnostics without decor
   const record = groupTaskCentreAttempts(taskCentreRecords({ tasks: [task('failed'), task('failed', 2)] }))[0];
   if (!record) throw Error('Missing fixture');
   const markup = renderToStaticMarkup(
-    <MemoryRouter>
-      <TaskDetails record={record} close={mock()} />
-    </MemoryRouter>,
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        <TaskDetails record={record} close={mock()} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   expect(markup).toContain('2 attempts');
   expect(markup).toContain(task('failed').id);
   expect(markup).toContain(task('failed', 2).id);
   expect(markup).toContain('/apps/main/jellyfin');
   expect(markup).toContain('/settings?tab=logs');
-  expect(markup).toContain('did not provide an error message');
+  expect(markup).toContain('No reason was saved with this record');
+  expect(markup).not.toContain('App log');
   expect(markup).not.toContain('>Retry<');
   expect(markup).not.toContain('>Cancel<');
+});
+
+test('a failed task shows its reason and the matching part of the app log', () => {
+  const failed = { ...task('failed'), action: 'reset' as const, error: 'Port 8080 is already in use.', log: 'web  | listening\nweb  | <exit>' };
+  const [record] = groupTaskCentreAttempts(taskCentreRecords({ tasks: [failed] }));
+  if (!record) throw Error('Missing fixture');
+  const markup = renderToStaticMarkup(
+    <MemoryRouter>
+      <TaskDetails record={record} close={mock()} />
+    </MemoryRouter>,
+  );
+  expect(markup).toContain('<p>Port 8080 is already in use.</p>');
+  expect(markup).toContain('App log</h4><pre tabindex="0">web  | listening\nweb  | &lt;exit&gt;</pre>');
+  expect(markup).not.toContain('No reason was saved');
 });
 
 test('incoming restore controls remain mounted for actual cancellation and transfer progress', () => {
