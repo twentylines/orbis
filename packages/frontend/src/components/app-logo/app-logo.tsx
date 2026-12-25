@@ -1,5 +1,6 @@
 import clsx from 'clsx';
-import { memo, useState } from 'react';
+import { useFileAddresses } from '@/lib/private-files';
+import { memo, useMemo, useState } from 'react';
 
 const loadedLogos = new Set<string>();
 const failedLogos = new Map<string, number>();
@@ -96,17 +97,20 @@ type AppLogoProps = {
   startupOptional?: boolean;
   part?: string;
 };
-export const AppLogo = memo(function AppLogo({
-  urn,
-  url,
-  size = 80,
-  className = '',
-  own,
-  alt = '',
-  loading,
-  startupOptional = false,
-  part,
-}: AppLogoProps) {
+function PairedLogo({ url, ...props }: AppLogoProps & { url: string }) {
+  const base = url.slice(0, url.lastIndexOf('urn=') + 4);
+  const urn = new URLSearchParams(url.split('?')[1]).get('urn') ?? '';
+  const paths = useMemo(() => [urn], [urn]);
+  const address = useFileAddresses(base, paths);
+  return <LogoImage {...props} url={address(urn) ?? fallbackLogo} />;
+}
+
+export const AppLogo = memo(function AppLogo(props: AppLogoProps) {
+  const { url } = props;
+  return url?.startsWith('/api/cluster/servers/') ? <PairedLogo key={url} {...props} url={url} /> : <LogoImage {...props} />;
+});
+
+function LogoImage({ urn, url, size = 80, className = '', own, alt = '', loading, startupOptional = false, part }: AppLogoProps) {
   const logoUrl = url || appLogoSource(urn);
   const [failed, setFailed] = useState<string | null>(() => (failedRecently(logoUrl) ? logoUrl : null));
 
@@ -134,4 +138,4 @@ export const AppLogo = memo(function AppLogo({
       }}
     />
   );
-});
+}

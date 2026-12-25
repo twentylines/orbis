@@ -183,19 +183,12 @@
 .cluster-server-certificate code {
   color: var(--desktop-ink);
 }
-.cluster-settings-membership,
+.cluster-settings-paired,
 .cluster-invitation {
   display: flex;
   flex-direction: column;
   align-items: start;
   gap: 12px;
-}
-.cluster-settings-membership > strong {
-  overflow-wrap: anywhere;
-  font-size: 1.125rem;
-}
-.cluster-settings-membership > span {
-  color: var(--desktop-muted);
 }
 .cluster-invitation {
   width: 100%;
@@ -252,6 +245,7 @@
   line-height: 1.6;
 }
 .cluster-settings-servers {
+  width: 100%;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -271,6 +265,10 @@
 .cluster-settings-servers > li:first-child {
   padding-top: 0;
 }
+.cluster-settings-servers > li:last-child {
+  padding-bottom: 4px;
+  border-bottom: 0;
+}
 .cluster-settings-servers > li > svg {
   flex: none;
   margin-top: 3px;
@@ -288,13 +286,14 @@
   font-size: 0.9375rem;
   line-height: 1.5;
 }
-.cluster-settings-servers span {
+.cluster-settings-servers span:not(.status-dot) {
   color: var(--desktop-muted);
   font-size: 0.75rem;
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .cluster-settings-servers > li > button {
+  align-self: center;
   margin-left: auto;
 }
 @media (max-width: 760px) {

@@ -1,0 +1,113 @@
+import type { ReactNode } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { WrapWords } from '@/components/wrap-words/wrap-words';
+import { clusterRequest, useCluster, type ClusterServer } from './cluster';
+import { serverAppsQuery } from './paired-apps';
+import { useWindowVisible } from './window-visibility';
+import '@/modules/app/components/app-status/app-status.css';
+import './server-state.css';
+
+export type ServerState = { kind: 'online' | 'updating' | 'offline' | 'checking'; label: string };
+export type UpdateStatus = {
+  available: boolean;
+  enrolled?: boolean;
+  currentTag?: string;
+  imageMatches?: boolean;
+  coreState?: string;
+  coreHealth?: string;
+  reason?: string;
+  job?: { state: string; targetTag: string; message?: string };
+};
+
+export const updateStatusQuery = ({ id: serverId, pairing }: ClusterServer) => ({
+  queryKey: ['cluster-server', serverId, 'update-status', pairing],
+  queryFn: () => clusterRequest<UpdateStatus>(`/servers/${encodeURIComponent(serverId)}/read/update-status`),
+  refetchIntervalInBackground: false,
+  staleTime: 29_000,
+  retry: false,
+});
+export const isUpdatingOrbis = (status?: { job?: { state: string } }) => ['running', 'recovering'].includes(status?.job?.state ?? '');
+
+/** An update restarts Orbis, so the server is quiet for some minutes. */
+const updateSilence = 15 * 60_000;
+
+export function serverState({
+  pending,
+  failed,
+  offline,
+  update,
+  updateReadAt = 0,
+  now = Date.now(),
+}: {
+  pending?: boolean;
+  failed?: boolean;
+  offline?: { since?: number };
+  update?: { job?: { state: string } };
+  updateReadAt?: number;
+  now?: number;
+}): ServerState {
+  const away = Boolean(offline || failed);
+  if (isUpdatingOrbis(update) && (!away || now - updateReadAt < updateSilence)) return { kind: 'updating', label: 'Updating' };
+  if (offline?.since) {
+    const since = new Date(offline.since);
+    const today = new Date(now).toDateString() === since.toDateString();
+    const time = today
+      ? since.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      : since.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return { kind: 'offline', label: `Offline since ${time}` };
+  }
+  if (away) return { kind: 'offline', label: 'Offline' };
+  return pending ? { kind: 'checking', label: 'Checking' } : { kind: 'online', label: 'Online' };
+}
+
+export function useServerStates(servers: ClusterServer[]) {
+  const visible = useWindowVisible();
+  const admin = useCluster().data?.role === 'admin';
+  const apps = useQueries({
+    queries: servers.map((server) => ({ ...serverAppsQuery(server), enabled: visible && !server.local, refetchInterval: 30_000, retry: 1 })),
+  });
+  const updates = useQueries({
+    queries: servers.map((server) => ({
+      ...updateStatusQuery(server),
+      enabled: visible && admin && !server.local,
+      refetchInterval: 30_000,
+    })),
+  });
+  return servers.map((server, index) =>
+    server.local
+      ? serverState({})
+      : serverState({
+          pending: apps[index]?.isPending,
+          failed: apps[index]?.isError,
+          offline: apps[index]?.data?.offline,
+          update: updates[index]?.data,
+          updateReadAt: updates[index]?.dataUpdatedAt,
+        }),
+  );
+}
+
+const dots = {
+  online: 'status-dot status-gray status-dot-animated status-green',
+  updating: 'status-dot status-gray status-dot-animated',
+  offline: 'status-dot status-gray status-red',
+  checking: 'status-dot status-gray',
+};
+
+export const ServerStateLabel = ({ state }: { state: ServerState }) => (
+  <span className="appStatus server-state">
+    <span className={dots[state.kind]} aria-hidden="true" />
+    <span className="orbis-control-label text-muted">{state.label}</span>
+  </span>
+);
+
+export function ServerHeading({ name, state, children }: { name: string; state: ServerState; children?: ReactNode }) {
+  return (
+    <header className="cluster-server-heading">
+      <h2>
+        <WrapWords text={name} />
+      </h2>
+      <ServerStateLabel state={state} />
+      {children}
+    </header>
+  );
+}

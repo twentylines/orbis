@@ -139,7 +139,8 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   private async inventory(server: Server) {
     try {
-      return clusterAppInventory(await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing));
+      const { answer } = await this.state.ask(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing);
+      return clusterAppInventory(answer);
     } catch (error) {
       throw nothingHappened(error) ? new ServiceUnavailableException(refusal(error, server.name)) : error;
     }

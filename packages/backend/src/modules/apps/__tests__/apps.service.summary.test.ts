@@ -110,3 +110,11 @@ it('does not cache a failed update lookup or mix compact data with detailed or g
   expect((await service.getGuestDashboardApps())[0]?.info.description).toBe('Full description');
   expect(files.getInstalledAppInfo).toHaveBeenCalledTimes(4);
 });
+
+it('counts installed apps whose files are temporarily unavailable', async () => {
+  const { service, files } = setup(2);
+  files.getInstalledAppInfo.mockResolvedValueOnce(null);
+  const list = await service.getInstalledInventory({ includeDescription: false });
+  expect(list.installed).toHaveLength(1);
+  expect(list.omitted).toBe(1);
+});

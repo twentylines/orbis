@@ -1,3 +1,4 @@
+import type { ClusterServer } from './cluster';
 import type { AppWindowMode } from './app-window-layout';
 
 export type AppLaunchRequest = {
@@ -5,6 +6,7 @@ export type AppLaunchRequest = {
   name: string;
   preferredUrl?: string;
   serverName?: string;
+  pairedServer?: ClusterServer;
   logoUrl?: string;
   launchUrl?: string;
   manageUrl?: string;
