@@ -49,11 +49,11 @@ export class AppLifecycleCommandFactory {
         const service = this.moduleRef.get(DockerService, { strict: false });
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
           const { dataDir } = this.moduleRef.get(ConfigurationService, { strict: false }).get('directories');
-          if (command instanceof UninstallAppCommand && (await hasInstallRequestHold(dataDir, appUrn).catch(() => true)))
-            command.unfinishedSince =
-              (await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn))?.createdAt ?? Number.POSITIVE_INFINITY;
+          const unfinished = await hasInstallRequestHold(dataDir, appUrn).catch(() => true);
+          const app = unfinished ? await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn) : undefined;
+          if (command instanceof UninstallAppCommand && unfinished) command.unfinishedSince = app?.createdAt ?? Number.POSITIVE_INFINITY;
           const guard = await service.readAppImageUpdateGuard(appUrn);
-          if (guard?.version === 2) {
+          if (guard?.version === 2 && unfinished) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
             const released =
               guard.phase === 'activation-attempted' &&
@@ -61,7 +61,12 @@ export class AppLifecycleCommandFactory {
                 () => true,
                 () => false,
               ));
-            if (!released) await abandonFailedInstall(...install);
+            if (!released) {
+              await abandonFailedInstall(...install).catch((error) => {
+                // The uninstall below removes the same things, also when an earlier attempt already removed some of them.
+                if (app?.status !== 'uninstalling') throw error;
+              });
+            }
           }
           if (guard) await service.discardFailedAppUpdate(appUrn);
         }

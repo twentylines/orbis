@@ -168,7 +168,10 @@ async function fixture(
     });
   const calls: string[] = [];
   const docker = {
-    listContainers: async () => [...children.values()].filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store'),
+    listContainers: async () =>
+      [...children.values()]
+        .filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store')
+        .map((child) => ({ ...child, Labels: child.Config.Labels })),
     getContainer: (id: string) => ({ remove: async () => children.delete(id), inspect: async () => children.get(id) }),
     listNetworks: async () => [],
     listVolumes: async () => ({ Volumes: [...volumes.values()] }),
@@ -490,6 +493,7 @@ it('allows uninstall after a verified failed first start only', async () => {
   f.sql.row().status = 'uninstalling';
   await f.releaseFailed();
   await requireAppImagePinUpdate(f.pins, urn);
+  expect(await hasInstallRequestHold(root, urn)).toBe(true);
   expect(await fs.readdir(f.metadata)).toContain('config.json');
 });
 
@@ -627,7 +631,7 @@ it.each(['download', 'changed-input', 'create-partial', 'already-started', 'star
     await requireAppImagePinUpdate(f.pins, urn);
     expect(await f.containers()).toEqual([]);
     expect([...f.volumes.keys()]).toEqual([]);
-    expect(await hasInstallRequestHold(root, urn)).toBe(false);
+    expect(await hasInstallRequestHold(root, urn)).toBe(true);
     await expect(fs.stat(f.metadata)).rejects.toThrow('ENOENT');
   },
 );

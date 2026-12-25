@@ -283,8 +283,7 @@ export class DockerService {
 
   /** Only for an app that is being removed, once no worker can continue its update. */
   public discardFailedAppUpdate(appUrn: AppUrn) {
-    const { appInstalledDir, appDataDir } = this.appFilesManager.getAppPaths(appUrn);
-    return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, appInstalledDir, path.join(appDataDir, 'app.env'));
+    return discardAppImagePinUpdate(this.imagePinDirectory(), appUrn, this.appFilesManager.getAppPaths(appUrn).appInstalledDir, null);
   }
 
   /** Retire only this deployment's active pins after a successful, guarded uninstall. Backup inventories are separate. */
@@ -306,7 +305,8 @@ export class DockerService {
         throw new Error('App files remain after uninstall. Retained images were preserved.');
       }
       const current = await readAppImagePins(directory, source).catch(() => null);
-      if (JSON.stringify(current?.pins ?? null) !== JSON.stringify(retained?.pins ?? null))
+      // Preparing Compose already removes the record of an app whose configuration was edited.
+      if (current && JSON.stringify(current.pins) !== JSON.stringify(retained?.pins ?? null))
         throw new Error('App image records changed during uninstall. Retained images were preserved.');
       await removeAppImagePins(directory, appUrn);
     };

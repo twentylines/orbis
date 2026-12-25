@@ -24,7 +24,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsService } from '../apps/apps.service';
-import { STAGED_UPDATE_DEFAULT_PLATFORM, readAppImagePins, writeAppImagePins } from './app-image-pins';
+import { STAGED_UPDATE_DEFAULT_PLATFORM, readAppImagePins, removeAppImagePins, writeAppImagePins } from './app-image-pins';
 import { DockerService } from './docker.service';
 import type { AppUrn } from '@runtipi/common/types';
 import { createMockApp } from '@/tests/helpers/app-mocks';
@@ -145,6 +145,17 @@ describe('uninstall active-image cleanup', () => {
     files.getGeneratedDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
     files.getSourceDockerComposeYaml.mockRejectedValue(new Error('No Compose file'));
     await (await service.prepareAppUninstallCleanup(urn))();
+    expect(await f.read()).toBeNull();
+  });
+
+  it('finishes when preparing Compose already removed the record of an edited app', async () => {
+    const f = await installed();
+    await retain();
+    const finish = await service.prepareAppUninstallCleanup(urn);
+    await removeAppImagePins(f.directory, urn);
+    await fs.rm(f.appInstalledDir, { recursive: true });
+    await fs.rm(f.appDataDir, { recursive: true });
+    await finish();
     expect(await f.read()).toBeNull();
   });
 

@@ -1,0 +1,20 @@
+import type Dockerode from 'dockerode';
+import type { AppUrn } from '@runtipi/common/types';
+
+export const appResourceFilters = (appUrn: AppUrn) => ({ label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] });
+
+/** A Compose project of the user can have the same name as an app, so containers have to prove whose they are.
+ * Services that the user added to an app carry no label of Orbis, but they share the folder of the app. */
+export async function appContainers(docker: Dockerode, appUrn: AppUrn) {
+  const all = await docker.listContainers({ all: true, filters: appResourceFilters(appUrn) });
+  if (!Array.isArray(all)) throw new Error('App containers could not be read.');
+  const [name, store] = appUrn.split(':');
+  const folder = ({ Labels }: Dockerode.ContainerInfo) => Labels?.['com.docker.compose.project.working_dir'] ?? '';
+  const labelled = ({ Labels }: Dockerode.ContainerInfo) =>
+    Labels?.['runtipi.appurn'] ? Labels['runtipi.appurn'] === appUrn : Labels?.['runtipi.managed'] === 'true';
+  const folders = new Set(all.filter(labelled).map(folder).filter(Boolean));
+  const own = all.filter(
+    (one) => labelled(one) || (!one.Labels?.['runtipi.appurn'] && (folders.has(folder(one)) || folder(one).endsWith(`/apps/${store}/${name}`))),
+  );
+  return { own, shared: own.length < all.length };
+}

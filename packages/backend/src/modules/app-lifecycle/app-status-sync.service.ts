@@ -103,7 +103,8 @@ export class AppStatusSyncService {
 
         const release = await this.mutex.acquire(appUrn);
         try {
-          if (await this.jobs.hasUnsettledJob(appUrn)) {
+          // An operation that ended halfway keeps its app from being used, but a status that never settles would hide Uninstall as well.
+          if (await this.jobs.hasUnsettledJob(appUrn, !waiting?.has(appUrn))) {
             skippedCount++;
             continue;
           }

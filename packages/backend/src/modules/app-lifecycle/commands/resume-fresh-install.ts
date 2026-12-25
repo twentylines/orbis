@@ -1,3 +1,4 @@
+import { appContainers, appResourceFilters } from './app-containers';
 import { resumeFreshPreparation } from './resume-fresh-preparation';
 import fs from 'node:fs/promises';
 import { absent } from '@/common/read-private-file';
@@ -78,7 +79,6 @@ export async function releaseNeverStartedInstall(moduleRef: ModuleRef, docker: D
       await allocation.verify(stage, false);
       await custody.verify();
     });
-    await custody.retire();
   } finally {
     await storage?.close();
     await stage.close();
@@ -110,15 +110,17 @@ export async function abandonFailedInstall(
       [custody?.reservation?.createdAt, freshPreparation.appCreatedAt].some((time) => time !== app.createdAt)
     )
       throw freshInstallFailure();
-    const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
-    for (const { Id } of await docker.listContainers({ all: true, filters })) await docker.getContainer(Id).remove({ force: true, v: true });
-    for (const { Id } of await docker.listNetworks({ filters })) await docker.getNetwork(Id).remove();
-    for (const { Name } of (await docker.listVolumes({ filters })).Volumes) {
-      if (!freshPreparation.initialVolumes.includes(Name)) await docker.getVolume(Name).remove();
+    const { own, shared } = await appContainers(docker, appUrn);
+    for (const { Id } of own) await docker.getContainer(Id).remove({ force: true, v: true });
+    if (!shared) {
+      const filters = appResourceFilters(appUrn);
+      for (const { Id } of await docker.listNetworks({ filters })) await docker.getNetwork(Id).remove();
+      for (const { Name } of (await docker.listVolumes({ filters })).Volumes) {
+        if (!freshPreparation.initialVolumes.includes(Name)) await docker.getVolume(Name).remove();
+      }
     }
+    // The receipt stays until the app is gone. A repeated uninstall needs it to know which volumes are older.
     await stage.abandonFreshInstall();
-    // The worker of a running install gives its own receipt back.
-    if (status === 'uninstalling') await custody?.retire();
     return { filled: freshInstall !== undefined };
   } finally {
     await stage.close();
@@ -127,9 +129,8 @@ export async function abandonFailedInstall(
 
 /** Docker creates all containers first. A port that is taken then keeps them from starting. */
 async function neverStarted(docker: Dockerode, appUrn: AppUrn, attempted: boolean) {
-  const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
-  const containers = await docker.listContainers({ all: true, filters });
-  const states = await Promise.all(containers.map(async ({ Id }) => (await docker.getContainer(Id).inspect()).State));
+  const { own } = await appContainers(docker, appUrn);
+  const states = await Promise.all(own.map(async ({ Id }) => (await docker.getContainer(Id).inspect()).State));
   return (!attempted || states.length > 0) && states.every(({ Running, StartedAt }) => !Running && StartedAt.startsWith('0001-01-01T00:00:00'));
 }
 

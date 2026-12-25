@@ -66,6 +66,13 @@ it('keeps a queued or interrupted durable operation unchanged after the live loc
   expect(mutex.resourceLocks.size).toBe(0);
 });
 
+it('settles the status of an operation that ended halfway, so its app can be uninstalled', async () => {
+  jobs.hasUnsettledJob.mockImplementation(async (_urn, removing) => !removing);
+  expect(await service.syncAllAppStatuses(new Set([createAppUrn('fixture', 'store')]))).toMatchObject({ syncedCount: 0, skippedCount: 1 });
+  expect(await service.syncAllAppStatuses()).toMatchObject({ syncedCount: 1, skippedCount: 0 });
+  expect(repository.updateAppById).toHaveBeenCalledExactlyOnceWith(7, { status: 'stopped' });
+});
+
 it('holds the lifecycle lock throughout durable-state checking and the status write', async () => {
   jobs.hasUnsettledJob.mockImplementation(async () => {
     expect(mutex.resourceLocks.has(appUrn)).toBe(true);

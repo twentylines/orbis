@@ -581,8 +581,10 @@ it.each(['queued', 'running', 'cancel-requested', 'sealed', 'interrupted', 'succ
       new AsyncMutex(),
       restarted,
     );
-    expect(await sync.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: unsettled ? 0 : 1, skippedCount: unsettled ? 1 : 0 });
-    if (unsettled) expect(repository.updateAppById).not.toHaveBeenCalled();
+    // Nothing works on an interrupted operation any more, so the dashboard shows what the app really does and offers its removal.
+    const held = unsettled && state !== 'interrupted';
+    expect(await sync.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: held ? 0 : 1, skippedCount: held ? 1 : 0 });
+    if (held) expect(repository.updateAppById).not.toHaveBeenCalled();
     else expect(repository.updateAppById).toHaveBeenCalledWith(app.id, { status: 'stopped' });
   },
 );
