@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { agentTools } from '../agent-tools';
 
 it('gives an AI app one result per app with the stores that offer it', async () => {
@@ -8,8 +8,9 @@ it('gives an AI app one result per app with the stores that offer it', async () 
         urn: 'hoarder:runtipi',
         name: 'Hoarder',
         created_at: 0,
+        installed: true,
         sources: [
-          { urn: 'hoarder:runtipi', store: 'Official' },
+          { urn: 'hoarder:runtipi', store: 'Official', installed: true },
           { urn: 'karakeep:umbrel', store: 'Umbrel', refusal: 'Needs a device.' },
         ],
       },
@@ -22,8 +23,9 @@ it('gives an AI app one result per app with the stores that offer it', async () 
       {
         app: 'hoarder:runtipi',
         name: 'Hoarder',
+        installed: true,
         sources: [
-          { app: 'hoarder:runtipi', store: 'Official' },
+          { app: 'hoarder:runtipi', store: 'Official', installed: true },
           { app: 'karakeep:umbrel', store: 'Umbrel', refusal: 'Needs a device.' },
         ],
       },
@@ -31,4 +33,17 @@ it('gives an AI app one result per app with the stores that offer it', async () 
     total: 1,
     next: null,
   });
+});
+
+it('installs only new apps, from the store that was read', async () => {
+  const post = vi.fn(async () => ({ requestId: 'task' }));
+  const read = { app: { status: 'running' }, info: { form_fields: [] }, metadata: { repository: 'reviewed:main' } };
+  const context = { api: { get: async () => read, post } } as never;
+  await agentTools.install_app?.run({ app: 'hoarder:runtipi', settings: { port: 8080 } }, context);
+  expect(post).toHaveBeenCalledExactlyOnceWith(
+    '/app-lifecycle/:urn/install',
+    { urn: 'hoarder:runtipi' },
+    { port: 8080 },
+    { requireNew: 'true', repository: 'reviewed:main' },
+  );
 });

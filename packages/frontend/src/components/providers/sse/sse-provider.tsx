@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
 import { useConnectionStore } from '@/stores/connection-store';
 import { preferenceChangeEvent } from '@/desktop/appearance-cache';
-import { appEventAffectsQuery } from '@/desktop/app-event-cache';
+import { appEventAffectsQuery, eventChangesCatalogue } from '@/desktop/app-event-cache';
 import { useBrowserPresence } from '@/desktop/browser-presence';
 import { useAppContext } from '@/context/app-context';
 import { AppNotification } from '@/components/notifications/app-notification';
@@ -135,7 +135,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
       refresh({
         urn: appUrn,
         app: true,
-        catalogue: event === 'install_success' || event === 'uninstall_success' || event === 'update_success',
+        catalogue: eventChangesCatalogue(event),
         tasks: true,
         details: event !== 'status_change',
       });

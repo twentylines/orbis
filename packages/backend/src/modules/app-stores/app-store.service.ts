@@ -111,6 +111,10 @@ export class AppStoreService {
     return this.appStoreRepository.getAllAppStores();
   }
 
+  public async getAppStore(slug: string) {
+    return this.appStoreRepository.getAppStoreBySlug(slug);
+  }
+
   public async getInstalledAppUrns() {
     return this.appStoreRepository.getInstalledAppUrns();
   }

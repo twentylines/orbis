@@ -84,6 +84,28 @@ describe('InstallAppHandler backup retention', () => {
     expect(existing.config).toEqual({ SECRET: 'saved' });
   });
 
+  it('installs a new app only from the enabled store that was reviewed', async () => {
+    const fixture = createFixture();
+    const store = { slug: 'orbis-qa', enabled: true, hash: 'reviewed', branch: 'main' };
+    const install = (repository?: string) => fixture.handler.execute(appUrn, { form: {}, requireNew: true, repository });
+    fixture.appStoreRepository.getAppStoreBySlug.mockResolvedValue(fromAny({ ...store, enabled: false }));
+    await expect(install()).rejects.toThrow('turned off');
+    fixture.appStoreRepository.getAppStoreBySlug.mockResolvedValue(fromAny({ ...store, hash: 'replacement' }));
+    await expect(install('reviewed:main')).rejects.toThrow('replaced');
+    expect(fixture.appRepository.createApp).not.toHaveBeenCalled();
+    fixture.appStoreRepository.getAppStoreBySlug.mockResolvedValue(fromAny(store));
+    await install('reviewed:main');
+    expect(fixture.appRepository.createApp).toHaveBeenCalledOnce();
+  });
+
+  it('never asks for the store of an app that is already installed', async () => {
+    const fixture = createFixture();
+    fixture.appRepository.getAppByUrn.mockResolvedValue(createMockApp({ id: 19, status: 'stopped' }));
+    fixture.appStoreRepository.getAppStoreBySlug.mockResolvedValue(fromAny({ slug: 'orbis-qa', enabled: false, hash: 'replacement' }));
+    await fixture.handler.execute(appUrn, { form: {}, repository: 'reviewed:main' });
+    expect(fixture.appState.start).toHaveBeenCalledOnce();
+  });
+
   it('serializes competing new-only installs so only one can reserve the app', async () => {
     const fixture = createFixture();
     let installed: ReturnType<typeof createMockApp> | undefined;

@@ -12,6 +12,7 @@ const app = (id: string, store: string, name: string, more: Record<string, unkno
   deprecated: false,
   available: true,
   created_at: 0,
+  author: 'Maker',
   version: '1',
   supported_architectures: ['amd64'],
   ...more,
@@ -24,7 +25,7 @@ const umbrel = (id: string, name: string, reasons: string[] = [], more: Record<s
     ...more,
   });
 
-async function store(apps: ReturnType<typeof app>[], installed: string[] = []) {
+async function store(apps: ReturnType<typeof app>[], installed: string[] = [], names: Record<string, string> = {}) {
   const slugs = ['umbrel', 'zeta', 'runtipi'];
   const service = new MarketplaceService(
     { getConfig: () => ({ architecture: 'amd64', version: '4.10.1' }) } as never,
@@ -33,7 +34,7 @@ async function store(apps: ReturnType<typeof app>[], installed: string[] = []) {
     {
       getCatalogueRevision: () => 0,
       getInstalledAppUrns: async () => installed,
-      getAllAppStores: async () => slugs.map((slug) => ({ slug, name: `${slug} store`, enabled: true })),
+      getAllAppStores: async () => slugs.map((slug) => ({ slug, name: names[slug] ?? `${slug} store`, enabled: true })),
     } as never,
   );
   await service.initialize({ refreshRepositories: false });
@@ -137,8 +138,8 @@ describe('one result per app', () => {
 
   it('names the store only on apps that look the same but may not be', async () => {
     const apps = [
-      app('board', 'runtipi', 'Board', { source: 'https://github.com/alice/kanban' }),
-      umbrel('board', 'Board', [], { source: 'https://github.com/bob/whiteboard' }),
+      app('board', 'runtipi', 'Board', { source: 'https://github.com/alice/kanban', author: 'Alice' }),
+      umbrel('board', 'Board', [], { source: 'https://github.com/bob/whiteboard', author: 'Bob' }),
       adguard,
     ];
     const { data } = await (await store(apps)).searchApps({});
@@ -147,6 +148,59 @@ describe('one result per app', () => {
       ['board:runtipi', 'runtipi store'],
       ['board:umbrel', 'umbrel store'],
     ]);
+  });
+
+  it('blocks only the app whose minimum version cannot be read', async () => {
+    for (const min_tipi_version of ['4.5', 'latest', '9.0.0']) {
+      const service = await store([{ ...adguard, min_tipi_version }, app('immich', 'runtipi', 'Immich')] as never);
+      const { data } = await service.searchApps({});
+      expect(data.map(({ urn, available }) => [urn, available])).toEqual([
+        ['adguard:runtipi', false],
+        ['immich:runtipi', true],
+      ]);
+      const reason =
+        min_tipi_version === '9.0.0' ? 'Needs a newer version of Orbis.' : 'The store asks for a minimum Orbis version that cannot be read.';
+      expect((await sourcesOf(service, 'adguard:runtipi'))[0]?.refusal).toBe(reason);
+      expect(await urns(await store([{ ...adguard, min_tipi_version }, adguardHome] as never))).toEqual(['adguard-home:umbrel']);
+    }
+  });
+
+  it('keeps an app in the categories of all its sources, whichever one is installed', async () => {
+    const apps = [
+      app('linkwarden', 'runtipi', 'Linkwarden', { categories: ['data'] }),
+      umbrel('linkwarden', 'Linkwarden', [], { categories: ['social'] }),
+    ];
+    for (const installed of [[], ['linkwarden:umbrel']]) {
+      const service = await store(apps, installed);
+      const shown = installed[0] ?? 'linkwarden:runtipi';
+      for (const category of ['data', 'social']) expect(await urns(service, { category })).toEqual([shown]);
+      expect(await urns(service, { category: 'data', storeId: 'umbrel' })).toEqual([]);
+      expect(await urns(service, { category: 'social', cursor: 'linkwarden:runtipi' })).toEqual([shown]);
+    }
+  });
+
+  it('searches one store only by what that store says', async () => {
+    const service = await store([app('hoarder', 'runtipi', 'Hoarder'), umbrel('karakeep', 'Karakeep')]);
+    expect(await urns(service, { search: 'karakeep', storeId: 'runtipi' })).toEqual([]);
+    expect(await urns(service, { search: 'karakeep', storeId: 'umbrel' })).toEqual(['karakeep:umbrel']);
+  });
+
+  it('says which source is installed, and keeps one that works beside an installed one that does not', async () => {
+    const service = await store([adguard, umbrel('adguard-home', 'AdGuard Home', ['It needs a device.'])], ['adguard-home:umbrel']);
+    const [result] = (await service.searchApps({ search: 'adguard' })).data;
+    expect(result).toMatchObject({ urn: 'adguard-home:umbrel', installed: true, available: false });
+    expect(result?.sources).toEqual([
+      { urn: 'adguard:runtipi', store: 'runtipi store' },
+      { urn: 'adguard-home:umbrel', store: 'umbrel store', installed: true, refusal: 'It needs a device.' },
+    ]);
+  });
+
+  it('tells stores with the same name or none apart by their short id', async () => {
+    const labels = async (names: Record<string, string>) =>
+      (await sourcesOf(await store([adguard, adguardHome], [], names), 'adguard:runtipi')).map((source) => source.store);
+    expect(await labels({ runtipi: 'Apps', umbrel: ' apps ' })).toEqual(['Apps (runtipi)', 'apps (umbrel)']);
+    expect(await labels({ runtipi: '', umbrel: 'Umbrel' })).toEqual(['runtipi', 'Umbrel']);
+    expect(await labels({ runtipi: 'Umbrel', umbrel: '' })).toEqual(['Umbrel (runtipi)', 'umbrel (umbrel)']);
   });
 
   it('groups once per change of the catalogue', async () => {

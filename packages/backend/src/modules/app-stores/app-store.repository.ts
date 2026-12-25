@@ -1,10 +1,12 @@
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import { DatabaseService } from '@/core/database/database.service';
 import { app, appStore } from '@/core/database/drizzle/schema';
-import type { NewAppStore } from '@/core/database/drizzle/types';
+import type { AppStore, NewAppStore } from '@/core/database/drizzle/types';
 import { Injectable } from '@nestjs/common';
-import { and, asc, count, eq } from 'drizzle-orm';
+import { and, asc, count, eq, ne } from 'drizzle-orm';
 import { ReposHelpers } from './repos.helpers';
+
+export const appStoreIdentity = ({ hash, branch }: Pick<AppStore, 'hash' | 'branch'>) => `${hash}:${branch}`;
 
 @Injectable()
 export class AppStoreRepository {
@@ -81,8 +83,9 @@ export class AppStoreRepository {
     return store;
   }
 
+  /** An app whose first installation still runs can be taken back, so it does not count yet. */
   public async getInstalledAppUrns() {
-    const apps = await this.databaseService.db.select({ name: app.appName, store: app.appStoreSlug }).from(app);
+    const apps = await this.databaseService.db.select({ name: app.appName, store: app.appStoreSlug }).from(app).where(ne(app.status, 'installing'));
     return apps.map(({ name, store }) => createAppUrn(name, store));
   }
 

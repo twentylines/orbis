@@ -10,6 +10,7 @@ import { Link, useLocation } from 'react-router';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { storePreviewLinkProps } from '../../pages/store-preview-navigation';
 import './store-tile.css';
+import { storeLabel } from '../app-source/app-source';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
 
 export function StoreTile({
@@ -38,10 +39,13 @@ export function StoreTile({
   const id = useId();
   const age = Date.now() - app.created_at;
   const isNew = app.created_at > 0 && age >= 0 && age < 14 * 24 * 60 * 60 * 1000;
-  const selected = preview?.selectedUrn === app.urn || Boolean(app.sources?.some(({ urn }) => urn === preview?.selectedUrn));
+  const open = preview?.selectedUrn;
+  // The open page may show this app from another store. The tile must not offer to install a different one than that page.
+  const otherSource = open !== app.urn && Boolean(app.sources?.some(({ urn }) => urn === open));
+  const selected = open === app.urn || otherSource;
   const installable = catalogueInstallAllowed(app);
   const notice = installable ? '' : app.deprecated ? 'Deprecated' : app.compatibility?.supported === false ? 'Not supported yet' : 'Unavailable';
-  const showInstall = quickInstall && Boolean(onInstall) && !installed && !pending && !isLoading && installable;
+  const showInstall = quickInstall && Boolean(onInstall) && !installed && !pending && !isLoading && installable && !otherSource;
 
   return (
     <div className="orbis-store-product">
@@ -97,7 +101,7 @@ export function StoreTile({
           <div className="orbis-store-tile-footer">
             {notice || app.store ? (
               <span id={`${id}-notice`} className="orbis-store-tile-notice">
-                {[app.store, notice].filter(Boolean).join(' · ')}
+                {[storeLabel(app.store), notice].filter(Boolean).join(' · ')}
               </span>
             ) : isNew ? (
               <span className="orbis-store-tile-new">{t('APP_NEW')}</span>

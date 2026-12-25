@@ -34,6 +34,12 @@
 .app-source > button[aria-pressed="true"] {
   color: var(--desktop-ink);
 }
+a.app-source-offer {
+  margin-block: -10px;
+  padding-block: 10px;
+  color: var(--desktop-accent);
+  font-weight: 600;
+}
 @media (pointer: coarse) {
   .app-source > button {
     min-height: 38px;

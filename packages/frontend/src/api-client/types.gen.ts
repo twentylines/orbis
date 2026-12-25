@@ -217,6 +217,7 @@ export type MyAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -305,6 +306,7 @@ export type GuestAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -378,6 +380,7 @@ export type GetAppDto = {
         hasCustomConfig?: boolean;
         latestDockerVersion?: string;
         minTipiVersion?: string | null;
+        repository?: string;
     };
     app?: {
         createdAt: number;
@@ -429,9 +432,11 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
+        installed?: boolean;
         sources?: Array<{
             store: string;
             urn: string;
+            installed?: boolean;
             refusal?: string;
         }>;
         store?: string;
@@ -2219,6 +2224,7 @@ export type InstallAppData = {
     };
     query?: {
         requireNew?: boolean;
+        repository?: string;
     };
     url: '/api/app-lifecycle/{urn}/install';
 };

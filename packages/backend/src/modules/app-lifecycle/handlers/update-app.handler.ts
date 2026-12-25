@@ -1,9 +1,9 @@
 import { TranslatableError } from '@/common/error/translatable-error';
+import { minimumVersionProblem, UNREADABLE_MINIMUM } from '@/common/minimum-version';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, HttpStatus, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
-import semver from 'semver';
 import { AppsRepository } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AppEventsQueue } from '../../queue/entities/app-events';
@@ -40,7 +40,9 @@ export class UpdateAppHandler {
     const version = this.config.get('version');
 
     const { minTipiVersion } = await this.marketplaceService.getAppUpdateInfo(appUrn);
-    if (minTipiVersion && semver.valid(version) && semver.lt(version, minTipiVersion)) {
+    const problem = minimumVersionProblem(version, minTipiVersion);
+    if (problem === 'unreadable') throw new ConflictException(UNREADABLE_MINIMUM);
+    if (minTipiVersion && problem) {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
 

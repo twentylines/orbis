@@ -4,7 +4,7 @@ import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
-import type { AppSourceEntry } from '@/modules/app/components/app-source/app-source';
+import { storeLabel, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
 import { clusterRequest, type ClusterServer } from './cluster';
 import { ClusterInstallDialog } from './cluster-install';
 import { useWindowVisible } from './window-visibility';
@@ -70,7 +70,7 @@ export function ClusterCatalogue({ server }: { server: ClusterServer }) {
                   <WrapWords text={app.name} />
                 </strong>
                 <span>
-                  <WrapWords text={app.store ? `${app.store} · ${app.short_desc}` : app.short_desc} />
+                  <WrapWords text={app.store ? `${storeLabel(app.store)} · ${app.short_desc}` : app.short_desc} />
                 </span>
               </span>
             </button>

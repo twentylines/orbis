@@ -14,9 +14,9 @@ Apps that rely on Umbrel's authentication require Orbis authentication and an Or
 
 ## The same app in several stores
 
-The Store shows an app once, even if several stores offer it. It shows the source that is installed, else one that can be installed on this server, else the first in the order of the stores, with Runtipi-format stores before translated ones. If Orbis can install the app from more than one store, the app page has a switch above Install. Filtering by one store shows that store as it is.
+The Store shows an app once, even if several stores offer it. It shows the source that is installed, else one that can be installed on this server, else the first in the order of the stores, with Runtipi-format stores before translated ones. If the server can install the app from more than one store, the app page has a switch above Install. If only another store's version can be installed, the page names that store with a link. Filtering by one store shows that store as it is. Stores with the same name show their short id as well.
 
-Two apps count as the same when their id or name is equal and the project, website or maker agrees. `packages/backend/src/modules/marketplace/app-sources.ts` holds a short table of apps that stores call by different ids. Apps that look the same but cannot be matched safely stay separate and show the name of their store. Installed apps never change their store.
+Two apps count as the same when their id or name is equal and the code owner, website or author agrees, or when id and name are both equal and the stores name nothing that can be compared. Every app of a group must match every other one. `packages/backend/src/modules/marketplace/app-sources.ts` holds a short table of apps that stores call by different ids. Apps that look the same but cannot be matched safely stay separate and show the name of their store. Installed apps never change their store. A new install stops if its store was turned off or replaced by another repository since the page was opened.
 
 ## Behavior
 

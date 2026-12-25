@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { appEventAffectsQuery, installationInvalidation, appDetailsChanged, linksChanged, batchUpdateChanged } from './app-event-cache';
+import {
+  appEventAffectsQuery,
+  installationInvalidation,
+  appDetailsChanged,
+  linksChanged,
+  batchUpdateChanged,
+  eventChangesCatalogue,
+} from './app-event-cache';
 
 test('resynchronizes open app details and backups after missed events while keeping unrelated host queries cached', () => {
   for (const id of ['getApp', 'getAppBackups', 'getUserConfig'])
@@ -115,4 +122,9 @@ test('app edits stay local, while updating all apps also refreshes their version
     expect(local(key)).toBe(false);
     expect(batchUpdateChanged(key)).toBe(false);
   }
+});
+
+test('a failed install refreshes the Store, a status tick does not', () => {
+  expect(['install_success', 'install_error', 'uninstall_success', 'update_success'].every(eventChangesCatalogue)).toBe(true);
+  expect(['status_change', 'start_success', 'update_error'].some(eventChangesCatalogue)).toBe(false);
 });

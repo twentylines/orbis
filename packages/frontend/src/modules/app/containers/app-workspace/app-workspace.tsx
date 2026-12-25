@@ -15,7 +15,7 @@ import { AppStatus } from '../../components/app-status/app-status';
 import { AppActions } from '../app-actions/app-actions';
 import { AppDetailsTabs } from '../app-details-tabs/app-details-tabs';
 import './app-workspace.css';
-import { AppSource, storeLabel } from '../../components/app-source/app-source';
+import { AppSource, AppStoreName } from '../../components/app-source/app-source';
 import { AppCatalogueDetails } from '../../components/store-discover/app-catalogue-details';
 
 type Props = { info: AppInfo; app?: AppDetails | null; metadata: AppMetadata; logo?: ReactNode };
@@ -88,7 +88,7 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
         </div>
         <div>
           <dt>Store</dt>
-          <dd>{storeId === '_user' ? 'Custom application' : storeLabel(storeId)}</dd>
+          <dd>{storeId === '_user' ? 'Custom application' : <AppStoreName urn={info.urn} />}</dd>
         </div>
         <div>
           <dt>{t('APP_DETAILS_AUTHOR')}</dt>

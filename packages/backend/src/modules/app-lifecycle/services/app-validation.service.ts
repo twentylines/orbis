@@ -1,10 +1,10 @@
 import { TranslatableError } from '@/common/error/translatable-error';
+import { minimumVersionProblem, UNREADABLE_MINIMUM } from '@/common/minimum-version';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
-import { lt, valid } from 'semver';
 import validator from 'validator';
 import { assertUmbrelRuntimeAccess } from '../../app-stores/umbrel-catalog';
 import { AppsRepository } from '../../apps/apps.repository';
@@ -52,7 +52,9 @@ export class AppValidationService {
   private validateMinTipiVersion(appUrn: AppUrn, minTipiVersion?: string | null) {
     const { version } = this.config.getConfig();
 
-    if (minTipiVersion && valid(version) && lt(version, minTipiVersion)) {
+    const problem = minimumVersionProblem(version, minTipiVersion);
+    if (problem === 'unreadable') throw new ConflictException(UNREADABLE_MINIMUM);
+    if (minTipiVersion && problem) {
       throw new TranslatableError('APP_UPDATE_ERROR_MIN_TIPI_VERSION', { id: appUrn, minVersion: minTipiVersion });
     }
   }

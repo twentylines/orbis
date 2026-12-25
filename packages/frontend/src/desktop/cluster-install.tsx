@@ -22,6 +22,9 @@ import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compati
 type InstallContext = {
   info: AppInfo;
   source: { appName: string; storeUrl: string; branch: string };
+  /** Unknown to an older Orbis. */
+  repository?: string;
+  sources?: AppSourceEntry[];
   installed: boolean;
   settings: InstallSettings;
 };
@@ -48,9 +51,8 @@ export function ClusterInstallDialog({
   const { user } = useAppContext();
   const { preferences } = useDesktopDisplay();
   const queryClient = useQueryClient();
-  const [chosenUrn, setChosenUrn] = useState<string>();
-  const urn = chosenUrn ?? listedUrn;
-  const choices = sourceChoices(sources, urn);
+  // Every server has its own stores. The app is known on this one, and found through its store on any other.
+  const [known, setKnown] = useState<{ serverId: string; urn: string; sources: AppSourceEntry[] }>({ serverId, urn: listedUrn, sources });
   const [choice, setChoice] = useState(serverId);
   const [selecting, setSelecting] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -58,8 +60,9 @@ export function ClusterInstallDialog({
   const target = cluster.data?.servers.find((server) => server.id === choice);
   const targetName = target?.local ? preferences.serverName : (target?.name ?? 'Server unavailable');
   const source = useQuery({
-    queryKey: ['cluster-install-context', serverId, urn],
-    queryFn: () => clusterRequest<InstallContext>(`/servers/${encodeURIComponent(serverId)}/read/install-context?urn=${encodeURIComponent(urn)}`),
+    queryKey: ['cluster-install-context', known.serverId, known.urn],
+    queryFn: () =>
+      clusterRequest<InstallContext>(`/servers/${encodeURIComponent(known.serverId)}/read/install-context?urn=${encodeURIComponent(known.urn)}`),
     enabled: isOpen,
     staleTime: 0,
     retry: false,
@@ -71,12 +74,16 @@ export function ClusterInstallDialog({
       if (!identity) throw new Error('The app’s store could not be identified.');
       return clusterRequest<InstallContext>(`/servers/${encodeURIComponent(choice)}/read/install-context?${new URLSearchParams(identity)}`);
     },
-    enabled: isOpen && choice !== serverId && !!source.data && !!target,
+    enabled: isOpen && choice !== known.serverId && !!source.data && !!target,
     staleTime: 0,
     retry: false,
   });
-  const contextQuery = choice === serverId ? source : mapped;
+  const contextQuery = choice === known.serverId ? source : mapped;
   const context = target ? contextQuery.data : undefined;
+  const urn = choice === known.serverId ? known.urn : context?.info.urn;
+  const offered = choice === known.serverId ? known.sources : (context?.sources ?? []);
+  const installedThere = context?.installed || offered.some((entry) => entry.installed);
+  const choices = urn && !installedThere ? sourceChoices(offered, urn) : [];
   const canInstall =
     user.operator &&
     cluster.data?.role !== 'member' &&
@@ -95,6 +102,7 @@ export function ClusterInstallDialog({
         payload: {
           name: context.info.name,
           urn: context.info.urn,
+          ...(context.repository === undefined ? { source: context.source } : { repository: context.repository }),
           form: {
             ...values,
             port: values.port ? Number(values.port) : undefined,
@@ -128,7 +136,7 @@ export function ClusterInstallDialog({
       >
         <DialogContent className="cluster-install-dialog">
           <DialogHeader>
-            <DialogTitle>Install {name}</DialogTitle>
+            <DialogTitle>Install {context?.info.name ?? name}</DialogTitle>
           </DialogHeader>
           <ScrollArea maxheight={500}>
             <DialogDescription>
@@ -146,7 +154,7 @@ export function ClusterInstallDialog({
                   </Button>
                 ) : null}
               </div>
-              {choices.length ? (
+              {urn && choices.length ? (
                 <div className="cluster-install-target">
                   <div>
                     <IconBuildingStore size={22} aria-hidden="true" />
@@ -160,7 +168,7 @@ export function ClusterInstallDialog({
                     urn={urn}
                     disabled={install.isPending}
                     onChoose={(next) => {
-                      setChosenUrn(next);
+                      setKnown({ serverId: choice, urn: next, sources: offered });
                       install.reset();
                     }}
                   />
@@ -181,7 +189,7 @@ export function ClusterInstallDialog({
                     onClick={() => {
                       install.reset();
                       void source.refetch();
-                      if (choice !== serverId) void mapped.refetch();
+                      if (choice !== known.serverId) void mapped.refetch();
                     }}
                   >
                     Retry
@@ -204,7 +212,7 @@ export function ClusterInstallDialog({
                     formFields={context.info.form_fields}
                     info={context.info}
                     formId={formId}
-                    initialValues={choice === serverId ? initialValues : undefined}
+                    initialValues={choice === serverId && context.info.urn === listedUrn ? initialValues : undefined}
                     targetSettings={context.settings}
                     getTargetPort={() => clusterRequest(`/servers/${encodeURIComponent(choice)}/read/install-port`)}
                     loading={install.isPending}

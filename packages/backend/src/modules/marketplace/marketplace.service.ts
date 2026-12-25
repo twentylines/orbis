@@ -1,6 +1,7 @@
 import type { SearchAppsDto } from './dto/marketplace.dto';
 import type { Architecture } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
+import { minimumVersionProblem, UNREADABLE_MINIMUM } from '@/common/minimum-version';
 import { notEmpty, pLimit } from '@/common/helpers/file-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
@@ -8,7 +9,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { createSearchMatcher } from '@runtipi/common/search';
 import type { AppUrn } from '@runtipi/common/types';
-import { lt, valid } from 'semver';
+import { appStoreIdentity } from '../app-stores/app-store.repository';
 import { AppStoreFilesManager } from '../app-stores/app-store-files-manager';
 import { AppStoreService, RESERVED_APP_STORE_SLUGS } from '../app-stores/app-store.service';
 import { groupSameApps } from './app-sources';
@@ -106,6 +107,12 @@ export class MarketplaceService {
     return { store };
   }
 
+  /** Which repository a store stands for, to tell when another one took its place under the same short id. */
+  async getStoreIdentity(appUrn: AppUrn) {
+    const store = await this.appStoreService.getAppStore(extractAppUrn(appUrn).appStoreId);
+    return store && appStoreIdentity(store);
+  }
+
   async getAppInfoFromAppStore(appUrn: AppUrn) {
     const { store } = this.getStoreFromUrn(appUrn);
 
@@ -200,19 +207,28 @@ export class MarketplaceService {
     if (app.supported_architectures?.length && !app.supported_architectures.includes(architecture)) {
       return `Does not run on this server’s processor (${architecture}).`;
     }
-    if (app.min_tipi_version && valid(version) && lt(version, app.min_tipi_version)) return 'Needs a newer version of Orbis.';
+    const minimum = minimumVersionProblem(version, app.min_tipi_version);
+    if (minimum) return minimum === 'newer' ? 'Needs a newer version of Orbis.' : UNREADABLE_MINIMUM;
     return app.available === false ? 'Not available for installation.' : undefined;
+  }
+
+  /** Two stores may carry the same name, or none. */
+  private storeLabels() {
+    const names = [...this.stores].map(([slug, { storeConfig }]) => [slug, storeConfig.name?.trim() || slug] as const);
+    const shared = (name: string) => names.filter(([, other]) => other.toLowerCase() === name.toLowerCase()).length > 1;
+    return new Map(names.map(([slug, name]) => [slug, shared(name) ? `${name} (${slug})` : name]));
   }
 
   /** The first source of every group is the one to show, unless another one is installed. */
   private groupSources(apps: AppList): SourceGroups {
     const order = [...this.stores.keys()];
+    const labels = this.storeLabels();
     const { groups, lookalikes } = groupSameApps([...apps].sort(sortApps));
     const sources = groups.map((group) =>
       group
         .map<AppSource>((app) => {
           const { appStoreId: storeId } = extractAppUrn(app.urn);
-          return { app, storeId, store: this.stores.get(storeId)?.storeConfig.name ?? storeId, refusal: this.refusal(app) };
+          return { app, storeId, store: labels.get(storeId) ?? storeId, refusal: this.refusal(app) };
         })
         .sort(
           (a, b) =>
@@ -253,19 +269,19 @@ export class MarketplaceService {
 
     const { apps, groups, lookalikes } = await this.getSources();
     const listed = new Set<string>(apps.map(({ urn }) => urn));
-    const installed = new Set(groups.some((group) => group.length > 1) ? await this.appStoreService.getInstalledAppUrns() : []);
+    const installed = new Set(await this.appStoreService.getInstalledAppUrns());
 
     let results = groups.flatMap((sources) => {
-      const offered = sources.filter(({ app }) => listed.has(app.urn));
-      const shown = storeId
-        ? offered.find((source) => source.storeId === storeId)
-        : offered.length && (sources.find(({ app }) => installed.has(app.urn)) ?? offered[0]);
+      const offered = sources.filter((source) => listed.has(source.app.urn) && (!storeId || source.storeId === storeId));
+      const [first] = offered;
+      if (!first) return [];
+      const shown = (!storeId && sources.find(({ app }) => installed.has(app.urn))) || first;
       // The place in the list follows the group, so that an installation does not move the app.
-      return shown ? [{ app: shown.app, place: (storeId ? shown : (offered[0] ?? shown)).app, store: shown.store, sources }] : [];
+      return [{ shown, place: first.app, members: offered.includes(shown) ? offered : [...offered, shown], sources }];
     });
 
     if (category) {
-      results = results.filter(({ app }) => app.categories.some((c) => c === category));
+      results = results.filter(({ members }) => members.some(({ app }) => app.categories.some((c) => c === category)));
     }
 
     if (search?.trim()) {
@@ -273,7 +289,7 @@ export class MarketplaceService {
       results = results
         .map((result) => ({
           result,
-          score: Math.max(...result.sources.map(({ app }) => match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`))),
+          score: Math.max(...result.members.map(({ app }) => match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`))),
         }))
         .filter(({ score }) => score > 0)
         .sort((a, b) => b.score - a.score || sortApps(a.result.place, b.result.place))
@@ -283,7 +299,7 @@ export class MarketplaceService {
     const found = cursor ? results.findIndex(({ sources }) => sources.some(({ app }) => app.urn === cursor)) : 0;
     const start = found < 0 ? results.length : found;
     const end = start + (pageSize ?? 24);
-    const data = results.slice(start, end).map<SearchAppsDto['data'][number]>(({ app, store, sources }) => ({
+    const data = results.slice(start, end).map<SearchAppsDto['data'][number]>(({ shown: { app, store, refusal }, sources }) => ({
       id: app.id,
       urn: app.urn,
       name: app.name,
@@ -292,11 +308,17 @@ export class MarketplaceService {
       deprecated: app.deprecated,
       created_at: app.created_at,
       supported_architectures: app.supported_architectures,
-      available: app.available,
+      available: app.available && (refusal === undefined || installed.has(app.urn)),
       ...(app.catalog_format !== undefined && { catalog_format: app.catalog_format }),
       ...(app.compatibility !== undefined && { compatibility: app.compatibility }),
+      ...(installed.has(app.urn) && { installed: true }),
       ...(sources.length > 1 && {
-        sources: sources.map(({ app: { urn }, store: name, refusal }) => ({ urn, store: name, ...(refusal !== undefined && { refusal }) })),
+        sources: sources.map((source) => ({
+          urn: source.app.urn,
+          store: source.store,
+          ...(installed.has(source.app.urn) && { installed: true }),
+          ...(source.refusal !== undefined && { refusal: source.refusal }),
+        })),
       }),
       ...(!storeId && lookalikes.has(app.urn) && { store }),
     }));
@@ -304,7 +326,7 @@ export class MarketplaceService {
     return {
       data,
       total: results.length,
-      nextCursor: results[end]?.app.urn ?? null,
+      nextCursor: results[end]?.shown.app.urn ?? null,
     };
   }
 

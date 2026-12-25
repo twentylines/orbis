@@ -53,8 +53,8 @@ export class AgentApi {
   get(route: string, values?: Record<string, unknown>, query?: Query) {
     return this.call('GET', apiPath(route, values, query));
   }
-  post(route: string, values?: Record<string, unknown>, body: unknown = {}) {
-    return this.call('POST', apiPath(route, values), body);
+  post(route: string, values?: Record<string, unknown>, body: unknown = {}, query?: Query) {
+    return this.call('POST', apiPath(route, values, query), body);
   }
   put(route: string, values: Record<string, unknown> | undefined, body: unknown) {
     return this.call('PUT', apiPath(route, values), body);

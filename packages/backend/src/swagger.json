@@ -2183,6 +2183,14 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "repository",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6646,6 +6654,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "repository": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7094,6 +7105,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "repository": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7430,6 +7444,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "repository": {
+                "type": "string"
               }
             },
             "required": [
@@ -7718,6 +7735,9 @@
                     "supported"
                   ]
                 },
+                "installed": {
+                  "type": "boolean"
+                },
                 "sources": {
                   "type": "array",
                   "items": {
@@ -7728,6 +7748,9 @@
                       },
                       "urn": {
                         "type": "string"
+                      },
+                      "installed": {
+                        "type": "boolean"
                       },
                       "refusal": {
                         "type": "string"

@@ -396,7 +396,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   return (
     <>
-      <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
+      <InstallDialog
+        isOpen={installDisclosure.isOpen}
+        onClose={installDisclosure.close}
+        info={info}
+        requireNew={app?.status !== 'missing'}
+        repository={metadata.repository}
+      />
       {cancelRequest && (
         <AppLifecycleDialog
           action="cancel-download"

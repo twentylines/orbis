@@ -41,12 +41,11 @@ function identity(app: CatalogueApp) {
   const website = address(app.website);
   const id = compact(app.id);
   return {
-    app,
     store: extractAppUrn(app.urn).appStoreId,
     id,
     name: compact(app.name),
     known: otherIds.get(id) ?? id,
-    author: compact(app.author ?? ''),
+    author: compact(address(app.author)?.owner || app.author || ''),
     project: source?.code && source.repository ? source : undefined,
     owner: source?.code ? `${source.host}/${source.owner}` : undefined,
     sites: [source, website].flatMap((entry) => (entry && !entry.code ? [entry.host] : [])),
@@ -54,68 +53,62 @@ function identity(app: CatalogueApp) {
 }
 type Identity = ReturnType<typeof identity>;
 
-const contains = (a: string, b: string) => Math.min(a.length, b.length) > 2 && (a.includes(b) || b.includes(a));
 const sameProject = (a: Identity, b: Identity) =>
   Boolean(a.project && b.project && a.owner === b.owner && a.project.repository === b.project.repository);
+const sameSite = (a: string, b: string) => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`);
 
-/** Whether two apps that share an id or a name also share anything about who makes them. */
-const related = (a: Identity, b: Identity) =>
+/** Whether both stores name the same maker: a code owner, a website or an author. */
+const agrees = (a: Identity, b: Identity) =>
   Boolean(a.owner && a.owner === b.owner) ||
-  contains(a.project?.repository ?? '', b.project?.repository ?? '') ||
-  a.sites.some((site) => b.sites.includes(site)) ||
-  contains(a.author, b.author);
+  a.sites.some((site) => b.sites.some((other) => sameSite(site, other))) ||
+  Boolean(a.author && a.author === b.author);
 
-/** How sure it is that two apps are the same. Zero leaves them apart. */
+/** A name like "Hoarder (Karakeep)" tells the other id itself. */
+const mentions = (a: Identity, b: Identity) => !a.id.includes(b.id) && a.name.includes(b.id);
+/** Without a pair of owners or a pair of websites, nothing speaks against two apps with one id and one name. */
+const comparable = (a: Identity, b: Identity) => Boolean((a.owner && b.owner) || (a.sites.length && b.sites.length));
+
+/** How sure it is that two apps are the same. Zero leaves them apart. Two results for one app do less harm than one for two apps. */
 function likeness(a: Identity, b: Identity) {
   const id = a.id === b.id;
   const name = a.name === b.name;
   const known = a.known === b.known && !id;
-  if (!id && !name && !known) return 0;
-  const traceable = Boolean((a.owner || a.sites.length) && (b.owner || b.sites.length));
-  const agreed = known || related(a, b) || (id && name ? !traceable : id ? contains(a.name, b.name) : contains(a.id, b.id));
-  if (!agreed) return 0;
+  if (a.store === b.store || (!id && !name && !known)) return 0;
+  const unopposed = id && name && !comparable(a, b);
+  if (!agrees(a, b) && !unopposed && !(known && (mentions(a, b) || mentions(b, a)))) return 0;
   return (sameProject(a, b) ? 8 : 0) + (name ? 4 : 0) + (known ? 2 : 0) + (id ? 1 : 0);
 }
 
 /**
- * Joins the apps of different stores that are the same app. Two apps of one store always stay apart, because that store
- * already tells them apart. Apps that look the same but cannot be joined safely are returned as `lookalikes`.
+ * Joins the apps of different stores that are the same app. Every app of a group must match every other one, and two apps
+ * of one store always stay apart. Apps with the same name that are not joined are returned as `lookalikes`.
  */
 export function groupSameApps<App extends CatalogueApp>(apps: App[]): { groups: App[][]; lookalikes: Set<AppUrn> } {
-  const entries = apps.map(identity);
-  const buckets = new Map<string, number[]>();
-  entries.forEach(({ known, name }, index) => {
-    for (const key of [`id ${known}`, `name ${name}`]) buckets.set(key, [...(buckets.get(key) ?? []), index]);
-  });
-
-  const pairs = new Map<string, { a: number; b: number; score: number }>();
-  for (const bucket of buckets.values()) {
-    for (const [position, a] of bucket.entries()) {
-      for (const b of bucket.slice(position + 1)) {
-        const [first, second] = [entries[a], entries[b]];
-        if (!first || !second || first.store === second.store) continue;
-        const score = likeness(first, second);
-        if (score) pairs.set(`${a} ${b}`, { a, b, score });
-      }
-    }
+  const entries = apps.map((app) => ({ app, ...identity(app) }));
+  const buckets = new Map<string, typeof entries>();
+  for (const entry of entries) {
+    for (const key of [`id ${entry.known}`, `name ${entry.name}`]) buckets.set(key, [...(buckets.get(key) ?? []), entry]);
   }
 
-  const groupOf = apps.map((app, index) => ({ members: [{ app, store: entries[index]?.store }] }));
-  for (const { a, b } of [...pairs.values()].sort((x, y) => y.score - x.score || x.a - y.a || x.b - y.b)) {
-    const [first, second] = [groupOf[a], groupOf[b]];
+  const pairs = [...buckets.values()]
+    .flatMap((bucket) => bucket.flatMap((a, index) => bucket.slice(index + 1).map((b) => ({ a, b, score: likeness(a, b) }))))
+    .filter(({ score }) => score)
+    .sort((x, y) => y.score - x.score);
+
+  const groupOf = new Map(entries.map((entry) => [entry, [entry]]));
+  for (const { a, b } of pairs) {
+    const [first, second] = [groupOf.get(a), groupOf.get(b)];
     if (!first || !second || first === second) continue;
-    if (first.members.some(({ store }) => second.members.some((member) => member.store === store))) continue;
-    first.members.push(...second.members);
-    groupOf.forEach((group, index) => {
-      if (group === second) groupOf[index] = first;
-    });
+    if (!first.every((one) => second.every((other) => likeness(one, other)))) continue;
+    first.push(...second);
+    for (const entry of second) groupOf.set(entry, first);
   }
 
   const lookalikes = new Set<AppUrn>();
   for (const [key, bucket] of buckets) {
-    if (!key.startsWith('name ') || new Set(bucket.map((index) => groupOf[index])).size < 2) continue;
-    if (new Set(bucket.map((index) => entries[index]?.store)).size < 2) continue;
-    for (const index of bucket) for (const { app } of groupOf[index]?.members ?? []) lookalikes.add(app.urn);
+    if (!key.startsWith('name ') || new Set(bucket.map(({ store }) => store)).size < 2) continue;
+    const groups = new Set(bucket.map((entry) => groupOf.get(entry)));
+    if (groups.size > 1) for (const group of groups) for (const { app } of group ?? []) lookalikes.add(app.urn);
   }
-  return { groups: [...new Set(groupOf)].map(({ members }) => members.map(({ app }) => app)), lookalikes };
+  return { groups: [...new Set(groupOf.values())].map((group) => group.map(({ app }) => app)), lookalikes };
 }

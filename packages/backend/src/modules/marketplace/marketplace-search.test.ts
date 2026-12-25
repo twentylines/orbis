@@ -10,7 +10,7 @@ const searchFixture = () =>
     { getConfig: () => ({ architecture: 'amd64', version: '4.10.1' }) } as ConfigurationService,
     {} as never,
     {} as never,
-    {} as never,
+    { getInstalledAppUrns: async () => [] } as never,
   );
 
 describe('marketplace search used by Store, global search and cluster installation', () => {
@@ -32,6 +32,7 @@ describe('marketplace search used by Store, global search and cluster installati
       id: 'zettel',
       urn: 'zettel:umbrel',
       name: 'Notes for Umbrel',
+      available: false,
       catalog_format: 'umbrel',
       compatibility: { supported: false, reasons: ['Unsupported'], requires_auth: true },
     };

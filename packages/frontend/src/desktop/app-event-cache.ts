@@ -3,6 +3,10 @@ const catalogueQueries = new Set(['searchApps', 'getAppSources']);
 const statusQueries = new Set(['getApp', 'getAppJob', 'appEmbeddingCheck']);
 const noUrns = new Set<string>();
 
+/** A failed installation can leave a stopped app behind, which the Store then shows as installed. */
+const catalogueEvents = new Set(['install_success', 'install_error', 'uninstall_success', 'update_success']);
+export const eventChangesCatalogue = (event: string) => catalogueEvents.has(event);
+
 export function appEventAffectsQuery(
   key: readonly unknown[],
   urns: ReadonlySet<string>,

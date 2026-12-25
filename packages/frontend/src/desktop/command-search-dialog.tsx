@@ -53,6 +53,8 @@ import { SearchPalette } from './command-search-palette';
 import type { SearchAppAction } from './command-search-app-action';
 import { SearchAppCommandControls } from './command-search-app-controls';
 import { createLazy } from '@/lib/lazy-component';
+import { storeLabel } from '@/modules/app/components/app-source/app-source';
+import { catalogueOffers } from '@/modules/app/helpers/catalogue-compatibility';
 const searchAppActionDialog = createLazy(
   () => import('./command-search-app-action'),
   (module) => module.default,
@@ -508,15 +510,13 @@ export function CommandSearchDialog({
   });
   const storeResults: SearchResult[] =
     query && !utilityQuery && debounced === query
-      ? (catalogue.data?.data ?? [])
-          .filter((info) => info.available)
-          .map((info) => ({
-            id: info.urn,
-            path: appPath(info.urn, true),
-            label: info.name,
-            detail: info.store ? `${info.store} · ${info.short_desc}` : info.short_desc,
-            icon: <AppLogo urn={info.urn} size={32} alt="" />,
-          }))
+      ? (catalogue.data?.data ?? []).filter(catalogueOffers).map((info) => ({
+          id: info.urn,
+          path: appPath(info.urn, true),
+          label: info.name,
+          detail: info.store ? `${storeLabel(info.store)} · ${info.short_desc}` : info.short_desc,
+          icon: <AppLogo urn={info.urn} size={32} alt="" />,
+        }))
       : [];
   const settingResults: SearchResult[] = matchedSettings.map((entry) => ({
     id: `setting-${entry.id}`,

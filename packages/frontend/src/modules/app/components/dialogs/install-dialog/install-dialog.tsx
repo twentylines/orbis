@@ -19,6 +19,7 @@ import { ClusterInstallDialog } from '@/desktop/cluster-install';
 import { useAppContext } from '@/context/app-context';
 import { catalogueInstallAllowed } from '../../../helpers/catalogue-compatibility';
 
+import { storeLabel } from '../../app-source/app-source';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import '../../app-form-confirm.css';
@@ -28,7 +29,10 @@ type IProps = {
   checking?: boolean;
   onClose: () => void;
   initialValues?: Record<string, unknown>;
+  /** Only an app whose files are missing may be installed over its saved entry. */
   requireNew?: boolean;
+  /** The store repository that this dialog shows, as the server named it. */
+  repository?: string;
 } & (
   | { info: AppInfo; anchor?: never; preview?: never }
   | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
@@ -53,8 +57,9 @@ export const InstallDialog: React.FC<IProps> = (props) => {
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew = true, repository }) => {
   const urn = preview ? preview.urn : info.urn;
+  const from = storeLabel(preview?.sources?.find((source) => source.urn === urn)?.store);
   const { t } = useTranslation();
   const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
@@ -85,7 +90,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
       toast.error('This app is unavailable for installation.');
       return;
     }
-    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), ...(requireNew && { query: { requireNew } }) });
+    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), query: { requireNew, repository } });
   };
   const content = info && (
     <>
@@ -138,7 +143,11 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
             <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info?.name ?? preview.name })}</DialogTitle>
           </DialogHeader>
           <DialogDescription>
-            {info ? `${t('APP_DETAILS_VERSION')} ${info.version}` : <span className="orbis-skeleton install-version-placeholder" />}
+            {info ? (
+              `${t('APP_DETAILS_VERSION')} ${info.version}${from ? ` from ${from}` : ''}`
+            ) : (
+              <span className="orbis-skeleton install-version-placeholder" />
+            )}
           </DialogDescription>
           <ActionConfirmationChoices
             cancelLabel={t('APP_ACTION_CANCEL')}

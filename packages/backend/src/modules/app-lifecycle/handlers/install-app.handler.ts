@@ -9,7 +9,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import type { App } from '@/core/database/drizzle/types';
 import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
-import { AppStoreRepository } from '@/modules/app-stores/app-store.repository';
+import { AppStoreRepository, appStoreIdentity } from '@/modules/app-stores/app-store.repository';
 import { appStoreLockKey } from '@/modules/app-stores/app-store-lock';
 import { ConflictException, HttpStatus, Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
@@ -35,7 +35,13 @@ import { AppStateHandler } from './app-state.handler';
 import type { HandlerResult, RequestOrigin } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
 
-export type InstallAppParams = RequestOrigin & { form: unknown; skipRun?: boolean; requireNew?: boolean };
+export type InstallAppParams = RequestOrigin & {
+  form: unknown;
+  skipRun?: boolean;
+  requireNew?: boolean;
+  /** The store repository that the person reviewed. A new installation from any other one is refused. */
+  repository?: string;
+};
 
 const sameReservation = (row: InstallAppReservation, app: InstallAppReservation) =>
   row.id === app.id && row.createdAt === app.createdAt && row.version === app.version;
@@ -85,7 +91,7 @@ export class InstallAppHandler {
       await this.forgetOrphan(appUrn);
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
-      const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
+      const createdApp = await this.reserveApp(appUrn, parsedForm, request, params);
       if (!createdApp) return await this.appState.start(appUrn, { requestId, ...origin });
 
       const finished = this.appEventsQueue
@@ -261,7 +267,7 @@ export class InstallAppHandler {
     appUrn: AppUrn,
     parsedForm: typeof appFormSchema.infer,
     request: Parameters<typeof reserveInstallRequest>[2],
-    requireNew = false,
+    { requireNew = false, repository }: Pick<InstallAppParams, 'requireNew' | 'repository'> = {},
   ): Promise<(App & { preserveExisting?: true }) | undefined> {
     const { appName, appStoreId } = extractAppUrn(appUrn);
     const release = await this.mutex.acquire(appStoreLockKey(appStoreId));
@@ -314,6 +320,9 @@ export class InstallAppHandler {
 
       const store = await this.appStoreRepository.getAppStoreBySlug(appStoreId);
       if (!store) throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
+      if (!store.enabled) throw new ConflictException('The store of this app is turned off. Turn the store on, then try again.');
+      if (repository !== undefined && repository !== appStoreIdentity(store))
+        throw new ConflictException('The store of this app was replaced by another one. Reload the page and look at the app again.');
       const { isVisibleOnGuestDashboard } = parsedForm;
 
       const appInfo = await this.marketplaceService.getAppInfoFromAppStoreOrInstalled(appUrn);
