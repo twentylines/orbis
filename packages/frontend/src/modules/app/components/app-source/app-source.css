@@ -3,17 +3,22 @@
   max-width: 100%;
   vertical-align: top;
 }
-.app-source .orbis-select-trigger.form-select {
+.app-source.app-source .orbis-select-trigger.form-select {
   gap: 4px;
+  width: max-content;
+  max-width: calc(100% + 16px);
   min-height: 0;
   padding: 6px;
-  margin: -6px;
-  border-color: transparent;
+  margin: -8px;
+  border: 2px solid transparent;
   background-color: transparent;
   box-shadow: none;
   color: inherit;
   font: inherit;
   letter-spacing: inherit;
+}
+.app-source.app-source .orbis-select-value {
+  text-box: normal;
 }
 .app-source .orbis-menu-chevron {
   width: 16px;
