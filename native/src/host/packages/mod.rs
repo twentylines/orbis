@@ -23,8 +23,9 @@ use crate::systemd::Units;
 use packagekit::PackageKit;
 
 const CHANGES: usize = 48 << 10;
-/// How many packages one review can hold.
+/// How many packages the page can list or select individually.
 const MOST: usize = 1000;
+const PLAN_BYTES: u64 = 8 << 20;
 const REVIEW: u64 = 15 * 60;
 const OUTPUT: u64 = 48 << 10;
 const RESTART: &str = "/run/orbis-package-reboot-required";
@@ -263,18 +264,30 @@ fn list(system: &System, manager: Manager) -> io::Result<Vec<Value>> {
     }
 }
 
-fn review(system: &System, names: &[&str]) -> io::Result<Checked> {
-    let manager = system.manager()?;
-    let all = list(system, manager)?;
-    let count = all.len();
-    let selected: Vec<Value> = all
-        .into_iter()
-        .filter(|row| row["ready"] == true && names.iter().any(|name| row["name"] == *name))
-        .collect();
-    let partial = manager == Manager::PackageKit && system.whole() && selected.len() != count;
-    if names.is_empty() || names.len() > MOST || selected.len() != names.len() || partial {
+fn select(mut rows: Vec<Value>, whole: bool, names: Option<&[&str]>) -> io::Result<Vec<Value>> {
+    let count = rows.len();
+    if let Some(names) = names {
+        let wanted: std::collections::HashSet<_> = names.iter().copied().collect();
+        rows.retain(|row| wanted.contains(row["name"].text()));
+        if names.len() > MOST || names.len() != rows.len() || wanted.len() != names.len() {
+            return Err(refuse("The available updates changed. Try again."));
+        }
+    } else if !whole {
+        return Err(refuse("Choose the packages to update on this server."));
+    }
+    if whole && rows.len() != count {
+        return Err(refuse("This system needs a full upgrade. Check for updates again."));
+    }
+    if rows.is_empty() || rows.iter().any(|row| row["ready"] != true) {
         return Err(refuse("The available updates changed. Try again."));
     }
+    Ok(rows)
+}
+
+fn review(system: &System, names: Option<&[&str]>) -> io::Result<Checked> {
+    let manager = system.manager()?;
+    let whole = manager == Manager::PackageKit && system.whole();
+    let selected = select(list(system, manager)?, whole, names)?;
     match manager {
         Manager::Apt => apt::review(selected, false),
         Manager::PackageKit => PackageKit::open(None)?.review("UpdatePackages", selected),
@@ -382,9 +395,16 @@ impl Packages {
     }
 
     fn read(&self, name: &str) -> Value {
-        crate::files::load(&self.state.join(name), 1 << 20)
-            .filter(Value::is_object)
-            .unwrap_or_default()
+        crate::files::load(
+            &self.state.join(name),
+            if name.starts_with("package-plan-") {
+                PLAN_BYTES
+            } else {
+                1 << 20
+            },
+        )
+        .filter(Value::is_object)
+        .unwrap_or_default()
     }
 
     fn write(&self, name: &str, value: &Value) -> io::Result<()> {
@@ -495,7 +515,7 @@ impl Packages {
         let result = system
             .manager()
             .and_then(|manager| Ok((manager, list(&system, manager)?)));
-        let (manager, mut rows) = match result {
+        let (manager, rows) = match result {
             Ok(found) => found,
             Err(error) => {
                 let mut out = json!({
@@ -507,16 +527,26 @@ impl Packages {
                 return out;
             }
         };
+        Self::inventory_for(&system, manager, rows)
+    }
+
+    fn inventory_for(system: &System, manager: Manager, mut rows: Vec<Value>) -> Value {
+        let native = manager == Manager::Apt;
+        let whole = !native && system.whole();
+        if whole && rows.iter().any(|row| row["ready"] != true) {
+            for row in &mut rows {
+                row["ready"] = false.into();
+            }
+        }
         rows.sort_by_cached_key(|row| {
             let name = row["name"].text().to_owned();
             (row["ready"] != true, row["security"] != true, name)
         });
         let (count, ready) = (rows.len(), rows.iter().filter(|row| row["ready"] == true).count());
         rows.truncate(MOST);
-        let native = manager == Manager::Apt;
         json!({
             "available": true, "manager": if native { "apt" } else { "packagekit" }, "readiness": "available",
-            "fullUpgradeOnly": !native && system.whole(), "operatingSystem": system.name,
+            "fullUpgradeOnly": whole, "operatingSystem": system.name,
             "checkedAt": sample::iso(SystemTime::now()), "indexesUpdatedAt": if native { apt::refreshed() } else { None },
             "rebootRequired": restart_needed(), "readyPackageCount": ready, "deferredPackageCount": count - ready,
             "packageCount": count, "truncated": count > MOST, "packages": rows,
@@ -569,18 +599,35 @@ impl Packages {
         let plan = json!({
             "id": id, "createdAt": at, "kind": kind, "selected": checked.selected, "operations": checked.operations,
         });
-        self.write(&format!("package-plan-{id}.json"), &plan)?;
+        let bytes = serde_json::to_vec(&plan)?;
+        if bytes.len() as u64 > PLAN_BYTES {
+            return Err(refuse(
+                "This update is too large to review in Orbis. Use the server’s package manager.",
+            ));
+        }
+        crate::files::replace(&self.state.join(format!("package-plan-{id}.json")), &bytes, 0o600)?;
         Ok(json!({
             "planId": id, "createdAt": at, "expiresAt": at + REVIEW as f64, "selected": plan["selected"],
             "operations": plan["operations"],
         }))
     }
 
-    pub fn review(&self, names: &Value) -> io::Result<Value> {
+    pub fn review(&self, body: &Value) -> io::Result<Value> {
         let _guard = self.guard();
         self.require_free()?;
-        let names: Vec<&str> = names.texts().collect();
-        self.plan(None, review(&System::read(), &names)?)
+        if body.as_object().is_none_or(|fields| fields.len() != 1) {
+            return Err(refuse("Choose one package review."));
+        }
+        let names = if body["fullUpgrade"] == true {
+            None
+        } else {
+            let names: Vec<&str> = body["names"].texts().collect();
+            if names.is_empty() || names.len() != body["names"].each().count() {
+                return Err(refuse("Choose the packages to update."));
+            }
+            Some(names)
+        };
+        self.plan(None, review(&System::read(), names.as_deref())?)
     }
 
     pub fn review_smart(&self) -> io::Result<Value> {
@@ -734,15 +781,18 @@ impl Packages {
             kind => {
                 let smart = kind == Some("smart-tools");
                 let plan = self.read(&format!("package-plan-{id}.json"));
-                let rows = plan["selected"].each();
-                let names: Vec<&str> = rows.filter_map(|row| row["name"].as_str()).collect();
                 let checked = if smart {
                     review_new(&system, SMART)
+                } else if system.whole() {
+                    review(&system, None)
                 } else {
-                    review(&system, &names)
+                    let names: Vec<&str> = plan["selected"].each().filter_map(|row| row["name"].as_str()).collect();
+                    review(&system, Some(&names))
                 }?;
                 // Never installs anything the owner did not see.
-                if plan["operations"] != Value::from(checked.operations.clone()) {
+                if plan["operations"].as_array() != Some(&checked.operations)
+                    || (system.whole() && plan["selected"].as_array() != Some(&checked.selected))
+                {
                     return Err(refuse(
                         "The available packages changed since the review. Review them again.",
                     ));
@@ -838,6 +888,48 @@ mod tests {
         ] {
             assert!(!System::parse(text).whole(), "{text}");
         }
+    }
+
+    #[test]
+    fn the_page_limit_does_not_split_a_whole_update_or_lose_the_saved_review() {
+        let system = System::parse("ID=opensuse-slowroll\nID_LIKE=\"opensuse suse opensuse-tumbleweed\"");
+        let count = MOST + 73;
+        let mut rows: Vec<_> = (0..count)
+            .map(|index| {
+                json!({
+                    "name": format!("package-{index}"), "ready": true, "candidateVersion": "2",
+                    "sources": [{ "origin": "repository".repeat(100) }],
+                })
+            })
+            .collect();
+        let shown = Packages::inventory_for(&system, Manager::PackageKit, rows.clone());
+        assert_eq!(shown["readyPackageCount"], count);
+        assert_eq!(shown["packages"].each().count(), MOST);
+        assert_eq!(shown["fullUpgradeOnly"], true);
+        assert_eq!(shown["truncated"], true);
+        let names: Vec<_> = shown["packages"].each().map(|row| row["name"].text()).collect();
+        assert!(select(rows.clone(), true, Some(&names)).is_err());
+        assert!(select(rows.clone(), false, None).is_err());
+        assert_eq!(select(rows.clone(), false, Some(&names[..2])).unwrap().len(), 2);
+        rows[count - 1]["ready"] = false.into();
+        let held = Packages::inventory_for(&system, Manager::PackageKit, rows.clone());
+        assert_eq!(held["readyPackageCount"], 0);
+        assert_eq!(held["deferredPackageCount"], count);
+        assert!(select(rows.clone(), true, None).is_err());
+        rows[count - 1]["ready"] = true.into();
+        let selected = select(rows, true, None).unwrap();
+        let operations = selected
+            .iter()
+            .map(|row| json!({ "name": row["name"], "action": "upgrade" }))
+            .collect();
+        let root = crate::fake::Folder::new("large-update");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = packages(&root, &FakeUnits::default());
+        let plan = packages.plan(None, Checked { selected, operations }).unwrap();
+        let id = plan["planId"].text();
+        assert!(root.join(format!("package-plan-{id}.json")).metadata().unwrap().len() > 1 << 20);
+        assert_eq!(packages.apply(id, None).unwrap()["state"], "queued");
+        assert_eq!(packages.job()["operationCount"], count);
     }
 
     #[test]

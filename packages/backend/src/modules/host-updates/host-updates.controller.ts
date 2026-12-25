@@ -254,10 +254,11 @@ export class HostUpdatesController {
   @Post('packages/plan')
   @HttpCode(200)
   packagePlan(@Body() body: Record<string, unknown>) {
-    if (!body || typeof body !== 'object' || Object.keys(body).length !== 1 || !('names' in body)) {
-      throw new BadRequestException('Choose host packages to review.');
+    if (isRecord(body) && Object.keys(body).length === 1) {
+      if (body.fullUpgrade === true) return this.hostUpdates.packagePlan('all');
+      if (Array.isArray(body.names)) return this.hostUpdates.packagePlan(body.names);
     }
-    return this.hostUpdates.packagePlan(body.names);
+    throw new BadRequestException('Choose host packages to review.');
   }
 
   @Post('packages/apply')

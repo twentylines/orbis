@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{CHANGES, Checked, MOST, refuse};
+use super::{CHANGES, Checked, refuse};
 use crate::host::dbus::{Body, Bus, Message};
 use crate::json::Json;
 
@@ -251,10 +251,14 @@ impl<'a> PackageKit<'a> {
         for one in &updates.packages {
             let name = one.name();
             // Some systems also list new dependencies here.
-            let Some(now) = installed.get(&name).filter(|_| known_name(&name)) else {
+            let Some(now) = installed.get(&name) else {
                 continue;
             };
-            let ready = !matches!(one.info, BLOCKED | UNTRUSTED | UNAVAILABLE);
+            let known = known_name(&name);
+            if !known && !full {
+                continue;
+            }
+            let ready = known && !matches!(one.info, BLOCKED | UNTRUSTED | UNAVAILABLE);
             let row = json!({
                 "name": name, "installedVersion": now, "candidateVersion": one.part(1), "packageId": one.id,
                 "downloadBytes": null, "security": one.info == SECURITY, "ready": ready,
@@ -262,14 +266,7 @@ impl<'a> PackageKit<'a> {
             });
             rows.insert(name, row);
         }
-        let mut rows: Vec<Value> = rows.into_values().collect();
-        // These systems break when only part of them is updated.
-        if full && (rows.len() > MOST || rows.iter().any(|row| row["ready"] != true)) {
-            for row in &mut rows {
-                row["ready"] = false.into();
-            }
-        }
-        Ok(rows)
+        Ok(rows.into_values().collect())
     }
 
     pub fn changes(&mut self, id: &str) -> io::Result<String> {
@@ -294,9 +291,9 @@ impl<'a> PackageKit<'a> {
         let mut missing: HashSet<&str> = selected.iter().filter_map(|row| row["packageId"].as_str()).collect();
         let mut operations = Vec::new();
         for one in &planned {
-            let updates = missing.remove(one.id.as_str());
             match one.info {
                 UPDATING | INSTALLING => {
+                    let updates = missing.remove(one.id.as_str());
                     let upgrade = one.info == UPDATING || (updates && method == "UpdatePackages");
                     operations.push(json!({
                         "name": one.name(), "candidateVersion": one.part(1), "packageId": one.id,

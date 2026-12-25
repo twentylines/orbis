@@ -329,6 +329,22 @@ describe('host update Unix socket transport', () => {
     });
   });
 
+  it('reviews the full set from the host without sending names, including reviews over one MiB', async () => {
+    const previous = packageReview;
+    const selected = Array.from({ length: 1100 }, (_, index) => ({ name: `pkg-${index}`, ready: true, sources: [{ origin: 'a'.repeat(980) }] }));
+    try {
+      packageReview = { ...previous, selected, operations: selected.map(({ name }) => ({ name, action: 'upgrade', candidateVersion: '2' })) };
+      expect((await service.packagePlan('all')).selected).toHaveLength(1100);
+      expect(requests.at(-1)).toEqual({ method: 'POST', path: '/v1/packages/plan', body: { fullUpgrade: true } });
+      for (const rows of [[], [selected[0], selected[0]], [{ name: 'held', ready: false }]]) {
+        packageReview = { ...previous, selected: rows };
+        await expect(service.packagePlan('all')).rejects.toThrow('invalid package review');
+      }
+    } finally {
+      packageReview = previous;
+    }
+  });
+
   it('adds the existing expiry contract for older package helpers', async () => {
     const plan = await service.packagePlan(['base-files:arm64']);
     expect(plan.createdAt).toBe(1_700_000_000);
