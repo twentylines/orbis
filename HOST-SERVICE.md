@@ -37,7 +37,9 @@ Open `/recovery/` on your Orbis address. It works while the dashboard is broken,
 
 Unlock it with the password of your operator account, and your two-factor code if you use one. From there you can restart, suspend, stop or start Orbis, stop an update or take back an interrupted one, switch to another version, reset or uninstall Orbis, and restart or turn off the server. Stopping an update brings back the version you had. Each of these only applies to the update you see: if another one began since, nothing happens and the page shows that one.
 
-A reset without the dashboard can keep or remove the accounts. If the database cannot be opened, it says what will be lost first and keeps the old one in the data folder. It ends a restore or backup that is running, and says so before you confirm. Erasing apps and their data needs the dashboard, because only it knows what belongs to each app.
+A reset without the dashboard can keep or remove the accounts. If the database cannot be opened, it says what will be lost first and keeps the old one in the data folder. Accounts that were removed still open Sentinel until the dashboard works without them. Erasing apps and their data needs the dashboard, because only it knows what belongs to each app.
+
+A reset or uninstall ends a restore, backup or installation that is running, and says so before you confirm. If anything else began since, nothing changes. During a restore you need the password from before it.
 
 If the proxy itself is down, Sentinel answers on the same ports until it is back.
 
