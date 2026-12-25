@@ -219,6 +219,7 @@ export class HostUpdatesService {
       | '/v1/packages/apply'
       | '/v1/packages/setup'
       | '/v1/packages/refresh'
+      | '/v1/orbis/power'
       | '/v1/restart'
       | '/v1/restart/plan'
       | '/v1/restart/apply'
@@ -283,6 +284,8 @@ export class HostUpdatesService {
       );
     });
     if (response.status < 200 || response.status >= 300) {
+      if (response.status === 404 && endpoint === '/v1/orbis/power')
+        throw new ServiceUnavailableException('Update the Orbis host service to enable power controls.');
       if (response.status === 404 && endpoint.startsWith('/v1/restart')) {
         throw new ServiceUnavailableException('Update the Orbis host service to enable server restarts.');
       }
@@ -419,6 +422,15 @@ export class HostUpdatesService {
       if (result.accepted === true) this.drives.invalidate();
       return result;
     });
+  }
+
+  async orbisPower(action: unknown) {
+    if (action !== 'suspend' && action !== 'restart' && action !== 'shutdown' && action !== 'poweroff')
+      throw new BadRequestException('Unknown power action.');
+    const receipt = await this.call<unknown>('/v1/orbis/power', { action });
+    if (!isRecord(receipt) || receipt.state !== 'accepted' || receipt.action !== action)
+      throw new ServiceUnavailableException('The host did not confirm acceptance. Check Orbis before trying again.');
+    return { state: 'accepted', action };
   }
 
   async restartStatus(): Promise<HostRestartStatus> {

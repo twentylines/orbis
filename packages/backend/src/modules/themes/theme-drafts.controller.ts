@@ -28,7 +28,7 @@ import { PackageProblem } from './theme-files';
 import { RefusedTheme } from './theme-store.service';
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { themeIdSchema } from './theme-schemas';
-import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
+import { ThemeAuthorGuard, ThemeManagerGuard, ThemeLocalGuard } from './themes.guard';
 
 const digest = type(SHA256);
 const approval = type({ digest, 'replace?': digest }).onUndeclaredKey('reject');
@@ -88,7 +88,7 @@ export class ThemeDraftsController {
   }
 
   @Post('drafts/:id/approve')
-  @UseGuards(ThemeManagerGuard)
+  @UseGuards(ThemeLocalGuard)
   approve(@Param('id') id: string, @Body() body: unknown) {
     const given = approval(body);
     if (given instanceof type.errors) throw new BadRequestException('Look at the draft again, then install it.');

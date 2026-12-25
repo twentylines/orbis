@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 /** Something an AI app may only do after a person allowed it for this one app. */
 export const AGENT_RIGHTS = ['publish-themes'] as const;
 export type AgentRight = (typeof AGENT_RIGHTS)[number];
-export type TicketAgent = { name: string; rights: readonly AgentRight[] };
+export type TicketAgent = { fullControl?: () => Promise<boolean>; name: string; rights: readonly AgentRight[] };
 type Grant = { userId: number; agent: TicketAgent; method: string; path: string; expires: number };
 
 const expiresInMs = 10_000;

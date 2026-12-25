@@ -138,15 +138,23 @@ export class AgentKeysService implements OnModuleDestroy {
     const secret = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (!secret || !token.test(secret)) return undefined;
     const digest = sha256Hex(secret);
+    const key = await this.activeKey(digest);
+    if (!key) return undefined;
+    const now = Date.now();
+    if (now - (key.lastUsedAt ?? 0) >= lastUsedStepMs)
+      void this.change((keys) => keys.map((item) => (item.id === key.id ? { ...item, lastUsedAt: now } : item))).catch((error) =>
+        this.logger.warn(`The last use of an AI app could not be noted: ${String(error)}`),
+      );
+    const fullControl = key.access === 'full' ? async () => (await this.activeKey(digest))?.access === 'full' : undefined;
+    return { userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [], fullControl };
+  }
+
+  private async activeKey(digest: string) {
     const now = Date.now();
     const key = (await this.read()).find((item) => item.digest === digest);
     if (!key || key.expiresAt <= now) return undefined;
     const user = await this.users.getUserById(key.userId);
     if (!user?.operator || accountBinding(user) !== key.account) return undefined;
-    if (now - (key.lastUsedAt ?? 0) >= lastUsedStepMs)
-      void this.change((keys) => keys.map((item) => (item.id === key.id ? { ...item, lastUsedAt: now } : item))).catch((error) =>
-        this.logger.warn(`The last use of an AI app could not be noted: ${String(error)}`),
-      );
-    return { userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [] };
+    return key;
   }
 }

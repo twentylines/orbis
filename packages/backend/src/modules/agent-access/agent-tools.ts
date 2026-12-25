@@ -5,6 +5,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
 import type { AgentRight } from './agent-tickets';
+import { fullTools } from './full-tools';
 import { themeTools } from './theme-tools';
 import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
 
@@ -370,15 +371,18 @@ export const agentTools: Record<string, Tool> = {
     access: 'manage',
     title: 'Save a widget as a draft',
     description:
-      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. To change a draft a person saved, read it with get_widget and pass its digest as replaces.',
+      'Saves a widget as a draft. It is not shown and reads no address until approved in Orbis or with install_widget. To change a draft a person saved, read it with get_widget and pass its digest as replaces.',
     input: { files: widgetFiles, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_widget' } },
     required: ['files'],
     run: async ({ files, replaces }, { api }) => {
       const saved = await api.post('/widgets/drafts', {}, { files, replaces });
-      return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
+      return isRecord(saved) && saved.saved
+        ? { ...saved, next: 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.' }
+        : saved;
     },
   },
   ...themeTools,
+  ...fullTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',

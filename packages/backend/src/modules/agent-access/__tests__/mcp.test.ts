@@ -1,3 +1,10 @@
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { OrbisPowerController } from '@/modules/host-updates/orbis-power.controller';
+import { HostUpdatesService } from '@/modules/host-updates/host-updates.service';
+import { ThemeLocalGuard } from '@/modules/themes/themes.guard';
+import { WidgetApproverGuard } from '@/modules/widgets/widgets.guard';
+import { fullTools } from '../full-tools';
 import fs from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -12,7 +19,7 @@ import { AuthService } from '@/modules/auth/auth.service';
 import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -41,6 +48,48 @@ const info = {
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Post('themes/drafts/:id/approve')
+  @UseGuards(ThemeLocalGuard)
+  approveTheme(@Param('id') id: string, @Body() body: unknown) {
+    received(id, body);
+    return { installed: true };
+  }
+
+  @Post('widgets/drafts/:id/approve')
+  @UseGuards(WidgetApproverGuard)
+  approveWidget(@Param('id') id: string, @Body() body: unknown) {
+    received(id, body);
+    return { approved: true, secret: 'hidden-value' };
+  }
+
+  @Put('widgets/places/:place')
+  layout(@Req() request: Request, @Param('place') place: string, @Body() body: unknown) {
+    received(place, request.headers['if-match'], body);
+    return { saved: true };
+  }
+
+  @Post('app-lifecycle/:urn/jobs/:requestId/cancel')
+  cancel(@Param('urn') urn: string, @Param('requestId') requestId: string) {
+    received(urn, requestId);
+    return { cancelled: true };
+  }
+
+  @Get('desktop-preferences')
+  preferences() {
+    return { serverName: 'Office', density: 'compact' };
+  }
+
+  @Get('desktop-preferences/onboarding')
+  onboarding() {
+    return { generation: 'first' };
+  }
+
+  @Put('desktop-preferences')
+  savePreferences(@Req() request: Request, @Body() body: unknown) {
+    received(request.headers['x-orbis-reset-generation'], body);
+    return body;
+  }
+
   @Get('apps/:urn')
   app() {
     return {
@@ -101,9 +150,11 @@ beforeEach(async () => {
     return fromPartial(user);
   });
   docker.getLogsSnapshot.mockResolvedValue({ text: 'ready\npassword=hunter2', truncated: false });
+  vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'host.sock'));
   const module = await Test.createTestingModule({
-    controllers: [McpController, AgentAccessController, DashboardRoutes],
+    controllers: [OrbisPowerController, McpController, AgentAccessController, DashboardRoutes],
     providers: [
+      { provide: HostUpdatesService, useValue: new HostUpdatesService(fromAny({}), fromAny({})) },
       AgentKeysService,
       McpService,
       I18nService,
@@ -136,6 +187,7 @@ afterEach(async () => {
   user.operator = true;
   await app.close();
   await fs.rm(folder, { recursive: true });
+  vi.unstubAllEnvs();
   vi.useRealTimers();
 });
 
@@ -312,4 +364,130 @@ it('lets a ticket open one route once', () => {
   expect(agentTickets.consume(ticket, 'GET', '/api/apps/a:b')).toBeUndefined();
   const next = agentTickets.issue(3, 'GET', '/api/apps/a:b', agent);
   expect(agentTickets.consume(next, 'GET', '/api/apps/a:b')).toEqual({ userId: 3, agent });
+});
+
+it('limits each external action to Full Control and never treats that as publishing permission', async () => {
+  for (const access of ['view', 'manage', 'full'] as const) {
+    const key = await connect(access);
+    const { result } = (await (await send(key, request('tools/list'))).json()) as { result: { tools: { name: string; description: string }[] } };
+    const names = result.tools.map((tool) => tool.name);
+    for (const name of Object.keys(fullTools)) expect(names.includes(name), name).toBe(access === 'full');
+    expect(names).not.toContain('publish_theme');
+    if (access !== 'full') {
+      for (const name of ['suspend_orbis', 'install_theme', 'install_widget', 'set_widget_layout'])
+        expect((await call(key, name)).text).toContain('may not use');
+    } else {
+      expect(result.tools.find((t) => t.name === 'suspend_orbis')?.description).toContain('MCP will disconnect');
+    }
+  }
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('queues only the confirmed action on the host socket and reports acceptance, rejection and old hosts', async () => {
+  const key = await connect('full');
+  const host = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const { action } = JSON.parse(text);
+    received(req.method, req.url, JSON.parse(text));
+    res.writeHead(response, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(response === 202 ? { state: 'accepted', action } : { error: 'Wait for the backup.' }));
+  });
+  let response = 202;
+  host.listen(path.join(folder, 'host.sock'));
+  await once(host, 'listening');
+  try {
+    const route = '/api/host-updates/orbis/power';
+    const direct = async (authorization: string) =>
+      fetch(`${base}/host-updates/orbis/power`, {
+        method: 'POST',
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'suspend' }),
+      });
+    expect((await direct(agentTickets.issue(user.id, 'POST', route, agent))).status).toBe(403);
+    expect((await call(key, 'suspend_orbis')).error).toBe(true);
+    expect((await call(key, 'suspend_orbis', { confirmation: 'Restart Orbis' })).error).toBe(true);
+    expect((await call(key, 'suspend_orbis', { confirmation: 'Suspend Orbis', action: 'poweroff' })).error).toBe(true);
+    expect(received).not.toHaveBeenCalled();
+    for (const [name, confirmation, action] of [
+      ['suspend_orbis', 'Suspend Orbis', 'suspend'],
+      ['restart_orbis', 'Restart Orbis', 'restart'],
+      ['shutdown_orbis', 'Shut down Orbis', 'shutdown'],
+      ['shutdown_server', 'Shut down the server', 'poweroff'],
+    ] as const) {
+      const result = await call(key, name, { confirmation });
+      expect(JSON.parse(result.text)).toMatchObject({ state: 'accepted', action, warning: expect.stringContaining('MCP will disconnect') });
+      expect(received).toHaveBeenLastCalledWith('POST', '/v1/orbis/power', { action });
+    }
+    response = 409;
+    expect(await call(key, 'suspend_orbis', { confirmation: 'Suspend Orbis' })).toMatchObject({
+      error: true,
+      text: expect.stringContaining('Wait for the backup.'),
+    });
+    response = 404;
+    expect((await call(key, 'restart_orbis', { confirmation: 'Restart Orbis' })).text).toContain('Update the Orbis host service');
+  } finally {
+    host.close();
+    await once(host, 'close');
+  }
+});
+
+it('binds local approvals to a reviewed digest and layout writes to their revision', async () => {
+  const key = await connect('full');
+  const digest = 'a'.repeat(64);
+  const replace = 'b'.repeat(64);
+  expect((await call(key, 'install_theme', { id: 'hills', digest: 'old' })).error).toBe(true);
+  expect((await call(key, 'install_widget', { id: '../hills', digest })).error).toBe(true);
+  expect(received).not.toHaveBeenCalled();
+  expect((await call(key, 'install_theme', { id: 'hills', digest, replace })).error).toBe(false);
+  expect(received).toHaveBeenLastCalledWith('hills', { digest, replace });
+  const widget = await call(key, 'install_widget', { id: 'rate', digest, app: 'demo:store', place: 'a' });
+  expect(JSON.parse(widget.text)).toEqual({ approved: true, secret: '[hidden]' });
+  expect(received).toHaveBeenLastCalledWith('rate', { digest, app: 'demo:store', place: 'a' });
+  const layout = { widgets: [] };
+  const revision = 'f'.repeat(32);
+  expect((await call(key, 'set_widget_layout', { place: 'home', revision: '*', layout })).error).toBe(true);
+  expect((await call(key, 'set_widget_layout', { place: 'home', revision, layout })).error).toBe(false);
+  expect(received).toHaveBeenLastCalledWith('home', revision, layout);
+});
+
+it('only executes listed actions with the matching confirmation, parameters and method', async () => {
+  const key = await connect('full');
+  const listed = JSON.parse((await call(key, 'list_orbis_actions', { search: 'cancel app' })).text);
+  expect(listed).toEqual([expect.objectContaining({ action: 'cancel_app_job', confirmationRequired: true, params: ['urn', 'requestId'] })]);
+  const params = { urn: 'demo:store', requestId: 'job-1' };
+  const action = 'cancel_app_job';
+  for (const input of [
+    { action, params },
+    { action, params, confirmation: 'stop_all_apps' },
+    { action, params: { ...params, urn: '../auth' }, confirmation: action },
+    { action, params, confirmation: action, body: { extra: true } },
+    { action, params, confirmation: action, query: { extra: 'test' } },
+    { action: '__proto__' },
+    { action: 'POST /auth' },
+    { action: 'shutdown_server' },
+  ])
+    expect((await call(key, 'run_orbis_action', input)).error).toBe(true);
+  expect(received).not.toHaveBeenCalled();
+  expect((await call(key, 'run_orbis_action', { action, params, confirmation: action })).error).toBe(false);
+  expect(received).toHaveBeenCalledExactlyOnceWith('demo:store', 'job-1');
+});
+
+it('keeps desktop changes tied to the loaded preferences and reset generation', async () => {
+  const key = await connect('full');
+  const { preferences, revision } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
+  preferences.density = 'comfortable';
+  expect((await call(key, 'save_desktop_preferences', { preferences, revision: '0'.repeat(32) })).error).toBe(true);
+  expect(received).not.toHaveBeenCalled();
+  expect((await call(key, 'save_desktop_preferences', { preferences, revision })).error).toBe(false);
+  expect(received).toHaveBeenCalledExactlyOnceWith('first', preferences);
+});
+
+it('rechecks the connection when a store download ends', async () => {
+  const { key, id } = await keys.create(user, 'Store client', 'full', 30);
+  const verified = await keys.verify(`Bearer ${key}`);
+  expect(await verified?.fullControl?.()).toBe(true);
+  await keys.remove(user.id, id);
+  expect(await verified?.fullControl?.()).toBe(false);
+  expect((await keys.verify(`Bearer ${await connect('manage')}`))?.fullControl).toBeUndefined();
 });
