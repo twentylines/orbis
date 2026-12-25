@@ -28,6 +28,11 @@ const labels: Record<DriveHealthState, string> = {
   unavailable: 'Unavailable',
   sleeping: 'Sleeping',
 };
+const healthLevel: Partial<Record<DriveHealthState, { 'data-level': string }>> = {
+  passed: { 'data-level': 'success' },
+  warning: { 'data-level': 'warning' },
+  failed: { 'data-level': 'error' },
+};
 const reading = (value: number | null, unit = '') => (value === null ? 'Not reported' : `${value.toLocaleString()}${unit}`);
 const temperature = (value: number | null) => reading(value, ' °C');
 
@@ -35,11 +40,13 @@ function DriveTable({ label, headings, children }: { label: string; headings: st
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: This bounded table region needs native keyboard scrolling.
     <section className="drive-health-table-scroll" tabIndex={0} aria-label={label}>
-      <table>
-        <thead>
+      <table part="table">
+        <thead part="table.head">
           <tr>
             {headings.map((heading) => (
-              <th key={heading}>{heading}</th>
+              <th part="table.cell" key={heading}>
+                {heading}
+              </th>
             ))}
           </tr>
         </thead>
@@ -51,13 +58,13 @@ function DriveTable({ label, headings, children }: { label: string; headings: st
 
 function DriveMetrics({ values }: { values: [label: string, value: string][] }) {
   return (
-    <dl className="drive-health-metrics">
+    <dl part="facts" className="drive-health-metrics">
       {values
         .filter(([, value]) => value !== 'Not reported')
         .map(([label, value]) => (
           <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dt part="facts.name">{label}</dt>
+            <dd part="facts.value">{value}</dd>
           </div>
         ))}
     </dl>
@@ -66,14 +73,16 @@ function DriveMetrics({ values }: { values: [label: string, value: string][] }) 
 
 function DriveTestLog({ tests }: { tests: DriveHealth['tests'] }) {
   return (
-    <ul className="drive-health-test-log drive-health-self-test-log">
+    <ul part="list" className="drive-health-test-log drive-health-self-test-log">
       {tests.map((entry, index) => (
-        <li key={`${entry.type}-${entry.hours}-${index}`}>
+        <li part="list.item" key={`${entry.type}-${entry.hours}-${index}`}>
           <span className="drive-health-test-copy">
-            <span>{entry.type}</span>
-            <strong data-failed={entry.passed === false}>{entry.status}</strong>
+            <span part="list.item.label">{entry.type}</span>
+            <strong part="list.item.detail" data-failed={entry.passed === false}>
+              {entry.status}
+            </strong>
           </span>
-          <span className="drive-health-test-age">
+          <span part="list.item.detail" className="drive-health-test-age">
             <span>Power-on time</span>
             <span>{reading(entry.hours, ' h')}</span>
           </span>
@@ -153,27 +162,37 @@ export function DriveHealthView() {
   };
   return (
     <OrbisMotionConfig>
-      <section className="drive-health" aria-labelledby="drive-health-title" tabIndex={-1} data-dialog-focus-fallback>
+      <section part="section" className="drive-health" aria-labelledby="drive-health-title" tabIndex={-1} data-dialog-focus-fallback>
         <header className="drive-health-heading">
           <div>
-            <h2 id="drive-health-title">
+            <h2 part="section.title" id="drive-health-title">
               <IconDatabase size={22} aria-hidden="true" />
               <span className="orbis-control-label">Drive health</span>
             </h2>
             <p>Physical disks · SMART, NVMe and memory cards</p>
           </div>
-          <button type="button" className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
-            <IconRefresh size={18} aria-hidden="true" />
-            <span className="orbis-control-label">Refresh</span>
+          <button part="button" type="button" className="btn" onClick={() => void query.refetch()} disabled={query.isFetching}>
+            <IconRefresh part="button.icon" size={18} aria-hidden="true" />
+            <span part="button.label" className="orbis-control-label">
+              Refresh
+            </span>
           </button>
         </header>
-        {query.isPending ? <output>Reading drive health…</output> : null}
+        {query.isPending ? (
+          <output part="status" data-status="busy">
+            Reading drive health…
+          </output>
+        ) : null}
         {query.isError ? (
-          <p role="alert" className="workspace-message">
+          <p part="notice" data-level="error" role="alert" className="workspace-message">
             Drive health could not be loaded. Try refreshing.
           </p>
         ) : null}
-        {query.data?.available === false && !query.data.toolsMissing ? <output className="workspace-message">{query.data.reason}</output> : null}
+        {query.data?.available === false && !query.data.toolsMissing ? (
+          <output part="notice" data-level="warning" className="workspace-message">
+            {query.data.reason}
+          </output>
+        ) : null}
         {user?.operator && query.data?.available === false ? (
           <SmartToolsInstaller
             key={path}
@@ -188,14 +207,15 @@ export function DriveHealthView() {
             <div className="drive-health-toolbar">
               <SelectionGroup as="fieldset" className="drive-health-filter">
                 <legend className="visually-hidden">Show drives</legend>
-                <button type="button" aria-pressed={!attention} onClick={() => setAttention(false)}>
+                <button part="button" type="button" aria-pressed={!attention} onClick={() => setAttention(false)}>
                   All drives <span>{data.drives.length}</span>
                 </button>
-                <button type="button" aria-pressed={attention} onClick={() => setAttention(true)}>
+                <button part="button" type="button" aria-pressed={attention} onClick={() => setAttention(true)}>
                   Needs attention <span>{needingAttention.length}</span>
                 </button>
               </SelectionGroup>
               <input
+                part="field"
                 type="search"
                 className="form-control"
                 aria-label="Find a drive"
@@ -209,24 +229,32 @@ export function DriveHealthView() {
               {new Date(data.sampledAt).toLocaleTimeString()}. Checks respect standby when the device supports power detection.
             </p>
             {data.limited ? (
-              <p className="workspace-message">Some drives aren’t reporting their health. Orbis will check again automatically.</p>
+              <p part="notice" data-level="warning" className="workspace-message">
+                Some drives aren’t reporting their health. Orbis will check again automatically.
+              </p>
             ) : null}
-            {data.historyAvailable ? null : <p className="workspace-message">Drive history could not be saved. Current readings remain available.</p>}
+            {data.historyAvailable ? null : (
+              <p part="notice" data-level="warning" className="workspace-message">
+                Drive history could not be saved. Current readings remain available.
+              </p>
+            )}
             {drives.length ? (
               <div className="drive-health-layout">
-                <section className="drive-health-list" aria-label="Physical drives">
+                <section part="list" className="drive-health-list" aria-label="Physical drives">
                   {drives.map((drive) => (
                     <button
+                      part="list.item"
+                      {...(drive.health === 'failed' ? { 'data-status': 'failed' } : undefined)}
                       type="button"
                       key={drive.id}
                       className="drive-health-device"
                       aria-pressed={active?.id === drive.id}
                       onClick={() => setSelected(drive.id)}
                     >
-                      <IconDatabase size={24} aria-hidden="true" />
+                      <IconDatabase part="list.item.icon" size={24} aria-hidden="true" />
                       <span className="drive-health-device-copy">
-                        <strong>{drive.model}</strong>
-                        <span className="drive-health-device-identity">
+                        <strong part="list.item.label">{drive.model}</strong>
+                        <span part="list.item.detail" className="drive-health-device-identity">
                           {drive.model !== drive.device ? (
                             <span className="drive-health-device-path">{drive.device}</span>
                           ) : (
@@ -235,11 +263,11 @@ export function DriveHealthView() {
                           <span>{drive.capacityBytes === null ? 'Capacity unavailable' : formatBytes(drive.capacityBytes)}</span>
                         </span>
                         <span className="drive-health-device-values">
-                          <span className="drive-health-state" data-health={drive.health}>
+                          <span part="status" {...healthLevel[drive.health]} className="drive-health-state" data-health={drive.health}>
                             {drive.health === 'passed' ? (
-                              <IconCheck size={14} aria-hidden="true" />
+                              <IconCheck part="status.icon" size={14} aria-hidden="true" />
                             ) : drive.health === 'failed' || drive.health === 'warning' ? (
-                              <IconAlertTriangle size={14} aria-hidden="true" />
+                              <IconAlertTriangle part="status.icon" size={14} aria-hidden="true" />
                             ) : null}
                             {labels[drive.health]}
                           </span>
@@ -253,6 +281,7 @@ export function DriveHealthView() {
                   {active ? (
                     <motion.article
                       key={active.id}
+                      part="page.detail"
                       className="drive-health-detail"
                       initial={{ opacity: 0, y: reduced ? 0 : 6 }}
                       animate={{ opacity: 1, y: 0 }}
@@ -262,21 +291,23 @@ export function DriveHealthView() {
                     >
                       <header>
                         <div>
-                          <h3>{active.model}</h3>
+                          <h3 part="section.title">{active.model}</h3>
                           <p>
                             {active.protocol}
                             {active.model === active.device ? '' : ` · ${active.device}`}
                             {active.firmware ? ` · Firmware ${active.firmware}` : ''}
                           </p>
                         </div>
-                        <span className="drive-health-state" data-health={active.health}>
+                        <span part="status" {...healthLevel[active.health]} className="drive-health-state" data-health={active.health}>
                           {labels[active.health]}
                         </span>
                       </header>
                       {active.reasons.length ? (
-                        <ul className="drive-health-reasons">
+                        <ul part="list" className="drive-health-reasons">
                           {active.reasons.map((reason) => (
-                            <li key={reason}>{reason}</li>
+                            <li part="list.item" key={reason}>
+                              {reason}
+                            </li>
                           ))}
                         </ul>
                       ) : active.health === 'passed' ? (
@@ -309,8 +340,8 @@ export function DriveHealthView() {
                         ]}
                       />
                       {active.selfTest.supported || active.selfTest.running || active.tests.length ? (
-                        <section className="drive-health-tests" aria-label="Drive self-tests">
-                          <h4>Self-tests</h4>
+                        <section part="section" className="drive-health-tests" aria-label="Drive self-tests">
+                          <h4 part="section.title">Self-tests</h4>
                           {active.selfTest.running || pendingTest ? (
                             <div className="drive-test-progress">
                               <output>
@@ -336,15 +367,21 @@ export function DriveHealthView() {
                           {pendingTest ? null : active.selfTest.supported && user?.operator ? (
                             <div className="drive-health-actions">
                               {active.selfTest.running ? (
-                                <button className="btn" type="button" onClick={() => requestTest(active, 'abort')}>
+                                <button part="button" className="btn" type="button" onClick={() => requestTest(active, 'abort')}>
                                   Stop test
                                 </button>
                               ) : (
                                 <>
-                                  <button className="btn" type="button" disabled={delayed} onClick={() => requestTest(active, 'short')}>
+                                  <button part="button" className="btn" type="button" disabled={delayed} onClick={() => requestTest(active, 'short')}>
                                     Short test{active.selfTest.shortMinutes ? ` · ~${active.selfTest.shortMinutes} min` : ''}
                                   </button>
-                                  <button className="btn" type="button" disabled={delayed} onClick={() => requestTest(active, 'extended')}>
+                                  <button
+                                    part="button"
+                                    className="btn"
+                                    type="button"
+                                    disabled={delayed}
+                                    onClick={() => requestTest(active, 'extended')}
+                                  >
                                     Extended test{active.selfTest.extendedMinutes ? ` · ~${active.selfTest.extendedMinutes} min` : ''}
                                   </button>
                                 </>
@@ -358,14 +395,16 @@ export function DriveHealthView() {
                           ) : null}
                           {active.tests.length ? (
                             <>
-                              <h5 className="drive-health-latest-test">Latest result</h5>
+                              <h5 part="section.title" className="drive-health-latest-test">
+                                Latest result
+                              </h5>
                               <DriveTestLog tests={active.tests.slice(0, 1)} />
                               {active.tests.length > 1 ? (
                                 <Accordion.Root type="single" collapsible className="drive-health-test-history" data-reduced-motion={reduced}>
                                   <Accordion.Item value="history">
                                     <Accordion.Header className="drive-health-test-history-heading" asChild>
                                       <h5>
-                                        <Accordion.Trigger className="drive-health-test-history-toggle">
+                                        <Accordion.Trigger part="button" className="drive-health-test-history-toggle">
                                           <span>Earlier results · {active.tests.length - 1}</span>
                                           <DisclosureIndicator />
                                         </Accordion.Trigger>
@@ -379,13 +418,13 @@ export function DriveHealthView() {
                               ) : null}
                             </>
                           ) : (
-                            <p>No self-test results reported.</p>
+                            <p part="empty">No self-test results reported.</p>
                           )}
                         </section>
                       ) : null}
                       {[active.errorCount, active.unsafeShutdowns, active.bytesRead, active.bytesWritten].some((value) => value !== null) ? (
-                        <details className="drive-health-disclosure">
-                          <summary>More drive statistics</summary>
+                        <details part="section" className="drive-health-disclosure">
+                          <summary part="section.title">More drive statistics</summary>
                           <DriveMetrics
                             values={[
                               ['Error log entries', reading(active.errorCount)],
@@ -397,27 +436,27 @@ export function DriveHealthView() {
                         </details>
                       ) : null}
                       {active.errors.length || active.errorCount !== null ? (
-                        <details className="drive-health-disclosure">
-                          <summary>
+                        <details part="section" className="drive-health-disclosure">
+                          <summary part="section.title">
                             Device error log · {active.errorCount === null ? 'count unavailable' : active.errorCount.toLocaleString()}
                           </summary>
                           <p>Entries can describe past command errors. Review them alongside current SMART warnings.</p>
                           {active.errors.length ? (
-                            <ul className="drive-health-test-log">
+                            <ul part="list" className="drive-health-test-log">
                               {active.errors.map((error, index) => (
-                                <li key={`${error.summary}-${index}`}>
+                                <li part="list.item" key={`${error.summary}-${index}`}>
                                   <span>{error.summary}</span>
                                   <span>{reading(error.hours, ' h')}</span>
                                 </li>
                               ))}
                             </ul>
                           ) : (
-                            <p>No detailed error entries reported.</p>
+                            <p part="empty">No detailed error entries reported.</p>
                           )}
                         </details>
                       ) : null}
-                      <details className="drive-health-disclosure">
-                        <summary>Health history · last 7 days</summary>
+                      <details part="section" className="drive-health-disclosure">
+                        <summary part="section.title">Health history · last 7 days</summary>
                         <p>
                           Hourly peak values and the most severe health state are retained while Drive health is open. Idle periods have no samples.
                         </p>
@@ -427,34 +466,34 @@ export function DriveHealthView() {
                             headings={['Recorded', 'Health', 'Temperature', 'Wear', 'Pending sectors', 'Media errors']}
                           >
                             {[...active.history].reverse().map((point) => (
-                              <tr key={point.at}>
-                                <td>{new Date(point.at).toLocaleString()}</td>
-                                <td>{labels[point.health]}</td>
-                                <td>{temperature(point.temperature)}</td>
-                                <td>{reading(point.percentageUsed, '%')}</td>
-                                <td>{reading(point.pendingSectors)}</td>
-                                <td>{reading(point.mediaErrors)}</td>
+                              <tr part="row" key={point.at}>
+                                <td part="table.cell">{new Date(point.at).toLocaleString()}</td>
+                                <td part="table.cell">{labels[point.health]}</td>
+                                <td part="table.cell">{temperature(point.temperature)}</td>
+                                <td part="table.cell">{reading(point.percentageUsed, '%')}</td>
+                                <td part="table.cell">{reading(point.pendingSectors)}</td>
+                                <td part="table.cell">{reading(point.mediaErrors)}</td>
                               </tr>
                             ))}
                           </DriveTable>
                         ) : (
-                          <p>No history has been recorded for this drive yet.</p>
+                          <p part="empty">No history has been recorded for this drive yet.</p>
                         )}
                       </details>
                       {active.attributes.length ? (
-                        <details className="drive-health-disclosure">
-                          <summary>SMART attributes · {active.attributes.length}</summary>
+                        <details part="section" className="drive-health-disclosure">
+                          <summary part="section.title">SMART attributes · {active.attributes.length}</summary>
                           <p>Names and raw units are supplied by the manufacturer. Raw values are not comparable across models.</p>
                           <DriveTable label="SMART attributes" headings={['Attribute', 'Value', 'Worst', 'Threshold', 'Raw']}>
                             {active.attributes.map((attribute) => (
-                              <tr key={attribute.id} data-failed={attribute.failing}>
-                                <td>
+                              <tr part="row" key={attribute.id} data-failed={attribute.failing}>
+                                <td part="table.cell">
                                   {attribute.id} · {attribute.name.replaceAll('_', ' ')}
                                 </td>
-                                <td>{reading(attribute.value)}</td>
-                                <td>{reading(attribute.worst)}</td>
-                                <td>{reading(attribute.threshold)}</td>
-                                <td>{attribute.raw}</td>
+                                <td part="table.cell">{reading(attribute.value)}</td>
+                                <td part="table.cell">{reading(attribute.worst)}</td>
+                                <td part="table.cell">{reading(attribute.threshold)}</td>
+                                <td part="table.cell">{attribute.raw}</td>
                               </tr>
                             ))}
                           </DriveTable>
@@ -465,7 +504,7 @@ export function DriveHealthView() {
                 </AnimatePresence>
               </div>
             ) : (
-              <p>{search || attention ? 'No drives match this filter.' : 'No supported physical disks were reported by the host.'}</p>
+              <p part="empty">{search || attention ? 'No drives match this filter.' : 'No supported physical disks were reported by the host.'}</p>
             )}
           </>
         ) : null}
@@ -494,7 +533,7 @@ export function DriveHealthView() {
                   : 'The disk stays online. A test can slow disk access and can wake a sleeping drive. Keep a current backup of important data.'}
               </p>
               {test.isError ? (
-                <p role="alert" className="drive-health-command-error">
+                <p part="notice" data-level="error" role="alert" className="drive-health-command-error">
                   <IconAlertTriangle size={18} aria-hidden="true" />
                   <span>{test.error.message}</span>
                 </p>
@@ -506,10 +545,11 @@ export function DriveHealthView() {
               ) : null}
             </DialogDescription>
             <DialogFooter>
-              <button type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
+              <button part="button" type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
                 Cancel
               </button>
               <button
+                part="button"
                 ref={retry}
                 type="button"
                 className="btn btn-primary"

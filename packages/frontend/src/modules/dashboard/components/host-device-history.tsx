@@ -40,8 +40,10 @@ function HostDeviceLiveCharts({ host, selected }: { host?: HostTelemetry; select
   ]);
 
   return (
-    <section className="host-history-live" aria-label="Device activity">
-      <h3 className="monitor-chart-subtitle">Device activity</h3>
+    <section part="section" className="host-history-live" aria-label="Device activity">
+      <h3 part="section.title" className="monitor-chart-subtitle">
+        Device activity
+      </h3>
       <p className="monitor-processor-caption">Last 60 seconds · gaps mean missing readings.</p>
       <div className="monitor-live-chart-grid">
         <LiveMetricChart label={selected.kind === 'disk' ? 'Read' : 'Download'} samples={samples} unit="rate" />
@@ -64,6 +66,7 @@ export function HistoryHelp({ label, children }: { label: string; children: Reac
   return (
     <>
       <button
+        part="button"
         className="monitor-history-help"
         type="button"
         aria-label={label}
@@ -165,9 +168,11 @@ export function DeviceHistoryWorkspace({
       {open ? (
         <div data-device-page="forward">
           {docked ? null : (
-            <button type="button" className="btn btn-secondary monitor-device-back" ref={back} onClick={() => setPage('return')}>
-              <IconArrowLeft size={18} aria-hidden="true" />
-              <span className="orbis-control-label">Back to devices</span>
+            <button part="button" type="button" className="btn btn-secondary monitor-device-back" ref={back} onClick={() => setPage('return')}>
+              <IconArrowLeft part="button.icon" size={18} aria-hidden="true" />
+              <span part="button.label" className="orbis-control-label">
+                Back to devices
+              </span>
             </button>
           )}
           <HostDeviceHistoryView device={device} range={range} onDevice={setDevice} onRange={setRange} heading={heading} host={host} />
@@ -252,9 +257,9 @@ function HostDeviceHistoryView({
         ] as const);
 
   return (
-    <section className="host-device-history" id="device-history" aria-labelledby="host-device-history-title" aria-busy={loading}>
+    <section part="section" className="host-device-history" id="device-history" aria-labelledby="host-device-history-title" aria-busy={loading}>
       <header className="host-history-heading">
-        <h2 id="host-device-history-title" tabIndex={-1} ref={heading} data-page-focus-align="managed">
+        <h2 part="section.title" id="host-device-history-title" tabIndex={-1} ref={heading} data-page-focus-align="managed">
           Device history
         </h2>
         <HistoryHelp label="About device history">
@@ -299,43 +304,51 @@ function HostDeviceHistoryView({
       </div>
       {selected ? <HostDeviceLiveCharts key={`${basePath}:${selectedKey}`} host={host} selected={selected} /> : null}
       <div className="host-history-controls host-history-recorded">
-        <h3 className="monitor-chart-subtitle">Recorded history</h3>
+        <h3 part="section.title" className="monitor-chart-subtitle">
+          Recorded history
+        </h3>
         <SelectionGroup as="fieldset" className="monitor-history-ranges host-history-ranges">
           <legend className="visually-hidden">Device history time range</legend>
           {ranges.map(([value, label]) => (
-            <button type="button" key={value} aria-pressed={range === value} onClick={() => onRange(value)}>
-              <span className="orbis-control-label">{label}</span>
+            <button part="button" type="button" key={value} aria-pressed={range === value} onClick={() => onRange(value)}>
+              <span part="button.label" className="orbis-control-label">
+                {label}
+              </span>
             </button>
           ))}
         </SelectionGroup>
       </div>
       {query.isError ? (
-        <div className="host-history-notice" role="alert">
-          <p>Device history could not be refreshed. Previous samples may be stale.</p>
+        <div part="notice" data-level="error" className="host-history-notice" role="alert">
+          <p part="notice.text">Device history could not be refreshed. Previous samples may be stale.</p>
           {retry}
         </div>
       ) : null}
-      {loading && !selected ? <output>Loading device history…</output> : null}
+      {loading && !selected ? (
+        <output part="status" data-status="busy">
+          Loading device history…
+        </output>
+      ) : null}
       {data || selected ? (
         <>
           {data?.reason ? (
-            <output className="host-history-notice" data-stale={!data.collectorAvailable}>
+            <output part="notice" data-level="warning" className="host-history-notice" data-stale={!data.collectorAvailable}>
               {data.reason}
             </output>
           ) : null}
           {data?.storage === 'unavailable' ? (
-            <p className="host-history-notice" role="alert">
+            <p part="notice" data-level="error" className="host-history-notice" role="alert">
               Device history storage is unavailable. Unsaved readings may be lost on restart.
             </p>
           ) : null}
           {data && data.unidentifiedDevices > 0 ? (
-            <p className="host-history-coverage">
+            <p part="notice" className="host-history-coverage">
               {data.unidentifiedDevices} {data.unidentifiedDevices === 1 ? 'device lacks' : 'devices lack'} a stable history identity. Update the
               Orbis host service to record those devices.
             </p>
           ) : null}
           {data && (data.omittedDevices > 0 || data.evictedDevices > 0) ? (
-            <p className="host-history-coverage">
+            <p part="notice" className="host-history-coverage">
               {data.omittedDevices > 0 ? `${data.omittedDevices} additional devices were not collected. ` : ''}
               {data.evictedDevices > 0 ? `${data.evictedDevices} older device records were removed to keep history within its 64-device limit.` : ''}
             </p>
@@ -361,9 +374,9 @@ function HostDeviceHistoryView({
                   const chart = plots?.[field];
                   const latest = chart?.points.at(-1)?.value.average ?? null;
                   return (
-                    <section className="host-history-chart" key={field} aria-label={`${label} history`}>
+                    <section part="section" className="host-history-chart" key={field} aria-label={`${label} history`}>
                       <header>
-                        <h3>{label}</h3>
+                        <h3 part="section.title">{label}</h3>
                         <output>{loading ? 'Loading…' : formatPlotValue(latest, unit)}</output>
                       </header>
                       <MetricPlot
@@ -381,7 +394,7 @@ function HostDeviceHistoryView({
               </div>
             </>
           ) : (
-            <p>No device samples have been recorded yet.</p>
+            <p part="empty">No device samples have been recorded yet.</p>
           )}
         </>
       ) : null}

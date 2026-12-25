@@ -48,7 +48,7 @@ export const StoreCatalogue = memo(function StoreCatalogue({
   ));
 
   return (
-    <div className="orbis-store-grid" inert={inactive || undefined}>
+    <div part="list" className="orbis-store-grid" inert={inactive || undefined}>
       {tiles}
     </div>
   );

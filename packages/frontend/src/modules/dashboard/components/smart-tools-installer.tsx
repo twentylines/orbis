@@ -86,7 +86,11 @@ export function SmartToolsInstaller({
   const waiting = review.isPending || install.isPending;
   const prepared = usePreparedReview(open, review.isError || Boolean(plan), opener, () => setOpen(false));
   if (missing && !serverId && host.data?.capabilities?.includes('packages.external.v1')) {
-    return <p className="drive-health-tool-status">Drive health setup isn’t supported on this operating system yet.</p>;
+    return (
+      <p part="notice" className="drive-health-tool-status">
+        Drive health setup isn’t supported on this operating system yet.
+      </p>
+    );
   }
   return (
     <div className="drive-health-smart-tools">
@@ -97,6 +101,7 @@ export function SmartToolsInstaller({
           </p>
           <div className="drive-health-actions">
             <button
+              part="button"
               ref={opener}
               className="btn btn-primary"
               type="button"
@@ -114,15 +119,24 @@ export function SmartToolsInstaller({
         </>
       ) : null}
       {installing ? (
-        <output className="drive-health-tool-status">Installing smartmontools. Drive health will refresh when installation finishes.</output>
+        <output part="status" data-status="busy" className="drive-health-tool-status">
+          Installing smartmontools. Drive health will refresh when installation finishes.
+        </output>
       ) : null}
       {job?.kind === 'smart-tools' && ['failed', 'interrupted'].includes(job.state) ? (
-        <p role="alert" className="drive-health-tool-status" data-tone="warning">
-          Drive tools weren’t installed. {serverId ? 'Check Updates on the selected server.' : <Link to="/updates">Review system updates</Link>}
+        <p part="notice" data-level="warning" role="alert" className="drive-health-tool-status" data-tone="warning">
+          Drive tools weren’t installed.{' '}
+          {serverId ? (
+            'Check Updates on the selected server.'
+          ) : (
+            <Link part="link" to="/updates">
+              Review system updates
+            </Link>
+          )}
         </p>
       ) : null}
       {blocked && !installing && job?.kind !== 'smart-tools' ? (
-        <p className="drive-health-tool-status" data-tone="warning">
+        <p part="notice" data-level="warning" className="drive-health-tool-status" data-tone="warning">
           Drive tools will be available to install when system updates finish.
         </p>
       ) : null}
@@ -130,7 +144,7 @@ export function SmartToolsInstaller({
         <div className="drive-health-tool-status drive-health-tool-request">
           <output>Checking the installation request.</output>
           {open ? null : (
-            <button className="btn" type="button" disabled={waiting || status.isFetching} onClick={() => void refreshRequest()}>
+            <button part="button" className="btn" type="button" disabled={waiting || status.isFetching} onClick={() => void refreshRequest()}>
               Refresh status
             </button>
           )}
@@ -149,40 +163,47 @@ export function SmartToolsInstaller({
           <DialogDescription className="drive-health-tool-review">
             <p>Install smartmontools and its required dependencies from the trusted distribution repositories.</p>
             {plan ? (
-              <ul>
+              <ul part="list">
                 {plan.selected.map((item) => (
-                  <li key={item.name}>
+                  <li part="list.item" key={item.name}>
                     {item.name} · {item.candidateVersion}
                   </li>
                 ))}
               </ul>
             ) : null}
             {review.isError ? (
-              <p role="alert" className="drive-health-tool-status" data-tone="warning">
+              <p part="notice" data-level="warning" role="alert" className="drive-health-tool-status" data-tone="warning">
                 Orbis couldn’t prepare the installation. Review again to retry.
               </p>
             ) : null}
             {install.isError ? (
-              <p role="alert" className="drive-health-tool-status" data-tone="warning">
+              <p part="notice" data-level="warning" role="alert" className="drive-health-tool-status" data-tone="warning">
                 {requested ? 'Checking whether installation started…' : 'The installation didn’t start. Review again to retry.'}
               </p>
             ) : null}
             {status.isError && requested ? (
-              <p role="alert" className="drive-health-tool-status" data-tone="warning">
+              <p part="notice" data-level="warning" role="alert" className="drive-health-tool-status" data-tone="warning">
                 Task status is unavailable. The installation may still be running.
               </p>
             ) : null}
           </DialogDescription>
           <DialogFooter>
-            <button className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
+            <button part="button" className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
               Cancel
             </button>
             {requested ? (
-              <button className="btn btn-primary" type="button" disabled={waiting || status.isFetching} onClick={() => void refreshRequest()}>
+              <button
+                part="button"
+                className="btn btn-primary"
+                type="button"
+                disabled={waiting || status.isFetching}
+                onClick={() => void refreshRequest()}
+              >
                 Refresh status
               </button>
             ) : (review.isError || install.isError || !plan) && !waiting ? (
               <button
+                part="button"
                 className="btn btn-primary"
                 type="button"
                 disabled={Boolean(blocked)}
@@ -195,7 +216,13 @@ export function SmartToolsInstaller({
                 Review again
               </button>
             ) : (
-              <button className="btn btn-primary" type="button" disabled={waiting || !plan || Boolean(blocked)} onClick={() => install.mutate()}>
+              <button
+                part="button"
+                className="btn btn-primary"
+                type="button"
+                disabled={waiting || !plan || Boolean(blocked)}
+                onClick={() => install.mutate()}
+              >
                 {install.isPending ? 'Starting installation…' : 'Install'}
               </button>
             )}

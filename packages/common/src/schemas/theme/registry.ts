@@ -67,7 +67,6 @@ export const templatesToCome: readonly TemplateName[] = [
   'question',
   'page.home',
   'page.apps',
-  'page.store',
 ];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
@@ -376,6 +375,7 @@ type Module = { kind: ModuleKind; page?: PageName; label: string; about: string 
 const settings = (label: string, about: string) => ({ kind: 'collection', page: 'settings', label, about }) as const;
 const home = (label: string, about: string) => ({ kind: 'collection', page: 'home', label, about }) as const;
 const monitor = (label: string, about: string) => ({ kind: 'collection', page: 'monitor', label, about }) as const;
+const store = (label: string, about = 'Apps of this kind, with search.') => ({ kind: 'collection', page: 'store', label, about }) as const;
 const updates = (label: string, about: string) => ({ kind: 'collection', page: 'updates', label, about }) as const;
 const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
 
@@ -397,6 +397,23 @@ export const modules = {
   'settings.integrations': settings('Integrations', 'Tailscale, Docker and AI apps.'),
   'settings.logs': settings('Logs', 'Server diagnostics.'),
   'settings.about': settings('About', 'Software and hardware.'),
+  'store.apps': store('Apps', 'All apps, with search, category and source.'),
+  'store.themes': store('Themes', 'Themes to install.'),
+  'store.network': store('Network'),
+  'store.media': store('Media'),
+  'store.development': store('Development'),
+  'store.automation': store('Automation'),
+  'store.social': store('Social'),
+  'store.utilities': store('Utilities'),
+  'store.photography': store('Photography'),
+  'store.security': store('Security'),
+  'store.featured': store('Featured'),
+  'store.books': store('Books'),
+  'store.data': store('Data'),
+  'store.music': store('Music'),
+  'store.finance': store('Finance'),
+  'store.gaming': store('Gaming'),
+  'store.ai': store('AI'),
   'monitor.overview': monitor('Overview', 'The most important readings.'),
   'monitor.usage': monitor('Usage', 'Containers and processes.'),
   'monitor.performance': monitor('Performance', 'Charts over time.'),
