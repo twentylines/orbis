@@ -18,7 +18,7 @@ import { stackId, windowName, type PageWindow as WindowState, type PageWorkspace
 import { windowActionsOf } from './workspace-actions';
 import { useWindowSteps } from './window-steps';
 import { WindowTitleContext } from './window-title';
-import { BodyPlace, WindowButtons, WindowName, type FrameProps } from './window-parts';
+import { BodyPlace, useWindowBars, WindowButtons, WindowName, type FrameProps } from './window-parts';
 import { firstWindowDepth, topWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
 
 const edges: ResizeEdge[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
@@ -153,9 +153,14 @@ export const PageWindow = memo(function PageWindow({
   // biome-ignore lint/correctness/useExhaustiveDependencies: The workspace keeps the title of a window itself.
   const drafts = useMemo(() => workspace.drafts(id, title), [workspace, id]);
   const inUse = useCallback(() => topWindow() === stackId(id), [id]);
-  const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse, place }), [wide, categories, category, inUse, place]);
+  const { places, brought, placeBar, bringBar } = useWindowBars();
+  const bars = useMemo(() => ({ brought, placeBar }), [brought, placeBar]);
+  const pageFrame = useMemo<PageFrame>(
+    () => ({ wide, categories, only: category, inUse, place, bars: places, bringBar }),
+    [wide, categories, category, inUse, place, places, bringBar],
+  );
   const Frame = look?.theme?.window ?? PlainFrame;
-  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question };
+  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question, bars };
 
   const client = useQueryClient();
   const outer = useContext(ShellActionsContext);

@@ -448,11 +448,11 @@ const named = {
   'window.button.maximise': { about: 'Maximises the window or puts it back.', states: ['active', 'maximised', 'disabled'] },
   'window.button.close': { about: 'Closes the window.', states: ['active', 'disabled'], essential: true },
   'window.menubar': {
-    about: 'The menus of the page in this window. Orbis fills them. A page can bring its own.',
+    about: 'The menus of the page in this window. Orbis fills them. A page can bring its own, which stands where window.html has this bar.',
     template: { in: inWindows, once: true },
   },
   'window.toolbar': {
-    about: 'Back, forward and the tools of the page. Orbis fills it. A page can bring its own.',
+    about: 'Back, forward and the tools of the page. Orbis fills it. A page can bring its own, which stands where window.html has this bar.',
     template: { in: inWindows, once: true },
   },
   'window.address': {
@@ -461,7 +461,10 @@ const named = {
     template: { in: frame, once: true },
   },
   'window.address.open': { about: 'The button at the end of window.address.field that shows every place.', states: ['open'] },
-  'window.status': { about: 'The bar with facts about the page. Orbis fills it. A page can bring its own.', template: { in: inWindows, once: true } },
+  'window.status': {
+    about: 'The bar with facts about the page. Orbis fills it. A page can bring its own, which stands where window.html has this bar.',
+    template: { in: inWindows, once: true },
+  },
   'window.resize': { about: 'The corner that changes the size of the window.' },
   'window.body': { about: 'The contents of a window.', essential: true },
   'menubar.item': {

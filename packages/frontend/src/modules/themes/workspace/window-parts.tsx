@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, type HTMLAttributes } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type HTMLAttributes } from 'react';
 import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconX } from '@tabler/icons-react';
 import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
+import type { WindowBar } from '@runtipi/common/schemas/theme/registry';
 import type { PageWindow, PageWorkspace } from './page-workspace';
 
 /** What a frame needs to know about its window. */
@@ -20,7 +21,30 @@ export type FrameProps = {
   body: HTMLElement;
   /** Questions of this window stand here when the theme asks in a bar. */
   question: HTMLElement;
+  bars: WindowBars;
 };
+
+/** The frame decides where a bar stands, also one that the page brings. */
+export function useWindowBars() {
+  const [places, setPlaces] = useState<Partial<Record<WindowBar, HTMLElement>>>({});
+  const [brought, setBrought] = useState<readonly WindowBar[]>([]);
+  const placeBar = useCallback((bar: WindowBar, place: HTMLElement) => {
+    setPlaces((now) => ({ ...now, [bar]: place }));
+    return () => setPlaces((now) => (now[bar] === place ? Object.fromEntries(Object.entries(now).filter(([name]) => name !== bar)) : now));
+  }, []);
+  const bringBar = useCallback((bar: WindowBar) => {
+    setBrought((now) => [...now, bar]);
+    return () => setBrought((now) => now.filter((_, at) => at !== now.indexOf(bar)));
+  }, []);
+  return { places, brought, placeBar, bringBar };
+}
+export type WindowBars = Pick<ReturnType<typeof useWindowBars>, 'brought' | 'placeBar'>;
+
+export function BarPlace({ bar, bars: { placeBar } }: { bar: WindowBar; bars: WindowBars }) {
+  const place = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => (place.current ? placeBar(bar, place.current) : undefined), [bar, placeBar]);
+  return <div ref={place} className="page-window-place" />;
+}
 
 export function BodyPlace({ body }: { body: HTMLElement }) {
   const place = useRef<HTMLDivElement>(null);
@@ -49,7 +73,7 @@ export function WindowButtons({
   small,
   maximised,
   look,
-}: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question'>) {
+}: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question' | 'bars'>) {
   return (
     <>
       <button

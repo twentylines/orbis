@@ -18,7 +18,7 @@ import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
 import { pageDetails, pageIds, pageLabel } from '../workspace/page-registry';
 import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
-import { BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
+import { BarPlace, BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
 import { useWindowPlace, useWindowSteps } from '../workspace/window-steps';
 import { AddressField, placeOf, useAddresses, type Typed } from './address-field';
 import { drawBarPart, MenuRow } from './bar-parts';
@@ -140,8 +140,8 @@ export function createWindowFrame({
   };
 
   return function WindowFrame(props) {
-    const { item, workspace, titleId, active, small, maximised, look, handle, body, question: asking } = props;
-    const shows = (bar: WindowBar) => !look?.bars || look.bars.includes(bar);
+    const { item, workspace, titleId, active, small, maximised, look, handle, body, question: asking, bars } = props;
+    const shows = (bar: WindowBar) => !bars.brought.includes(bar) && (!look?.bars || look.bars.includes(bar));
     const page = useWindowPage(item, workspace);
     const { serverName } = useDesktopPreferences().preferences;
     const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
@@ -214,15 +214,25 @@ export function createWindowFrame({
               </div>
             );
           case 'window.menubar':
-            return small || !shows('menubar') ? null : (
-              <div {...bar}>{node.children.length ? <MenuRow>{children}</MenuRow> : <Menus {...props} page={page} />}</div>
+            return (
+              <>
+                <BarPlace bar="menubar" bars={bars} />
+                {small || !shows('menubar') ? null : (
+                  <div {...bar}>{node.children.length ? <MenuRow>{children}</MenuRow> : <Menus {...props} page={page} />}</div>
+                )}
+              </>
             );
           case 'window.toolbar':
-            return shows('toolbar') ? (
-              <div {...bar} role="toolbar" aria-label={`${item.title} tools`}>
-                {node.children.length ? children : standardTools}
-              </div>
-            ) : null;
+            return (
+              <>
+                <BarPlace bar="toolbar" bars={bars} />
+                {shows('toolbar') ? (
+                  <div {...bar} role="toolbar" aria-label={`${item.title} tools`}>
+                    {node.children.length ? children : standardTools}
+                  </div>
+                ) : null}
+              </>
+            );
           case 'menubar.item':
           case 'toolbar.button':
             return drawBarPart(
@@ -249,12 +259,17 @@ export function createWindowFrame({
               <AddressField shown={page.address} typed={typed} type={type} rows={addresses} go={goTo} picture={picture} classes={node.classes} />
             );
           case 'window.status':
-            return small || !shows('status') ? null : (
-              <div {...bar}>
-                {children}
-                <span part="status.cell">{page.loading ? 'Loading' : item.unsaved ? 'Changes not saved' : 'Ready'}</span>
-                <span part="status.cell">{serverName}</span>
-              </div>
+            return (
+              <>
+                <BarPlace bar="status" bars={bars} />
+                {small || !shows('status') ? null : (
+                  <div {...bar}>
+                    {children}
+                    <span part="status.cell">{page.loading ? 'Loading' : item.unsaved ? 'Changes not saved' : 'Ready'}</span>
+                    <span part="status.cell">{serverName}</span>
+                  </div>
+                )}
+              </>
             );
           case 'button':
             return node.press && !press(node.press) ? null : undefined;

@@ -1,11 +1,13 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, type ThemeOfLook } from '../active-look';
 import { PageWindow } from '../workspace/page-window';
 import type { PageWindow as WindowState, PageWorkspace } from '../workspace/page-workspace';
+import { PageBar } from '../templates/page-parts';
 import { createWindowFrame } from './window-frame';
 
 const world = vi.hoisted(() => ({ broken: false }));
@@ -39,8 +41,8 @@ const useTheme = (source: string) => {
   setLook({ id: 'hills', windows: true, categories: 'windows', theme: { identity: 'hills@1', pages: {}, window } as unknown as ThemeOfLook });
 };
 const client = new QueryClient();
-const open = (more: Partial<WindowState> = {}, keys: string[] = ['here']) => {
-  const router = createMemoryRouter([{ path: '/settings', element: <input aria-label="Name of the server" /> }], {
+const open = (more: Partial<WindowState> = {}, keys: string[] = ['here'], page: ReactNode = <input aria-label="Name of the server" />) => {
+  const router = createMemoryRouter([{ path: '/settings', element: page }], {
     initialEntries: ['/settings?tab=security'],
   });
   const navigate = vi.spyOn(router, 'navigate').mockResolvedValue(undefined);
@@ -108,6 +110,26 @@ test('back and forward are open only where this window has been', () => {
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Forward' }).disabled).toBe(true);
   fireEvent.click(screen.getByRole('button', { name: 'Back' }));
   expect(navigate).toHaveBeenCalledWith(-1);
+});
+
+test('a menu bar the page brings stands where the theme has its own, and comes back to the page when the frame breaks', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  useTheme(template);
+  const page = (
+    <PageBar bar="menubar">
+      <div part="window.menubar">File</div>
+    </PageBar>
+  );
+  const { container, rerender, draw } = open({}, ['here'], page);
+  const menus = () => container.querySelectorAll('[part~="window.menubar"]');
+  expect(menus()).toHaveLength(1);
+  expect(menus()[0]?.textContent).toBe('File');
+  expect(menus()[0]?.compareDocumentPosition(container.querySelector('[part~="window.toolbar"]') as Element)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(menus()[0]?.closest('[part~="window.body"]')).toBeNull();
+  world.broken = true;
+  rerender(draw({ unsaved: true }));
+  expect(menus()).toHaveLength(1);
+  expect(menus()[0]?.closest('[part~="window.body"]')).not.toBeNull();
 });
 
 test('a frame without a label still gives the window its name', () => {

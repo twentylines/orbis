@@ -1,12 +1,14 @@
 import type { Choice, ViewNode } from '@runtipi/common/schemas/template-view';
-import { lists as knownLists } from '@runtipi/common/schemas/theme/registry';
+import { lists as knownLists, type WindowBar } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import * as Tabs from '@radix-ui/react-tabs';
-import { createContext, use, useId, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createContext, use, useId, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useCluster } from '@/desktop/cluster';
+import { usePageFrame } from '@/desktop/page-frame';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import type { MenuLine } from '../shell/menu-lines';
 import { drawBarPart, MenuRow } from '../shell/bar-parts';
@@ -17,6 +19,15 @@ import { categoryName } from './theme-scope';
 type Table = Extract<ViewNode, { type: 'table' }>;
 type TabRow = Extract<ViewNode, { type: 'tabs' }>;
 type Lists = Record<string, WidgetRow[]>;
+
+/** In a window whose frame has this bar, the one of the page stands there. */
+export function PageBar({ bar, children }: { bar: WindowBar; children: ReactNode }) {
+  const frame = usePageFrame();
+  const place = frame?.bars?.[bar];
+  const bring = frame?.bringBar;
+  useLayoutEffect(() => (place ? bring?.(bar) : undefined), [bar, bring, place]);
+  return place ? createPortal(children, place) : children;
+}
 
 /** The entry an arrow key goes to, by where the entries stand on the screen. */
 export function neighbour(entries: readonly HTMLElement[], from: HTMLElement, key: string): HTMLElement | undefined {
@@ -354,15 +365,27 @@ export function pageHost(
       switch (node.name) {
         case 'window.menubar':
           return (
-            <div part="window.menubar" {...own(node.classes)}>
-              <MenuRow>{children}</MenuRow>
-            </div>
+            <PageBar bar="menubar">
+              <div part="window.menubar" {...own(node.classes)}>
+                <MenuRow>{children}</MenuRow>
+              </div>
+            </PageBar>
           );
         case 'window.toolbar':
           return (
-            <div part="window.toolbar" role="toolbar" aria-label="Page tools" {...own(node.classes)}>
-              {children}
-            </div>
+            <PageBar bar="toolbar">
+              <div part="window.toolbar" role="toolbar" aria-label="Page tools" {...own(node.classes)}>
+                {children}
+              </div>
+            </PageBar>
+          );
+        case 'window.status':
+          return (
+            <PageBar bar="status">
+              <div part="window.status" {...own(node.classes)}>
+                {children}
+              </div>
+            </PageBar>
           );
         case 'menubar.item':
         case 'toolbar.button':
