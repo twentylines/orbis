@@ -319,7 +319,10 @@ async function fixture(
             : [],
         });
       if (options.helper !== undefined) {
-        Object.assign(value.Config.Labels, { 'com.docker.compose.depends_on': 'setup:service_completed_successfully:false' });
+        Object.assign(value.Config.Labels, {
+          'io.orbis.umbrel': 'true',
+          'com.docker.compose.depends_on': 'setup:service_completed_successfully:false',
+        });
         children.set(helperId, {
           ...structuredClone(value),
           Id: helperId,
@@ -622,8 +625,7 @@ it.each([false, true])('runs the real fresh install and atomic baseline with his
   expect(f.starts()).toBe(skipRun ? 0 : 1);
   expect(f.phases).toEqual(['preparing', 'pulling_images', 'publishing', ...(skipRun ? [] : ['starting']), 'verifying', 'committing']);
   expect(await fs.readFile(path.join(f.data, 'data/version'), 'utf8')).toBe('seed=prepared');
-  // PostgreSQL refuses to start in a folder that holds anything.
-  expect(await fs.readdir(path.join(f.data, 'data/db'))).toEqual([]);
+  expect(await fs.readdir(path.join(f.data, 'data/db'))).toEqual(['.gitkeep']);
   expect(await requireAppImagePinUpdate(f.pins, urn)).toBeNull();
   expect((await readAppImagePins(f.pins, { appUrn: urn, project: 'demo_store' }))?.pins.services).toEqual({ web: imageId });
 });

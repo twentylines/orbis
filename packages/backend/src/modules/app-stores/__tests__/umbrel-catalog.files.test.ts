@@ -75,6 +75,7 @@ describe('Umbrel package translation', () => {
     expect(result.compose?.services.web?.['x-runtipi']).toEqual({ is_main: true, internal_port: 9000 });
     const output = parse(new DockerComposeBuilder().getDockerCompose(result.compose, protectedForm, urn, '10.0.0.0/24'));
     const main = output.services[Object.keys(output.services)[0] ?? ''];
+    expect(main.labels['io.orbis.umbrel']).toBe('true');
     expect(main.image).toBe(definition.services.web.image);
     expect(main.ports).toBeUndefined();
     expect(main.labels['traefik.http.routers.recipe-umbrel-local.middlewares']).toBe('runtipi');
@@ -684,11 +685,13 @@ describe('Umbrel catalog integration', () => {
   it('detects root catalogs and installs Orbis config/Compose/data while preserving source and revisions', async () => {
     const { store, installed, repository } = managers();
     await packageFiles(repository);
+    await write(path.join(repository, 'data/db/.gitkeep'), '');
     await write(path.join(DATA_DIR, 'repos', 'umbrel', 'README.md'), 'catalog');
     expect(await store.getAvailableAppUrns()).toEqual([urn]);
     expect((await store.getAppInfoFromAppStore(urn))?.available).toBe(true);
     await store.copyAppFromRepoToInstalled(urn);
     expect((await installed.getInstalledAppInfo(urn))?.catalog_format).toBe('umbrel');
+    expect(await fs.promises.readdir(path.join(installed.getAppPaths(urn).appInstalledDir, 'data/db'))).toEqual([]);
     const runtime = await installed.getSourceDockerComposeYaml(urn);
     expect(runtime.content?.services.web?.image).toBe(definition.services.web.image);
     expect(runtime.content?.services).not.toHaveProperty('app_proxy');

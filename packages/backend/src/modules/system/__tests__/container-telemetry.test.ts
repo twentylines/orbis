@@ -63,6 +63,7 @@ describe('Docker telemetry', () => {
       const Labels = {
         'com.docker.compose.service': name,
         'com.docker.compose.project': 'demo_store',
+        'io.orbis.umbrel': 'true',
         'com.docker.compose.depends_on':
           name === 'web' ? 'failed:service_completed_successfully:false,setup:service_completed_successfully:false' : '',
         'runtipi.appurn': 'demo:store',

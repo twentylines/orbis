@@ -71,7 +71,8 @@ const fixture = ({
     const labels = {
       'com.docker.compose.project': 'app_test',
       'com.docker.compose.service': index === 0 ? 'web' : 'worker',
-      ...(index === 0 && awaitsWorker && { 'com.docker.compose.depends_on': 'worker:service_completed_successfully:false' }),
+      ...(index === 0 &&
+        awaitsWorker && { 'io.orbis.umbrel': 'true', 'com.docker.compose.depends_on': 'worker:service_completed_successfully:false' }),
       'io.orbis.app-update.stage': image === capturedImageId ? transaction.id : '',
       'runtipi.managed': 'true',
       'runtipi.appurn': appUrn,
@@ -514,11 +515,20 @@ describe('staged app update', () => {
   ])('takes over a saved password that the new version asks for, unless one was chosen: %j', async (form, password) => {
     const f = fixture();
     const field = { type: 'password', label: 'Password', env_variable: 'ADMIN', required: true } as const;
-    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, form_fields: [field] }));
+    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, form_fields: [field], catalog_format: 'umbrel' }));
     f.files.getAppEnv.mockResolvedValue({ path: 'app.env', content: 'APP_PORT=1\nADMIN=made=before\nTZ=UTC' });
     expect((await f.command.execute(appUrn, form)).success).toBe(true);
     expect(f.helpers.renderAppEnv.mock.lastCall?.[2]).toMatchObject({ ADMIN: password });
     expect(f.current()).toMatchObject({ config: { ADMIN: password } });
+  });
+
+  it('does not copy environment values into native settings', async () => {
+    const f = fixture();
+    const field = { type: 'password', label: 'Password', env_variable: 'ADMIN', required: true } as const;
+    f.files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ tipi_version: 2, form_fields: [field] }));
+    await f.command.execute(appUrn, {});
+    expect(f.files.getAppEnv).not.toHaveBeenCalled();
+    expect(f.helpers.renderAppEnv.mock.lastCall?.[2]).not.toHaveProperty('ADMIN');
   });
 
   it('makes up a password that an app from Umbrel asks for the first time, and shows it in the settings', async () => {

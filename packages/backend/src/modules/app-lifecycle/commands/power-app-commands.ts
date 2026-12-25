@@ -32,11 +32,11 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
         await down();
       } else {
         const forcePull = !form.skipPull && (form.forcePull ?? config?.force_pull);
-        const compose = await files.getSourceDockerComposeYaml(appUrn);
+        const compose = config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
         // Compose waits for a helper as long as it takes, and nothing else can be done with the app meanwhile, not even removing it.
         // This ends well before the request itself does, which may have waited for its turn, so the reason is still told.
         const minutes = () => this.moduleRef.get(ConfigurationService, { strict: false }).get('userSettings').eventsTimeout;
-        const options = hasHelpers(compose.content) ? { signal: AbortSignal.timeout(minutes() * 48_000) } : undefined;
+        const options = hasHelpers(compose?.content) ? { signal: AbortSignal.timeout(minutes() * 48_000) } : undefined;
         await docker
           .composeApp(appUrn, `up --detach --force-recreate --remove-orphans ${forcePull ? '--pull always' : ''}`, options)
           .catch((error) => {

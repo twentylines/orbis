@@ -21,10 +21,10 @@ it.each([
   const docker = mock<DockerService>();
   const limit = new AbortController();
   const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
-  files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({}));
+  files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ catalog_format: 'umbrel' }));
   files.getSourceDockerComposeYaml.mockResolvedValue({
     path: '',
-    content: fromPartial({ services: { web: { depends_on: { setup: { condition } } }, setup: {} } }),
+    content: fromPartial({ 'x-orbis-umbrel': {}, services: { web: { depends_on: { setup: { condition } } }, setup: {} } }),
   });
   docker.composeApp.mockImplementation(async (_urn, _command, options) => {
     if (!options?.signal) return { success: true, stdout: '', stderr: '' };

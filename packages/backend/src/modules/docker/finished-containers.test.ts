@@ -9,6 +9,7 @@ const container = ({ service = 'setup', needs = '', policy = 'no', state = {} }:
     Id: service,
     Config: {
       Labels: {
+        'io.orbis.umbrel': 'true',
         'com.docker.compose.project': 'demo_store',
         'com.docker.compose.service': service,
         'com.docker.compose.depends_on': needs,
@@ -25,7 +26,7 @@ const web = (state: object = up(), needs = 'setup:service_completed_successfully
 it('recognises only helpers that ended well and that Docker leaves alone', () => {
   const awaited = awaitedHelpers([web().Config.Labels, undefined]);
   expect([...awaited]).toEqual(['demo_store/setup']);
-  const alone = new Set<string>();
+  const alone = awaitedHelpers([{ ...web().Config.Labels, 'io.orbis.umbrel': 'false' }]);
   expect(hasFinished(container(), awaited)).toBe(true);
   expect(hasFinished(container({ policy: '' }), awaited)).toBe(true);
   expect(hasFinished(container({ policy: 'on-failure' }), awaited)).toBe(true);
@@ -39,7 +40,9 @@ it('recognises only helpers that ended well and that Docker leaves alone', () =>
 it('finds helpers in a Compose file', () => {
   const db = { restart: 'unless-stopped' };
   expect(hasHelpers({ services: { db, web: { ...db, depends_on: { db: { condition: 'service_healthy' } } } } })).toBe(false);
-  expect(hasHelpers({ services: { db, web: { ...db, depends_on: { db: { condition: 'service_completed_successfully' } } } } })).toBe(true);
+  const services = { db, web: { ...db, depends_on: { db: { condition: 'service_completed_successfully' } } } };
+  expect(hasHelpers({ services })).toBe(false);
+  expect(hasHelpers({ services, 'x-orbis-umbrel': {} })).toBe(true);
   expect(hasHelpers({ services: { db, setup: { restart: 'no' } } })).toBe(false);
 });
 

@@ -171,7 +171,7 @@ it.each([
   const web = {
     Id: 'web',
     State: webRuns ? 'running' : 'exited',
-    Labels: { ...labels, 'com.docker.compose.service': 'web', 'com.docker.compose.depends_on': needs },
+    Labels: { ...labels, 'com.docker.compose.service': 'web', 'io.orbis.umbrel': 'true', 'com.docker.compose.depends_on': needs },
   };
   const setup = { Id: 'setup', State: 'exited', Labels: { ...labels, 'com.docker.compose.service': 'setup' } };
   docker.listContainers.mockResolvedValue([web, setup] as unknown as Dockerode.ContainerInfo[]);

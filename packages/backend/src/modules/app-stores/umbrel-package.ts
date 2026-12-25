@@ -125,6 +125,6 @@ export async function materializeUmbrelPackage(target: string, app: Awaited<Retu
   for (const [relative, bytes] of app.assets) {
     const destination = path.join(target, relative.startsWith('icon.') ? path.join('metadata', relative) : relative);
     await fs.promises.mkdir(path.dirname(destination), { recursive: true });
-    await fs.promises.writeFile(destination, bytes);
+    if (path.basename(relative) !== '.gitkeep') await fs.promises.writeFile(destination, bytes);
   }
 }

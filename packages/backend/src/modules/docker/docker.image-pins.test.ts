@@ -671,6 +671,7 @@ describe('exact activation reconstruction after a restart', () => {
     await fs.writeFile(path.join(stage.targetDirectory, 'source.json'), 'new', { mode: 0o640 });
     await stage.stageTarget('services: {}', 'TARGET=prepared');
     const effective = {
+      ...(helper && { 'x-orbis-umbrel': {} }),
       name: appUrn.replace(':', '_'),
       [STAGED_UPDATE_DEFAULT_PLATFORM]: 'linux/arm64/v8',
       services: {

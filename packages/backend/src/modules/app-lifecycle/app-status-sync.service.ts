@@ -61,6 +61,7 @@ export class AppStatusSyncService {
   /** Whether everything of an app that does not run any more is a helper that did its work. */
   private async onlyHelpersEnded(ended: string[], containers: Dockerode.ContainerInfo[]) {
     const awaited = awaitedHelpers(containers.map(({ Labels }) => Labels));
+    if (!awaited.size) return false;
     const inspected = await Promise.all(ended.map((id) => this.docker.getContainer(id).inspect())).catch(() => undefined);
     return inspected?.every((container) => hasFinished(container, awaited)) ?? false;
   }

@@ -11,11 +11,13 @@ const key = (labels: Labels, service = labels?.['com.docker.compose.service']) =
 /** The helpers that other containers of the same app wait for until they are done. */
 export function awaitedHelpers(containers: Labels[]) {
   const awaited = new Set<string>();
-  for (const labels of containers)
+  for (const labels of containers) {
+    if (labels?.['io.orbis.umbrel'] !== 'true') continue;
     for (const entry of (labels?.['com.docker.compose.depends_on'] ?? '').split(',')) {
       const [service, condition] = entry.split(':');
       if (condition === COMPLETED) awaited.add(key(labels, service));
     }
+  }
   return awaited;
 }
 
@@ -30,7 +32,8 @@ export function hasFinished(
 }
 
 export function hasHelpers(compose: unknown) {
-  const services = isRecord(compose) && isRecord(compose.services) ? Object.values(compose.services).filter(isRecord) : [];
+  if (!isRecord(compose) || !compose['x-orbis-umbrel']) return false;
+  const services = isRecord(compose.services) ? Object.values(compose.services).filter(isRecord) : [];
   return services.some(
     ({ depends_on: needs }) => isRecord(needs) && Object.values(needs).some((item) => isRecord(item) && item.condition === COMPLETED),
   );

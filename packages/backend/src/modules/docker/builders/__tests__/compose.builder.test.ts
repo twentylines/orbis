@@ -225,7 +225,7 @@ services:
       expect(result.services.web.restart).toBe('unless-stopped');
     });
 
-    it('does not start a helper again that others wait for', () => {
+    it('keeps native restart defaults even for a service another waits for', () => {
       const result = build(`x-runtipi:
   schema-version: 2
 
@@ -248,7 +248,7 @@ services:
     image: nginx:alpine
 `);
       const restart = Object.entries(result.services as Record<string, { restart: string }>).map(([name, service]) => [name, service.restart]);
-      expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', setup: 'no', own: 'on-failure', db: 'unless-stopped' });
+      expect(Object.fromEntries(restart)).toEqual({ web: 'unless-stopped', setup: 'unless-stopped', own: 'on-failure', db: 'unless-stopped' });
     });
   });
 
