@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { makeAppDataWritable, openMediaFolders, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
 import { AppFilesManager } from '../app-files-manager';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -190,4 +190,71 @@ it('creates shared folders without following links, opening existing ones or ser
   expect(await fs.readdir(other)).toEqual(['inner']);
   expect((await fs.readdir(path.join(media, 'downloads'))).sort()).toEqual(['link', 'new', 'private']);
   expect(report).toHaveBeenCalledTimes(2);
+});
+
+describe('shared media folders', () => {
+  const rights = async (file: string) => ((await fs.stat(file)).mode & 0o7777).toString(8);
+  const make = async (relative: string, mode: number) => {
+    const folder = path.join(directory, relative);
+    await fs.mkdir(folder, { recursive: true });
+    await fs.chmod(folder, mode);
+    return folder;
+  };
+  const report = vi.fn();
+  beforeEach(() => report.mockReset());
+
+  it('opens the folders that Orbis made, also on a server that already has files', async () => {
+    const downloads = await make('media/downloads', 0o755);
+    const complete = await make('media/downloads/complete', 0o755);
+    const books = await make('media/data/books', 0o755);
+    await make('media/data', 0o755);
+    const own = await make('media/downloads/complete/series', 0o755);
+    const other = await make('media/photos', 0o755);
+    const file = path.join(complete, 'film.mkv');
+    await fs.writeFile(file, 'kept', { mode: 0o600 });
+    const media = await make('media', 0o700);
+    await openMediaFolders(media, report);
+    expect(await Promise.all([media, downloads, complete, books, path.dirname(books)].map(rights))).toEqual(['755', '777', '777', '777', '777']);
+    expect(await Promise.all([own, other, file].map(rights))).toEqual(['755', '755', '600']);
+    expect(await fs.readFile(file, 'utf8')).toBe('kept');
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('leaves folders alone that somebody arranged differently', async () => {
+    const modes = { 'media/downloads': 0o2775, 'media/usenet': 0o700, 'media/torrents': 0o750, media: 0o750 };
+    for (const [folder, mode] of Object.entries(modes)) await make(folder, mode);
+    await openMediaFolders(path.join(directory, 'media'), report);
+    for (const [folder, mode] of Object.entries(modes)) expect(await rights(path.join(directory, folder))).toBe(mode.toString(8));
+    vi.spyOn(process, 'geteuid').mockReturnValue(12345);
+    const foreign = await make('media/data', 0o755);
+    await openMediaFolders(path.join(directory, 'media'), report);
+    expect(await rights(foreign)).toBe('755');
+  });
+
+  it('never opens a folder behind a link, but works when all media is on another disk', async () => {
+    const hidden = await make('private', 0o755);
+    const complete = await make('private/complete', 0o755);
+    const disk = await make('disk/downloads', 0o755);
+    await make('disk', 0o700);
+    await fs.symlink(hidden, path.join(directory, 'disk/usenet'));
+    const media = path.join(directory, 'media');
+    await fs.symlink(path.join(directory, 'disk'), media);
+    await openMediaFolders(media, report);
+    expect(await Promise.all([hidden, complete, path.join(directory, 'disk'), disk].map(rights))).toEqual(['755', '755', '700', '777']);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('goes on after a folder that cannot be changed', async () => {
+    await make('media/torrents', 0o755);
+    const data = await make('media/data', 0o755);
+    const open = fs.open.bind(fs);
+    vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
+      const handle = await open(...args);
+      if (String(args[0]).endsWith('torrents')) vi.spyOn(handle, 'chmod').mockRejectedValue(new Error('Read-only file system'));
+      return handle;
+    });
+    await openMediaFolders(path.join(directory, 'media'), report);
+    expect(report).toHaveBeenCalledExactlyOnceWith(new Error('Read-only file system'));
+    expect(await rights(data)).toBe('777');
+  });
 });

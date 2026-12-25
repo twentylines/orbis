@@ -58,6 +58,42 @@ async function createFolder(root: string, relative: string, undo: Undo = [], own
   }
 }
 
+const stages = ['watch', 'complete', 'incomplete'];
+export const MEDIA_FOLDERS = {
+  torrents: stages,
+  usenet: stages,
+  downloads: stages,
+  data: ['books', 'comics', 'movies', 'music', 'tv', 'podcasts', 'images', 'roms'],
+};
+
+/**
+ * Orbis makes its media folders as root, so apps without root rights could only read them.
+ * Opens the ones that still have exactly these rights. Links, files and folders that somebody arranged differently stay as they are.
+ */
+export async function openMediaFolders(media: string, report: Report) {
+  const open = async (directory: string, shown: string, names: string[], from: number, to: number) => {
+    const top = shown === media;
+    const linked = top && (await fs.lstat(media)).isSymbolicLink();
+    const flags = constants.O_RDONLY | constants.O_DIRECTORY | (top ? 0 : constants.O_NOFOLLOW);
+    const handle = await fs.open(directory, flags).catch((error: NodeJS.ErrnoException) => {
+      if (['ENOENT', 'ELOOP', 'ENOTDIR'].includes(error.code ?? '')) return undefined;
+      throw error;
+    });
+    try {
+      if (!handle) return;
+      const { uid, mode } = await handle.stat();
+      if (!linked && uid === process.geteuid?.() && (mode & 0o7777) === from) await handle.chmod(to);
+      for (const name of names) {
+        const below = top ? MEDIA_FOLDERS[name as keyof typeof MEDIA_FOLDERS] : [];
+        await open(path.join(inside(handle, directory), name), path.join(shown, name), below, 0o755, 0o777).catch(report);
+      }
+    } finally {
+      await handle?.close();
+    }
+  };
+  await open(media, media, Object.keys(MEDIA_FOLDERS), 0o700, 0o755).catch(report);
+}
+
 function writableFolders(service: unknown, base: string) {
   if (!isRecord(service) || !Array.isArray(service.volumes)) return [];
   return service.volumes.flatMap((mount) => {

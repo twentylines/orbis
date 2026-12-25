@@ -10,6 +10,7 @@ import { LoggerService } from './core/logger/logger.service';
 import { AppLifecycleService } from './modules/app-lifecycle/app-lifecycle.service';
 import { AppStatusSyncService } from './modules/app-lifecycle/app-status-sync.service';
 import { AppStoreService } from './modules/app-stores/app-store.service';
+import { MEDIA_FOLDERS, openMediaFolders } from './modules/apps/app-data-permissions';
 import { MarketplaceService } from './modules/marketplace/marketplace.service';
 import { RepoEventsQueue } from './modules/queue/entities/repo-events';
 import { SystemEventsQueue } from './modules/queue/entities/system-events';
@@ -142,12 +143,11 @@ export class AppService {
 
     // Create media folders
     this.logger.info('Creating media folders');
-    await this.filesystem.createDirectories([
-      ...['torrents', 'usenet', 'downloads'].flatMap((source) =>
-        ['watch', 'complete', 'incomplete'].map((stage) => path.join(dataDir, 'media', source, stage)),
-      ),
-      ...['books', 'comics', 'movies', 'music', 'tv', 'podcasts', 'images', 'roms'].map((kind) => path.join(dataDir, 'media', 'data', kind)),
-    ]);
+    const media = path.join(dataDir, 'media');
+    await this.filesystem.createDirectories(
+      Object.entries(MEDIA_FOLDERS).flatMap(([folder, names]) => names.map((name) => path.join(media, folder, name))),
+    );
+    await openMediaFolders(media, (error) => this.logger.warn(`Some apps may not be able to write to the media folders. ${error.message}`));
   }
 
   private async writeTraefikConfig(src: string, dest: string) {
