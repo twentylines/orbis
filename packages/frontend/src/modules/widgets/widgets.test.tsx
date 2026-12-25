@@ -36,6 +36,7 @@ const refused = (message: string, status: number, data?: WidgetReading) => ({
 
 const manifest = {
   api: 1 as const,
+  engine: '1.0',
   id: 'load',
   name: 'Load',
   version: '1.0.0',
