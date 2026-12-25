@@ -365,6 +365,7 @@ impl Reset<'_> {
             gone.extend(users.iter().map(|id| state.join(folder).join(format!("{id}{end}"))));
         }
         if accounts == Accounts::Remove {
+            gone.push(self.orbis.state.join("assistant"));
             gone.extend(list.with_accounts.iter().map(|name| state.join(name)));
         }
         for path in gone {

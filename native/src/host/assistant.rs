@@ -31,6 +31,7 @@ use crate::files;
 use crate::json::Json;
 
 mod control;
+mod install;
 mod models;
 
 const UNITS: &str = "orbis-assistant-";
@@ -472,6 +473,7 @@ pub struct Assistant {
     /// The programs that may start, where no account can change them any more.
     copies: PathBuf,
     copying: Mutex<()>,
+    installing: Mutex<()>,
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
@@ -491,6 +493,7 @@ impl Assistant {
             folders: FOLDERS.map(PathBuf::from).into(),
             copies: config.state.join("assistant"),
             copying: Mutex::default(),
+            installing: Mutex::default(),
             own: false,
             address: Box::new(move || {
                 let proxy = crate::docker::Docker::context(&context)
@@ -526,6 +529,11 @@ impl Assistant {
                     "id": format!("{}:{}", program.id, account.name), "program": program.id, "account": account.name,
                     "version": version(&path), "everyone": for_everyone(&path), "path": path,
                 }));
+            }
+            if self.managed(program).home.join("program").is_file() {
+                list.push(
+                    json!({"id":format!("{}:~orbis",program.id),"program":program.id,"account":"Orbis","managed":true}),
+                );
             }
             if !list.iter().any(|one| one["program"] == program.id) {
                 let root = Path::new("/root").join(folder).join(login).exists();
@@ -585,7 +593,11 @@ impl Assistant {
     pub fn signed_in(&self, body: &Value, stream: &UnixStream) -> io::Result<Value> {
         let id = body["program"].text();
         let (program, account, file) = self.approved(body)?;
-        let key = format!("{id} {}", body["sha256"].text());
+        let key = format!(
+            "{id} {} {:?}",
+            body["sha256"].text(),
+            stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
+        );
         let known = files::locked(&self.known).get(&key).cloned();
         let (state, reason) = match known {
             Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
@@ -771,6 +783,11 @@ impl Assistant {
         let missing = || refuse("This AI program is no longer on the server.");
         let (program, name) = id.split_once(':').ok_or_else(missing)?;
         let program = PROGRAMS.into_iter().find(|one| one.id == program).ok_or_else(missing)?;
+        if name == "~orbis" {
+            let account = self.managed(program);
+            let file = self.hashed(account.home.join("program"))?;
+            return Ok((program, account, file));
+        }
         let account = accounts(&self.accounts)
             .into_iter()
             .find(|one| one.name == name)
@@ -829,7 +846,12 @@ impl Assistant {
             return Err(refuse("Two answers are being written already. Wait for one of them."));
         }
         let (program, account, file) = self.approved(body)?;
-        let known = format!("{} {}", body["program"].text(), body["sha256"].text());
+        let known = format!(
+            "{} {} {:?}",
+            body["program"].text(),
+            body["sha256"].text(),
+            stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
+        );
         let (extra, fallback) = self.selection(body, program, &account);
         let mut arguments = program.arguments();
         arguments.splice(1..1, extra);
@@ -1165,6 +1187,7 @@ pub mod tests {
             folders: Vec::new(),
             copies: root.join("copies"),
             copying: Mutex::default(),
+            installing: Mutex::default(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
             reach: |_| Err(io::ErrorKind::NotFound.into()),
