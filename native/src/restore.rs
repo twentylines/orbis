@@ -248,6 +248,10 @@ impl Found {
             }
             protect_mounts(&home, &self.apps, &base, mounts.iter().chain(&binds))?;
         }
+        if self.summary.media && fs::symlink_metadata(self.near.join("data/media")).is_ok_and(|info| info.is_dir()) {
+            let media = files::real(&self.near.parent().unwrap().join(MEDIA));
+            protect_mounts(&media, &self.near, Path::new("data/media"), &mounts)?;
+        }
         for volume in &self.summary.volumes {
             let relative = Path::new("volumes").join(&volume.name);
             if let Some(details) = docker::found(docker.volume(&volume.name))?
@@ -274,7 +278,6 @@ fn protect_mounts<'a>(
 ) -> io::Result<()> {
     for path in mounts {
         if let Ok(rest) = path.strip_prefix(live)
-            && !rest.as_os_str().is_empty()
             && path.is_dir()
             && backup::populated(path)?
             && !covered(root, &base.join(rest))?

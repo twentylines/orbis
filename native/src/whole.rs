@@ -867,7 +867,11 @@ fn a_link_only_backup_cannot_replace_a_real_app_or_store() {
 
 #[test]
 fn empty_mounts_and_volumes_cannot_replace_live_files_even_in_older_backups() {
-    for (part, file) in [("app-data/store/notes/disk", "page"), ("volumes/album", "page")] {
+    for (part, file) in [
+        ("app-data/store/notes/disk", "page"),
+        ("volumes/album", "page"),
+        ("data/media/films", "one"),
+    ] {
         let server = Server::new("empty");
         spread(&server);
         let (id, key) = server.back_up();
@@ -881,11 +885,36 @@ fn empty_mounts_and_volumes_cannot_replace_live_files_even_in_older_backups() {
         let page = if part.starts_with("volumes") {
             server.folder.join("volumes/album/_data/page")
         } else {
-            server.root.join(part).join(file)
+            server.root.join(part.strip_prefix("data/").unwrap_or(part)).join(file)
         };
         fs::remove_file(page).unwrap();
         server.restore(&id, &key).unwrap();
     }
+}
+
+#[test]
+fn a_bind_filled_while_stopping_is_checked_before_replacement() {
+    let server = Server::new("late-bind");
+    let path = server.root.join("app-data/store/photos/library");
+    fs::create_dir(&path).unwrap();
+    let photos = server.fake.id("photos").unwrap();
+    server.fake.details.lock().unwrap().get_mut(&photos).unwrap()["Mounts"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"Type":"bind","RW":true,"Source":path}));
+    let (id, key) = server.back_up();
+    server.fill("after");
+    server.on_call(move |call| {
+        if call == format!("stop {photos}") {
+            fs::write(path.join("book"), "only copy").unwrap();
+        }
+    });
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("photos/library"), "{error}");
+    server.rescue().unwrap();
+    assert_eq!(server.read("app-data/store/photos/library/book"), "only copy");
+    assert_eq!(server.read("state/marker"), "after");
+    assert!(server.fake.runs("photos") && server.fake.runs(CORE));
 }
 
 #[test]
@@ -1100,6 +1129,18 @@ fn a_nested_disk_is_required_even_with_app_env_and_without_containers() {
     fs::write(confirm, "").unwrap();
     server.try_backup().unwrap();
     server.try_backup().unwrap();
+}
+
+#[test]
+fn a_different_disk_at_the_same_path_does_not_count_as_the_original() {
+    let server = Server::new("disk-id");
+    let disk = server.root.join("app-data/store/notes/disk");
+    server.write("app-data/store/notes/disk/original", "x");
+    crate::fake::mount(&disk);
+    server.back_up();
+    fs::rename(&disk, server.folder.join("away")).unwrap();
+    server.write("app-data/store/notes/disk/unrelated", "x");
+    assert!(server.try_backup().unwrap_err().contains("notes/disk"));
 }
 
 #[test]
