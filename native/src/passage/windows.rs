@@ -371,6 +371,15 @@ impl Windows {
             return Ok(false);
         }
         if path == ENTRY && method == b"POST" && length == 64 {
+            if !crate::host::on_lan(target.ip, ip)
+                || head
+                    .lines
+                    .iter()
+                    .any(|l| starts(name(l), "x-forwarded-") || is(l, "forwarded") || is(l, "x-real-ip"))
+            {
+                reply(browser, "403 Forbidden", &cors)?;
+                return Ok(true);
+            }
             let mut bytes = [0; 64];
             bytes[..rest.len()].copy_from_slice(&rest);
             browser.read_exact(&mut bytes[rest.len()..])?;
@@ -734,6 +743,11 @@ mod tests {
                 "POST /.well-known/orbis-window HTTP/1.1\r\nHost: {at}\r\nOrigin: http://127.0.0.1:35557\r\nContent-Length: 64\r\n\r\n{ticket}"
             ))
         };
+        let proxied = call(format!(
+            "POST /.well-known/orbis-window HTTP/1.1\r\nHost: {at}\r\nOrigin: http://127.0.0.1:35557\r\nForwarded: for=10.0.0.9\r\nContent-Length: 64\r\n\r\n{ticket}"
+        ));
+        assert!(proxied.starts_with("HTTP/1.1 403"));
+        assert!(proxied.contains("Access-Control-Allow-Origin: http://127.0.0.1:35557"));
         let answer = exchange();
         assert!(answer.contains("HttpOnly; SameSite=Strict"), "{answer}");
         let gate = answer.split_once("Set-Cookie: ").unwrap().1.split(';').next().unwrap();

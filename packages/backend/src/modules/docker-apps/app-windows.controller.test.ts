@@ -110,3 +110,15 @@ it('never downgrades a TLS app to an HTTP window', async () => {
   await expect(controller.open(request, urn, `https://${ip}:8096/`)).rejects.toThrow();
   expect(host).not.toHaveBeenCalled();
 });
+
+it('keeps the server IP out of reach of regular accounts and ends windows after demotion', async () => {
+  const regular = { ...user, operator: false };
+  await expect(controller.open({ ...request, user: regular } as Request, urn, target)).rejects.toThrow();
+  expect(host).not.toHaveBeenCalled();
+  await issue();
+  const key = host.mock.calls[0]?.[4].key;
+  users.getUserDtoById.mockResolvedValue(fromPartial(regular));
+  await expect(controller.access(key)).rejects.toThrow();
+  users.getUserDtoById.mockResolvedValue(fromPartial(user));
+  await expect(controller.access(key)).rejects.toThrow();
+});
