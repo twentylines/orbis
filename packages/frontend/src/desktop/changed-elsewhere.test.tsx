@@ -39,7 +39,15 @@ function Editor({ loaded }: { loaded: Version<string> }) {
   return (
     <>
       <textarea aria-label="Text" value={text} onChange={(event) => setText(event.target.value)} />
-      <button type="button" onClick={() => void save(text, (headers) => send(text, headers['if-match']))}>
+      <button
+        type="button"
+        onClick={() =>
+          void save(
+            () => text,
+            (headers, value) => send(value, headers['if-match']),
+          )
+        }
+      >
         Save
       </button>
       {question}
@@ -139,4 +147,38 @@ it('changes nothing in the look of Orbis', async () => {
   expect(read).not.toHaveBeenCalled();
   rerender(<Editor loaded={{ value: 'two', revision: '9' }} />);
   expect(screen.getByLabelText('Text')).toHaveProperty('value', 'mine');
+});
+
+it.each(['Save mine', 'Use the newer version'])('takes what nobody can change here from the version it replaces: %s', async (choice) => {
+  const saved: string[] = [];
+  const stored = { value: { text: 'one', env: 'A=1' }, revision: '1' };
+  const loaded = { ...stored };
+  const put = async (headers: { 'if-match'?: string }, value: typeof stored.value) => {
+    if (headers['if-match'] !== stored.revision) throw new TranslatableError('Changed', {}, 412);
+    saved.push(value.env);
+  };
+  function Both() {
+    const { save, question } = useChangedElsewhere({
+      edited: () => true,
+      loaded,
+      same: (left, right) => left.text === right.text && left.env === right.env,
+      read: async () => ({ ...stored }),
+      take: () => undefined,
+      failed,
+    });
+    return (
+      <>
+        <button type="button" onClick={() => void save(({ env }) => ({ text: 'mine', env }), put)}>
+          Save
+        </button>
+        {question}
+      </>
+    );
+  }
+  render(inWindow(<Both />));
+  Object.assign(stored, { value: { text: 'theirs', env: 'A=2' }, revision: '2' });
+  press('Save');
+  fireEvent.click(await screen.findByRole('button', { name: choice }));
+  if (choice !== 'Save mine') press('Save');
+  await waitFor(() => expect(saved).toEqual(['A=2']));
 });

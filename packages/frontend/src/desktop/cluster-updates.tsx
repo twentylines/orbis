@@ -14,6 +14,7 @@ import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
 import { useWindowVisible } from './window-visibility';
 import { updateAppsOn, type Outcome } from './cluster-app-updates';
+import { mayLeavePages } from './open-pages';
 import { rememberAcceptedCoreUpdate } from './host-update-watch';
 import { appMutationInvalidation } from './app-event-cache';
 import './cluster-updates.css';
@@ -158,6 +159,7 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
   });
   const runOrbis = useMutation({
     mutationFn: async () => {
+      if (ready.some((item) => item.canPlan && item.server.local) && !(await mayLeavePages())) return;
       setOutcomes([]);
       let failed = false;
       for (const entry of ordered(ready.filter((item) => item.canPlan))) {

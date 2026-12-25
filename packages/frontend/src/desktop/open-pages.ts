@@ -23,6 +23,9 @@ export function setOpenPages(pages: OpenPages) {
 }
 export const openPages = () => open;
 
+/** Before something that ends every page window, such as an update. The look of Orbis has one page and goes on as always. */
+export const mayLeavePages = async () => (await open?.mayLeave()) ?? true;
+
 /** Does it at once in the look of Orbis. Beside page windows it asks about the unsaved work of these app windows first. */
 export function discardThen(apps: readonly { urn: string; name: string }[], action: () => void) {
   const pages = open;

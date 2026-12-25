@@ -176,7 +176,35 @@ impl Server {
             .lock()
             .unwrap()
             .insert("orbis-host.service".to_owned());
+        server.inventory(json!([["photos", "store", "running"], ["notes", "store", "stopped"]]));
         server
+    }
+
+    fn bind_cache(&self, path: &Path) {
+        let photos = self.fake.id("photos").unwrap();
+        self.fake.details.lock().unwrap().get_mut(&photos).unwrap()["Mounts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"Type":"bind","RW":true,"Source":path}));
+    }
+
+    fn inventory(&self, rows: Value) {
+        let path = self.root.join("data/postgres/.orbis-apps.json");
+        *self.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+            if call.starts_with("psql ") && call.contains("FROM public.app") {
+                assert!(call.contains("-o /var/lib/postgresql/data/.orbis-apps.json"));
+                fs::write(&path, rows.to_string()).unwrap();
+            }
+        }));
+    }
+
+    fn on_call(&self, action: impl Fn(&str) + Send + 'static) {
+        let mut hook = self.fake.hook.lock().unwrap();
+        let before = hook.take().unwrap();
+        *hook = Some(Box::new(move |call| {
+            before(call);
+            action(call);
+        }));
     }
 
     pub fn write(&self, path: &str, text: &str) {
@@ -291,6 +319,16 @@ impl Server {
         }
     }
 
+    fn try_backup(&self) -> Result<(), String> {
+        let backups = self.backups();
+        let id = backups.make(&Server::order()).unwrap().id;
+        let made = self.worker().run("make", &id).map_err(|error| error.to_string());
+        self.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+        let kept = Store::new(&self.root).read(&id).unwrap();
+        assert_eq!(made.is_ok(), kept.state == crate::backup::State::Ready);
+        made
+    }
+
     /// A finished backup of what is here now, and its key.
     pub fn back_up(&self) -> (String, Key) {
         let backups = self.backups();
@@ -382,7 +420,8 @@ impl Server {
             assert_eq!(self.read(path), "before", "{path}");
         }
         assert_eq!(self.album(), "before");
-        assert!(!self.root.join("data/postgres/table").exists() && !self.root.join("app-data/store/later").exists());
+        assert!(!self.root.join("data/postgres/table").exists());
+        assert_eq!(self.read("app-data/store/later/file"), "after");
         let apps: Value = serde_json::from_str(&self.read("state/restored-apps.json")).unwrap();
         assert_eq!(apps, json!({ "ready": true, "apps": ["photos:store"] }));
         assert!(self.root.join("state/accounts-replaced").exists());
@@ -816,6 +855,99 @@ fn a_backup_that_only_knows_a_link_deletes_nothing_behind_it() {
 }
 
 #[test]
+fn a_link_only_backup_cannot_replace_a_real_app_or_store() {
+    for part in [
+        "app-data/store/photos",
+        "app-data/store",
+        "app-data/store/photos/picture",
+    ] {
+        let server = Server::new("only-link");
+        let (id, key) = server.back_up();
+        let key = with_link(&server, &id, &key, part, &server.root.join(part));
+        server.write("app-data/store/photos/picture", "only copy");
+        let before = server.see();
+        let error = server.restore(&id, &key).unwrap_err().to_string();
+        assert!(error.contains("does not hold the data"), "{error}");
+        server.rescue().unwrap();
+        same(&before, &server.see(), part);
+    }
+}
+
+#[test]
+fn empty_mounts_cannot_replace_live_files_even_in_older_backups() {
+    for (part, file) in [("app-data/store/notes/disk", "page"), ("data/media/films", "one")] {
+        let server = Server::new("empty");
+        spread(&server);
+        let (id, key) = server.back_up();
+        let key = without(&server, &id, &key, &format!("{part}/{file}"));
+        server.fill("after");
+        let before = server.see();
+        let error = server.restore(&id, &key).unwrap_err().to_string();
+        assert!(error.contains("does not hold the data"), "{error}");
+        server.rescue().unwrap();
+        same(&before, &server.see(), part);
+        let page = server.root.join(part.strip_prefix("data/").unwrap_or(part)).join(file);
+        fs::remove_file(page).unwrap();
+        server.restore(&id, &key).unwrap();
+    }
+}
+
+#[test]
+fn an_empty_draft_cannot_erase_an_app_installed_later() {
+    let server = Server::new("draft");
+    fs::create_dir_all(server.root.join("app-data/_user/later")).unwrap();
+    let (id, key) = server.back_up();
+    server.write("app-data/_user/later/file", "only copy");
+    server.restore(&id, &key).unwrap();
+    assert_eq!(server.read("app-data/_user/later/file"), "only copy");
+}
+
+#[test]
+fn an_empty_bind_and_volume_are_valid_restore_targets_but_a_missing_volume_is_not() {
+    let server = Server::new("empty-volume");
+    let cache = server.root.join("app-data/store/photos/cache");
+    fs::create_dir(&cache).unwrap();
+    server.bind_cache(&cache);
+    let page = server.folder.join("volumes/album/_data/page");
+    fs::remove_file(&page).unwrap();
+    let (id, key) = server.back_up();
+    server.fill("after");
+    fs::write(cache.join("later"), "x").unwrap();
+    server.restore(&id, &key).unwrap();
+    assert!(cache.is_dir() && !cache.join("later").exists());
+    assert!(page.parent().unwrap().is_dir() && !page.exists());
+    fs::write(&page, "only copy").unwrap();
+    let key = without(&server, &id, &key, "volumes/album");
+    let before = server.see();
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("does not hold the data of album"), "{error}");
+    server.rescue().unwrap();
+    same(&before, &server.see(), "missing volume");
+}
+
+#[test]
+fn a_disk_filled_while_stopping_is_checked_before_replacement() {
+    let server = Server::new("late-disk");
+    let path = server.root.join("app-data/store/photos/library");
+    fs::create_dir(&path).unwrap();
+    crate::fake::mount(&path);
+    let photos = server.fake.id("photos").unwrap();
+    let (id, key) = server.back_up();
+    server.fill("after");
+    server.on_call(move |call| {
+        if call == format!("stop {photos}") {
+            fs::write(path.join("book"), "only copy").unwrap();
+        }
+    });
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("photos/library"), "{error}");
+    server.rescue().unwrap();
+    assert_eq!(server.read("app-data/store/photos/library/book"), "only copy");
+    assert_eq!(server.read("state/marker"), "after");
+    assert!(server.fake.runs("photos") && server.fake.runs(CORE));
+}
+
+#[test]
 fn a_backup_says_what_it_leaves_behind_a_link() {
     let server = Server::new("outside");
     let films = server.folder.join("mnt/films");
@@ -915,18 +1047,62 @@ fn host_starts_what_a_backup_could_not_for_as_long_as_it_takes() {
 }
 
 #[test]
+fn only_database_installations_need_data() {
+    let server = Server::new("drafts");
+    server.inventory(json!([["draft", "_user", "missing"], ["notes", "store", "installing"]]));
+    server.write("apps/_user/draft/config.json", "{}");
+    server.write("apps/old/metadata/icon", "x");
+    fs::remove_dir_all(server.root.join("app-data/store")).unwrap();
+    server.docker.halt(&server.fake.id("photos").unwrap(), 1).unwrap();
+    let (id, key) = server.back_up();
+    let store = Store::new(&server.root);
+    let notes = store.read(&id).unwrap().notes;
+    for name in ["draft:_user", "apps/old/metadata", "notes:store", "photos:store"] {
+        assert!(notes.iter().any(|note| note.contains(name)), "{notes:?}");
+    }
+    let file = fs::File::open(store.of(&id).join(crate::backup::FILE)).unwrap();
+    let mut contents = crate::backup::Contents::open(file, &key).unwrap();
+    let mut album = false;
+    while let Some(entry) = contents.advance().unwrap() {
+        album |= entry.path == Path::new("volumes/album/page");
+    }
+    assert!(album && contents.summary.unwrap().apps.is_empty());
+}
+
+#[test]
+fn an_unreadable_inventory_keeps_a_recovery_file_and_the_last_good_backup() {
+    let server = Server::new("inventory");
+    let (id, _) = server.back_up();
+    let store = Store::new(&server.root);
+    let mut good = store.read(&id).unwrap();
+    good.expires = Some(1);
+    store.save(&mut good).unwrap();
+    server.fake.refuse("psql", "not available");
+    let reason = server.try_backup().unwrap_err();
+    assert!(
+        reason.contains("not available") && reason.contains("recovery file"),
+        "{reason}"
+    );
+    let bad = store.list().into_iter().find(|item| item.id != id).unwrap();
+    assert!(store.of(&bad.id).join(crate::backup::FILE).is_file());
+    server.backups().check(&bad.id, None).unwrap();
+    server.worker().run("check", &bad.id).unwrap_err();
+    server.units.active.lock().unwrap().clear();
+    server.backups().tidy();
+    assert_eq!(store.read(&id).unwrap().state, crate::backup::State::Ready);
+    assert_eq!(store.read(&bad.id).unwrap().state, crate::backup::State::Failed);
+    server.fake.refused.lock().unwrap().clear();
+    server.inventory(json!({"broken": true}));
+    assert!(server.try_backup().unwrap_err().contains("recovery file"));
+    server.inventory(json!([]));
+    server.try_backup().unwrap();
+}
+
+#[test]
 fn a_backup_without_the_data_of_an_app_is_not_made() {
     let server = Server::new("without");
     let (data, away) = (server.root.join("app-data"), server.folder.join("away"));
-    let make = || {
-        let backups = server.backups();
-        let id = backups.make(&Server::order()).unwrap().id;
-        let made = server.worker().run("make", &id).map_err(|error| error.to_string());
-        server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
-        let kept = Store::new(&server.root).read(&id).unwrap();
-        assert_eq!(made.is_ok(), kept.state == crate::backup::State::Ready);
-        made
-    };
+    let make = || server.try_backup();
     server.write("apps/store/left/config.json", "{}");
     make().unwrap();
 
@@ -934,7 +1110,7 @@ fn a_backup_without_the_data_of_an_app_is_not_made() {
     fs::rename(&data, &away).unwrap();
     fs::create_dir_all(data.join("store/photos/cache")).unwrap();
     let error = make().unwrap_err();
-    assert!(error.contains("The data of left, notes, photos is not in"), "{error}");
+    assert!(error.contains("The data of notes, photos is not in"), "{error}");
     assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
 
     // Only one app is on a disk of its own, and stopped apps have no containers.
@@ -942,6 +1118,8 @@ fn a_backup_without_the_data_of_an_app_is_not_made() {
     fs::rename(&away, &data).unwrap();
     server.docker.remove(&server.fake.id("notes").unwrap()).unwrap();
     fs::rename(data.join("store/notes"), &away).unwrap();
+    fs::remove_dir_all(server.root.join("apps/store/notes")).unwrap();
+    assert!(make().unwrap_err().contains("notes"));
     std::os::unix::fs::symlink(server.folder.join("nowhere"), data.join("store/notes")).unwrap();
     assert!(make().unwrap_err().contains("notes"));
     fs::remove_file(data.join("store/notes")).unwrap();
@@ -950,15 +1128,113 @@ fn a_backup_without_the_data_of_an_app_is_not_made() {
 }
 
 #[test]
+fn a_nested_disk_is_required_even_with_app_env_and_without_containers() {
+    let server = Server::new("nested");
+    server.docker.remove(&server.fake.id("notes").unwrap()).unwrap();
+    server.write("app-data/store/notes/app.env", "settings");
+    let home = server.root.join("app-data/store/notes");
+    let elsewhere = server.folder.join("mnt");
+    fs::rename(&home, &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &home).unwrap();
+    server.write("app-data/store/notes/disk/page", "x");
+    crate::fake::mount(&elsewhere.join("disk"));
+    let (id, _) = server.back_up();
+    let store = Store::new(&server.root);
+    let mut good = store.read(&id).unwrap();
+    good.expires = Some(1);
+    store.save(&mut good).unwrap();
+    fs::remove_file(&home).unwrap();
+    server.write("app-data/store/notes/app.env", "settings");
+    fs::create_dir(home.join("disk")).unwrap();
+    let error = server.try_backup().unwrap_err();
+    assert!(error.contains("notes/disk"), "{error}");
+    server.backups().tidy();
+    assert!(store.of(&id).exists());
+    assert!(
+        error.contains("not mounted") && error.contains("Reconnect the disk"),
+        "{error}"
+    );
+    fs::write(home.join("disk/new"), "new data").unwrap();
+    let (new, _) = server.back_up();
+    let notes = store.read(&new).unwrap().notes;
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("notes/disk") && note.contains("not mounted")),
+        "{notes:?}"
+    );
+    fs::remove_dir_all(home.join("disk")).unwrap();
+    server.try_backup().unwrap();
+}
+
+#[test]
+fn a_share_can_be_remounted_or_retired() {
+    let server = Server::new("remount");
+    let disk = server.root.join("app-data/store/notes/disk");
+    server.write("app-data/store/notes/disk/original", "x");
+    crate::fake::mount(&disk);
+    server.back_up();
+    fs::rename(&disk, server.folder.join("away")).unwrap();
+    fs::create_dir(&disk).unwrap();
+    let (id, _) = server.back_up();
+    assert!(Store::new(&server.root).read(&id).unwrap().notes.is_empty());
+    server.inventory(json!([["photos", "store", "running"]]));
+    server.try_backup().unwrap();
+}
+
+#[test]
+fn an_ordinary_bind_can_empty_between_backups_or_during_one() {
+    let server = Server::new("binds");
+    let cache = server.root.join("app-data/store/photos/cache");
+    fs::create_dir(&cache).unwrap();
+    server.bind_cache(&cache);
+    let file = cache.join("download");
+    fs::write(&file, "x").unwrap();
+    server.back_up();
+    fs::remove_file(&file).unwrap();
+    let (id, _) = server.back_up();
+    let store = Store::new(&server.root);
+    assert!(store.read(&id).unwrap().notes.is_empty());
+    fs::write(&file, "x").unwrap();
+    server.on_call(move |call| {
+        if call.starts_with("pg_dump ") {
+            fs::remove_dir_all(&cache).unwrap();
+        }
+    });
+    let (id, _) = server.back_up();
+    assert!(store.read(&id).unwrap().notes.is_empty());
+}
+
+#[test]
+fn only_mounted_data_present_at_copy_time_has_to_be_in_the_archive() {
+    let server = Server::new("changing");
+    let disk = server.root.join("app-data/store/notes/disk");
+    server.write("app-data/store/notes/disk/page", "x");
+    crate::fake::mount(&disk);
+    let page = disk.join("page");
+    server.on_call(move |call| {
+        if call.starts_with("pg_dump ") {
+            fs::remove_file(&page).unwrap();
+        }
+    });
+    server.try_backup().unwrap();
+    server.inventory(json!([["notes", "store", "stopped"]]));
+    server.write("app-data/store/notes/disk/.orbis-skipped", "x");
+    std::os::unix::fs::symlink("../note", disk.join("link")).unwrap();
+    let error = server.try_backup().unwrap_err();
+    assert!(error.contains("notes/disk"), "{error}");
+}
+
+#[test]
 fn a_disk_that_goes_away_during_a_backup_spoils_it() {
     let server = Server::new("vanish");
     let data = server.root.join("app-data");
     let photos = server.fake.id("photos").unwrap();
-    *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+    server.on_call(move |call| {
         if call == format!("start {photos}") {
             fs::remove_dir_all(data.join("store")).unwrap();
         }
-    }));
+    });
     let id = server.backups().make(&Server::order()).unwrap().id;
     let error = server.worker().run("make", &id).unwrap_err().to_string();
     assert!(error.contains("The data of"), "{error}");
@@ -1037,7 +1313,7 @@ fn every_app_is_copied_on_its_own_whether_it_has_containers_or_not() {
     fs::write(page, "kept").unwrap();
     let (notes, photos) = (server.fake.id("notes").unwrap(), server.fake.id("photos").unwrap());
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    *server.fake.hook.lock().unwrap() = Some(Box::new({
+    server.on_call({
         let (seen, running) = (seen.clone(), server.fake.running.clone());
         let (hold, notes, photos) = (server.root.join(crate::pause::HOLD), notes.clone(), photos.clone());
         move |call: &str| {
@@ -1052,7 +1328,7 @@ fn every_app_is_copied_on_its_own_whether_it_has_containers_or_not() {
                     .push((hold["all"].clone(), hold["app"].clone(), hold["waiting"].clone()));
             }
         }
-    }));
+    });
     let (id, key) = server.back_up();
     let waits = |names: &[&str]| json!(names);
     assert_eq!(
@@ -1093,10 +1369,7 @@ fn every_app_is_copied_on_its_own_whether_it_has_containers_or_not() {
     }
     let apps = contents.summary.unwrap().apps;
     let apps = Vec::from_iter(apps.iter().map(|app| (app.urn.as_str(), app.running)));
-    assert_eq!(
-        apps,
-        [("gone:store", false), ("notes:store", false), ("photos:store", true)]
-    );
+    assert_eq!(apps, [("notes:store", false), ("photos:store", true)]);
 }
 
 #[test]

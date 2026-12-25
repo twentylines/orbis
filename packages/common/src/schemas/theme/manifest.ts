@@ -2,14 +2,16 @@ import { readJson, type JsonNode } from './json.js';
 import { parseVersion } from './version.js';
 import { assetPath, createReport, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
-  contractVersion,
   currentName,
+  engineHere,
   iconNames,
+  isNewer,
   limits,
   lists as knownLists,
   modules,
   pages,
   presentation as choices,
+  readEngine,
   shellLists,
   sounds as knownSounds,
   suggest,
@@ -19,6 +21,7 @@ import {
   widgetSizes,
   widgetTints,
   type DataName,
+  type Engine,
   type ListName,
   type PageName,
   type PresentationName,
@@ -40,7 +43,9 @@ export type Presentation = {
 };
 export type Change = { version: string; date: string; notes: string };
 export type Description = {
+  /** The main number of the engine it was made for. */
   api: number;
+  engine: string;
   id: string;
   name: string;
   version: string;
@@ -86,13 +91,14 @@ export const placeOfStart: Place = { line: 1, column: 1 };
 export const isId = (id: string) => id.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
 export const folderFile = (kind: FolderKind) => `${kind}.json`;
 
-export function checkManifest(source: string, kind: 'theme'): { messages: Message[]; manifest: ThemeManifest | null };
-export function checkManifest(source: string, kind: 'widget'): { messages: Message[]; manifest: WidgetManifest | null };
-export function checkManifest(source: string, kind: FolderKind): { messages: Message[]; manifest: ThemeManifest | WidgetManifest | null } {
+type CheckedManifest<Manifest> = { messages: Message[]; manifest: Manifest | null; newer?: true };
+export function checkManifest(source: string, kind: 'theme', here?: Engine): CheckedManifest<ThemeManifest>;
+export function checkManifest(source: string, kind: 'widget', here?: Engine): CheckedManifest<WidgetManifest>;
+export function checkManifest(source: string, kind: FolderKind, here = engineHere): CheckedManifest<ThemeManifest | WidgetManifest> {
   const messages: Message[] = [];
   const report = createReport(folderFile(kind), messages);
   return untilTooMany(
-    () => readManifest(source, kind, messages, report),
+    () => readManifest(source, kind, messages, report, here),
     () => ({ messages, manifest: null }),
   );
 }
@@ -102,7 +108,8 @@ function readManifest(
   kind: FolderKind,
   messages: Message[],
   report: Report,
-): { messages: Message[]; manifest: ThemeManifest | WidgetManifest | null } {
+  here: Engine,
+): CheckedManifest<ThemeManifest | WidgetManifest> {
   const root = readJson(source, report);
   if (!root) return { messages, manifest: null };
   if (root.type !== 'object') {
@@ -131,13 +138,20 @@ function readManifest(
   };
 
   const apiNode = node('api');
-  let api: number = contractVersion;
-  if (!apiNode) report(root, '"api" is missing.', `Add "api": ${contractVersion}. It says for which names the folder was written.`);
-  else if (apiNode.type !== 'number' || !Number.isInteger(apiNode.value) || apiNode.value < 1)
-    report(apiNode, '"api" is a whole number.', `Write ${contractVersion}.`);
-  else if (apiNode.value > contractVersion)
-    report(apiNode, `This was made for a newer Orbis (api ${apiNode.value}, here ${contractVersion}).`, 'Update Orbis first.');
-  else api = apiNode.value;
+  const current = here.minor ? `"${here.main}.${here.minor}"` : `${here.main}`;
+  const written = apiNode?.type === 'string' || (apiNode?.type === 'number' && Number.isInteger(apiNode.value)) ? apiNode.value : '';
+  const engine = readEngine(written);
+  if (!apiNode) report(root, '"api" is missing.', `Add "api": ${current}. It is the Daymoon Engine the folder was made for.`);
+  else if (!engine) report(apiNode, '"api" is the number of the Daymoon Engine.', `Write ${current}, or a version such as "1.2" in quotes.`);
+  else if (isNewer(engine, here)) {
+    report(
+      apiNode,
+      `This was made for Daymoon Engine ${engine.main}.${engine.minor}. This Orbis has ${here.main}.${here.minor}.`,
+      'Update Orbis first.',
+    );
+    return { messages, manifest: null, newer: true };
+  }
+  const { main: api, minor } = engine ?? here;
 
   const id = text('id', 60, true);
   if (id && !isId(id))
@@ -152,6 +166,7 @@ function readManifest(
 
   const description: Description = {
     api,
+    engine: `${api}.${minor}`,
     id: id ?? '',
     name: text('name', 60, true) ?? '',
     version: version ?? '',

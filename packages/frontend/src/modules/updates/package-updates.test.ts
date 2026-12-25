@@ -6,6 +6,7 @@ import {
   selectedPackageNames,
   startPackageUpdate,
   type PackageUpdateRequest,
+  type PackageCandidate,
 } from './package-updates';
 
 const selected = [
@@ -72,6 +73,32 @@ test('one action obtains a fresh verified plan before applying exactly that plan
     { path: 'packages/apply', body: { planId } },
   ]);
   expect(stages).toEqual(['checking', 'starting']);
+});
+
+test('a whole upgrade checks all operations and asks about extras without sending the displayed names', async () => {
+  const rows: PackageCandidate[] = Array.from({ length: packageUpdateLimit + 81 }, (_, index) => ({ ...selected[0], name: `pkg-${index}` }));
+  const operations = rows.map((item) => ({ ...item, action: 'upgrade' }));
+  const selection = { fullUpgradeCount: rows.length, packages: rows.slice(0, packageUpdateLimit) };
+  const calls: object[] = [];
+  const extra = { name: 'dependency', candidateVersion: '1', action: 'install' };
+  let review = { ...plan(), selected: rows, operations: [...operations, extra] };
+  const request: PackageUpdateRequest = async <T>(path: string, body: object) => {
+    calls.push({ path, body });
+    return (path === 'packages/plan' ? review : { jobId: planId, state: 'queued' }) as T;
+  };
+  const start = () => startPackageUpdate(selection, request, undefined, () => time * 1000);
+  expect(await start()).toMatchObject({ selectedCount: rows.length, extras: [extra] });
+  expect(calls).toEqual([{ path: 'packages/plan', body: { fullUpgrade: true } }]);
+  review = { ...review, operations: operations.slice(0, -1) };
+  await expect(start()).rejects.toThrow('list changed');
+  review = { ...review, operations, selected: rows.slice(0, -1) };
+  await expect(start()).rejects.toThrow('list changed');
+  review = { ...review, selected: rows.map((item, index) => (index === 0 ? { ...item, installedVersion: '0.9' } : item)) };
+  await expect(start()).rejects.toThrow('list changed');
+  expect(calls).toHaveLength(4);
+  review = { ...review, selected: rows };
+  expect(await start()).toEqual({ jobId: planId, state: 'queued' });
+  expect(calls.at(-1)).toEqual({ path: 'packages/apply', body: { planId } });
 });
 
 test('changed versions, expiry, missing or extra selections and removals never reach apply', async () => {

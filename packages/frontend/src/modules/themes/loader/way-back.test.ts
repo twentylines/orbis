@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { askToKeep, freeHeight, hideWayBack, placedControlWorks, showWayBack } from './way-back';
+import { askToKeep, freeHeight, hideWayBack, showWayBack } from './way-back';
 
 let shadow: ShadowRoot;
 beforeEach(() => {
@@ -42,23 +42,12 @@ test('comes back when something takes it out of the page', () => {
   expect(shadow.querySelector('a')?.getAttribute('href')).toBe('/recovery/');
 });
 
-test('only a control a person can see and press replaces it', () => {
-  document.body.innerHTML = '<div id="around"><button data-action="orbis-look">Look</button></div>';
-  const control = document.querySelector('button') as HTMLElement;
-  const around = document.getElementById('around') as HTMLElement;
-  let size = 40;
-  let hit: Element = control;
-  control.getBoundingClientRect = () => ({ left: 0, top: 0, width: size, height: size }) as DOMRect;
-  document.elementFromPoint = () => hit;
-  expect(placedControlWorks()).toBe(true);
-  hit = document.body;
-  expect(placedControlWorks()).toBe(false);
-  hit = control;
-  size = 2;
-  expect(placedControlWorks()).toBe(false);
-  size = 40;
-  around.style.opacity = '0.1';
-  expect(placedControlWorks()).toBe(false);
+test('stays whatever a theme places, because a theme decides what its own control looks like', () => {
+  document.body.innerHTML = '<button data-action="orbis-look">Look</button>';
+  document.elementFromPoint = () => document.querySelector('button');
+  showWayBack({ name: 'Hills', toOrbis: () => undefined, sentinel: true });
+  vi.advanceTimersByTime(4000);
+  expect(shadow.querySelector<HTMLElement>('.handle')?.hidden).toBe(false);
 });
 
 test('a question nobody answers brings the look before back, but not while somebody has unsaved work', async () => {

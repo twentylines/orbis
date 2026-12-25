@@ -159,7 +159,7 @@ impl Host {
             }
             ("POST", "/v1/packages/setup") => answered(202, self.packages.set_up()),
             ("POST", "/v1/packages/refresh") => answered(202, self.packages.refresh()),
-            ("POST", "/v1/packages/plan") => answered(200, self.packages.review(&body["names"])),
+            ("POST", "/v1/packages/plan") => answered(200, self.packages.review(&body)),
             ("POST", "/v1/packages/apply") => answered(202, self.packages.apply(field("planId"), None)),
             ("POST", "/v1/channel") => answered(200, self.updates.choose(&body)),
             ("POST", "/v1/plan") => answered(200, self.updates.review(field("tag"), body["returnToStable"] == true)),
