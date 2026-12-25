@@ -132,6 +132,7 @@ export const OtpInput = ({ value, valueLength, onChange, className, invalid, des
       <fieldset className="otp-group" aria-label="Authentication code" aria-describedby={describedBy} disabled={disabled}>
         {valueItems.map((digit, idx) => (
           <CharacterInput
+            part="field"
             aria-label={`Digit ${idx + 1} of ${valueLength}`}
             aria-invalid={invalid || undefined}
             aria-describedby={describedBy}

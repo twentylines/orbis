@@ -329,7 +329,12 @@ impl Fake {
                 let all = details.iter().map(|(id, value)| {
                     let state = if running.contains(id) { "running" } else { "exited" };
                     let name = value["Name"].as_str().map_or(format!("/{id}"), str::to_owned);
-                    json!({ "Id": id, "Names": [name], "State": state, "Labels": value["Config"]["Labels"] })
+                    let bound = value["HostConfig"]["PortBindings"].as_object().into_iter().flatten();
+                    let ports = bound.flat_map(|(_, all)| all.each()).map(
+                        |one| json!({ "IP": one["HostIp"], "PublicPort": one["HostPort"].text().parse::<u16>().ok(), "Type": "tcp" }),
+                    );
+                    let ports = Vec::from_iter(ports.filter(|_| running.contains(id)));
+                    json!({ "Id": id, "Names": [name], "State": state, "Labels": value["Config"]["Labels"], "Ports": ports })
                 });
                 return ok(&all.collect());
             }

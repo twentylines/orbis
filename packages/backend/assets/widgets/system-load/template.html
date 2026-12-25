@@ -1,0 +1,23 @@
+<if data="widget.size" is="bar">
+  <span>CPU {cpu.percent}</span>
+  <span>RAM {memory.percent}</span>
+</if>
+<if data="widget.size" is="bar" not>
+  <h2>System load</h2>
+  <ul>
+    <li>
+      <span class="line"><span>Processor</span><strong>{cpu.percent}</strong></span>
+      <part name="progress" value="{cpu.percent}"></part>
+    </li>
+    <li>
+      <span class="line"><span>Memory</span><strong>{memory.percent}</strong></span>
+      <part name="progress" value="{memory.percent}"></part>
+      <if data="widget.size" is="medium"><small>{memory.used} of {memory.total}</small></if>
+    </li>
+    <if data="widget.size" is="medium">
+      <li><span class="line"><span>Download</span><strong>{network.download}</strong></span></li>
+      <li><span class="line"><span>Upload</span><strong>{network.upload}</strong></span></li>
+      <li><span class="line"><span>Uptime</span><strong>{uptime.seconds}</strong></span></li>
+    </if>
+  </ul>
+</if>

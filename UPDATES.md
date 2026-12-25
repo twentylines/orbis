@@ -45,8 +45,8 @@ In a cluster, Orbis releases are listed separately by server. **Update all Orbis
 Orbis and application updates work independently of the distribution’s package manager. On hosts that manage packages externally, use the distribution’s own tools for OS updates.
 
 - **Debian, Ubuntu, Raspberry Pi OS** and their relatives are updated with APT.
-- **Fedora, RHEL, Rocky, AlmaLinux, CentOS, Arch, Manjaro, EndeavourOS and openSUSE** are updated through PackageKit.
-- **Arch and its relatives, and openSUSE Tumbleweed** can only be updated as a whole. If Orbis cannot do that, use the distribution's own command.
+- **Fedora, RHEL, Rocky, AlmaLinux, CentOS, Arch, Manjaro, EndeavourOS, CachyOS and openSUSE** are updated through PackageKit.
+- **Arch and its relatives, openSUSE Tumbleweed and Slowroll** can only be updated as a whole. The confirmation counts every update, even when Package details shows only the first 1,000. If Orbis cannot do that, use the distribution's own command.
 - Systems that are replaced as a whole, such as Fedora Silverblue, use their own updater.
 
 **Update system packages automatically** in Settings installs updates once a day. It works with APT, and with PackageKit on Fedora, RHEL and its relatives, and openSUSE Leap. Systems that are only updated as a whole have no schedule, and Settings says why. A scheduled update never removes packages except the oldest kernel that a new one replaces, never restarts the server, and waits while Orbis or an app is busy. If the package lists cannot be refreshed or the plan is refused, nothing is installed and Orbis tries again the next day. If an installation fails, the schedule turns itself off and shows the reason.

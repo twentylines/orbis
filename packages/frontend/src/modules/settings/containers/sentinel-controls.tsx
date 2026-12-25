@@ -8,6 +8,7 @@ import {
   IconArrowRight,
   IconVersions,
   IconMoon,
+  IconPalette,
   IconRestore,
   IconTrash,
   IconPower,
@@ -32,6 +33,7 @@ const startInstruction = (
 );
 
 const hostPowerDelay = 5;
+const takeFocus = (button: HTMLButtonElement | null) => button?.focus({ preventScroll: true });
 const actions = {
   suspend: {
     title: 'Suspend Orbis',
@@ -68,6 +70,11 @@ const actions = {
     detail: 'Restart this server and interrupt every running app. Save your work first. Orbis will reconnect when the server returns.',
     pending: 'Restart requested. Waiting for the server to return…',
   },
+  'reset-look': {
+    title: 'Reset look',
+    detail: 'Your account and the sign-in screen go back to the Orbis look. Installed themes stay, and other accounts keep theirs.',
+    pending: 'Your account and the sign-in screen use the Orbis look again.',
+  },
   shutdown: {
     title: 'Shut down host',
     detail: 'Turn off the server and stop every app. You will need to turn the server on again before you can use Orbis.',
@@ -82,6 +89,7 @@ const options = {
   reset: [IconRestore, 'Clear preferences and return to setup'],
   uninstall: [IconTrash, 'Keep apps and their data'],
   restart: [IconRefresh, 'Restart the server and all apps'],
+  'reset-look': [IconPalette, 'Go back to the Orbis look'],
   shutdown: [IconPower, 'Power off the entire server'],
 } as const;
 type Action = keyof typeof actions;
@@ -230,7 +238,7 @@ export function SentinelControls({
   }, [action]);
   const hostPower = action === 'restart' || action === 'shutdown';
   const force = hostPower && feedback === packagesActive;
-  const actionBlocked = action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && !hostPower && recoveryRequired;
+  const actionBlocked = action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && action !== 'reset-look' && !hostPower && recoveryRequired;
   const [step, setStep] = useState('');
   const [refused, setRefused] = useState(false);
   const ownReset = !dashboard || refused;
@@ -274,6 +282,12 @@ export function SentinelControls({
     choose('overview');
     if (action && opener.current?.isConnected) opener.current.focus({ preventScroll: true });
     else nav.current?.querySelector('button')?.focus({ preventScroll: true });
+  }
+  function backToControls() {
+    submitted.current = false;
+    setSending(false);
+    setAccepted(undefined);
+    select('overview');
   }
   useEffect(() => {
     if (accepted !== 'restart' && accepted !== 'restart-orbis') return;
@@ -446,6 +460,13 @@ export function SentinelControls({
       <section className="receipt">
         <h2>{actions[accepted].title}</h2>
         <output>{actions[accepted].pending}</output>
+        {accepted === 'reset-look' ? (
+          <div className="return-actions">
+            <button type="button" ref={takeFocus} onClick={backToControls}>
+              Back to controls
+            </button>
+          </div>
+        ) : null}
       </section>
     );
   const navigation = (
@@ -487,6 +508,7 @@ export function SentinelControls({
               <div className="action-pair maintenance">
                 {item('reset', actions.reset.title)}
                 {item('uninstall', actions.uninstall.title)}
+                {item('reset-look', actions['reset-look'].title)}
               </div>
             </section>
           </section>

@@ -16,12 +16,21 @@ export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { la
   const reduced = useReducedMotion();
   const visible = useWindowVisible();
   return (
-    <div className="recovery-progress-bar" data-variant={variant} data-known={percentage !== undefined} data-motion={!reduced} data-visible={visible}>
+    <div
+      part="progress"
+      data-status={percentage === undefined ? 'busy' : undefined}
+      className="recovery-progress-bar"
+      data-variant={variant}
+      data-known={percentage !== undefined}
+      data-motion={!reduced}
+      data-visible={visible}
+    >
       <progress aria-label={label} max={100} value={percentage} />
       {percentage === undefined ? (
-        <span className="recovery-progress-scan" aria-hidden="true" />
+        <span part="progress.bar" className="recovery-progress-scan" aria-hidden="true" />
       ) : (
         <span
+          part="progress.bar"
           className="recovery-progress-fill"
           style={{ '--recovery-fill': Math.min(1, Math.max(0, percentage / 100)) } as CSSProperties}
           aria-hidden="true"

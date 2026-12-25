@@ -48,8 +48,8 @@ export function SentinelShutdown({ host, closeTab = false }: { host: boolean; cl
 
   const title = host ? 'Shutting down the server' : 'Shutting down Orbis';
   return (
-    <section className="sentinel-shutdown" data-state={state} data-theme={preset} aria-live="polite">
-      <svg viewBox="0 0 160 160" fill="none" stroke="currentColor" aria-hidden="true">
+    <section part="shutdown" className="sentinel-shutdown" data-state={state} data-theme={preset} aria-live="polite">
+      <svg part="shutdown.icon" viewBox="0 0 160 160" fill="none" stroke="currentColor" aria-hidden="true">
         <g className="shutdown-orbit">
           <circle cx="80" cy="80" r="72" pathLength="120" strokeDasharray=".2 1.8" strokeWidth="5" opacity=".38" />
           <circle cx="80" cy="80" r="60" opacity=".18" />
@@ -59,13 +59,19 @@ export function SentinelShutdown({ host, closeTab = false }: { host: boolean; cl
         </g>
         <path d="M80 56v23 M66 64a22 22 0 1 0 28 0" strokeWidth="4" strokeLinecap="round" />
       </svg>
-      <h1>{state === 'offline' ? (host ? 'Server offline' : 'Orbis is offline') : state === 'review' ? 'Shutdown unconfirmed' : title}</h1>
+      <h1 part="shutdown.title">
+        {state === 'offline' ? (host ? 'Server offline' : 'Orbis is offline') : state === 'review' ? 'Shutdown unconfirmed' : title}
+      </h1>
       {state === 'offline' && !host ? (
-        <p>
+        <p part="shutdown.text">
           Run <code>orbis</code> in the server’s terminal to use Orbis again.
         </p>
       ) : null}
-      {state === 'review' ? <a href="/recovery/">Return to Sentinel</a> : null}
+      {state === 'review' ? (
+        <a part="link" href="/recovery/">
+          Return to Sentinel
+        </a>
+      ) : null}
     </section>
   );
 }

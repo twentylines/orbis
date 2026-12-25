@@ -32,6 +32,7 @@ const clientNames: Record<string, string> = {
   'PATCH /api/apps/{urn}/unignore-version': 'unignoreAppVersion',
   'GET /api/marketplace/apps/search': 'searchApps',
   'GET /api/marketplace/apps/{urn}/image': 'getImage',
+  'GET /api/marketplace/apps/{urn}/sources': 'getAppSources',
   'POST /api/marketplace/pull': 'pullAppStores',
   'POST /api/marketplace/create': 'createAppStore',
   'GET /api/marketplace/all': 'getAllAppStores',

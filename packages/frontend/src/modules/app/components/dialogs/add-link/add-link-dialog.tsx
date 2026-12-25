@@ -162,6 +162,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
       }}
     >
       <AnchoredDialogContent
+        kind="dialog"
         action
         alignChoices
         size="md"

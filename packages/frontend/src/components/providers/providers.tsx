@@ -13,6 +13,7 @@ import { DebugPanel } from '../debug-panel/debug-panel';
 import { DesktopPreferencesProvider, useDesktopPreferences, useDesktopDisplay } from '@/desktop/preferences';
 import { useStartupReady, useStartupSession } from '@/components/startup/startup-boundary';
 import { PlatformAccessProvider } from '@/desktop/platform-access-context';
+import { ThemeHost } from '@/modules/themes/theme-host';
 
 export const ProviderLoadingBridge = () => {
   useStartupReady(false);
@@ -55,7 +56,9 @@ export const Providers = ({ children, initialSession }: PropsWithChildren<{ init
                 <DesktopPreferencesProvider>
                   <StartupOnboardingBridge />
                   <ThemedProviders>
-                    <PlatformAccessProvider>{children}</PlatformAccessProvider>
+                    <ThemeHost>
+                      <PlatformAccessProvider>{children}</PlatformAccessProvider>
+                    </ThemeHost>
                   </ThemedProviders>
                 </DesktopPreferencesProvider>
               </UserContextProvider>

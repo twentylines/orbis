@@ -1,15 +1,24 @@
 import { dashboardFetch } from './dashboard-session-transport';
 
-type JsonRequest = { method?: string; body?: unknown; signal?: AbortSignal; timeout?: number };
+type JsonRequest = {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  timeout?: number;
+  /** The revision this change began with. The server refuses it when something newer was saved. */
+  ifMatch?: string | undefined;
+};
 
 /** A same-origin request with an optional JSON body, which makes it a POST unless a method says otherwise. */
-export function jsonInit({ method, body, signal, timeout }: JsonRequest): RequestInit {
+export function jsonInit({ method, body, signal, timeout, ifMatch }: JsonRequest): RequestInit {
   const signals = [...(signal ? [signal] : []), ...(timeout ? [AbortSignal.timeout(timeout)] : [])];
   return {
     method: method ?? (body === undefined ? 'GET' : 'POST'),
     credentials: 'same-origin',
     signal: signals.length > 1 ? AbortSignal.any(signals) : signals[0],
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(body === undefined
+      ? {}
+      : { headers: { 'Content-Type': 'application/json', ...(ifMatch && { 'If-Match': `"${ifMatch}"` }) }, body: JSON.stringify(body) }),
   };
 }
 

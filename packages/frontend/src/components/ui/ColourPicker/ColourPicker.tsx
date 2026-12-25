@@ -131,12 +131,13 @@ export function ColourPicker({
     },
   ] as const;
   const fields = (
-    <div className="colour-picker-body">
+    <div {...(inline ? undefined : { part: 'popover.body' })} className="colour-picker-body">
       <div className="colour-picker-preview">
         <span className="colour-picker-sample" style={{ background: preview }} aria-hidden="true" />
         <label htmlFor={`${id}-hex`}>
           <span className="visually-hidden">{inline ? `${label} hex value` : 'Hex colour'}</span>
           <input
+            part="field"
             id={`${id}-hex`}
             value={hex}
             maxLength={7}
@@ -157,15 +158,18 @@ export function ColourPicker({
         </label>
       </div>
       {valid ? null : (
-        <output id={`${id}-error`} className="colour-picker-error">
+        <output part="form.problem" id={`${id}-error`} className="colour-picker-error">
           Enter # followed by six hexadecimal digits.
         </output>
       )}
       <div className="colour-picker-channels">
         {channels.map(({ key, label, max, unit, track }) => (
-          <label className="colour-picker-channel" key={key} htmlFor={`${id}-${key}`}>
-            <span id={`${id}-${key}-label`}>{label}</span>
+          <label part="form.row" className="colour-picker-channel" key={key} htmlFor={`${id}-${key}`}>
+            <span part="form.label" id={`${id}-${key}-label`}>
+              {label}
+            </span>
             <input
+              part="slider"
               id={`${id}-${key}`}
               type="range"
               min={0}
@@ -191,6 +195,7 @@ export function ColourPicker({
         {fields}
         <button
           type="button"
+          part="button"
           className="colour-picker-reset"
           onClick={() => {
             submitted.current = null;
@@ -243,6 +248,7 @@ export function ColourPicker({
       <DialogPrimitive.Portal>
         <DialogPrimitive.Content
           ref={setPanel}
+          part="popover"
           className="colour-picker-popover"
           onOpenAutoFocus={(event) => event.preventDefault()}
           onCloseAutoFocus={(event) => {
@@ -251,7 +257,7 @@ export function ColourPicker({
           style={{ ...position, visibility: position ? 'visible' : 'hidden' }}
         >
           <header className="colour-picker-header">
-            <DialogPrimitive.Title>{label}</DialogPrimitive.Title>
+            <DialogPrimitive.Title part="popover.title">{label}</DialogPrimitive.Title>
             <DialogPrimitive.Close asChild>
               <Button type="button" size="icon" aria-label="Close colour picker">
                 <IconX size={18} aria-hidden="true" />

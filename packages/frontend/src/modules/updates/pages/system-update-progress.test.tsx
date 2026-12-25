@@ -41,7 +41,9 @@ test('a completed index refresh never claims packages were installed and the exp
   expect(html).not.toContain('host-job-toggle');
 });
 
-test('removals are named while other failures stay general', () => {
+test('package review shows a host refusal but keeps unexpected diagnostics private', () => {
+  const error = Object.assign(new Error('This would remove systemd. Review it on the server.'), { status: 409 });
+  expect(renderToStaticMarkup(<UpdateRequestError error={error} />)).toContain(error.message);
   const other = renderToStaticMarkup(
     <MemoryRouter>
       <UpdateRequestError error={new Error('APT candidate changed')} />

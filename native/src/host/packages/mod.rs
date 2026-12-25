@@ -23,18 +23,20 @@ use crate::systemd::Units;
 use packagekit::PackageKit;
 
 const CHANGES: usize = 48 << 10;
-/// How many packages one review can hold.
+/// How many packages the page can list or select individually.
 const MOST: usize = 1000;
+const PLAN_BYTES: u64 = 8 << 20;
 const REVIEW: u64 = 15 * 60;
 const OUTPUT: u64 = 48 << 10;
 const RESTART: &str = "/run/orbis-package-reboot-required";
 /// Building a graphics driver for a new kernel takes minutes. Nothing should take this long.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
+const INSTALL_IDLE: Duration = Duration::from_secs(6 * 3600);
 const SMART: &str = "smartmontools";
 
 const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
 const ARCH: [&str; 5] = ["arch", "archarm", "manjaro", "endeavouros", "cachyos"];
-const SUSE: [&str; 2] = ["opensuse-leap", "opensuse-tumbleweed"];
+const ROLLING_SUSE: [&str; 2] = ["opensuse-tumbleweed", "opensuse-slowroll"];
 
 pub struct Checked {
     selected: Vec<Value>,
@@ -64,10 +66,16 @@ struct System {
 
 impl System {
     fn read() -> Self {
-        let text = fs::read_to_string("/etc/os-release").unwrap_or_default();
+        let text = fs::read_to_string("/etc/os-release")
+            .or_else(|_| fs::read_to_string("/usr/lib/os-release"))
+            .unwrap_or_default();
+        Self::parse(&text)
+    }
+
+    fn parse(text: &str) -> Self {
         let field = |key: &str| {
             let value = text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
-            value.unwrap_or_default().trim_matches(['"', '\'']).to_owned()
+            value.unwrap_or_default().trim().trim_matches(['"', '\'']).to_owned()
         };
         let (id, version) = (field("ID"), field("VERSION_ID"));
         let pi = id == "raspbian" || (id == "debian" && Path::new("/etc/rpi-issue").is_file());
@@ -84,12 +92,12 @@ impl System {
     }
 
     fn is(&self, names: &[&str]) -> bool {
-        self.like.split(' ').any(|one| names.contains(&one))
+        self.like.split_ascii_whitespace().any(|one| names.contains(&one))
     }
 
     /// Updating only part of these systems breaks them.
     fn whole(&self) -> bool {
-        self.is(&ARCH) || matches!(&*self.id, "opensuse-tumbleweed" | "opensuse-slowroll")
+        self.is(&ARCH) || self.is(&ROLLING_SUSE)
     }
 
     /// Why the packages here cannot be updated on a schedule, with nobody looking.
@@ -101,7 +109,7 @@ impl System {
                 "{} is always updated as a whole, which needs you to be there. Install its updates in Updates.",
                 self.name
             )),
-            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&SUSE) => None,
+            Ok(Manager::PackageKit) if self.is(&RPM) || self.is(&["opensuse-leap"]) => None,
             Ok(Manager::PackageKit) => Some(format!(
                 "Orbis does not update {} by itself. Install its updates in Updates.",
                 self.name
@@ -133,7 +141,7 @@ impl System {
             "/usr/bin/dnf -y --setopt=install_weak_deps=False install -- PackageKit"
         } else if self.is(&ARCH) {
             "/usr/bin/pacman -S --needed --noconfirm -- packagekit"
-        } else if self.is(&SUSE) {
+        } else if self.is(&ROLLING_SUSE) || self.is(&["opensuse-leap"]) {
             "/usr/bin/zypper --non-interactive install --no-recommends -- PackageKit"
         } else {
             return None;
@@ -171,7 +179,7 @@ impl Family {
             Self::Rhel
         } else if system.is(&ARCH) {
             Self::Arch
-        } else if system.is(&SUSE) || system.is(&["suse", "opensuse"]) {
+        } else if system.is(&ROLLING_SUSE) || system.is(&["opensuse-leap", "suse", "opensuse"]) {
             Self::Suse
         } else {
             Self::Other
@@ -257,18 +265,30 @@ fn list(system: &System, manager: Manager) -> io::Result<Vec<Value>> {
     }
 }
 
-fn review(system: &System, names: &[&str]) -> io::Result<Checked> {
-    let manager = system.manager()?;
-    let all = list(system, manager)?;
-    let count = all.len();
-    let selected: Vec<Value> = all
-        .into_iter()
-        .filter(|row| row["ready"] == true && names.iter().any(|name| row["name"] == *name))
-        .collect();
-    let partial = manager == Manager::PackageKit && system.whole() && selected.len() != count;
-    if names.is_empty() || names.len() > MOST || selected.len() != names.len() || partial {
+fn select(mut rows: Vec<Value>, whole: bool, names: Option<&[&str]>) -> io::Result<Vec<Value>> {
+    let count = rows.len();
+    if let Some(names) = names {
+        let wanted: std::collections::HashSet<_> = names.iter().copied().collect();
+        rows.retain(|row| wanted.contains(row["name"].text()));
+        if names.len() > MOST || names.len() != rows.len() || wanted.len() != names.len() {
+            return Err(refuse("The available updates changed. Try again."));
+        }
+    } else if !whole {
+        return Err(refuse("Choose the packages to update on this server."));
+    }
+    if whole && rows.len() != count {
+        return Err(refuse("This system needs a full upgrade. Check for updates again."));
+    }
+    if rows.is_empty() || rows.iter().any(|row| row["ready"] != true) {
         return Err(refuse("The available updates changed. Try again."));
     }
+    Ok(rows)
+}
+
+fn review(system: &System, names: Option<&[&str]>) -> io::Result<Checked> {
+    let manager = system.manager()?;
+    let whole = manager == Manager::PackageKit && system.whole();
+    let selected = select(list(system, manager)?, whole, names)?;
     match manager {
         Manager::Apt => apt::review(selected, false),
         Manager::PackageKit => PackageKit::open(None)?.review("UpdatePackages", selected),
@@ -376,9 +396,16 @@ impl Packages {
     }
 
     fn read(&self, name: &str) -> Value {
-        crate::files::load(&self.state.join(name), 1 << 20)
-            .filter(Value::is_object)
-            .unwrap_or_default()
+        crate::files::load(
+            &self.state.join(name),
+            if name.starts_with("package-plan-") {
+                PLAN_BYTES
+            } else {
+                1 << 20
+            },
+        )
+        .filter(Value::is_object)
+        .unwrap_or_default()
     }
 
     fn write(&self, name: &str, value: &Value) -> io::Result<()> {
@@ -489,7 +516,7 @@ impl Packages {
         let result = system
             .manager()
             .and_then(|manager| Ok((manager, list(&system, manager)?)));
-        let (manager, mut rows) = match result {
+        let (manager, rows) = match result {
             Ok(found) => found,
             Err(error) => {
                 let mut out = json!({
@@ -501,16 +528,26 @@ impl Packages {
                 return out;
             }
         };
+        Self::inventory_for(&system, manager, rows)
+    }
+
+    fn inventory_for(system: &System, manager: Manager, mut rows: Vec<Value>) -> Value {
+        let native = manager == Manager::Apt;
+        let whole = !native && system.whole();
+        if whole && rows.iter().any(|row| row["ready"] != true) {
+            for row in &mut rows {
+                row["ready"] = false.into();
+            }
+        }
         rows.sort_by_cached_key(|row| {
             let name = row["name"].text().to_owned();
             (row["ready"] != true, row["security"] != true, name)
         });
         let (count, ready) = (rows.len(), rows.iter().filter(|row| row["ready"] == true).count());
         rows.truncate(MOST);
-        let native = manager == Manager::Apt;
         json!({
             "available": true, "manager": if native { "apt" } else { "packagekit" }, "readiness": "available",
-            "fullUpgradeOnly": !native && system.whole(), "operatingSystem": system.name,
+            "fullUpgradeOnly": whole, "operatingSystem": system.name,
             "checkedAt": sample::iso(SystemTime::now()), "indexesUpdatedAt": if native { apt::refreshed() } else { None },
             "rebootRequired": restart_needed(), "readyPackageCount": ready, "deferredPackageCount": count - ready,
             "packageCount": count, "truncated": count > MOST, "packages": rows,
@@ -563,18 +600,35 @@ impl Packages {
         let plan = json!({
             "id": id, "createdAt": at, "kind": kind, "selected": checked.selected, "operations": checked.operations,
         });
-        self.write(&format!("package-plan-{id}.json"), &plan)?;
+        let bytes = serde_json::to_vec(&plan)?;
+        if bytes.len() as u64 > PLAN_BYTES {
+            return Err(refuse(
+                "This update is too large to review in Orbis. Use the server’s package manager.",
+            ));
+        }
+        crate::files::replace(&self.state.join(format!("package-plan-{id}.json")), &bytes, 0o600)?;
         Ok(json!({
             "planId": id, "createdAt": at, "expiresAt": at + REVIEW as f64, "selected": plan["selected"],
             "operations": plan["operations"],
         }))
     }
 
-    pub fn review(&self, names: &Value) -> io::Result<Value> {
+    pub fn review(&self, body: &Value) -> io::Result<Value> {
         let _guard = self.guard();
         self.require_free()?;
-        let names: Vec<&str> = names.texts().collect();
-        self.plan(None, review(&System::read(), &names)?)
+        if body.as_object().is_none_or(|fields| fields.len() != 1) {
+            return Err(refuse("Choose one package review."));
+        }
+        let names = if body["fullUpgrade"] == true {
+            None
+        } else {
+            let names: Vec<&str> = body["names"].texts().collect();
+            if names.is_empty() || names.len() != body["names"].each().count() {
+                return Err(refuse("Choose the packages to update."));
+            }
+            Some(names)
+        };
+        self.plan(None, review(&System::read(), names.as_deref())?)
     }
 
     pub fn review_smart(&self) -> io::Result<Value> {
@@ -657,8 +711,7 @@ impl Packages {
         }))
     }
 
-    fn run(&self, commands: &[Vec<String>], log: &File, limit: Duration) -> io::Result<i32> {
-        let mut code = 0;
+    fn run(&self, commands: &[Vec<String>], log: &File, job: &mut Value) -> io::Result<()> {
         for command in commands {
             let mut child = Command::new(&command[0])
                 .args(&command[1..])
@@ -674,21 +727,47 @@ impl Packages {
                 .stdout(log.try_clone()?)
                 .stderr(log.try_clone()?)
                 .spawn()?;
-            let start = std::time::Instant::now();
+            let refresh = job["kind"] == "refresh";
+            let limit = if refresh {
+                Duration::from_secs(300)
+            } else {
+                INSTALL_IDLE
+            };
+            let mut progress = std::time::Instant::now();
+            let mut bytes = 0;
             let status = loop {
                 if let Some(status) = child.try_wait()? {
                     break status;
                 }
-                if start.elapsed() > limit {
+                if !refresh
+                    && let Ok(info) = log.metadata()
+                    && info.len() != bytes
+                {
+                    bytes = info.len();
+                    progress = std::time::Instant::now();
+                }
+                if progress.elapsed() > limit {
                     let _ = child.kill();
                     child.wait()?;
-                    return Err(io::ErrorKind::TimedOut.into());
+                    return Err(refuse(if refresh {
+                        "Refreshing the package lists took too long. Check the server’s network and try again."
+                    } else {
+                        "The package manager made no progress for six hours. Check the packages on the server before trying again."
+                    }));
                 }
                 std::thread::sleep(Duration::from_millis(200));
             };
-            code = status.code().unwrap_or(-1);
+            if !status.success() {
+                let code = status.code().unwrap_or(-1);
+                job["exitCode"] = code.into();
+                let output = self.output(job["id"].text()).unwrap_or_default();
+                let detail = crate::command::last_words(output["text"].text().as_bytes());
+                return Err(refuse(
+                    format!("The package manager stopped with an error (code {code}). {detail}").trim(),
+                ));
+            }
         }
-        Ok(code)
+        Ok(())
     }
 
     fn carry_out(&self, job: &mut Value, log: &File) -> io::Result<&'static str> {
@@ -697,13 +776,6 @@ impl Packages {
         let mut say = |line: &str| {
             let _ = writeln!(&*log, "{line}");
         };
-        let done = |code: i32, message: &'static str| match code {
-            0 => Ok(message),
-            code => Err(refuse(format!(
-                "The package manager stopped with an error (code {code})."
-            ))),
-        };
-        let long = Duration::from_secs(6 * 3600);
         job["untouched"] = true.into();
         wait_for_others(Path::new("/"), PATIENCE, Duration::from_secs(5), &mut say)?;
         match job["kind"].as_str() {
@@ -711,14 +783,14 @@ impl Packages {
                 let Some(command) = system.missing_tool() else {
                     return Ok("System update tools installed.");
                 };
-                let code = self.run(&[command], log, long)?;
+                self.run(&[command], log, job)?;
                 System::read().manager()?;
-                done(code, "System update tools installed.")
+                Ok("System update tools installed.")
             }
             Some("refresh") => match system.manager()? {
                 Manager::Apt => {
-                    let code = self.run(&[apt::refresh()], log, Duration::from_secs(300))?;
-                    done(code, "Package lists refreshed.")
+                    self.run(&[apt::refresh()], log, job)?;
+                    Ok("Package lists refreshed.")
                 }
                 Manager::PackageKit => {
                     PackageKit::open(Some(&mut say))?.refresh()?;
@@ -728,15 +800,18 @@ impl Packages {
             kind => {
                 let smart = kind == Some("smart-tools");
                 let plan = self.read(&format!("package-plan-{id}.json"));
-                let rows = plan["selected"].each();
-                let names: Vec<&str> = rows.filter_map(|row| row["name"].as_str()).collect();
                 let checked = if smart {
                     review_new(&system, SMART)
+                } else if system.whole() {
+                    review(&system, None)
                 } else {
-                    review(&system, &names)
+                    let names: Vec<&str> = plan["selected"].each().filter_map(|row| row["name"].as_str()).collect();
+                    review(&system, Some(&names))
                 }?;
                 // Never installs anything the owner did not see.
-                if plan["operations"] != Value::from(checked.operations.clone()) {
+                if plan["operations"].as_array() != Some(&checked.operations)
+                    || (system.whole() && plan["selected"].as_array() != Some(&checked.selected))
+                {
                     return Err(refuse(
                         "The available packages changed since the review. Review them again.",
                     ));
@@ -745,18 +820,15 @@ impl Packages {
                 job["untouched"] = false.into();
                 self.write("package-job.json", job)?;
                 match manager {
-                    Manager::Apt => done(
-                        self.run(&apt::commands(&checked), log, long)?,
-                        "System packages installed.",
-                    ),
+                    Manager::Apt => self.run(&apt::commands(&checked), log, job)?,
                     Manager::PackageKit => {
                         let method = if smart { "InstallPackages" } else { "UpdatePackages" };
-                        if PackageKit::open(Some(&mut say))?.apply(method, &checked)? {
+                        if PackageKit::open(Some(&mut say))?.apply(&system, method, &checked)? {
                             fs::write(RESTART, "")?;
                         }
-                        Ok("System packages installed.")
                     }
                 }
+                Ok("System packages installed.")
             }
         }
     }
@@ -776,9 +848,15 @@ impl Packages {
             .mode(0o600)
             .open(self.log(id))?;
         let result = self.carry_out(&mut job, &log);
-        log.sync_all()?;
+        let _ = log.sync_all();
+        self.finish(job, result)
+    }
+
+    fn finish(&self, mut job: Value, result: io::Result<&str>) -> io::Result<()> {
         job["rebootRequired"] = restart_needed().into();
-        job["exitCode"] = i32::from(result.is_err()).into();
+        if job["exitCode"].is_null() {
+            job["exitCode"] = i32::from(result.is_err()).into();
+        }
         match &result {
             Ok(message) => end(&mut job, "complete", *message),
             Err(error) => end(&mut job, "failed", super::reason(error)),
@@ -806,6 +884,106 @@ mod tests {
         let start = std::time::Instant::now();
         let rows = list(&system, system.manager().unwrap()).unwrap();
         println!("{} {} updates in {:?}", automatic(), rows.len(), start.elapsed());
+    }
+
+    #[test]
+    fn rolling_systems_are_identified_by_id_and_ancestry() {
+        for id in [
+            "arch",
+            "archarm",
+            "endeavouros",
+            "cachyos",
+            "manjaro",
+            "opensuse-tumbleweed",
+            "opensuse-slowroll",
+        ] {
+            assert!(System::parse(&format!("ID=\"{id}\"")).whole(), "{id}");
+            assert!(
+                System::parse(&format!("ID=other\nID_LIKE='linux\t{id} other'")).whole(),
+                "{id}"
+            );
+        }
+        for text in [
+            "ID=opensuse-leap\nID_LIKE=\"suse opensuse\"",
+            "ID=other\nID_LIKE=archived",
+            "ID=fedora",
+        ] {
+            assert!(!System::parse(text).whole(), "{text}");
+        }
+    }
+
+    #[test]
+    fn the_page_limit_does_not_split_a_whole_update_or_lose_the_saved_review() {
+        let system = System::parse("ID=opensuse-slowroll\nID_LIKE=\"opensuse suse opensuse-tumbleweed\"");
+        let count = MOST + 73;
+        let mut rows: Vec<_> = (0..count)
+            .map(|index| {
+                json!({
+                    "name": format!("package-{index}"), "ready": true, "candidateVersion": "2",
+                    "sources": [{ "origin": "repository".repeat(100) }],
+                })
+            })
+            .collect();
+        let shown = Packages::inventory_for(&system, Manager::PackageKit, rows.clone());
+        assert_eq!(shown["readyPackageCount"], count);
+        assert_eq!(shown["packages"].each().count(), MOST);
+        assert_eq!(shown["fullUpgradeOnly"], true);
+        assert_eq!(shown["truncated"], true);
+        let names: Vec<_> = shown["packages"].each().map(|row| row["name"].text()).collect();
+        assert!(select(rows.clone(), true, Some(&names)).is_err());
+        assert!(select(rows.clone(), false, None).is_err());
+        assert_eq!(select(rows.clone(), false, Some(&names[..2])).unwrap().len(), 2);
+        rows[count - 1]["ready"] = false.into();
+        let held = Packages::inventory_for(&system, Manager::PackageKit, rows.clone());
+        assert_eq!(held["readyPackageCount"], 0);
+        assert_eq!(held["deferredPackageCount"], count);
+        assert!(select(rows.clone(), true, None).is_err());
+        rows[count - 1]["ready"] = true.into();
+        let selected = select(rows, true, None).unwrap();
+        let operations = selected
+            .iter()
+            .map(|row| json!({ "name": row["name"], "action": "upgrade" }))
+            .collect();
+        let root = crate::fake::Folder::new("large-update");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = packages(&root, &FakeUnits::default());
+        let plan = packages.plan(None, Checked { selected, operations }).unwrap();
+        let id = plan["planId"].text();
+        assert!(root.join(format!("package-plan-{id}.json")).metadata().unwrap().len() > 1 << 20);
+        assert_eq!(packages.apply(id, None).unwrap()["state"], "queued");
+        assert_eq!(packages.job()["operationCount"], count);
+    }
+
+    #[test]
+    fn a_long_log_preserves_the_result_and_the_first_failed_command() {
+        let root = crate::fake::Folder::new("package-log");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = packages(&root, &FakeUnits::default());
+        for (code, state) in [(0, "complete"), (42, "failed")] {
+            let id = crate::guard::identifier();
+            let log = File::create(packages.log(&id)).unwrap();
+            let mut job = json!({ "id": id, "state": "running", "operationCount": 650 });
+            let script = format!(
+                "i=0; while [ $i -lt 650 ]; do printf '%02048d\\n' $i; i=$((i+1)); done; \
+                 echo 'Password: secret'; echo 'Repository unavailable' >&2; exit {code}"
+            );
+            let commands = [vec!["/bin/sh".into(), "-c".into(), script], words("/bin/true")];
+            let result = packages
+                .run(&commands, &log, &mut job)
+                .map(|()| "System packages installed.");
+            assert_eq!(packages.finish(job, result).is_ok(), code == 0);
+            let status = packages.status().unwrap();
+            let job = &status["job"];
+            assert_eq!(job["state"], state);
+            assert_eq!(job["exitCode"], code);
+            assert_eq!(job["operationCount"], 650);
+            assert_eq!(job["output"]["truncated"], true);
+            assert!(job["output"]["bytes"].as_u64().unwrap() > 1 << 20);
+            assert!(!job.to_string().contains("secret"));
+            if code != 0 {
+                assert!(job["message"].text().contains("Repository unavailable"));
+            }
+        }
     }
 
     #[test]

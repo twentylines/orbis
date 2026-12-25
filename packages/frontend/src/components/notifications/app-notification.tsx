@@ -29,12 +29,13 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   const label = failed ? (installed ? 'View logs' : 'View tasks') : event === 'backup_success' ? 'View backups' : 'View app';
   return (
     <>
-      <p>{message}</p>
-      {reason ? <p>{reason}</p> : null}
+      <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message}</p>
+      {reason ? <p part="notification.text">{reason}</p> : null}
       {event !== 'uninstall_success' ? (
-        <div className="orbis-notification-actions">
+        <div part="notification.actions" className="orbis-notification-actions">
           {openable && url && entry ? (
             <button
+              part="button"
               type="button"
               className="orbis-notification-action"
               onClick={() => {
@@ -43,10 +44,11 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
                 onDismiss();
               }}
             >
-              <span>Open</span>
+              <span part="button.label">Open</span>
             </button>
           ) : (
             <button
+              part="button"
               type="button"
               className="orbis-notification-action"
               onClick={() => {
@@ -54,7 +56,7 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
                 onDismiss();
               }}
             >
-              <span>{label}</span>
+              <span part="button.label">{label}</span>
             </button>
           )}
         </div>

@@ -18,7 +18,10 @@ function fixture(userConfigEnabled = true) {
   files.getUserEnv.mockResolvedValue({ path: '/env', content: 'A=1\n' });
   repository.getAppByUrn.mockResolvedValue(fromPartial({ id: 7, userConfigEnabled }));
   filesystem.writePrivateTextFile.mockResolvedValue(true);
-  return { repository, filesystem, service: new UserConfigService(files, repository, mock<AppsService>(), filesystem) };
+  files.getGeneratedDockerComposeYaml.mockResolvedValue({ path: '/generated', content: '' });
+  const apps = mock<AppsService>();
+  apps.getApp.mockResolvedValue(fromPartial({ app: { userConfigEnabled } }));
+  return { files, repository, filesystem, service: new UserConfigService(files, repository, apps, filesystem) };
 }
 
 it('leaves unchanged files and the app alone', async () => {
@@ -43,4 +46,22 @@ it('saves without a restart while the changes are switched off', async () => {
   await f.service.updateUserConfig(urn, { dockerCompose: 'services: { a: {} }', appEnv: 'A=1' });
   expect(f.filesystem.writePrivateTextFile).toHaveBeenCalledOnce();
   expect(f.repository.updateAppById).not.toHaveBeenCalled();
+});
+
+it('keeps what was saved after the editor was opened', async () => {
+  const f = fixture();
+  let compose = 'services: {}\n';
+  f.files.getUserComposeFile.mockImplementation(async () => ({ path: '/compose', content: compose }));
+  f.filesystem.writePrivateTextFile.mockImplementation(async (_path, text) => {
+    compose = String(text);
+    return true;
+  });
+  const { revision } = await f.service.getUserConfig(urn);
+  const save = (dockerCompose: string, loaded?: string) => f.service.updateUserConfig(urn, { dockerCompose, appEnv: 'A=1' }, loaded);
+  const saves = await Promise.allSettled([save('services: { a: {} }', revision), save('services: { b: {} }', `"${revision}"`)]);
+  expect(saves.map(({ status }) => status)).toEqual(['fulfilled', 'rejected']);
+  expect((saves[1] as PromiseRejectedResult).reason.getStatus()).toBe(412);
+  expect(compose).toBe('services: { a: {} }');
+  await save('services: { b: {} }');
+  expect(compose).toBe('services: { b: {} }');
 });

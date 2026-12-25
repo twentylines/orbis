@@ -1,0 +1,37 @@
+import type { Icon } from '@tabler/icons-react';
+import type { PageName } from '@runtipi/common/schemas/theme/registry';
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react';
+
+/** One named piece of a page. The page lists each once; the look of Orbis and every theme arrange the same list. */
+export type PageModule<Id extends string = string> = {
+  /** The public name without its page: `security` is `settings.security`. */
+  id: Id;
+  label: string;
+  description?: string;
+  Icon?: Icon;
+  /** False where this account or server does not have it. Nothing then mentions it. */
+  available: boolean;
+  /** Listed, but it cannot be opened yet. */
+  disabled?: boolean;
+  /** Its contents begin with their own heading. */
+  headed?: boolean;
+  render: () => ReactNode;
+};
+
+export type PageArrangementProps = {
+  modules: readonly PageModule[];
+  /** The module the address names. */
+  current?: string | null;
+  /** Shows one module alone. Without it modules only show where they stand. */
+  open?: (id: string) => void;
+};
+/** The arrangement a theme gives one page. */
+export type PageArrangement = {
+  View: ComponentType<PageArrangementProps>;
+  /** Whether it shows the contents of this module itself instead of a way to open it. */
+  shows: (id: string) => boolean;
+};
+
+export const PageArrangementsContext = createContext<Partial<Record<PageName, PageArrangement>>>({});
+/** Null in the look of Orbis: the page then draws its own arrangement. */
+export const usePageArrangement = (page: PageName): PageArrangement | null => useContext(PageArrangementsContext)[page] ?? null;

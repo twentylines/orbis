@@ -8,31 +8,37 @@ export const GuestHeader = () => {
   const { resolvedMode, update } = useDesktopPreferences();
   const { t } = useTranslation();
   return (
-    <header className="desktop-system-bar desktop-guest-bar">
+    <header part="taskbar" className="desktop-system-bar desktop-guest-bar">
       <Link to="/dashboard" className="desktop-brand" aria-label="Orbis shared apps">
         <OrbisLogo />
         <span>Orbis</span>
       </Link>
-      <div className="desktop-system-actions">
+      <div part="tray" className="desktop-system-actions">
         <a
+          part="tray.item"
           className="desktop-icon-button"
           href="/api/system/certificate"
           target="_blank"
           rel="noreferrer"
           aria-label={t('GUEST_DASHBOARD_DOWNLOAD_CERTIFICATE_TOOLTIP')}
         >
-          <IconCertificate size={20} aria-hidden="true" />
+          <IconCertificate part="tray.item.icon" size={20} aria-hidden="true" />
         </a>
         <button
+          part="tray.item"
           className="desktop-icon-button"
           type="button"
           aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
           onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
         >
-          {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
+          {resolvedMode === 'dark' ? (
+            <IconSun part="tray.item.icon" size={20} aria-hidden="true" />
+          ) : (
+            <IconMoon part="tray.item.icon" size={20} aria-hidden="true" />
+          )}
         </button>
-        <Link to="/login" className="desktop-icon-button" aria-label={t('HEADER_LOGIN')}>
-          <IconLogin size={20} aria-hidden="true" />
+        <Link part="tray.item" to="/login" className="desktop-icon-button" aria-label={t('HEADER_LOGIN')}>
+          <IconLogin part="tray.item.icon" size={20} aria-hidden="true" />
         </Link>
       </div>
     </header>

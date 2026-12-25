@@ -209,3 +209,34 @@ it('preserves a replacement staging directory and its unknown files', async () =
   spy.mockRestore();
   expect(await fs.readFile(path.join(replaced, 'unknown'), 'utf8')).toBe('keep');
 });
+
+it('reopens withdrawn and active themes with their publishing key and reports malformed version two data', async () => {
+  const choice = { theme: null };
+  const theme = { id: 'lake', name: 'Lake', version: '1.0.0', api: 1, digest: asset.id, bytes: png.length, addedAt: 1, source: 'file' };
+  const withdrawn = { by: 'operator', reason: 'Retired' };
+  const state = {
+    formatVersion: 2,
+    pieces: [asset.id, asset.id],
+    themes: [theme, { ...theme, id: 'sea', withdrawn }],
+    account: choice,
+    signIn: choice,
+    publisher: 'fixture',
+  };
+  const read = async (name: string, value: unknown) => {
+    const part = await writeSettingsAssetPart({
+      kind: 'themes',
+      desktop: {},
+      state: value,
+      assets: [asset],
+      destination: path.join(root, name),
+      passphrase,
+      signal,
+    });
+    stabilizeExistingDarwinFixtures(root);
+    return readSettingsAssetPart({ ...part, passphrase, directory: root, signal });
+  };
+  expect(await read('valid', state)).toMatchObject({ state, assets: [asset] });
+  expect(await read('invalid', { ...state, themes: [{ ...theme, withdrawn: {} }] })).toMatchObject({
+    themeProblem: expect.stringContaining('damaged'),
+  });
+});

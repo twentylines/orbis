@@ -16,6 +16,7 @@ const appSchema = type({
   domain: 'string | null',
   isVisibleOnGuestDashboard: 'boolean',
   config: 'Record<string, unknown>?',
+  settingsRevision: 'string?',
   enableAuth: 'boolean?',
   localSubdomain: type('string').or('null').optional(),
   pendingRestart: 'boolean',
@@ -31,7 +32,7 @@ const myAppsSchema = type({
   }).array(),
 });
 
-const guestAppSchema = appSchema.omit('config').onUndeclaredKey('delete');
+const guestAppSchema = appSchema.omit('config', 'settingsRevision').onUndeclaredKey('delete');
 
 const guestAppsSchema = type({
   installed: type({

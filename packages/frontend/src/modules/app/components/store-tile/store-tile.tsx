@@ -10,6 +10,7 @@ import { Link, useLocation } from 'react-router';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { storePreviewLinkProps } from '../../pages/store-preview-navigation';
 import './store-tile.css';
+import { storeLabel } from '../app-source/app-source';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
 
 export function StoreTile({
@@ -38,20 +39,27 @@ export function StoreTile({
   const id = useId();
   const age = Date.now() - app.created_at;
   const isNew = app.created_at > 0 && age >= 0 && age < 14 * 24 * 60 * 60 * 1000;
-  const showInstall = quickInstall && Boolean(onInstall) && !installed && !pending && !isLoading && catalogueInstallAllowed(app);
+  const open = preview?.selectedUrn;
+  // The open page may show this app from another store. The tile must not offer to install a different one than that page.
+  const otherSource = open !== app.urn && Boolean(app.sources?.some(({ urn }) => urn === open));
+  const selected = open === app.urn || otherSource;
+  const installable = catalogueInstallAllowed(app);
+  const notice = installable ? '' : app.deprecated ? 'Deprecated' : app.compatibility?.supported === false ? 'Not supported yet' : 'Unavailable';
+  const showInstall = quickInstall && Boolean(onInstall) && !installed && !pending && !isLoading && installable && !otherSource;
 
   return (
     <div className="orbis-store-product">
       <Link
         ref={visible ? preview?.onCardMount : undefined}
         aria-labelledby={`${id}-name`}
-        aria-describedby={`${id}-description${catalogueInstallAllowed(app) ? '' : ` ${id}-notice`}${installed || pending ? ` ${id}-state` : ''}`}
+        aria-describedby={`${id}-description${notice || app.store ? ` ${id}-notice` : ''}${installed || pending ? ` ${id}-state` : ''}`}
         className={`app-tile orbis-store-tile${catalogueRow ? ' orbis-store-tile-catalogue' : ''}`}
         {...storePreviewLinkProps(location, app.urn)}
         preventScrollReset
         data-store-app={visible ? app.urn : undefined}
+        data-store-sources={visible ? app.sources?.map(({ urn }) => urn).join(' ') : undefined}
         aria-controls={preview?.split ? 'store-app-preview' : undefined}
-        aria-expanded={preview?.split ? preview.selectedUrn === app.urn : undefined}
+        aria-expanded={preview?.split ? selected : undefined}
       >
         <div className="orbis-store-tile-art">
           {catalogueRow ? null : (
@@ -91,16 +99,14 @@ export function StoreTile({
             <Skeleton loading={isLoading}>{app.short_desc}</Skeleton>
           </p>
           <div className="orbis-store-tile-footer">
-            {catalogueInstallAllowed(app) ? (
-              isNew ? (
-                <span className="orbis-store-tile-new">{t('APP_NEW')}</span>
-              ) : (
-                <span />
-              )
-            ) : (
+            {notice || app.store ? (
               <span id={`${id}-notice`} className="orbis-store-tile-notice">
-                {app.deprecated ? 'Deprecated' : app.compatibility?.supported === false ? 'Not supported yet' : 'Unavailable'}
+                {[storeLabel(app.store), notice].filter(Boolean).join(' · ')}
               </span>
+            ) : isNew ? (
+              <span className="orbis-store-tile-new">{t('APP_NEW')}</span>
+            ) : (
+              <span />
             )}
             {showInstall ? (
               <span className="orbis-store-install-slot" aria-hidden="true" />

@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { usePageFrame } from './page-frame';
 import { prefersReducedMotion } from './motion-setting';
 import { holdPageStill, pageScroller } from './page-scroll';
 
@@ -11,7 +12,11 @@ const subscribe = (notify: () => void) => {
 };
 const snapshot = () => window.matchMedia(DESKTOP_WINDOW_QUERY).matches;
 
-export const useDesktopWindows = () => useSyncExternalStore(subscribe, snapshot, () => false);
+export const useDesktopWindows = () => {
+  const frame = usePageFrame();
+  const wide = useSyncExternalStore(subscribe, snapshot, () => false);
+  return frame ? frame.wide : wide;
+};
 
 // A narrow window has one scrollport below the title. Wide layouts may
 // instead give the catalogue and detail panes independent scroll positions.
@@ -27,7 +32,7 @@ export function revealPageFocus(element: HTMLElement) {
     return;
   }
   element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  const themeFrame = element.closest<HTMLElement>('.framework-workspace-projection [data-framework-component="shell.workspace"]');
+  const themeFrame = element.closest<HTMLElement>('[data-page-frame]');
   const frame = themeFrame?.getBoundingClientRect();
   const systemBarBottom = document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0;
   const heading = element.closest('.desktop-route-page')?.querySelector<HTMLElement>('.desktop-page-heading');

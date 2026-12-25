@@ -17,6 +17,7 @@ import {
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { mayLeavePages } from '@/desktop/open-pages';
 import { rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
 import { validCoreUpdate } from '@/desktop/core-update-state';
@@ -177,6 +178,7 @@ export function ReleaseChannelSettings() {
     setError('');
     const currentPlan = plan;
     try {
+      if (!(await mayLeavePages())) return;
       await duringCoreUpdateRequest(
         async (submitted) => {
           submitted(currentPlan.planId);
@@ -275,7 +277,7 @@ export function ReleaseChannelSettings() {
       ) : null}
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
-        <DialogContent size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
+        <DialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
           <DialogHeader>
             <DialogTitle>Choose Preview?</DialogTitle>
           </DialogHeader>
@@ -295,7 +297,14 @@ export function ReleaseChannelSettings() {
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>
-        <DialogContent size="md" presentation="confirmation" className="release-channel-dialog" aria-describedby={`${id}-stable-description`}>
+        <DialogContent
+          kind="question"
+          busy={busy}
+          size="md"
+          presentation="confirmation"
+          className="release-channel-dialog"
+          aria-describedby={`${id}-stable-description`}
+        >
           <DialogHeader>
             <DialogTitle>Switch to Stable</DialogTitle>
           </DialogHeader>

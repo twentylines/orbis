@@ -25,11 +25,11 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
           : path === 'plan'
             ? 110_000
             : path === 'packages/plan'
-              ? 160_000
+              ? 310_000
               : path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
                 ? 70_000
                 : path === 'packages'
-                  ? 100_000
+                  ? 210_000
                   : 20_000,
     }),
   );

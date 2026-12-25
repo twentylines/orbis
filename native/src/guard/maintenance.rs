@@ -172,9 +172,12 @@ impl Guard {
     }
 
     /// An update that works is not ended without being asked. One that is stuck is no reason to wait.
-    pub(super) fn updating(&self) -> Option<Response> {
+    pub(super) fn updating(&self, restart: bool) -> Option<Response> {
         let setup = &self.setup;
         let change = crate::change::read(&setup.place.state).ok().flatten()?;
+        if restart && crate::network::is_network(&change) {
+            return None;
+        }
         launch::at_work(&*setup.units, &change).unwrap_or(false).then(|| {
             let message = if is_restore(&change) {
                 "A backup is being restored. Orbis starts by itself afterwards."
@@ -207,7 +210,7 @@ impl Guard {
         Some(match text("action")? {
             "versions" => told(Ok(self.versions().list())),
             "review-version" => told(self.versions().review(text("tag")?)),
-            "install-version" => match (self.updating(), text("tag"), text("identity")) {
+            "install-version" => match (self.updating(false), text("tag"), text("identity")) {
                 (Some(busy), ..) => (busy, None),
                 (None, Some(tag), Some(identity)) => match self.install(tag, identity) {
                     Ok(id) => {

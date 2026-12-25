@@ -59,11 +59,11 @@ export const LoginForm: React.FC<IProps> = ({
 
   return (
     <>
-      <h2 className="desktop-auth-heading">
+      <h2 part="login.title" className="desktop-auth-heading">
         {t('AUTH_LOGIN_TITLE', { type: loginType })}
         <SecureConnectionIndicator compact />
       </h2>
-      <form onSubmit={handleSubmit(onSubmit)} onChange={onEdit}>
+      <form part="login.form" data-status={loading ? 'busy' : undefined} onSubmit={handleSubmit(onSubmit)} onChange={onEdit}>
         <Input
           {...register('username')}
           animateCharacters
@@ -101,7 +101,9 @@ export const LoginForm: React.FC<IProps> = ({
           </div>
           <AuthError id="credentials-feedback" message={error} />
           <div className="form-text desktop-login-recovery">
-            <Link to={`/reset-password${location.search}`}>{t('AUTH_FORM_FORGOT')}</Link>
+            <Link part="link" to={`/reset-password${location.search}`}>
+              {t('AUTH_FORM_FORGOT')}
+            </Link>
           </div>
         </div>
       </form>

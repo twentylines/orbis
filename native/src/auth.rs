@@ -64,6 +64,7 @@ pub enum Refusal {
 }
 
 struct Grant {
+    account: u64,
     until: Instant,
     binding: Binding,
 }
@@ -172,8 +173,8 @@ impl Gate {
     }
 
     pub fn unlock(&mut self, from: &str, password: &str, code: Option<&str>) -> Result<String, Refusal> {
-        let binding = self.guess(from, |gate| gate.verify(None, password, code))?;
-        self.grant(binding)
+        let (account, binding) = self.guess(from, |gate| gate.verify(None, password, code))?;
+        self.grant(account, binding)
     }
 
     /// Once more for what cannot be taken back, although Sentinel is open. With `access`, for an installation that is
@@ -186,6 +187,7 @@ impl Gate {
         code: Option<&str>,
     ) -> Result<Binding, Refusal> {
         self.guess(from, |gate| gate.verify(access, password, code))
+            .map(|(_, binding)| binding)
     }
 
     /// What a passkey for this address has to sign, if there is one.
@@ -233,8 +235,8 @@ impl Gate {
             self.guess(from, |gate| gate.check_code(None, operator, code))?;
         }
         self.challenges.remove(&answer.challenge);
-        owner.ok_or(Refusal::Password)?;
-        self.grant(binding)
+        let account = owner.ok_or(Refusal::Password)?.id;
+        self.grant(account, binding)
     }
 
     fn guess<T>(&mut self, from: &str, check: impl FnOnce(&mut Self) -> Result<T, Refusal>) -> Result<T, Refusal> {
@@ -251,13 +253,14 @@ impl Gate {
         result
     }
 
-    fn grant(&mut self, binding: Binding) -> Result<String, Refusal> {
+    fn grant(&mut self, account: u64, binding: Binding) -> Result<String, Refusal> {
         let now = Instant::now();
         self.grants.retain(|_, grant| grant.until > now);
         let token = hex(random::<32>().map_err(|_| Refusal::Unavailable)?);
         self.grants.insert(
             token.clone(),
             Grant {
+                account,
                 until: now + LIFETIME,
                 binding,
             },
@@ -265,7 +268,12 @@ impl Gate {
         Ok(token)
     }
 
-    fn verify(&mut self, access: Option<&Access>, password: &str, code: Option<&str>) -> Result<Binding, Refusal> {
+    fn verify(
+        &mut self,
+        access: Option<&Access>,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<(u64, Binding), Refusal> {
         let (accounts, binding) = self.of(access).map_err(|_| Refusal::Unavailable)?;
         let operator = accounts
             .operators
@@ -276,7 +284,7 @@ impl Gate {
             })
             .ok_or(Refusal::Password)?;
         self.check_code(access, &operator, code)?;
-        Ok(binding)
+        Ok((operator.id, binding))
     }
 
     fn check_code(&mut self, access: Option<&Access>, operator: &Operator, code: Option<&str>) -> Result<(), Refusal> {
@@ -312,11 +320,16 @@ impl Gate {
     #[cfg(test)]
     pub(crate) fn open(&mut self) -> String {
         let accounts = self.accounts(None).unwrap_or_default();
-        self.grant(accounts).unwrap()
+        self.grant(1, accounts).unwrap()
     }
 
     pub fn revoke(&mut self, token: &str) {
         self.grants.remove(token);
+    }
+
+    /// Whose password or passkey opened Sentinel.
+    pub fn account(&self, token: &str) -> Option<u64> {
+        self.grants.get(token).map(|grant| grant.account)
     }
 
     /// Whether ending this process would lock somebody out or forget failed attempts.
@@ -441,8 +454,9 @@ pub(crate) mod tests {
             Err(Refusal::Code),
             "a code works once"
         );
+        assert_eq!((gate.account(&token), gate.account("other")), (Some(1), None));
         gate.revoke(&token);
-        assert!(!gate.granted(&token));
+        assert!(!gate.granted(&token) && gate.account(&token).is_none());
     }
 
     #[test]

@@ -78,7 +78,7 @@ export const menuItem = (
   key: string,
   Icon: typeof IconDownload,
   label: ReactNode,
-  props: ComponentProps<typeof DropdownMenuItem>,
+  props: ComponentProps<typeof DropdownMenuItem> & { 'data-destructive'?: boolean },
   extra?: ReactNode,
 ) => (
   <DropdownMenuItem key={key} {...props}>
@@ -138,7 +138,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       openingInlineSettings.current = true;
       preview.openPanel(
         `${info.name} settings`,
-        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} onSaved={preview.closePanel} />,
+        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
       );
     } else updateSettingsDisclosure.open();
   };
@@ -201,6 +201,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const RemoveListItem = menuItem('remove', IconTrash, t('APP_ACTION_REMOVE'), {
     ...confirming(uninstallDisclosure.open),
     className: 'app-uninstall-item',
+    'data-destructive': true,
   });
   const RestartListItem = menuItem(
     'restart',
@@ -255,6 +256,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const ResetListItem = menuItem('reset', IconEraser, t('APP_INSTALL_FORM_RESET'), {
     ...confirming(resetAppDisclosure.open, (event) => captureConfirmationOpener(event.currentTarget)),
     className: 'text-danger',
+    'data-destructive': true,
   });
 
   const isCustomApp = storeId === '_user';
@@ -396,7 +398,13 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   return (
     <>
-      <InstallDialog isOpen={installDisclosure.isOpen} onClose={installDisclosure.close} info={info} />
+      <InstallDialog
+        isOpen={installDisclosure.isOpen}
+        onClose={installDisclosure.close}
+        info={info}
+        requireNew={app?.status !== 'missing'}
+        repository={metadata.repository}
+      />
       {cancelRequest && (
         <AppLifecycleDialog
           action="cancel-download"
@@ -459,6 +467,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         onClose={updateSettingsDisclosure.close}
         info={info}
         config={app?.config ?? {}}
+        revision={app?.settingsRevision}
       />
       <TemplateSyncDialog
         key={info.urn}

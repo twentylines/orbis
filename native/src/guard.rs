@@ -313,7 +313,7 @@ impl Guard {
                 (accept("accepted", &job), Some(work))
             }
             "restart-orbis" => {
-                if let Some(busy) = self.updating() {
+                if let Some(busy) = self.updating(true) {
                     return (busy, None);
                 }
                 let work: Work = Box::new(|guard| {
@@ -342,7 +342,13 @@ impl Guard {
                     let told = json!({ "message": error.to_string(), "job": job, "power": orbis.intent() });
                     (Response::json(409, &told), None)
                 };
-                match launch::recover(&self.setup.place, &*self.setup.units, reviewed.as_deref()) {
+                let change = crate::change::read(&self.setup.place.state).ok().flatten();
+                let recovered = match change {
+                    // It is ended below.
+                    Some(change) if crate::network::is_network(&change) => Ok(None),
+                    _ => launch::recover(&self.setup.place, &*self.setup.units, reviewed.as_deref()),
+                };
+                match recovered {
                     Ok(Some(id)) => (accept("recovering", &id), None),
                     // Nothing is left to take back, so what is there only has to run.
                     Ok(None) => {
@@ -357,13 +363,22 @@ impl Guard {
                 }
             }
             "suspend" => {
-                let mut outcome = self.orbis().can_suspend();
+                let mut outcome = launch::end_network_change(&self.setup.place, &self.setup.docker, &*self.setup.units)
+                    .and_then(|()| self.orbis().can_suspend());
                 if outcome.is_ok() {
                     self.exclusive(|orbis| outcome = orbis.suspend(|_| ()));
                 }
                 match outcome {
                     Ok(()) => (accept("accepted", &job), None),
                     Err(error) => (problem(409, &error.to_string()), None),
+                }
+            }
+            "reset-look" => {
+                let account = self.gate().account(text("recoveryToken").unwrap_or_default());
+                match account.map(|account| crate::look::reset(&self.setup.root, account)) {
+                    Some(Ok(())) => (accept("accepted", &job), None),
+                    Some(Err(error)) => (problem(500, &error.to_string()), None),
+                    None => (problem(401, "Unlock Sentinel again."), None),
                 }
             }
             _ => (problem(400, "Confirm one recovery action."), None),
@@ -383,8 +398,9 @@ impl Guard {
         let mut work = Some(work);
         let mut result = Ok(());
         while result.is_ok() && work.is_some() {
+            result = launch::end_network_change(&setup.place, &setup.docker, &*setup.units);
             // Data that is only half back must not be started on.
-            if reviewed.is_none() {
+            if result.is_ok() && reviewed.is_none() {
                 result = launch::recovered(&setup.place, &*setup.units);
             }
             if result.is_ok() {
@@ -467,6 +483,10 @@ impl Guard {
             eprintln!("Sentinel has no certificates to use: {error}");
         }
         let open = orbis.units.start(&[power::DOOR[0].to_owned()]).is_ok();
+        if !open {
+            // A proxy that came back in between has its ports. That is no fault to report.
+            let _ = orbis.units.manage("reset-failed", &power::DOOR.map(str::to_owned));
+        }
         Response::json(200, &json!({ "open": open }))
     }
 
@@ -481,18 +501,7 @@ impl Guard {
             return Err(refuse("The proxy is not running"));
         }
         let listener = entrance::open(process)?;
-        let settings = self.setup.root.join(".env");
-        let host = |key| crate::files::setting(&settings, key);
-        let tailnet = crate::tailnet::Names::read(&self.setup.root).map(|names| names.host);
-        let text = entrance::routes(
-            host("DOMAIN").as_deref(),
-            host("LOCAL_DOMAIN").as_deref(),
-            tailnet.as_deref(),
-        );
-        let file = entrance::routes_file(&proxy, &self.setup.root);
-        if std::fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
-            crate::files::replace(&file, text.as_bytes(), 0o644)?;
-        }
+        entrance::write_routes(&proxy, &self.setup.root)?;
         Ok(listener)
     }
 
@@ -732,5 +741,45 @@ mod tests {
         crate::files::save(&last, &change).unwrap();
         assert!(!begin(&next), "it worked, so there is nothing to recover");
         assert_eq!(press("recover", &next), (409, false));
+
+        let themes = root.join("state/themes");
+        for folder in [themes.join("accounts"), root.join("state/auth")] {
+            fs::create_dir_all(folder).unwrap();
+        }
+        let choices = ["sign-in.json", "accounts/1.json", "accounts/2.json"].map(|name| themes.join(name));
+        choices.iter().for_each(|path| fs::write(path, "{}").unwrap());
+        let left = || choices.each_ref().map(|path| path.exists());
+        let mut accounts: Value = serde_json::from_str(include_str!("../tests/fixtures/recovery.json")).unwrap();
+        accounts["operators"][0]["totp"] = Value::Null;
+        fs::write(root.join("state/auth/recovery.json"), accounts.to_string()).unwrap();
+        assert_eq!(press("reset-look", "none"), (401, false));
+        assert_eq!(left(), [true; 3]);
+        let token = guard.gate().unlock("a", "fixture password", None).unwrap();
+        let body = json!({ "action": "reset-look", "recoveryToken": token });
+        let (response, work) = guard.control(body.as_object().unwrap());
+        assert!(response.status == 202 && work.is_none(), "it is done before the answer");
+        assert_eq!(left(), [false, false, true], "without the dashboard or Docker");
+
+        for action in ["restart-orbis", "recover"] {
+            let moving = identifier();
+            let change = crate::change::Change::new(&moving, None, "3.0.0", json!({ "kind": "network" }));
+            launch::start(&place, &docker, &units, change, |unit| units.detach(unit, &[])).unwrap();
+            assert_eq!(press(action, "none"), (202, true), "{action} does not wait for it");
+            let worker = format!("orbis-update-{moving}.service");
+            assert!(units.runs(&worker));
+            std::thread::scope(|scope| {
+                let pressed = scope.spawn(|| {
+                    let mut done = false;
+                    guard.bring_back(None, |_| {
+                        done = crate::change::read(&place.state).unwrap().is_none();
+                        Ok(())
+                    });
+                    done
+                });
+                assert!(crate::files::wait_for(Duration::from_secs(5), 5, || !units.runs(&worker)));
+                crate::install::watch(&place, &docker, &units, &moving).unwrap();
+                assert!(pressed.join().unwrap(), "the old settings are back before it begins");
+            });
+        }
     }
 }

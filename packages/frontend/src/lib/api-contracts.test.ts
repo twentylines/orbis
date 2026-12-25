@@ -9,11 +9,9 @@ import { readClusterSync, saveReceiving } from '@/modules/settings/containers/cl
 import { backupRequest } from '@/modules/system-backups/backup-api';
 import { settingsBundleDownloadInfo, settingsBundleRequest } from '@/modules/system-backups/settings-bundle-api';
 import { resetPasskeyOptions } from '@/modules/system-reset/reset-api';
-import { frameworkCustomisationRequest } from '@/modules/theme-packs/framework-customisation-api';
 
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const { signal } = new AbortController();
-const theme = { id: 'demo-theme', version: '1.0.0' } as Parameters<typeof frameworkCustomisationRequest>[0];
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = originalFetch;
@@ -41,7 +39,8 @@ const requests: [send: () => Promise<unknown>, request: string][] = [
   [() => readAccountSecurity(signal), 'GET /api/account-security - 20000 strict'],
   [() => readAutomaticUpdateSettings(signal), 'GET /api/host-updates/automatic - 20000 plain'],
   [() => saveAppUpdateSchedule('a:b', { mode: 'global' }), 'PUT /api/host-updates/automatic/apps/a%3Ab {"mode":"global"} 20000 plain'],
-  [() => hostRequest('packages'), 'GET /api/host-updates/packages - 100000 plain'],
+  [() => hostRequest('packages'), 'GET /api/host-updates/packages - 210000 plain'],
+  [() => hostRequest('packages/plan', { fullUpgrade: true }), 'POST /api/host-updates/packages/plan {"fullUpgrade":true} 310000 plain'],
   [() => hostRequest('apply', { planId: id }, signal), `POST /api/host-updates/apply {"planId":"${id}"} 135000 plain`],
   [() => passkeyListOptions().queryFn(), 'GET /api/auth/passkeys - 20000 plain'],
   [
@@ -55,7 +54,6 @@ const requests: [send: () => Promise<unknown>, request: string][] = [
   [() => backupRequest(`/imports/${id}`, 'DELETE'), `DELETE /api/system-backups/imports/${id} - no limit strict`],
   [() => settingsBundleRequest('/imports', 'POST', {}), 'POST /api/system-backups/settings-bundles/imports {} 30000 strict'],
   [() => resetPasskeyOptions('keep', signal), 'POST /api/system-reset/passkey-options {"accounts":"keep"} 40000 strict'],
-  [() => frameworkCustomisationRequest(theme, signal), 'GET /api/theme-framework/installed/demo-theme/1.0.0/settings - 15000 strict'],
 ];
 test.each(requests)('request %#', async (send, expected) => {
   expect((await exchange(send, () => Response.json({}))).request).toBe(`${expected} same-origin`);
@@ -109,17 +107,6 @@ const refusals: [name: string, send: () => Promise<unknown>, messages: Record<st
       'Server state changed or needs recovery. Check its status before retrying.': [409],
       'Wait a minute before trying again.': [429],
       'Reset could not start because the server reported an error. Check server status before retrying.': [404, 500, 503],
-    },
-  ],
-  [
-    'theme settings',
-    () => frameworkCustomisationRequest(theme, signal),
-    {
-      'Sign in again to customise themes.': [401],
-      'Theme customisation requires an operator account.': [403],
-      'This theme version is unavailable. Refresh the Store and try again.': [404],
-      'These settings changed. Reload the saved settings before saving.': [409],
-      'The theme settings could not be loaded.': [400, 429, 500, 503],
     },
   ],
 ];

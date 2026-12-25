@@ -6,11 +6,13 @@ import { type INestApplication, type LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { refuseOwnQuestions } from './modules/auth/external-forward-auth';
 import { stopGit } from './modules/app-stores/native-git';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
 import { compressedAssets } from './common/static-assets';
 import { APP_DIR, DATA_DIR } from './common/constants';
+import { readJson } from './common/large-text';
 import { notifyClientStatusChanged } from './common/restoration-status';
 import { followUpdate } from './common/update-gate';
 import { installVerifiedIngress } from './common/verified-ingress';
@@ -57,8 +59,14 @@ async function bootstrap() {
   const appService = app.get(AppService);
   await appService.bootstrap();
 
+  app.use(refuseOwnQuestions);
   const ingress = app.get(TransferIngress);
-  installVerifiedIngress(app, app.get(ConfigurationService).get('traefik').trustedProxyIps, (address) => ingress.addresses(address));
+  const configuration = app.get(ConfigurationService);
+  installVerifiedIngress(
+    app,
+    () => configuration.get('traefik').trustedProxyIps,
+    (address) => ingress.addresses(address),
+  );
   app.setGlobalPrefix('/api');
   app.enableCors();
   app.use(cookieParser());
@@ -66,6 +74,7 @@ async function bootstrap() {
     app.use(compressedAssets(path.join(APP_DIR, 'assets', 'frontend')));
   }
 
+  readJson(app);
   await setupSwagger(app);
 
   await followUpdate(notifyClientStatusChanged);

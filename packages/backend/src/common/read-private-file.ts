@@ -1,6 +1,7 @@
 import type { BigIntStats } from 'node:fs';
 import fs, { constants } from 'node:fs/promises';
 import path from 'node:path';
+import { syncDirectory } from './sync-directory';
 
 type Limits = {
   maximum: number;
@@ -16,6 +17,20 @@ type Limits = {
 
 const unsafe = () => new Error('This private file is unsafe or changed while it was read.');
 
+/** A new file gets its name through a link. A cut right after that leaves the temporary name as well, which nothing else would ever remove. */
+async function dropTemporaryName(file: string, { dev, ino }: BigIntStats) {
+  const directory = path.dirname(file);
+  const prefix = `${path.basename(file)}.`;
+  for (const name of await fs.readdir(directory)) {
+    if (!name.startsWith(prefix) || !/^[a-f0-9-]{36}\.tmp$/.test(name.slice(prefix.length))) continue;
+    const temporary = path.join(directory, name);
+    const found = await fs.lstat(temporary, { bigint: true }).catch(absent);
+    if (found?.dev !== dev || found.ino !== ino) continue;
+    await fs.rm(temporary, { force: true });
+    await syncDirectory(directory);
+  }
+}
+
 /** Reads a whole file through one descriptor. Refuses links, shared files, foreign owners, oversized files and files that change meanwhile. */
 export async function readPrivateFile(
   file: string,
@@ -25,7 +40,11 @@ export async function readPrivateFile(
     throw error.code === 'ELOOP' ? fail(error) : error;
   });
   try {
-    const info = await handle.stat({ bigint: true });
+    let info = await handle.stat({ bigint: true });
+    if (info.isFile() && info.nlink === 2n) {
+      await dropTemporaryName(file, info);
+      info = await handle.stat({ bigint: true });
+    }
     const owner = process.geteuid?.();
     if (
       !info.isFile() ||

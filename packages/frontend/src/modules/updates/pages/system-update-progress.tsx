@@ -84,25 +84,25 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
   const log = (
     <>
       {showPlan || job.startedAt || job.finishedAt ? (
-        <dl>
+        <dl part="facts">
           {showPlan ? (
             <div>
-              <dt>Planned changes</dt>
-              <dd>{job.operationCount}</dd>
+              <dt part="facts.name">Planned changes</dt>
+              <dd part="facts.value">{job.operationCount}</dd>
             </div>
           ) : null}
           {job.startedAt ? (
             <div>
-              <dt>Started</dt>
-              <dd>
+              <dt part="facts.name">Started</dt>
+              <dd part="facts.value">
                 <time dateTime={new Date(job.startedAt * 1000).toISOString()}>{new Date(job.startedAt * 1000).toLocaleString()}</time>
               </dd>
             </div>
           ) : null}
           {job.finishedAt ? (
             <div>
-              <dt>Finished</dt>
-              <dd>
+              <dt part="facts.name">Finished</dt>
+              <dd part="facts.value">
                 <time dateTime={new Date(job.finishedAt * 1000).toISOString()}>{new Date(job.finishedAt * 1000).toLocaleString()}</time>
               </dd>
             </div>
@@ -114,6 +114,8 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
   );
   return (
     <fieldset
+      part="notice"
+      {...(complete ? { 'data-level': 'success' } : busy ? undefined : { 'data-level': 'error' })}
       className="system-update-progress"
       data-state={job.state}
       aria-label="System update progress"
@@ -129,15 +131,18 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
         <header>
           {complete ? null : (
             <span className="host-job-icon">
-              <IconAlertTriangle size={21} aria-hidden="true" />
+              <IconAlertTriangle part="notice.icon" size={21} aria-hidden="true" />
             </span>
           )}
           <div>
-            <h3 aria-live="polite">{title}</h3>
-            {job.message && job.message !== title ? <p>{job.message}</p> : null}
+            <h3 part="notice.title" aria-live="polite">
+              {title}
+            </h3>
+            {job.message && job.message !== title ? <p part="notice.text">{job.message}</p> : null}
           </div>
           {complete ? null : (
             <button
+              part="button"
               type="button"
               className="desktop-update-action secondary host-job-header-toggle"
               ref={toggle}
@@ -145,8 +150,10 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              <span className="orbis-control-label">View operation details</span>
-              <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
+              <span part="button.label" className="orbis-control-label">
+                View operation details
+              </span>
+              <IconChevronDown part="button.icon" className="update-disclosure" aria-hidden="true" size={16} />
             </button>
           )}
         </header>
@@ -157,13 +164,16 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
         <>
           {busy ? (
             <div className="host-job-summary">
-              <strong aria-live="polite">{title}</strong>
+              <strong part="notice.title" aria-live="polite">
+                {title}
+              </strong>
               {!checking && job.operationCount !== undefined && job.operationCount > 0 ? (
                 <span className="host-job-count">
                   {job.operationCount} {job.operationCount === 1 ? 'change' : 'changes'}
                 </span>
               ) : null}
               <button
+                part="button"
                 type="button"
                 className="host-job-toggle"
                 ref={toggle}
@@ -172,10 +182,14 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
                 onClick={() => setExpanded(!expanded)}
               >
                 View live output
-                <IconChevronDown className="update-disclosure" aria-hidden="true" size={16} />
+                <IconChevronDown part="button.icon" className="update-disclosure" aria-hidden="true" size={16} />
               </button>
-              <progress aria-label={title} />
-              {detail && detail !== title ? <span className="host-job-detail">{detail}</span> : null}
+              <progress part="progress" aria-label={title} />
+              {detail && detail !== title ? (
+                <span part="notice.text" className="host-job-detail">
+                  {detail}
+                </span>
+              ) : null}
             </div>
           ) : null}
           <div className="host-update-expansion" ref={expansion} id={outputId} data-expanded={expanded} inert={!expanded}>
@@ -189,12 +203,13 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
 
 export function UpdateRequestError({ error }: { error: Error }) {
   const removalsRequired = /requires removals or unsupported changes/i.test(error.message);
+  const reason = 'status' in error && (error.status === 409 || error.status === 503) ? error.message : null;
   return (
-    <div className="system-update-error" role="alert">
-      <p>
+    <div part="notice" data-level="error" className="system-update-error" role="alert">
+      <p part="notice.text">
         {removalsRequired
           ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
-          : 'Check for updates again before continuing.'}
+          : reason || 'Check for updates again before continuing.'}
       </p>
     </div>
   );

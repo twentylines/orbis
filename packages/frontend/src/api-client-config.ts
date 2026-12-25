@@ -13,7 +13,7 @@ client.interceptors.response.use(async (response, request) => {
   observeDashboardResponse(request, response);
   if (response.status >= 400) {
     const data = await response.json();
-    throw new TranslatableError(data.message, data.intlParams ?? {});
+    throw new TranslatableError(data.message, data.intlParams ?? {}, response.status);
   }
 
   return response;

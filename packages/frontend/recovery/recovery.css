@@ -458,6 +458,9 @@ progress {
   border-color: #394b66;
   grid-column: 1 / -1;
 }
+.maintenance button:last-child {
+  grid-column: 1 / -1;
+}
 .dashboard-power button:first-child {
   --tint: #edc680;
   --surface: #3a3124;
