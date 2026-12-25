@@ -132,7 +132,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       openingInlineSettings.current = true;
       preview.openPanel(
         `${info.name} settings`,
-        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} onSaved={preview.closePanel} />,
+        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
       );
     } else updateSettingsDisclosure.open();
   };
@@ -453,6 +453,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         onClose={updateSettingsDisclosure.close}
         info={info}
         config={app?.config ?? {}}
+        revision={app?.settingsRevision}
       />
       <TemplateSyncDialog
         key={info.urn}

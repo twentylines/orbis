@@ -22,6 +22,8 @@ import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
 import { useShutdown } from './lib/shutdown';
 import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
+import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
+import { openPages } from './desktop/open-pages';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
@@ -128,8 +130,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending() || navigator.onLine === false) {
-        // The update watcher owns the reload; offline and unretried failures reach their error boundary.
+      if (coreUpdateIsPending() || navigator.onLine === false || openPages()) {
+        // The update watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }
       try {
@@ -198,6 +200,10 @@ export default function App({ loaderData }: Route.ComponentProps) {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  return opensInWindow(error) ? <OpenInWindow /> : <PageError error={error} />;
+}
+
+function PageError({ error }: { error: unknown }) {
   useStartupReady(true);
   let message = 'Unable to load this page';
   let details = 'Reload the page to try again.';

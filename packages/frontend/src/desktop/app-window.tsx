@@ -48,6 +48,7 @@ import {
   type AppEmbeddingCheck,
 } from './app-opening';
 import { useWindowVisible } from './window-visibility';
+import { discardThen } from './open-pages';
 import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
@@ -354,6 +355,7 @@ export function AppWindow({
     );
   }, [mode, area, hidden, geometry.bounds, geometry.gestureKind, status]);
 
+  const discard = (action: () => void) => discardThen([request], action);
   const focusBar = () => bar.current?.focus({ preventScroll: true });
   const closeSettings = () => {
     setSettings(false);
@@ -422,9 +424,9 @@ export function AppWindow({
           if (event.defaultPrevented || event.key !== 'Escape' || !active) return;
           if ((event.target as Element).closest('[role="menu"],[role="listbox"],.react-tooltip')) return;
           event.stopPropagation();
-          if (settings) closeSettings();
+          if (settings) discard(closeSettings);
           else if (help) closeHelp();
-          else depart(onClose);
+          else discard(() => depart(onClose));
         }}
       >
         <span id={helpId} className="visually-hidden">
@@ -460,7 +462,7 @@ export function AppWindow({
                 if (help) closeHelp();
                 else {
                   setHelpAnchor(flyoutAnchorFrom(event.detail ? { x: event.clientX, y: event.clientY } : null, event.currentTarget));
-                  openHelp();
+                  discard(openHelp);
                 }
               }}
             >
@@ -475,7 +477,8 @@ export function AppWindow({
               aria-expanded={settings}
               onClick={() => {
                 setHelp(false);
-                setSettings((value) => !value);
+                if (settings) discard(() => setSettings(false));
+                else setSettings(true);
               }}
             >
               <IconSettings size={18} aria-hidden="true" />
@@ -550,7 +553,7 @@ export function AppWindow({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button className="app-launcher-close" size="icon" aria-label="Open app in new tab" onClick={onTab}>
+            <Button className="app-launcher-close" size="icon" aria-label="Open app in new tab" onClick={() => discard(onTab)}>
               <IconExternalLink size={19} aria-hidden="true" />
             </Button>
             <Button
@@ -564,7 +567,7 @@ export function AppWindow({
             <Button className="app-launcher-close" size="icon" aria-label="Minimize app window" onClick={() => depart(onMinimize)}>
               <IconMinus size={19} aria-hidden="true" />
             </Button>
-            <Button className="app-launcher-close" size="icon" aria-label="Close app window" onClick={() => depart(onClose)}>
+            <Button className="app-launcher-close" size="icon" aria-label="Close app window" onClick={() => discard(() => depart(onClose))}>
               <IconX size={19} aria-hidden="true" />
             </Button>
           </div>
@@ -605,7 +608,7 @@ export function AppWindow({
                   App settings
                 </h3>
                 <div ref={setSettingsSaveTarget} className="app-window-settings-save-target" />
-                <Button ref={settingsClose} size="icon" aria-label="Back to app" onClick={closeSettings}>
+                <Button ref={settingsClose} size="icon" aria-label="Back to app" onClick={() => discard(closeSettings)}>
                   <IconX size={19} aria-hidden="true" />
                 </Button>
               </header>

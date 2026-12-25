@@ -1,5 +1,7 @@
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { useChangedElsewhere } from '@/desktop/changed-elsewhere';
+import { useUnsavedWork } from '@/desktop/page-frame';
+import { getApp } from '@/api-client';
 import { updateAppSettingsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import type { AppInfo } from '@/types/app.types';
@@ -17,30 +19,38 @@ import { AppSettingsSaveButton } from './app-settings-save-button';
 export function AppSettingsEditor({
   info,
   config,
+  revision,
   onSaved,
   saveTarget,
 }: {
   info: AppInfo;
   config: Record<string, unknown>;
+  revision?: string;
   onSaved: () => void;
   saveTarget?: HTMLElement | null;
 }) {
   const { t } = useTranslation();
   const { user } = useAppContext();
+  const schedule = useAppUpdateSchedule(info.urn, user.operator);
   const formId = useId();
   const [edited, setEdited] = useState(false);
-  const [version, setVersion] = useState(0);
-  const loaded = JSON.stringify(config);
+  /** The newest version from another window. An editor in a panel keeps the values it was opened with. */
+  const [newer, setNewer] = useState<{ version: number; config: Record<string, unknown> }>();
   const elsewhere = useChangedElsewhere({
     edited: () => edited,
-    loaded,
-    // Windows share what the server said last, and every save refreshes it.
-    read: async () => loaded,
-    take: () => {
-      if (edited) setVersion((value) => value + 1);
+    loaded: { value: config, revision },
+    same: (left, right) => JSON.stringify(left) === JSON.stringify(right),
+    read: async () => {
+      const { app } = (await getApp({ path: { urn: info.urn }, cache: 'no-store', throwOnError: true })).data;
+      return { value: app?.config ?? {}, revision: app?.settingsRevision };
+    },
+    take: (value) => setNewer((last) => ({ version: (last?.version ?? 0) + 1, config: value })),
+    failed: (error) => {
+      const { message, intlParams } = error as TranslatableError;
+      const detail = t(message, intlParams);
+      toast.error(schedule.changed ? `Schedule saved. ${detail}` : detail);
     },
   });
-  const schedule = useAppUpdateSchedule(info.urn, user.operator);
   const updateConfig = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateAppSettingsMutation(),
@@ -50,6 +60,7 @@ export function AppSettingsEditor({
     },
   });
   const pending = updateConfig.isPending || schedule.save.isPending;
+  useUnsavedWork((edited || schedule.changed) && !pending);
   const submit = async (values?: FormValues) => {
     if (pending || schedule.invalid || (!values && !schedule.changed)) return;
     if (schedule.changed) {
@@ -65,11 +76,12 @@ export function AppSettingsEditor({
       onSaved();
       return;
     }
-    await elsewhere.guard(() => void saveSettings(values));
+    await saveSettings(values);
   };
-  const saveSettings = async (values: FormValues) => {
-    try {
-      await updateConfig.mutateAsync({
+  const saveSettings = (values: FormValues) =>
+    elsewhere.save({ ...config, ...values }, (headers) =>
+      updateConfig.mutateAsync({
+        headers,
         path: { urn: info.urn },
         body: {
           ...values,
@@ -77,13 +89,8 @@ export function AppSettingsEditor({
           localSubdomain: values.localSubdomain || undefined,
           maxBackups: values.maxBackups !== undefined && Number.isNaN(values.maxBackups) ? undefined : values.maxBackups,
         },
-      });
-    } catch (error) {
-      const { message, intlParams } = error as TranslatableError;
-      const detail = t(message, intlParams);
-      toast.error(schedule.changed ? `Schedule saved. ${detail}` : detail);
-    }
-  };
+      }),
+    );
   const save = (
     <AppSettingsSaveButton
       formId={formId}
@@ -96,13 +103,13 @@ export function AppSettingsEditor({
     <div className="app-settings-editor">
       <div className="app-settings-fields">
         <InstallForm
-          key={version}
+          key={newer?.version ?? 0}
           onDirtyChange={setEdited}
           onSubmit={submit}
           onSubmitUnchanged={submit}
           formFields={info.form_fields}
           info={info}
-          initialValues={config}
+          initialValues={newer?.config ?? config}
           loading={pending}
           formId={formId}
         />

@@ -5,7 +5,7 @@ import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconX } from '@table
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { useAppWindowGeometry } from '@/desktop/app-window-geometry';
 import type { ResizeEdge } from '@/desktop/app-window-layout';
-import { PageFrameContext, type CategoryView, type PageFrame } from '@/desktop/page-frame';
+import { DraftsContext, PageFrameContext, type CategoryView, type PageFrame } from '@/desktop/page-frame';
 import type { WindowArea } from '@/desktop/window-geometry';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { pageDetails } from './page-registry';
@@ -45,7 +45,8 @@ export const PageWindow = memo(function PageWindow({
   const body = useRef<HTMLDivElement>(null);
   const lastFocus = useRef<HTMLElement | null>(null);
   const [wide, setWide] = useState(true);
-  const [saved, setSaved] = useState(() => firstBounds(area, item.order, category !== undefined));
+  const [saved, setSaved] = useState(() => item.bounds ?? firstBounds(area, item.order, category !== undefined));
+  useEffect(() => workspace.placed(id, saved), [workspace, id, saved]);
   const small = area.width < 760;
   const maximised = item.maximised || small;
   const geometry = useAppWindowGeometry({
@@ -80,12 +81,10 @@ export const PageWindow = memo(function PageWindow({
     (target?.isConnected && element.contains(target) ? target : element).focus({ preventScroll: true });
   }, [active]);
 
-  const setUnsaved = useCallback((draft: string, value: boolean) => workspace.setUnsaved(id, draft, value), [workspace, id]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The workspace keeps the title of a window itself.
+  const drafts = useMemo(() => workspace.drafts(id, title), [workspace, id]);
   const inUse = useCallback(() => topWindow() === stackId(id), [id]);
-  const pageFrame = useMemo<PageFrame>(
-    () => ({ wide, categories, only: category, setUnsaved, inUse }),
-    [wide, categories, category, setUnsaved, inUse],
-  );
+  const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, inUse }), [wide, categories, category, inUse]);
   const details = pageDetails(page);
   const label = title;
 
@@ -159,15 +158,17 @@ export const PageWindow = memo(function PageWindow({
       <div ref={body} part="window.body" className="page-window-body" data-page-frame onClick={(event) => clickOwnField(event, event.currentTarget)}>
         <div part="page" className="desktop-main" data-page={category ? `${page}.${category}` : page}>
           <PageFrameContext.Provider value={pageFrame}>
-            <WindowVisibilityContext.Provider value={!minimised}>
-              <WindowTitleContext.Provider value={title}>
-                <UNSAFE_RouteContext.Provider value={noRoute}>
-                  <UNSAFE_LocationContext.Provider value={null as never}>
-                    <RouterProvider router={handle.router} />
-                  </UNSAFE_LocationContext.Provider>
-                </UNSAFE_RouteContext.Provider>
-              </WindowTitleContext.Provider>
-            </WindowVisibilityContext.Provider>
+            <DraftsContext.Provider value={drafts}>
+              <WindowVisibilityContext.Provider value={!minimised}>
+                <WindowTitleContext.Provider value={title}>
+                  <UNSAFE_RouteContext.Provider value={noRoute}>
+                    <UNSAFE_LocationContext.Provider value={null as never}>
+                      <RouterProvider router={handle.router} />
+                    </UNSAFE_LocationContext.Provider>
+                  </UNSAFE_RouteContext.Provider>
+                </WindowTitleContext.Provider>
+              </WindowVisibilityContext.Provider>
+            </DraftsContext.Provider>
           </PageFrameContext.Provider>
         </div>
       </div>

@@ -3,6 +3,7 @@ import { Outlet, useLocation, useMatches, useRevalidator } from 'react-router';
 import { DesktopRouteContent, hasOwnHeading } from '@/components/layouts/dashboard/route-content';
 import { Button } from '@/components/ui/Button';
 import { PageTitle } from '@/components/page-title/page-title';
+import { ReloadOffer } from '@/desktop/reload-offer';
 import { RouteSurface } from '@/desktop/route-surface';
 import { pageAt, pageDetails } from './page-registry';
 
@@ -45,6 +46,7 @@ export function WindowPageError() {
     <output className="desktop-section-unavailable">
       <span>This section could not be loaded.</span>
       <Button onClick={() => void revalidate()}>Retry</Button>
+      <ReloadOffer />
     </output>
   );
 }

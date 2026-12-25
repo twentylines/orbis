@@ -1,3 +1,4 @@
+import { useDrafts } from '@/desktop/page-frame';
 import { useDockBack } from '@/desktop/dock-back';
 import { catalogueReturnEvent } from '@/desktop/catalogue-return';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
@@ -265,8 +266,11 @@ export function AppPreviewLayout({ source, selected, children }: { source: 'stor
     );
   }, [capture, selected, selection, split, suggestionKind]);
 
+  const drafts = useDrafts();
   const goBack = panelView
-    ? closePanel
+    ? drafts
+      ? () => void drafts.mayDiscard().then((agreed) => agreed && closePanel())
+      : closePanel
     : detailsPath
       ? () => {
           returningToDetails.current = true;

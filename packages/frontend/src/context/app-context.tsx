@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { appContext as fetchAppContext, type AppContextDto } from '@/api-client';
 import { appContextOptions, appContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
@@ -40,7 +41,9 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   useLayoutEffect(() => openWorkspace(account), [account]);
   useEffect(() => watchDashboardSession(() => void refreshAppContext()), [refreshAppContext]);
   useEffect(() => {
-    if (replaced) window.location.replace('/');
+    if (!replaced) return;
+    leaveForGood();
+    window.location.replace('/');
   }, [replaced]);
 
   const setAppContext = useCallback(

@@ -55,6 +55,13 @@ test('a confirmed suspend and a simultaneous health probe share one navigation',
   expect(replace).toHaveBeenCalledTimes(1);
 });
 
+test('a departure the browser called off does not silence the next answer', () => {
+  openSuspensionScreen();
+  vi.advanceTimersByTime(15_000);
+  observeSuspension(response());
+  expect(replace).toHaveBeenCalledTimes(2);
+});
+
 test('a sibling tab prompts a check but cannot put another tab to sleep', async () => {
   probe.mockResolvedValueOnce(response(undefined, 503, false)).mockResolvedValueOnce(response());
   hint({ data: 'suspended' });

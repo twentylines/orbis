@@ -33,6 +33,8 @@ type Props = {
   initialYaml?: string;
   submitLabel?: string;
   submitting?: boolean;
+  /** The page around it asks by itself before it is left. */
+  asksItself?: boolean;
 };
 
 export type MultiServiceFormHandle = {
@@ -42,7 +44,7 @@ export type MultiServiceFormHandle = {
 const cleanSchema = type.pipe((d) => dynamicComposeSchemaArk.omit('schemaVersion')(deepClean(d)));
 
 export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(function MultiServiceForm(
-  { onSubmit, onSubmitYaml, initial, initialYaml, submitLabel, submitting },
+  { onSubmit, onSubmitYaml, initial, initialYaml, submitLabel, submitting, asksItself },
   ref,
 ) {
   const { t } = useTranslation();
@@ -98,7 +100,7 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
   const initialConfiguration = useRef(configuration);
   const formDirty = form.formState.isDirty;
   const unsaved = isDirty || formDirty || configuration !== initialConfiguration.current;
-  useUnsavedWork(unsaved);
+  useUnsavedWork(unsaved && !submitting, { asksItself });
   useImperativeHandle(ref, () => ({ hasUnsavedChanges: () => unsaved }));
 
   // biome-ignore lint/suspicious/noExplicitAny: We need any type here

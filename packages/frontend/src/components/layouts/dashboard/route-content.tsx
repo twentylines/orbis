@@ -5,6 +5,7 @@ import { useLocation } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { coreWatchIsActive } from '@/desktop/core-update-state';
 import { useHostUpdateWatch } from '@/desktop/host-update-watch';
+import { ReloadOffer } from '@/desktop/reload-offer';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 
 const headed = new Set([
@@ -37,6 +38,7 @@ export function DesktopRouteContent({ children, label }: PropsWithChildren<{ lab
                   : 'This section could not be loaded.'}
               </span>
               <Button onClick={resetErrorBoundary}>Retry</Button>
+              <ReloadOffer />
             </output>
           )}
         >

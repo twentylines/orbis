@@ -26,6 +26,8 @@ export const raiseWindow = (id: string) => {
 export const dropWindow = (id: string) => {
   if (order?.includes(id)) publish(order.filter((item) => item !== id));
 };
+/** From the lowest to the uppermost. */
+export const windowOrder = () => order ?? [];
 export const topWindow = () => order?.at(-1) ?? null;
 export const useTopWindow = () => useSyncExternalStore(subscribe, topWindow, () => null);
 export const useWindowDepth = (id: string) =>

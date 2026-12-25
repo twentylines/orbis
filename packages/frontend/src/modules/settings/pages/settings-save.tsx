@@ -49,7 +49,7 @@ export function SettingsSaveProvider({
   }, []);
   const active = signal?.aborted ? [] : [...entries.current.values()].filter((entry) => entry.signal === signal);
   const unsaved = active.some((entry) => entry.unsaved);
-  useUnsavedWork(unsaved);
+  useUnsavedWork(unsaved, { keepsTabs: true });
   return (
     <SettingsSaveContext.Provider
       value={{

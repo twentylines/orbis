@@ -22,6 +22,7 @@ export function setLook(look: Look | null) {
   for (const listener of listeners) listener();
 }
 const read = () => active;
+export const currentLook = read;
 const none = () => null;
 export const useLook = () => useSyncExternalStore(subscribe, read, none);
 

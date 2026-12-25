@@ -1,6 +1,9 @@
 import { createPath, parsePath, resolvePath, type NavigateOptions, type RouteObject, type To } from 'react-router';
+import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import { setOpenPages } from '@/desktop/open-pages';
-import { dropWindow, raiseWindow, topWindow } from '@/desktop/window-stack';
+import type { Draft, Drafts } from '@/desktop/page-frame';
+import { leaveForGood } from '@/lib/departure';
+import { dropWindow, raiseWindow, topWindow, windowOrder } from '@/desktop/window-stack';
 import { createPageHistory, sameMark, type Mark, type PageHistory, type Popped } from './page-history';
 import { createPageRouter, type HistoryEntry, type PageRouterHandle } from './page-router';
 import { pagePath, windowTarget, type PageId, type PageLocation, type WindowTarget } from './page-registry';
@@ -12,6 +15,8 @@ export type PageWindow = WindowTarget & {
   minimised: boolean;
   maximised: boolean;
   unsaved: boolean;
+  /** Where it was put. Without it the window chooses a place itself. */
+  bounds?: DesktopWindowBounds;
   /** Counts up, so that each new window can start a little further down. */
   order: number;
 };
@@ -22,10 +27,18 @@ export type BrowserRouter = {
   state: { location: PageLocation; revalidation: string };
   subscribe: (listener: (state: { revalidation: string }) => void) => () => void;
 };
+/** What brings the windows back after a reload, from the lowest to the uppermost. */
+export type SavedWindow = { place: PageLocation; minimised: boolean; maximised: boolean; bounds?: DesktopWindowBounds };
+export type WindowStore = { read: () => SavedWindow[]; write: (windows: SavedWindow[]) => void };
 const desktopPlace: PageLocation = { pathname: '/dashboard', search: '', hash: '' };
 
 export const stackId = (id: string) => `page:${id}`;
 export const pageOfStack = (id: string | null) => (id?.startsWith('page:') ? id.slice(5) : null);
+const authPath = /^\/(?:login|register|reset-password|recovery)(?:\/|$)/;
+const tabOf = ({ search }: PageLocation) => new URLSearchParams(search).get('tab');
+/** Filters and other details of an address do not take an editor away. Another page or tab does. */
+const survives = ({ keepsTabs, asksItself }: Draft, from: PageLocation, to: PageLocation) =>
+  asksItself || (from.pathname === to.pathname && (keepsTabs || tabOf(from) === tabOf(to)));
 const placeOf = ({ pathname, search, hash }: PageLocation): PageLocation => ({ pathname, search, hash });
 
 /**
@@ -36,11 +49,13 @@ export function createPageWorkspace({
   routes,
   opensInWindows,
   ask,
+  store,
 }: {
   routes: RouteObject[];
   opensInWindows: (page: PageId) => boolean;
   /** Asked before windows with unsaved work go away. */
-  ask: (windows: readonly PageWindow[]) => Promise<boolean>;
+  ask: (titles: readonly string[]) => Promise<boolean>;
+  store?: WindowStore;
 }) {
   let windows: readonly PageWindow[] = [];
   let history: PageHistory | null = null;
@@ -50,11 +65,32 @@ export function createPageWorkspace({
   let opened = 0;
   /** Windows on their way to an entry the browser already shows, with the steps it took. */
   const following = new Map<string, number>();
-  const drafts = new Map<string, Set<string>>();
+  const drafts = new Map<string, { title: string; list: Map<string, Draft>; face: Drafts }>();
   const listeners = new Set<() => void>();
 
+  let saving = false;
+  const save = () => {
+    if (saving || !store) return;
+    saving = true;
+    queueMicrotask(() => {
+      saving = false;
+      if (!history) return;
+      const depth = (id: string) => windowOrder().indexOf(stackId(id));
+      store.write(
+        [...windows]
+          .sort((left, right) => depth(left.key) - depth(right.key))
+          .map(({ handle, minimised, maximised, bounds }) => ({
+            place: placeOf(handle.router.state.location),
+            minimised,
+            maximised,
+            ...(bounds && { bounds }),
+          })),
+      );
+    });
+  };
   const publish = (next = windows) => {
     windows = next;
+    save();
     for (const listener of listeners) listener();
   };
   const find = (id: string | null) => windows.find(({ key }) => key === id);
@@ -115,13 +151,45 @@ export function createPageWorkspace({
     else if (current.window === target.instance) write('replace', target);
   };
 
-  const open = (location: PageLocation & { state?: unknown }, target: WindowTarget) => {
+  const unsavedOf = () => [...drafts].flatMap(([owner, { title, list }]) => (list.size > 0 ? [find(owner)?.title ?? title] : []));
+  /** One list of unsaved work per window, whoever holds it. */
+  const draftsOf = (owner: string, title: string): Drafts => {
+    const known = drafts.get(owner);
+    if (known) {
+      known.title = title;
+      return known.face;
+    }
+    const list = new Map<string, Draft>();
+    const face: Drafts = {
+      set(id, draft) {
+        if (draft) list.set(id, draft);
+        else list.delete(id);
+        change(owner, { unsaved: list.size > 0 });
+        publish();
+      },
+      mayDiscard: async () => !list.size || ask([find(owner)?.title ?? title]),
+    };
+    drafts.set(owner, { title, list, face });
+    return face;
+  };
+
+  const open = (location: PageLocation & { state?: unknown }, target: WindowTarget, back: Partial<PageWindow> = {}) => {
     const id = target.key;
     const handle = createPageRouter(routes, location, {
       belongs: (next) => windowTarget(next, opensInWindows)?.key === id,
       openElsewhere: (next, options) => void navigate(next, options),
       step: (delta) => step(id, delta),
       moved: (next, action) => moved(id, next, action),
+      holds: (from, to) => [...(drafts.get(id)?.list.values() ?? [])].some((draft) => !survives(draft, from, to)),
+      ask: () => {
+        const asking = find(id);
+        if (asking) {
+          bring(asking);
+          // The browser may already show where it would go, and that entry has to stay as it is.
+          if (!following.has(id)) show(asking);
+        }
+        return ask([asking?.title ?? target.title]);
+      },
       stayed: () => stayed(id),
       closed: () => remove(id),
     });
@@ -133,9 +201,10 @@ export function createPageWorkspace({
       maximised: false,
       unsaved: false,
       order: opened++,
+      ...back,
     };
     publish([...windows, created]);
-    raiseWindow(stackId(id));
+    if (!created.minimised) raiseWindow(stackId(id));
     return created;
   };
 
@@ -145,7 +214,10 @@ export function createPageWorkspace({
     if (to === null) return leave(to, options);
     const location = placeOf(resolvePath(typeof to === 'string' ? parsePath(to) : to, place.pathname));
     const target = windowTarget(location, opensInWindows);
-    if (!target) return leave(to, options);
+    if (!target) {
+      if (!authPath.test(location.pathname) && !(await mayLeave())) return;
+      return leave(to, options);
+    }
     const existing = find(target.key);
     if (!existing) return write(options.replace ? 'replace' : 'push', open({ ...location, state: options.state }, target));
     bring(existing);
@@ -173,14 +245,27 @@ export function createPageWorkspace({
       place = next;
       bring(marked);
       if (marked.handle.key() !== mark.key) {
-        following.set(marked.key, delta);
-        marked.handle.follow(mark.key);
+        following.set(marked.key, (following.get(marked.key) ?? 0) + delta);
+        // A window forgets the places it replaced. The address then says where to go.
+        if (!marked.handle.follow(mark.key)) {
+          if (createPath(marked.handle.router.state.location) === createPath(next)) {
+            following.delete(marked.key);
+            write('replace', marked);
+          } else marked.handle.go(next, { state, replace: true });
+        }
       }
       publish();
       return true;
     }
     const target = windowTarget(next, opensInWindows);
-    if (!target) return false;
+    if (!target) {
+      if (!unsavedOf().length || authPath.test(next.pathname)) return false;
+      void mayLeave().then((agreed) => {
+        if (agreed) void leave(createPath(next), { replace: true, state });
+        else history?.undo(delta, () => write('replace', findInstance(current.window) ?? null));
+      });
+      return true;
+    }
     const existing = find(target.key);
     if (!existing) {
       write('replace', open({ ...next, state }, target));
@@ -191,7 +276,7 @@ export function createPageWorkspace({
     if (createPath(existing.handle.router.state.location) === createPath(next)) write('replace', existing);
     else {
       place = next;
-      following.set(existing.key, delta);
+      following.set(existing.key, (following.get(existing.key) ?? 0) + delta);
       existing.handle.go(next, { state });
     }
     return true;
@@ -216,8 +301,11 @@ export function createPageWorkspace({
     focusNext();
   };
   const mayLeave = async () => {
-    const unsaved = windows.filter((window) => window.unsaved);
-    return !unsaved.length || ask(unsaved);
+    const unsaved = unsavedOf();
+    if (!unsaved.length) return true;
+    const agreed = await ask(unsaved);
+    if (agreed) leaveForGood();
+    return agreed;
   };
 
   return {
@@ -229,15 +317,30 @@ export function createPageWorkspace({
     },
     read: () => windows,
     place: () => place,
+    unsaved: () => unsavedOf().length > 0,
     /** Takes over the address and the browser's history from the document's router, until the returned call. */
-    attach(browser: BrowserRouter) {
+    attach(browser: BrowserRouter, { reloaded = false, start: wanted }: { reloaded?: boolean; start?: PageLocation | null } = {}) {
       const navigateBrowser = browser.navigate;
       leave = (to, options) => navigateBrowser.call(browser, to, options);
       history = createPageHistory(popped);
       const { pathname, search, hash } = window.location;
-      const start = { pathname, search, hash };
+      const start = wanted ?? { pathname, search, hash };
       const target = windowTarget(start, opensInWindows);
-      if (target) write('replace', open({ ...start, state: history.state() }, target));
+      const saved = store?.read() ?? [];
+      // A reload always comes back at Home. The windows know better where it was.
+      const unasked = reloaded && !wanted && saved.length > 0 && createPath(start) === desktopPlace.pathname;
+      for (const { place: at, ...back } of saved) {
+        const before = windowTarget(at, opensInWindows);
+        if (!before || find(before.key)) continue;
+        if (!unasked && before.key === target?.key) open({ ...start, state: history.state() }, before, { ...back, minimised: false });
+        else open(at, before, back);
+      }
+      if (unasked) write('replace', find(pageOfStack(topWindow())) ?? null);
+      else if (target) {
+        const first = find(target.key) ?? open({ ...start, state: history.state() }, target);
+        bring(first);
+        write('replace', first);
+      }
       browser.navigate = navigate;
       // An address with a loader would load again, and fail outside of all windows, whenever Orbis refreshes the document.
       if (pathname.split('/').filter(Boolean).length > 1)
@@ -252,10 +355,10 @@ export function createPageWorkspace({
       const stopSharing = setOpenPages({
         place: () => place,
         leave(from, to) {
-          for (const window of windows)
-            if (window.handle.router.state.location.pathname === from) window.handle.go(resolvePath(to), { replace: true });
+          for (const window of windows) if (window.handle.router.state.location.pathname === from) window.handle.leave(resolvePath(to));
         },
         mayLeave,
+        drafts: draftsOf,
       });
       return () => {
         stopSharing();
@@ -296,21 +399,16 @@ export function createPageWorkspace({
       else focus(id);
     },
     maximise: (id: string, maximised: boolean) => change(id, { maximised }),
-    /** Any form or editor can hold unsaved work. The window counts them. */
-    setUnsaved(id: string, draft: string, unsaved: boolean) {
-      const list = drafts.get(id) ?? new Set();
-      if (unsaved) list.add(draft);
-      else list.delete(draft);
-      drafts.set(id, list);
-      change(id, { unsaved: list.size > 0 });
-    },
+    /** The place and size a person gave it. */
+    placed: (id: string, bounds: DesktopWindowBounds) => change(id, { bounds }),
+    drafts: draftsOf,
     mayLeave,
     async close(id: string) {
       const target = find(id);
       if (!target) return;
       if (target.unsaved) {
         focus(id);
-        if (!(await ask([target])) || find(id)?.instance !== target.instance) return;
+        if (!(await ask([target.title])) || find(id)?.instance !== target.instance) return;
         target.handle.close(true);
         return;
       }

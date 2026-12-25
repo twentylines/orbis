@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
@@ -590,13 +591,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   }, []);
   // Leave only once the old workspace is gone, so its unsaved work cannot hold the page.
   useEffect(() => {
-    if (replaced) window.location.replace('/');
+    if (!replaced) return;
+    leaveForGood();
+    window.location.replace('/');
   }, [replaced]);
   const authRoute = pathname === '/login' || pathname === '/reset-password';
   useEffect(() => {
     if (!signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
     const storage = operationContinuityStorage();
     if (storage && readOperationContinuity(storage)?.jobId === startedId.current) clearOperationContinuity(storage);
+    leaveForGood();
     window.location.replace('/login');
   }, [signInRequired, snapshot, authRoute]);
   useEffect(() => {

@@ -4,6 +4,7 @@ import { IconLogout } from '@tabler/icons-react';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RestartUpdateCover, useLogout } from '@/components/layouts/dashboard/session';
 import { useStartupComplete } from '@/components/startup/startup-boundary';
+import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { useAppWindowArea } from '@/desktop/app-window-area';
@@ -17,6 +18,7 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { useTabFocus } from '@/desktop/use-tab-focus';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
+import { leavingForGood } from '@/lib/departure';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import type { Look } from '../active-look';
 import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
@@ -24,6 +26,8 @@ import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { followSheets } from './responsive-windows';
+import { takeFirst } from '../first-address';
+import { cameFromReload, createWindowStore } from './window-store';
 import '@/desktop/category-styles.css';
 import '@/components/layouts/dashboard/layout.css';
 import '@/desktop/density.css';
@@ -70,15 +74,18 @@ export default function ThemedDashboard({ look }: { look: Look }) {
   );
 }
 
-const unsavedMessage = (windows: readonly PageWindowState[]) =>
-  windows.length === 1 ? `${windows[0]?.title} has changes that are not saved.` : `${windows.length} windows have changes that are not saved.`;
+const unsavedMessage = (titles: readonly string[]) =>
+  titles.length === 1 ? `${titles[0]} has changes that are not saved.` : `${titles.length} windows have changes that are not saved.`;
 
 function usePageWorkspace(look: Look) {
+  const { id: userId } = useAppContext().user;
+  const [store] = useState(() => createWindowStore(userId));
   const [workspace] = useState(() =>
     createPageWorkspace({
       routes: pageRoutes,
       opensInWindows: (page) => categoriesOf(look, page) === 'windows',
-      ask: (windows) => confirmDiscard(unsavedMessage(windows)),
+      ask: (titles) => confirmDiscard(unsavedMessage(titles)),
+      store,
     }),
   );
   const browser = useContext(UNSAFE_DataRouterContext)?.router;
@@ -87,7 +94,8 @@ function usePageWorkspace(look: Look) {
   useLayoutEffect(followSheets, []);
   useLayoutEffect(() => {
     const forget = startWith(window.location.pathname + window.location.search, browser.state.loaderData);
-    const detach = workspace.attach(browser as unknown as BrowserRouter);
+    const endStore = store.start();
+    const detach = workspace.attach(browser as unknown as BrowserRouter, { reloaded: cameFromReload(), start: takeFirst() });
     const first = workspace.read()[0]?.handle.router;
     const stop = first?.subscribe(({ initialized, navigation }) => {
       if (initialized && navigation.state === 'idle') forget();
@@ -96,8 +104,9 @@ function usePageWorkspace(look: Look) {
       stop?.();
       forget();
       detach();
+      endStore();
     };
-  }, [workspace, browser]);
+  }, [workspace, browser, store]);
   useEffect(() => {
     const follow = (event: MouseEvent) => followLink(event, workspace);
     document.addEventListener('click', follow);
@@ -131,10 +140,12 @@ function WorkspacePlace({ workspace, children }: { workspace: PageWorkspace; chi
 function Windows({ look, workspace, windows }: { look: Look; workspace: PageWorkspace; windows: readonly PageWindowState[] }) {
   const area = useAppWindowArea();
   const views = useMemo(() => Object.fromEntries(pageIds.map((page) => [page, categoriesOf(look, page)])) as Record<PageId, CategoryView>, [look]);
-  const unsaved = windows.some((window) => window.unsaved);
+  const unsaved = useSyncExternalStore(workspace.subscribe, workspace.unsaved, workspace.unsaved);
   useEffect(() => {
     if (!unsaved) return;
-    const hold = (event: BeforeUnloadEvent) => event.preventDefault();
+    const hold = (event: BeforeUnloadEvent) => {
+      if (!leavingForGood()) event.preventDefault();
+    };
     window.addEventListener('beforeunload', hold);
     return () => window.removeEventListener('beforeunload', hold);
   }, [unsaved]);

@@ -85,7 +85,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     });
     const edited = Object.keys(dirtyFields).length > 0;
     useEffect(() => onDirtyChange?.(edited), [edited, onDirtyChange]);
-    useUnsavedWork(edited);
+    useUnsavedWork(edited && !onDirtyChange && !loading);
     const firstInvalidField = useRef<string | undefined>(undefined);
     const parentErrorFields = useRef(new Set<string>());
     const watchExposed = watch('exposed', Boolean(formDefaults?.exposed));

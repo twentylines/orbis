@@ -1,3 +1,4 @@
+import { discardThen } from './open-pages';
 import { endDesktopSessionEvent } from '@/components/startup/auth-session-navigation';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import {
@@ -287,17 +288,19 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
                     className="app-tray-close"
                     size="icon"
                     aria-label={`Close ${names}`}
-                    onClick={() => {
-                      const next = minimized[index + 1] ?? minimized[index - 1];
-                      const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
-                      const urns = members.map((item) => item.request.urn);
-                      dispatch({ type: 'remove-group', urns });
-                      for (const urn of urns) {
-                        origins.current.delete(urn);
-                        openers.current.delete(urn);
-                      }
-                      target?.focus({ preventScroll: true });
-                    }}
+                    onClick={() =>
+                      discardThen(requests, () => {
+                        const next = minimized[index + 1] ?? minimized[index - 1];
+                        const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
+                        const urns = members.map((item) => item.request.urn);
+                        dispatch({ type: 'remove-group', urns });
+                        for (const urn of urns) {
+                          origins.current.delete(urn);
+                          openers.current.delete(urn);
+                        }
+                        target?.focus({ preventScroll: true });
+                      })
+                    }
                   >
                     <IconX size={12} stroke={2.6} aria-hidden="true" />
                   </Button>

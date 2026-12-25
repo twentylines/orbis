@@ -1,3 +1,5 @@
+import type { Drafts } from './page-frame';
+
 type Place = { pathname: string; search: string; hash: string };
 type OpenPages = {
   /** The address of the window in use. */
@@ -6,6 +8,8 @@ type OpenPages = {
   leave: (from: string, to: string) => void;
   /** Asks about unsaved work before the session or the whole look goes away. */
   mayLeave: () => Promise<boolean>;
+  /** The unsaved work of something that is no page window, such as the settings of an app window. */
+  drafts: (owner: string, title: string) => Drafts;
 };
 let open: OpenPages | null = null;
 
@@ -17,3 +21,13 @@ export function setOpenPages(pages: OpenPages) {
   };
 }
 export const openPages = () => open;
+
+/** Does it at once in the look of Orbis. Beside page windows it asks about the unsaved work of these app windows first. */
+export function discardThen(apps: readonly { urn: string; name: string }[], action: () => void) {
+  const pages = open;
+  if (!pages) return action();
+  void (async () => {
+    for (const { urn, name } of apps) if (!(await pages.drafts(`app:${urn}`, name).mayDiscard())) return;
+    action();
+  })();
+}

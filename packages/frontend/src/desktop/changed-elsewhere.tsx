@@ -1,49 +1,75 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
-import { usePageFrame } from './page-frame';
+import { TranslatableError } from '@/types/error.types';
+import { useDrafts } from './page-frame';
 
-type Conflict = { newer: string; save: () => void };
+/** What the server holds, and the name it gave exactly this state. An older server gives none. */
+export type Version<Value> = { value: Value; revision?: string };
+type Send = (headers: { 'if-match'?: string }) => Promise<unknown>;
+
+const outdated = (error: unknown) => error instanceof TranslatableError && error.status === 412;
 
 /**
- * The same text can be open in two windows. Saving the second one compares what the server has now with what this
- * window loaded, and asks before it replaces the other change. A page that fills the screen saves as it always did.
+ * The same thing can be open in two windows. Each save says which version it began with, and the server refuses it when
+ * a newer one was saved since. A page that fills the screen saves as it always did.
  */
-export function useChangedElsewhere({
+export function useChangedElsewhere<Value>({
   edited,
   loaded,
+  same,
   read,
   take,
+  failed,
 }: {
-  /** Whether this window differs from the given version. */
-  edited: (from: string) => boolean;
-  loaded: string;
-  read: () => Promise<string>;
-  take: (newer: string) => void;
+  /** Whether something was typed since this value was shown. */
+  edited: (since: Value) => boolean;
+  loaded: Version<Value>;
+  same: (left: Value, right: Value) => boolean;
+  read: () => Promise<Version<Value>>;
+  /** Shows the newer version instead of what was typed. */
+  take: (newer: Value) => void;
+  /** Nothing was saved. */
+  failed: (error: unknown) => void;
 }) {
-  const windowed = usePageFrame() !== null;
+  const windowed = useDrafts() !== null;
   const base = useRef(loaded);
-  const [conflict, setConflict] = useState<Conflict | null>(null);
-  const latest = useRef({ edited, take });
-  latest.current = { edited, take };
-  const adopt = useCallback((newer: string) => {
+  const [conflict, setConflict] = useState<{ newer: Version<Value>; again: () => void } | null>(null);
+  const latest = useRef({ edited, same, take });
+  latest.current = { edited, same, take };
+  const adopt = useCallback((newer: Version<Value>) => {
     base.current = newer;
-    latest.current.take(newer);
+    latest.current.take(newer.value);
   }, []);
+  const { value, revision } = loaded;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The revision names the value, which can be a new object with the same contents.
   useEffect(() => {
-    if (windowed && loaded !== base.current && !latest.current.edited(base.current)) adopt(loaded);
-  }, [windowed, loaded, adopt]);
-  const guard = async (save: () => void) => {
-    if (!windowed) return save();
-    const now = await read().catch(() => base.current);
-    if (now === base.current || !latest.current.edited(now)) return save();
-    setConflict({ newer: now, save });
+    if (!windowed || (revision === base.current.revision && latest.current.same(value, base.current.value))) return;
+    if (!latest.current.edited(base.current.value)) adopt({ value, revision });
+    else if (latest.current.same(value, base.current.value)) base.current = { value, revision };
+  }, [windowed, revision, adopt]);
+
+  /** Nothing is saved without knowing that it replaces the version this window began with. */
+  const save = (mine: Value, send: Send) => {
+    if (!windowed) return send({}).then(() => undefined, failed);
+    const attempt = async (from?: string, checked = false): Promise<void> => {
+      try {
+        await send(from ? { 'if-match': from } : {});
+        base.current = { value: mine, revision: from };
+      } catch (error) {
+        if (!outdated(error)) throw error;
+        const newer = await read().catch(() => {
+          throw new Error('Nothing was saved. The version on the server could not be read.');
+        });
+        // What this window saved itself a moment ago is not news.
+        if (!checked && latest.current.same(newer.value, base.current.value)) return attempt(newer.revision, true);
+        setConflict({ newer, again: () => void attempt(newer.revision, true).catch(failed) });
+      }
+    };
+    return attempt(base.current.revision).catch(failed);
   };
-  const saved = (mine: string) => {
-    base.current = mine;
-  };
-  const question = (
-    <Dialog open={conflict !== null} onOpenChange={(open) => !open && setConflict(null)}>
+  const question = conflict ? (
+    <Dialog open onOpenChange={(open) => !open && setConflict(null)}>
       <DialogContent size="sm">
         <DialogHeader>
           <DialogTitle>Changed in another window</DialogTitle>
@@ -53,7 +79,7 @@ export function useChangedElsewhere({
           <Button
             variant="outline"
             onClick={() => {
-              if (conflict) adopt(conflict.newer);
+              adopt(conflict.newer);
               setConflict(null);
             }}
           >
@@ -62,8 +88,8 @@ export function useChangedElsewhere({
           <Button
             intent="danger"
             onClick={() => {
-              conflict?.save();
               setConflict(null);
+              conflict.again();
             }}
           >
             Save mine
@@ -71,6 +97,6 @@ export function useChangedElsewhere({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-  return { guard, saved, question };
+  ) : null;
+  return { save, question };
 }
