@@ -18,6 +18,7 @@ import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template
 import type { MenuLine } from '../shell/menu-lines';
 import { usesSlot, type Part } from '../shell/shell-parts';
 import { pageHost } from './page-parts';
+import { placeName, useWindowNames } from '../workspace/page-names';
 import { liveNames, usePageReadings } from './page-readings';
 import { usePageState } from './page-state';
 import { namesIn } from './template-names';
@@ -88,17 +89,18 @@ export function createPageArrangement(
     const { state, view: chosenView, hidden } = controls;
     const opened = useMemo(() => openTabs(nodes, state), [nodes, state]);
     const names = useMemo(() => new Set([...namesIn(opened), ...lively]), [opened]);
+    const windowNames = useWindowNames();
     const categories = useMemo(
       () =>
         modules
           .filter(({ id, available, disabled }) => available && !disabled && Object.hasOwn(contract, `${page}.${id}`))
           .map(({ id, label, description }) => ({
             id: `category:${page}.${id}`,
-            title: label,
+            title: placeName(windowNames, `${page}.${id}`, label),
             icon: `${page}.${id}`,
             ...(description && { detail: description }),
           })),
-      [modules],
+      [modules, windowNames],
     );
     const base = useThemeScope(opened, {
       values: { ...app?.values, ...values, 'page.view': chosenView },
@@ -165,7 +167,7 @@ export function createPageArrangement(
       openRest &&
       rest.map(({ id, label, disabled }) => (
         <DropdownMenuItem key={id} disabled={disabled} onSelect={() => openRest(id)}>
-          <span part="menu.item.label">{label}</span>
+          <span part="menu.item.label">{placeName(windowNames, `${page}.${id}`, label)}</span>
         </DropdownMenuItem>
       ));
     const hasSlot = usesSlot(nodes, 'more');
@@ -193,7 +195,7 @@ export function createPageArrangement(
           const module = byName.get(name);
           if (!module) return null;
           return as && open ? (
-            <Entry module={module} view={as} open={open} classes={classes} />
+            <Entry page={page} module={module} view={as} open={open} classes={classes} />
           ) : (
             <Contents page={page} module={module} classes={classes} />
           );
@@ -220,8 +222,21 @@ export function createPageArrangement(
   return { View, shows, covers: (id) => tabbed.has(`${page}.${id}`) };
 }
 
-function Entry({ module, view, open, classes }: { module: PageModule; view: string; open: (id: string) => void; classes?: string[] }) {
+function Entry({
+  page,
+  module,
+  view,
+  open,
+  classes,
+}: {
+  page: string;
+  module: PageModule;
+  view: string;
+  open: (id: string) => void;
+  classes?: string[];
+}) {
   const { id, label, description, Icon, disabled } = module;
+  const names = useWindowNames();
   return (
     <button type="button" part="category" data-module={id} data-view={view} disabled={disabled} {...own(classes)} onClick={() => open(id)}>
       {Icon ? (
@@ -230,7 +245,7 @@ function Entry({ module, view, open, classes }: { module: PageModule; view: stri
         </span>
       ) : null}
       <span className="page-entry-text">
-        <strong part="category.label">{label}</strong>
+        <strong part="category.label">{placeName(names, `${page}.${id}`, label)}</strong>
         {description ? <small part="category.detail">{description}</small> : null}
       </span>
     </button>
@@ -284,7 +299,7 @@ function More({ page, modules, current, open }: PageArrangementProps & { page: s
       <div className="page-more-list">
         {modules.map((module) =>
           open && module.id !== current ? (
-            <Entry key={module.id} module={module} view="list" open={open} />
+            <Entry key={module.id} page={page} module={module} view="list" open={open} />
           ) : (
             <Contents key={module.id} page={page} module={module} />
           ),

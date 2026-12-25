@@ -78,7 +78,7 @@ ${table(Object.entries(ownLimits).map(([name, rule]) => [name, `${'minimum' in r
 
 ## Windows (theme.json "windows")
 { "settings.security": { "title": "Private Access", "width": 420, "height": 460, "fixed": true, "bars": ["menubar"] } }
-By page, by category, or "app" for the window of one app, whose title may hold {app.title}. "bars" says which of ${windowBars.join(', ')} stay.
+By page, by category, or "app" for the window of one app, whose title may hold {app.title}. The title of a page or category is its name everywhere: under icons, in lists, in search and in the address. "bars" says which of ${windowBars.join(', ')} stay.
 
 ## Parts (theme.css: [part="name"][state])
 ${table(

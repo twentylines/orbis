@@ -16,7 +16,8 @@ import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/templ
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
-import { pageDetails, pageIds, pageLabel } from '../workspace/page-registry';
+import { placeName, useWindowNames } from '../workspace/page-names';
+import { pageDetails, pageIds } from '../workspace/page-registry';
 import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { BarPlace, BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
 import { useWindowPlace, useWindowSteps } from '../workspace/window-steps';
@@ -31,8 +32,9 @@ function useWindowPage(item: PageWindow, workspace: PageWorkspace) {
   const { page, handle } = item;
   const { category, loading } = useWindowPlace(item);
   const steps = useWindowSteps(item, workspace);
+  const names = useWindowNames();
   return {
-    address: [pageLabel(page), ...(category ? [category.label] : [])].join(' › '),
+    address: [placeName(names, page), ...(category ? [placeName(names, `${page}.${category.id}`, category.label)] : [])].join(' › '),
     icon: category ? `${page}.${category.id}` : `page.${page}`,
     loading,
     back: steps['go-back'],
@@ -76,6 +78,7 @@ function Menu({ name, lines, inFront }: { name: string; lines: Line[]; inFront: 
 function Menus({ item, workspace, maximised, small, look, page }: FrameProps & { page: Page }) {
   const desktop = useContext(ShellActionsContext)['show-desktop'];
   const line = (label: string, run: (() => void) | undefined): Line => ({ label, run });
+  const names = useWindowNames();
   const inFront = () => topWindow() === stackId(item.key);
   return (
     <>
@@ -87,7 +90,7 @@ function Menus({ item, workspace, maximised, small, look, page }: FrameProps & {
           line('Back', page.back),
           line('Forward', page.forward),
           null,
-          ...pageIds.filter(pageDetails).map((id) => line(pageLabel(id), () => workspace.openPage(id))),
+          ...pageIds.filter(pageDetails).map((id) => line(placeName(names, id), () => workspace.openPage(id))),
         ]}
       />
       <Menu

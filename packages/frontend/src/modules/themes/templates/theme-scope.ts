@@ -9,13 +9,12 @@ import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack
 import { useAppContext } from '@/context/app-context';
 import { useOpenedApps } from '@/desktop/app-launcher';
 import type { OpenedApps } from '@/desktop/app-library';
-import { desktopNavigation } from '@/desktop/navigation';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
-import { pageIds, pagePath } from '../workspace/page-registry';
+import { usePlaceRows } from '../workspace/page-names';
 import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
@@ -29,12 +28,6 @@ const nothing: ReadonlySet<string> = new Set();
 
 const known = (values: Record<string, WidgetValue | undefined> = {}) =>
   Object.fromEntries(Object.entries(values).filter((entry): entry is [string, WidgetValue] => entry[1] !== undefined));
-
-const pageRows = (): WidgetRow[] =>
-  pageIds.flatMap((page) => {
-    const details = desktopNavigation.find(({ path }) => path === pagePath(page));
-    return details ? [{ id: `page:${page}`, title: details.label, icon: `page.${page}` }] : [];
-  });
 
 const newFor = 3 * 86_400_000;
 type Translate = (key: string, options: { defaultValue: string }) => string;
@@ -85,6 +78,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
     ),
     combine: combineReadings,
   });
+  const places = usePlaceRows();
   const { t } = useTranslation();
   const opened = useOpenedApps();
   const sounds = useThemeSoundPreferences(user.id).enabled;
@@ -124,7 +118,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
     },
     lists: {
       ...readings.lists,
-      pages: pageRows(),
+      pages: places.filter(({ detail }) => !detail),
       apps,
       frequent: apps
         .filter(({ icon }) => opened[String(icon)])

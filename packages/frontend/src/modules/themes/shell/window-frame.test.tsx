@@ -34,11 +34,16 @@ vi.mock('@/modules/widgets/template-actions', async () => ({
 const template = `<part name="window.title"><part name="window.label">{window.title}</part><part name="window.controls"/></part>
 <part name="window.menubar"/><part name="window.toolbar"/><part name="window.address"/><slot name="page"/><part name="window.status"/>`;
 const workspace = { used: vi.fn(), placed: vi.fn(), drafts: () => ({}), minimise: vi.fn(), maximise: vi.fn(), close: vi.fn(), openPage: vi.fn() };
-const useTheme = (source: string) => {
+const useTheme = (source: string, windows?: ThemeOfLook['windows']) => {
   const { nodes, messages } = checkTemplate(source, 'window');
   expect(messages).toEqual([]);
   const window = createWindowFrame({ nodes, asset: () => undefined, icons: {} });
-  setLook({ id: 'hills', windows: true, categories: 'windows', theme: { identity: 'hills@1', pages: {}, window } as unknown as ThemeOfLook });
+  setLook({
+    id: 'hills',
+    windows: true,
+    categories: 'windows',
+    theme: { identity: 'hills@1', pages: {}, window, windows } as unknown as ThemeOfLook,
+  });
 };
 const client = new QueryClient();
 const open = (more: Partial<WindowState> = {}, keys: string[] = ['here'], page: ReactNode = <input aria-label="Name of the server" />) => {
@@ -102,6 +107,12 @@ test('the frame of a theme names the window, says where the page is, and has eve
   expect(container.querySelector('[part~="window.status"]')?.textContent).toBe('Changes not savedAttic');
   fireEvent.click(screen.getByRole('button', { name: 'Close Security' }));
   expect(workspace.close).toHaveBeenCalledWith('settings.security');
+});
+
+test('the address uses the names of the theme', () => {
+  useTheme(template, { settings: { title: 'Control Panel' }, 'settings.security': { title: 'User Accounts' } });
+  const { container } = open();
+  expect(container.querySelector('[part~="window.address"]')?.textContent).toBe('Control Panel › User Accounts');
 });
 
 test('back and forward are open only where this window has been', () => {

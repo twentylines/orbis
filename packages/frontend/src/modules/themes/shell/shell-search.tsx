@@ -5,19 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { own } from '@/modules/widgets/template-view';
-import { pageCategories, pageDetails, pageIds } from '../workspace/page-registry';
-
-export const places: WidgetRow[] = pageIds.flatMap((page) => {
-  const title = pageDetails(page)?.label;
-  if (!title) return [];
-  const categories = (pageCategories[page]?.list ?? []).map(({ id, label }) => ({
-    id: `page:${page}.${id}`,
-    title: label,
-    icon: `${page}.${id}`,
-    detail: title,
-  }));
-  return [{ id: `page:${page}`, title, icon: `page.${page}` }, ...categories];
-});
+import { usePlaceRows } from '../workspace/page-names';
 
 export type ShellSearch = { text: string; type: (text: string) => void; rows: WidgetRow[] };
 /** Apps, pages and their categories, the ones whose name fits first. */
@@ -25,6 +13,7 @@ export function useSearchRows(): ShellSearch {
   const [text, type] = useState('');
   const wanted = text.trim();
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(wanted), staleTime: 15_000 }).data?.installed;
+  const places = usePlaceRows();
   const rows = useMemo(() => {
     if (!wanted) return [];
     const match = createSearchMatcher(wanted);
@@ -33,10 +22,10 @@ export function useSearchRows(): ShellSearch {
       .map(({ info }): WidgetRow => ({ id: `app:${info.urn}`, title: info.name, icon: info.urn, detail: 'App' }));
     const starts = ({ title }: WidgetRow) => (String(title).toLocaleLowerCase().startsWith(wanted.toLocaleLowerCase()) ? 0 : 1);
     return [...apps, ...places]
-      .filter(({ title, detail }) => match(`${title} ${detail ?? ''}`))
+      .filter(({ title, detail, orbis }) => match(`${title} ${detail ?? ''} ${orbis ?? ''}`))
       .sort((left, right) => starts(left) - starts(right))
       .slice(0, Math.min(lists.results.limit, limits.listEntries));
-  }, [wanted, installed]);
+  }, [wanted, installed, places]);
   return { text, type, rows };
 }
 

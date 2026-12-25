@@ -7,7 +7,7 @@ import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen'
 import { own, type TemplateHost } from '@/modules/widgets/template-view';
 import { pageAddress } from '@/modules/widgets/template-actions';
 import { pageAt } from '../workspace/page-registry';
-import { places } from './shell-search';
+import { usePlaceRows } from '../workspace/page-names';
 
 /** What somebody has typed into the address of a window. Null shows where the window is. */
 export type Typed = string | null;
@@ -17,6 +17,7 @@ const nameOf = ({ title, detail }: WidgetRow) => (detail ? `${detail} › ${titl
 /** Everything that can stand in the address: pages, their categories and apps. */
 export function useAddresses(enabled: boolean): readonly WidgetRow[] {
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled, staleTime: 15_000 }).data?.installed;
+  const places = usePlaceRows();
   return useMemo(
     () => [
       ...places,
@@ -24,7 +25,7 @@ export function useAddresses(enabled: boolean): readonly WidgetRow[] {
         .filter(({ info }) => info.available)
         .map(({ info }): WidgetRow => ({ id: `app:${info.urn}`, title: info.name, icon: info.urn })),
     ],
-    [installed],
+    [installed, places],
   );
 }
 /** What fits to the typed words, the best first. */
@@ -32,8 +33,14 @@ export function matching(rows: readonly WidgetRow[], typed: Typed): readonly Wid
   const words = plain(typed ?? '');
   if (!words) return rows;
   const rank = (row: WidgetRow) => {
-    const [title, name] = [plain(row.title), plain(nameOf(row))];
-    return title === words || name === words ? 0 : title.startsWith(words) ? 1 : name.includes(words) ? 2 : 3;
+    const [title, name, orbis] = [plain(row.title), plain(nameOf(row)), plain(row.orbis ?? '')];
+    return title === words || name === words || orbis === words
+      ? 0
+      : title.startsWith(words) || orbis.startsWith(words)
+        ? 1
+        : name.includes(words) || orbis.includes(words)
+          ? 2
+          : 3;
   };
   return rows
     .map((row) => ({ row, at: rank(row) }))
