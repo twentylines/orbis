@@ -1,5 +1,6 @@
 //! What the dashboard may ask of the server itself.
 
+mod ai_programs;
 pub mod ai_usage;
 mod battery;
 pub mod counters;

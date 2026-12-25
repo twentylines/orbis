@@ -1,24 +1,17 @@
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import { placeSizes, type WidgetEntry, type WidgetPlace } from '@runtipi/common/schemas/widgets';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Suspense, useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
-import { createLazy } from '@/lib/lazy-component';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
-import { useWidgetList, widgetListKey } from './widget-data';
-import { discardDraft, loadFiles, readFolder, removeWidget, starter, type WidgetFiles } from './widget-files';
+import { useWidgetList } from './widget-data';
+import { discardDraft, loadFiles, readFolder, removeWidget, starter } from './widget-files';
 import { sizeNames } from './widget-preview';
-import { WidgetReview } from './widget-review';
+import { stepTitles, useWidgetSteps, WidgetSteps } from './widget-steps';
 import './widget-library.css';
 
-const widgetEditor = createLazy(
-  () => import('./widget-editor'),
-  ({ WidgetEditor }) => WidgetEditor,
-);
-
-type View = { name: 'list' } | { name: 'edit'; files: WidgetFiles; key: number } | { name: 'review'; id: string };
 type Removal = { id: string; name: string; draft: boolean };
 type Props = {
   open: boolean;
@@ -32,28 +25,23 @@ const titleOf = ({ id, active, draft }: WidgetEntry) => (active ?? draft)?.manif
 
 /** Every widget there is, for one place. Operators also make and approve their own here. */
 export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
-  const client = useQueryClient();
   const list = useWidgetList(open);
-  const [view, setView] = useState<View>({ name: 'list' });
+  const steps = useWidgetSteps();
   const [removal, setRemoval] = useState<Removal>();
   const folder = useRef<HTMLInputElement>(null);
-  const edits = useRef(0);
-  const refresh = () => client.invalidateQueries({ queryKey: widgetListKey });
-  const edit = (files: WidgetFiles) => setView({ name: 'edit', files, key: ++edits.current });
-  const openFiles = useMutation({ meta: { invalidates: false }, mutationFn: (load: () => Promise<WidgetFiles>) => load(), onSuccess: edit });
   const remove = useMutation({
     meta: { invalidates: false },
     mutationFn: ({ id, draft }: Removal) => (draft ? discardDraft(id) : removeWidget(id)),
     onSuccess: () => {
       setRemoval(undefined);
-      return refresh();
+      return steps.refresh();
     },
   });
   const close = () => {
-    setView({ name: 'list' });
-    openFiles.reset();
+    steps.go();
     onClose();
   };
+  const editing = steps.step?.name === 'edit';
   const manage = list.data?.manage === true;
   const widgets = list.data?.widgets ?? [];
   const drafts = widgets.filter(({ draft }) => draft);
@@ -62,38 +50,12 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
-        <DialogContent size={view.name === 'edit' ? 'xl' : 'lg'} onInteractOutside={(event) => view.name === 'edit' && event.preventDefault()}>
+        <DialogContent size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
           <DialogHeader>
-            <DialogTitle>{view.name === 'list' ? 'Add widget' : view.name === 'edit' ? 'Edit widget' : 'Use this widget?'}</DialogTitle>
+            <DialogTitle>{steps.step ? stepTitles[steps.step.name] : 'Add widget'}</DialogTitle>
           </DialogHeader>
-          {view.name === 'edit' ? (
-            <Suspense
-              fallback={
-                <DialogSection>
-                  <LoadingRows label="Loading the editor" />
-                </DialogSection>
-              }
-            >
-              <widgetEditor.Component
-                key={view.key}
-                initial={view.files}
-                onSaved={(id, review) => {
-                  void refresh();
-                  setView(review ? { name: 'review', id } : { name: 'list' });
-                }}
-              />
-            </Suspense>
-          ) : view.name === 'review' ? (
-            <WidgetReview
-              id={view.id}
-              onEdit={() => openFiles.mutate(() => loadFiles(view.id, 'draft'))}
-              onDone={() => {
-                void refresh();
-                void client.invalidateQueries({ queryKey: ['widget-source', 'own', view.id] });
-                setView({ name: 'list' });
-              }}
-            />
-          ) : (
+          {steps.step || steps.error ? <WidgetSteps steps={steps} onLeave={() => steps.go()} /> : null}
+          {steps.step ? null : (
             <DialogSection className="widget-library">
               {list.isPending ? (
                 <LoadingRows label="Loading widgets" />
@@ -117,7 +79,7 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
                               <Button type="button" onClick={() => setRemoval({ id: widget.id, name: titleOf(widget), draft: true })}>
                                 Discard
                               </Button>
-                              <Button type="button" intent="primary" onClick={() => setView({ name: 'review', id: widget.id })}>
+                              <Button type="button" intent="primary" onClick={() => steps.go({ name: 'review', id: widget.id })}>
                                 Review
                               </Button>
                             </div>
@@ -158,7 +120,7 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
                                   <Button
                                     type="button"
                                     aria-label={`Edit ${title}`}
-                                    onClick={() => openFiles.mutate(() => loadFiles(widget.id, widget.draft ? 'draft' : 'active'))}
+                                    onClick={() => steps.openFiles(() => loadFiles(widget.id, widget.draft ? 'draft' : 'active'))}
                                   >
                                     Edit
                                   </Button>
@@ -181,8 +143,7 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
               )}
             </DialogSection>
           )}
-          {openFiles.error ? <DialogFeedback>{openFiles.error.message}</DialogFeedback> : null}
-          {view.name === 'list' && manage ? (
+          {!steps.step && manage ? (
             <DialogFooter>
               <input
                 ref={folder}
@@ -194,13 +155,13 @@ export function WidgetLibrary({ open, place, canAdd, onAdd, onClose }: Props) {
                 onChange={({ currentTarget }) => {
                   const chosen = [...(currentTarget.files ?? [])];
                   currentTarget.value = '';
-                  if (chosen.length) openFiles.mutate(() => readFolder(chosen));
+                  if (chosen.length) steps.openFiles(() => readFolder(chosen));
                 }}
               />
               <Button type="button" onClick={() => folder.current?.click()}>
                 Open folder
               </Button>
-              <Button type="button" onClick={() => edit(starter())}>
+              <Button type="button" onClick={() => steps.edit(starter())}>
                 Create widget
               </Button>
             </DialogFooter>

@@ -310,7 +310,13 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
   const own = await draft('person', {});
   await expect(use('save_widget_draft', { files: text })).rejects.toThrow('A person is working on a draft of "rate".');
   expect(await use('get_widget', { id: 'rate', version: 'draft' })).toMatchObject({ digest: own, files: files(), pictures: [] });
-  expect(await use('save_widget_draft', { files: text, replaces: own })).toMatchObject({ saved: true, ok: true });
+  expect(await use('save_widget_draft', { files: text, replaces: own })).toMatchObject({
+    saved: true,
+    ok: true,
+    id: 'rate',
+    name: 'Rate',
+    digest: expect.any(String),
+  });
   expect(await use('list_widgets')).toContainEqual(expect.objectContaining({ id: 'rate', draft: expect.objectContaining({ from: 'ai' }) }));
   expect((await call('guest', 'GET', '/own/rate')).status).toBe(404);
   await expect(use('save_widget_draft', { files: { ...text, 'run.js': 'x' } })).rejects.toThrow('"files.run.js" is not known here.');

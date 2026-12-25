@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::assistant::{ACCOUNTS, Account, CLAUDE, CODEX, FOLDERS, accounts, find};
+use super::ai_programs::{ACCOUNTS, Account, FOLDERS, accounts, find};
 use super::sample::SAFE;
 use crate::http::refuse;
 use crate::json::Json;
@@ -652,11 +652,11 @@ pub fn work() -> io::Result<()> {
     let account = accounts(Path::new(ACCOUNTS)).into_iter().find(|one| one.id == user);
     let folders = FOLDERS.map(PathBuf::from);
     let answer = describe(&home, &store, now, |tool| {
-        let account = account.as_ref()?;
+        let program = find(tool, account.as_ref()?, &folders)?;
         if tool == "claude" {
-            ask_claude(&find(&CLAUDE, account, &folders)?, now)
+            ask_claude(&program, now)
         } else {
-            ask_codex(&find(&CODEX, account, &folders)?)
+            ask_codex(&program)
         }
     });
     println!("{answer}");

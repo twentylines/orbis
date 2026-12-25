@@ -1,0 +1,27 @@
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { stepTitles, useWidgetSteps, WidgetSteps } from './widget-steps';
+import './widget-library.css';
+
+type Props = { id: string; open: boolean; onClose: (used: boolean) => void };
+
+function Review({ id, onClose }: Omit<Props, 'open'>) {
+  const steps = useWidgetSteps({ name: 'review', id });
+  const editing = steps.step?.name === 'edit';
+  return (
+    <DialogContent size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
+      <DialogHeader>
+        <DialogTitle>{stepTitles[steps.step?.name ?? 'review']}</DialogTitle>
+      </DialogHeader>
+      <WidgetSteps steps={steps} onLeave={onClose} />
+    </DialogContent>
+  );
+}
+
+/** The review of one draft by itself, for places that know its id. */
+export function WidgetReviewDialog({ id, open, onClose }: Props) {
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose(false)}>
+      {open ? <Review key={id} id={id} onClose={onClose} /> : null}
+    </Dialog>
+  );
+}

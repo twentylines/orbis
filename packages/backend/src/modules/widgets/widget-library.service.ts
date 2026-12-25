@@ -253,7 +253,7 @@ export class WidgetLibraryService {
         );
       return { ...stored, draft: { files: packed, digest, from, at: Date.now() } };
     });
-    return { saved: true as const, id, digest, ok: result.ok, messages: result.messages };
+    return { saved: true as const, id, name: result.manifest?.name ?? id, digest, ok: result.ok, messages: result.messages };
   }
 
   discardDraft(id: string) {
