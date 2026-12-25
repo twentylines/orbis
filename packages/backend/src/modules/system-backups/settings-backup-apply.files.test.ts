@@ -28,6 +28,9 @@ import { SettingsBackupImportsController } from './settings-backup-imports.contr
 import { SettingsBackupApplyController } from './settings-backup-apply.controller';
 import { stabilizeDarwinFixtureCreation, stabilizeExistingDarwinFixtures } from './darwin-files.fixture';
 
+// Each of these encrypts, writes and syncs a whole restore.
+vi.setConfig({ testTimeout: 30_000 });
+
 let root: string;
 let restore: () => void;
 let config: ConfigurationService;
@@ -363,7 +366,7 @@ it('restores installed themes with the choices of this account and the sign-in s
   expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
   expect((await themes.current(9)).theme).toBe('sea');
   expect((await themes.current('sign-in')).look?.id).toBe('hills');
-}, 30_000);
+});
 
 async function restoreThemes() {
   stabilizeExistingDarwinFixtures(root);
@@ -374,6 +377,23 @@ async function restoreThemes() {
   expect(job?.status).toBe('succeeded');
   return job;
 }
+
+it('keeps the look that Sentinel reset while a restore without a theme was cut short', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  await themes.choose(7, { theme: 'hills' });
+  await themes.choose('sign-in', { theme: 'hills' });
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockImplementation(async () => {
+    for (const name of ['accounts/7.json', 'sign-in.json']) await fs.rm(path.join(root, 'state/themes', name), { force: true });
+    throw new Error('The power is gone.');
+  });
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('rolled-back');
+  for (const who of [7, 'sign-in'] as const) expect(await themes.current(who)).toEqual({ theme: null, mode: null, scheme: null, look: null });
+});
 
 it('restores a list that got damaged meanwhile without losing the themes of this server', async () => {
   await themes.install(folder('hills'), 'file');
