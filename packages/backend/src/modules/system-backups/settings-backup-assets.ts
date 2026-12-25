@@ -8,12 +8,13 @@ import { Readable } from 'node:stream';
 import { imageDimensionsFromData } from 'image-dimensions';
 import { backupCipherOverhead, decryptBackup, encryptBackupStream } from './backup-crypto';
 import { validateSettingsPreferencePatch } from './settings-backup-preferences';
+import { isThemesState } from '../themes/theme-export';
 
 type Kind = 'wallpapers' | 'themes';
 type Asset = { id: string; data: Buffer };
 const magic = Buffer.from('ORBISSA1');
 const headerLimit = 256 * 1024;
-// Earlier releases stored theme packs here. The empty form keeps new backups readable by them.
+// Earlier releases stored theme packs here. The empty form keeps backups without themes readable by them.
 const retiredThemes = {
   state: { formatVersion: 1, selected: null, installed: [] },
   themeSettings: { formatVersion: 1, revision: 0, legacyMigration: 'pending', settings: { formatVersion: 1, entries: [] } },
@@ -59,7 +60,7 @@ function validate(kind: Kind, desktop: unknown, assets: Asset[]) {
         throw fail();
     }
   }
-  return { version: 1 as const, desktop: patch, assets: kind === 'themes' ? [] : assets };
+  return { version: 1 as const, desktop: patch, assets };
 }
 
 const privateDirectory = (directory: string) => requirePrivateDirectory(directory, fail);
@@ -68,6 +69,8 @@ export async function writeSettingsAssetPart(options: {
   kind: Kind;
   desktop: unknown;
   assets: Asset[];
+  /** What the themes module needs to put its assets back. */
+  state?: unknown;
   destination: string;
   passphrase: string;
   signal: AbortSignal;
@@ -85,7 +88,7 @@ export async function writeSettingsAssetPart(options: {
       version: 1,
       kind: options.kind,
       desktop: payload.desktop,
-      ...(options.kind === 'themes' ? retiredThemes : {}),
+      ...(options.kind === 'themes' ? { ...retiredThemes, state: options.state ?? retiredThemes.state } : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
   );
@@ -243,7 +246,9 @@ export async function readSettingsAssetPart(options: {
         assets.push({ id: entry.id, data: await read(entry.bytes) });
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
-      return validate(options.kind, header.desktop, assets);
+      const payload = validate(options.kind, header.desktop, assets);
+      if (options.kind !== 'themes') return payload;
+      return isThemesState(header.state) ? { ...payload, state: header.state } : { ...payload, assets: [] };
     } finally {
       await input.close();
     }

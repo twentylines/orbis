@@ -10,6 +10,8 @@ import { acquireBackupDisk } from '@/common/backup-disk';
 import { acquireBackupMaintenance, enterBackupMutation } from '@/common/backup-maintenance';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { exportThemes } from '../themes/theme-export';
+import { ThemeStoreService } from '../themes/theme-store.service';
 import { writeSettingsAssetPart, readSettingsAssetPart } from './settings-backup-assets';
 import { exportSettingsBundle } from './settings-backup-format';
 import { writeSettingsJsonPart } from './settings-backup-json-parts';
@@ -46,13 +48,15 @@ export class SettingsBackupSourceService {
     private readonly config: ConfigurationService,
     private readonly desktop: DesktopPreferencesService,
     private readonly wallpaper: DesktopWallpaperService,
+    private readonly themes: ThemeStoreService,
   ) {}
 
   inspectors(passphrase: string, directory: string) {
     const assets = async (part: SettingsBundlePart, signal: AbortSignal): Promise<SettingsBundleInspection> => {
       if (part.kind !== 'wallpapers' && part.kind !== 'themes') throw fail();
       const value = await readSettingsAssetPart({ ...part, kind: part.kind, passphrase, directory, signal });
-      return { items: Object.keys(value.desktop).length + value.assets.length };
+      const things = 'state' in value ? value.state.themes.length : value.assets.length;
+      return { items: Object.keys(value.desktop).length + things };
     };
     return { wallpapers: assets, themes: assets };
   }
@@ -135,11 +139,13 @@ export class SettingsBackupSourceService {
           );
         }
         if (selection.themes) {
+          const saved = await exportThemes(this.themes, options.ownerId);
           parts.push(
             await writeSettingsAssetPart({
               kind: 'themes',
               desktop: preferences.themes,
-              assets: [],
+              assets: saved?.assets ?? [],
+              state: saved?.state,
               destination: path.join(work, 'themes.orbis'),
               passphrase: options.passphrase,
               signal: options.signal,

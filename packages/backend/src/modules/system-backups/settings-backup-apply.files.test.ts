@@ -13,6 +13,8 @@ import { AuthGuard } from '../auth/auth.guard';
 import { backupMaintenanceActive, setResetRecoveryRequired, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { ThemeStoreService } from '../themes/theme-store.service';
+import { folder } from '../themes/__tests__/theme-package.fixture';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { exportSettingsBundle } from './settings-backup-format';
 import { writeSettingsJsonPart } from './settings-backup-json-parts';
@@ -32,6 +34,7 @@ let wallpapers: DesktopWallpaperService;
 let source: SettingsBackupSourceService;
 let imports: SettingsBackupImportsService;
 let apply: SettingsBackupApplyService;
+let themes: ThemeStoreService;
 let app: INestApplication | undefined;
 const request = {} as never;
 const credentials = { password: 'fixture account proof' };
@@ -40,7 +43,7 @@ const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.
 const auth = { operatorActionContext: async () => actor, verifySensitiveAction: async () => undefined };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const signal = new AbortController().signal;
-const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop);
+const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes);
 const runtime = () => ({
   advancedSettings: false,
   allowAutoThemes: true,
@@ -78,7 +81,8 @@ beforeEach(async () => {
   });
   desktop = new DesktopPreferencesService(config);
   wallpapers = new DesktopWallpaperService(config, desktop);
-  source = new SettingsBackupSourceService(config, desktop, wallpapers);
+  themes = new ThemeStoreService(config, { warn: vi.fn(), error: vi.fn() } as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpapers, themes);
   imports = new SettingsBackupImportsService(config, auth as never, source);
   apply = build();
   setResetRecoveryRequired(false);
@@ -321,6 +325,59 @@ it('restores a backup from a release with theme packs and skips only the old pac
   expect((await terminal(accepted.job.id))?.status).toBe('succeeded');
   expect(await desktop.read(7)).toMatchObject({ preset: 'ocean', mode: 'dark', workspace: { pinnedApps: ['jellyfin:fixture'] } });
   expect((await fs.readdir(path.join(root, 'state'))).sort()).toEqual(['desktop', 'settings.json']);
+});
+
+it('restores installed themes with the choices of this account and the sign-in screen', async () => {
+  // Together they do not fit into one piece of the backup.
+  const picture = Buffer.concat([png, Buffer.alloc(5 * 1024 ** 2, 7)]);
+  const large = folder('lake', '1.0.0', { 'assets/large.png': picture, 'theme.css': '[part="wallpaper"] { background: url(assets/large.png) }' });
+  await themes.install(folder('hills', '1.0.0'), 'file');
+  await themes.install(large, 'file');
+  await themes.install(folder('sea', '1.0.0'), 'file');
+  await themes.choose(7, { theme: 'lake', mode: 'dark' });
+  await themes.choose(9, { theme: 'sea' });
+  await themes.choose('sign-in', { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  await themes.remove('lake');
+  await themes.install(folder('sea', '2.0.0'), 'file');
+  await themes.install(folder('extra'), 'file');
+  await themes.choose(7, { theme: 'extra' });
+  await themes.choose(9, { theme: 'sea' });
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('succeeded');
+  expect((await themes.installed()).themes.map(({ id, version }) => `${id} ${version}`)).toEqual([
+    'extra 1.0.0',
+    'hills 1.0.0',
+    'lake 1.0.0',
+    'sea 2.0.0',
+  ]);
+  const mine = await themes.current(7);
+  expect(mine).toMatchObject({ theme: 'lake', mode: 'dark', look: { id: 'lake' } });
+  const digest = mine.look?.url.split('/')[4] ?? '';
+  expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
+  expect((await themes.current(9)).theme).toBe('sea');
+  expect((await themes.current('sign-in')).look?.id).toBe('hills');
+});
+
+it('takes the themes back together with everything else when a restore cannot finish', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  await themes.install(folder('sea'), 'file');
+  await themes.choose(7, { theme: 'sea' });
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockRejectedValue(new Error('The power is gone.'));
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('rolled-back');
+  expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['sea']);
+  expect((await themes.current(7)).look?.id).toBe('sea');
 });
 
 it('narrows verified contents to dashboard only and preserves later server, theme and wallpaper choices', async () => {

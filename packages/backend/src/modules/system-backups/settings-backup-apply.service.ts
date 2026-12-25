@@ -13,6 +13,8 @@ import { notifyClientStatusChanged } from '@/common/restoration-status';
 import { acquireBackupMaintenance, backupMaintenanceActive, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { AuthService } from '../auth/auth.service';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
+import { importThemes } from '../themes/theme-export';
+import { ThemeStoreService } from '../themes/theme-store.service';
 import { readSettingsAssetPart } from './settings-backup-assets';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { mergeSettingsPreferences, type SettingsPreferenceSection } from './settings-backup-preferences';
@@ -35,6 +37,7 @@ export class SettingsBackupApplyService {
     private readonly auth: AuthService,
     private readonly imports: SettingsBackupImportsService,
     private readonly desktop: DesktopPreferencesService,
+    private readonly themes: ThemeStoreService,
   ) {}
   private hold() {
     if (this.held) throw fail();
@@ -239,6 +242,7 @@ export class SettingsBackupApplyService {
         const payload = assets.get(kind);
         if (!payload) throw fail();
         patches[kind] = payload.desktop;
+        files.push(...(await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined)));
       }
     }
     if (Object.keys(patches).length) {
