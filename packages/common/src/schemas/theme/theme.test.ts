@@ -28,9 +28,18 @@ describe('theme css', () => {
       for (const state of ['', ...(info?.states ?? [])]) {
         const { messages, css } = checkCss(`[part="${name}"]${state && `[${state}]`} { color: red }`);
         expect(messages, `${name} ${state}`).toEqual([]);
-        expect(css).toContain(info?.selector ?? `[part~="${name}"]`);
+        expect(css).toContain(info?.selectors?.[0] ?? `[part~="${name}"]`);
       }
     }
+  });
+
+  it('writes a rule for each browser where they name a piece differently', () => {
+    const { messages, css } = checkCss('[part="slider"]:hover [part="slider.thumb"], [part="slider.track"] { background: red }');
+    expect(messages).toEqual([]);
+    expect(css.split('\n')).toEqual([
+      expect.stringMatching(/\[part~="slider"\]:hover::-webkit-slider-thumb,.*\[part~="slider"\]::-webkit-slider-runnable-track\{/),
+      expect.stringMatching(/\[part~="slider"\]:hover::-moz-range-thumb,.*\[part~="slider"\]::-moz-range-track\{/),
+    ]);
   });
 
   it('keeps ordinary styling working', () => {

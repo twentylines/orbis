@@ -15,8 +15,8 @@ type Part = {
   pieces?: readonly PieceName[];
   /** Hiding it would take a function away. */
   essential?: true;
-  /** Browser pieces that are not elements. Everything else is found by its part attribute. */
-  selector?: string;
+  /** What browsers or libraries draw themselves. Each gets a rule of its own, because one unknown name drops the whole rule. */
+  selectors?: readonly string[];
   /** Orbis gives it its behaviour in a template. Without it the part is for theme.css only. */
   template?: { in: readonly TemplateName[]; within?: ListName; once?: true; control?: true; attributes?: readonly ('action' | 'target' | 'value')[] };
 };
@@ -61,7 +61,6 @@ export const pieces = {
   actions: 'The buttons that belong to it.',
   bar: 'The filled piece.',
   thumb: 'The piece that moves.',
-  track: 'The groove the thumb moves in.',
 } as const;
 export type PieceName = keyof typeof pieces;
 
@@ -76,7 +75,7 @@ export const states = {
   disabled: ':is(:disabled,[aria-disabled="true"],[data-disabled])',
   readonly: ':is([readonly],[aria-readonly="true"])',
   busy: ':is([aria-busy="true"],[data-status="busy"])',
-  invalid: ':is([aria-invalid="true"],:user-invalid)',
+  invalid: ':is([aria-invalid="true"],[data-invalid="true"],:user-invalid)',
   minimised: ':is([data-minimised="true"])',
   maximised: ':is([data-maximised="true"])',
   moving: ':is([data-moving="true"])',
@@ -195,7 +194,7 @@ const named = {
     essential: true,
   },
   'menu.separator': { about: 'A line between the entries of a menu.' },
-  tooltip: { about: 'A small explanation beside a control.' },
+  tooltip: { about: 'A small explanation beside a control.', selectors: [':is([part~="tooltip"],.react-tooltip)'] },
   notification: {
     about: 'A message that appears by itself.',
     states: levels,
@@ -215,6 +214,7 @@ const named = {
     pieces: ['icon', 'title', 'text', 'body', 'actions'],
     essential: true,
   },
+  'dialog.close': { about: 'Closes the dialog.', essential: true },
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
@@ -230,7 +230,12 @@ const named = {
   checkbox: { about: 'A tick box.', states: ['checked', 'mixed', 'invalid', 'disabled'], essential: true },
   radio: { about: 'One of several choices.', states: ['checked', 'invalid', 'disabled'], essential: true },
   switch: { about: 'An on or off switch.', states: ['checked', 'disabled'], pieces: ['thumb'], essential: true },
-  slider: { about: 'A slider.', states: ['disabled'], pieces: ['track', 'thumb'], essential: true },
+  slider: { about: 'A slider.', states: ['disabled'], essential: true },
+  'slider.track': {
+    about: 'The groove of a slider.',
+    selectors: ['[part~="slider"]::-webkit-slider-runnable-track', '[part~="slider"]::-moz-range-track'],
+  },
+  'slider.thumb': { about: 'The knob of a slider.', selectors: ['[part~="slider"]::-webkit-slider-thumb', '[part~="slider"]::-moz-range-thumb'] },
   form: { about: 'A group of settings.' },
   'form.row': { about: 'One setting with its name, control and help.', states: ['invalid', 'disabled'] },
   'form.label': { about: 'The name of a setting.' },
@@ -251,7 +256,7 @@ const named = {
   empty: { about: 'Shown when there is nothing to list.' },
   facts: { about: 'Names with their values, such as version and author.', pieces: ['name', 'value'] },
   status: { about: 'A short state, such as Running.', states: [...status, ...levels], pieces: ['icon', 'label'] },
-  notice: { about: 'A remark inside a page.', states: levels, pieces: ['icon', 'text'] },
+  notice: { about: 'A remark inside a page.', states: levels, pieces: ['icon', 'title', 'text'] },
   progress: {
     about: 'A bar that fills up.',
     states: ['busy', 'paused', 'failed'],
@@ -263,12 +268,12 @@ const named = {
   'graph.legend': { about: 'The names of the lines in a chart.' },
   code: { about: 'Text to copy, such as a command.' },
   log: { about: 'The output of an app or an operation.' },
-  'log.line': { about: 'One line of output.', states: ['warning', 'error'] },
+  'log.line': { about: 'One line of output.' },
   divider: { about: 'A line between two things.', template: { in: anywhere } },
-  scrollbar: { about: 'Scroll bars.', selector: '*::-webkit-scrollbar' },
-  'scrollbar.track': { about: 'The groove of a scroll bar.', selector: '*::-webkit-scrollbar-track' },
-  'scrollbar.thumb': { about: 'The piece of a scroll bar you drag.', selector: '*::-webkit-scrollbar-thumb' },
-  'scrollbar.button': { about: 'The arrows at the ends of a scroll bar.', selector: '*::-webkit-scrollbar-button' },
+  scrollbar: { about: 'Scroll bars.', selectors: ['*::-webkit-scrollbar'] },
+  'scrollbar.track': { about: 'The groove of a scroll bar.', selectors: ['*::-webkit-scrollbar-track'] },
+  'scrollbar.thumb': { about: 'The piece of a scroll bar you drag.', selectors: ['*::-webkit-scrollbar-thumb'] },
+  'scrollbar.button': { about: 'The arrows at the ends of a scroll bar.', selectors: ['*::-webkit-scrollbar-button'] },
 
   page: { about: 'The contents of an Orbis page.', essential: true },
   'page.header': { about: 'The heading of a page with its tools.', pieces: item },

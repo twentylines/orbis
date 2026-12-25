@@ -44,6 +44,7 @@ const refusedProperties: Record<string, string> = {
   all: 'Set the properties you want to change one by one.',
   behavior: 'Remove it.',
   '-moz-binding': 'Remove it.',
+  'content-visibility': 'Remove it. Orbis decides what the browser may skip.',
   'will-change': 'Remove it. Orbis decides what the browser prepares.',
   container: 'Remove it. Use @media for the size of the window.',
   'container-name': 'Remove it. Use @media for the size of the window.',
@@ -149,6 +150,7 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     fonts: new Set(),
     moving: [],
     rules: 0,
+    variant: 0,
   };
   const css = untilTooMany(
     () => {
@@ -206,6 +208,8 @@ type Context = {
   /** Selectors that move, for people who asked for less motion. */
   moving: string[];
   rules: number;
+  /** Which of the browsers' own names is being written, for parts that have several. */
+  variant: number;
 };
 
 function readBlocks(list: readonly Token[], report: Report) {
@@ -269,8 +273,14 @@ function checkRules(list: readonly Token[], context: Context, top: boolean): str
       const selector = checkSelectors(prelude, context, subjects);
       const declarations = checkDeclarations(body, context, { subjects, rootOnly: selector?.root === true, pseudo: selector?.pseudo === true });
       if (selector && declarations) {
-        output.push(`${selector.css}{${declarations}}`);
-        if (/(?:^|;)(?:animation|transition)/.test(declarations)) context.moving.push(selector.css);
+        const written = [selector.css];
+        for (context.variant = 1; context.variant < variants(prelude, context.api); context.variant++)
+          written.push(checkSelectors(prelude, context, [])?.css ?? '');
+        context.variant = 0;
+        for (const css of written.filter(Boolean)) {
+          output.push(`${css}{${declarations}}`);
+          if (/(?:^|;)(?:animation|transition)/.test(declarations)) context.moving.push(css);
+        }
       }
       continue;
     }
@@ -323,6 +333,14 @@ function checkMedia(condition: Token[], { report }: Context) {
   return true;
 }
 
+const variants = (list: readonly Token[], api: number) =>
+  Math.max(
+    1,
+    ...list.map(({ type, value }) =>
+      type === 'string' || type === 'ident' ? (partInfo(currentName('part', value, api))?.selectors?.length ?? 1) : 1,
+    ),
+  );
+
 function checkSelectors(list: Token[], context: Context, subjects: string[]) {
   const { report } = context;
   const groups = splitAt(list, ',');
@@ -361,7 +379,11 @@ function checkSelectors(list: Token[], context: Context, subjects: string[]) {
       if (result.pseudo) pseudo++;
       subject = result.part;
       own = result.own;
-      written.push(result.css);
+      const piece = result.part ? /^\[part~="([a-z.]+)"\](::.+)$/.exec(result.css) : null;
+      const around = written.at(-1);
+      // A knob belongs to its slider. Only the browser knows it, so it cannot be looked for inside.
+      if (piece?.[2] && around?.startsWith(`[part~="${piece[1]}"]`)) written[written.length - 1] = around + piece[2];
+      else written.push(result.css);
     }
     if (subject) subjects.push(subject);
     const only = compounds.length === 1 && !subject && !own;
@@ -575,7 +597,7 @@ function checkCompound(
     return null;
   }
   const info = part ? partInfo(part) : undefined;
-  css = root ? ':root' : part ? (info?.selector ?? `[part~="${part}"]`) : '';
+  css = root ? ':root' : part ? (info?.selectors?.[context.variant % info.selectors.length] ?? `[part~="${part}"]`) : '';
   return { css: css + later.join(''), part, root, own, pseudo };
 }
 
