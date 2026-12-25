@@ -17,6 +17,7 @@ import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { SettingsSaveProvider } from './settings-save';
 import { AppUpdatePolicyProvider } from '../containers/app-update-policy';
 import { useSettingsToggleSaving } from '../hooks/use-autosaved-toggle';
+import { wholeModule } from '@/desktop/shown-modules';
 import {
   resolveSettingsSection,
   settingAvailable,
@@ -105,7 +106,8 @@ export default function SettingsPage() {
   };
 
   useEffect(() => {
-    const element = root.current;
+    // What a theme draws stands beside this page, not inside of it.
+    const element = root.current?.closest<HTMLElement>('.desktop-main[data-drawn]') ?? root.current;
     if (!element || !allowedTarget || !visible || navigating || revealGeneration.current !== location.key) return;
     const reveal = () => {
       const requestedReview = allowedTarget.review?.id === reviewAction;
@@ -155,6 +157,7 @@ export default function SettingsPage() {
               access={access}
               browsing={browsing}
               targeted={allowedTarget !== undefined}
+              whole={viewParams.get(wholeModule) === current}
               onBrowse={browse}
               onSection={(section) => updateLocation(section)}
               onSetting={(entry) => updateLocation(entry.section, entry)}

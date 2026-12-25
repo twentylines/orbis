@@ -33,6 +33,8 @@ export type PageArrangementProps = {
   address?: (id: string) => string;
   /** The app this page is about, and what is known about it. */
   app?: { urn: string; values: Record<string, WidgetValue | undefined> };
+  /** What somebody has to read before anything else on this page. */
+  above?: ReactNode;
   /** What only this page can do and knows. An action it cannot do now is undefined. */
   actions?: Record<string, (() => void) | undefined>;
   values?: Record<string, WidgetValue | undefined>;

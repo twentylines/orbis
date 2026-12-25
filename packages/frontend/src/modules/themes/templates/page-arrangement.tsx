@@ -71,7 +71,7 @@ export function createPageArrangement(
   const lively = inWholeBefore(namesIn(nodes));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
-  function View({ modules, current, open, about, address, app, actions: here, values }: PageArrangementProps) {
+  function View({ modules, current, open, about, address, app, actions: here, values, above }: PageArrangementProps) {
     const root = useRef<HTMLDivElement>(null);
     const frame = usePageFrame();
     const place = frame?.place;
@@ -206,6 +206,7 @@ export function createPageArrangement(
     );
     const contents = (
       <div ref={root} className="page-arrangement" data-page-template={name}>
+        {above}
         {urgent.map((module) => (
           <Contents key={module.id} page={page} module={module} />
         ))}

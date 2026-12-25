@@ -37,7 +37,7 @@ import {
   type SettingsSection,
 } from '../helpers/settings-catalogue';
 import './settings-page.css';
-import { SettingsSaveActions, SettingsSaveStatus } from './settings-save';
+import { SettingsSaveActions, SettingsSaveProblem, SettingsSaveStatus } from './settings-save';
 import { useSettingsPush } from './settings-push';
 
 const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
@@ -252,6 +252,7 @@ export function SettingsWorkspace({
   access,
   browsing = false,
   targeted = false,
+  whole = false,
   onBrowse,
   onSection,
   onSetting,
@@ -261,6 +262,8 @@ export function SettingsWorkspace({
   access: SettingsAccess;
   browsing?: boolean;
   targeted?: boolean;
+  /** Shows the category as Orbis draws it. */
+  whole?: boolean;
   onBrowse?: () => void;
   onSection: (section: SettingsSection) => void;
   onSetting: (entry: SettingEntry) => void;
@@ -279,6 +282,9 @@ export function SettingsWorkspace({
   if (!index) shown.current = current;
   const active = shown.current;
   useSettingsPush(root, compact ? (index ? 'index' : active) : null, targeted);
+  const alone = compact && !index ? active : null;
+  const ownDrawing = usePageArrangement(`settings.${alone ?? ''}`);
+  const drawn = alone !== null && !whole ? ownDrawing : null;
   const [visited, setVisited] = useState<ReadonlySet<SettingsSection>>(() => new Set([active]));
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
@@ -319,7 +325,7 @@ export function SettingsWorkspace({
             <h2>{settingsSections.find((entry) => entry.id === active)?.label}</h2>
           </div>
         ) : null}
-        <SettingsSaveActions />
+        {drawn ? null : <SettingsSaveActions />}
         {compact ? null : <SettingsSearch access={access} onSetting={onSetting} />}
         <SecureConnectionIndicator compact />
       </RouteHeaderToolbar>
@@ -341,7 +347,15 @@ export function SettingsWorkspace({
           <Index className="settings-index" {...(arrangement ? { 'data-arranged': true } : { 'aria-label': 'Settings categories' })} hidden={!index}>
             <SettingsSearch access={access} onSetting={onSetting} />
             {arrangement ? (
-              <arrangement.View modules={modules} current={index && !browsing ? current : null} open={(id) => onSection(id as SettingsSection)} />
+              // Inside a window it stands above everything else, so it is only there while it is meant.
+              index || !frame?.place ? (
+                <arrangement.View
+                  modules={modules}
+                  current={index && !browsing ? current : null}
+                  open={(id) => onSection(id as SettingsSection)}
+                  above={<SettingsSaveProblem />}
+                />
+              ) : null
             ) : (
               sections.map(({ id, label, description, disabled, Icon = IconSettings }) => (
                 <button
@@ -364,9 +378,19 @@ export function SettingsWorkspace({
             )}
           </Index>
         ) : null}
-        <div className="settings-content" hidden={index}>
+        {drawn ? (
+          <drawn.View
+            key={active}
+            modules={modules}
+            current={null}
+            about={active}
+            open={(id) => onSection(id as SettingsSection)}
+            above={<SettingsSaveProblem />}
+          />
+        ) : null}
+        <div className="settings-content" hidden={index || drawn !== null}>
           {modules
-            .filter(({ id }) => !(index && separate) && !arrangement?.shows(id) && (visited.has(id) || id === active))
+            .filter(({ id }) => !(drawn && id === active) && !(index && separate) && !arrangement?.shows(id) && (visited.has(id) || id === active))
             .map((entry) => (
               <SettingsPanel
                 entering={!visited.has(entry.id)}
