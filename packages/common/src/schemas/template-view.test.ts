@@ -87,7 +87,12 @@ describe('the format of a value', () => {
     [1_840_000, 'number', '1.8M'],
     [1_234.567, 'number', '1,234.57'],
     [0, 'bytes', '0 B'],
-    [1023.9, 'bytes', '1024 B'],
+    [999, 'bytes', '999 B'],
+    [1023.9, 'bytes', '1 KB'],
+    [999.4 * 1024 ** 3, 'bytes', '999 GB'],
+    [1000 * 1024 ** 3, 'bytes', '1 TB'],
+    [1100 * 1024 ** 3, 'bytes', '1.1 TB'],
+    [1000 * 1024 ** 2, 'rate', '1 GB/s'],
     [6.5 * 1024 ** 3, 'bytes', '6.5 GB'],
     [2 ** 80, 'bytes', '1073741824 PB'],
     [380 * 1024, 'rate', '380 KB/s'],
@@ -201,8 +206,9 @@ describe('blocks', () => {
       {},
       lists,
     );
-    expect(block(icons)).toMatchObject({ kind: 'grid', more: 1 });
-    expect(icons[0]).toMatchObject({ children: [{ block: { icon: 'app:a', tone: 'warning', off: true } }, { block: { icon: 'app:b' } }] });
+    // The last of the two places counts everything that has none.
+    expect(block(icons)).toMatchObject({ kind: 'grid', more: 2 });
+    expect(icons[0]).toMatchObject({ children: [{ block: { icon: 'app:a', tone: 'warning', off: true } }] });
   });
 
   it('reads out everything it draws', () => {

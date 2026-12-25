@@ -1,8 +1,11 @@
 import type { ChartEntry, DrawnBlock, ViewNode } from '@runtipi/common/schemas/template-view';
 import { markPrefix } from '@runtipi/common/schemas/theme/registry';
-import { createContext, type CSSProperties, type ReactNode, use, useId } from 'react';
+import { createContext, type CSSProperties, type ReactNode, use, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { useReducedMotion } from '@/desktop/motion-preferences';
+import { useWindowVisible } from '@/desktop/window-visibility';
 import { BlockIcon, iconSource, WidgetPicture } from './widget-icons';
+import { useMinute, useWidgetFormat } from './widget-data';
 import './widget-view.css';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
@@ -24,7 +27,8 @@ function Ring({ double, second }: { double: boolean; second: boolean }) {
   );
 }
 const arc = { d: 'M13 96a80 80 0 0 1 160 0', strokeWidth: 13, pathLength: 100 };
-const waves = ['M0 6C40 18 70 18 112 8s80-12 118-3V260H0z', 'M0 14C34 4 62 4 98 12s72 9 132-3V260H0z'];
+/** Both end level, so that in a neighbour drawn the other way round they go on without a kink. */
+const waves = ['M0 6C40 18 70 18 112 8C150 -1 192 5 230 5V260H0z', 'M0 14C34 4 62 4 98 12C134 20 190 9 230 9V260H0z'];
 function Drawing({ kind, double, second }: { kind: string; double: boolean; second: boolean }) {
   const shade = useId();
   if (kind === 'ring') return <Ring double={double} second={second} />;
@@ -181,6 +185,90 @@ function Chart({ block, own }: { block: DrawnBlock; own: Own }) {
   );
 }
 
+const numerals = [
+  [12, 101, 43],
+  [3, 167, 107.5],
+  [6, 101, 172],
+  [9, 35, 107.5],
+];
+const Dial = () => (
+  <svg viewBox="0 0 202 202" aria-hidden="true">
+    {Array.from({ length: 60 }, (_, minute) => (
+      <line
+        // biome-ignore lint/suspicious/noArrayIndexKey: There are always sixty marks.
+        key={minute}
+        className={minute % 5 ? 'block-minute' : 'block-hour'}
+        x1="101"
+        x2="101"
+        y1="9"
+        y2={minute % 5 ? 13 : 20}
+        transform={`rotate(${minute * 6} 101 101)`}
+      />
+    ))}
+    {numerals.map(([hour, x, y]) => (
+      <text key={hour} x={x} y={y}>
+        {hour}
+      </text>
+    ))}
+  </svg>
+);
+const secondsOf = (time: number) => new Date(time).getSeconds() * 6;
+function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
+  const visible = useWindowVisible();
+  const now = useMinute(visible);
+  const format = useWidgetFormat();
+  const still = useReducedMotion();
+  const ref = useRef<HTMLDivElement>(null);
+  const [start] = useState(() => secondsOf(Date.now()));
+  const seconds = kind === 'dial' && !still;
+  useEffect(() => {
+    if (!seconds || !visible) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const step = () => {
+      const time = Date.now();
+      ref.current?.style.setProperty('--orbis-second', String(secondsOf(time)));
+      timer = setTimeout(step, 1000 - (time % 1000) + 5);
+    };
+    step();
+    return () => clearTimeout(timer);
+  }, [seconds, visible]);
+  const at = new Date(now);
+  const day = `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${at.getDate()}`;
+  const [time, date] = [format(now, 'time'), format(now, 'date')];
+  return (
+    <div
+      ref={ref}
+      part="clock"
+      data-kind={kind}
+      role="img"
+      aria-label={`${time}, ${date}`}
+      style={numbers({
+        '--orbis-hour': (at.getHours() % 12) * 30 + at.getMinutes() / 2,
+        '--orbis-minute': at.getMinutes() * 6,
+        '--orbis-second': seconds ? start : undefined,
+      })}
+      {...own}
+    >
+      {kind === 'dial' ? (
+        <>
+          <span part="clock.drawing">
+            <Dial />
+          </span>
+          <span part="clock.date">{day}</span>
+          <span part="clock.hour" />
+          <span part="clock.minute" />
+          {seconds ? <span part="clock.second" /> : null}
+        </>
+      ) : (
+        <>
+          <span part="clock.time">{time}</span>
+          <span part="clock.date">{date}</span>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** Draws one block, or answers undefined for what is not one. */
 export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (() => void) | undefined): ReactNode | undefined {
   const { name, block } = node;
@@ -203,6 +291,8 @@ export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (()
       return <Chart block={block} own={own} />;
     case 'icon':
       return <BlockIcon block={block} own={own} />;
+    case 'clock':
+      return <Clock kind={block.kind} own={own} />;
     case 'icons':
       return (
         <div part="icons" {...shared}>

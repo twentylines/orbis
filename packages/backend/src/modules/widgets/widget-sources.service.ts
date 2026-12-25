@@ -263,7 +263,7 @@ export class WidgetSourcesService {
           icon: task.appUrn,
           title: `${taskLabels[task.action]} ${nameOf(task)}`,
           status: taskStates[task.status],
-          level: failed(task.status) ? 'error' : task.status === 'succeeded' ? 'success' : 'warning',
+          ...(failed(task.status) ? { level: 'error' } : task.status === 'succeeded' ? { level: 'success' } : {}),
           time: Date.parse(task.updatedAt),
         })),
       },

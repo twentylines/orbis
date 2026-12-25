@@ -6,6 +6,7 @@ import { referenceText } from './reference.js';
 import { actions, currentName, data, lists, modules, partInfo, parts, sounds, tokens } from './registry.js';
 import { checkTemplate } from './template.js';
 import { compareVersions, parseVersion } from './version.js';
+import { widgetExamples } from './widget-examples';
 
 const css = (source: string, options = {}) => checkCss(source, options);
 const problems = (source: string, options = {}) => css(source, options).messages.map(({ line, message }) => `${line} ${message}`);
@@ -408,6 +409,10 @@ describe('a whole folder', () => {
     expect(checked).toMatchObject({ ok: true, messages: [], kind: 'widget', manifest: { sizes: ['bar', 'small'] } });
     expect(checked.css).toContain('[data-widget="load"]');
   });
+});
+
+it.each(Object.entries(widgetExamples))('gives %s as an example without a mistake', (_id, files) => {
+  expect(checkFolder(new Map(Object.entries(files).map(([path, text]) => [path, bytes(text)])))).toMatchObject({ ok: true, messages: [] });
 });
 
 it('shows a widget only what it asks for', () => {

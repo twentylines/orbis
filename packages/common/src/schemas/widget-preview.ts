@@ -67,8 +67,8 @@ const rows: Record<string, (now: number) => WidgetRow[]> = {
   updates: () =>
     ['Immich', 'Nextcloud', 'FreshRSS', 'Kavita'].map((title, at) => ({ title, icon: app(title.toLowerCase()), version: `${at + 2}.0.1` })),
   working: () => [{ title: 'Update', name: 'Jellyfin', icon: app('jellyfin'), step: 'Downloading', percent: 62 }],
-  tasks: (now) => [
-    { title: 'Update Nextcloud', icon: app('nextcloud'), status: 'In progress', level: 'warning', time: now - 60_000 },
+  tasks: (now): WidgetRow[] => [
+    { title: 'Update Nextcloud', icon: app('nextcloud'), status: 'In progress', time: now - 60_000 },
     { title: 'Install Jellyfin', icon: app('jellyfin'), status: 'Completed', level: 'success', time: now - 3_600_000 },
     { title: 'Back up Immich', icon: app('immich'), status: 'Failed', level: 'error', time: now - 7_200_000 },
   ],

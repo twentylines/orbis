@@ -231,7 +231,10 @@ function drawBlock(
         (sum, child) => sum + (child.type === 'repeat' && child.limit ? Math.max(0, rowsOf(scope, child.items).length - child.limit) : 0),
         0,
       );
-      return part({ block: { ...drawn, ...(more && { more }) } });
+      const [view] = part({ block: drawn });
+      if (!more || view?.type !== 'part') return view ? [view] : [];
+      // The last place says how many there are besides.
+      return [{ ...view, children: view.children.slice(0, -1), block: { ...drawn, more: more + 1 } }];
     }
     default:
       return part();
@@ -388,8 +391,10 @@ export function attentionOf(rules: readonly AttentionRule[], scope: TemplateScop
 }
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+/** The number never gets a fourth digit: 1000 GB is 1 TB for whoever reads it. */
 const size = (value: number) => {
-  const step = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log2(Math.max(1, value)) / 10)));
+  let step = 0;
+  while (step < units.length - 1 && Math.round(value / 1024 ** step) >= 1000) step += 1;
   const amount = value / 1024 ** step;
   return `${amount.toFixed(step > 0 && amount < 10 ? 1 : 0).replace(/\.0$/, '')} ${units[step]}`;
 };

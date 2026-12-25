@@ -499,3 +499,26 @@ test('pictures are read with the sign-in of the dashboard and shown from memory'
   view.unmount();
   expect(gone).toHaveBeenCalledWith('blob:picture');
 });
+
+test('moves the hands of the clock every second, and only while somebody looks', () => {
+  vi.useFakeTimers({ now: new Date(2026, 11, 25, 10, 8, 36) });
+  const nodes = resolveTemplate(
+    [{ type: 'part', name: 'clock', children: [], block: { kind: 'dial' } }],
+    { values: {}, lists: {}, types: { values: {}, lists: {} } },
+    String,
+  );
+  const clock = (visible: boolean) => (
+    <WindowVisibilityContext value={visible}>
+      <TemplateView nodes={nodes} host={{ asset: () => undefined, press: () => () => undefined }} />
+    </WindowVisibilityContext>
+  );
+  const { rerender } = render(clock(true));
+  const hand = (name: string) => screen.getByRole('img', { name: /10:0/ }).style.getPropertyValue(`--orbis-${name}`);
+  expect([hand('hour'), hand('minute'), hand('second')]).toEqual(['304', '48', '216']);
+  act(() => vi.advanceTimersByTime(1100));
+  expect(hand('second')).toBe('222');
+  rerender(clock(false));
+  act(() => vi.advanceTimersByTime(5000));
+  expect(hand('second')).toBe('222');
+  vi.useRealTimers();
+});

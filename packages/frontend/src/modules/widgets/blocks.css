@@ -162,6 +162,9 @@
   fill: none;
   stroke: var(--orbis-groove);
 }
+:where([part="gauge"][data-kind="arc"] .block-groove) {
+  stroke-linecap: round;
+}
 :where(.block-amount) {
   stroke: var(--orbis-tint);
   stroke-dasharray: calc(var(--orbis-value) * 1px) 200px;
@@ -208,13 +211,20 @@
 :where([part="gauge"][data-kind="fill"]) :where([part="gauge.drawing"]) {
   position: absolute;
   inset-inline: 0;
-  inset-block-start: calc(100% - var(--orbis-value) * 1%);
+  inset-block-start: calc(100% - var(--level, var(--orbis-value)) * 1%);
   block-size: 100%;
   margin-block-start: calc(-12 * var(--orbis-u));
   animation: orbis-wave-settle 1.6s cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
 }
 :where([part="gauge"][data-kind="fill"]) :where(svg) {
   block-size: 100%;
+}
+/* Beside each other, nearly equal levels meet at the divider and others are clearly apart. Never a step of a few pixels. */
+:where([part="column"] > [part="gauge"][data-kind="fill"]) {
+  --level: round(var(--orbis-value), 5);
+}
+:where([part="column"]:nth-child(even) > [part="gauge"][data-kind="fill"]) :where(svg) {
+  scale: -1 1;
 }
 :where(.block-wave-back) {
   fill: var(--orbis-wave);
@@ -400,6 +410,96 @@
   border-radius: 27%;
   background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-surface));
   font-weight: 600;
+}
+:where([part="clock"]) {
+  position: relative;
+}
+:where([part="clock"][data-kind="dial"]) {
+  container-type: inline-size;
+  align-self: center;
+  inline-size: 100%;
+  aspect-ratio: 1;
+}
+:where([part="clock.drawing"] > svg) {
+  display: block;
+  inline-size: 100%;
+}
+:where([part="clock.drawing"] line) {
+  stroke: var(--desktop-ink);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+:where([part="clock.drawing"] .block-minute) {
+  stroke: var(--desktop-muted);
+  stroke-width: 1.25;
+  stroke-opacity: 0.45;
+}
+:where([part="clock.drawing"] text) {
+  fill: var(--desktop-ink);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-anchor: middle;
+}
+:where([part="clock"][data-kind="dial"] > [part="clock.date"]) {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 63.4%;
+  color: var(--desktop-muted);
+  font-size: max(0.6875rem, 6.2cqi);
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+:where([part="clock.hour"], [part="clock.minute"], [part="clock.second"]) {
+  position: absolute;
+  inset-block-end: calc(50% - var(--back, 0cqi) - var(--wide) / 2);
+  inset-inline-start: calc(50% - var(--wide) / 2);
+  inline-size: var(--wide);
+  block-size: calc(var(--long) + var(--back, 0cqi) + var(--wide));
+  border-radius: 99px;
+  background: var(--desktop-ink);
+  rotate: calc(var(--orbis-angle) * 1deg);
+  transform-origin: 50% calc(100% - var(--back, 0cqi) - var(--wide) / 2);
+}
+:where([part="clock.hour"]) {
+  --orbis-angle: var(--orbis-hour);
+  --wide: 2.97cqi;
+  --long: 21.8cqi;
+}
+:where([part="clock.minute"]) {
+  --orbis-angle: var(--orbis-minute);
+  --wide: 2.23cqi;
+  --long: 33.7cqi;
+}
+:where([part="clock.second"]) {
+  --orbis-angle: var(--orbis-second);
+  --wide: 0.87cqi;
+  --long: 37.6cqi;
+  --back: 8.9cqi;
+  background: var(--orbis-tint);
+}
+:where([part="clock"][data-kind="dial"])::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 2.48cqi);
+  border: 1.49cqi solid var(--orbis-tint);
+  border-radius: 50%;
+  background: var(--desktop-surface);
+}
+:where([part="clock.time"]) {
+  display: block;
+  font-size: calc(44 * var(--orbis-u));
+  font-weight: 640;
+  line-height: 1.1;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+:where([part="clock"][data-kind="digits"] > [part="clock.date"]) {
+  color: var(--desktop-muted);
+}
+:where([part="icons"][data-kind="stack"] > [part="icons.more"]) {
+  padding-inline-start: calc(14 * var(--orbis-u));
 }
 :where(.widget-view [part="status"]) {
   display: inline-flex;
