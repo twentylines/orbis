@@ -7,7 +7,7 @@ import { watchDashboardSession } from '@/lib/dashboard-session-transport';
 import { openWorkspace, sameAccount } from '@/lib/workspace-account';
 import { patchAppContext } from './app-context-cache';
 
-type DesktopContext = Pick<AppContextDto, 'user' | 'userSettings' | 'version'>;
+type DesktopContext = Pick<AppContextDto, 'user' | 'userSettings' | 'version'> & { assistantReady?: boolean };
 
 interface AppContextValue extends DesktopContext {
   refreshAppContext: () => Promise<void>;
@@ -55,6 +55,7 @@ export const AppContextProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const value = useMemo(
     () => ({
+      assistantReady: (appContext as DesktopContext).assistantReady === true,
       user: appContext.user,
       userSettings: appContext.userSettings,
       version: appContext.version,

@@ -32,7 +32,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { assistantEnabled, openAssistant } from '@/modules/assistant/assistant-access';
+import { openAssistant } from '@/modules/assistant/assistant-access';
 import { desktopSearchSections } from './navigation';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
@@ -150,7 +150,7 @@ export function CommandSearchDialog({
   initialReturnFocus?: HTMLElement | null;
   consumeInitialQuery?: () => string;
 } = {}) {
-  const { user, userSettings } = useAppContext();
+  const { user, userSettings, assistantReady } = useAppContext();
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
   const tailscale = access.detected;
@@ -221,7 +221,6 @@ export function CommandSearchDialog({
   const includeDocker = open && searchApps && !utilityQuery;
   const pairedLists = useClusterApps(usePairedServers(), { needed: open && !closing && searchApps && !utilityQuery, health: false });
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
-  const assistant = useQuery({ ...assistantEnabled, enabled: open && !closing && settingsAccess.operator, staleTime: 60_000 });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
     enabled: open && !closing && !utilityQuery && debounced.length > 0 && (scope === 'all' || scope === 'store'),
@@ -262,7 +261,9 @@ export function CommandSearchDialog({
           installedApps?.installed,
           localCurrencyCode,
           Math.random,
-          settingsCatalogue.filter((entry) => settingAvailable(entry, settingsAccess)).map((entry) => entry.label),
+          settingsCatalogue
+            .filter((entry) => entry.id !== 'assistant' && entry.id !== 'orbis-integration' && settingAvailable(entry, settingsAccess))
+            .map((entry) => entry.label),
         ),
       );
     }
@@ -560,7 +561,7 @@ export function CommandSearchDialog({
           return [{ ...result, commands: commands.map((action) => ({ action, urn: info.urn, name: info.name })) }];
         })
       : [];
-  const asking = assistant.data?.enabled && scope === 'all' && !utilityQuery;
+  const asking = assistantReady && settingsAccess.operator && scope === 'all' && !utilityQuery;
   const askResults: SearchResult[] = asking
     ? [
         {

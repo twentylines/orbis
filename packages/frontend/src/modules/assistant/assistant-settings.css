@@ -15,3 +15,9 @@
 .assistant-settings li:last-child {
   padding-bottom: 0;
 }
+.assistant-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}

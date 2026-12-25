@@ -9,7 +9,7 @@ export const settingsSections = [
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
   { id: 'cluster', label: 'Cluster', detail: 'Paired servers and sync' },
-  { id: 'integrations', label: 'Integrations', detail: 'Tailscale, Docker and AI apps' },
+  { id: 'integrations', label: 'Integrations', detail: 'Tailscale and Docker' },
   { id: 'logs', label: 'Logs', detail: 'Server diagnostics' },
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
@@ -522,7 +522,7 @@ export function searchSettings(query: string, access: SettingsAccess, limit = 12
   const intent = query.replace(/^(?:please\s+)?(?:change|set|switch|choose|use|adjust)\s+(?:my\s+)?/i, '').replace(/\s+(?:to|for)\s+.*$/i, '');
   const match = createSearchMatcher(intent);
   return settingsCatalogue
-    .filter((entry) => settingAvailable(entry, access))
+    .filter((entry) => entry.id !== 'assistant' && entry.id !== 'orbis-integration' && settingAvailable(entry, access))
     .map((entry, index) => ({
       entry,
       index,
