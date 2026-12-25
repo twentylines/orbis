@@ -19,18 +19,18 @@ export function GpuReadings({
   const gpus = data?.available ? data.gpus : [];
   if (compact && !gpus.length) return null;
   return (
-    <section className={compact ? 'workspace-gpus' : 'monitor-gpus'} aria-label="GPU utilisation">
+    <section part="section" className={compact ? 'workspace-gpus' : 'monitor-gpus'} aria-label="GPU utilisation">
       {compact ? (
-        <Link className="workspace-gpu-heading" to="/monitor?section=performance&metric=gpu">
+        <Link part="section.title" className="workspace-gpu-heading" to="/monitor?section=performance&metric=gpu">
           <IconDeviceDesktopAnalytics size={17} aria-hidden="true" /> <span className="orbis-control-label">GPU</span>
         </Link>
       ) : (
         <header className="monitor-resource-heading">
           <div>
-            <h2>GPU</h2>
+            <h2 part="section.title">GPU</h2>
             <p>Graphics processors reported by this host</p>
           </div>
-          <span className="monitor-sample-label">
+          <span part="status" className="monitor-sample-label">
             {stale
               ? 'Last reported readings'
               : data?.available
@@ -44,7 +44,11 @@ export function GpuReadings({
       {renderLiveChart && gpus.some((gpu) => gpu.utilizationPercent !== null) ? (
         <p className="monitor-processor-caption">Last 60 seconds · one GPU sample every 30 seconds. Gaps mean missing readings.</p>
       ) : null}
-      {stale ? <p className="monitor-resource-note">Readings delayed. Values below are from the last hardware sample.</p> : null}
+      {stale ? (
+        <p part="notice" data-level="warning" className="monitor-resource-note">
+          Readings delayed. Values below are from the last hardware sample.
+        </p>
+      ) : null}
       <div className="monitor-gpu-grid">
         {gpus.map((gpu, index) => {
           const utilisation = gpu.utilizationPercent;
@@ -52,34 +56,40 @@ export function GpuReadings({
           const memory = usagePercent(gpu.memoryUsedBytes, gpu.memoryTotalBytes);
           const showsMemory = !compact && gpu.memoryUsedBytes !== null;
           return (
-            <article className="monitor-gpu-card" key={gpu.id}>
+            <article part="card" className="monitor-gpu-card" key={gpu.id}>
               <header>
                 <span className="monitor-resource-eyebrow">GPU {index + 1}</span>
-                <h3>{gpu.label}</h3>
+                <h3 part="card.title">{gpu.label}</h3>
                 {compact ? null : <p>{[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}</p>}
               </header>
               {reported || showsMemory ? (
-                <dl className="monitor-resource-facts">
+                <dl part="facts" className="monitor-resource-facts">
                   {reported ? (
                     <div>
-                      <dt>Utilisation</dt>
-                      <dd>{utilisation.toFixed(1)}%</dd>
+                      <dt part="facts.name">Utilisation</dt>
+                      <dd part="facts.value">{utilisation.toFixed(1)}%</dd>
                     </div>
                   ) : null}
                   {showsMemory ? (
                     <div>
-                      <dt>GPU memory</dt>
-                      <dd>{`${statusBytes(gpu.memoryUsedBytes)} / ${statusBytes(gpu.memoryTotalBytes)}`}</dd>
+                      <dt part="facts.name">GPU memory</dt>
+                      <dd part="facts.value">{`${statusBytes(gpu.memoryUsedBytes)} / ${statusBytes(gpu.memoryTotalBytes)}`}</dd>
                     </div>
                   ) : null}
                 </dl>
               ) : null}
-              {!compact && gpu.note ? <p className="monitor-resource-note">{gpu.note}</p> : null}
+              {!compact && gpu.note ? (
+                <p part="notice" className="monitor-resource-note">
+                  {gpu.note}
+                </p>
+              ) : null}
               {renderLiveChart?.(gpu)}
-              {reported && !renderLiveChart ? <meter min={0} max={100} value={utilisation} aria-label={`${gpu.label} utilisation`} /> : null}
+              {reported && !renderLiveChart ? (
+                <meter part="meter" min={0} max={100} value={utilisation} aria-label={`${gpu.label} utilisation`} />
+              ) : null}
               {!compact && memory !== null ? (
-                <div className="workspace-meter" aria-hidden="true">
-                  <span style={{ width: `${memory}%` }} />
+                <div part="meter" className="workspace-meter" aria-hidden="true">
+                  <span part="meter.bar" style={{ width: `${memory}%` }} />
                 </div>
               ) : null}
             </article>
@@ -91,7 +101,7 @@ export function GpuReadings({
           <p className="monitor-resource-note">Utilisation and GPU memory are shown when the driver reports them.</p>
         )
       ) : (
-        <p className="monitor-resource-empty">
+        <p part="empty" className="monitor-resource-empty">
           {data ? (data.available ? 'No graphics processors are reported by this host.' : data.reason) : 'Reading GPU hardware…'}
         </p>
       )}

@@ -12,6 +12,8 @@ export function storeReturnPath(state: StorePreviewHistory | null, search: strin
   const store = params.get('store');
   if (store) filters.set('store', store);
   if (params.get('view') === 'apps') filters.set('view', 'apps');
+  const category = params.get('category');
+  if (category) filters.set('category', category);
   return `/app-store${filters.size ? `?${filters}` : ''}`;
 }
 

@@ -79,6 +79,7 @@ export function MonitorPerformance({
         <legend className="visually-hidden">Performance resource</legend>
         {resources.map(({ value, label, Icon }) => (
           <button
+            part="button"
             type="button"
             key={value}
             aria-pressed={resource === value}
@@ -93,12 +94,17 @@ export function MonitorPerformance({
               )
             }
           >
-            <Icon size={18} aria-hidden="true" /> <span className="orbis-control-label">{label}</span>
+            <Icon part="button.icon" size={18} aria-hidden="true" />{' '}
+            <span part="button.label" className="orbis-control-label">
+              {label}
+            </span>
           </button>
         ))}
       </SelectionGroup>
       {resource !== 'gpu' && resourceDelayed ? (
-        <output className="monitor-resource-note">Readings are delayed. Values are from the last received sample.</output>
+        <output part="notice" data-level="warning" className="monitor-resource-note">
+          Readings are delayed. Values are from the last received sample.
+        </output>
       ) : null}
       {resource === 'cpu' ? (
         <div className="monitor-performance-live">
@@ -114,9 +120,13 @@ export function MonitorPerformance({
               savingLogicalProcessors={savingLogicalProcessors}
             />
           ) : (
-            <section aria-labelledby="telemetry-cpu-title">
-              <h2 id="telemetry-cpu-title">CPU</h2>
-              <p className="monitor-resource-empty">{telemetryPending ? 'Loading CPU readings…' : 'CPU readings are unavailable.'}</p>
+            <section part="section" aria-labelledby="telemetry-cpu-title">
+              <h2 part="section.title" id="telemetry-cpu-title">
+                CPU
+              </h2>
+              <p part="empty" className="monitor-resource-empty">
+                {telemetryPending ? 'Loading CPU readings…' : 'CPU readings are unavailable.'}
+              </p>
               {historyControls}
               <CpuRecordedChart history={history} loading={loading} />
             </section>
@@ -124,17 +134,21 @@ export function MonitorPerformance({
         </div>
       ) : null}
       {resource === 'memory' ? (
-        <section className="monitor-memory" data-high={highUsage(usedPercent)} aria-labelledby="telemetry-memory-title">
+        <section part="section" className="monitor-memory" data-high={highUsage(usedPercent)} aria-labelledby="telemetry-memory-title">
           <header className="monitor-resource-heading">
             <div>
-              <h2 id="telemetry-memory-title">Memory</h2>
+              <h2 part="section.title" id="telemetry-memory-title">
+                Memory
+              </h2>
               <p>
                 {total === null
                   ? 'Memory capacity not reported'
                   : `${statusBytes(total)} ${sample?.memory.scope === 'host-proc' ? 'total system memory' : sample?.memory.scope === 'cgroup' ? 'LXC memory limit' : sample?.memory.scope === 'containers' ? 'capacity · estimated from Docker containers' : 'runtime memory'}`}
               </p>
             </div>
-            <span className="monitor-sample-label">{resourceDelayed ? 'Last reported' : 'Every second'}</span>
+            <span part="status" className="monitor-sample-label">
+              {resourceDelayed ? 'Last reported' : 'Every second'}
+            </span>
           </header>
           <div className="desktop-telemetry-lead" data-high={highUsage(usedPercent)}>
             <strong>{usedPercent === null ? 'Unavailable' : `${usedPercent.toFixed(1)}%`}</strong>
@@ -142,26 +156,26 @@ export function MonitorPerformance({
           </div>
           <p className="monitor-processor-caption">Last 60 seconds · 0–100%. Gaps mean missing readings.</p>
           <LiveMetricChart label="Memory utilisation" samples={memorySamples} />
-          <dl className="monitor-resource-facts">
+          <dl part="facts" className="monitor-resource-facts">
             <div>
-              <dt>In use</dt>
-              <dd>{statusBytes(used)}</dd>
+              <dt part="facts.name">In use</dt>
+              <dd part="facts.value">{statusBytes(used)}</dd>
             </div>
             <div>
-              <dt>Available</dt>
-              <dd>{statusBytes(available)}</dd>
+              <dt part="facts.name">Available</dt>
+              <dd part="facts.value">{statusBytes(available)}</dd>
             </div>
             <div>
-              <dt>{sample?.memory.scope === 'host-proc' ? 'Installed capacity' : 'Reported capacity'}</dt>
-              <dd>{statusBytes(total)}</dd>
+              <dt part="facts.name">{sample?.memory.scope === 'host-proc' ? 'Installed capacity' : 'Reported capacity'}</dt>
+              <dd part="facts.value">{statusBytes(total)}</dd>
             </div>
             <div>
-              <dt>Swap used</dt>
-              <dd>{statusBytes(swapUsed)}</dd>
+              <dt part="facts.name">Swap used</dt>
+              <dd part="facts.value">{statusBytes(swapUsed)}</dd>
             </div>
             <div>
-              <dt>Swap capacity</dt>
-              <dd>{statusBytes(swapTotal)}</dd>
+              <dt part="facts.name">Swap capacity</dt>
+              <dd part="facts.value">{statusBytes(swapTotal)}</dd>
             </div>
           </dl>
           {historyControls}
@@ -183,36 +197,40 @@ export function MonitorPerformance({
         </section>
       ) : null}
       {resource === 'network' ? (
-        <section aria-labelledby="monitor-network-title">
+        <section part="section" aria-labelledby="monitor-network-title">
           <header className="monitor-resource-heading">
             <div>
-              <h2 id="monitor-network-title">Network</h2>
+              <h2 part="section.title" id="monitor-network-title">
+                Network
+              </h2>
               <p>
                 {network?.interface ?? 'No interface reported'}
                 {network?.speedMbps != null ? ` · ${network.speedMbps.toLocaleString()} Mbps link` : ''}
               </p>
             </div>
-            <span className="monitor-sample-label">{resourceDelayed ? 'Last reported' : 'Every second'}</span>
+            <span part="status" className="monitor-sample-label">
+              {resourceDelayed ? 'Last reported' : 'Every second'}
+            </span>
           </header>
-          <dl className="monitor-resource-facts monitor-network-live">
+          <dl part="facts" className="monitor-resource-facts monitor-network-live">
             <div>
-              <dt>Download</dt>
-              <dd>{rate(network?.rxBytesPerSecond)}</dd>
+              <dt part="facts.name">Download</dt>
+              <dd part="facts.value">{rate(network?.rxBytesPerSecond)}</dd>
             </div>
             <div>
-              <dt>Upload</dt>
-              <dd>{rate(network?.txBytesPerSecond)}</dd>
+              <dt part="facts.name">Upload</dt>
+              <dd part="facts.value">{rate(network?.txBytesPerSecond)}</dd>
             </div>
             <div>
-              <dt>Received</dt>
-              <dd>{statusBytes(network?.receivedBytes ?? null)}</dd>
+              <dt part="facts.name">Received</dt>
+              <dd part="facts.value">{statusBytes(network?.receivedBytes ?? null)}</dd>
             </div>
             <div>
-              <dt>Sent</dt>
-              <dd>{statusBytes(network?.transmittedBytes ?? null)}</dd>
+              <dt part="facts.name">Sent</dt>
+              <dd part="facts.value">{statusBytes(network?.transmittedBytes ?? null)}</dd>
             </div>
           </dl>
-          <p className="monitor-resource-note">
+          <p part="notice" className="monitor-resource-note">
             {network?.scope === 'host'
               ? 'Counters are for the named host interface.'
               : 'Host interface readings are unavailable. These readings cover Orbis traffic.'}
@@ -222,11 +240,13 @@ export function MonitorPerformance({
             <LiveMetricChart label="Download" samples={networkSamples} unit="rate" />
             <LiveMetricChart label="Upload" samples={networkSamples} index={1} unit="rate" />
           </div>
-          <h3 id="monitor-network-history-title" className="monitor-chart-subtitle">
+          <h3 part="section.title" id="monitor-network-history-title" className="monitor-chart-subtitle">
             Network history
           </h3>
           {historyControls}
-          <p className="monitor-resource-note">History records Orbis traffic, which may differ from the host interface above.</p>
+          <p part="notice" className="monitor-resource-note">
+            History records Orbis traffic, which may differ from the host interface above.
+          </p>
           <div className="desktop-network-charts">
             <MetricChart history={history} field="download" label="Network download" color="var(--desktop-accent)" loading={loading} />
             <MetricChart history={history} field="upload" label="Network upload" color="var(--desktop-positive)" loading={loading} />
@@ -239,11 +259,13 @@ export function MonitorPerformance({
           stale={sensorsDelayed}
           renderLiveChart={(gpu) => (sensors?.available ? <GpuLiveChart sampledAt={sensors.sampledAt} utilisation={gpu.utilizationPercent} /> : null)}
         />
-        <section className="monitor-gpu-history" aria-labelledby="monitor-gpu-history-title">
-          <h3 id="monitor-gpu-history-title" className="monitor-chart-subtitle">
+        <section part="section" className="monitor-gpu-history" aria-labelledby="monitor-gpu-history-title">
+          <h3 part="section.title" id="monitor-gpu-history-title" className="monitor-chart-subtitle">
             Recorded history
           </h3>
-          <p className="monitor-resource-note">GPU utilisation history is unavailable.</p>
+          <p part="notice" className="monitor-resource-note">
+            GPU utilisation history is unavailable.
+          </p>
         </section>
       </div>
     </div>

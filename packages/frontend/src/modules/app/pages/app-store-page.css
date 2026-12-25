@@ -108,6 +108,21 @@
 .orbis-store-filters:not(:has(.orbis-store-source)) {
   flex-basis: 11rem;
 }
+.orbis-store-toolbar:where([data-alone]) {
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, auto) auto;
+}
+.orbis-store-toolbar:where([data-alone]:has(> .orbis-store-filters:empty)) {
+  grid-template-columns: minmax(12rem, 1fr) auto;
+}
+.orbis-store-toolbar[data-alone] > :is(.orbis-store-filters:empty, [data-inactive="true"]) {
+  display: none;
+}
+.orbis-store-toolbar[data-alone] > .orbis-store-refresh {
+  grid-column-end: -1;
+}
+.orbis-store-toolbar[data-alone]:has(> .orbis-store-refresh[data-inactive="true"]) > .orbis-store-search {
+  grid-column: 1 / -1;
+}
 .orbis-store-compact-filter-name {
   display: none;
 }
