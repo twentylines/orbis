@@ -1026,6 +1026,41 @@ mod tests {
     }
 
     #[test]
+    fn the_first_event_arrives_before_a_two_gibibyte_stream_finishes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (sent, received) = mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_head(&mut stream).unwrap();
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: ready\n\n")
+                .unwrap();
+            received.recv_timeout(Duration::from_secs(5)).unwrap();
+            let block = vec![b'x'; 1 << 20];
+            for _ in 0..2048 {
+                stream.write_all(&block).unwrap();
+            }
+        });
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut stream = TcpStream::connect(door.local_addr().unwrap()).unwrap();
+        let (client, _) = door.accept().unwrap();
+        let proxy = thread::spawn(move || serve(client, &|_| Some(way(address)), &trusting()));
+        write!(stream, "GET /orbis-1/events HTTP/1.1\r\nHost: {HOST}\r\n\r\n").unwrap();
+        let (head, mut event) = read_head(&mut stream).unwrap();
+        assert_eq!(head.find("content-type"), Some(&b"text/event-stream"[..]));
+        let initial = b"data: ready\n\n";
+        let count = event.len();
+        event.resize(initial.len(), 0);
+        stream.read_exact(&mut event[count..]).unwrap();
+        assert_eq!(event, initial);
+        sent.send(()).unwrap();
+        assert_eq!(io::copy(&mut stream, &mut io::sink()).unwrap(), 2_u64 << 30);
+        server.join().unwrap();
+        proxy.join().unwrap();
+    }
+
+    #[test]
     fn large_bodies_pass_whole_in_both_directions() {
         const SIZE: usize = 20 << 20;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
