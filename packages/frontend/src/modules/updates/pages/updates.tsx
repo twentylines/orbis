@@ -219,6 +219,7 @@ function LocalUpdates() {
     () => selectedPackageNames(readinessKnown ? (systemPackages.data?.packages ?? []) : [], fullUpgrade ? null : chosenPackages),
     [readinessKnown, systemPackages.data?.packages, chosenPackages, fullUpgrade],
   );
+  const selectedCount = fullUpgrade ? readyPackageCount : selectedPackages.length;
   const selectedNames = useMemo(() => new Set(selectedPackages), [selectedPackages]);
   const [packageRequestStage, setPackageRequestStage] = useState<'checking' | 'starting'>('checking');
   const lastReviewScope = useRef({ scope, entry });
@@ -308,8 +309,16 @@ function LocalUpdates() {
   }, [systemInView, reviewRestart.isPending, reviewRestart.isError]);
   const installPackages = useMutation({
     meta: { invalidates: false },
-    mutationFn: (names: string[] | PackageReview | 'setup') => {
+    mutationFn: (names: string[] | PackageReview | 'setup' | 'all') => {
       if (names === 'setup') return hostRequest<{ jobId: string; state: 'queued' }>('packages/setup', {});
+      if (names === 'all') {
+        if (!fullUpgrade || !readyPackageCount || deferredPackageCount) throw new Error('The package list changed and was refreshed. Try again.');
+        return startPackageUpdate(
+          { fullUpgradeCount: readyPackageCount, packages: systemPackages.data?.packages ?? [] },
+          hostRequest,
+          setPackageRequestStage,
+        );
+      }
       if (!Array.isArray(names)) {
         setPackageRequestStage('starting');
         return applyPackageUpdate(names, hostRequest);
@@ -449,7 +458,7 @@ function LocalUpdates() {
     !packageJob.data?.available ||
     (!systemPackages.data?.available && !needsTools);
   const packageButtonDisabled =
-    (!needsTools && !selectedPackages.length) ||
+    (!needsTools && (!selectedCount || (fullUpgrade && deferredPackageCount > 0))) ||
     packageUpdateBlocked ||
     reviewRestart.isPending ||
     applyRestart.isPending ||
@@ -868,7 +877,7 @@ function LocalUpdates() {
                     </div>
                   ) : null}
                 </div>
-                {readyPackageCount > packageUpdateLimit ? (
+                {!fullUpgrade && readyPackageCount > packageUpdateLimit ? (
                   <p part="notice" className="desktop-update-note">
                     Up to {packageUpdateLimit} packages can be updated at a time. Remaining updates will be listed after installation.
                   </p>
@@ -1008,10 +1017,10 @@ function LocalUpdates() {
                                     : 'Up to date'
                                 : 'Package readiness unavailable'}
                             </strong>
-                            {readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
+                            {!fullUpgrade && readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
                               ? ` · ${selectedPackages.length} selected`
                               : null}
-                            {readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : null}
+                            {!fullUpgrade && readyPackageCount > packageUpdateLimit ? ` · Up to ${packageUpdateLimit} per update` : null}
                           </p>
                           {(systemPackages.data.packageCount ?? 0) > 0 && (!readinessKnown || deferredPackageCount > 0) ? (
                             <p>
@@ -1104,7 +1113,7 @@ function LocalUpdates() {
                   <AnchoredDialogContent action anchor={packageButton} onCloseAutoFocus={() => setClosingConfirmation(false)}>
                     <DialogHeader>
                       <DialogTitle>
-                        Install {selectedPackages.length} {selectedPackages.length === 1 ? 'update' : 'updates'}?
+                        Install {selectedCount} {selectedCount === 1 ? 'update' : 'updates'}?
                       </DialogTitle>
                     </DialogHeader>
                     <DialogDescription>
@@ -1117,7 +1126,7 @@ function LocalUpdates() {
                       onConfirm={() => {
                         setClosingConfirmation(true);
                         setConfirmPackages(false);
-                        if (!packageButtonDisabled) installPackages.mutate([...selectedPackages]);
+                        if (!packageButtonDisabled) installPackages.mutate(fullUpgrade ? 'all' : [...selectedPackages]);
                       }}
                     />
                   </AnchoredDialogContent>

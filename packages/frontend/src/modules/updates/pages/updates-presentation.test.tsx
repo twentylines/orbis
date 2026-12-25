@@ -605,6 +605,25 @@ test('package readiness counts deferred packages without building the package li
   expect(markup).not.toContain('Filter package details');
 });
 
+test('a whole update uses the full count even when package details are truncated', () => {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(hostPackageInventoryOptions().queryKey, {
+    available: true,
+    fullUpgradeOnly: true,
+    manager: 'packagekit',
+    readiness: 'available',
+    packageCount: 1300,
+    readyPackageCount: 1300,
+    truncated: true,
+    packages: [],
+  });
+  const markup = renderLocalUpdates({ queryClient });
+  expect(markup).toContain('1300 updates ready');
+  expect(markup).not.toContain('per update');
+  expect(markup).not.toMatch(/\d+ selected/);
+  expect(markup).toMatch(/<button[^>]*aria-label="Update system"[^>]*>/);
+});
+
 test('zero ready is distinct from unreadable or legacy readiness, with no install action', () => {
   const deferred = renderLocalUpdates({ readyCount: 0, deferredCount: 2 });
   expect(deferred).toContain('Updates deferred');

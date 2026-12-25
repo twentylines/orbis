@@ -39,7 +39,8 @@ const requests: [send: () => Promise<unknown>, request: string][] = [
   [() => readAccountSecurity(signal), 'GET /api/account-security - 20000 strict'],
   [() => readAutomaticUpdateSettings(signal), 'GET /api/host-updates/automatic - 20000 plain'],
   [() => saveAppUpdateSchedule('a:b', { mode: 'global' }), 'PUT /api/host-updates/automatic/apps/a%3Ab {"mode":"global"} 20000 plain'],
-  [() => hostRequest('packages'), 'GET /api/host-updates/packages - 100000 plain'],
+  [() => hostRequest('packages'), 'GET /api/host-updates/packages - 210000 plain'],
+  [() => hostRequest('packages/plan', { fullUpgrade: true }), 'POST /api/host-updates/packages/plan {"fullUpgrade":true} 310000 plain'],
   [() => hostRequest('apply', { planId: id }, signal), `POST /api/host-updates/apply {"planId":"${id}"} 135000 plain`],
   [() => passkeyListOptions().queryFn(), 'GET /api/auth/passkeys - 20000 plain'],
   [
