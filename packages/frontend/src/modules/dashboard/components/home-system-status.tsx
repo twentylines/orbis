@@ -117,7 +117,7 @@ export function HomeSystemStatus() {
           <NetworkSummary network={network} visible={visible} />
         </div>
       )}
-      <ContainerResources compact />
+      <ContainerResources compact home />
     </section>
   );
 }

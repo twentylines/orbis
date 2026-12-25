@@ -79,8 +79,16 @@ export function ResourceSort({ label, className = '', sort, onChange }: Resource
   );
 }
 
-export const ContainerResources = memo(function ContainerResources({ compact = false, appUrn }: { compact?: boolean; appUrn?: string }) {
-  const telemetry = useContainerTelemetry();
+export const ContainerResources = memo(function ContainerResources({
+  compact = false,
+  appUrn,
+  home,
+}: {
+  compact?: boolean;
+  appUrn?: string;
+  home?: boolean;
+}) {
+  const telemetry = useContainerTelemetry(home ? 'home' : 'metrics');
   const apps = useQuery(getInstalledAppsOptions());
   const { user } = useAppContext();
   const local = useServerPath()('/api/system/containers') === '/api/system/containers';

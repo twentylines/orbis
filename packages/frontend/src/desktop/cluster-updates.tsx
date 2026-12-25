@@ -14,21 +14,14 @@ import type { OrbisRelease } from './orbis-release';
 import { formatOrbisVersion } from './orbis-version';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
-import { isUpdatingOrbis, ServerHeading, updateStatusQuery, useServerStates, type UpdateStatus } from './server-state';
+import { isUpdatingOrbis, ServerHeading, updateStatusQuery, serverState, type UpdateStatus } from './server-state';
+import { serverAppsQuery, type ServerApps } from './paired-apps';
 import { useWindowVisible } from './window-visibility';
 import { updateAppsOn, type Outcome } from './cluster-app-updates';
 import { rememberAcceptedCoreUpdate } from './host-update-watch';
 import { appMutationInvalidation } from './app-event-cache';
 import './cluster-updates.css';
 
-type AppUpdates = {
-  offline?: { since?: number };
-  installed: {
-    app: { version: number; ignoredVersion: number | null; status?: string };
-    info: { urn: string; name: string };
-    metadata: { latestVersion: number };
-  }[];
-};
 type Release = OrbisRelease;
 type Inventory = { build: { version: string }; release: Release | null; releaseFailed: boolean };
 type Plan = { planId: string; targetTag: string; currentTag: string; snapshotBytes: number; appsMustBeStopped: boolean };
@@ -36,8 +29,8 @@ const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
 const command = <T,>(id: string, action: string, payload?: object) => clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
 const updateKey = ['cluster-updates'] as const;
-const isUpdating = ({ app }: AppUpdates['installed'][number]) => app.status === 'updating';
-const canUpdate = ({ app, metadata }: AppUpdates['installed'][number]) =>
+const isUpdating = ({ app }: ServerApps['installed'][number]) => app.status === 'updating';
+const canUpdate = ({ app, metadata }: ServerApps['installed'][number]) =>
   (app.status === undefined || app.status === 'running' || app.status === 'stopped') &&
   Number(app.version) < Number(metadata.latestVersion) &&
   app.ignoredVersion !== metadata.latestVersion;
@@ -52,12 +45,12 @@ export function ClusterUpdates() {
   const servers = (cluster.data?.servers ?? []).filter((server) => cluster.merged || server.id === cluster.selectedId);
   const appInventories = useQueries({
     queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'apps', server.pairing],
-      queryFn: () => read<AppUpdates>(server.id, 'apps'),
+      ...serverAppsQuery(server),
       enabled: visible,
       refetchOnMount: 'always',
       refetchOnWindowFocus: false,
-      refetchInterval: (query: Query<AppUpdates>) => (query.state.data?.installed.some((item) => isUpdating(item) || canUpdate(item)) ? 5000 : false),
+      refetchInterval: (query: Query<ServerApps>) =>
+        query.state.data?.installed.some((item) => isUpdating(item) || canUpdate(item)) ? 5000 : 30_000,
       refetchIntervalInBackground: false,
       retry: false,
     })),
@@ -65,6 +58,7 @@ export function ClusterUpdates() {
   const statuses = useQueries({
     queries: servers.map((server) => ({
       ...updateStatusQuery(server),
+      staleTime: 35_000,
       enabled: visible,
       refetchOnMount: 'always' as const,
       refetchInterval: (query: Query<UpdateStatus>) => (isUpdatingOrbis(query.state.data) ? 4000 : 30_000),
@@ -108,7 +102,15 @@ export function ClusterUpdates() {
         queryKey[0] === updateKey[0] || (queryKey[0] === 'cluster-server' && ['apps', 'update-status'].includes(String(queryKey[2]))),
     });
   }, [entry, queryClient]);
-  const states = useServerStates(servers);
+  const states = servers.map((_, index) =>
+    serverState({
+      pending: appInventories[index]?.isPending || statuses[index]?.isPending,
+      failed: appInventories[index]?.isError || statuses[index]?.isError,
+      offline: appInventories[index]?.data?.offline,
+      update: statuses[index]?.data,
+      updateReadAt: statuses[index]?.dataUpdatedAt,
+    }),
+  );
   const [confirmApps, setConfirmApps] = useState<string>();
   const appUpdateAnchor = useRef<HTMLButtonElement>(null);
   const [confirmAppsPoint, setConfirmAppsPoint] = useState<ConfirmationPoint>();
@@ -118,17 +120,21 @@ export function ClusterUpdates() {
     if (!query?.data) return [];
     const apps = query.data.installed.filter((item) => isUpdating(item) || canUpdate(item));
     // A server that is away cannot be asked to update anything.
-    const stale = query.isError || Boolean(query.data.offline);
+    const stale = cluster.isError || query.isError || Boolean(query.data.offline) || states[index]?.kind === 'offline';
     return [{ server, apps, available: stale ? 0 : apps.filter(canUpdate).length, updating: stale ? 0 : apps.filter(isUpdating).length, stale }];
   });
   const ready = servers.flatMap((server, index) => {
     const inventory = inventories[index];
     if (!inventory?.data || inventory.isError) return [];
     const data = inventory.data;
-    const status = statuses[index]?.isError ? undefined : statuses[index]?.data;
+    const reading = statuses[index];
+    const status = reading?.data;
     const offline = states[index]?.kind === 'offline';
+    const checking = reading?.isPending || reading?.isStale || inventory.isFetching;
     const canPlan = Boolean(
-      !offline &&
+      states[index]?.kind === 'online' &&
+        !cluster.isError &&
+        !checking &&
         data.release?.imageManifestUrl &&
         data.release.tag !== data.build.version &&
         status?.available &&
@@ -139,7 +145,7 @@ export function ClusterUpdates() {
         status.currentTag === data.build.version &&
         !['running', 'recovering', 'interrupted'].includes(status.job?.state ?? ''),
     );
-    return [{ server, data, status, offline, checking: statuses[index]?.isPending, canPlan }];
+    return [{ server, data, status, offline, checking, canPlan }];
   });
   const appCount = appSections.reduce((total, entry) => total + entry.available, 0);
   const updatingCount = appSections.reduce((total, entry) => total + entry.updating, 0);
@@ -322,8 +328,8 @@ export function ClusterUpdates() {
             const waiting = data.release && data.release.tag !== data.build.version ? data.release : null;
             const job = status?.job;
             const updating = !offline && isUpdatingOrbis(status);
-            const failed = job && !['complete', 'running', 'recovering'].includes(job.state) && job.targetTag !== data.build.version;
-            const problem = failed ? job.message : undefined;
+            const failed = job && !['complete', 'running', 'recovering'].includes(job.state);
+            const problem = failed ? job.message || job.state : undefined;
             return (
               <li key={server.id}>
                 <IconServer size={22} aria-hidden="true" />
@@ -390,9 +396,9 @@ export function ClusterUpdates() {
             confirmLabel="Update all apps"
             onCancel={() => setConfirmApps(undefined)}
             onConfirm={() => {
-              if (operator && appCount && !busy) runApps.mutate();
+              if (operator && appCount && !busy && confirmApps === reviewed) runApps.mutate();
             }}
-            disabled={!operator || !appCount || busy}
+            disabled={!operator || !appCount || busy || confirmApps !== reviewed}
           />
         </AnchoredDialogContent>
       </Dialog>
