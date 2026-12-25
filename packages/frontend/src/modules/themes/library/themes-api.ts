@@ -8,6 +8,7 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { useLook } from '../active-look';
 import { orbisLook, readChoice, type LookAddress, type SentChoice } from '../theme-choice';
 
+type Offer = { version: string; sha256: string };
 export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
   id: string;
   name: string;
@@ -23,7 +24,7 @@ export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
   withdrawn: string | null;
   problem: string | null;
   look: LookAddress | null;
-  update: { version: string; notes: string } | null;
+  update: (Offer & { notes: string }) | null;
 };
 export type StoreTheme = {
   id: string;
@@ -32,7 +33,7 @@ export type StoreTheme = {
   licence?: string;
   description?: string;
   installed: string | null;
-  newest: { version: string; date: string; notes: string; bytes: number } | null;
+  newest: (Offer & { date: string; notes: string; bytes: number }) | null;
   problem: string | null;
 };
 type Installed = { manage: boolean; problem: string | null; themes: InstalledTheme[] };
@@ -99,7 +100,10 @@ export const themeRequests = {
   },
   approve: (id: string, digest: string, replace?: string) =>
     ask<unknown>(`/drafts/${encodeURIComponent(id)}/approve`, send('POST', { digest, replace })),
-  install: (id: string) => ask<unknown>(`/catalogue/${encodeURIComponent(id)}`, send('POST')),
+  install: (id: string, offer: Offer | null) => {
+    if (!offer) throw new ThemeRefused('The offer changed. Review the current version before installing it.', []);
+    return ask<unknown>(`/catalogue/${encodeURIComponent(id)}`, send('POST', { version: offer.version, sha256: offer.sha256 }));
+  },
   allow: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}/withdrawn`, send('PUT', { reason: null })),
   repair: () => ask<unknown>('/repair', send('POST')),
   remove: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}`, send('DELETE')),

@@ -66,6 +66,11 @@ const install = (id: string, version?: string) =>
   call('post', '/api/themes', 'operator').attach('package', orbisPackage(id, version), `${id}.orbis`).expect(201);
 
 describe('installing', () => {
+  it('requires the offered version and package hash', async () => {
+    for (const body of [{}, { version: '1.0.0' }, { sha256: 'a'.repeat(64) }])
+      await call('post', '/api/themes/catalogue/hills', 'operator').send(body).expect(400);
+  });
+
   it('takes a package, a zip and a folder', async () => {
     await install('hills');
     await call('post', '/api/themes', 'operator')

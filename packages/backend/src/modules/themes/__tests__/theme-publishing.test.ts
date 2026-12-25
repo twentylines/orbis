@@ -76,6 +76,11 @@ const theme = (version = '1.0.0', more: object = {}, files: Record<string, strin
   folder('hills', version, { ...about(version, more), ...files });
 
 type Server = ReturnType<typeof server>;
+async function installOffer({ catalogue }: Server, id: string) {
+  const { newest } = await catalogue.details(id);
+  if (!newest) throw new Error('No offer');
+  return catalogue.install(id, newest);
+}
 async function publish({ store, publishing }: Server, files = theme()) {
   await store.install(files, 'file', await replacing(store));
   const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
@@ -197,13 +202,13 @@ describe('a published theme', () => {
   it('is updated and withdrawn by the server that published it, and by no other', async () => {
     const [one, two] = [server('one'), server('two')];
     expect(await publish(one)).toMatchObject({ sent: true, version: '1.0.0', next: expect.stringContaining('settings backup') });
-    await two.catalogue.install('hills');
+    await installOffer(two, 'hills');
     expect((await two.store.installed()).themes).toMatchObject([{ id: 'hills', version: '1.0.0', source: 'catalogue' }]);
 
     await expect(publish(one)).rejects.toThrow('Version 1.0.0 is already public. Give this one a higher version.');
     expect(await publish(one, theme('1.1.0'))).toMatchObject({ version: '1.1.0', next: null });
     await two.catalogue.latest({ afresh: true });
-    expect(two.catalogue.updateFor('hills', '1.0.0')).toEqual({ version: '1.1.0', notes: 'About 1.1.0' });
+    expect(two.catalogue.updateFor('hills', '1.0.0')).toMatchObject({ version: '1.1.0', notes: 'About 1.1.0' });
 
     await two.store.remove('hills');
     await expect(publish(two, theme('2.0.0'))).rejects.toThrow('Somebody else already published a theme with the id "hills".');
@@ -223,7 +228,7 @@ describe('a published theme', () => {
     await publish(one, theme('1.2.0'));
     await two.catalogue.latest({ afresh: true });
     await two.store.remove('hills').catch(() => undefined);
-    await two.catalogue.install('hills');
+    await installOffer(two, 'hills');
     expect((await two.store.installed()).themes).toMatchObject([{ version: '1.2.0' }]);
   });
 
@@ -448,17 +453,17 @@ describe('the whole way', () => {
     await makePublic(paper('1.0.0', '#3a7ca5'));
     expect((await script('check', folder)).stdout).toBe('paper-boat 1.0.0: fine\n');
     await look();
-    await expect(reader.catalogue.install('paper-boat')).rejects.toThrow('does not have this theme');
+    await expect(installOffer(reader, 'paper-boat')).rejects.toThrow('does not have this theme');
     expect((await script('accept', folder)).stdout).toBe('paper-boat 1.0.0: now public\n');
     await look();
-    await reader.catalogue.install('paper-boat');
+    await installOffer(reader, 'paper-boat');
     expect((await reader.store.installed()).themes).toMatchObject([{ id: 'paper-boat', version: '1.0.0', source: 'catalogue' }]);
 
     await makePublic(paper('1.1.0', '#81c3d7'));
     await script('accept', folder);
     await look();
-    expect(reader.catalogue.updateFor('paper-boat', '1.0.0')).toEqual({ version: '1.1.0', notes: 'The water is #81c3d7.' });
-    await reader.catalogue.install('paper-boat');
+    expect(reader.catalogue.updateFor('paper-boat', '1.0.0')).toMatchObject({ version: '1.1.0', notes: 'The water is #81c3d7.' });
+    await installOffer(reader, 'paper-boat');
 
     await maker.publishing.withdraw('paper-boat', 'The water is too bright.', ['1.1.0']);
     await script('accept', folder);
@@ -501,7 +506,7 @@ describe('the page of a theme', () => {
     });
     expect((await offline.catalogue.list({ search: 'ocean' })).themes).toEqual([]);
     expect(await offline.catalogue.picture('hills', sha256)).toMatchObject({ type: 'image/png' });
-    await expect(offline.catalogue.install('hills')).rejects.toThrow('could not be downloaded');
+    await expect(installOffer(offline, 'hills')).rejects.toThrow('could not be downloaded');
   });
 
   it('offers older versions, says which ones need a newer Orbis, and refuses pictures that are none', async () => {
@@ -525,9 +530,8 @@ describe('the page of a theme', () => {
       ],
     });
     expect(await two.catalogue.picture('hills', sha256Hex(text))).toBeNull();
-    await expect(two.catalogue.install('hills', undefined, '1.1.0')).rejects.toThrow('It needs a newer Orbis.');
-    await two.catalogue.install('hills', undefined, '1.0.0');
-    await expect(two.catalogue.install('hills', undefined, '7.0.0')).rejects.toThrow('has no version 7.0.0 of Hills');
+    await expect(two.catalogue.install('hills', { version: '1.1.0', sha256: entry.versions[1].package.sha256 })).rejects.toThrow('offer changed');
+    await installOffer(two, 'hills');
     expect(two.catalogue.updateFor('hills', '1.0.0')).toBeNull();
   });
 });

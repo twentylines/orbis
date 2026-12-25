@@ -41,6 +41,29 @@ const publish = async (change: (value: Catalogue) => void = () => undefined, sig
 const add = (id: string, version: string, orbis = '0.9.15') =>
   addVersion(catalogue, shop, folder(id, version), { orbis, date: '2026-12-25', notes: `About ${version}` });
 
+function wanted(version = '1.0.0') {
+  const release = catalogue.themes.find(({ id }) => id === 'hills')?.versions.find((entry) => entry.version === version);
+  if (!release) throw new Error('no release');
+  return { version, sha256: release.package.sha256 };
+}
+
+it('rejects an offer after its version or package changes, including during a download', async () => {
+  const { service, store } = start();
+  const original = (await service.details('hills')).newest;
+  if (!original) throw new Error('no offer');
+  await expect(service.install('hills', { ...original, sha256: 'a'.repeat(64) })).rejects.toThrow('offer changed');
+  await expect(
+    service.install('hills', original, async () => {
+      await add('hills', '2.0.0');
+      await publish();
+      await service.latest({ afresh: true });
+    }),
+  ).rejects.toThrow('offer changed');
+  await expect(service.install('hills', original)).rejects.toThrow('offer changed');
+  expect((await service.details('hills')).newest).toMatchObject(wanted('2.0.0'));
+  expect((await store.installed()).themes).toEqual([]);
+});
+
 beforeEach(async () => {
   vi.stubEnv('ORBIS_VERSION', '0.9.15');
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-themes-'));
@@ -62,7 +85,7 @@ it('is not there unless one is configured', async () => {
   vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
   const service = new ThemeCatalogueService(config, store, logger);
   expect(await service.list()).toEqual({ available: false, problem: null, categories: [], themes: [] });
-  await expect(service.install('hills')).rejects.toThrow('There is no theme store.');
+  await expect(service.install('hills', wanted())).rejects.toThrow('There is no theme store.');
 });
 
 it('installs the newest version that fits, and offers and installs updates', async () => {
@@ -79,15 +102,15 @@ it('installs the newest version that fits, and offers and installs updates', asy
     newest: { version: '1.10.0', notes: 'About 1.10.0' },
     problem: null,
   });
-  await first.service.install('hills');
+  await first.service.install('hills', wanted('1.10.0'));
   await first.store.choose(7, { theme: 'hills' });
   expect(first.service.updateFor('hills', '1.10.0')).toBeNull();
 
   vi.stubEnv('ORBIS_VERSION', '0.9.16');
   const next = start();
   await next.service.list();
-  expect(next.service.updateFor('hills', '1.10.0')).toEqual({ version: '2.0.0', notes: 'About 2.0.0' });
-  await next.service.install('hills');
+  expect(next.service.updateFor('hills', '1.10.0')).toEqual({ ...wanted('2.0.0'), notes: 'About 2.0.0' });
+  await next.service.install('hills', wanted('2.0.0'));
   expect((await next.store.current(7)).look?.version).toBe('2.0.0');
 });
 
@@ -99,12 +122,12 @@ it('says that a theme needs a newer Orbis', async () => {
     newest: null,
     problem: 'It needs a newer Orbis. Update Orbis first.',
   });
-  await expect(service.install('lake')).rejects.toThrow('Theme lake cannot be installed. It needs a newer Orbis. Update Orbis first.');
+  await expect(service.install('lake', wanted())).rejects.toThrow('Theme lake cannot be installed. It needs a newer Orbis. Update Orbis first.');
 });
 
 it('switches off what the store withdraws, only for themes that came from it, and back on', async () => {
   const first = start();
-  await first.service.install('hills');
+  await first.service.install('hills', wanted());
   await first.store.choose(7, { theme: 'hills' });
   await first.store.install(folder('lake'), 'file');
   await publish((value) => {
@@ -114,14 +137,14 @@ it('switches off what the store withdraws, only for themes that came from it, an
     ];
   });
   const second = start();
-  await expect(second.service.install('hills')).rejects.toThrow('It was withdrawn: It is broken on phones.');
+  await expect(second.service.install('hills', wanted())).rejects.toThrow('It was withdrawn: It is broken on phones.');
   expect(await second.store.current(7)).toMatchObject({ look: null, problem: { reason: 'It was withdrawn: It is broken on phones.' } });
   expect((await second.store.installed()).themes.find(({ id }) => id === 'lake')?.withdrawn).toBeUndefined();
 
   await add('hills', '1.0.1');
   await publish();
   const third = start();
-  await third.service.install('hills');
+  await third.service.install('hills', wanted('1.0.1'));
   expect((await third.store.current(7)).look?.version).toBe('1.0.1');
 });
 
@@ -139,7 +162,7 @@ it('uses nothing of a store that is forged, older than before or damaged', async
   const forged = start();
   expect(await forged.service.list()).toMatchObject({ problem: expect.stringContaining('could not prove'), themes: stopped });
   await fs.rm(path.join(root, 'state/themes/store'), { recursive: true });
-  await expect(start().service.install('hills')).rejects.toThrow('could not prove');
+  await expect(start().service.install('hills', wanted())).rejects.toThrow('could not prove');
 
   await fs.writeFile(path.join(shop, 'catalogue.json'), '<html>');
   expect(await start().service.list()).toMatchObject({ problem: 'The theme store cannot be reached. Try again later.' });
@@ -148,10 +171,10 @@ it('uses nothing of a store that is forged, older than before or damaged', async
 it('asks again right away after a store could not be reached', async () => {
   await fs.rename(shop, `${shop}-away`);
   const { service } = start();
-  await expect(service.install('hills')).rejects.toThrow('The theme store cannot be reached.');
+  await expect(service.install('hills', wanted())).rejects.toThrow('The theme store cannot be reached.');
   await fs.rename(`${shop}-away`, shop);
   expect(await service.list()).toMatchObject({ problem: null, themes: [{ id: 'hills' }] });
-  await service.install('hills');
+  await service.install('hills', wanted());
 });
 
 it('installs nothing when the package is not the announced one', async () => {
@@ -162,18 +185,18 @@ it('installs nothing when the package is not the announced one', async () => {
   const bytes = await fs.readFile(file);
   bytes.writeUInt8(1, 60);
   await fs.writeFile(file, bytes);
-  await expect(service.install('hills')).rejects.toThrow('is not what the store announced');
+  await expect(service.install('hills', wanted())).rejects.toThrow('is not what the store announced');
   await fs.appendFile(file, 'more');
-  await expect(service.install('hills')).rejects.toThrow('could not be downloaded');
+  await expect(service.install('hills', wanted())).rejects.toThrow('could not be downloaded');
   await fs.rm(file);
-  await expect(service.install('hills')).rejects.toThrow('could not be downloaded');
+  await expect(service.install('hills', wanted())).rejects.toThrow('could not be downloaded');
 
   for (const url of ['../../etc/passwd', 'file:///etc/passwd', 'https://example.com/a.orbis']) {
     await publish((value) => {
       const version = value.themes[0]?.versions[0];
       if (version) version.package.url = url;
     });
-    await expect(start().service.install('hills')).rejects.toThrow('could not be downloaded');
+    await expect(start().service.install('hills', wanted())).rejects.toThrow('could not be downloaded');
   }
   expect((await store.installed()).themes).toEqual([]);
 });
@@ -189,13 +212,13 @@ it('works the same over the network, and never leads from there to the disk', as
   try {
     const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}/catalogue.json`;
     const { service, store } = start(address);
-    await service.install('hills');
+    await service.install('hills', wanted());
     expect((await store.installed()).themes).toMatchObject([{ id: 'hills', source: 'catalogue' }]);
     await publish((value) => {
       const version = value.themes[0]?.versions[0];
       if (version) version.package.url = pathToFileURL(path.join(shop, 'catalogue.json')).href;
     });
-    await expect(start(address).service.install('hills')).rejects.toThrow('could not be downloaded');
+    await expect(start(address).service.install('hills', wanted())).rejects.toThrow('could not be downloaded');
   } finally {
     server.close();
   }
@@ -212,7 +235,7 @@ it.each([
   const service = new ThemeCatalogueService(config, store, logger);
   service.onApplicationBootstrap();
   expect(await service.list()).toEqual({ available: false, problem: expect.stringContaining(reason), categories: [], themes: [] });
-  await expect(service.install('hills')).rejects.toThrow('The theme store is off.');
+  await expect(service.install('hills', wanted())).rejects.toThrow('The theme store is off.');
 });
 
 it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow download of %s, and stores nothing meanwhile', async (slow) => {
@@ -231,7 +254,7 @@ it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow do
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { service, store } = start(`http://127.0.0.1:${(server.address() as AddressInfo).port}/catalogue.json`);
   try {
-    const installing = service.install('hills').then(
+    const installing = service.install('hills', wanted()).then(
       () => 'installed',
       (error: Error) => error.message,
     );
@@ -244,7 +267,7 @@ it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow do
     } finally {
       release();
     }
-    const again = service.install('hills');
+    const again = service.install('hills', wanted());
     await vi.waitFor(
       async () => {
         answer();
@@ -299,9 +322,9 @@ it('installs nothing after a reset or with another sign-in than the download beg
     if (String(values[0]).endsWith('.orbis')) (await acquireBackupMaintenance())();
     return readFile(...values);
   }) as never);
-  await expect(service.install('hills')).rejects.toThrow('Orbis was reset or restored meanwhile, so Theme hills was not installed.');
+  await expect(service.install('hills', wanted())).rejects.toThrow('Orbis was reset or restored meanwhile, so Theme hills was not installed.');
   spy.mockRestore();
-  await expect(service.install('hills', () => Promise.reject(new Error('Your sign-in changed.')))).rejects.toThrow('Your sign-in changed.');
+  await expect(service.install('hills', wanted(), () => Promise.reject(new Error('Your sign-in changed.')))).rejects.toThrow('Your sign-in changed.');
   expect((await store.installed()).themes).toEqual([]);
 });
 

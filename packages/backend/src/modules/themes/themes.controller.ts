@@ -46,7 +46,7 @@ function person(request: Request) {
 const isSignedIn = (request: Request) => Boolean(request.user) && request.authMethod !== 'forward-auth';
 const withdrawal = type({ reason: withdrawnSchema.get('reason').or('null') }).onUndeclaredKey('reject');
 
-const wanted = type({ 'version?': versionSchema }).onUndeclaredKey('reject');
+const wanted = type({ version: versionSchema, sha256: SHA256 }).onUndeclaredKey('reject');
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 function verdict(messages: Message[], ok: boolean) {
@@ -189,13 +189,13 @@ export class ThemesController {
   @UseGuards(AuthGuard, ThemeManagerGuard)
   async installFromCatalogue(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const given = wanted(body ?? {});
-    if (given instanceof type.errors) throw new BadRequestException('Choose one of the versions of this theme.');
+    if (given instanceof type.errors) throw new BadRequestException('Review the current version in the theme store before installing it.');
     const before = await this.auth.operatorActionContext(request);
     const confirm = async () => {
       if (!sameJson(before, await this.auth.operatorActionContext(request)))
         throw new ConflictException('Your sign-in changed, so nothing was installed. Try again.');
     };
-    return this.catalogue.install(id, confirm, given.version);
+    return this.catalogue.install(id, given, confirm);
   }
 
   /** For a lost record of withdrawals. Themes stay off until an operator allows each of them again. */

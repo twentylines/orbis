@@ -187,7 +187,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
 
   private version(entry: Entry, release: Release) {
     const { version, date, notes = '', engine = null, package: pack } = release;
-    return { version, date, notes, engine, bytes: pack.bytes, ...this.judge(entry, release) };
+    return { version, date, notes, engine, sha256: pack.sha256, bytes: pack.bytes, ...this.judge(entry, release) };
   }
 
   async list({ search = '', category }: { search?: string; category?: string } = {}) {
@@ -281,18 +281,22 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
     const entry = this.known?.themes.find((theme) => theme.id === id && theme.kind === 'theme');
     const offer = entry && this.offer(entry);
     if (!offer || !('newest' in offer) || compareVersions(offer.newest.version, version) <= 0) return null;
-    return { version: offer.newest.version, notes: offer.newest.notes ?? '' };
+    return { version: offer.newest.version, sha256: offer.newest.package.sha256, notes: offer.newest.notes ?? '' };
   }
 
   /** The download may outlast a reset or the session that asked for it, so `confirm` is asked right before anything is stored. */
-  async install(id: string, confirm: () => Promise<unknown> = async () => undefined, version?: string) {
+  async install(id: string, wanted: { version: string; sha256: string }, confirm: () => Promise<unknown> = async () => undefined) {
     const begun = backupMaintenanceCount();
     const { entry, source } = await this.entry(id);
-    const versions = entry.versions.filter((release) => version === undefined || release.version === version);
-    if (!versions.length) throw new NotFoundException(`The theme store has no version ${version} of ${entry.name}.`);
-    const offer = this.offer({ ...entry, versions });
-    if ('problem' in offer) throw new ConflictException(`${entry.name} cannot be installed. ${offer.problem}`);
-    const { newest } = offer;
+    const checkOffer = () => {
+      const current = this.known?.themes.find((theme) => theme.kind === 'theme' && theme.id === id);
+      const offer = current && this.offer(current);
+      if (offer && 'problem' in offer) throw new ConflictException(`${entry.name} cannot be installed. ${offer.problem}`);
+      if (!offer || offer.newest.version !== wanted.version || offer.newest.package.sha256 !== wanted.sha256)
+        throw new ConflictException('The theme store offer changed. Review the current version before installing it.');
+      return offer.newest;
+    };
+    const newest = checkOffer();
     let bytes: Buffer;
     try {
       bytes = await download(insideStore(source.url, newest.package.url), newest.package.bytes);
@@ -309,6 +313,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       if (backupMaintenanceCount() !== begun)
         throw new ConflictException(`Orbis was reset or restored meanwhile, so ${entry.name} was not installed.`);
       await confirm();
+      checkOffer();
       return this.store.install(files, 'catalogue', { expected: { id, version: newest.version } });
     };
     return this.changing('theme from the store', store).catch((error) => {

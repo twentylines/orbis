@@ -156,7 +156,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
                           void change(
                             `update ${theme.id}`,
                             async () => {
-                              await themeRequests.install(theme.id);
+                              await themeRequests.install(theme.id, theme.update);
                               if (using) await followNow();
                             },
                             `${theme.name} was updated.`,
@@ -200,7 +200,9 @@ export function ThemeStore({ search = '' }: { search?: string }) {
                     <button
                       type="button"
                       disabled={busy !== null}
-                      onClick={() => void change(`install ${theme.id}`, () => themeRequests.install(theme.id), `${theme.name} was installed.`)}
+                      onClick={() =>
+                        void change(`install ${theme.id}`, () => themeRequests.install(theme.id, theme.newest), `${theme.name} was installed.`)
+                      }
                     >
                       {busy === `install ${theme.id}` ? 'Installing…' : 'Install'}
                     </button>
