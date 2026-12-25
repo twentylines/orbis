@@ -102,6 +102,9 @@ export async function loadTheme(
     valueSheet(tokens, asset),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
   ];
+  const sounds = Object.fromEntries(
+    Object.entries(manifest.sounds).flatMap(([event, path]) => (files.assets[path] ? [[event, files.assets[path]]] : [])),
+  );
   const sheets: HTMLStyleElement[] = [];
   const { theme, mode, scheme } = choice;
   return {
@@ -129,6 +132,7 @@ export async function loadTheme(
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages,
+        ...(Object.keys(sounds).length ? { sounds } : {}),
       },
     },
     show() {

@@ -124,7 +124,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   };
 
   const dark = mode === 'dark';
-  const framework = root.dataset.orbisFramework === 'true' || Boolean(root.dataset.orbisTheme);
+  const themed = Boolean(root.dataset.orbisTheme);
   const low = options.lowEffects === true;
   const media = (query: string) => {
     try {
@@ -158,7 +158,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const tint = oled || !customMaterial ? 0 : (numeric('glassTint', 0, 30) ?? 0) / 100;
   const blur = customMaterial ? numeric('glassBlur', 0, 40) : null;
   const themeColour = typeof options.themeColour === 'string' && /^#[a-f0-9]{6}$/i.test(options.themeColour) ? colour(options.themeColour) : null;
-  const materialChanged = framework || solid || opacity !== null || chromeOpacity !== null || tint > 0 || themeColour !== null;
+  const materialChanged = themed || solid || opacity !== null || chromeOpacity !== null || tint > 0 || themeColour !== null;
   const preset =
     themeColour ?? colour((source.getPropertyValue('--desktop-base-preset-tint') || source.getPropertyValue('--desktop-preset-tint')).trim());
   const surface = base('surface');
@@ -188,9 +188,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   if (chromeOpacity !== null) chrome[3] = chromeOpacity / 100;
   const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
   // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
-  const lightInk = !framework || luminance(chromeInk) > 0.4;
-  const defaultChromeOpacity = framework ? (dark ? 0.28 : 0.8) : 0.47;
-  const defaultDockOpacity = framework ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
+  const lightInk = !themed || luminance(chromeInk) > 0.4;
+  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.47;
+  const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
   const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
@@ -201,9 +201,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
     [value, mix(value, preset, 0.08), mix(value, preset, 0.2)].flatMap((background) => backgrounds(background));
   const inkValue = (source.getPropertyValue('--desktop-base-ink') || source.getPropertyValue('--desktop-ink')).trim();
   const sourceInk = themeColour ? colour(next.get('theme-ink') ?? '') : inkValue ? colour(inkValue) : mode === 'dark' ? white : black;
-  const paletteDark = framework ? contrast(white, tintedSurface) >= contrast(black, tintedSurface) : dark;
-  const paneInk = framework ? readable(sourceInk, paneBackgrounds([...tintedSurface.slice(0, 3), 1] as Rgba), paletteDark, 4.5) : sourceInk;
-  if (framework) {
+  const paletteDark = themed ? contrast(white, tintedSurface) >= contrast(black, tintedSurface) : dark;
+  const paneInk = themed ? readable(sourceInk, paneBackgrounds([...tintedSurface.slice(0, 3), 1] as Rgba), paletteDark, 4.5) : sourceInk;
+  if (themed) {
     set('theme-ink', css(paneInk));
     while (tintedSurface[3] < 1 && !paneBackgrounds(tintedSurface).every((background) => contrast(paneInk, background) >= 4.5))
       tintedSurface[3] = Math.min(1, Math.round((tintedSurface[3] + 0.01) * 100) / 100);
@@ -215,7 +215,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   set('home-surface', css(homeSurface));
   // Home apps and widgets share a lighter glass; full pages retain their denser fill.
   const paneSurface =
-    opacity === null && !solid && !framework
+    opacity === null && !solid && !themed
       ? ([...mix([...tintedSurface.slice(0, 3), 1] as Rgba, white, dark ? 0 : 0.45).slice(0, 3), 0.9] as Rgba)
       : ([...tintedSurface] as Rgba);
   while (opacity === null && paneSurface[3] < 1 && !paneBackgrounds(paneSurface).every((background) => contrast(paneInk, background) >= 4.65))
@@ -225,11 +225,11 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeTint = dark ? 0 : tint;
   // Dark navigation is a neutral smoked glass. Keep the palette on its logo,
   // selections and actions rather than washing the entire bar in that colour.
-  if (dark && !framework) {
+  if (dark && !themed) {
     chrome[0] = chrome[1] = chrome[2] = 8;
     set('chrome-rgb', '8, 8, 8');
   }
-  const guardedGlass = !solid && (!framework || chromeOpacity !== null || dark);
+  const guardedGlass = !solid && (!themed || chromeOpacity !== null || dark);
   const chromePaint: Rgba = guardedGlass ? [chrome[0], chrome[1], chrome[2], 1] : chrome;
   const tintedPaint = mix(chromePaint, preset, chromeTint);
   const darkChrome = dark && !oled;
@@ -272,7 +272,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const dockPaint: Rgba = [tintedChrome[0], tintedChrome[1], tintedChrome[2], dockAlpha];
   // Anchor contrast at one opacity. Recomputing it from each slider value
   // would darken the backdrop as the user makes the dock more transparent.
-  const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], framework ? defaultDockOpacity : 0.6]);
+  const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], themed ? defaultDockOpacity : 0.6]);
   if (dockAlpha === 1) set('dock-filter', 'none');
   if (dockAlpha < 1 && dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
   if (brightness < 1) {
@@ -282,9 +282,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeBackgrounds = controlBackgrounds(tintedChrome, brightness, highlight);
   // Popups need their own glass: navigation's brightness guard erases
   // backdrop detail, and Bar and Dock controls should not disable menu blur.
-  const menuTint = dark && !framework ? mix(tintedSurface, black, 0.55) : tintedSurface;
+  const menuTint = dark && !themed ? mix(tintedSurface, black, 0.55) : tintedSurface;
   const menuSurface = [...menuTint.slice(0, 3), solid ? 1 : Math.max(0.74, Math.min(0.78, tintedSurface[3]))] as Rgba;
-  if (framework) {
+  if (themed) {
     while (menuSurface[3] < 1 && !paneBackgrounds(menuSurface).every((background) => contrast(paneInk, background) >= 4.5))
       menuSurface[3] = Math.min(1, Math.round((menuSurface[3] + 0.01) * 100) / 100);
   }
@@ -325,7 +325,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const behind = [...paneBackgrounds(tintedSurface), ...paneBackgrounds(paneSurface), ...paneBackgrounds(homeSurface)];
   const foreground = readable(accent ?? base('accent'), behind, paletteDark);
   set('accent', css(foreground));
-  set('focus', css(framework ? readable(base('focus'), behind, paletteDark, 3.1) : foreground));
+  set('focus', css(themed ? readable(base('focus'), behind, paletteDark, 3.1) : foreground));
   set('muted', css(readable(base('muted'), behind, paletteDark)));
   if (materialChanged || paneChanged) {
     for (const name of ['positive', 'negative', 'warning', 'info']) set(name, css(readable(base(name), behind, paletteDark)));

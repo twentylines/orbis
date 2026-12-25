@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { SettingsBackupTransaction } from '../system-backups/settings-backup-transaction';
 
-/** Removes what the retired theme packs stored. Framework themes share the account folder and stay. */
+/** Removes what the retired theme packs stored. What the framework before this one kept stays, because an update that goes back needs it. */
 export async function removeRetiredThemeFiles(dataDir: string) {
   const restore = await SettingsBackupTransaction.active(dataDir);
   // Undoing an interrupted settings restore compares these files with its journal.

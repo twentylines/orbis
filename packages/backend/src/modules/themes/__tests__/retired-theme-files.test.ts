@@ -2,9 +2,9 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { SettingsBackupTransaction } from '../system-backups/settings-backup-transaction';
-import { removeRetiredThemeFiles } from './retired-theme-files';
-import { ThemeFrameworkInstallService } from './theme-framework-install.service';
+import { SettingsBackupTransaction } from '../../system-backups/settings-backup-transaction';
+import { removeRetiredThemeFiles } from '../retired-theme-files';
+import { ThemesModule } from '../themes.module';
 
 let root: string;
 const files = async () => (await fs.readdir(path.join(root, 'state'), { recursive: true })).map(String).sort();
@@ -29,7 +29,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it('removes old theme packs and keeps framework themes and preferences', async () => {
+it('removes old theme packs and keeps what an update that goes back needs', async () => {
   await removeRetiredThemeFiles(root);
   const kept = [
     'desktop',
@@ -64,7 +64,7 @@ it('leaves every file in place while a settings restore still needs them', async
 
 it('never blocks or fails the start', async () => {
   vi.spyOn(SettingsBackupTransaction, 'active').mockRejectedValue(new Error('Unreadable journal'));
-  const service = new ThemeFrameworkInstallService({ get: () => ({ dataDir: root }) } as never, {} as never);
+  const service = new ThemesModule({ get: () => ({ dataDir: root }) } as never, { warn: () => undefined } as never);
   expect(service.onApplicationBootstrap()).toBeUndefined();
   await vi.waitFor(() => expect(SettingsBackupTransaction.active).toHaveBeenCalled());
 });

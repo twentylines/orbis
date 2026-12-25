@@ -1,4 +1,4 @@
-import type { PageName } from '@runtipi/common/schemas/theme/registry';
+import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { useSyncExternalStore } from 'react';
 import type { ColourMode } from '@/desktop/colour-mode';
@@ -19,6 +19,8 @@ export type ThemeOfLook = {
   /** Null is the plain background colour, undefined leaves the wallpaper of the account. */
   wallpaper?: string | null;
   pages: Partial<Record<PageName, PageArrangement>>;
+  /** Where its sounds are. They are only read for an account that wants to hear them. */
+  sounds?: Partial<Record<SoundName, string>>;
 };
 export type Look = {
   id: string;

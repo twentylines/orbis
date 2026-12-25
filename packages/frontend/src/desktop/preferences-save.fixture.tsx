@@ -516,9 +516,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: true,
       workspaceLayout: true,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     layoutCapability = false;
     server = structuredClone(defaultDesktopPreferences);
@@ -528,9 +525,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: false,
       workspaceLayout: false,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     await act(async () => {
       await controls.commit({ serverName: 'Downgraded server' });
@@ -543,9 +537,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: false,
       workspaceLayout: false,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     await act(async () => {
       await controls.commit({ serverName: 'Old server compatible' });
@@ -559,9 +550,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: true,
       workspaceLayout: true,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     const toolbarOrder = ['search', 'mode', 'tasks', 'battery', 'logout', 'connection'] as const;
     const workspace = {

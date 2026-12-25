@@ -187,12 +187,12 @@ const DialogContent = ({
   const opener = useRef<HTMLElement | null>(null);
   const focusFallback = useRef<HTMLElement | null>(null);
   const hasHeader = containsDialogHeader(children);
-  const audible = presentation !== 'anchored' && !('data-theme-sound-preview' in props);
+  const audible = presentation !== 'anchored';
   useLayoutEffect(() => {
     if (!visible || !open || !audible) return;
-    publishThemeSound('dialog.open');
+    publishThemeSound(kind === 'question' ? 'dialog.question' : 'dialog.open');
     return () => publishThemeSound('dialog.close');
-  }, [audible, open, visible]);
+  }, [audible, kind, open, visible]);
   if (!visible) return null;
   return (
     <DialogPortal>

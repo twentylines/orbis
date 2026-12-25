@@ -19,12 +19,14 @@ import { useTabFocus } from '@/desktop/use-tab-focus';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
 import { leavingForGood } from '@/lib/departure';
+import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import type { Look } from '../active-look';
 import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
+import { soundOfChange } from './window-sounds';
 import { followSheets } from './responsive-windows';
 import { takeFirst } from '../first-address';
 import { cameFromReload, createWindowStore } from './window-store';
@@ -143,6 +145,12 @@ function Windows({ look, workspace, windows }: { look: Look; workspace: PageWork
   const area = useAppWindowArea();
   const views = useMemo(() => Object.fromEntries(pageIds.map((page) => [page, categoriesOf(look, page)])) as Record<PageId, CategoryView>, [look]);
   const unsaved = useSyncExternalStore(workspace.subscribe, workspace.unsaved, workspace.unsaved);
+  const heard = useRef(windows);
+  useEffect(() => {
+    const sound = soundOfChange(heard.current, windows);
+    heard.current = windows;
+    if (sound) publishThemeSound(sound);
+  }, [windows]);
   useEffect(() => {
     if (!unsaved) return;
     const hold = (event: BeforeUnloadEvent) => {

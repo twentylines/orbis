@@ -1,7 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useLook } from '@/modules/themes/active-look';
-import { applyFrameworkShellPalette, type FrameworkShellAppearance } from '@/modules/theme-packs/framework-shell-palette';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
@@ -203,8 +202,6 @@ export const readCachedDesktopPreferences = () => readPreferenceCache().preferen
 export type PreferenceContext = {
   preferences: DesktopPreferences;
   resolvedMode: ResolvedColourMode;
-  frameworkAppearanceMode: FrameworkShellAppearance['mode'];
-  setFrameworkAppearance: (appearance: FrameworkShellAppearance | null) => void;
   cacheAvailable: boolean;
   update: (value: Partial<DesktopPreferences>) => void;
   commit: (value: Partial<DesktopPreferences>) => Promise<void>;
@@ -335,25 +332,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const [loadError, setLoadError] = useState(false);
   const [serverReady, setServerReady] = useState(false);
   const [capabilities, setCapabilities] = useState(unavailableWorkspaceCapabilities);
-  const [frameworkState, setFrameworkState] = useState<{ session: object; appearance: FrameworkShellAppearance } | null>(null);
-  const frameworkAppearance = isLoggedIn && frameworkState?.session === sessionEpoch ? frameworkState.appearance : null;
-  const frameworkAppearanceMode =
-    frameworkAppearance?.mode ?? (capabilities.frameworkSelected || capabilities.frameworkDefault ? 'default' : 'inherit');
-  const frameworkPalette = !theme && frameworkAppearance?.mode === 'framework' ? frameworkAppearance.palette : null;
-  const setFrameworkAppearance = useCallback(
-    (appearance: FrameworkShellAppearance | null) => {
-      if (sessionAbortSignal.aborted) return;
-      setFrameworkState((current) => {
-        if (!appearance) return current?.session === sessionEpoch ? null : current;
-        if (current?.session === sessionEpoch && current.appearance.mode === appearance.mode) {
-          if (current.appearance.mode !== 'framework' || (appearance.mode === 'framework' && appearance.palette === current.appearance.palette))
-            return current;
-        }
-        return { session: sessionEpoch, appearance };
-      });
-    },
-    [sessionEpoch, sessionAbortSignal],
-  );
   const capabilityRef = useRef(capabilities);
   const acceptCapabilities = useCallback((header: string | null) => {
     capabilityRef.current = workspaceCapabilities(header);
@@ -382,7 +360,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const presentation =
     presentedWallpaper?.session === sessionEpoch && presentedWallpaper.generation === onboardingGeneration ? presentedWallpaper : null;
   const displayedWallpaperColours = presentation?.colours ?? null;
-  const automaticColours = !theme && !frameworkPalette && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
+  const automaticColours = !theme && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);
@@ -471,29 +449,22 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       root.dataset.desktopWallpaper = displayedWallpaper;
       root.dataset.desktopLocalWallpaper = String(displayed.wallpaperMode === 'custom' && Boolean(displayed.appearance.wallpaperImage));
       root.dataset.orbisAppearanceReady = 'true';
-      applyFrameworkShellPalette(root, null);
-      if (frameworkPalette) applyFrameworkShellPalette(root, frameworkPalette);
       unpaint.current?.();
       unpaint.current = theme?.paint(root);
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
-      applyAppearanceRuntime(
-        theme ? theme.appearance(personal) : frameworkPalette ? { ...personal, themeColour: null, accent: null } : personal,
-        effectiveMode,
-      );
+      applyAppearanceRuntime(theme ? theme.appearance(personal) : personal, effectiveMode);
     };
     transitionAppearance(
       apply,
       // A mode switch blends the whole workspace, including wallpaper-derived colours.
-      appearancePainted.current &&
-        (root.dataset.desktopMode !== effectiveMode || (!automaticColours && !frameworkPalette && root.dataset.orbisFramework !== 'true')),
+      appearancePainted.current && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
       JSON.stringify([
         effectiveMode,
         displayed.preset,
         displayed.appearance,
         displayedWallpaper,
         displayed.wallpaperMode,
-        frameworkPalette,
         automaticColours,
         theme?.identity,
       ]),
@@ -512,17 +483,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     return () => {
       for (const query of queries) query.removeEventListener('change', apply);
     };
-  }, [
-    displayed.appearance,
-    displayed.preset,
-    displayedWallpaper,
-    mode,
-    theme,
-    displayed.wallpaperMode,
-    resolvedMode,
-    frameworkPalette,
-    automaticColours,
-  ]);
+  }, [displayed.appearance, displayed.preset, displayedWallpaper, mode, theme, displayed.wallpaperMode, resolvedMode, automaticColours]);
 
   useEffect(() => {
     if (isLoggedIn && (!initialLoadComplete || loadStateSession !== sessionEpoch)) return;
@@ -870,8 +831,6 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       value={{
         preferences,
         resolvedMode,
-        frameworkAppearanceMode,
-        setFrameworkAppearance,
         cacheAvailable,
         update,
         commit,
