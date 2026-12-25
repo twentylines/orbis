@@ -348,6 +348,34 @@ describe('theme.json', () => {
   });
 });
 
+describe('hover tooltips', () => {
+  const found = (css: string) => checkCss(css).messages.map(({ level, message }) => [level, message]);
+  const refused = [['error', 'Orbis has no hover tooltips.']];
+
+  it.each([':hover', ':focus-visible', ':active', '[open]:hover'])('are refused as words on %s', (state) => {
+    expect(found(`[part="button"]${state}::after { content: "Close" }`)).toEqual(refused);
+    expect(found(`[part="button"]${state}::after { content: "\\43 lose" }`)).toEqual(refused);
+  });
+
+  it('get a warning when words written before only become visible', () => {
+    const words = '[part="button"]::after { content: "Close"; opacity: 0 }';
+    expect(found(`${words} [part="button"]:hover::after { opacity: 1 }`)).toEqual([
+      ['warning', 'If this shows words, it is a hover tooltip. Orbis has no hover tooltips.'],
+    ]);
+    expect(found(words)).toEqual([]);
+  });
+
+  it('are not confused with marks, colours and words that always show', () => {
+    expect(found('[part="button"]:hover::before { content: "» " }')).toEqual([]);
+    expect(found('[part="button"]::before { content: ""; opacity: 0 } [part="button"]:hover::before { opacity: 1 }')).toEqual([]);
+    expect(found('[part="card"]::before { content: "New" } [part="card"]:hover { opacity: .9 }')).toEqual([]);
+  });
+
+  it('are refused as title in a template', () => {
+    expect(checkTemplate('<div title="Close">x</div>', 'page.tasks').messages[0]?.fix).toContain('Orbis has no hover tooltips.');
+  });
+});
+
 describe('a whole folder', () => {
   it('works with five lines', () => {
     expect(folder({ 'theme.json': minimal, 'theme.css': '[part="button"] { border-radius: 0 }' })).toMatchObject({

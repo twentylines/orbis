@@ -57,6 +57,7 @@ export function dropOutline(out: number, width: number, lean: number, speed = 0,
 function createDrop() {
   const root = document.createElement('div');
   root.className = 'orbis-link-drop';
+  root.setAttribute('part', 'link.drop');
   root.setAttribute('aria-hidden', 'true');
   const glass = document.createElement('div');
   const material = document.createElement('div');

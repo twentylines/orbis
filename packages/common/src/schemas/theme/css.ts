@@ -149,6 +149,8 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     keyframes: new Set(),
     fonts: new Set(),
     moving: [],
+    words: false,
+    revealed: [],
     rules: 0,
     variant: 0,
   };
@@ -157,6 +159,9 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
       const tokens = tokenize(source, report);
       collectNames(tokens, context);
       const rules = checkRules(tokens, context, true);
+      if (context.words)
+        for (const place of context.revealed)
+          report(place, `If this shows words, it is a hover tooltip. ${noTooltips}`, 'Show the words all the time, or leave them out.', 'warning');
       const still = context.moving.length
         ? `\n@media (prefers-reduced-motion:reduce){${context.moving.map((rule) => `${rule}{animation:none;transition:none}`).join('')}}`
         : '';
@@ -193,6 +198,10 @@ function familyName(value: readonly Token[]) {
   return value.every(({ type }) => type === 'ident' || type === 'space') ? writeTokens(value).toLowerCase() : '';
 }
 
+const pointedAt = /:(?:hover|active|focus|focus-visible)(?![\w-])[^,]*::(?:before|after)/;
+const reveals = /(?:^|;)(?:opacity:(?!0(?:;|$))|visibility:visible|display:(?!none))/;
+const noTooltips = 'Orbis has no hover tooltips.';
+
 type Context = {
   report: Report;
   api: number;
@@ -207,6 +216,9 @@ type Context = {
   fonts: Set<string>;
   /** Selectors that move, for people who asked for less motion. */
   moving: string[];
+  /** Words written by CSS, and where pointing at something shows such a piece. Together they make a hover tooltip. */
+  words: boolean;
+  revealed: Place[];
   rules: number;
   /** Which of the browsers' own names is being written, for parts that have several. */
   variant: number;
@@ -271,7 +283,14 @@ function checkRules(list: readonly Token[], context: Context, top: boolean): str
       }
       const subjects: string[] = [];
       const selector = checkSelectors(prelude, context, subjects);
-      const declarations = checkDeclarations(body, context, { subjects, rootOnly: selector?.root === true, pseudo: selector?.pseudo === true });
+      const pointed = pointedAt.test(selector?.css ?? '');
+      const declarations = checkDeclarations(body, context, {
+        subjects,
+        rootOnly: selector?.root === true,
+        pseudo: selector?.pseudo === true,
+        pointed,
+      });
+      if (pointed && reveals.test(declarations)) context.revealed.push(place);
       if (selector && declarations) {
         const written = [selector.css];
         for (context.variant = 1; context.variant < variants(prelude, context.api); context.variant++)
@@ -645,7 +664,7 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
   return states[known as keyof typeof states];
 }
 
-type Target = { subjects: readonly string[]; rootOnly: boolean; pseudo: boolean; allowed?: Set<string>; font?: boolean };
+type Target = { subjects: readonly string[]; rootOnly: boolean; pseudo: boolean; pointed?: boolean; allowed?: Set<string>; font?: boolean };
 
 function checkDeclarations(list: Token[], context: Context, target: Target) {
   const { report } = context;
@@ -805,7 +824,7 @@ function checkAsset(token: Token, { report, assets, used }: Context, types: read
   return path;
 }
 
-function checkMeaning(name: string, property: Token, value: Token[], context: Context, { subjects, pseudo }: Target): boolean {
+function checkMeaning(name: string, property: Token, value: Token[], context: Context, { subjects, pseudo, pointed }: Target): boolean {
   const { report } = context;
   const words = value.filter(({ type }) => type === 'ident').map((token) => token.value.toLowerCase());
   const number = value.length === 1 && value[0]?.type === 'number' ? Number(value[0].value) : null;
@@ -822,6 +841,10 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
     if (!pseudo) return fail('content only works on ::before and ::after.', 'Add ::before or ::after to the selector.');
     if (value.some(({ type, value: text }) => type !== 'space' && type !== 'string' && !(type === 'ident' && ['none', 'normal'].includes(text))))
       return fail('content can only hold plain text.', 'Write content: "" and use background for a picture.');
+    if (value.some(({ type, value: text }) => type === 'string' && /[\p{L}\p{N}]/u.test(text))) {
+      if (pointed) return fail(noTooltips, 'Show the words all the time, or leave them out. Screen readers get the name from Orbis.');
+      context.words = true;
+    }
   }
   const essential = pseudo ? undefined : subjects.find((subject) => partInfo(subject)?.essential);
   if (essential) {

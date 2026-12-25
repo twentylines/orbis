@@ -222,7 +222,10 @@ const named = {
     essential: true,
   },
   'menu.separator': { about: 'A line between the entries of a menu.' },
-  tooltip: { about: 'A small explanation beside a control.', selectors: [':is([part~="tooltip"],.react-tooltip)'] },
+  tooltip: {
+    about: 'The values at the pointer in a chart, and the help behind a question mark. Nothing else has one.',
+    selectors: [':is([part~="tooltip"],.react-tooltip)'],
+  },
   notification: {
     about: 'A message that appears by itself.',
     states: levels,
@@ -253,6 +256,7 @@ const named = {
     template: { in: signedIn, control: true, attributes: ['action', 'target'] },
   },
   link: { about: 'A link in text.', essential: true },
+  'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
   field: { about: 'A text field.', states: ['invalid', 'disabled', 'readonly'], essential: true },
   select: { about: 'A box that opens a list of choices.', states: ['open', 'invalid', 'disabled'], essential: true },
   checkbox: { about: 'A tick box.', states: ['checked', 'mixed', 'invalid', 'disabled'], essential: true },
