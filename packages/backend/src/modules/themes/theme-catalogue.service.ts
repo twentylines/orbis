@@ -105,7 +105,6 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
           this.readAt = Date.now();
         },
         (error) => {
-          if (!(error instanceof Busy)) this.readAt = Date.now();
           this.problem = error instanceof StoreProblem ? error.message : unreachable;
           this.logger.warn('The theme catalogue could not be read. The last one stays.', error);
         },

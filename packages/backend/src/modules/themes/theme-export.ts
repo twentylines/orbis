@@ -98,6 +98,8 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
   if (!saved) return { files: await choice(ownerId, noChoice), notes: [] };
   const known = await store.installed();
   if (known.state === 'unknown') return { files: [], notes: [`Themes were not restored. ${known.reason}`] };
+  // Otherwise a theme that comes back would be chosen for people who only had it before it was removed.
+  await store.forgetLeftovers();
   const { state } = saved;
   const pieces = new Map(saved.assets.map(({ id, data }) => [id, data]));
   const all = Buffer.concat(state.pieces.map((id) => pieces.get(id) ?? Buffer.alloc(0)));
