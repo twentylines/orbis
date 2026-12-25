@@ -1,3 +1,4 @@
+import { cancelCurrentDeparture } from '@/lib/departure';
 import { useLayoutEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router';
@@ -22,6 +23,7 @@ export function useLogout() {
   const handleLogout = async () => {
     if (leaving.current) return;
     leaving.current = true;
+    const cancelDeparture = cancelCurrentDeparture();
     publishThemeSound('session.logout');
     toast.dismiss();
     setLoggingOff(true);
@@ -48,6 +50,7 @@ export function useLogout() {
       await navigate(guestDashboard ? '/dashboard' : '/login', { replace: true });
       void startupSession.finish();
     } catch {
+      cancelDeparture();
       exit.cancel();
       rememberLogout(false);
       leaving.current = false;

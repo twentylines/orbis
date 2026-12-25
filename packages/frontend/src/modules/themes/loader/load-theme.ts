@@ -28,8 +28,6 @@ export type LoadedTheme = {
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
-  /** It paints or arranges, so the way back must not depend on it. */
-  guarded: boolean;
   show: () => void;
   hide: () => void;
   dispose: () => void;
@@ -145,7 +143,6 @@ export async function loadTheme(
     choice: { theme, mode, scheme },
     arrangement,
     shape: JSON.stringify([windows, presentation.categories ?? null, text]),
-    guarded: Boolean(files.css.trim()) || Object.keys(templates).length > 0 || String(tokens.light.font ?? '').startsWith('assets/'),
     look: {
       id: manifest.id,
       windows,

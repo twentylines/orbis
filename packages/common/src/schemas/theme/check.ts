@@ -19,6 +19,7 @@ import { checkTemplate, type TemplateNode, type TemplateOptions } from './templa
 import { checkLook, usedSource, widgetNames } from './widget-names.js';
 
 export { widgetNames };
+export const isDocumentation = (path: string) => /^(?:README|LICEN[CS]E)(?:\.(?:md|txt))?$/i.test(path);
 
 export type Files = ReadonlyMap<string, Uint8Array>;
 /**
@@ -90,7 +91,11 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       else assets.add(path);
       continue;
     }
-    if (path === folderFile(kind) || path === `${kind}.css` || /^(?:README|LICEN[CS]E)(?:\.(?:md|txt))?$/i.test(path)) continue;
+    if (isDocumentation(path)) {
+      if (contents.byteLength > limits.textBytes) note(path, `This file is larger than ${limits.textBytes / 1024} KB.`, 'Shorten it.');
+      continue;
+    }
+    if (path === folderFile(kind) || path === `${kind}.css`) continue;
     const template = /^templates\/(.+)\.html$/.exec(path)?.[1];
     const allowed = kind === 'widget' ? ['widget'] : templateNames.filter((name) => name !== 'widget');
     if (kind === 'widget' && path === 'template.html') continue;
@@ -134,13 +139,18 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     return result();
   }
   const older = manifest !== null && manifest.api < here.main;
-  const add = (found: readonly Message[]) => {
-    const errors = found.filter(({ level }) => level === 'error');
-    if (older) leftOut.push(...errors.map(({ message }) => message));
-    messages.push(...(older ? found.map((message) => ({ ...message, level: 'warning' as const })) : found));
-    return older && errors.length > 0;
+  messages.push(...checked.messages);
+  const add = (found: readonly Message[], fallback = true) => {
+    let omitted = false;
+    for (const message of found) {
+      if (older && fallback && message.compatibility) {
+        leftOut.push(message.message);
+        messages.push({ ...message, level: 'warning' });
+        omitted = true;
+      } else messages.push(message);
+    }
+    return omitted;
   };
-  add(checked.messages);
   const api = manifest?.api;
   const used = new Set<string>();
   const missing = (path: string) => {
@@ -152,6 +162,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   if (manifest) {
     manifest.screenshots.forEach(missing);
     if ('sounds' in manifest) {
+      if (manifest.icon) missing(manifest.icon);
       for (const path of Object.values(manifest.sounds)) missing(path);
       for (const path of new Set(Object.values(manifest.icons).flatMap(({ small, large }) => [small, large]))) missing(path);
       for (const path of [manifest.wallpaper, ...manifest.schemes.map(({ wallpaper }) => wallpaper)]) if (path) missing(path);
@@ -179,7 +190,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       data: { ...(names?.data ?? within<{ type: ValueType }>(knownData, name)), ...options.data },
       lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
-    if (add(template.messages)) continue;
+    if (add(template.messages, kind === 'theme')) continue;
     if (templatesToCome.includes(name))
       note(path, 'This Orbis does not show this template yet.', 'The look of Orbis stays there. The rest of the theme works.', 'warning');
     templates[name] = template.nodes;

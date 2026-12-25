@@ -97,7 +97,7 @@ export const AppUserConfigEditors = ({
     take: ({ compose }) => setDockerCompose(compose),
     failed: (error) => showError(error as TranslatableError),
   });
-  useUnsavedWork(edited && !updateMutation.isPending);
+  useUnsavedWork(updateMutation.isPending ? dockerCompose.trimEnd() !== updateMutation.variables.body?.dockerCompose : edited);
 
   const overrides = useAutosavedToggle({
     id: `compose-overrides:${info.urn}`,

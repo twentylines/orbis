@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { MainExceptionFilter } from '@/common/error/exception.filter';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -21,7 +22,8 @@ vi.unmock('node:fs/promises');
 const people = {
   operator: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', dashboardSessionId: 'one' },
   member: { user: { id: 2, username: 'mallory', operator: false }, authMethod: 'session', dashboardSessionId: 'two' },
-  agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session' },
+  agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: [] } },
+  publisher: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: ['publish-themes'] } },
   proxied: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'forward-auth' },
 };
 type Person = keyof typeof people;
@@ -40,6 +42,7 @@ beforeEach(async () => {
     .useMocker((token) => (token === ConfigurationService ? { get: () => ({ dataDir }) } : token === LoggerService ? logger : undefined))
     .compile();
   app = module.createNestApplication<NestExpressApplication>();
+  app.useGlobalFilters(new MainExceptionFilter(app.get(LoggerService)));
   app.setGlobalPrefix('/api');
   app.use((request: Request, _response: Response, next: NextFunction) => {
     Object.assign(request, people[request.headers['x-person'] as Person]);
@@ -65,6 +68,11 @@ const install = (id: string, version?: string) =>
   call('post', '/api/themes', 'operator').attach('package', orbisPackage(id, version), `${id}.orbis`).expect(201);
 
 describe('installing', () => {
+  it('requires the offered version and package hash', async () => {
+    for (const body of [{}, { version: '1.0.0' }, { sha256: 'a'.repeat(64) }])
+      await call('post', '/api/themes/catalogue/hills', 'operator').send(body).expect(400);
+  });
+
   it('takes a package, a zip and a folder', async () => {
     await install('hills');
     await call('post', '/api/themes', 'operator')
@@ -140,6 +148,7 @@ it('installs sent text that still has the list of an older package', async () =>
     .expect(201);
   await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
   await call('post', '/api/themes', 'operator')
+    .query({ replace: (await call('get', '/api/themes', 'operator')).body.themes[0].digest })
     .send({ files: text('1.1.0') })
     .expect(201);
   const { body } = await call('get', '/api/themes/mine', 'operator').expect(200);
@@ -221,7 +230,9 @@ describe('files', () => {
   it('get a new address when the theme changes', async () => {
     await install('hills');
     const before = await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
-    await install('hills', '1.0.1');
+    const replacement = () => call('post', '/api/themes', 'operator').attach('package', orbisPackage('hills', '1.0.1'), 'hills.orbis');
+    const conflict = await replacement().expect(409);
+    await replacement().query({ replace: conflict.body.installed.digest }).expect(201);
     const after = await call('get', '/api/themes/mine', 'operator').expect(200);
     expect(after.body.look.url).not.toBe(before.body.look.url);
     await call('get', before.body.look.url, 'operator').expect(404);
@@ -279,5 +290,159 @@ describe('own sounds', () => {
     await fs.writeFile(path.join(files, 'list.json'), '{"version":1,"sounds":{"window.open":{"digest":"../../mine"}}}');
     expect((await call('get', '/api/themes/sounds', 'member').expect(200)).body).toEqual({ sounds: {} });
     await call('get', '/api/themes/sounds/files/list.json', 'member').expect(404);
+  });
+});
+
+describe('drafts', () => {
+  const texts = (id = 'hills', version = '1.0.0', more: Record<string, string> = {}) => ({
+    'theme.json': folder(id, version).get('theme.json')?.toString() ?? '',
+    'theme.css': folder(id, version).get('theme.css')?.toString() ?? '',
+    ...more,
+  });
+  const save = (person: Person, files: Record<string, string>, replaces?: string) =>
+    call('post', '/api/themes/drafts', person).send({ files, ...(replaces ? { replaces } : {}) });
+
+  it('are looked at by operators only, and installed by a person exactly as they were seen', async () => {
+    const saved = await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    expect(saved.body).toMatchObject({ saved: true, id: 'hills', ok: true, messages: [] });
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toEqual([]);
+
+    const { body: review } = await call('get', '/api/themes/drafts/hills', 'operator').expect(200);
+    expect(review).toMatchObject({ from: 'person', ok: true, installed: null, look: { id: 'hills', version: '1.0.0' } });
+    const look = await call('get', review.look.url, 'operator').expect(200);
+    expect(look.body.manifest.id).toBe('hills');
+    await call('get', look.body.assets['assets/hills.png'], 'operator').expect(200).expect('Content-Type', 'image/png');
+    await call('get', review.look.url, 'member').expect(404);
+    await call('get', review.look.url).expect(401);
+    for (const url of ['/api/themes/drafts', '/api/themes/drafts/hills', '/api/themes/packages/hills?version=draft'])
+      await call('get', url, 'member').expect(403);
+
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.0.1')).expect(200);
+    const late = await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest: review.digest }).expect(409);
+    expect(late.body.message).toContain('changed meanwhile');
+    const digest = (await call('get', '/api/themes/drafts/hills', 'operator')).body.digest;
+    for (const person of ['agent', 'member'] as const) await call('post', '/api/themes/drafts/hills/approve', person).send({ digest }).expect(403);
+    await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest }).expect(201);
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toMatchObject([{ id: 'hills', version: '1.0.1', source: 'file' }]);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toEqual([]);
+    await call('get', '/api/themes/drafts/hills', 'operator').expect(404);
+  });
+
+  it('requires the reviewed installed copy for a replacement by file or draft', async () => {
+    await install('hills');
+    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills' }).expect(200);
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.1.0')).expect(200);
+    const review = async () => (await call('get', '/api/themes/drafts/hills', 'operator')).body;
+    const { digest, installed } = await review();
+    const approve = (replace?: string) => call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest, replace });
+    await approve().expect(409);
+    const file = () => send('/api/themes', 'operator', folder('hills', '2.0.0')).query({ replace: installed.digest });
+    await file().expect(201);
+    await file().expect(409);
+    await approve(installed.digest).expect(409);
+    expect((await call('get', '/api/themes/sign-in')).body.look.version).toBe('2.0.0');
+    await approve((await review()).installed.digest).expect(201);
+  });
+
+  it('can be written by an AI as text, which keeps the pictures and never writes over what a person did', async () => {
+    await install('hills');
+    const { body: first } = await save('agent', texts('hills', '1.1.0')).expect(200);
+    expect(first).toMatchObject({ saved: true, ok: true });
+    const read = await call('get', '/api/themes/packages/hills/files?version=draft', 'agent').expect(200);
+    expect(read.body).toMatchObject({ version: '1.1.0', digest: first.digest, others: [{ name: 'assets/hills.png', bytes: 33 }] });
+    expect(Object.keys(read.body.files)).toEqual(['theme.css', 'theme.json']);
+
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.2.0')).expect(200);
+    const refused = await save('agent', texts('hills', '1.3.0')).expect(409);
+    expect(refused.body.message).toContain('A person is working on a draft of "hills"');
+    await call('delete', '/api/themes/drafts/hills', 'agent').expect(403);
+    const { digest } = (await call('get', '/api/themes/drafts/hills', 'agent').expect(200)).body;
+    await save('agent', texts('hills', '1.3.0'), digest).expect(200);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toMatchObject([{ id: 'hills', version: '1.3.0', from: 'ai' }]);
+    await call('delete', '/api/themes/drafts/hills', 'agent').expect(200);
+    await call('delete', '/api/themes/drafts/hills', 'operator').expect(404);
+    await call('delete', '/api/themes/drafts', 'agent').expect(403);
+  });
+
+  it('keep mistakes that can be corrected, but cannot be installed with them', async () => {
+    const { body } = await save('agent', texts('hills', '1.0.0', { 'theme.css': '* { behavior: url(https://example.com/x) }' })).expect(200);
+    expect(body).toMatchObject({ saved: true, ok: false });
+    expect(body.messages.length).toBeGreaterThan(0);
+    const { body: review } = await call('get', '/api/themes/drafts/hills', 'operator').expect(200);
+    expect(review).toMatchObject({ ok: false, look: null });
+    await call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest: review.digest }).expect(422);
+    expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toHaveLength(1);
+    expect((await save('agent', { 'theme.json': '{' }).expect(200)).body).toMatchObject({ saved: false });
+    const widget = {
+      'widget.json': '{ "api": 1, "id": "clock", "name": "Clock", "version": "1.0.0", "sizes": ["small"] }',
+      'template.html': '<p>hi</p>',
+    };
+    expect((await save('agent', widget).expect(200)).body).toMatchObject({ saved: false, messages: [{ message: 'This is a widget.' }] });
+    await save('agent', texts(), 'something').expect(400);
+  });
+
+  it('come back as the same pack file they went in as, and a damaged list can be cleared', async () => {
+    await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    const response = await call('get', '/api/themes/packages/hills?version=draft', 'operator').buffer().expect(200);
+    expect(response.headers['content-disposition']).toBe('attachment; filename="hills-1.0.0.orbis"');
+    expect(response.body.equals(orbisPackage('hills'))).toBe(true);
+    await call('get', '/api/themes/packages/hills', 'operator').expect(404);
+    await call('get', '/api/themes/packages/hills?version=other', 'operator').expect(400);
+    await install('lake');
+    expect((await call('get', '/api/themes/packages/lake', 'operator').buffer().expect(200)).body.equals(orbisPackage('lake'))).toBe(true);
+
+    await fs.writeFile(path.join(dataDir, 'state/themes/drafts/list.json'), '{');
+    const broken = await call('get', '/api/themes/drafts', 'operator').expect(503);
+    expect(broken.body.message).toContain('An operator can delete all drafts');
+    await call('delete', '/api/themes/drafts', 'operator').expect(200);
+    await send('/api/themes/drafts', 'operator', folder()).expect(200);
+    expect((await call('get', '/api/themes', 'operator')).body.themes).toHaveLength(1);
+  });
+
+  it('can be changed one file at a time, and say which texts a complete version leaves behind', async () => {
+    const page = { 'templates/startup.html': '<scene seconds="1"><p>Hello</p></scene>' };
+    await send('/api/themes', 'operator', folder('hills', '1.0.0', page)).expect(201);
+    const css = '[part="wallpaper"] { opacity: 0.5 }';
+    const onto = { id: 'hills', version: 'installed' };
+    const change = { files: { 'theme.css': css }, onto };
+    expect((await call('post', '/api/themes/check', 'agent').send(change).expect(200)).body.kind).toBe('theme');
+    const { body } = await call('post', '/api/themes/drafts', 'agent').send(change).expect(200);
+    expect(body).toMatchObject({ saved: true, id: 'hills' });
+    expect(body.gone).toBeUndefined();
+    const read = (await call('get', '/api/themes/packages/hills/files?version=draft', 'agent').expect(200)).body;
+    expect(read.files).toMatchObject({ ...page, 'theme.css': css });
+    expect(read.others).toHaveLength(1);
+
+    expect((await save('agent', texts('hills', '1.0.1')).expect(200)).body.gone).toEqual(['templates/startup.html']);
+    await call('post', '/api/themes/drafts', 'agent')
+      .send({ ...change, onto: { id: 'lake', version: 'installed' } })
+      .expect(404);
+    await call('post', '/api/themes/drafts', 'agent')
+      .send({ ...change, onto: { id: '../x', version: 'installed' } })
+      .expect(400);
+  });
+});
+
+describe('publishing', () => {
+  it('is never done by an AI app, which may only ask, and only when a person allowed it', async () => {
+    await install('hills');
+    const digest = 'a'.repeat(64);
+    for (const person of ['agent', 'publisher', 'member'] as const) {
+      await call('post', '/api/themes/publishing/hills', person).send({ digest }).expect(403);
+      await call('post', '/api/themes/publishing/hills/prepare', person).expect(403);
+      await call('post', '/api/themes/publishing/hills/withdraw', person).send({ reason: 'x' }).expect(403);
+      await call('get', '/api/themes/publishing/hills/request', person).expect(403);
+      await call('delete', '/api/themes/publishing/hills/request', person).expect(403);
+    }
+    for (const person of ['agent', 'member', 'operator'] as const) await call('post', '/api/themes/publishing/hills/request', person).expect(403);
+    const refused = await call('post', '/api/themes/publishing/hills/request', 'publisher').expect(409);
+    expect(refused.body.message).toBe('This server has no theme store.');
+    expect((await call('get', '/api/themes/publishing', 'agent').expect(200)).body).toMatchObject({ available: false, waiting: [] });
+  });
+
+  it('has a guide with the names and limits this Orbis knows', async () => {
+    const { body } = await call('get', '/api/themes/reference', 'agent').expect(200);
+    expect(body.reference).toContain('theme.json');
+    expect(body.limits).toMatchObject({ files: 256, oneTextFile: '256 KB' });
   });
 });

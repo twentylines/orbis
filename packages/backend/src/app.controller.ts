@@ -1,12 +1,13 @@
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, ForbiddenException, Get, Header, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Header, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
-import { AppContextDto, UserSettingsBody, UserContextDto } from './app.dto';
+import { AppContextDto, NetworkChangeDto, UpdatedSettingsDto, UserSettingsBody, UserContextDto } from './app.dto';
 import { AppService } from './app.service';
 import { AppsService } from './modules/apps/apps.service';
 import { AuthGuard } from './modules/auth/auth.guard';
 import { MarketplaceService } from './modules/marketplace/marketplace.service';
+import { NetworkSettingsService } from './modules/network-settings/network-settings.service';
 import type { UserDto } from './modules/user/dto/user.dto';
 import { ApiHeader, ApiResponse } from '@nestjs/swagger';
 
@@ -18,6 +19,7 @@ export class AppController {
     private readonly configuration: ConfigurationService,
     private readonly appsService: AppsService,
     private readonly marketplaceService: MarketplaceService,
+    private readonly network: NetworkSettingsService,
   ) {}
 
   @Get('/user-context')
@@ -68,10 +70,20 @@ export class AppController {
 
   @Patch('/user-settings')
   @UseGuards(AuthGuard)
+  @ApiResponse({ type: UpdatedSettingsDto })
   async updateUserSettings(@Req() req: Request, @Body() body: UserSettingsBody) {
     if (req.authMethod !== 'session' || req.user?.operator !== true)
       throw new ForbiddenException('An operator session is required to change server settings.');
-    await this.configuration.setUserSettings(body);
+    return this.network.save(body);
+  }
+
+  /** The page that asks may have an address without a session by now. Only whoever made the change knows its identifier. */
+  @Get('/user-settings/network/:id')
+  @ApiResponse({ type: NetworkChangeDto })
+  async networkChange(@Req() req: Request, @Param('id') id: string) {
+    const change = await this.network.status(id);
+    const reason = req.authMethod === 'session' && req.user?.operator ? change.reason : null;
+    return NetworkChangeDto.parse({ ...change, reason }, { reportOnly: true });
   }
 
   @Patch('/acknowledge-welcome')

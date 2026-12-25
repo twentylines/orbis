@@ -11,12 +11,14 @@ import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template
 import { useThemeScope } from './theme-scope';
 import './page-arrangement.css';
 
-type ModuleNode = Extract<TemplateNode, { type: 'module' }>;
+type Placement = Extract<TemplateNode, { type: 'module' | 'slot' }>;
 
-const find = (nodes: readonly TemplateNode[]): ModuleNode[] =>
-  nodes.flatMap((node) => (node.type === 'module' ? [node] : 'children' in node ? find(node.children) : []));
-const placed = (nodes: readonly ViewNode[]): string[] =>
-  nodes.flatMap((node) => (node.type === 'module' ? [node.name] : 'children' in node ? placed(node.children) : []));
+const placements = (nodes: readonly (TemplateNode | ViewNode)[]): Placement[] =>
+  nodes.flatMap((node) => {
+    if (node.type === 'module' || node.type === 'slot') return [node];
+    if (node.type === 'part' && node.name === 'progress') return [];
+    return 'children' in node ? placements(node.children) : [];
+  });
 
 export function useFormat() {
   const { timeFormat } = useDesktopPreferences().preferences.appearance;
@@ -25,7 +27,7 @@ export function useFormat() {
 
 /** Turns the checked template of a page into its arrangement. `asset` finds the files of the theme. */
 export function createPageArrangement(page: string, nodes: readonly TemplateNode[], asset: TemplateHost['asset']): PageArrangement {
-  const inside = new Set(find(nodes).flatMap(({ name, as }) => (as ? [] : [name])));
+  const inside = new Set(placements(nodes).flatMap((node) => (node.type === 'module' && !node.as ? [node.name] : [])));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
   function View({ modules, current, open }: PageArrangementProps) {
@@ -35,11 +37,12 @@ export function createPageArrangement(page: string, nodes: readonly TemplateNode
     const { press, question } = useTemplateActions();
     const view = resolveTemplate(nodes, scope, format);
     const available = modules.filter((module) => module.available);
-    const there = new Set(placed(view));
+    const drawn = placements(view);
+    const there = new Set(drawn.flatMap((node) => (node.type === 'module' ? [node.name] : [])));
     const rest = available.filter(({ id }) => !there.has(`${page}.${id}`));
     const byName = new Map(available.map((module) => [`${page}.${module.id}`, module]));
     const more = <More key="more" page={page} modules={rest} current={current} open={open} />;
-    const hasSlot = JSON.stringify(view).includes('"type":"slot","name":"more"');
+    const hasSlot = drawn.some((node) => node.type === 'slot' && node.name === 'more');
     useEffect(() => {
       if (!current) return;
       const target = root.current?.querySelector<HTMLElement>(`section[data-module="${CSS.escape(current)}"]`);

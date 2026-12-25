@@ -8,11 +8,13 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { useLook } from '../active-look';
 import { orbisLook, readChoice, type LookAddress, type SentChoice } from '../theme-choice';
 
+type Offer = { version: string; sha256: string };
 export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
   id: string;
   name: string;
   version: string;
   description?: string;
+  digest: string;
   schemes: { id: string; name: string }[];
   licence?: string;
   website?: string;
@@ -22,7 +24,7 @@ export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
   withdrawn: string | null;
   problem: string | null;
   look: LookAddress | null;
-  update: { version: string; notes: string } | null;
+  update: (Offer & { notes: string }) | null;
 };
 export type StoreTheme = {
   id: string;
@@ -31,17 +33,19 @@ export type StoreTheme = {
   licence?: string;
   description?: string;
   installed: string | null;
-  newest: { version: string; date: string; notes: string; bytes: number } | null;
+  newest: (Offer & { date: string; notes: string; bytes: number }) | null;
   problem: string | null;
 };
 type Installed = { manage: boolean; problem: string | null; themes: InstalledTheme[] };
 type Store = { available: boolean; problem: string | null; themes: StoreTheme[] };
 
 /** What the checker found is kept beside the first sentence of it. */
+type Replacement = Pick<InstalledTheme, 'id' | 'name' | 'version' | 'source' | 'digest'>;
 export class ThemeRefused extends Error {
   constructor(
     message: string,
     readonly messages: Message[],
+    readonly installed?: Replacement,
   ) {
     super(message);
   }
@@ -50,9 +54,9 @@ export class ThemeRefused extends Error {
 async function ask<Answer>(path: string, init: RequestInit = {}): Promise<Answer> {
   const response = await dashboardFetch(`/api/themes${path}`, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (response.ok) return (await response.json()) as Answer;
-  const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown } | null;
+  const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown; installed?: Replacement } | null;
   const message = typeof problem?.message === 'string' ? problem.message : 'The server did not answer. Try again.';
-  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : []);
+  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : [], problem?.installed);
 }
 
 const all = ['themes'];
@@ -86,12 +90,20 @@ const send = (method: string, body?: unknown): RequestInit => ({
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 });
 export const themeRequests = {
-  add: (file: File) => {
+  add: (file: File, replace?: string) => {
     const body = new FormData();
     body.append('package', file);
-    return ask<{ theme: { name: string; version: string }; withdrawn?: string }>('', { method: 'POST', body });
+    return ask<{ theme: { name: string; version: string }; withdrawn?: string }>(replace ? `?replace=${encodeURIComponent(replace)}` : '', {
+      method: 'POST',
+      body,
+    });
   },
-  install: (id: string) => ask<unknown>(`/catalogue/${encodeURIComponent(id)}`, send('POST')),
+  approve: (id: string, digest: string, replace?: string) =>
+    ask<unknown>(`/drafts/${encodeURIComponent(id)}/approve`, send('POST', { digest, replace })),
+  install: (id: string, offer: Offer | null) => {
+    if (!offer) throw new ThemeRefused('The offer changed. Review the current version before installing it.', []);
+    return ask<unknown>(`/catalogue/${encodeURIComponent(id)}`, send('POST', { version: offer.version, sha256: offer.sha256 }));
+  },
   allow: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}/withdrawn`, send('PUT', { reason: null })),
   repair: () => ask<unknown>('/repair', send('POST')),
   remove: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}`, send('DELETE')),

@@ -5,7 +5,7 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type Current, ThemeStoreService } from '../theme-store.service';
-import { folder } from './theme-package.fixture';
+import { folder, replacing } from './theme-package.fixture';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -70,7 +70,7 @@ describe('installed themes', () => {
     const store = start();
     await store.install(folder(), 'file');
     await store.choose(7, { theme: 'hills' });
-    await store.install(folder('hills', '1.1.0'), 'file');
+    await store.install(folder('hills', '1.1.0'), 'file', await replacing(store));
     expect((await store.current(7)).look?.version).toBe('1.1.0');
     expect(await fs.readdir(themes('packs'))).toHaveLength(1);
   });
@@ -117,7 +117,7 @@ describe('installed themes', () => {
     expect(await list(store)).toEqual([]);
     for (let at = 0; at < 24; at++) await store.install(folder(`theme-${at}`), 'file');
     await expect(store.install(folder('one-more'), 'file')).rejects.toThrow('This server already has 24 themes.');
-    await store.install(folder('theme-3', '2.0.0'), 'file');
+    await store.install(folder('theme-3', '2.0.0'), 'file', await replacing(store, 'theme-3'));
   }, 60_000);
 
   it('refuses choices that are not there', async () => {
@@ -142,7 +142,7 @@ describe('damaged files', () => {
     await fs.writeFile(themes('packs', name), bytes);
     const after = start();
     expect(await after.current(7)).toMatchObject({ look: null, problem: { name: 'Theme hills', reason: /damaged/ } });
-    await after.install(folder(), 'file');
+    await after.install(folder(), 'file', await replacing(after));
     expect((await after.current(7)).look?.id).toBe('hills');
   });
 
@@ -228,7 +228,7 @@ describe('damaged files', () => {
     await after.repair();
     expect(await after.install(folder('hills'), 'file')).toMatchObject({ withdrawn: expect.stringContaining('Allow this theme again') });
     await after.withdraw('hills', null);
-    await after.install(folder('hills', '2.0.0'), 'file');
+    await after.install(folder('hills', '2.0.0'), 'file', await replacing(after));
     expect((await after.choose(7, { theme: 'hills' })).look?.version).toBe('2.0.0');
   });
 
@@ -259,7 +259,7 @@ describe('damaged files', () => {
     await store.install(folder('hills'), 'file');
     await store.withdraw('hills', 'It hides a button.');
     await store.remove('hills');
-    expect(await store.install(folder('hills', '2.0.0'), 'file')).toMatchObject({ withdrawn: 'It hides a button.' });
+    expect(await store.install(folder('hills', '2.0.0'), 'file', await replacing(store))).toMatchObject({ withdrawn: 'It hides a button.' });
     await expect(store.choose(7, { theme: 'hills' })).rejects.toThrow('It was withdrawn: It hides a button.');
     await store.withdraw('hills', null);
     expect((await store.choose(7, { theme: 'hills' })).look?.version).toBe('2.0.0');
@@ -270,7 +270,9 @@ describe('damaged files', () => {
     await store.install(folder('hills'), 'file');
     await store.choose(7, { theme: 'hills' });
     vi.spyOn(store, 'readPackageFile').mockRejectedValueOnce(new Error('The disk lies.'));
-    await expect(store.install(folder('hills', '2.0.0'), 'file')).rejects.toThrow('could not be stored correctly. Nothing was changed.');
+    await expect(store.install(folder('hills', '2.0.0'), 'file', await replacing(store))).rejects.toThrow(
+      'could not be stored correctly. Nothing was changed.',
+    );
     expect((await start().current(7)).look?.version).toBe('1.0.0');
   });
 });

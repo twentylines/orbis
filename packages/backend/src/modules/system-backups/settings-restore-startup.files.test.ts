@@ -92,7 +92,8 @@ it('keeps an interrupted restore while the disk is full, and takes it back at a 
 
 it('goes on at a later start when taking a restore back takes too long', async () => {
   await interrupted();
-  await finishSettingsRestore(root, 0);
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(AbortSignal.abort());
+  await finishSettingsRestore(root);
   expect((await SettingsBackupTransaction.active(root))?.state.phase).toBe('recovery');
   await finishSettingsRestore(root);
   expect(await fs.readFile(settings(), 'utf8')).toBe('before');

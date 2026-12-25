@@ -31,6 +31,7 @@ export const StoreCatalogue = memo(function StoreCatalogue({
 
   // Appending pages doesn't move the existing rows. Let native grid place them
   // without measuring every card during the user's scroll gesture.
+  const isPending = (app: AppInfoSimple) => Boolean(pendingApps && [app, ...(app.sources ?? [])].some(({ urn }) => pendingApps.has(urn)));
   const tiles = apps.map((app, index) => (
     <div key={app.urn} ref={index === apps.length - 1 ? lastElementRef : null} className="orbis-store-grid-item">
       <CatalogueTile
@@ -38,8 +39,8 @@ export const StoreCatalogue = memo(function StoreCatalogue({
         isLoading={false}
         catalogueRow
         installed={installedApps?.has(app.urn)}
-        pending={pendingApps?.has(app.urn)}
-        quickInstall={canInstall && !installedApps?.has(app.urn) && !pendingApps?.has(app.urn)}
+        pending={isPending(app)}
+        quickInstall={canInstall && !installedApps?.has(app.urn) && !isPending(app)}
         onPrepareInstall={onPrepareInstall}
         onInstall={onInstall ? requestInstall : undefined}
       />
@@ -47,7 +48,7 @@ export const StoreCatalogue = memo(function StoreCatalogue({
   ));
 
   return (
-    <div className="orbis-store-grid" inert={inactive || undefined}>
+    <div part="list" className="orbis-store-grid" inert={inactive || undefined}>
       {tiles}
     </div>
   );

@@ -1,13 +1,15 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
+import { getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { updateUserSettings } from '@/api-client/sdk.gen';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { lazy } from 'react';
 import { type SettingsFormValues, UserSettingsForm } from '../components/user-settings-form/user-settings-form';
 import { UpdateSchedules } from './automatic-updates-settings';
 import { ReleaseChannelSettings } from './release-channel-settings';
+import { followNetworkChange, isNetworkField, originAfter } from '../helpers/network-change';
 import { useGeneralSettingToggles } from '../hooks/use-general-setting-toggles';
 
 const SettingsBundleSettings = lazy(() =>
@@ -25,7 +27,8 @@ type Props = {
 
 export const UserSettingsContainer = ({ initialValues, section = 'general' }: Props) => {
   const showError = useErrorToast();
-  const { refreshAppContext, user } = useAppContext();
+  const queryClient = useQueryClient();
+  const { refreshAppContext, user, userSettings } = useAppContext();
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
   const toggles = useGeneralSettingToggles(section === 'general');
   const updateSettings = useMutation({
@@ -35,16 +38,28 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     retry: false,
     mutationFn: async ({ body, signal }: { body: SettingsFormValues; signal: AbortSignal }) => {
       signal.throwIfAborted();
-      await updateUserSettings({ body, signal, throwOnError: true });
+      const { networkChange, tailnetAddress } = (await updateUserSettings({ body, signal, throwOnError: true })).data;
       signal.throwIfAborted();
+      if (!networkChange) return;
+      const next = await followNetworkChange({
+        id: networkChange,
+        tailnetAddress,
+        moved: (address) => originAfter(window.location, userSettings, { ...userSettings, ...body }, address),
+        signal,
+      });
+      signal.throwIfAborted();
+      if (!next) return;
+      const { pathname, search, hash } = window.location;
+      window.location.assign(next + pathname + search + hash);
     },
-    onError: (e: TranslatableError, { signal }) => {
-      if (!signal.aborted) showError(e);
+    onError: (e: TranslatableError, { body, signal }) => {
+      if (!signal.aborted && !Object.keys(body).every(isNetworkField)) showError(e);
     },
-    onSuccess: (_, { signal }) => {
+    onSuccess: (_, { body, signal }) => {
       if (signal.aborted) return;
       refreshAppContext();
       refreshUserContext();
+      if (body.localDomain) void queryClient.invalidateQueries({ queryKey: getInstalledAppsQueryKey() });
     },
   });
 

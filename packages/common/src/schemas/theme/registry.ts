@@ -108,7 +108,6 @@ export const templatesToCome: readonly TemplateName[] = [
   'question',
   'page.home',
   'page.apps',
-  'page.store',
 ];
 
 /** Templates that only show after signing in, with everything Orbis knows. */
@@ -308,7 +307,10 @@ const named = {
     essential: true,
   },
   'menu.separator': { about: 'A line between the entries of a menu.' },
-  tooltip: { about: 'A small explanation beside a control.', selectors: [':is([part~="tooltip"],.react-tooltip)'] },
+  tooltip: {
+    about: 'The values at the pointer in a chart, and the help behind a question mark. Nothing else has one.',
+    selectors: [':is([part~="tooltip"],.react-tooltip)'],
+  },
   notification: {
     about: 'A message that appears by itself.',
     states: levels,
@@ -341,6 +343,7 @@ const named = {
     template: { in: signedIn, control: true, attributes: ['action', 'target', 'icon', 'label'] },
   },
   link: { about: 'A link in text.', essential: true },
+  'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
   field: { about: 'A text field.', states: ['invalid', 'disabled', 'readonly'], essential: true },
   select: { about: 'A box that opens a list of choices.', states: ['open', 'invalid', 'disabled'], essential: true },
   checkbox: { about: 'A tick box.', states: ['checked', 'mixed', 'invalid', 'disabled'], essential: true },
@@ -366,9 +369,9 @@ const named = {
   'table.head': { about: 'The line with the names of the columns.' },
   'table.sort': { about: 'The name of a column that sorts the table.', states: ['selected'] },
   'table.cell': { about: 'One cell of a table.' },
-  row: { about: 'One row of a table.', states: ['selected', ...status] },
+  row: { about: 'One row of a table.', states: ['selected', 'warning', ...status] },
   list: { about: 'A list of entries.', template: { in: anywhere } },
-  'list.item': { about: 'One entry of a list.', states: ['selected', 'disabled', ...status], pieces: item },
+  'list.item': { about: 'One entry of a list.', states: ['selected', 'disabled', 'warning', ...status], pieces: item },
   empty: { about: 'Shown when there is nothing to list.' },
   facts: { about: 'Names with their values, such as version and author.', pieces: ['name', 'value'] },
   status: {
@@ -405,7 +408,7 @@ const named = {
   'side.group': { about: 'One box in the side column.', states: ['open'], pieces: ['title', 'body'] },
   'side.link': { about: 'One task or place in the side column.', pieces: ['icon', 'label'] },
   category: { about: 'One category of a page as a card, line or icon.', states: ['selected', 'disabled'], pieces: item, essential: true },
-  app: { about: 'One app as a card, line or icon.', states: ['selected', ...status], pieces: item, essential: true },
+  app: { about: 'One app as a card, line or icon.', states: ['selected', 'warning', ...status], pieces: item, essential: true },
   section: { about: 'A titled part of a page.', pieces: ['title'] },
   card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['title'], template: { in: anywhere } },
 
@@ -552,6 +555,7 @@ type Module = { kind: ModuleKind; page?: PageName; label: string; about: string 
 const settings = (label: string, about: string) => ({ kind: 'collection', page: 'settings', label, about }) as const;
 const home = (label: string, about: string) => ({ kind: 'collection', page: 'home', label, about }) as const;
 const monitor = (label: string, about: string) => ({ kind: 'collection', page: 'monitor', label, about }) as const;
+const store = (label: string, about = 'Apps of this kind, with search.') => ({ kind: 'collection', page: 'store', label, about }) as const;
 const updates = (label: string, about: string) => ({ kind: 'collection', page: 'updates', label, about }) as const;
 const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
 
@@ -573,6 +577,23 @@ export const modules = {
   'settings.integrations': settings('Integrations', 'Tailscale, Docker and AI apps.'),
   'settings.logs': settings('Logs', 'Server diagnostics.'),
   'settings.about': settings('About', 'Software and hardware.'),
+  'store.apps': store('Apps', 'All apps, with search, category and source.'),
+  'store.themes': store('Themes', 'Themes to install.'),
+  'store.network': store('Network'),
+  'store.media': store('Media'),
+  'store.development': store('Development'),
+  'store.automation': store('Automation'),
+  'store.social': store('Social'),
+  'store.utilities': store('Utilities'),
+  'store.photography': store('Photography'),
+  'store.security': store('Security'),
+  'store.featured': store('Featured'),
+  'store.books': store('Books'),
+  'store.data': store('Data'),
+  'store.music': store('Music'),
+  'store.finance': store('Finance'),
+  'store.gaming': store('Gaming'),
+  'store.ai': store('AI'),
   'monitor.overview': monitor('Overview', 'The most important readings.'),
   'monitor.usage': monitor('Usage', 'Containers and processes.'),
   'monitor.performance': monitor('Performance', 'Charts over time.'),

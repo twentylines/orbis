@@ -48,7 +48,7 @@ export type DrawnBlock = {
   more?: number;
 };
 /** A template with its values filled in. Conditions and lists are gone, so whoever draws it needs no rules of its own. */
-export type ViewNode =
+export type ViewNode = { key: string } & (
   | { type: 'text'; text: string }
   | { type: 'element'; tag: PlainTag; classes: string[]; children: ViewNode[]; image?: { src: string; alt: string } }
   | {
@@ -62,7 +62,8 @@ export type ViewNode =
       block?: DrawnBlock;
     }
   | { type: 'scene'; seconds?: number; classes: string[]; children: ViewNode[] }
-  | Extract<TemplateNode, { type: 'module' | 'slot' }>;
+  | Extract<TemplateNode, { type: 'module' | 'slot' }>
+);
 
 export const missingValue = '–';
 
@@ -89,14 +90,15 @@ const rowsOf = (scope: TemplateScope, name: string): Row[] =>
   (own(scope.lists, name) ?? []).map((values) => ({ values, types: own(scope.types.lists, name) ?? {} }));
 
 export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateScope, format: FormatValue): ViewNode[] {
-  const walk = (list: readonly TemplateNode[], row?: Row): ViewNode[] => {
+  const walk = (list: readonly TemplateNode[], row?: Row, prefix = ''): ViewNode[] => {
     const { find, write } = reader(scope, format, row);
-    return list.flatMap((node): ViewNode[] => {
+    return list.flatMap((node, index): ViewNode[] => {
+      const key = prefix + index;
       switch (node.type) {
         case 'text':
-          return [{ type: 'text', text: write(node.text) }];
+          return [{ key, type: 'text', text: write(node.text) }];
         case 'element': {
-          const shared = { type: 'element' as const, tag: node.tag, classes: node.classes ?? [] };
+          const shared = { key, type: 'element' as const, tag: node.tag, classes: node.classes ?? [] };
           if (node.tag !== 'img') return [{ ...shared, children: walk(node.children, row) }];
           const field = /^\{(.+)\}$/.exec(node.src ?? '')?.[1];
           const src = field ? find(field) : node.src;
@@ -104,11 +106,12 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
         }
         case 'part': {
           if (node.block || blockParts.has(node.name))
-            return drawBlock(node, reader(scope, format, row), scope, format, (children) => walk(children, row), row);
+            return drawBlock(node, key, reader(scope, format, row), scope, format, (children) => walk(children, row), row);
           const amount = node.value === undefined ? undefined : find(node.value);
           const press = pressOf(node, write, row);
           return [
             {
+              key,
               type: 'part',
               name: node.name,
               classes: node.classes ?? [],
@@ -122,17 +125,19 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
         case 'repeat': {
           const entries = rowsOf(scope, node.items)
             .slice(0, node.limit)
-            .flatMap((entry) => walk(node.children, entry));
-          return node.classes ? [{ type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
+            .flatMap((entry, position) => walk(node.children, entry, `${key}.${position}.`));
+          return node.classes ? [{ key, type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
         }
         case 'if': {
-          const children = holds(node, find(node.data)) === node.not ? [] : walk(node.children, row);
-          return node.classes && children.length ? [{ type: 'element', tag: 'div', classes: node.classes, children }] : children;
+          const children = holds(node, find(node.data)) === node.not ? [] : walk(node.children, row, `${key}.`);
+          return node.classes && children.length ? [{ key, type: 'element', tag: 'div', classes: node.classes, children }] : children;
         }
         case 'scene':
-          return [{ type: 'scene', ...(node.seconds && { seconds: node.seconds }), classes: node.classes ?? [], children: walk(node.children, row) }];
+          return [
+            { key, type: 'scene', ...(node.seconds && { seconds: node.seconds }), classes: node.classes ?? [], children: walk(node.children, row) },
+          ];
         default:
-          return [node];
+          return [{ ...node, key }];
       }
     });
   };
@@ -169,6 +174,7 @@ export function splitValue(value: WidgetValue, type: ValueType, format: FormatVa
 
 function drawBlock(
   node: PartNode,
+  key: string,
   reading: Reader,
   scope: TemplateScope,
   format: FormatValue,
@@ -199,6 +205,7 @@ function drawBlock(
   };
   const part = (more: Partial<Extract<ViewNode, { type: 'part' }>> = {}): ViewNode[] => [
     {
+      key,
       type: 'part',
       name: node.name,
       classes: node.classes ?? [],

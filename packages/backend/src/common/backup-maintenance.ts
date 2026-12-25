@@ -157,7 +157,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     return next();
   // The theme store may answer slowly. What changes because of it passes this gate on its own.
   const asksStore =
-    (request.method === 'GET' && /^\/api\/themes\/catalogue\/?$/.test(pathname)) ||
+    (request.method === 'GET' && /^\/api\/themes\/catalogue(?:\/[a-z0-9-]+(?:\/pictures\/[a-f0-9]+)?)?\/?$/.test(pathname)) ||
     (request.method === 'POST' && /^\/api\/themes\/catalogue\/[a-z0-9-]+\/?$/.test(pathname));
   if (asksStore && !backupMaintenanceActive()) return next();
   // Widgets only read, and what they ask may answer slowly. A backup, an update or a restart never waits for them.

@@ -68,8 +68,45 @@
           }
         },
         "responses": {
-          "200": {
-            "description": ""
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedSettingsDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/api/user-settings/network/{id}": {
+      "get": {
+        "operationId": "appNetworkChange",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkChangeDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -717,6 +754,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SearchAppsDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Marketplace"
+        ]
+      }
+    },
+    "/api/marketplace/apps/{urn}/sources": {
+      "get": {
+        "operationId": "getAppSources",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppSourcesDto"
                 }
               }
             }
@@ -1846,6 +1913,14 @@
             "in": "query",
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "repository",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -5847,6 +5922,76 @@
           }
         }
       },
+      "UpdatedSettingsDto": {
+        "type": "object",
+        "properties": {
+          "networkChange": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkChange",
+          "tailnetAddress"
+        ]
+      },
+      "NetworkChangeDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "complete",
+              "running",
+              "undone"
+            ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "state",
+          "tailnetAddress"
+        ]
+      },
       "LoadDto": {
         "type": "object",
         "properties": {
@@ -6331,6 +6476,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "repository": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -6779,6 +6927,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "repository": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7115,6 +7266,9 @@
                     "type": "null"
                   }
                 ]
+              },
+              "repository": {
+                "type": "string"
               }
             },
             "required": [
@@ -7405,6 +7559,36 @@
                     "requires_auth",
                     "supported"
                   ]
+                },
+                "installed": {
+                  "type": "boolean"
+                },
+                "sources": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "store": {
+                        "type": "string"
+                      },
+                      "urn": {
+                        "type": "string"
+                      },
+                      "installed": {
+                        "type": "boolean"
+                      },
+                      "refusal": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "store",
+                      "urn"
+                    ]
+                  }
+                },
+                "store": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -7437,6 +7621,43 @@
         "required": [
           "data",
           "total"
+        ]
+      },
+      "AppSourcesDto": {
+        "type": "object",
+        "properties": {
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "installed": {
+                  "type": "boolean"
+                },
+                "store": {
+                  "type": "string"
+                },
+                "urn": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "refusal": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "installed",
+                "store",
+                "urn",
+                "version"
+              ]
+            }
+          }
+        },
+        "required": [
+          "sources"
         ]
       },
       "PullDto": {

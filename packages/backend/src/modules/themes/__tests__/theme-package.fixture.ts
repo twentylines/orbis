@@ -1,3 +1,4 @@
+import type { ThemeStoreService } from '../theme-store.service';
 import { crc32, deflateRawSync } from 'node:zlib';
 import { writePackage } from '../theme-files';
 
@@ -57,3 +58,7 @@ export function zip(entries: Entry[]) {
 }
 export const asZip = (files: Map<string, Uint8Array>, more: Entry[] = []) =>
   zip([...[...files].map(([name, data]) => ({ name, data: Buffer.from(data), deflate: true })), ...more]);
+
+export const replacing = async (store: ThemeStoreService, id = 'hills') => ({
+  replace: (await store.installed()).themes.find((theme) => theme.id === id)?.digest,
+});

@@ -4,6 +4,7 @@ import { documentDrafts } from '@/desktop/page-frame';
 import { currentLook, endLookSession, setLook, staysPlain, stayPlain } from '../active-look';
 import type { ThemeChoice } from '../theme-choice';
 import * as loader from './theme-loader';
+import { showWayBack } from './way-back';
 
 const { answers, toastError, dismiss, confirm } = vi.hoisted(() => ({
   dismiss: vi.fn(),
@@ -17,7 +18,7 @@ let keep: boolean | Promise<boolean> = true;
 vi.mock('react-hot-toast', () => ({ default: { error: toastError, dismiss } }));
 vi.mock('@/desktop/confirmation', () => ({ confirmDiscard: confirm }));
 vi.mock('./theme-page', () => ({ createThemePage: () => ({ View: () => null, shows: () => false }) }));
-vi.mock('./way-back', () => ({ showWayBack: () => undefined, hideWayBack: () => undefined, askToKeep: async () => keep }));
+vi.mock('./way-back', () => ({ showWayBack: vi.fn(), hideWayBack: () => undefined, askToKeep: async () => keep }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, init?: RequestInit) => {
     if (init?.method === 'PUT') sent.push({ url, body: JSON.parse(String(init.body)) });
@@ -271,4 +272,58 @@ test('without a session the way back changes only the sign-in page of this tab',
   expect([staysPlain('sign-in'), staysPlain('mine')]).toEqual([true, false]);
   stayPlain('sign-in');
   sessionStorage.clear();
+});
+
+test('even a colour-only theme with unreadable text has an independent way back', async () => {
+  vi.mocked(showWayBack).mockClear();
+  await start(offerTheme('white', { tokens: { ink: '#ffffff', surface: '#ffffff' } }));
+  expect(showWayBack).toHaveBeenCalledOnce();
+});
+
+test('retry asks about work started during the download and releases the refused theme', async () => {
+  const choice = offerTheme('hills');
+  const at = Date.now() - 60_000;
+  localStorage.setItem('orbis-theme-starts', JSON.stringify(['a', 'b'].map((id) => ({ id, look: choice.look.url, at }))));
+  await start(choice);
+  const answer = Promise.withResolvers<Response>();
+  answers.set('/hill.png', () => answer.promise);
+  offerTheme('hills', { wallpaper: 'assets/hill.png', assets: { 'assets/hill.png': '/hill.png' } });
+  confirm.mockResolvedValue(false);
+  take();
+  documentDrafts.add('form');
+  answer.resolve(new Response('picture'));
+  await vi.waitFor(() => expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:1'));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(currentLook()).toBeNull();
+});
+
+test.each([true, false])('keeping a draft prevents trial rollback after Keep = %s', async (save) => {
+  await start(offerTheme('lake'));
+  const decision = Promise.withResolvers<boolean>();
+  keep = decision.promise;
+  answers.set('/api/themes/mine', () => Response.json({ message: 'Not saved.' }, { status: 409 }));
+  const trying = loader.tryLook(offerTheme('windows', { presentation: { pages: 'window' } }));
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('windows'));
+  documentDrafts.add('form');
+  confirm.mockResolvedValue(false);
+  vi.mocked(showWayBack).mockClear();
+  decision.resolve(save);
+  if (save) await expect(trying).rejects.toThrow('Not saved.');
+  else expect(await trying).toBe(false);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(currentLook()?.id).toBe('windows');
+  expect(showWayBack).toHaveBeenCalledOnce();
+});
+
+test('a cancelled trial cannot restore a theme from an ended session', async () => {
+  await start(offerTheme('lake'));
+  const decision = Promise.withResolvers<boolean>();
+  keep = decision.promise;
+  const trying = loader.tryLook(offerTheme('hills'));
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('hills'));
+  endLookSession();
+  loader.hideTheme();
+  decision.resolve(false);
+  expect(await trying).toBe(false);
+  expect(currentLook()).toBeNull();
 });

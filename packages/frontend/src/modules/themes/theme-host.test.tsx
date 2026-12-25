@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { setLook, stayPlain } from './active-look';
+import { setLook, stayPlain, type ThemeOfLook } from './active-look';
 import { ThemeHost } from './theme-host';
 
-const { loader, state } = vi.hoisted(() => ({
+const { loader, state, session } = vi.hoisted(() => ({
   loader: {
     startTheme: vi.fn(async () => undefined),
     hideTheme: vi.fn(),
@@ -11,11 +11,11 @@ const { loader, state } = vi.hoisted(() => ({
     reportFailedStart: vi.fn(),
     finishStart: vi.fn(),
   },
+  session: { isLoggedIn: true, sessionEpoch: {} },
   state: { answer: async (): Promise<Response> => new Response(), asked: [] as string[], ready: [] as boolean[] },
 }));
 vi.mock('./loader/theme-loader', () => loader);
 vi.mock('@/context/user-context', () => {
-  const session = { isLoggedIn: true, sessionEpoch: {} };
   return { useUserContext: () => session };
 });
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { mode: 'dark' } }) }));
@@ -34,6 +34,7 @@ const themed = { ...plain, theme: 'hills', look: { id: 'hills', name: 'Hills', v
 
 beforeEach(() => {
   vi.useFakeTimers();
+  session.isLoggedIn = true;
   state.asked = [];
   state.ready = [];
 });
@@ -92,4 +93,21 @@ test('remembers a theme for the next start, and the safe address asks nothing at
   await pass(60_000);
   expect(screen.getByText('Home')).toBeTruthy();
   expect(state.asked).toEqual([]);
+});
+
+test('a bypassed sign-in clears the personal theme before showing the page', async () => {
+  stayPlain('sign-in');
+  state.answer = async () => Response.json(themed);
+  const view = show();
+  await pass();
+  act(() => setLook({ id: 'hills', windows: false, categories: 'cards', theme: {} as ThemeOfLook }));
+  loader.hideTheme.mockImplementationOnce(() => setLook(null));
+  session.isLoggedIn = false;
+  session.sessionEpoch = {};
+  view.rerender(<ThemeHost>Sign in</ThemeHost>);
+  expect(screen.queryByText('Sign in')).toBeNull();
+  await pass();
+  expect(loader.hideTheme).toHaveBeenCalledOnce();
+  expect(screen.getByText('Sign in')).toBeTruthy();
+  expect(state.asked).toEqual(['/api/themes/mine']);
 });

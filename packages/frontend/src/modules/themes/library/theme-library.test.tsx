@@ -8,7 +8,7 @@ import { ThemeSetting } from './theme-setting';
 import { ThemeStore } from './theme-store';
 
 const { answers, asked, user, tryLook, returnToOrbis } = vi.hoisted(() => ({
-  answers: new Map<string, () => Response>(),
+  answers: new Map<string, (init?: RequestInit) => Response>(),
   asked: [] as string[],
   user: { id: 7, operator: true },
   tryLook: vi.fn(async (_choice: unknown) => true),
@@ -21,12 +21,13 @@ vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url}`;
     asked.push(call);
-    return answers.get(call)?.() ?? Response.json({});
+    return answers.get(call)?.(init) ?? Response.json({});
   },
 }));
 
 const hills: InstalledTheme = {
   id: 'hills',
+  digest: 'a'.repeat(64),
   name: 'Hills',
   version: '1.0.0',
   schemes: [],
@@ -60,6 +61,29 @@ afterEach(() => {
   user.operator = true;
   tryLook.mockReset().mockResolvedValue(true);
   returnToOrbis.mockReset().mockResolvedValue(true);
+});
+
+test.each(['Install', 'Update'])('%s submits the shown package and refreshes a changed offer', async (action) => {
+  const offer = { version: '1.1.0', sha256: 'b'.repeat(64) };
+  const next = { version: '2.0.0', sha256: 'c'.repeat(64) };
+  let shown = offer;
+  let submitted: unknown;
+  answers.set('GET /api/themes', () =>
+    Response.json({ manage: true, themes: action === 'Install' ? [] : [{ ...hills, source: 'catalogue', update: shown }] }),
+  );
+  answers.set('GET /api/themes/catalogue', () =>
+    Response.json({ available: true, themes: [{ id: 'hills', name: 'Hills', installed: action === 'Update' ? '1.0.0' : null, newest: shown }] }),
+  );
+  answers.set('POST /api/themes/catalogue/hills', (init) => {
+    submitted = JSON.parse(String(init?.body));
+    shown = next;
+    return Response.json({ message: 'The offer changed.' }, { status: 409 });
+  });
+  show(<ThemeStore />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
+  expect(await screen.findByText('The offer changed.')).toBeTruthy();
+  expect(submitted).toEqual(offer);
+  expect(await screen.findByText(/Version 2\.0\.0/)).toBeTruthy();
 });
 
 test('a theme that cannot be shown leaves everything as it is and says why', async () => {

@@ -8,6 +8,7 @@ import { AppStoreService } from '../app-stores/app-store.service';
 import { AuthGuard } from '../auth/auth.guard';
 import {
   AllAppStoresDto,
+  AppSourcesDto,
   AppStoreDto,
   CreateAppStoreBodyDto,
   PullDto,
@@ -38,6 +39,13 @@ export class MarketplaceController {
     const res = await this.marketplaceService.searchApps({ search, pageSize: size, cursor, category, storeId });
 
     return SearchAppsDto.parse(res, { reportOnly: true });
+  }
+
+  @Get('apps/:urn/sources')
+  @UseGuards(AuthGuard)
+  @ApiResponse({ type: AppSourcesDto })
+  async getAppSources(@Param('urn') urn: string) {
+    return AppSourcesDto.parse({ sources: await this.marketplaceService.getAppSources(castAppUrn(urn)) }, { reportOnly: true });
   }
 
   @Get('apps/:urn/image')

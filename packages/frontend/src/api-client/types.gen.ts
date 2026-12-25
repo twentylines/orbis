@@ -119,6 +119,18 @@ export type UserSettingsBody = {
     trustedProxyIps?: string;
 };
 
+export type UpdatedSettingsDto = {
+    networkChange: string | null;
+    tailnetAddress: string | null;
+};
+
+export type NetworkChangeDto = {
+    id: string;
+    reason: string | null;
+    state: 'complete' | 'running' | 'undone';
+    tailnetAddress: string | null;
+};
+
 export type LoadDto = {
     cpuLoad: number;
     diskSize: number;
@@ -218,6 +230,7 @@ export type MyAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -306,6 +319,7 @@ export type GuestAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -379,6 +393,7 @@ export type GetAppDto = {
         hasCustomConfig?: boolean;
         latestDockerVersion?: string;
         minTipiVersion?: string | null;
+        repository?: string;
     };
     app?: {
         createdAt: number;
@@ -431,9 +446,27 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
+        installed?: boolean;
+        sources?: Array<{
+            store: string;
+            urn: string;
+            installed?: boolean;
+            refusal?: string;
+        }>;
+        store?: string;
     }>;
     total: number;
     nextCursor?: string | null;
+};
+
+export type AppSourcesDto = {
+    sources: Array<{
+        installed: boolean;
+        store: string;
+        urn: string;
+        version: string;
+        refusal?: string;
+    }>;
 };
 
 export type PullDto = {
@@ -1029,8 +1062,25 @@ export type UpdateUserSettingsData = {
 };
 
 export type UpdateUserSettingsResponses = {
-    200: unknown;
+    default: UpdatedSettingsDto;
 };
+
+export type UpdateUserSettingsResponse = UpdateUserSettingsResponses[keyof UpdateUserSettingsResponses];
+
+export type AppNetworkChangeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/user-settings/network/{id}';
+};
+
+export type AppNetworkChangeResponses = {
+    default: NetworkChangeDto;
+};
+
+export type AppNetworkChangeResponse = AppNetworkChangeResponses[keyof AppNetworkChangeResponses];
 
 export type AcknowledgeWelcomeData = {
     body?: never;
@@ -1425,6 +1475,21 @@ export type SearchAppsResponses = {
 };
 
 export type SearchAppsResponse = SearchAppsResponses[keyof SearchAppsResponses];
+
+export type GetAppSourcesData = {
+    body?: never;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/marketplace/apps/{urn}/sources';
+};
+
+export type GetAppSourcesResponses = {
+    default: AppSourcesDto;
+};
+
+export type GetAppSourcesResponse = GetAppSourcesResponses[keyof GetAppSourcesResponses];
 
 export type GetImageData = {
     body?: never;
@@ -2034,6 +2099,7 @@ export type InstallAppData = {
     };
     query?: {
         requireNew?: boolean;
+        repository?: string;
     };
     url: '/api/app-lifecycle/{urn}/install';
 };

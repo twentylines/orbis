@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { createPrivateKey, X509Certificate } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -87,6 +87,12 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     await service.ensure('tipi.lan');
     expect((await cert('cert.pem')).fingerprint256).toBe(leaf.fingerprint256);
     expect((await cert('ca.pem')).fingerprint256).toBe(root.fingerprint256);
+  });
+
+  it('covers the old name too while the new one is tried', async () => {
+    await service.ensure('tipi.lan');
+    await service.ensure('new.lan', 'tipi.lan');
+    expect((await cert('cert.pem')).subjectAltName).toBe('DNS:new.lan, DNS:*.new.lan, DNS:tipi.lan, DNS:*.tipi.lan');
   });
 
   it('preserves legacy trust without a marker, even when changing domains', async () => {
@@ -201,17 +207,41 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('certificate ready'));
   });
 
-  it('rolls back an interrupted installation, preserving both original pairs', async () => {
-    await service.ensure('tipi.lan');
-    const names = ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'];
-    const originals = await Promise.all(names.map(read));
-    const rename = fs.rename.bind(fs);
-    vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
-      if (String(source).endsWith('/key.pem')) throw new Error('storage failure');
-      return rename(source, destination);
-    });
-    await expect(service.ensure('new.lan')).rejects.toThrow('storage failure');
-    expect(await Promise.all(names.map(read))).toEqual(originals);
+  it('ends with matching pairs of the same root wherever the installation is cut', async () => {
+    const original = await legacy();
+    const start = path.join(dataDir, 'start');
+    await fs.cp(folder, start, { recursive: true });
+    const real = { rename: fs.rename.bind(fs), copyFile: fs.copyFile.bind(fs), rm: fs.rm.bind(fs) };
+    let cuts = 0;
+    for (let finished = false; !finished; cuts++) {
+      await real.rm(folder, { recursive: true });
+      await fs.cp(start, folder, { recursive: true });
+      let left = cuts;
+      const cut =
+        <A extends unknown[], R>(work: (...args: A) => Promise<R>) =>
+        async (...args: A) => {
+          if (left-- <= 0) throw new Error('power cut');
+          return work(...args);
+        };
+      const spies = [
+        vi.spyOn(fs, 'rename').mockImplementation(cut(real.rename)),
+        vi.spyOn(fs, 'copyFile').mockImplementation(cut(real.copyFile)),
+        vi.spyOn(fs, 'rm').mockImplementation(cut(real.rm)),
+      ];
+      finished = await service.ensure('new.lan', 'old.lan').then(
+        () => true,
+        () => false,
+      );
+      for (const spy of spies) spy.mockRestore();
+      await service.ensure('new.lan');
+      expect(await read('ca.pem')).toBe(original);
+      expect((await cert('cert.pem')).checkPrivateKey(createPrivateKey(await read('key.pem')))).toBe(true);
+      expect((await cert('ca.pem')).checkPrivateKey(createPrivateKey(await read('ca-key.pem')))).toBe(true);
+      expect((await cert('cert.pem')).subjectAltName).toContain('DNS:new.lan');
+      expect((await fs.stat(path.join(folder, 'key.pem'))).mode & 0o777).toBe(0o600);
+      expect((await fs.readdir(folder)).filter((name) => name.includes('local-tls'))).toEqual([]);
+    }
+    expect(cuts).toBeGreaterThan(12);
   });
 
   it.each(['ca.pem', 'cert.pem'])('preserves installed material when reading %s fails transiently', async (name) => {
@@ -302,36 +332,66 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('install it on clients'));
   });
 
-  it('blocks retries after failed rollback and retains the trusted recovery material', async () => {
+  const names = ['ca.pem', 'ca-key.pem', 'cert.pem', 'key.pem'];
+  const leftByEarlier = async () => {
+    const stage = path.join(folder, '.local-tls-earlier');
+    await fs.mkdir(stage);
+    for (const name of await fs.readdir(folder))
+      if (names.includes(name)) await fs.copyFile(path.join(folder, name), path.join(stage, `${name}.backup`));
+  };
+  const works = async (root: string) => {
+    expect(await read('ca.pem')).toBe(root);
+    expect((await cert('cert.pem')).checkPrivateKey(createPrivateKey(await read('key.pem')))).toBe(true);
+    expect((await cert('cert.pem')).subjectAltName).toBe('DNS:new.lan, DNS:*.new.lan');
+    expect((await fs.readdir(folder)).filter((name) => name.startsWith('.'))).toEqual([]);
+  };
+
+  it.each([0, 1, 2, 3, 4])('goes on with the same root after an earlier version replaced %i files and was cut off', async (replaced) => {
     const original = await legacy();
-    const key = await read('key.pem');
-    const rename = fs.rename.bind(fs);
+    const later = path.join(dataDir, 'later');
+    await fs.cp(folder, later, { recursive: true });
+    await leftByEarlier();
+    const real = folder;
+    const made = mock<ConfigurationService>();
+    made.get.mockReturnValue({ dataDir: path.join(dataDir, 'made') } as never);
+    await fs.mkdir(path.join(dataDir, 'made', 'traefik'), { recursive: true });
+    await fs.rename(later, path.join(dataDir, 'made', 'traefik', 'tls'));
+    await new LocalTlsService(made, new FilesystemService(logger), logger).ensure('new.lan');
+    for (const name of names.slice(0, replaced)) await fs.copyFile(path.join(dataDir, 'made', 'traefik', 'tls', name), path.join(real, name));
+    await service.ensure('new.lan');
+    await works(original);
+  });
 
-    const renameSpy = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
-      if (String(source).endsWith('/key.pem') || String(source).endsWith('/cert.pem.backup')) {
-        throw new Error('storage failure');
-      }
-      return rename(source, destination);
-    });
+  it('never replaces a root that works by the one an earlier version put aside', async () => {
+    await legacy();
+    await leftByEarlier();
+    for (const name of ['cert.pem', 'key.pem']) await fs.rm(path.join(folder, name));
+    const stage = path.join(folder, '.local-tls-earlier');
+    await fs.rename(stage, path.join(dataDir, 'aside'));
+    await service.ensure('new.lan');
+    const trusted = await read('ca.pem');
+    await fs.rename(path.join(dataDir, 'aside'), stage);
+    await service.ensure('new.lan');
+    await works(trusted);
+    expect(await fs.readdir(path.join(folder, 'kept.local-tls-earlier'))).toEqual(['cert.pem.backup', 'key.pem.backup']);
+  });
 
-    await expect(service.ensure('new.lan')).rejects.toThrow('Local TLS rollback failed');
-    renameSpy.mockRestore();
+  it('brings the root back that an earlier version put aside if none is left that works', async () => {
+    const original = await legacy();
+    await leftByEarlier();
+    for (const name of ['cert.pem', 'key.pem']) await fs.writeFile(path.join(folder, name), '');
+    await service.ensure('new.lan');
+    await works(original);
+  });
 
-    const entries = await fs.readdir(folder);
-    const stageName = entries.find((name) => name.startsWith('.local-tls-'));
-    expect(stageName).toBeDefined();
-    const stage = path.join(folder, stageName as string);
-    const backups = await fs.readdir(stage);
-    const installed = await read('cert.pem');
-
-    await expect(service.ensure('new.lan')).rejects.toThrow(`Unresolved local TLS recovery material in ${stage}`);
-    expect(await fs.readdir(folder)).toEqual(entries);
-    expect(await fs.readdir(stage)).toEqual(backups);
-    expect(await fs.readFile(path.join(stage, 'cert.pem.backup'), 'utf8')).toBe(original);
-    expect(await fs.readFile(path.join(stage, 'key.pem.backup'), 'utf8')).toBe(key);
-    expect(await read('cert.pem')).toBe(installed);
-    expect(await read('key.pem')).toBe(key);
-    await expect(fs.stat(path.join(folder, 'ca.pem'))).rejects.toThrow();
+  it('is not blocked by originals that were only half copied, and deletes none of them', async () => {
+    const original = await legacy();
+    const stage = path.join(folder, '.local-tls-earlier');
+    await fs.mkdir(stage);
+    await fs.writeFile(path.join(stage, 'cert.pem.backup'), original.slice(0, 40));
+    await service.ensure('new.lan');
+    expect(await read('ca.pem')).toBe(original);
+    expect(await fs.readdir(path.join(folder, 'kept.local-tls-earlier'))).toEqual(['cert.pem.backup']);
   });
 
   it('replaces mismatched roots and corrupt leaves with valid material', async () => {

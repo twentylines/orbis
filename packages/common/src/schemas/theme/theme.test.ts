@@ -307,6 +307,43 @@ describe('theme.json', () => {
     expect(checkManifest(source, 'theme').messages.map((entry) => entry.message)).toContain(message);
   });
 
+  it('reads the store page the reference shows', () => {
+    const page = JSON.parse(/## Store page.*\n(\{[\s\S]*?\n\})\n/.exec(referenceText())?.[1] ?? '');
+    // The icon of a widget is not a picture but a name.
+    for (const [kind, icon] of [
+      ['theme', page.icon],
+      ['widget', 'power'],
+    ])
+      expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), sizes: ['small'], ...page, icon }), kind as 'theme')).toMatchObject({
+        manifest: {
+          ...page,
+          icon,
+          screenshots: ['assets/desktop.webp', 'assets/phone.webp'],
+          views: { 'assets/phone.webp': { on: 'phone', mode: 'dark' } },
+        },
+      });
+    expect(checkManifest(JSON.stringify({ ...JSON.parse(minimal), ...page }), 'theme').messages).toEqual([]);
+  });
+
+  it.each([
+    [{ repository: 'http://example.com' }, 'This is not a web address.'],
+    [{ icon: 'https://example.com/a.png' }, 'This is not a file in assets.'],
+    [{ category: 'x'.repeat(41) }, '"category" is longer than 40 characters.'],
+    [{ keywords: 'blue' }, '"keywords" is a list.'],
+    [{ keywords: Array.from({ length: 21 }, (_, index) => `word ${index}`) }, '"keywords" has more than 20 entries.'],
+    [{ screenshots: [{ on: 'phone' }] }, 'This screenshot has no "file".'],
+    [{ screenshots: [{ file: 'assets/a.png', on: 'watch' }] }, 'This is not known in "on".'],
+    [{ screenshots: [{ file: 'assets/a.png', constructor: 'x' }] }, '"constructor" is not known in a screenshot.'],
+  ])('explains a store page with %j', (extra, message) => {
+    const { messages } = checkManifest(JSON.stringify({ ...JSON.parse(minimal), ...extra }), 'theme');
+    expect(messages.map((entry) => entry.message)).toEqual([message]);
+  });
+
+  it('asks for the icon of the store page', () => {
+    const files = new Map([['theme.json', bytes(minimal.replace('{', '{"icon":"assets/icon.png",'))]]);
+    expect(checkFolder(files).messages).toMatchObject([{ message: 'The file "assets/icon.png" is missing.' }]);
+  });
+
   it('reads colour schemes, wallpapers and icons in two sizes', () => {
     const sage = { id: 'sage', name: 'Sage', tokens: { accent: '#75854a' }, wallpaper: 'assets/sage.webp' };
     const source = {
@@ -346,6 +383,40 @@ describe('theme.json', () => {
       messages: [],
       manifest: { presentation: { categories: { settings: 'windows', home: 'icons' } } },
     });
+  });
+});
+
+it.each(['app', 'list.item', 'row', 'status'])('a partly stopped app can be told from a failed one on %s', (part) => {
+  const { messages, css } = checkCss(`[part="${part}"][warning] { color: orange }`);
+  expect(messages).toEqual([]);
+  expect(css).toContain('[data-level="warning"]');
+});
+
+describe('hover tooltips', () => {
+  const found = (css: string) => checkCss(css).messages.map(({ level, message }) => [level, message]);
+  const refused = [['error', 'Orbis has no hover tooltips.']];
+
+  it.each([':hover', ':focus-visible', ':active', '[open]:hover'])('are refused as words on %s', (state) => {
+    expect(found(`[part="button"]${state}::after { content: "Close" }`)).toEqual(refused);
+    expect(found(`[part="button"]${state}::after { content: "\\43 lose" }`)).toEqual(refused);
+  });
+
+  it('get a warning when words written before only become visible', () => {
+    const words = '[part="button"]::after { content: "Close"; opacity: 0 }';
+    expect(found(`${words} [part="button"]:hover::after { opacity: 1 }`)).toEqual([
+      ['warning', 'If this shows words, it is a hover tooltip. Orbis has no hover tooltips.'],
+    ]);
+    expect(found(words)).toEqual([]);
+  });
+
+  it('are not confused with marks, colours and words that always show', () => {
+    expect(found('[part="button"]:hover::before { content: "» " }')).toEqual([]);
+    expect(found('[part="button"]::before { content: ""; opacity: 0 } [part="button"]:hover::before { opacity: 1 }')).toEqual([]);
+    expect(found('[part="card"]::before { content: "New" } [part="card"]:hover { opacity: .9 }')).toEqual([]);
+  });
+
+  it('are refused as title in a template', () => {
+    expect(checkTemplate('<div title="Close">x</div>', 'page.tasks').messages[0]?.fix).toContain('Orbis has no hover tooltips.');
   });
 });
 
@@ -529,4 +600,25 @@ describe('the contract', () => {
     expect(theme({ tokens: { surface: '#e8f0e0' } })).toEqual([]);
     expect(theme({ dark: { surface: '#f0f0f0' } })).toEqual([expect.stringContaining('In dark mode "ink" is hard to read')]);
   });
+});
+
+it('blocks broken manifests, required widget templates and unsafe rules even on a newer engine', () => {
+  const here = { main: 2, minor: 0 };
+  const base = JSON.parse(minimal);
+  for (const files of [
+    { 'theme.json': JSON.stringify({ ...base, version: undefined }) },
+    { 'theme.json': JSON.stringify({ ...base, id: 'orbis' }) },
+    { 'widget.json': JSON.stringify({ ...base, sizes: ['small'], data: [] }), 'template.html': '<p>{gone}</p>' },
+    { 'theme.json': minimal, 'theme.css': '@import "outside.css";' },
+  ]) {
+    const checked = checkFolder(new Map(Object.entries(files).map(([path, text]) => [path, bytes(text)])), { here });
+    expect(checked.fit.state).toBe('blocked');
+  }
+});
+
+it('does not count modules or slots hidden inside a progress bar', () => {
+  for (const child of ['<module name="settings.security"/>', '<slot name="more"/>']) {
+    const { messages } = checkTemplate(`<part name="progress" value="{cpu.percent}"><div>${child}</div></part>${child}`, 'page.settings');
+    expect(messages.map(({ message }) => message)).toEqual(['A progress bar cannot show a module or slot.']);
+  }
 });

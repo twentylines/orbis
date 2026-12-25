@@ -1,4 +1,4 @@
-import { cleanup, render, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { modules as contract } from '@runtipi/common/schemas/theme/registry';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { useState, type ReactNode } from 'react';
@@ -9,7 +9,7 @@ import { settingsModules, SettingsWorkspace } from '@/modules/settings/pages/set
 import { createPageArrangement } from './page-arrangement';
 
 vi.mock('./theme-scope', () => ({
-  useThemeScope: () => ({ types: { values: { 'server.name': 'text' }, lists: {} }, values: { 'server.name': 'Attic' }, lists: {} }),
+  useThemeScope: () => ({ types: { values: { 'server.name': 'text' }, lists: {} }, values: { 'server.name': serverName }, lists: {} }),
 }));
 vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () => ({ press: () => undefined, question: null }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
@@ -29,6 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+let serverName = 'Attic';
 const arrange = (template: string) => {
   const { nodes, messages } = checkTemplate(template, 'page.settings');
   expect(messages).toEqual([]);
@@ -94,7 +95,7 @@ test('a template orders, groups and opens modules, and what it leaves out is und
 test('a module shown inside the page exists once, one that opens gets the page alone', async () => {
   const arrangement = arrange('<module name="settings.about"/><module name="settings.security" as="card"/><slot name="more"/>');
   const view = render(<Settings arrangement={arrangement} />);
-  view.getByRole('button', { name: /^Security/ }).click();
+  fireEvent.click(view.getByRole('button', { name: /^Security/ }));
   await vi.waitFor(() => expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull());
   expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true);
   expect(view.getAllByLabelText('Draft about')).toHaveLength(1);
@@ -104,4 +105,22 @@ test('nothing changes without a template', () => {
   const view = render(<Settings />);
   expect(view.container.querySelector('.settings-index, [data-module], [data-arranged]')).toBeNull();
   expect(view.getByRole('navigation', { name: 'Settings categories' }).className).toBe('settings-sidebar');
+});
+
+test('changing a condition before a group keeps its draft', () => {
+  const arrangement = arrange('<if data="server.name"><p>{server.name}</p></if><div><module name="settings.security"/></div>');
+  const view = render(<Settings arrangement={arrangement} />);
+  const draft = view.getByLabelText('Draft security');
+  serverName = '';
+  view.rerender(<Settings arrangement={arrangement} />);
+  serverName = 'Attic';
+  expect(view.getByLabelText('Draft security')).toBe(draft);
+});
+
+test('opening a category from More mounts only the visible panel', async () => {
+  const view = render(<Settings arrangement={arrange('<module name="settings.about"/>')} />);
+  fireEvent.click(view.getByRole('button', { name: /^Security/ }));
+  await vi.waitFor(() => expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true));
+  expect(view.getAllByLabelText('Draft security')).toHaveLength(1);
+  expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull();
 });

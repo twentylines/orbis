@@ -9,7 +9,9 @@ import type { AppInfo, AppInfoSimple } from '@/types/app.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import type React from 'react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
+import { confirmDiscard } from '@/desktop/confirmation';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
 import { InstallFormButtons } from '../../install-form-buttons/install-form-buttons';
@@ -19,8 +21,10 @@ import { ClusterInstallDialog } from '@/desktop/cluster-install';
 import { useAppContext } from '@/context/app-context';
 import { catalogueInstallAllowed } from '../../../helpers/catalogue-compatibility';
 
+import { storeLabel } from '../../app-source/app-source';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { useReviewedStore } from '@/modules/app/helpers/use-reviewed-store';
 import '../../app-form-confirm.css';
 
 type IProps = {
@@ -28,7 +32,10 @@ type IProps = {
   checking?: boolean;
   onClose: () => void;
   initialValues?: Record<string, unknown>;
+  /** Only an app whose files are missing may be installed over its saved entry. */
   requireNew?: boolean;
+  /** The store repository that this dialog shows, as the server named it. */
+  repository?: string;
 } & (
   | { info: AppInfo; anchor?: never; preview?: never }
   | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
@@ -53,8 +60,10 @@ export const InstallDialog: React.FC<IProps> = (props) => {
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew = true, repository }) => {
   const urn = preview ? preview.urn : info.urn;
+  useReviewedStore(isOpen ? urn : undefined, repository, onClose);
+  const from = storeLabel(preview?.sources?.find((source) => source.urn === urn)?.store);
   const { t } = useTranslation();
   const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
@@ -68,6 +77,14 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
       onClose();
     },
   });
+
+  const [edited, setEdited] = useState(false);
+  const busy = installMutation.isPending;
+  useUnsavedWork(isOpen && edited && !busy);
+  const close = async () => {
+    if (busy) return;
+    if (!edited || (await confirmDiscard('Your installation options will be lost.'))) onClose();
+  };
 
   const normalizeFormValues = (values: FormValues) => {
     return {
@@ -85,7 +102,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
       toast.error('This app is unavailable for installation.');
       return;
     }
-    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), ...(requireNew && { query: { requireNew } }) });
+    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), query: { requireNew, repository } });
   };
   const content = info && (
     <>
@@ -103,6 +120,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
         </Alert>
       )}
       <InstallForm
+        onDirtyChange={setEdited}
         onSubmit={submit}
         formFields={info.form_fields}
         info={info}
@@ -114,15 +132,11 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
   );
 
   if (anchor) {
-    const busy = installMutation.isPending;
-    const close = () => {
-      if (!busy) onClose();
-    };
     return (
       <Dialog
         open={isOpen}
         onOpenChange={(next) => {
-          if (!next) close();
+          if (!next) void close();
         }}
       >
         <AnchoredDialogContent
@@ -139,7 +153,11 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
             <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info?.name ?? preview.name })}</DialogTitle>
           </DialogHeader>
           <DialogDescription>
-            {info ? `${t('APP_DETAILS_VERSION')} ${info.version}` : <span className="orbis-skeleton install-version-placeholder" />}
+            {info ? (
+              `${t('APP_DETAILS_VERSION')} ${info.version}${from ? ` from ${from}` : ''}`
+            ) : (
+              <span className="orbis-skeleton install-version-placeholder" />
+            )}
           </DialogDescription>
           <ActionConfirmationChoices
             cancelLabel={t('APP_ACTION_CANCEL')}
@@ -169,7 +187,12 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
   }
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) void close();
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>

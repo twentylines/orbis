@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useLocation, useRevalidator } from 'react-router';
+import { useUnreadableAddress } from '@/modules/settings/helpers/network-change';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { type CoreOperationProgress, observeCoreOperationProgress, readCoreOperationProgress } from '@/desktop/core-operation-progress';
@@ -724,6 +725,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
+  const unreadable = useUnreadableAddress();
+  const newAddress = held && !core && !pendingPreparation ? unreadable : null;
   const overdue = useOverdue(reconnecting || Boolean(checkingSubmission), followingUpdate ? updatePatience : outagePatience);
   const download =
     (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
@@ -777,6 +780,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     progressDetail = core ? undefined : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
   }
   if (overdue) progressDetail = 'This is taking longer than usual.';
+  if (newAddress) {
+    progressDetail = `This page cannot reach ${newAddress} yet. Open it yourself.`;
+    if (newAddress.startsWith('https:')) progressDetail += ' If your browser warns about the certificate, accept it there.';
+  }
   const title =
     restoration?.title ??
     (kind !== 'restore' && core
@@ -876,7 +883,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           server.stage === 'restarting' || (core && ['starting', 'checking', 'ready', 'returned'].includes(core.phase)) ? 'restart' : 'progress'
         }
         actions={
-          refused && resumedSubmission ? (
+          newAddress ? (
+            <Button asChild>
+              <a href={newAddress} target="_blank" rel="noreferrer">
+                Open new address
+              </a>
+            </Button>
+          ) : refused && resumedSubmission ? (
             <Button
               onClick={() => {
                 forgetSubmittedCoreUpdate(resumedSubmission.id);

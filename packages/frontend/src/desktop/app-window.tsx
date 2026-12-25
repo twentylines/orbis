@@ -15,6 +15,7 @@ import {
   IconX,
 } from '@tabler/icons-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -53,7 +54,28 @@ import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
 
-const WindowSettings = lazy(() => import('./app-window-settings'));
+const loadSettings = () => import('./app-window-settings');
+const InitialSettings = lazy(loadSettings);
+
+export function WindowSettings(props: React.ComponentProps<typeof InitialSettings>) {
+  const [Settings, setSettings] = useState(() => InitialSettings);
+  return (
+    <ErrorBoundary
+      onReset={() => setSettings(() => lazy(loadSettings))}
+      fallbackRender={({ resetErrorBoundary }) => (
+        <div role="alert">
+          <p>App settings could not be loaded.</p>
+          <Button onClick={resetErrorBoundary}>Retry</Button>
+        </div>
+      )}
+    >
+      <Suspense fallback={<output>Loading app settings…</output>}>
+        <Settings {...props} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+}
+
 const edges: ResizeEdge[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
 const edgeNames = { n: 'top', ne: 'top right', e: 'right', se: 'bottom right', s: 'bottom', sw: 'bottom left', w: 'left', nw: 'top left' };
 const rectStyle = (box: DesktopWindowBounds) => ({ left: box.x, top: box.y, width: box.width, height: box.height });
@@ -636,9 +658,7 @@ export function AppWindow({
                   <IconX size={19} aria-hidden="true" />
                 </Button>
               </header>
-              <Suspense fallback={<output>Loading app settings…</output>}>
-                <WindowSettings request={request} onSaved={closeSettings} saveTarget={settingsSaveTarget} />
-              </Suspense>
+              <WindowSettings request={request} onSaved={closeSettings} saveTarget={settingsSaveTarget} />
             </section>
           ) : null}
         </div>

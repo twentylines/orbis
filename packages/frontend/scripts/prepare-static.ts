@@ -4,11 +4,13 @@ import { buildPreloadScript, collectPreloadAssets, injectPreloadHead, parseRoute
 
 // Only the page itself and public content-hashed bundles get sidecars. Never compress API responses.
 const root = 'dist/client';
-const named = await Promise.all([...new Bun.Glob('assets/manifest-*.js').scanSync(root)].map((path) => Bun.file(`${root}/${path}`).text()));
-// A module of our own can be called manifest too.
-const [routes, another] = named.filter((text) => text.startsWith('window.__reactRouterManifest='));
-if (!routes || another) throw new Error('Expected one route manifest.');
-const manifest = parseRouteManifest(routes);
+const named = await Array.fromAsync(new Bun.Glob('assets/manifest-*.js').scan(root));
+// A module of our own can have the same name.
+const manifests = (await Promise.all(named.map((name) => Bun.file(`${root}/${name}`).text()))).filter((text) =>
+  text.startsWith('window.__reactRouterManifest='),
+);
+if (manifests.length !== 1 || !manifests[0]) throw new Error('Expected one route manifest.');
+const manifest = parseRouteManifest(manifests[0]);
 const page = await Bun.file(`${root}/index.html`).text();
 const { shell, apps } = collectPreloadAssets(manifest, page);
 await Bun.write(`${root}/index.html`, injectPreloadHead(page, buildPreloadScript(shell, apps)));

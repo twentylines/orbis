@@ -20,7 +20,7 @@ import { digestOf, WidgetLibraryService } from '../widgets/widget-library.servic
 import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { canonicalJson, sha256Hex } from '@/common/values';
-import { folder } from '../themes/__tests__/theme-package.fixture';
+import { folder, replacing } from '../themes/__tests__/theme-package.fixture';
 import { writePackage } from '../themes/theme-files';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { exportSettingsBundle } from './settings-backup-format';
@@ -364,7 +364,7 @@ it('restores installed themes with the choices of this account and the sign-in s
   await backup();
   await themes.remove('hills');
   await themes.remove('lake');
-  await themes.install(folder('sea', '2.0.0'), 'file');
+  await themes.install(folder('sea', '2.0.0'), 'file', await replacing(themes, 'sea'));
   await themes.install(folder('extra'), 'file');
   await themes.choose(7, { theme: 'extra' });
   await themes.choose(9, { theme: 'sea' });
@@ -423,14 +423,29 @@ it('restores a list that got damaged meanwhile without losing the themes of this
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['hills', 'own']);
 });
 
+it('brings a theme back only for the people who chose it, not for those who had it before it was removed', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  // A removal that a power cut interrupted leaves this behind.
+  const left = path.join(root, 'state/themes/accounts/8.json');
+  await fs.writeFile(left, '{"theme":"hills","mode":null,"scheme":null}', { mode: 0o600 });
+  await restoreThemes();
+  expect((await themes.current(7)).look?.id).toBe('hills');
+  expect((await themes.current(8)).look).toBeNull();
+  await expect(fs.stat(left)).rejects.toThrow('ENOENT');
+});
+
 it('never replaces a theme that was worked on here, and says so', async () => {
   await themes.install(folder('hills'), 'file');
   await themes.choose(7, { theme: 'hills' });
   await backup();
   const own = folder('hills', '1.0.0', { 'theme.css': '[part="wallpaper"] { opacity: 0.5 }' });
-  await themes.install(own, 'file');
+  await themes.install(own, 'file', await replacing(themes));
   expect((await restoreThemes())?.notes).toEqual([
     'Theme hills 1.0.0 was left out. Version 1.0.0, which was installed here from a file, stays. Remove it and restore again to get the one from the backup.',
+    expect.stringContaining('your account stayed the same'),
   ]);
   await themes.install(folder('lake'), 'file');
   const digest = sha256Hex(writePackage(own).bytes);
@@ -523,7 +538,10 @@ it('leaves out a theme that this Orbis would not install, and restores the rest'
   await backup();
   await themes.remove('hills');
   await themes.remove('lake');
-  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./)]);
+  expect((await restoreThemes())?.notes).toEqual([
+    expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./),
+    expect.stringContaining('sign-in stayed the same'),
+  ]);
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['lake']);
   expect((await themes.current(7)).look?.id).toBe('lake');
   expect(await themes.current('sign-in')).toMatchObject({ theme: null, look: null });

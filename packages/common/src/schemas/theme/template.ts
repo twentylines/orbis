@@ -90,6 +90,7 @@ type Open = {
   children: TemplateNode[];
   finish: (children: TemplateNode[]) => TemplateNode | null;
   control: boolean;
+  progress?: boolean;
   repeat?: string;
   seconds?: number;
   nodes: number;
@@ -273,6 +274,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           : near
             ? `Did you mean {${near}}?`
             : 'See the list of values in the reference.',
+      list || valueInfo(value) ? 'error' : 'compatibility',
     );
     return null;
   };
@@ -463,9 +465,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           `<${tag.name}${part ? ` name="${part}"` : ''}> has no attribute "${attribute.name}".`,
           attribute.name === 'style'
             ? 'Give it a class and write the rule in the css file.'
-            : attribute.name.startsWith('on')
-              ? 'Templates cannot run code. Use action="..." on a button.'
-              : `It knows ${allowed.join(', ')}.`,
+            : attribute.name === 'title'
+              ? 'Orbis has no hover tooltips. Write the words into the element, or into alt of its picture.'
+              : attribute.name.startsWith('on')
+                ? 'Templates cannot run code. Use action="..." on a button.'
+                : `It knows ${allowed.join(', ')}.`,
         );
     }
     const classList = (given.get('class')?.value ?? '').split(/\s+/).filter(Boolean);
@@ -495,6 +499,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           written ?? tag,
           part ? `There is no part called "${part}".` : '<part> needs a name.',
           near ? `Did you mean "${near}"?` : 'Write <part name="button">.',
+          part ? 'compatibility' : 'error',
         );
         return null;
       }
@@ -590,6 +595,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       value ??= shown;
       return {
         control: Boolean(partRules.control),
+        progress: part === 'progress',
         finish: (children) => ({
           type: 'part',
           name: part as PartName,
@@ -601,6 +607,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           children,
         }),
       };
+    }
+
+    if ((tag.name === 'module' || tag.name === 'slot') && stack.some(({ progress }) => progress)) {
+      report(tag, 'A progress bar cannot show a module or slot.', 'Move it outside the progress bar.');
+      return null;
     }
 
     if (tag.name === 'module') {
@@ -616,6 +627,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           written ?? tag,
           module ? `There is no module called "${module}".` : '<module> needs a name.',
           near ? `Did you mean "${near}"?` : 'See the list of modules in the reference.',
+          module ? 'compatibility' : 'error',
         );
         return null;
       }

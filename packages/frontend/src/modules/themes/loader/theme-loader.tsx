@@ -35,7 +35,7 @@ let waiting = new AbortController();
 const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
 function guard() {
-  if (shown?.guarded) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, toOrbis: () => void returnToOrbis() });
+  if (shown) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, toOrbis: () => void returnToOrbis() });
   else hideWayBack();
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */
@@ -92,11 +92,15 @@ function offer(message: string, label: string, take: (wanted: AbortSignal) => Pr
     },
   });
 }
-const offerLook = (choice: Named, message: string, label: string) =>
+const offerLook = (choice: Named, message: string, label: string, retry = false) =>
   offer(message, label, async (wanted) => {
     try {
       const next = await load(choice, AbortSignal.any([wanted, AbortSignal.timeout(20_000)]));
-      if (!(await mayLeaveDocument()) || wanted.aborted) return next.dispose();
+      if (wanted.aborted || !(await mayLeaveDocument()) || wanted.aborted) return next.dispose();
+      if (retry) {
+        forgiveStarts(choice.look.url);
+        finish = recordStart(choice.look.url);
+      }
       forget(put(next));
     } catch (error) {
       if (!wanted.aborted) tell(`${choice.look.name} could not be shown. ${reasonOf(error)}`);
@@ -120,11 +124,7 @@ export async function startTheme(
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) return guard();
   if (keepsFailing(look.url)) {
     forget(put(undefined));
-    return offer(`Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', async (wanted) => {
-      if (!(await mayLeaveDocument()) || wanted.aborted) return;
-      forgiveStarts(look.url);
-      await startTheme(choice, { who, signal: AbortSignal.any([wanted, AbortSignal.timeout(20_000)]), late: () => false }).catch(reportFailedStart);
-    });
+    return offerLook(named, `Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', true);
   }
   const finished = recordStart(look.url);
   const wanted = whileWanted(signal);
@@ -215,7 +215,7 @@ export async function returnToOrbis() {
 }
 
 /**
- * Tries a look and keeps it only when somebody says so. It is loaded completely first; whatever fails, the look before stays and
+ * Tries a look and keeps it only when somebody says so. It is loaded completely first; if saving fails, restoration waits for edits and
  * the reason is thrown. Answers whether it was kept.
  */
 export async function tryLook(choice: Named | (SentChoice & { look: null })): Promise<boolean> {
@@ -229,11 +229,17 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
     const next = choice.look
       ? await load({ ...choice, look: choice.look }, AbortSignal.any([running.signal, session, AbortSignal.timeout(30_000)]), true)
       : undefined;
-    if (!(await mayLeaveDocument()) || session.aborted) {
+    if (!(await mayLeaveDocument()) || session.aborted || running.signal.aborted) {
       next?.dispose();
       return false;
     }
-    const restore = () => {
+    const restore = async () => {
+      const active = () => !session.aborted && shown === next;
+      if (!active() || !(await mayLeaveDocument()) || !active()) {
+        forget(before);
+        if (active()) guard();
+        return;
+      }
       put(before);
       if (!before) setLook(plainBefore);
       forget(next);
@@ -247,18 +253,19 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
         signal: AbortSignal.any([running.signal, session]),
       });
       if (!kept) {
-        restore();
+        await restore();
         return false;
       }
     }
     try {
       await sendChoice(choice);
     } catch (error) {
-      restore();
+      await restore();
       throw error;
     }
-    stayPlain(false);
     forget(before);
+    if (session.aborted) return false;
+    stayPlain(false);
     if (shown === next) guard();
     return true;
   } finally {

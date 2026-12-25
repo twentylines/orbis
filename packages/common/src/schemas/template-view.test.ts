@@ -46,8 +46,10 @@ describe('a template with its values', () => {
 
   it('shows what a server sends as text, and nothing it could name by accident', () => {
     const nodes = resolveTemplate(compile('<p>{widget.size}</p>').nodes, scope({ 'widget.size': '<img src=x onerror=alert(1)>' }), format);
-    expect(nodes).toEqual([{ type: 'element', tag: 'p', classes: [], children: [{ type: 'text', text: '<img src=x onerror=alert(1)>' }] }]);
-    expect(resolveTemplate([{ type: 'text', text: [{ value: 'constructor' }] }], scope({}), format)).toEqual([{ type: 'text', text: '–' }]);
+    expect(nodes).toEqual([
+      { key: '0', type: 'element', tag: 'p', classes: [], children: [{ key: '0', type: 'text', text: '<img src=x onerror=alert(1)>' }] },
+    ]);
+    expect(resolveTemplate([{ type: 'text', text: [{ value: 'constructor' }] }], scope({}), format)).toEqual([{ key: '0', type: 'text', text: '–' }]);
   });
 
   it('keeps a bar between nothing and full', () => {

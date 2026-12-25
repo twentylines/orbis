@@ -82,6 +82,8 @@ A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks
 ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses var(--own-name).']])}
 At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform and opacity and end within ${limits.animationSeconds} seconds;
 only progress and startup may repeat without end. No !important, @import, nesting or position: fixed.
+No hover tooltips: no title="...", and no words that appear when something is pointed at. Show the words, or give the picture alt="...", which names it for
+screen readers. Charts still show their values at the pointer.
 
 ## Templates
 Files: ${templateNames
@@ -136,6 +138,22 @@ ${table(
       .join(' ')}.`,
   ]),
 )}
+
+## Store page (theme.json or widget.json, all optional)
+{
+  "author": { "name": "Your name", "url": "https://example.com" },
+  "licence": "CC0-1.0",
+  "description": "One or two sentences.",
+  "website": "https://example.com",
+  "repository": "https://example.com/blue-hills",
+  "icon": "assets/icon.png",
+  "category": "Calm",
+  "keywords": ["blue", "landscape"],
+  "screenshots": ["assets/desktop.webp", { "file": "assets/phone.webp", "on": "phone", "mode": "dark" }],
+  "changes": [{ "version": "1.0.0", "date": "2026-12-25", "notes": "First version." }]
+}
+In widget.json "icon" is a name such as "disk", not a picture. Icons are listed under "Blocks of a widget".
+README.md is the long description. Orbis counts screens, sounds, icons and colour schemes itself.
 
 ## A widget
 widget.json

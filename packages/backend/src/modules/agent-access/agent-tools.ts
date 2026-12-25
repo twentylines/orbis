@@ -4,6 +4,8 @@ import { isRecord } from '@/common/values';
 import type { AppUrn } from '@runtipi/common/types';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
+import type { AgentRight } from './agent-tickets';
+import { themeTools } from './theme-tools';
 import { HIDDEN, hideSecretLines, hideSecretSettings, restoreSecretLines } from './agent-secrets';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
@@ -15,8 +17,10 @@ type Context = {
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
-type Tool = {
+export type Tool = {
   access: AgentAccess;
+  /** What a person has to allow for one app besides its access. */
+  right?: AgentRight;
   title: string;
   description: string;
   input?: ToolInput;
@@ -160,6 +164,7 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...summary(found),
         installed: Boolean(found.app),
+        repository: found.metadata.repository,
         ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
         fields,
         defaultPort: found.info.port,
@@ -192,7 +197,8 @@ export const agentTools: Record<string, Tool> = {
   search_apps: {
     access: 'view',
     title: 'Search the app stores',
-    description: 'Find apps to install. Pass next as cursor for more results.',
+    description:
+      'Find apps to install. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
@@ -208,7 +214,13 @@ export const agentTools: Record<string, Tool> = {
         pageSize: 20,
       })) as { data: Input[]; nextCursor?: string; total: number };
       return {
-        apps: data.map(({ urn, ...item }) => ({ app: urn, ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated']) })),
+        apps: data.map(({ urn, sources, ...item }) => ({
+          app: urn,
+          ...pick(item, ['name', 'short_desc', 'categories', 'available', 'installed', 'deprecated', 'store']),
+          ...(Array.isArray(sources) && {
+            sources: sources.map((source: Input) => ({ app: source.urn, ...pick(source, ['store', 'installed', 'refusal']) })),
+          }),
+        })),
         total,
         next: nextCursor ?? null,
       };
@@ -366,15 +378,18 @@ export const agentTools: Record<string, Tool> = {
       return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
     },
   },
+  ...themeTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',
-    description: 'Install an app from a store. Read get_app first for the fields it needs.',
-    input: { app, settings },
-    required: ['app'],
+    description:
+      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
+    input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
+    required: ['app', 'repository'],
     run: async (input, { api }) => {
       const { info } = await readApp(api, input.app);
-      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info)));
+      const query = { requireNew: 'true', repository: input.repository as string };
+      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), query));
     },
   },
   control_app: {

@@ -5,12 +5,13 @@ import type { ListedTheme } from './theme-list';
 import {
   type Choice,
   choiceSchema,
-  installedThemeSchema,
+  savedThemeSchema,
   maximumStored,
   maximumThemes,
   noChoice,
   type ThemeRecord,
-  withdrawnSchema,
+  rememberOrigins,
+  sameOrigin,
 } from './theme-schemas';
 import type { ThemeStoreService } from './theme-store.service';
 
@@ -20,12 +21,14 @@ const stateSchema = type({
   formatVersion: '2',
   /** All packages one after another, in the order of `themes`, cut into pieces. */
   pieces: type(SHA256).array().atMostLength(24),
-  themes: installedThemeSchema
-    .and(type({ 'withdrawn?': withdrawnSchema }))
+  themes: savedThemeSchema
     .array()
-    .atMostLength(maximumThemes),
+    .atMostLength(maximumThemes)
+    .narrow((themes) => new Set(themes.map(({ id }) => id)).size === themes.length),
   account: choiceSchema,
   signIn: choiceSchema,
+  /** The key for themes that were published from this server. */
+  'publisher?': 'string <= 1000',
 }).onUndeclaredKey('reject');
 type ThemesState = typeof stateSchema.infer;
 type Asset = { id: string; data: Buffer };
@@ -56,7 +59,8 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
   }
   const usable = (choice: Choice) => (choice.theme === null || themes.some(({ id }) => id === choice.theme) ? choice : noChoice);
   const [account, signIn] = [usable(await store.choice(ownerId)), usable(await store.choice('sign-in'))];
-  if (!themes.length && isNothing(account) && isNothing(signIn)) return { left: false, saved: null, notes };
+  const publisher = await store.publisher();
+  if (!themes.length && isNothing(account) && isNothing(signIn) && !publisher) return { left: false, saved: null, notes };
   const all = Buffer.concat(packages);
   const pieces: string[] = [];
   const assets = new Map<string, Buffer>();
@@ -66,7 +70,7 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
     pieces.push(id);
     assets.set(id, data);
   }
-  const state = { formatVersion: 2 as const, pieces, themes, account, signIn };
+  const state = { formatVersion: 2 as const, pieces, themes, account, signIn, ...(publisher ? { publisher } : {}) };
   return { left: false, saved: { state, assets: [...assets].map(([id, data]) => ({ id, data })) }, notes };
 }
 
@@ -76,13 +80,23 @@ const encode = (value: unknown) => Buffer.from(`${JSON.stringify(value)}\n`);
 /** What was withdrawn on this server stays so, and what the backup says is added where nobody here has said anything since. */
 function mergeRecord(record: ThemeRecord, themes: ListedTheme[]): ThemeRecord {
   const own = [...record.own];
-  for (const { id, version, withdrawn } of themes) {
-    if (!withdrawn || (withdrawn.by === 'catalogue' && record.stores.length)) continue;
+  const stores = [...record.stores];
+  for (const { id, version, withdrawn, origin } of themes) {
+    if (!withdrawn) continue;
+    if (withdrawn.by === 'catalogue' && origin) {
+      if (record.stores.some(({ key }) => key === origin.store)) continue;
+      let store = stores.find(({ key }) => key === origin.store);
+      if (!store) {
+        store = { key: origin.store, issue: 0, withdrawn: [] };
+        stores.push(store);
+      }
+      store.withdrawn.push({ id, versions: [version], reason: withdrawn.reason });
+      continue;
+    }
     const entry = { id, ...(withdrawn.by === 'catalogue' ? { version } : {}), reason: withdrawn.reason };
     if (!own.some((known) => known.id === id && known.version === entry.version)) own.push(entry);
   }
-  const fromStore = themes.flatMap(({ source, digest }) => (source === 'catalogue' ? [digest] : []));
-  return { ...record, own, fromStore: [...new Set([...record.fromStore, ...fromStore])] };
+  return { ...record, own, stores };
 }
 
 /**
@@ -98,6 +112,8 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
   if (!saved) return { files: await choice(ownerId, noChoice), notes: [] };
   const known = await store.installed();
   if (known.state === 'unknown') return { files: [], notes: [`Themes were not restored. ${known.reason}`] };
+  // Otherwise a theme that comes back would be chosen for people who only had it before it was removed.
+  await store.forgetLeftovers();
   const { state } = saved;
   const pieces = new Map(saved.assets.map(({ id, data }) => [id, data]));
   const all = Buffer.concat(state.pieces.map((id) => pieces.get(id) ?? Buffer.alloc(0)));
@@ -133,6 +149,10 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
       );
       continue;
     }
+    if (other && !sameOrigin(here.origin, theme.origin)) {
+      leaveOut(theme, 'The installed copy has a different or unknown store or publisher. Remove it first if you want to switch.');
+      continue;
+    }
     if (other && compareVersions(here.version, theme.version) > 0) {
       if (theme.source === 'file') leaveOut(theme, `The newer version ${here.version} is installed here.`);
       continue;
@@ -145,15 +165,42 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
     themes.set(theme.id, here?.digest === theme.digest ? here : theme);
     files.push({ relative: `themes/packs/${theme.digest}.orbis`, data });
   }
+  const publisher = await store.publisher();
+  if (state.publisher && publisher && publisher !== state.publisher)
+    notes.push(
+      'This server has its own key for publishing themes, so the one in the backup was not used. Themes published with that one cannot be updated from here.',
+    );
   const list = [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ withdrawn: _withdrawn, ...theme }) => theme);
-  const usable = (value: ThemesState['account']) => (value.theme !== null && !themes.has(value.theme) ? noChoice : { ...noChoice, ...value });
+  const restoreChoice = (who: number | 'sign-in', value: ThemesState['account']) => {
+    if (value.theme !== null) {
+      const saved = state.themes.find(({ id }) => id === value.theme);
+      if (!saved || themes.get(value.theme)?.digest !== saved.digest) {
+        notes.push(
+          `The theme for ${who === 'sign-in' ? 'sign-in' : 'your account'} stayed the same because the copy in the backup was not installed.`,
+        );
+        return [];
+      }
+    }
+    return choice(who, { ...noChoice, ...value });
+  };
   return {
     files: [
       ...files,
-      { relative: 'themes/withdrawals.json', data: encode(mergeRecord(known.record, state.themes)) },
+      ...(state.publisher && !publisher ? [{ relative: 'themes/publisher.json', data: Buffer.from(state.publisher) }] : []),
+      {
+        relative: 'themes/withdrawals.json',
+        data: encode(
+          mergeRecord(
+            rememberOrigins(known.record, list),
+            state.themes.filter(
+              ({ id, digest, origin }) => themes.get(id)?.digest === digest && (!origin || sameOrigin(origin, themes.get(id)?.origin)),
+            ),
+          ),
+        ),
+      },
       { relative: 'themes/installed.json', data: encode({ version: 1, themes: list }) },
-      ...(await choice(ownerId, usable(state.account))),
-      ...(await choice('sign-in', usable(state.signIn))),
+      ...(await restoreChoice(ownerId, state.account)),
+      ...(await restoreChoice('sign-in', state.signIn)),
     ],
     notes,
   };

@@ -13,6 +13,7 @@ import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpape
 import { exportThemes } from '../themes/theme-export';
 import { exportSounds } from '../themes/sounds-export';
 import { ThemeSoundsService } from '../themes/theme-sounds.service';
+import { hasDrafts } from '../themes/theme-drafts.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { exportWidgets } from '../widgets/widget-export';
 import { WidgetLibraryService } from '../widgets/widget-library.service';
@@ -167,6 +168,8 @@ export class SettingsBackupSourceService {
         if (selection.themes) {
           const { left, saved, notes } = await exportThemes(this.themes, options.ownerId);
           if (notes.length) options.leftOut?.(notes);
+          if (await hasDrafts(this.config.get('directories').dataDir))
+            options.leftOut?.(['Theme drafts are not in this backup. Install or download them to keep them.']);
           if (!left)
             parts.push(
               await writeSettingsAssetPart({

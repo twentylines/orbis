@@ -51,17 +51,18 @@ export const HostProcessesView = memo(function HostProcessesView() {
   const retry = useReadingRetry(query, Boolean(ready), heading);
 
   return (
-    <section className="host-processes" id="processes" aria-labelledby="host-processes-title">
+    <section part="section" className="host-processes" id="processes" aria-labelledby="host-processes-title">
       <header className="host-processes-heading">
-        <h2 id="host-processes-title" tabIndex={-1} ref={heading}>
+        <h2 part="section.title" id="host-processes-title" tabIndex={-1} ref={heading}>
           Host processes
         </h2>
-        <span className="host-processes-state" data-stale={stale}>
+        <span part="status" className="host-processes-state" data-stale={stale}>
           {ready ? (stale ? 'Readings delayed' : 'Updates every 10 seconds') : 'CPU and resident memory'}
         </span>
       </header>
       <div className="host-processes-toolbar">
         <input
+          part="field"
           type="search"
           className="form-control"
           placeholder="Name or PID"
@@ -72,10 +73,19 @@ export const HostProcessesView = memo(function HostProcessesView() {
         />
         <ResourceSort className="host-processes-sort" label="Sort by" sort={sort} onChange={setSort} />
       </div>
-      {query.isPending ? <output>Loading host processes…</output> : null}
+      {query.isPending ? (
+        <output part="status" data-status="busy">
+          Loading host processes…
+        </output>
+      ) : null}
       {query.isError || data?.available === false ? (
-        <div className="host-processes-notice" role={query.isError ? 'alert' : 'status'}>
-          <p>
+        <div
+          part="notice"
+          data-level={query.isError ? 'error' : 'warning'}
+          className="host-processes-notice"
+          role={query.isError ? 'alert' : 'status'}
+        >
+          <p part="notice.text">
             {query.isError ? 'Process readings could not be refreshed. Previous values may be stale.' : data?.available === false ? data.reason : ''}
           </p>
           {retry}
@@ -84,21 +94,23 @@ export const HostProcessesView = memo(function HostProcessesView() {
       {displayed ? (
         <>
           {stale ? (
-            <output className="host-processes-stale">
+            <output part="notice" data-level="warning" className="host-processes-stale">
               {showingPreviousCpu ? 'CPU comparisons are pending. Previous sample: ' : 'Last process sample: '}
               <time dateTime={displayed.sampledAt}>{new Date(displayed.sampledAt).toLocaleString()}</time>.
               {showingPreviousCpu ? ' Select Memory for current memory readings.' : ' Values may be stale.'}
             </output>
           ) : null}
           {displayed.readable === 0 ? (
-            <p>No readable host processes.</p>
+            <p part="empty">No readable host processes.</p>
           ) : ranked.length === 0 ? (
-            <output>Collecting CPU comparisons… Select Memory to see current readings.</output>
+            <output part="empty">Collecting CPU comparisons… Select Memory to see current readings.</output>
           ) : rows.length === 0 ? (
-            <p className="host-processes-empty">No returned processes match “{search.trim()}”. Try another name or PID, or switch the ranking.</p>
+            <p part="empty" className="host-processes-empty">
+              No returned processes match “{search.trim()}”. Try another name or PID, or switch the ranking.
+            </p>
           ) : null}
           {displayed.limited || displayed.unreadable > 0 ? (
-            <p className="host-processes-coverage">
+            <p part="notice" className="host-processes-coverage">
               {displayed.limited ? `Scan limited to ${displayed.scanned.toLocaleString()} processes; this ranking may omit other processes. ` : ''}
               {displayed.unreadable
                 ? `${displayed.unreadable.toLocaleString()} ${displayed.unreadable === 1 ? 'process could' : 'processes could'} not be read; they may have exited or be restricted.`
@@ -113,6 +125,7 @@ export const HostProcessesView = memo(function HostProcessesView() {
             </p>
             {rows.length > limit ? (
               <button
+                part="button"
                 className="monitor-detail-action host-processes-expand"
                 type="button"
                 aria-expanded={expanded}
@@ -123,35 +136,35 @@ export const HostProcessesView = memo(function HostProcessesView() {
               </button>
             ) : null}
           </div>
-          <ol className="host-process-list" id="host-process-list">
+          <ol part="list" className="host-process-list" id="host-process-list">
             {visibleRows.map((row) => (
-              <li key={row.pid} data-process-pid={row.pid}>
+              <li part="list.item" key={row.pid} data-process-pid={row.pid}>
                 <div className="host-process-identity">
-                  <strong>
+                  <strong part="list.item.label">
                     <bdi>{row.name}</bdi>
                   </strong>
-                  <span>PID {row.pid}</span>
+                  <span part="list.item.detail">PID {row.pid}</span>
                 </div>
-                <dl className="host-process-values">
+                <dl part="facts" className="host-process-values">
                   <div>
-                    <dt>CPU</dt>
-                    <dd>{row.cpuPercent === null ? 'Pending' : `${row.cpuPercent.toFixed(1)}%`}</dd>
+                    <dt part="facts.name">CPU</dt>
+                    <dd part="facts.value">{row.cpuPercent === null ? 'Pending' : `${row.cpuPercent.toFixed(1)}%`}</dd>
                   </div>
                   <div>
-                    <dt>Memory</dt>
-                    <dd>{formatBytes(row.memoryBytes)}</dd>
+                    <dt part="facts.name">Memory</dt>
+                    <dd part="facts.value">{formatBytes(row.memoryBytes)}</dd>
                   </div>
                 </dl>
-                <div className="host-process-bar" aria-hidden="true">
-                  <i style={{ width: `${((row[sort] ?? 0) / maximum) * 100}%` }} />
+                <div part="meter" className="host-process-bar" aria-hidden="true">
+                  <i part="meter.bar" style={{ width: `${((row[sort] ?? 0) / maximum) * 100}%` }} />
                 </div>
               </li>
             ))}
           </ol>
         </>
       ) : null}
-      <details className="host-processes-about">
-        <summary>About these readings</summary>
+      <details part="section" className="host-processes-about">
+        <summary part="section.title">About these readings</summary>
         <p>CPU: 100% is one core. Rankings need two recent samples of the same process.</p>
         <p>The host returns up to 20 processes for each ranking. Search applies to the selected ranking, not every process on the host.</p>
         <p>
