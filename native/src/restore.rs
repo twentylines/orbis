@@ -187,7 +187,7 @@ struct Found {
     summary: Summary,
 }
 
-fn covered(root: &Path, relative: &Path) -> io::Result<bool> {
+fn directory_present(root: &Path, relative: &Path) -> io::Result<bool> {
     let mut path = root.to_owned();
     for name in relative {
         path.push(name);
@@ -198,7 +198,11 @@ fn covered(root: &Path, relative: &Path) -> io::Result<bool> {
             Err(error) => return Err(archive::read_error(&path, error)),
         }
     }
-    backup::populated(&path)
+    Ok(true)
+}
+
+fn covered(root: &Path, relative: &Path) -> io::Result<bool> {
+    Ok(directory_present(root, relative)? && backup::populated(&root.join(relative))?)
 }
 
 fn missing(name: &str) -> io::Error {
@@ -211,42 +215,31 @@ impl Found {
     fn protect(&self, docker: &Docker) -> io::Result<Vec<PathBuf>> {
         let mounts = files::mounts()?;
         let mut fixed = backup::linked(&self.data)?;
-        let containers = backup::apps(docker)?;
         for urn in backup::folders(&self.data)? {
             let base = backup::folder(&urn).unwrap();
             let live = self.data.join(&base);
             let home = files::real(&live);
             let new = self.apps.join(&base);
             let store = new.parent().unwrap();
-            if store.is_symlink() || new.is_symlink() {
+            if !covered(&self.apps, &base)? {
+                if !self.summary.apps.iter().any(|app| app.urn == urn) {
+                    change::remove(if store.is_symlink() { store } else { &new })?;
+                    fixed.push(home);
+                    continue;
+                }
                 let (link, original) = if store.is_symlink() {
                     (store, live.parent().unwrap())
                 } else {
                     (new.as_path(), live.as_path())
                 };
-                if original.is_symlink() && fs::read_link(original)? == fs::read_link(link)? {
+                if original.is_symlink() && link.is_symlink() && fs::read_link(original)? == fs::read_link(link)? {
                     continue;
                 }
                 if backup::populated(&home)? {
                     return Err(missing(&urn));
                 }
-                continue;
             }
-            if !self.summary.apps.iter().any(|app| app.urn == urn) && !new.try_exists()? {
-                fixed.push(home);
-                continue;
-            }
-            if backup::populated(&home)? && !covered(&self.apps, &base)? {
-                return Err(missing(&urn));
-            }
-            let mut binds = Vec::new();
-            for container in containers.get(&urn).into_iter().flatten() {
-                let details = docker.inspect(&container.id)?;
-                for mount in details["Mounts"].each().filter(|mount| mount["Type"] == "bind") {
-                    binds.push(files::real(Path::new(mount["Source"].text())));
-                }
-            }
-            protect_mounts(&home, &self.apps, &base, mounts.iter().chain(&binds))?;
+            protect_mounts(&home, &self.apps, &base, &mounts)?;
         }
         if self.summary.media && fs::symlink_metadata(self.near.join("data/media")).is_ok_and(|info| info.is_dir()) {
             let media = files::real(&self.near.parent().unwrap().join(MEDIA));
@@ -259,7 +252,7 @@ impl Found {
                 && let Some(path) = details["Mountpoint"].as_str()
             {
                 let path = Path::new(path);
-                if backup::populated(path)? && !covered(&self.near, &relative)? {
+                if backup::populated(path)? && !directory_present(&self.near, &relative)? {
                     return Err(missing(&volume.name));
                 }
                 protect_mounts(path, &self.near, &relative, &mounts)?;
@@ -270,12 +263,7 @@ impl Found {
     }
 }
 
-fn protect_mounts<'a>(
-    live: &Path,
-    root: &Path,
-    base: &Path,
-    mounts: impl IntoIterator<Item = &'a PathBuf>,
-) -> io::Result<()> {
+fn protect_mounts(live: &Path, root: &Path, base: &Path, mounts: &[PathBuf]) -> io::Result<()> {
     for path in mounts {
         if let Ok(rest) = path.strip_prefix(live)
             && path.is_dir()

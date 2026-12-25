@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, BufWriter, Read, Seek};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -500,115 +500,38 @@ struct Plan {
     volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
     notes: Vec<String>,
     lookup_error: Option<io::Error>,
-    binds: BTreeSet<PathBuf>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
-struct Storage {
-    binds: BTreeSet<PathBuf>,
-    boot: Option<String>,
-    mounted: BTreeMap<PathBuf, (u64, u64)>,
-    filled: BTreeSet<PathBuf>,
-}
-
-impl Storage {
-    fn plan(store: &Store, plan: &Plan, data: &Path) -> io::Result<Self> {
-        if plan.summary.unverified {
-            return Ok(Self::default());
+fn app_mounts(
+    data: &Path,
+    base: &Path,
+    previous: &BTreeSet<PathBuf>,
+    notes: &mut Vec<String>,
+) -> io::Result<BTreeSet<PathBuf>> {
+    let home = files::real(&data.join(base));
+    let mounted: BTreeSet<_> = files::mounts()?
+        .iter()
+        .filter_map(|path| path.strip_prefix(&home).ok())
+        .filter(|rest| !rest.as_os_str().is_empty())
+        .map(|rest| base.join(rest))
+        .collect();
+    for path in previous.difference(&mounted).filter(|path| path.starts_with(base)) {
+        let source = data.join(path);
+        if !is_directory(&source)? {
+            continue;
         }
-        require_apps(&plan.summary.apps, data)?;
-        let previous = store
-            .list()
-            .into_iter()
-            .find(|item| item.origin == Origin::Made && item.state == State::Ready);
-        let last = previous
-            .map(|item| store.of(&item.id))
-            .unwrap_or_else(|| store.directory());
-        let old = files::known::<Self>(&last.join("storage.json"), 4 << 20)?.unwrap_or_default();
-        let mounts = files::mounts()?;
-        let mut storage = Self {
-            boot: fs::read_to_string("/proc/sys/kernel/random/boot_id").ok(),
-            binds: plan.binds.clone(),
-            ..Self::default()
-        };
-        let mut missing = BTreeSet::new();
-        for app in &plan.summary.apps {
-            let base = folder(&app.urn).unwrap();
-            let home = files::real(&data.join(&base));
-            storage.filled.insert(base.clone());
-            for mount in &mounts {
-                if let Ok(rest) = mount.strip_prefix(&home) {
-                    storage.mounted.insert(base.join(rest), identity(mount)?);
-                }
-            }
-            let belongs = |path: &&PathBuf| path.starts_with(&base);
-            for path in old.mounted.keys().filter(belongs) {
-                let same_boot = old.boot.is_some() && old.boot == storage.boot;
-                if !storage.mounted.contains_key(path) || (same_boot && storage.mounted[path] != old.mounted[path]) {
-                    missing.insert(path.clone());
-                }
-            }
-            for path in plan
-                .binds
-                .iter()
-                .chain(storage.mounted.keys())
-                .chain(&old.filled)
-                .filter(belongs)
-            {
-                if path == &base || storage.filled.contains(path) {
-                    continue;
-                }
-                let source = data.join(path);
-                if populated(&source)? {
-                    storage.filled.insert(path.clone());
-                } else if old.filled.contains(path)
-                    || (!old.binds.contains(path)
-                        && !source
-                            .try_exists()
-                            .map_err(|error| archive::read_error(&source, error))?)
-                {
-                    missing.insert(path.clone());
-                }
-            }
+        if !populated(&source)? {
+            return Err(refuse(format!(
+                "The disk at {} is not mounted and the folder is empty. Reconnect the disk and try again.",
+                source.display()
+            )));
         }
-        if !missing.is_empty() {
-            let paths = missing
-                .iter()
-                .map(|path| data.join(path).display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let token = hex(Sha256::digest(paths.as_bytes()));
-            let confirm = last.join(format!("accept-removal-{}", &token[..16]));
-            if !files::read_trusted(&confirm, 0).is_ok_and(|bytes| bytes.is_empty()) {
-                return Err(refuse(format!(
-                    "App storage is missing, empty or different at {paths}. Reconnect the original disk. If you made this change on purpose, create the empty file {} and retry.",
-                    confirm.display()
-                )));
-            }
-        }
-        Ok(storage)
+        notes.push(format!(
+            "The disk at {} is not mounted. Orbis saved the files in the folder instead.",
+            source.display()
+        ));
     }
-
-    fn check(&self, data: &Path) -> io::Result<()> {
-        let mounts = files::mounts()?;
-        for (path, expected) in &self.mounted {
-            let source = files::real(&data.join(path));
-            if !mounts.contains(&source) || identity(&source)? != *expected {
-                return Err(changed(&source));
-            }
-        }
-        for path in &self.filled {
-            if path.components().count() > 2 && !populated(&data.join(path))? {
-                return Err(changed(&data.join(path)));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn identity(path: &Path) -> io::Result<(u64, u64)> {
-    let info = fs::metadata(path).map_err(|error| archive::read_error(path, error))?;
-    Ok((info.dev(), info.ino()))
+    Ok(mounted)
 }
 
 fn changed(path: &Path) -> io::Error {
@@ -652,6 +575,15 @@ impl Backup {
 impl Store {
     pub fn new(root: &Path) -> Self {
         Self { root: root.to_owned() }
+    }
+
+    fn last_mounts(&self) -> io::Result<BTreeSet<PathBuf>> {
+        let good = self
+            .list()
+            .into_iter()
+            .find(|item| item.origin == Origin::Made && item.state == State::Ready);
+        let Some(last) = good else { return Ok(BTreeSet::new()) };
+        Ok(files::known(&self.of(&last.id).join("mounts.json"), 4 << 20)?.unwrap_or_default())
     }
 
     pub fn directory(&self) -> PathBuf {
@@ -1251,7 +1183,6 @@ impl Worker<'_> {
             volumes: BTreeMap::new(),
             notes: Vec::new(),
             lookup_error: None,
-            binds: BTreeSet::new(),
         };
         let mut known = apps(self.docker)?;
         let installed = database.installed().unwrap_or_else(|error| {
@@ -1302,14 +1233,6 @@ impl Worker<'_> {
                     .extend(details["Config"]["Image"].as_str().map(str::to_owned));
                 for mount in details["Mounts"].each() {
                     let source = files::real(Path::new(mount["Source"].text()));
-                    if mount["Type"] == "bind"
-                        && installed.contains(&urn)
-                        && let Some(home) = &home
-                        && let Ok(rest) = source.strip_prefix(home)
-                        && !rest.as_os_str().is_empty()
-                    {
-                        plan.binds.insert(folder(&urn).unwrap().join(rest));
-                    }
                     match mount["Type"].as_str() {
                         Some("volume") => volumes.push(mount["Name"].text().to_owned()),
                         Some("bind") if mount["RW"] == true && source.is_absolute() => {
@@ -1367,7 +1290,11 @@ impl Worker<'_> {
         let database = Database::of(self.docker, &self.root)?;
         let plan = self.plan(backup, &data, &database)?;
         backup.notes.clone_from(&plan.notes);
-        let storage = Storage::plan(store, &plan, &data)?;
+        if !plan.summary.unverified {
+            require_apps(&plan.summary.apps, &data)?;
+        }
+        let previous = store.last_mounts()?;
+        let mut mounted = BTreeSet::new();
         let links = linked(&data)?;
         let parts: Vec<&str> = PARTS.iter().chain(backup.media.then_some(&MEDIA)).copied().collect();
         let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
@@ -1395,14 +1322,6 @@ impl Worker<'_> {
             .mode(0o600)
             .open(&partial)?;
         let mut packer = Packer::new(Sealer::new(BufWriter::new(file), lock, &key)?);
-        packer
-            .uncovered
-            .extend(storage.filled.iter().map(|path| Path::new("app-data").join(path)));
-        for (name, path) in plan.volumes.values().flatten() {
-            if populated(path)? {
-                packer.uncovered.insert(Path::new("volumes").join(name));
-            }
-        }
         let summary = serde_json::to_vec(&plan.summary)?;
         packer.add(&Entry::file(SUMMARY, summary.len() as u64), &summary[..])?;
 
@@ -1479,6 +1398,16 @@ impl Worker<'_> {
             backup.copies = copied.iter().map(|(path, _)| path.clone()).collect();
             store.save(backup)?;
             stop_all(self.docker, &backup.resume)?;
+            if !plan.summary.unverified && plan.summary.apps.iter().any(|app| app.urn == *urn) {
+                let base = folder(urn).unwrap();
+                packer.uncovered.insert(Path::new("app-data").join(&base));
+                for path in app_mounts(&data, &base, &previous, &mut backup.notes)? {
+                    if populated(&data.join(&path))? {
+                        packer.uncovered.insert(Path::new("app-data").join(&path));
+                    }
+                    mounted.insert(path);
+                }
+            }
             // Where the disk can copy in an instant, the app is back before its data is packed.
             let instant = sources
                 .iter()
@@ -1500,12 +1429,11 @@ impl Worker<'_> {
         // A disk that went away in the meantime looks as if the apps had deleted everything.
         if !plan.summary.unverified {
             require_apps(&plan.summary.apps, &data)?;
-            storage.check(&data)?;
         }
         if let Some(path) = packer.uncovered.first() {
             return Err(changed(path));
         }
-        files::save(&directory.join("storage.json"), &storage)?;
+        files::save(&directory.join("mounts.json"), &mounted)?;
 
         let inside = [&data, &files::real(&self.root)];
         for path in &packer.linked {
