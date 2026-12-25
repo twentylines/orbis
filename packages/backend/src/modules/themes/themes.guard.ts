@@ -23,6 +23,15 @@ export class ThemeManagerGuard implements CanActivate {
   }
 }
 
+@Injectable()
+export class ThemeLocalGuard extends ThemeManagerGuard {
+  override canActivate(context: ExecutionContext): boolean {
+    const request = context.switchToHttp().getRequest<Request>();
+    if (request.authMethod === 'session' && request.user?.operator === true && request.agent?.fullControl) return true;
+    return super.canActivate(context);
+  }
+}
+
 /** Only an AI app that a person allowed to publish asks. A person decides and publishes without asking anybody. */
 @Injectable()
 export class ThemeRequestGuard implements CanActivate {

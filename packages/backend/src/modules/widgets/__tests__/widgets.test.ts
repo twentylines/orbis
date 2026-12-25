@@ -30,7 +30,7 @@ import { WidgetSourcesService } from '../widget-sources.service';
 import { WidgetThemesService } from '../widget-themes.service';
 import { WidgetsController } from '../widgets.controller';
 
-type Who = 'person' | 'ai' | 'guest';
+type Who = 'full' | 'person' | 'ai' | 'guest';
 let folder: string;
 let server: INestApplication;
 let base: string;
@@ -115,7 +115,11 @@ beforeEach(async () => {
     Object.assign(request, {
       user: { id: who === 'guest' ? 2 : 1, operator: who !== 'guest' },
       authMethod: 'session',
-      ...(who === 'ai' ? {} : { dashboardSessionId: 'browser' }),
+      ...(who === 'full'
+        ? { agent: { name: 'Full', rights: [], fullControl: async () => true } }
+        : who === 'ai'
+          ? {}
+          : { dashboardSessionId: 'browser' }),
     });
     next();
   });
@@ -175,6 +179,13 @@ const read = async (who: Who = 'guest', id = 'rate') => {
   );
 };
 const data = async (who: Who = 'guest') => (await read(who)).body.reading;
+
+it('checks the digest and source on a Full Control installation too', async () => {
+  const digest = await draft('ai');
+  expect((await approve('0'.repeat(64), undefined, 'full')).status).toBe(409);
+  expect((await approve(digest, { app: 'demo:store' }, 'full')).status).toBe(400);
+  expect((await approve(digest, undefined, 'full')).status).toBe(201);
+});
 
 it('lets an AI write a draft that does nothing until a person approves exactly that draft', async () => {
   const digest = await draft('ai');
@@ -655,7 +666,7 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
   expect(await use('list_widgets')).toContainEqual(expect.objectContaining({ id: 'rate', draft: expect.objectContaining({ from: 'ai' }) }));
   expect((await call('guest', 'GET', '/own/rate')).status).toBe(404);
   await expect(use('save_widget_draft', { files: { ...text, 'run.js': 'x' } })).rejects.toThrow('"files.run.js" is not known here.');
-  expect(Object.keys(agentTools).filter((name) => /approve|widget/.test(name))).toEqual([
+  expect(Object.keys(agentTools).filter((name) => /approve|widget/.test(name) && agentTools[name]?.access !== 'full')).toEqual([
     'list_widgets',
     'get_widget_guide',
     'get_widget',

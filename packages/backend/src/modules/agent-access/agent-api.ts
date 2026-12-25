@@ -31,6 +31,7 @@ export class AgentApi {
     const origin = `http://127.0.0.1:${this.port}`;
     const response = await fetch(origin + path, {
       method,
+      redirect: 'error',
       headers: {
         authorization: agentTickets.issue(this.userId, method, path, this.agent),
         origin,

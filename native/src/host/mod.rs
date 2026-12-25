@@ -11,6 +11,7 @@ mod dbus;
 mod doors;
 pub mod drives;
 mod nearby;
+pub mod orbis_power;
 pub mod packages;
 pub mod processes;
 pub mod restart;
@@ -147,6 +148,11 @@ impl Host {
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
+            ("POST", "/v1/orbis/power") => answered(
+                202,
+                self.restart
+                    .before(|| orbis_power::queue(&self.config, field("action"))),
+            ),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
             ("POST", "/v1/drives/tools/apply") => {
@@ -361,6 +367,16 @@ mod tests {
         };
         let reply = ask("GET", "/v1/telemetry", None);
         assert_eq!((reply.status, &reply.json().unwrap()["available"]), (200, &json!(true)));
+        for action in ["install", "suspend", "restart", "shutdown", "poweroff"] {
+            let reply = ask("POST", "/v1/orbis/power", Some(&json!({ "action": action })));
+            assert_eq!(reply.status, 409);
+            let error = reply.json().unwrap();
+            assert!(error["error"].text().contains(if action == "install" {
+                "Unknown"
+            } else {
+                "not installed"
+            }));
+        }
         let refused = ask("POST", "/v1/drives/test", Some(&json!({ "id": 5 })));
         assert_eq!(
             (refused.status, refused.json().unwrap()["error"].is_string()),
