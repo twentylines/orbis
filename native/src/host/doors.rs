@@ -70,7 +70,7 @@ struct Register {
     doors: BTreeMap<String, Door>,
 }
 
-type Seen = HashMap<String, (Vec<IpAddr>, Instant)>;
+type Seen = HashMap<String, (Option<Vec<IpAddr>>, Instant)>;
 
 pub struct Doors {
     file: PathBuf,
@@ -340,20 +340,16 @@ impl Doors {
         Ok(())
     }
 
-    fn container(&self, name: &str) -> Vec<IpAddr> {
+    /// Its addresses, or nothing if this container is gone.
+    fn container(&self, name: &str) -> Option<Vec<IpAddr>> {
         if let Some((found, at)) = locked(&self.seen).get(name)
             && at.elapsed() < FRESH
         {
             return found.clone();
         }
-        let details = self.docker.inspect(name).unwrap_or_default();
-        let networks = details["NetworkSettings"]["Networks"].as_object();
-        let found: Vec<IpAddr> = networks
-            .into_iter()
-            .flat_map(|networks| networks.values())
-            .flat_map(|network| [&network["IPAddress"], &network["GlobalIPv6Address"]])
-            .filter_map(|address| address.text().parse().ok())
-            .collect();
+        let there = crate::docker::found(self.docker.inspect(name));
+        let details = there.unwrap_or(Some(Value::Null));
+        let found = details.map(|details| addresses(&details));
         let mut seen = locked(&self.seen);
         seen.retain(|_, (_, at)| at.elapsed() < FRESH);
         seen.insert(name.to_owned(), (found.clone(), Instant::now()));
@@ -370,21 +366,30 @@ impl Doors {
             })?;
             (door.port, door.place.clone()?, register.key.clone())
         };
-        let at = |name: &str, port: u16| {
-            let found = self.container(name);
-            found.into_iter().map(move |address| SocketAddr::from((address, port)))
-        };
-        let mut addresses: Vec<SocketAddr> = match (&place.container, place.port) {
-            (Some(name), Some(port)) => at(name, port).collect(),
+        let at =
+            |found: Vec<IpAddr>, port: u16| found.into_iter().map(move |address| SocketAddr::from((address, port)));
+        let container = place.container.as_deref().map(|name| self.container(name));
+        // Something else may have its published port by now.
+        let gone = container.as_ref().is_some_and(Option::is_none);
+        let mut addresses: Vec<SocketAddr> = match (container.flatten(), place.port) {
+            (Some(found), Some(port)) => at(found, port).collect(),
             _ => Vec::new(),
         };
         // Some networks cannot be reached from the server itself.
-        addresses.extend(place.published.map(|port| SocketAddr::from((HERE, port))));
+        addresses.extend(
+            place
+                .published
+                .filter(|_| !gone)
+                .map(|port| SocketAddr::from((HERE, port))),
+        );
         Some(Way {
             port,
             addresses,
             secure: place.secure,
-            sign_in: place.sign_in.then(|| (at(CORE, CORE_PORT).collect(), key)),
+            sign_in: place.sign_in.then(|| {
+                let core = self.container(CORE).unwrap_or_default();
+                (at(core, CORE_PORT).collect(), key)
+            }),
         })
     }
 
@@ -424,6 +429,16 @@ impl Doors {
             .collect::<serde_json::Map<_, _>>()
             .into()
     }
+}
+
+fn addresses(details: &Value) -> Vec<IpAddr> {
+    let networks = details["NetworkSettings"]["Networks"].as_object();
+    networks
+        .into_iter()
+        .flat_map(|networks| networks.values())
+        .flat_map(|network| [&network["IPAddress"], &network["GlobalIPv6Address"]])
+        .filter_map(|address| address.text().parse().ok())
+        .collect()
 }
 
 #[cfg(test)]
@@ -589,6 +604,23 @@ mod tests {
         doors.look(&mut found);
         assert_eq!(found.len(), 2);
         assert!(!found[&plain.to_string()].secure && found[&secure.to_string()].secure);
+
+        // Whatever took the port of an app that is gone is not that app.
+        let body = json!({ "key": "k", "apps": [
+            { "id": "here", "container": "one", "port": 1, "published": plain },
+            { "id": "gone", "container": "nobody", "port": 1, "published": plain },
+        ] });
+        std::fs::create_dir_all(root.join("others/state")).unwrap();
+        let another = crate::fake::Fake::whole(&root.join("others"));
+        let networks = json!({ "Networks": { "x": { "IPAddress": "127.0.0.1" } } });
+        another.add("one", &json!({ "NetworkSettings": networks }));
+        let others = Doors::new(&root.join("others"), another.docker());
+        others.choose(&body, None).unwrap();
+        let ways = |id: &str| {
+            let secret = locked(&others.register).doors[id].secret.clone();
+            others.find(&secret).unwrap().addresses.len()
+        };
+        assert!(ways("here") > 0 && ways("gone") == 0);
 
         // After a restart everything is as before.
         let again = Doors::new(&root, Docker::at(root.join("docker.sock")));
