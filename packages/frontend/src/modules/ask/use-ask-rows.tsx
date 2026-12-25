@@ -87,6 +87,9 @@ function useHealth(wanted: boolean) {
 const openApp = (app: KnownApp): AskAct =>
   app.server ? { kind: 'server', id: app.server } : app.request ? { kind: 'launch', request: app.request } : { kind: 'go', path: app.path };
 
+/** Where a server without apps begins. */
+const starters = ['/app-store', '/monitor', '/settings'];
+
 export type AskScope = 'all' | 'apps';
 
 /** The rows for what was typed, best first. Whether an AI is asked is decided by `asks` and never in here. */
@@ -316,12 +319,12 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
       icon: tile(IconBell),
       act: { kind: 'set', set: failed },
     });
-  if (!query)
-    for (const app of [...known.values()]
-      .filter(({ server }) => !server)
-      .sort((a, b) => (opened[b.key] ?? 0) - (opened[a.key] ?? 0))
-      .slice(0, scope === 'apps' ? 50 : 3))
-      rows.push(appRow(app, false));
+  if (!query) {
+    const recent = [...known.values()].filter(({ server }) => !server).sort((a, b) => (opened[b.key] ?? 0) - (opened[a.key] ?? 0));
+    for (const app of recent.slice(0, scope === 'apps' ? 50 : 3)) rows.push(appRow(app, false));
+    if (!recent.length && !pending && scope === 'all')
+      for (const place of world.places) if (starters.includes(place.key)) rows.push(...rowsOf({ kind: 'place', place }));
+  }
 
   const seen = new Set<string>();
   return {

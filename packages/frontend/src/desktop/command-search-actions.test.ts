@@ -90,7 +90,7 @@ test('the toolbar supplies mode, tasks, battery, search, address and logoff to i
     'className="desktop-mode-toggle"',
     '<DesktopTaskLink',
     '<HostBatteryIndicator',
-    '<CommandSearch',
+    '<AskBar',
     '<ClusterConnection',
     '<DesktopLogoutButton',
   ];
