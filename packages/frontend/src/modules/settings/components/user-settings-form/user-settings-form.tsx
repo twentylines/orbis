@@ -76,12 +76,10 @@ interface IProps {
   initialValues?: Partial<SettingsFormValues>;
   signal?: AbortSignal;
   toggles: ReturnType<typeof useGeneralSettingToggles>;
-  /** The new address of Orbis, as long as this page cannot read it. */
-  unreadable?: string | null;
 }
 
 export const UserSettingsForm = (props: IProps) => {
-  const { onSubmit, initialValues, signal, toggles, unreadable } = props;
+  const { onSubmit, initialValues, signal, toggles } = props;
   const { t } = useTranslation();
 
   const validateFields = (values: SettingsFormValues) => {
@@ -175,26 +173,14 @@ export const UserSettingsForm = (props: IProps) => {
     placeholder: string,
     { options, ...input }: Partial<ComponentProps<typeof Input>> & { options?: RegisterOptions<SettingsFormValues, K> } = {},
   ) => (
-    <>
-      <Input
-        {...preferenceInput(field, options)}
-        id={`setting-${field}`}
-        label={label}
-        error={errors[field]?.message}
-        placeholder={placeholder}
-        {...input}
-      />
-      {unreadable && pending.has(field) && isNetworkField(field) && (
-        <InlineFeedback variant="warning">
-          {t('SETTINGS_GENERAL_NEW_ADDRESS_UNREADABLE', { address: unreadable })}
-          <Button asChild variant="outline">
-            <a href={unreadable} target="_blank" rel="noreferrer">
-              {t('SETTINGS_GENERAL_NEW_ADDRESS_OPEN')}
-            </a>
-          </Button>
-        </InlineFeedback>
-      )}
-    </>
+    <Input
+      {...preferenceInput(field, options)}
+      id={`setting-${field}`}
+      label={label}
+      error={errors[field]?.message}
+      placeholder={placeholder}
+      {...input}
+    />
   );
   const numeric = { type: 'number', options: { valueAsNumber: true } };
   const required = { type: 'number', options: { valueAsNumber: true, required: true } };

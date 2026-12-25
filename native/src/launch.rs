@@ -655,7 +655,8 @@ mod tests {
     #[test]
     fn nobody_waits_for_a_proxy_that_starts_slowly_after_a_network_change() {
         let mut lab = Lab::new("slow-proxy");
-        let fake = crate::fake::Fake::new(&lab.place.state, &[]);
+        let sockets = Folder::new("slow");
+        let fake = crate::fake::Fake::new(&sockets, &[]);
         fake.add("proxy", &json!({}));
         lab.docker = fake.docker();
         lab.start("a", "network").unwrap();

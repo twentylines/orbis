@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { client } from '@/api-client/client.gen';
-import { followNetworkChange, originAfter } from './network-change';
+import { followNetworkChange, originAfter, unreadableAddress, watchUnreadableAddress } from './network-change';
 
 const old = 'http://192.168.0.30';
 const real = { fetch: globalThis.fetch, config: client.getConfig() };
@@ -54,6 +54,7 @@ function network(here: Said[], there: Said[] = [null]) {
   return asked;
 }
 const unreadable: (string | null)[] = [];
+watchUnreadableAddress(() => unreadable.push(unreadableAddress()));
 /** Every look at the clock is one second later. */
 const follow = (next: string | null) => {
   let seconds = 0;
@@ -62,7 +63,6 @@ const follow = (next: string | null) => {
     id: 'a',
     tailnetAddress: null,
     moved: () => next,
-    onUnreadable: (address) => void (unreadable.at(-1) !== address && unreadable.push(address)),
     signal: new AbortController().signal,
     pause: 0,
     now: () => 1000 * seconds++,
@@ -102,8 +102,8 @@ test('it stays as long as the change runs, and says what to do about an address 
 
   network(['running', null], [...Array<Said>(400).fill(null), 'complete']);
   expect(await follow(next)).toBe(next);
-  expect(unreadable).toEqual([null, next, null]);
+  expect(unreadable).toEqual([next, null]);
   network(['running', null], [...Array<Said>(5).fill(null), 'complete']);
   expect(await follow(next)).toBe(next);
-  expect(unreadable).toEqual([null]);
+  expect(unreadable).toEqual([]);
 });

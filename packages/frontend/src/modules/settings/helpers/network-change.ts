@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { appNetworkChange } from '@/api-client/sdk.gen';
 
 const PATIENCE = 180_000;
@@ -42,13 +43,26 @@ const ask = (id: string, baseUrl: string, signal: AbortSignal) =>
 let following = 0;
 export const networkIsChanging = () => following > 0;
 
+let unreadable: string | null = null;
+const watchers = new Set<() => void>();
+const setUnreadable = (address: string | null) => {
+  if (address === unreadable) return;
+  unreadable = address;
+  for (const watcher of watchers) watcher();
+};
+export const unreadableAddress = () => unreadable;
+export function watchUnreadableAddress(watcher: () => void) {
+  watchers.add(watcher);
+  return () => void watchers.delete(watcher);
+}
+/** The new address of Orbis, while a change moved it and this page can read neither the old nor the new one. */
+export const useUnreadableAddress = () => useSyncExternalStore(watchUnreadableAddress, unreadableAddress, () => null);
+
 type Following = {
   id: string;
   tailnetAddress: string | null;
   /** Where this page will be found, or nothing if it stays. */
   moved: (tailnetAddress: string | null) => string | null;
-  /** Hears of a new address this page cannot read, and of nothing once it can. */
-  onUnreadable: (address: string | null) => void;
   signal: AbortSignal;
   pause?: number;
   now?: () => number;
@@ -61,11 +75,11 @@ export async function followNetworkChange(change: Following) {
     return await follow(change);
   } finally {
     following--;
-    change.onUnreadable(null);
+    if (!following) setUnreadable(null);
   }
 }
 
-async function follow({ id, tailnetAddress, moved, onUnreadable, signal, pause = 1000, now = Date.now }: Following): Promise<string | null> {
+async function follow({ id, tailnetAddress, moved, signal, pause = 1000, now = Date.now }: Following): Promise<string | null> {
   let heard = now();
   let stays = 0;
   let unexplained = 0;
@@ -77,8 +91,8 @@ async function follow({ id, tailnetAddress, moved, onUnreadable, signal, pause =
     signal.throwIfAborted();
     if (here || there) {
       heard = now();
-      onUnreadable(null);
-    } else if (next && now() - heard >= UNREADABLE) onUnreadable(next);
+      setUnreadable(null);
+    } else if (next && now() - heard >= UNREADABLE) setUnreadable(next);
     if (here?.state === 'undone' || there?.state === 'undone') {
       // Only this address knows who asks, and tells them why. It may need a moment to come back.
       if (!here && ++unexplained < PROBES) continue;

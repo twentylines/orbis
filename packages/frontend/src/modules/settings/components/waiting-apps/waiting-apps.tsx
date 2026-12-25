@@ -22,7 +22,7 @@ export function WaitingApps() {
   });
   if (!waiting.length) return null;
   return (
-    <InlineFeedback variant="warning">
+    <InlineFeedback className="mt-2" variant="warning">
       {t('SETTINGS_GENERAL_LOCAL_DOMAIN_RESTART', { apps: waiting.map(({ info }) => info.name).join(', ') })}
       <Button type="button" variant="outline" disabled={restart.isPending} onClick={() => restart.mutate()}>
         {t('SETTINGS_GENERAL_LOCAL_DOMAIN_RESTART_SUBMIT')}
