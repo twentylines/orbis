@@ -30,6 +30,11 @@ import { AssistantController } from '../assistant.controller';
 import { AssistantService } from '../assistant.service';
 import { describeReview } from '../assistant-text';
 
+/** What the Host really says. Its own test holds it to the same file. */
+const hostSays = JSON.parse(
+  await fs.readFile(path.resolve(import.meta.dirname, '../../../../../../native/tests/fixtures/assistant.json'), 'utf8'),
+) as Record<string, { body?: Record<string, unknown>; answer: Record<string, unknown>; lines: unknown[]; refused: unknown }>;
+const [annas, codex] = hostSays['/v1/assistant']?.answer.programs as object[];
 const received = vi.fn();
 const realFetch = globalThis.fetch;
 
@@ -101,6 +106,8 @@ let fields: unknown[];
 let hash: string;
 let everyone: boolean;
 let hangs: boolean;
+let refuses: boolean;
+let misunderstood: string[];
 let published: string[];
 let asked: string[];
 let operator: boolean;
@@ -115,6 +122,8 @@ beforeEach(async () => {
   hash = 'a'.repeat(64);
   everyone = false;
   hangs = false;
+  refuses = false;
+  misunderstood = [];
   published = [hash];
   asked = [];
   operator = true;
@@ -132,30 +141,22 @@ beforeEach(async () => {
   host = http.createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
-    asked.push(String(request.url));
-    if (request.url === '/v1/assistant/clear') {
-      response.end('{}');
+    const route = String(request.url);
+    asked.push(route);
+    const said = hostSays[route];
+    const sent = body ? Object.keys(JSON.parse(body) as object) : undefined;
+    if (!said || String(sent) !== String(said.body && Object.keys(said.body))) misunderstood.push(`${route} ${sent}`);
+    if (route !== '/v1/assistant/answer') {
+      if (route === '/v1/assistant/identify' && hangs) return;
+      const more: Record<string, object> = {
+        '/v1/assistant': { programs: [annas, { ...annas, id: 'claude:ben', account: 'ben' }, { ...codex, reason: 'root' }] },
+        '/v1/assistant/identify': { sha256: hash, everyone },
+      };
+      response.end(JSON.stringify({ ...said?.answer, ...more[route] }));
       return;
     }
-    if (request.url === '/v1/assistant/identify') {
-      if (hangs) return;
-      response.end(JSON.stringify({ account: 'anna', sha256: hash, version: '2.1.9', everyone }));
-      return;
-    }
-    if (request.url === '/v1/assistant/check') {
-      response.end(JSON.stringify({ state: 'ready', reason: '' }));
-      return;
-    }
-    if (request.url === '/v1/assistant') {
-      response.end(
-        JSON.stringify({
-          programs: [
-            { id: 'claude:anna', program: 'claude', account: 'anna' },
-            { id: 'claude:ben', program: 'claude', account: 'ben' },
-            { id: 'codex', program: 'codex', reason: 'root' },
-          ],
-        }),
-      );
+    if (refuses) {
+      response.writeHead(409).end(JSON.stringify(said?.refused));
       return;
     }
     const question = JSON.parse(body) as Question;
@@ -216,6 +217,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.useRealTimers();
   await fs.rm(folder, { recursive: true });
+  expect(misunderstood).toEqual([]);
 });
 
 const send = (method: string, route: string, body?: unknown, headers: Record<string, string> = session) =>
@@ -677,4 +679,15 @@ it('names every package and version that a system update brings, also new ones',
     { label: 'Updated packages', value: 'openssl 3.4' },
     { label: 'New packages', value: 'libnew 1.0' },
   ]);
+});
+
+it('understands what the Host really says', async () => {
+  await enable();
+  program = async (_question, say) => hostSays['/v1/assistant/answer']?.lines.slice(1).forEach(say);
+  const { id } = await ask('Why?');
+  const message = await ended(id);
+  expect(message).toMatchObject({ state: 'failed', parts: [{ type: 'text', text: 'Because.' }] });
+  expect(message.problem).toContain('signed in');
+  refuses = true;
+  expect((await ended((await ask('Why?')).id)).problem).toContain('changed meanwhile');
 });

@@ -1139,7 +1139,7 @@ pub fn work() -> io::Error {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::sync::Arc;
@@ -1177,6 +1177,12 @@ mod tests {
             puts("{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__orbis__list_apps\"],\"mcp_servers\":[{\"name\":\"orbis\"}]}");
             fflush(stdout);
             if (!strcmp(question, "wait")) sleep(60);
+            if (!strcmp(question, "Why?")) {
+                puts("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"text\"}}}");
+                puts("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"Because.\"}}}");
+                puts("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Please run /login\"}");
+                return 0;
+            }
             sscanf(question, "look %d", &port);
             FILE *in = fopen(list[0], "r"), *copy = fopen("/tmp/copy", "w"); int c;
             while ((c = fgetc(in)) != EOF) fputc(c, copy);
@@ -1207,7 +1213,7 @@ mod tests {
         std::process::exit(1);
     }
 
-    fn person(root: &Path) -> (Assistant, PathBuf) {
+    pub fn person(root: &Path) -> (Assistant, PathBuf) {
         let home = root.join("home");
         fs::create_dir_all(home.join(".claude")).unwrap();
         fs::create_dir_all(home.join(".local/bin")).unwrap();
@@ -1244,7 +1250,7 @@ mod tests {
             .then(|| String::from_utf8(output.stdout).unwrap())
     }
 
-    fn can_lock() -> bool {
+    pub fn can_lock() -> bool {
         let works = unsafe { libc::geteuid() } >= 1000
             && systemd("systemd-run", &["--wait", "--quiet", "--pipe", "true"]).is_some();
         if !works {
@@ -1264,6 +1270,13 @@ mod tests {
         BufReader::new(ours)
     }
 
+    pub fn build(root: &Path, program: &Path) {
+        let source = root.join("probe.c");
+        fs::write(&source, PROBE).unwrap();
+        let built = Command::new("cc").args(["-w", "-o"]).arg(program).arg(&source).status();
+        assert!(built.unwrap().success());
+    }
+
     #[test]
     fn a_program_is_alone_and_ends_with_the_connection() {
         let root = Folder::new("assistant");
@@ -1271,14 +1284,7 @@ mod tests {
             return;
         }
         let (mut assistant, home) = person(&root);
-        let source = root.join("probe.c");
-        fs::write(&source, PROBE).unwrap();
-        let built = Command::new("cc")
-            .args(["-w", "-o"])
-            .arg(home.join(".local/bin/claude"))
-            .arg(&source)
-            .status();
-        assert!(built.unwrap().success());
+        build(&root, &home.join(".local/bin/claude"));
 
         let list = assistant.programs();
         assert_eq!(list["programs"][0]["id"], "claude:anna", "{list}");

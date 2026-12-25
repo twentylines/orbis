@@ -1,0 +1,42 @@
+{
+  "/v1/assistant": {
+    "answer": {
+      "programs": [
+        {
+          "id": "claude:anna",
+          "program": "claude",
+          "account": "anna",
+          "version": "2.1.9",
+          "everyone": false,
+          "path": "/home/anna/.local/share/claude/versions/2.1.9"
+        },
+        { "id": "codex", "program": "codex", "reason": "missing" }
+      ]
+    }
+  },
+  "/v1/assistant/identify": {
+    "body": { "program": "claude:anna" },
+    "answer": {
+      "account": "anna",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "version": "2.1.9",
+      "everyone": false
+    }
+  },
+  "/v1/assistant/check": {
+    "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "answer": { "state": "ready", "reason": "" }
+  },
+  "/v1/assistant/answer": {
+    "body": {
+      "program": "claude:anna",
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "key": "a-key",
+      "rules": "Be kind.",
+      "question": "Why?"
+    },
+    "lines": [{}, { "paragraph": true }, { "text": "Because." }, { "failed": "signed-out", "said": "Please run /login" }],
+    "refused": { "error": "This AI program was changed meanwhile. Try again." }
+  },
+  "/v1/assistant/clear": { "body": {}, "answer": { "cleared": true } }
+}
