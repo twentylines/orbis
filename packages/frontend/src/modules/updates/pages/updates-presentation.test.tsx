@@ -328,7 +328,7 @@ test('default System view brings the Orbis, OS and service statuses together whi
     expect(markup).toMatch(new RegExp(`<h2[^>]*>${heading}</h2>`));
   }
   expect(markup).toContain('<span aria-hidden="false">Operating system</span>');
-  expect(markup).toMatch(/desktop-updates-sentinel[^>]*>[\s\S]*<h3>System connection<\/h3>/);
+  expect(markup).toMatch(/desktop-updates-sentinel[^>]*>[\s\S]*<h3[^>]*>System connection<\/h3>/);
   expect(markup).not.toMatch(/<h2[^>]*>Host service<\/h2>/);
   expect(markup).toContain('aria-label="Update"');
   expect(markup).not.toMatch(/<button[^>]*\stitle=/);
@@ -342,7 +342,7 @@ test('default System view brings the Orbis, OS and service statuses together whi
   const preview = renderLocalUpdates({ installedTag: 'v0.9.15-beta.26122401', targetTag: 'v0.9.15-beta.26122402', releaseChannel: 'nightly' });
   expect(preview).toContain('Installed <strong>Orbis Preview</strong></p><p class="desktop-build-number">Build 261224</p>');
   expect(preview).toContain('Update available <strong>Orbis Preview</strong>');
-  expect(preview).toContain('<span>Build 261224b</span>');
+  expect(preview).toContain('<span part="section.title">Build 261224b</span>');
   expect(markup).toContain('Last checked <time dateTime="2026-11-19T05:00:00Z">');
   expect(markup).toContain('>Release notes</p>');
   expect(markup).toContain('/settings?tab=updates');
@@ -470,7 +470,7 @@ test('system history keeps the last check and status in the OS header until the 
   expect(complete).not.toContain('Last update details');
   expect(complete.match(/data-brand="fedora"/g)).toHaveLength(1);
   expect(complete).toContain('Last update');
-  expect(complete).toMatch(/aria-expanded="false" aria-controls="[^"]+"><span class="orbis-control-label">Last update/);
+  expect(complete).toMatch(/aria-expanded="false" aria-controls="[^"]+"><span part="button.label" class="orbis-control-label">Last update/);
   expect(complete).not.toContain('Recorded package operation');
   expect(complete).not.toContain('<progress');
 });
@@ -510,7 +510,7 @@ test('Orbis and distro branding uses the installed logo and a neutral icon for u
 
 test('new releases show their full changelog even when the notes are long', () => {
   const markup = renderLocalUpdates({ releaseBody: 'Long release notes. '.repeat(50) });
-  expect(markup).toMatch(/<article class="desktop-release-note"><header>/);
+  expect(markup).toMatch(/<article part="section" class="desktop-release-note"><header>/);
   expect(markup).toContain('View release on GitHub');
   expect(markup).toContain('Long release notes.');
   expect(markup).toMatch(/<\/header><div class="desktop-release-note-content" role="region" aria-label="Release notes" tabindex="0">/i);
@@ -533,7 +533,7 @@ test('Orbis status covers unresolved preflight, transfers to the host job, and c
     expect(renderLocalUpdates({ queryClient })).toContain('Suspending Orbis</strong>');
 
     const installing = renderLocalUpdates({ queryClient, runningCore: true });
-    expect(installing).toContain('Installing Orbis</strong><span>Downloading image');
+    expect(installing).toContain('Installing Orbis</strong><span part="notice.text">Downloading image');
     expect(installing).not.toContain('Suspending Orbis');
 
     reject(new Error('Could not verify backup storage.'));
@@ -557,7 +557,7 @@ test('Orbis status covers unresolved preflight, transfers to the host job, and c
 });
 
 test('a dashboard that is not the installed one names the command that repairs it', () => {
-  expect(renderLocalUpdates({ imageState: 'differs' })).toContain('run <code>orbis install</code> to repair it');
+  expect(renderLocalUpdates({ imageState: 'differs' })).toContain('run <code part="code">orbis install</code> to repair it');
   const unknown = renderLocalUpdates({ imageState: 'unknown' });
   expect(unknown).toContain('could not check the installed version');
   expect(unknown).not.toContain('orbis install');
@@ -628,7 +628,7 @@ test('an interrupted no-backup update offers recovery without promising automati
 
 test('each available app update opens an interactive review for operators', () => {
   const operator = renderLocalUpdates({ includeAppUpdate: true });
-  expect(operator).toContain('<ul class="desktop-updates-app-list">');
+  expect(operator).toContain('<ul part="list" class="desktop-updates-app-list">');
   expect(operator).toContain('href="/apps/community/notes"');
   expect(operator).toContain('aria-label="Update Notes" aria-haspopup="dialog"');
   expect(renderLocalUpdates({ includeAppUpdate: true, operator: false })).not.toContain('aria-label="Update Notes"');
