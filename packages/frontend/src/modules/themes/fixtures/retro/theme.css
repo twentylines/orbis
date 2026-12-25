@@ -1,0 +1,51 @@
+:root {
+  --face: var(--chrome);
+  --light: #ffffff;
+  --shade: #808080;
+}
+:root[dark] {
+  --light: #6a6a6a;
+  --shade: #1a1a1a;
+}
+
+[part="window"] {
+  background: var(--face);
+  border: 1px solid var(--shade);
+  box-shadow: inset 1px 1px 0 var(--light);
+  padding: 3px;
+}
+[part="window.title"] {
+  background: linear-gradient(90deg, #808080, #b8b8b8);
+  color: #ffffff;
+}
+[part="window.title"][active] {
+  background: linear-gradient(90deg, #0a246a, #a6caf0);
+}
+[part="window.body"] {
+  background: var(--surface);
+}
+[part="taskbar"] {
+  background: var(--face) url("assets/tile.png");
+  border-top: var(--hairline) solid var(--light);
+}
+:root[dark] [part="taskbar"] {
+  background: var(--face);
+}
+[part="taskbar.task"] {
+  background: var(--face);
+  color: var(--ink);
+  border: 1px solid var(--shade);
+}
+[part="taskbar.task"][active] {
+  font-weight: 700;
+  background: var(--light);
+}
+[part="button"]:active {
+  transform: translateY(1px);
+}
+@media (max-width: 700px) {
+  [part="window.title"],
+  [part="window.title"][active] {
+    background: #0a246a;
+  }
+}

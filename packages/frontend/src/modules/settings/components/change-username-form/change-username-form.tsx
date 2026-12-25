@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { changeUsernameMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
@@ -32,6 +33,7 @@ export const ChangeUsernameForm = ({ username }: Props) => {
   const changeUsername = useMutation({
     ...changeUsernameMutation(),
     onSuccess: () => {
+      leaveForGood();
       window.location.replace('/login');
     },
     onError: showError,

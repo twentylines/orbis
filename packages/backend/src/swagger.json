@@ -68,8 +68,45 @@
           }
         },
         "responses": {
-          "200": {
-            "description": ""
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdatedSettingsDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "App"
+        ]
+      }
+    },
+    "/api/user-settings/network/{id}": {
+      "get": {
+        "operationId": "appNetworkChange",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkChangeDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -1247,312 +1284,6 @@
         ]
       }
     },
-    "/api/theme-framework/catalogue": {
-      "get": {
-        "operationId": "themeFrameworkCatalogueRead",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkCatalogue"
-        ]
-      }
-    },
-    "/api/theme-framework/packages/{id}/{version}/review": {
-      "post": {
-        "operationId": "themeFrameworkCatalogueReview",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkCatalogue"
-        ]
-      }
-    },
-    "/api/theme-framework/installed": {
-      "get": {
-        "operationId": "themeFrameworkInstallListInstalledFrameworkThemes",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/appearance": {
-      "get": {
-        "operationId": "themeFrameworkInstallReadFrameworkAppearance",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      },
-      "put": {
-        "operationId": "themeFrameworkInstallSelectFrameworkAppearance",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/packages/{id}/{version}/install": {
-      "post": {
-        "operationId": "themeFrameworkInstallInstallFrameworkTheme",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/installed/{id}/{version}/rollback": {
-      "post": {
-        "operationId": "themeFrameworkInstallRollbackFrameworkTheme",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/installed/{id}/{version}": {
-      "delete": {
-        "operationId": "themeFrameworkInstallRemoveFrameworkTheme",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      },
-      "get": {
-        "operationId": "themeFrameworkInstallReadInstalledFrameworkTheme",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/installed/{id}/{version}/settings": {
-      "get": {
-        "operationId": "themeFrameworkInstallReadFrameworkThemeSettings",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      },
-      "put": {
-        "operationId": "themeFrameworkInstallSaveFrameworkThemeSettings",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
-    "/api/theme-framework/installed/{id}/{version}/assets/{asset}": {
-      "get": {
-        "operationId": "themeFrameworkInstallReadFrameworkThemeAsset",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "version",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "asset",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ThemeFrameworkInstall"
-        ]
-      }
-    },
     "/api/system/platform-access": {
       "get": {
         "operationId": "platformAccessStatus",
@@ -2431,6 +2162,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The revision the editor began with.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3074,6 +2814,15 @@
             "name": "urn",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "description": "The revision the editor began with.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -6176,6 +5925,76 @@
           }
         }
       },
+      "UpdatedSettingsDto": {
+        "type": "object",
+        "properties": {
+          "networkChange": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "networkChange",
+          "tailnetAddress"
+        ]
+      },
+      "NetworkChangeDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "complete",
+              "running",
+              "undone"
+            ]
+          },
+          "tailnetAddress": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "reason",
+          "state",
+          "tailnetAddress"
+        ]
+      },
       "LoadDto": {
         "type": "object",
         "properties": {
@@ -6336,6 +6155,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "settingsRevision": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7570,6 +7392,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "settingsRevision": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -9666,6 +9491,9 @@
                 "type": "null"
               }
             ]
+          },
+          "revision": {
+            "type": "string"
           }
         },
         "required": [

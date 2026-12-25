@@ -5,9 +5,11 @@ interface IProps {
 }
 
 export const DataGrid: React.FC<IProps> = ({ children }) => (
-  <div className="card">
+  <div part="card" className="card">
     <div className="card-body">
-      <div className="datagrid">{children}</div>
+      <div part="facts" className="datagrid">
+        {children}
+      </div>
     </div>
   </div>
 );

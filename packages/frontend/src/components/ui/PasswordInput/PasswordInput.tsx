@@ -17,12 +17,13 @@ export const PasswordInput = (props: ComponentProps<typeof InputGroup>) => {
       data-focus-surface="parent"
       groupSuffix={
         <button
+          part="button"
           type="button"
           disabled={props.disabled}
           onClick={() => setPasswordVisible((visible) => !visible)}
           aria-label={passwordVisible ? t('APP_INSTALL_FORM_HIDE_PASSWORD') : t('APP_INSTALL_FORM_SHOW_PASSWORD')}
         >
-          <Eye size={20} aria-hidden="true" />
+          <Eye part="button.icon" size={20} aria-hidden="true" />
         </button>
       }
     />

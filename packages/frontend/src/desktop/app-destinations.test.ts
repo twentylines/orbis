@@ -82,6 +82,21 @@ test('rejects malformed saved addresses and embedded credentials', () => {
   data.app.domain = 'user:password@example.test';
   expect(appDestinations(data, {}, '').map(({ label }) => label)).toEqual([]);
 });
+test('only accepts an app path rooted on its intended host and valid domain labels', () => {
+  const data = fixture();
+  for (const suffix of ['//other.test', '/\\other.test', '@other.test', 'evil', ':9999/', '/one\ntwo']) {
+    data.info.url_suffix = suffix;
+    expect(appDestinations(data, settings, '192.168.1.8')).toEqual([]);
+  }
+  data.info.url_suffix = '/';
+  for (const label of ['evil.test/', 'evil.test', 'evil@other', '-evil', 'evil-', 'x'.repeat(64)]) {
+    data.metadata.localSubdomain = label;
+    expect(appDestinations(data, settings, undefined).map(({ label }) => label)).toEqual(['Domain']);
+  }
+  data.app.port = 1.5;
+  expect(appDestinations(data, { sslPort: 65536 }, '192.168.1.8')).toEqual([]);
+});
+
 test('deduplicates equivalent local and public addresses', () => {
   const data = fixture();
   data.app.openPort = false;

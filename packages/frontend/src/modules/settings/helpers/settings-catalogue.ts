@@ -321,6 +321,15 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     advanced: true,
   },
   {
+    id: 'trusted-proxies',
+    label: 'Trusted proxies',
+    section: 'general',
+    anchor: 'setting-trustedProxyIps',
+    aliases: 'reverse proxy trusted ip range cloudflare nginx forwarded',
+    operator: true,
+    advanced: true,
+  },
+  {
     id: 'app-update-backups',
     label: 'Back up apps before updating',
     section: 'updates',

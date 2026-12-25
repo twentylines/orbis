@@ -278,6 +278,7 @@ export function OrbisIntegration() {
         title={`Remove ${removing?.name ?? 'this app'}?`}
         submitLabel="Remove"
         intent="danger"
+        busy={remove.isPending}
         isOpen={removing !== undefined}
         onClose={() => {
           setRemoving(undefined);

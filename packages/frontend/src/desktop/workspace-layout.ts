@@ -5,16 +5,10 @@ export type WorkspaceLayout = { version: 1; appView: 'cards' | 'icons'; widgets:
 export type WorkspaceCapabilities = {
   toolbarOrder: boolean;
   workspaceLayout: boolean;
-  frameworkThemes: boolean;
-  frameworkSelected: boolean;
-  frameworkDefault: boolean;
 };
 export const unavailableWorkspaceCapabilities: WorkspaceCapabilities = {
   toolbarOrder: false,
   workspaceLayout: false,
-  frameworkThemes: false,
-  frameworkSelected: false,
-  frameworkDefault: false,
 };
 export const defaultWorkspaceLayout: WorkspaceLayout = { version: 1, appView: 'cards', widgets: {} };
 export const workspaceEditingEvent = 'orbis-workspace-editing';
@@ -25,9 +19,6 @@ export function workspaceCapabilities(header: string | null): WorkspaceCapabilit
   return {
     toolbarOrder: capabilities.has('toolbar-order-v1'),
     workspaceLayout: capabilities.has('workspace-layout-v1'),
-    frameworkThemes: capabilities.has('framework-themes-v1'),
-    frameworkSelected: capabilities.has('framework-themes-v1') && capabilities.has('framework-selected-v1'),
-    frameworkDefault: capabilities.has('framework-themes-v1') && capabilities.has('framework-default-v1'),
   };
 }
 export function validToolbarOrder(value: unknown): value is ToolbarActionId[] {

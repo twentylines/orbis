@@ -1,4 +1,3 @@
-import { isRecord } from '@/common/values';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import { LocalTlsService } from './core/local-tls/local-tls.service';
@@ -17,8 +16,8 @@ import { SystemEventsQueue } from './modules/queue/entities/system-events';
 import { DOCKERODE } from './modules/docker/docker.module';
 import Dockerode from 'dockerode';
 import { GithubService } from './utils/github/github.service';
-import YAML from 'yaml';
 import { forgetAppChanges } from './common/app-changes';
+import { traefikConfig } from './common/helpers/traefik-config';
 import { backupMaintenanceActive } from './common/backup-maintenance';
 import { ResetService } from './modules/system-reset/reset.service';
 
@@ -162,36 +161,8 @@ export class AppService {
       return;
     }
 
-    const parsed = YAML.parse(config) as {
-      entryPoints?: Record<string, { forwardedHeaders?: unknown }>;
-    };
     const { trustedProxyIps } = this.configuration.get('traefik');
-
-    for (const entrypoint of ['web', 'websecure']) {
-      parsed.entryPoints ??= {};
-      parsed.entryPoints[entrypoint] ??= {};
-      const entryPoint = parsed.entryPoints[entrypoint];
-
-      const currentForwardedHeaders = entryPoint.forwardedHeaders;
-      if (!trustedProxyIps.length) {
-        if (isRecord(currentForwardedHeaders)) {
-          delete (currentForwardedHeaders as { trustedIPs?: string[] }).trustedIPs;
-          if (Object.keys(currentForwardedHeaders).length === 0) {
-            delete entryPoint.forwardedHeaders;
-          }
-        }
-        continue;
-      }
-
-      if (!isRecord(currentForwardedHeaders)) {
-        entryPoint.forwardedHeaders = {};
-      }
-
-      const forwardedHeaders = entryPoint.forwardedHeaders as { trustedIPs?: string[] } & Record<string, unknown>;
-      forwardedHeaders.trustedIPs = [...new Set(trustedProxyIps)];
-    }
-
-    await this.filesystem.writeTextFile(dest, YAML.stringify(parsed), 0o644);
+    await this.filesystem.writeTextFile(dest, traefikConfig(config, trustedProxyIps), 0o644);
   }
 
   /**

@@ -7,6 +7,12 @@ import { backupMaintenanceActive, setResetRecoveryRequired } from '@/common/back
 import { backupDiskActive } from '@/common/backup-disk';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { wav } from '../themes/__tests__/sound.fixture';
+import { folder } from '../themes/__tests__/theme-package.fixture';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
+import { ThemeStoreService } from '../themes/theme-store.service';
+import { WidgetLibraryService } from '../widgets/widget-library.service';
+import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { SettingsBackupSourceService, type SettingsBackupSourceProgress } from './settings-backup-source.service';
 import { openSettingsBackupReview } from './settings-backup-review';
 import { readSettingsAssetPart } from './settings-backup-assets';
@@ -17,6 +23,8 @@ let restore: () => void;
 let source: SettingsBackupSourceService;
 let desktop: DesktopPreferencesService;
 let wallpaper: DesktopWallpaperService;
+let themes: ThemeStoreService;
+let sounds: ThemeSoundsService;
 const recheck = vi.fn();
 const passphrase = 'portable fixture passphrase';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
@@ -48,7 +56,10 @@ beforeEach(async () => {
   const config = { get: configuration } as never;
   desktop = new DesktopPreferencesService(config);
   wallpaper = new DesktopWallpaperService(config, desktop);
-  source = new SettingsBackupSourceService(config, desktop, wallpaper);
+  themes = new ThemeStoreService(config, { warn: () => undefined, error: () => undefined } as never);
+  sounds = new ThemeSoundsService(config, { error: () => undefined } as never);
+  const widgets = new WidgetLibraryService(config, {} as never, {} as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpaper, themes, sounds, widgets, new WidgetPlacesService(config, {} as never));
 });
 afterEach(async () => {
   expect(backupDiskActive()).toBe(false);
@@ -147,4 +158,36 @@ it('does not overwrite a saved archive', async () => {
   await expect(source.write(options())).rejects.toThrow();
   expect(await fs.readFile(options().destination, 'utf8')).toBe('saved recovery archive');
   expect((await fs.readdir(root)).sort()).toEqual(['saved.orbis-settings']);
+});
+
+it('backs up everything else and says so when nobody can tell which themes are installed', async () => {
+  await themes.install(folder('hills'), 'file');
+  await fs.writeFile(path.join(root, 'state/themes/withdrawals.json'), 'damaged');
+  const leftOut = vi.fn();
+  const { verifiedContents } = await source.write({ ...options(), leftOut });
+  expect(verifiedContents.map(({ kind }) => kind)).toEqual(['settings', 'dashboard', 'wallpapers']);
+  expect(leftOut).toHaveBeenCalledExactlyOnceWith([expect.stringMatching(/^Themes are not in this backup\. Orbis cannot read/)]);
+  const selection = { ...defaultSettingsBackupSelection(), settings: false, dashboard: false, wallpapers: false };
+  await expect(source.write({ ...options(), destination: path.join(root, 'themes.orbis-settings'), selection, leftOut })).rejects.toThrow();
+  expect(leftOut).toHaveBeenCalledTimes(2);
+});
+
+it('counts own sounds with the themes', async () => {
+  await sounds.put(7, 'window.open', 'Open.wav', wav(1));
+  const { verifiedContents } = await source.write(options());
+  expect(verifiedContents.map(({ kind }) => kind)).toEqual(['settings', 'dashboard', 'wallpapers', 'themes']);
+  expect(verifiedContents.at(-1)?.items).toBeGreaterThan(0);
+});
+
+it('names a theme whose files are damaged', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.install(folder('lake'), 'file');
+  const [hills] = (await themes.installed()).themes;
+  await fs.appendFile(path.join(root, `state/themes/packs/${hills?.digest}.orbis`), 'x');
+  const leftOut = vi.fn();
+  const { verifiedContents } = await source.write({ ...options(), leftOut });
+  expect(verifiedContents.find(({ kind }) => kind === 'themes')).toBeDefined();
+  expect(leftOut).toHaveBeenCalledExactlyOnceWith([
+    expect.stringContaining('Theme hills 1.0.0 is not in this backup, because its files are damaged.'),
+  ]);
 });

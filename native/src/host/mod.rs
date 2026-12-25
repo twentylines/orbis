@@ -1,5 +1,7 @@
 //! What the dashboard may ask of the server itself.
 
+mod ai_programs;
+pub mod ai_usage;
 mod battery;
 pub mod counters;
 mod dbus;
@@ -11,7 +13,7 @@ pub mod processes;
 pub mod restart;
 pub mod sample;
 pub mod sensors;
-mod tailscale;
+pub mod tailscale;
 mod updates;
 
 use std::io;
@@ -25,9 +27,12 @@ use serde_json::{Value, json};
 use crate::backup::{Backups, Order};
 use crate::config::Config;
 use crate::docker::Docker;
-use crate::http::{Request, Response};
+use crate::http::{Request, Response, refuse};
 use crate::json::Json;
+use crate::network::{self, Network};
+use crate::place::Place;
 use crate::systemd::Systemd;
+use ai_usage::AiUsage;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
@@ -41,6 +46,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    ai_usage: AiUsage,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
@@ -86,6 +92,7 @@ impl Host {
         });
         let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
+            ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
@@ -125,6 +132,7 @@ impl Host {
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
+            ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
@@ -144,6 +152,11 @@ impl Host {
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),
+            ("POST", "/v1/network") => answered(202, self.change_network(body)),
+            ("GET", "/v1/network") => match request.query.strip_prefix("id=") {
+                Some(id) => answered(200, network::status(&self.config.state, id)),
+                None => answered(200, self.network(|network| Ok(json!(network.now()?)))),
+            },
             ("POST", "/v1/tailscale/apps") => answered(200, self.tailscale.open(&body)),
             ("GET", "/v1/packages") => answer(self.packages.inventory()),
             ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
@@ -169,6 +182,30 @@ impl Host {
             }
             _ => Response::json(404, &json!({ "error": "This server cannot do that." })),
         }
+    }
+
+    fn change_network(&self, order: Value) -> io::Result<Value> {
+        let order = serde_json::from_value(order).map_err(|_| refuse("These network settings are not complete."))?;
+        let program = std::env::current_exe()?;
+        self.network(|network| {
+            let (id, tailnet) = network.start(&order, &program)?;
+            Ok(json!({ "id": id, "tailnet": tailnet }))
+        })
+    }
+
+    fn network(&self, work: impl FnOnce(&Network) -> io::Result<Value>) -> io::Result<Value> {
+        let docker = Docker::context(&self.config.context);
+        let place = Place {
+            state: self.config.state.clone(),
+            ..Place::default()
+        };
+        work(&Network {
+            place: &place,
+            docker: &docker,
+            units: &Systemd,
+            root: self.config.installed()?.to_owned(),
+            patience: Duration::ZERO,
+        })
     }
 
     fn backup(&self, method: &str, path: &str, body: &Value) -> io::Result<Value> {

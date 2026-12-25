@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { prefersReducedMotion } from './motion-setting';
 import { sectionMotionTiming, sectionTravel, sectionTravelEasing } from './section-motion-geometry';
 
-const surfaceSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden, .cluster-home > *';
+const surfaceSelector = '.workspace-heading, .workspace-widget, .workspace-all-hidden';
 const appTileSelector = '.workspace-app-entry';
 const startupSelector = '[data-initial-startup]';
 const startupTiles = new WeakMap<Element, WeakSet<HTMLElement>>();

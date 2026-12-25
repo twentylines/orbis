@@ -37,6 +37,7 @@ import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
 import { useAppLauncher } from './app-launcher';
 import { appDestinations } from './app-destinations';
+import { useClusterApps, usePairedServers } from './paired-apps';
 import { usePlatformAccess } from './platform-access-context';
 import { privateAppAccessMessage } from './platform-access';
 import { primaryAppAddress } from './app-opening';
@@ -215,6 +216,7 @@ export function CommandSearchDialog({
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open && !closing, staleTime: 15000 });
   const searchApps = scope === 'all' || scope === 'apps';
   const includeDocker = open && searchApps && !utilityQuery;
+  const pairedLists = useClusterApps(usePairedServers(), { needed: open && !closing && searchApps && !utilityQuery, health: false });
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
@@ -508,6 +510,20 @@ export function CommandSearchDialog({
           : undefined,
     };
   });
+  const pairedResults: SearchResult[] = pairedLists
+    .flatMap(({ apps }) => apps)
+    .filter(({ entry, server }) => entry.info.available && appMatch(entry.info.name, `${server.name} ${entry.info.urn}`) > 0)
+    .sort((a, b) => appMatch(b.entry.info.name) - appMatch(a.entry.info.name) || a.entry.info.name.localeCompare(b.entry.info.name))
+    .slice(0, query || scope === 'apps' ? 24 : 0)
+    .map(({ key, entry, server, logoUrl, path, request, reason, stale }) => ({
+      id: key,
+      path,
+      managePath: path,
+      label: entry.info.name,
+      detail: (intent?.action !== 'manage' && reason) || `On ${server.name}${stale ? ', which is offline' : ''}`,
+      icon: <AppLogo urn={entry.info.urn} url={logoUrl} size={32} alt="" />,
+      launch: intent?.action === 'manage' ? undefined : request,
+    }));
   const storeResults: SearchResult[] =
     query && !utilityQuery && debounced === query
       ? (catalogue.data?.data ?? []).filter(catalogueOffers).map((info) => ({
@@ -550,7 +566,7 @@ export function CommandSearchDialog({
         }))
     : [];
   const appGroups = [
-    { name: 'Installed apps', items: searchApps ? installedResults : [] },
+    { name: 'Installed apps', items: searchApps ? [...installedResults, ...pairedResults] : [] },
     { name: 'Docker apps', items: dockerResults },
   ];
   const groups = [
@@ -654,6 +670,7 @@ export function CommandSearchDialog({
                   <span className="desktop-search-query">
                     <input
                       ref={input}
+                      part="search.field"
                       id="orbis-command-query"
                       data-focus-surface="parent"
                       value={search}
@@ -687,8 +704,8 @@ export function CommandSearchDialog({
                       Search
                     </span>
                   </span>
-                  <button type="button" className="desktop-search-close" aria-label="Close search" onClick={() => close()}>
-                    <IconX size={22} aria-hidden="true" />
+                  <button part="button" type="button" className="desktop-search-close" aria-label="Close search" onClick={() => close()}>
+                    <IconX part="button.icon" size={22} aria-hidden="true" />
                   </button>
                 </div>
                 <div ref={dropdown} className="desktop-search-dropdown" data-compact={bar.available < 340}>
@@ -699,6 +716,7 @@ export function CommandSearchDialog({
                         .filter(([value]) => value !== 'actions' || (query && (actionResults.length > 0 || scope === 'actions')))
                         .map(([value, label]) => (
                           <button
+                            part="button"
                             type="button"
                             key={value}
                             aria-pressed={scope === value}
@@ -707,7 +725,9 @@ export function CommandSearchDialog({
                               input.current?.focus({ preventScroll: true });
                             }}
                           >
-                            <span className="orbis-control-label">{label}</span>
+                            <span part="button.label" className="orbis-control-label">
+                              {label}
+                            </span>
                           </button>
                         ))}
                     </SelectionGroup>
@@ -729,21 +749,26 @@ export function CommandSearchDialog({
                     {groups
                       .filter((group) => group.items.length)
                       .map(({ name, items }) => (
-                        <section className="desktop-search-group" key={name} aria-label={name}>
-                          <h3>
+                        <section part="section" className="desktop-search-group" key={name} aria-label={name}>
+                          <h3 part="section.title">
                             {name}
                             <span>{items.length}</span>
                             {name === 'Installed apps' && !query && (installed.data?.installed.length ?? 0) > items.length ? (
-                              <button type="button" className="desktop-search-browse" onClick={() => close('/apps')}>
+                              <button part="button" type="button" className="desktop-search-browse" onClick={() => close('/apps')}>
                                 Browse all apps
                               </button>
                             ) : null}
                           </h3>
-                          <div className="desktop-search-grid">
+                          <div part="list" className="desktop-search-grid">
                             {items.map((result) => {
                               const toggle = result.settingId ? toggles[result.settingId] : undefined;
                               return (
-                                <div className="desktop-search-result" data-app-commands={result.commands ? true : undefined} key={result.id}>
+                                <div
+                                  part="list.item"
+                                  className="desktop-search-result"
+                                  data-app-commands={result.commands ? true : undefined}
+                                  key={result.id}
+                                >
                                   <button
                                     data-search-result
                                     className="desktop-search-result-main"
@@ -752,12 +777,14 @@ export function CommandSearchDialog({
                                     onKeyDown={handleResultKeyDown}
                                     onClick={() => activateResult(result)}
                                   >
-                                    <span className="desktop-search-result-icon">{result.icon}</span>
+                                    <span part="list.item.icon" className="desktop-search-result-icon">
+                                      {result.icon}
+                                    </span>
                                     <span className="desktop-search-result-text">
-                                      <strong>
+                                      <strong part="list.item.label">
                                         <WrapWords text={result.label} />
                                       </strong>
-                                      {result.detail ? <small>{result.detail}</small> : null}
+                                      {result.detail ? <small part="list.item.detail">{result.detail}</small> : null}
                                     </span>
                                   </button>
                                   {toggle ? (
@@ -782,18 +809,20 @@ export function CommandSearchDialog({
                                         />
                                       ) : null}
                                       <button
+                                        part="button"
                                         type="button"
                                         className="desktop-search-result-manage"
                                         aria-label={`${result.label} app settings`}
                                         onClick={() => close(result.managePath)}
                                       >
-                                        <IconSettings size={20} aria-hidden="true" />
+                                        <IconSettings part="button.icon" size={20} aria-hidden="true" />
                                       </button>
                                     </div>
                                   ) : null}
                                   {result.actionLabel ? (
                                     <div className="desktop-search-result-control">
                                       <button
+                                        part="button"
                                         type="button"
                                         className="desktop-search-result-action"
                                         onKeyDown={handleResultKeyDown}
@@ -808,7 +837,7 @@ export function CommandSearchDialog({
                                     <output className="desktop-search-result-feedback">
                                       <span>{toggle.error}</span>
                                       {toggle.retry ? (
-                                        <button type="button" onClick={toggle.retry}>
+                                        <button part="button" type="button" onClick={toggle.retry}>
                                           Retry
                                         </button>
                                       ) : null}
@@ -824,7 +853,7 @@ export function CommandSearchDialog({
                       {installed.isError ? (
                         <p>
                           Installed apps could not be loaded.{' '}
-                          <button type="button" onClick={() => void installed.refetch()}>
+                          <button part="button" type="button" onClick={() => void installed.refetch()}>
                             Try again
                           </button>
                         </p>
@@ -833,7 +862,7 @@ export function CommandSearchDialog({
                       {searchingStore && !utilityQuery && query && debounced === query && catalogue.isError ? (
                         <p>
                           The Store could not be searched.{' '}
-                          <button type="button" onClick={() => void catalogue.refetch()}>
+                          <button part="button" type="button" onClick={() => void catalogue.refetch()}>
                             Try again
                           </button>
                         </p>

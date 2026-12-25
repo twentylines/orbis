@@ -4,6 +4,7 @@ import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { convertLegacyToYaml } from '@runtipi/common/schemas/utils/convert-legacy-schema';
 import type { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import { MultiServiceForm, type MultiServiceFormHandle } from '@/components/multi-service-form/multi-service-form';
 import { createCustomAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Input } from '@/components/ui/Input/Input';
@@ -62,6 +63,7 @@ export default () => {
     if (createCustomApp.isPending) return false;
     return appName.length > 0 || form.current?.hasUnsavedChanges() ? 'Leave without adding this app?' : null;
   });
+  useUnsavedWork(appName.length > 0 && !createCustomApp.isPending, { asksItself: true });
   const close = () => navigate('/apps');
 
   const docked = useDockBack('Back to apps', close);
@@ -120,6 +122,7 @@ export default () => {
       <MultiServiceForm
         ref={form}
         submitLabel="Add"
+        asksItself
         submitting={createCustomApp.isPending}
         onSubmit={(d, composeExtras) => onSubmit({ ...convertLegacyToYaml(d), ...composeExtras })}
         onSubmitYaml={onSubmit}

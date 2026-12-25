@@ -11,7 +11,7 @@
 .desktop[data-desktop-density="compact"] .desktop-window-content {
   padding: 18px var(--desktop-window-gutter) 20px;
 }
-.desktop[data-desktop-density="compact"] :is(.workspace-grid, .workspace-main-stack, .cluster-home, .docker-apps-grid),
+.desktop[data-desktop-density="compact"] :is(.workspace-grid, .workspace-main-stack, .docker-apps-grid),
 .desktop[data-desktop-density="compact"] .workspace-metrics,
 .desktop[data-desktop-density="compact"] :is(.desktop-host-overview, .desktop-telemetry-grid, .desktop-network-charts, .monitor-summary-grid) {
   gap: var(--desktop-density-gap);

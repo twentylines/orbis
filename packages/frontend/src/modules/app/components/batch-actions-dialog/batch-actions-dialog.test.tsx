@@ -25,7 +25,7 @@ for (const action of ['START', 'STOP', 'RESTART'] as const) {
       [{ _id: 'getInstalledApps' }],
       [{ _id: 'getApp', path: { urn: 'foo:store' } }],
       ['host-telemetry'],
-      ['theme-packs'],
+      ['themes'],
       [{ _id: 'searchApps' }],
       [{ _id: 'getAppBackups', path: { urn: 'foo:store' } }],
     ];

@@ -44,20 +44,26 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
 
   return (
     <motion.li
+      part="list.item"
+      {...(status ? { 'data-status': 'busy' } : undefined)}
       className="desktop-update-app"
       inert={!present}
       exit={{ opacity: 0, height: 0, paddingBlock: 0, minHeight: 0 }}
       transition={{ duration: reduced ? 0 : 0.25 }}
     >
       <Link className="desktop-update-app-info" to={appPath}>
-        <AppLogo urn={info.urn} size={42} alt="" />
+        <AppLogo part="list.item.icon" urn={info.urn} size={42} alt="" />
         <span>
-          <strong>{info.name}</strong>
-          <small>
+          <strong part="list.item.label">{info.name}</strong>
+          <small part="list.item.detail">
             Version {app.version}
             {isAppUpdateAvailable(item) ? ` to ${metadata.latestVersion}` : ''}
           </small>
-          {status ? <output className="desktop-update-app-progress">{status}</output> : null}
+          {status ? (
+            <output part="status" data-status="busy" className="desktop-update-app-progress">
+              {status}
+            </output>
+          ) : null}
         </span>
       </Link>
       {operator ? (

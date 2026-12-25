@@ -1,30 +1,35 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import type { AppInfo, AppStatus } from '@/types/app.types';
 import { useTranslation } from 'react-i18next';
+import { useDrafts } from '@/desktop/page-frame';
 import { AppSettingsEditor } from './app-settings-editor';
 
 interface IProps {
   info: AppInfo;
   config: Record<string, unknown>;
+  revision?: string;
   isOpen: boolean;
   onClose: () => void;
   status?: AppStatus;
 }
 
-export function UpdateSettingsDialog({ info, config, isOpen, onClose }: IProps) {
+export function UpdateSettingsDialog({ info, config, revision, isOpen, onClose }: IProps) {
   const { t } = useTranslation();
+  const drafts = useDrafts();
   return (
     <Dialog
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (open) return;
+        if (drafts) void drafts.mayDiscard().then((agreed) => agreed && onClose());
+        else onClose();
       }}
     >
       <DialogContent className="app-settings-dialog" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_SETTINGS_FORM_TITLE', { name: info.id })}</DialogTitle>
         </DialogHeader>
-        {isOpen ? <AppSettingsEditor key={info.urn} info={info} config={config} onSaved={onClose} /> : null}
+        {isOpen ? <AppSettingsEditor key={info.urn} info={info} config={config} revision={revision} onSaved={onClose} /> : null}
       </DialogContent>
     </Dialog>
   );

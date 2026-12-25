@@ -4,6 +4,7 @@ import toast from 'react-hot-toast';
 import { afterEach, expect, test, vi } from 'vitest';
 import { OrbisToaster } from '@/components/notifications/orbis-toaster';
 import { applyCoreUpdate } from '@/desktop/core-update-api';
+import { setOpenPages } from '@/desktop/open-pages';
 import { CoreInstallProvider, useInstallReview } from './core-install-notice';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true } }) }));
@@ -94,6 +95,21 @@ test('submits only the verified plan and retires both choices on approval', asyn
   await waitFor(() => expect(applyCoreUpdate).toHaveBeenCalledWith(planId, review.tag));
   expect(applyCoreUpdate).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.queryByLabelText('Cancel update')).toBeNull());
+});
+
+test('asks about unsaved work in the page windows first, and starts nothing when somebody keeps editing', async () => {
+  const mayLeave = vi.fn(async () => false);
+  const close = setOpenPages({ mayLeave } as never);
+  render(desktop()());
+  fireEvent.click(screen.getByText('Download ready'));
+  fireEvent.click(screen.getByLabelText('Update'));
+  await waitFor(() => expect(mayLeave).toHaveBeenCalledOnce());
+  expect(applyCoreUpdate).not.toHaveBeenCalled();
+  mayLeave.mockResolvedValue(true);
+  vi.mocked(applyCoreUpdate).mockResolvedValue({ jobId: planId, state: 'running' });
+  fireEvent.click(screen.getByLabelText('Update'));
+  await waitFor(() => expect(applyCoreUpdate).toHaveBeenCalledOnce());
+  close();
 });
 
 test('an expired prompt cannot install and does not survive suspension', async () => {

@@ -1,5 +1,4 @@
 import { isRecord } from '@/common/values';
-import { createHmac } from 'node:crypto';
 import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Injectable, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthGuard, getRequestOrigin } from '../auth/auth.guard';
@@ -11,12 +10,12 @@ import {
   type TransportEndpoint,
 } from '../platform-access/platform-access.service';
 import { pairedClusterCertificate } from './cluster-certificate';
+import { ClusterSharedAppsService, maySeeAdminApps, type Viewer } from './cluster-shared-apps.service';
 import { ClusterStateService, type ClusterPeer } from './cluster-state.service';
-import { clusterRequest, digest, equalSecret, signedHeaders } from './cluster-transport';
+import { type AnswerContext, clusterRequest, equalSecret, signAnswer, signedHeaders, verifyAnswer } from './cluster-transport';
 
 const protocol = 'orbis.cluster.platform-access.response.v1';
 const requestBody = { version: 1, action: 'read-platform-apps' };
-type ProofContext = { memberId: string; adminId: string; nonce: string; secret: string };
 type AppAccess = { state: 'ready'; url: string; reason: null } | { state: 'unavailable'; url: null; reason: string };
 type ServerAccess = { dashboardUrl: string; apps: Record<string, AppAccess> } & Partial<
   Record<`${PrivateTransport}Endpoints`, Record<string, TransportEndpoint<PrivateTransport>[]>>
@@ -44,34 +43,8 @@ function tailnetUrl(value: unknown, dashboard = false) {
 
 const tailnet = (url: URL) => url.hostname.slice(url.hostname.indexOf('.') + 1);
 
-function responseProof(context: ProofContext, body: object, payload: string) {
-  const { memberId, adminId, nonce, secret } = context;
-  const message = JSON.stringify([protocol, memberId, adminId, nonce, digest(JSON.stringify(body)), digest(payload)]);
-  return createHmac('sha256', secret).update(message).digest('hex');
-}
-
-export function signPeerPlatformAccess(context: ProofContext, body: object, payload: unknown) {
-  const encoded = JSON.stringify(payload);
-  return { protocol, payload: encoded, signature: responseProof(context, body, encoded) };
-}
-
-export function verifyPeerPlatformAccess(value: unknown, context: ProofContext, body: object): unknown {
-  if (
-    !isRecord(value) ||
-    value.protocol !== protocol ||
-    typeof value.payload !== 'string' ||
-    typeof value.signature !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(value.signature) ||
-    value.payload.length > 1_500_000 ||
-    !equalSecret(value.signature, responseProof(context, body, value.payload))
-  )
-    return null;
-  try {
-    return JSON.parse(value.payload) as unknown;
-  } catch {
-    return null;
-  }
-}
+export const signPeerPlatformAccess = (context: AnswerContext, body: object, payload: unknown) => signAnswer(protocol, context, body, payload);
+export const verifyPeerPlatformAccess = (value: unknown, context: AnswerContext, body: object) => verifyAnswer(protocol, value, context, body);
 
 /** Every app lives under the name of its own server, so servers cannot claim each other's addresses. */
 export function projectPairedPlatformAccess(local: string, responses: ReadonlyMap<string, unknown>): ClusterAccess {
@@ -108,6 +81,7 @@ export class ClusterPlatformAccessService {
   constructor(
     private readonly state: ClusterStateService,
     private readonly access: PlatformAccessService,
+    private readonly sharedApps: ClusterSharedAppsService,
   ) {}
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
@@ -127,10 +101,12 @@ export class ClusterPlatformAccessService {
     return signPeerPlatformAccess(authority, body, { ...launches, dashboardUrl: status.dashboardUrl });
   }
 
-  async paired(origin: string | undefined) {
+  async paired(origin: string | undefined, viewer?: Viewer) {
     const status = await this.access.status(origin);
     if (status.mode !== 'tailscale' || !status.dashboardUrl) return { version: 1 as const, servers: {} };
     const membership = await this.state.read();
+    if (membership.role === 'member' && membership.admin && maySeeAdminApps(viewer))
+      return projectPairedPlatformAccess(status.dashboardUrl, new Map([[membership.admin.id, await this.sharedApps.privateAccess(membership)]]));
     if (membership.role !== 'admin' || !membership.peers.length) return { version: 1 as const, servers: {} };
     const pending =
       this.pending ??
@@ -192,7 +168,7 @@ export class ClusterPlatformAccessController {
   @Header('Cache-Control', 'private, no-store')
   paired(@Req() request: Request) {
     if (request.authMethod !== 'session') throw new ForbiddenException('Sign in to read paired private app addresses.');
-    return this.access.paired(getRequestOrigin(request));
+    return this.access.paired(getRequestOrigin(request), request.user);
   }
 
   @Post('peer')

@@ -15,6 +15,7 @@ import { appearanceBootstrap, readCachedAppearance } from './desktop/appearance-
 import { resolveColourMode, readSystemColourMode } from './desktop/colour-mode';
 import { sessionExitBootstrap } from './desktop/session-motion';
 import { coreUpdateIsPending } from './desktop/host-update-watch';
+import { networkIsChanging } from './modules/settings/helpers/network-change';
 import { claimPreloadRetry } from './components/startup/preload-retry';
 import { reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
@@ -22,6 +23,9 @@ import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
 import { useShutdown } from './lib/shutdown';
 import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
+import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
+import { openPages } from './desktop/open-pages';
+import { readChoiceEarly } from './modules/themes/theme-choice';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
@@ -93,6 +97,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       return redirect(destination);
     }
   }
+  if (first && restoration.state === 'idle' && user.data?.isConfigured) readChoiceEarly(user.data.isLoggedIn ? 'mine' : 'sign-in');
   if (first && user.data?.isLoggedIn && restoration.state === 'idle' && url.pathname !== '/' && !isAuthOrRecoveryPath(url.pathname)) {
     const early = readServerPreferencesEarly(request.signal);
     await Promise.all([early, prepareStartupData(user.data, url.pathname, request.signal)]);
@@ -128,8 +133,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending() || navigator.onLine === false) {
-        // The update watcher owns the reload; offline and unretried failures reach their error boundary.
+      if (coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
+        // The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }
       try {
@@ -173,7 +178,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Meta />
         <Links />
       </head>
-      <body>
+      <body part="session">
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>
@@ -198,6 +203,10 @@ export default function App({ loaderData }: Route.ComponentProps) {
 }
 
 export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
+  return opensInWindow(error) ? <OpenInWindow /> : <PageError error={error} />;
+}
+
+function PageError({ error }: { error: unknown }) {
   useStartupReady(true);
   let message = 'Unable to load this page';
   let details = 'Reload the page to try again.';
@@ -215,7 +224,7 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
     <FallbackSurface>
       <h1>{message}</h1>
       <p>{details}</p>
-      <a href="/dashboard" className="btn btn-primary">
+      <a part="button" href="/dashboard" className="btn btn-primary">
         Open workspace
       </a>
       {stack && (

@@ -11,6 +11,7 @@ import { ServeStaticModule } from '@nestjs/serve-static';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { NetworkSettingsService } from './modules/network-settings/network-settings.service';
 import { LocalTlsService } from './core/local-tls/local-tls.service';
 import { APP_DIR } from './common/constants';
 import { MainExceptionFilter } from './common/error/exception.filter';
@@ -47,8 +48,9 @@ import { SystemBackupsModule } from './modules/system-backups/system-backups.mod
 import { HostTransferModule } from './modules/host-transfer/host-transfer.module';
 import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './common/backup-maintenance';
 import { ResetModule } from './modules/system-reset/reset.module';
-import { ThemeFrameworkCatalogueModule } from './modules/theme-framework-catalogue/theme-framework-catalogue.module';
+import { ThemesModule } from './modules/themes/themes.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
+import { WidgetsModule } from './modules/widgets/widgets.module';
 import { AgentAccessModule } from './modules/agent-access/agent-access.module';
 
 const DEFAULT_THROTTLE_TTL = 60_000;
@@ -91,11 +93,12 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   ClusterModule,
   SystemBackupsModule,
   HostTransferModule,
-  ThemeFrameworkCatalogueModule,
+  ThemesModule,
   NearbyDiscoveryModule,
   ResetModule,
   SettingsBackupsModule,
   AgentAccessModule,
+  WidgetsModule,
 ];
 
 if (process.env.NODE_ENV === 'production') {
@@ -125,6 +128,7 @@ if (process.env.NODE_ENV === 'production') {
   providers: [
     AppService,
     LocalTlsService,
+    NetworkSettingsService,
     { provide: APP_INTERCEPTOR, useClass: BackupMaintenanceInterceptor },
     {
       provide: APP_PIPE,

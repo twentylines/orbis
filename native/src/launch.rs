@@ -92,8 +92,54 @@ fn leave_starts(place: &Place) -> io::Result<bool> {
     }
 }
 
+/// Network settings are quickly chosen again, so changing them never stands in the way of somebody who needs Orbis now.
+/// Its old settings come back first, but nobody waits until the proxy is well again.
+pub fn end_network_change(place: &Place, docker: &Docker, units: &dyn Units) -> io::Result<()> {
+    let mut failures = 0;
+    while let Some(change) = change::read(&place.state)?.filter(crate::network::is_network) {
+        let ended = if change.only_starts() {
+            let mut helpers = Vec::from_iter(change.worker.clone());
+            helpers.push(watcher(&change.id));
+            let _ = units.end(&helpers);
+            for step in &change.undo {
+                if let change::Undo::StartContainers { names } = step {
+                    names.iter().for_each(|name| drop(docker.revive(name)));
+                }
+            }
+            leave_starts(place).map(drop)
+        } else if at_work(units, &change)? {
+            match change.state {
+                State::Changing => interrupt(place, units, &change.id),
+                // What is left to put back takes a moment.
+                _ => Ok(()),
+            }
+        } else if active(units, &watcher(&change.id))? && change.problems.is_empty() {
+            Ok(())
+        } else {
+            failures += 1;
+            match failures {
+                4 => Err(refuse(format!(
+                    "The last change could not be taken back. {}",
+                    change.problems.join(". ")
+                ))),
+                _ => recover(place, units, None).map(drop),
+            }
+        };
+        if let Err(error) = ended {
+            failures += 1;
+            if failures > 4 {
+                return Err(error);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(if failures == 0 { 200 } else { 1000 }));
+    }
+    Ok(())
+}
+
 /// The same for whoever cannot go on during a change.
 pub fn finish(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<()> {
+    // Whatever is left of it is taken back below.
+    let _ = end_network_change(place, docker, units);
     match settled(place, docker, units, reason)? {
         None => Ok(()),
         Some(_) => Err(refuse(
@@ -274,7 +320,7 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
                 return Err(refuse("This update is over."));
             }
             // Should anything of the worker be left, it finds this and does not begin.
-            record.stop("The update was stopped.")?;
+            record.stop(&format!("The {} was stopped.", change.kind()))?;
         }
         State::Undoing if at_work(units, &change)? => return Ok(()),
         State::Undoing => {}
@@ -294,7 +340,7 @@ pub fn job(state: &Path, units: &dyn Units, recent: u64) -> Option<Value> {
         Ok(Some(change)) => Some(change),
         _ => last(state).filter(|change| change.until.saturating_add(recent) > now()),
     }
-    .filter(|change| !crate::restore::is_restore(change));
+    .filter(|change| !crate::restore::is_restore(change) && !crate::network::is_network(change));
     let download = crate::update::job(state)
         .filter(|job| job.install && job.state != update::State::Ready && job.changed.saturating_add(recent) > now());
     match (change, download) {
@@ -419,6 +465,8 @@ pub fn follow(place: &Place, docker: &Docker, units: &dyn Units, id: &str) -> io
                 "Going back to what you had".to_owned()
             } else if crate::restore::is_restore(&change) && change.step == "replace" {
                 "Putting the backup in place".to_owned()
+            } else if crate::network::is_network(&change) && change.step == "replace" {
+                "Changing the network settings".to_owned()
             } else {
                 describe(&change.step).to_owned()
             };
@@ -578,6 +626,50 @@ mod tests {
         assert!(lab.is_free() && !lab.units.runs("orbis-update-a.service"));
         assert_eq!(lab.reason("a"), "late");
         finish(&lab.place, &lab.docker, &lab.units, "late").unwrap();
+    }
+
+    #[test]
+    fn a_network_change_gives_way_to_whoever_starts_orbis() {
+        let lab = Lab::new("gives-way");
+        lab.start("a", "network").unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(files::wait_for(Duration::from_secs(5), 5, || !lab
+                    .units
+                    .runs("orbis-update-a.service")));
+                crate::install::watch(&lab.place, &lab.docker, &lab.units, "a").unwrap();
+            });
+            drop(quiet(&lab.place, &lab.docker, &lab.units, || {}).unwrap());
+        });
+        assert!(lab.is_free());
+        assert_eq!(lab.reason("a"), "The change of the network settings was stopped.");
+        lab.start("b", "update").unwrap();
+        assert!(
+            quiet(&lab.place, &lab.docker, &lab.units, || {}).is_err(),
+            "an update goes on"
+        );
+        end_network_change(&lab.place, &lab.docker, &lab.units).unwrap();
+        assert!(lab.units.runs("orbis-update-b.service"));
+    }
+
+    #[test]
+    fn nobody_waits_for_a_proxy_that_starts_slowly_after_a_network_change() {
+        let mut lab = Lab::new("slow-proxy");
+        let sockets = Folder::new("slow");
+        let fake = crate::fake::Fake::new(&sockets, &[]);
+        fake.add("proxy", &json!({}));
+        lab.docker = fake.docker();
+        lab.start("a", "network").unwrap();
+        let mut change = change::read(&lab.place.state).unwrap().unwrap();
+        change.state = State::Undoing;
+        change.undo = vec![change::Undo::StartContainers {
+            names: vec!["proxy".into()],
+        }];
+        files::save(&lab.place.state.join(change::FILE), &change).unwrap();
+        let start = std::time::Instant::now();
+        end_network_change(&lab.place, &lab.docker, &lab.units).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5) && lab.is_free() && fake.runs("proxy"));
+        assert!(!lab.units.runs("orbis-update-a.service") && !lab.units.runs(&watcher("a")));
     }
 
     #[test]

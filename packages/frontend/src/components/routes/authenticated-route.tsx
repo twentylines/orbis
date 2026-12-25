@@ -16,6 +16,7 @@ import { ErrorPage } from '../error/error-page';
 import { DashboardLayout, DashboardLayoutSuspense } from '../layouts/dashboard/layout';
 import { SSEProvider } from '../providers/sse/sse-provider';
 import { RouteWrapper } from './route-wrapper';
+import { openPages } from '@/desktop/open-pages';
 import { safeReturnTo } from '@/desktop/secure-access';
 import { authenticatedSessionId } from '@/components/startup/auth-session-navigation';
 
@@ -26,7 +27,8 @@ export default () => {
 
   const signInRedirect = useMemo(() => {
     if (isLoggedIn || isGuestDashboardEnabled) return null;
-    const target = safeReturnTo(pathname + search + hash);
+    const shown = openPages()?.place() ?? { pathname, search, hash };
+    const target = safeReturnTo(shown.pathname + shown.search + shown.hash);
     let sessionId: string | null = null;
     try {
       sessionId = authenticatedSessionId(window.sessionStorage);

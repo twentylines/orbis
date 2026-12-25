@@ -116,6 +116,7 @@ export function OrbisLogo({
   dots = false,
   progress,
   animationElapsed = 0,
+  part,
 }: {
   size?: number;
   className?: string;
@@ -124,6 +125,7 @@ export function OrbisLogo({
   dots?: boolean;
   progress?: number;
   animationElapsed?: number;
+  part?: string;
 }) {
   const identity = `orbis-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const percentage = formationProgress(progress);
@@ -131,6 +133,7 @@ export function OrbisLogo({
   if (particles)
     return (
       <span
+        part={part}
         className={`orbis-logo orbis-logo-particles ${className}`.trim()}
         style={{ '--orbis-logo-size': `${size}px` } as CSSProperties}
         aria-hidden="true"
@@ -173,6 +176,7 @@ export function OrbisLogo({
     );
   return (
     <svg
+      part={part}
       className={`orbis-logo ${className}`.trim()}
       width={size}
       height={size}

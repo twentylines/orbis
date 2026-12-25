@@ -1,5 +1,4 @@
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { ThemeFrameworkInstallService } from '@/modules/theme-framework-catalogue/theme-framework-install.service';
 import {
   BadRequestException,
   Body,
@@ -19,7 +18,6 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiResponse } from '@nestjs/swagger';
-import { themeFrameworkRuntimeAvailable } from '@runtipi/common/schemas/theme-framework-registry';
 import type { Request, Response } from 'express';
 import { DesktopPreferencesDto } from './desktop-preferences.dto';
 import { DesktopPreferencesService } from './desktop-preferences.service';
@@ -31,7 +29,6 @@ export class DesktopPreferencesController {
   constructor(
     private readonly preferences: DesktopPreferencesService,
     private readonly wallpapers: DesktopWallpaperService,
-    private readonly themes: ThemeFrameworkInstallService,
   ) {}
 
   @Get('wallpaper/info')
@@ -88,18 +85,10 @@ export class DesktopPreferencesController {
   @ApiResponse({ type: DesktopPreferencesDto })
   async get(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     if (!request.user?.id) throw new UnauthorizedException();
-    const themesAvailable = themeFrameworkRuntimeAvailable && request.authMethod === 'session' && request.user.operator === true;
-    const [snapshot, appearance] = await Promise.all([
-      this.preferences.clientSnapshot(request.user.id),
-      themesAvailable ? this.themes.startupAppearance(request.user.id) : undefined,
-    ]);
+    const snapshot = await this.preferences.clientSnapshot(request.user.id);
     response.setHeader('X-Orbis-Reset-Generation', snapshot.generation ?? 'none');
     response.setHeader('Cache-Control', 'private, no-store');
-    const capabilities = ['workspace-layout-v1', 'toolbar-order-v1'];
-    if (themesAvailable) capabilities.push('framework-themes-v1');
-    if (appearance === 'framework') capabilities.push('framework-selected-v1');
-    if (appearance === 'default') capabilities.push('framework-default-v1');
-    response.setHeader('X-Orbis-Preference-Capabilities', capabilities.join(' '));
+    response.setHeader('X-Orbis-Preference-Capabilities', 'workspace-layout-v1 toolbar-order-v1');
     return snapshot.preferences;
   }
 

@@ -1,0 +1,75 @@
+import type { PageName } from '@runtipi/common/schemas/theme/registry';
+import { IconChevronLeft } from '@tabler/icons-react';
+import { useEffect, useId, useRef } from 'react';
+import { Button } from '@/components/ui/Button';
+import { useDockBack } from './dock-back';
+import { usePageFrame } from './page-frame';
+import { usePageArrangement, type PageArrangement, type PageModule } from './page-modules';
+
+export type Shown = { arrangement: PageArrangement | null; alone: string | null };
+
+/** What a theme or a window of its own shows of a page. Null in the look of Orbis: the page then draws its own arrangement. */
+export function useShownModules(page: PageName, current: string | null): Shown | null {
+  const only = usePageFrame()?.only;
+  const arrangement = usePageArrangement(page);
+  if (only !== undefined) return { arrangement: null, alone: only };
+  return arrangement && { arrangement, alone: current !== null && !arrangement.shows(current) ? current : null };
+}
+
+/** Whether the contents of a module are in view, so that nothing is read for the others. */
+export const showsModule = ({ arrangement, alone }: Shown, id: string) => (alone === null ? arrangement?.shows(id) === true : alone === id);
+
+export function ShownModules({
+  page,
+  shown: { arrangement, alone },
+  modules,
+  current,
+  open,
+  back,
+}: {
+  page: PageName;
+  shown: Shown;
+  modules: readonly PageModule[];
+  current: string | null;
+  open: (id: string) => void;
+  back: { label: string; run: () => void };
+}) {
+  const title = useId();
+  const section = useRef<HTMLElement>(null);
+  const windowed = usePageFrame()?.only !== undefined;
+  const docked = useDockBack(alone !== null && !windowed ? back.label : null, back.run);
+  useEffect(() => {
+    if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus();
+  }, [alone, windowed]);
+  if (alone === null) return arrangement ? <arrangement.View modules={modules} current={current} open={open} /> : null;
+  const module = modules.find(({ id, available }) => available && id === alone);
+  return (
+    <>
+      {windowed || docked ? null : (
+        <Button variant="ghost" onClick={back.run}>
+          <IconChevronLeft size={18} aria-hidden="true" />
+          {back.label}
+        </Button>
+      )}
+      {module ? (
+        <section
+          ref={section}
+          part="section"
+          data-module={module.id}
+          data-page={`${page}.${module.id}`}
+          tabIndex={-1}
+          {...(module.headed || windowed ? { 'aria-label': module.label } : { 'aria-labelledby': title })}
+        >
+          {module.headed || windowed ? null : (
+            <h2 part="section.title" id={title}>
+              {module.label}
+            </h2>
+          )}
+          {module.render()}
+        </section>
+      ) : (
+        <p part="empty">This is not available here.</p>
+      )}
+    </>
+  );
+}

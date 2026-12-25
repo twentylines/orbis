@@ -13,6 +13,7 @@ import React, { useEffect, useImperativeHandle, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'react-tooltip';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import { hiddenTypes, installFieldDefault, validateAppConfig } from './form-validators';
 import { catalogueInstallDefaults, catalogueRequiresDomain } from '../../helpers/catalogue-compatibility';
 import { InstallFormField } from './install-form-field';
@@ -85,6 +86,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     });
     const edited = Object.keys(dirtyFields).length > 0;
     useEffect(() => onDirtyChange?.(edited), [edited, onDirtyChange]);
+    useUnsavedWork(edited && !onDirtyChange && !loading);
     const firstInvalidField = useRef<string | undefined>(undefined);
     const parentErrorFields = useRef(new Set<string>());
     const watchExposed = watch('exposed', Boolean(formDefaults?.exposed));

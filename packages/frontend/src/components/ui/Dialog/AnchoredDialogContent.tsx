@@ -177,6 +177,7 @@ export function AnchoredDialogContent({
       {...props}
       ref={setPanel}
       presentation="anchored"
+      kind={props.kind ?? (action ? 'question' : 'dialog')}
       data-action-pill={action || undefined}
       data-confirmation-morph={morph || undefined}
       data-painted-confirmation={morph || undefined}

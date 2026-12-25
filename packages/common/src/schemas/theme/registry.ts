@@ -1,0 +1,727 @@
+/**
+ * The public contract of themes and widgets. Everything an author may name is listed here and nowhere else:
+ * the checker, the reference, the JSON schema, editor hints and the contract tests are all made from this file.
+ * A name keeps its meaning for good. To rename one, change it here and add a line to `renamed`.
+ */
+export const contractVersion = 1;
+/**
+ * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
+ * A name that is removed or means something else raises `contractVersion`, the main number.
+ */
+export const engineVersion = `${contractVersion}.0`;
+
+export type Engine = { main: number; minor: number };
+export function readEngine(written: string | number): Engine | null {
+  const [, main, minor] = /^([1-9]\d{0,3})(?:\.(0|[1-9]\d{0,3}))?$/.exec(String(written)) ?? [];
+  return main ? { main: Number(main), minor: Number(minor ?? 0) } : null;
+}
+export const engineHere = readEngine(engineVersion) as Engine;
+export const isNewer = (left: Engine, right: Engine = engineHere) => left.main > right.main || (left.main === right.main && left.minor > right.minor);
+
+export type ValueType = 'text' | 'number' | 'percent' | 'bytes' | 'rate' | 'duration' | 'temperature' | 'date' | 'time' | 'flag' | 'image' | 'level';
+export type StateName = keyof typeof states;
+type Part = {
+  about: string;
+  /** States beside the ordinary :hover, :active, :focus, :focus-visible and :disabled. */
+  states?: readonly StateName[];
+  /** What it is made of: `icon` in `start.item` is the part `start.item.icon`. */
+  pieces?: readonly PieceName[];
+  /** Hiding it would take a function away. */
+  essential?: true;
+  /** What browsers or libraries draw themselves. Each gets a rule of its own, because one unknown name drops the whole rule. */
+  selectors?: readonly string[];
+  /** Orbis gives it its behaviour in a template. Without it the part is for theme.css only. */
+  template?: { in: readonly TemplateName[]; within?: ListName; once?: true; control?: true; attributes?: readonly ('action' | 'target' | 'value')[] };
+};
+export type TemplateName = (typeof templateNames)[number];
+export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
+export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
+export type WidgetSize = (typeof widgetSizes)[number];
+
+export const templateNames = [
+  'shell',
+  'start',
+  'window',
+  'login',
+  'startup',
+  'shutdown',
+  'question',
+  'page.home',
+  'page.apps',
+  'page.store',
+  'page.monitor',
+  'page.updates',
+  'page.settings',
+  'page.tasks',
+  'widget',
+] as const;
+
+/** Checked already, but Orbis draws its own there. Each one leaves this list with the code that shows it. */
+export const templatesToCome: readonly TemplateName[] = [
+  'shell',
+  'start',
+  'window',
+  'login',
+  'startup',
+  'shutdown',
+  'question',
+  'page.home',
+  'page.apps',
+];
+
+/** Templates that only show after signing in, with everything Orbis knows. */
+const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
+const themeOnly = signedIn.filter((name) => name !== 'widget');
+
+export const pieces = {
+  icon: 'Its picture.',
+  label: 'Its name.',
+  title: 'Its heading.',
+  text: 'Its text.',
+  detail: 'The smaller text beside or below its name.',
+  value: 'The value of a named fact.',
+  count: 'The number on it.',
+  shortcut: 'The keys that do the same.',
+  picture: 'Its large picture.',
+  name: 'The name of a fact or person.',
+  body: 'What it holds below its heading.',
+  actions: 'The buttons that belong to it.',
+  bar: 'The filled piece.',
+  thumb: 'The piece that moves.',
+} as const;
+export type PieceName = keyof typeof pieces;
+
+/** What each state means in the document. Controls differ, authors should not have to know. */
+export const states = {
+  active: ':is([data-active="true"])',
+  checked: ':is([data-state="checked"],[aria-checked="true"],:checked)',
+  mixed: ':is([data-state="indeterminate"],[aria-checked="mixed"],:indeterminate)',
+  selected: ':is([aria-selected="true"],[aria-current]:not([aria-current="false"]),[aria-pressed="true"],[data-state="active"])',
+  open: ':is([data-state="open"],[aria-expanded="true"],[open])',
+  highlighted: ':is([data-highlighted])',
+  disabled: ':is(:disabled,[aria-disabled="true"],[data-disabled])',
+  readonly: ':is([readonly],[aria-readonly="true"])',
+  busy: ':is([aria-busy="true"],[data-status="busy"])',
+  invalid: ':is([aria-invalid="true"],[data-invalid="true"],:user-invalid)',
+  minimised: ':is([data-minimised="true"])',
+  maximised: ':is([data-maximised="true"])',
+  moving: ':is([data-moving="true"])',
+  dragging: ':is([data-dragging="true"])',
+  running: ':is([data-status="running"])',
+  stopped: ':is([data-status="stopped"])',
+  paused: ':is([data-status="paused"])',
+  failed: ':is([data-status="failed"])',
+  primary: ':is(.btn-primary)',
+  danger: ':is(.btn-danger,[data-destructive])',
+  success: ':is([data-level="success"])',
+  warning: ':is([data-level="warning"])',
+  error: ':is([data-level="error"])',
+  today: ':is([data-today="true"])',
+  outside: ':is([data-outside="true"])',
+} as const;
+
+const shell = ['shell'] as const;
+const start = ['start'] as const;
+const bars = ['shell', 'start'] as const;
+const frame = ['window'] as const;
+const anywhere = templateNames;
+const item = ['icon', 'label', 'detail'] as const;
+const status = ['running', 'stopped', 'busy', 'paused', 'failed'] as const;
+const levels = ['success', 'warning', 'error'] as const;
+
+const named = {
+  session: { about: 'All of Orbis, for the font and the colour of text.', essential: true },
+  desktop: { about: 'The whole workspace behind and around everything else.' },
+  wallpaper: { about: 'The background picture and its tint.' },
+  'desktop.icons': { about: 'The area that holds the icons of the desktop.', template: { in: shell } },
+  'desktop.icon': {
+    about: 'One icon on the desktop.',
+    states: ['selected', 'dragging', ...status],
+    pieces: ['icon', 'label'],
+    template: { in: shell, control: true, attributes: ['action', 'target'] },
+  },
+
+  taskbar: { about: 'The bar that holds navigation.', template: { in: shell } },
+  'taskbar.start': {
+    about: 'Opens the start menu or launcher.',
+    states: ['open'],
+    pieces: ['icon', 'label'],
+    essential: true,
+    template: { in: shell, once: true, control: true },
+  },
+  'taskbar.tasks': { about: 'The open windows in the bar.', template: { in: shell } },
+  'taskbar.task': {
+    about: 'One open window in the bar. Click focuses, a second click minimises.',
+    states: ['active', 'minimised', 'busy'],
+    pieces: ['icon', 'label'],
+    template: { in: shell, within: 'windows', control: true },
+  },
+  'taskbar.switcher': {
+    about: 'Opens the list of open windows, where there is no room for all of them.',
+    states: ['open'],
+    pieces: ['icon', 'label', 'count'],
+    template: { in: shell, once: true, control: true },
+  },
+  tray: { about: 'Small status controls: updates, connection, tasks and power.', template: { in: shell, once: true } },
+  'tray.item': { about: 'One status control.', states: ['open', 'busy', ...levels], pieces: ['icon', 'label', 'count'] },
+  'tray.clock': { about: 'The time in the bar.', states: ['open'], template: { in: bars } },
+  popover: { about: 'A small panel that opens beside a control.', pieces: ['title', 'body'], essential: true },
+  calendar: { about: 'The calendar behind the clock.' },
+  'calendar.day': { about: 'One day of the calendar.', states: ['today', 'outside', 'selected'] },
+
+  'start.menu': { about: 'The start menu.', essential: true },
+  'start.header': { about: 'The top of the start menu.', template: { in: start } },
+  'start.column': { about: 'One column of the start menu.', template: { in: start } },
+  'start.separator': { about: 'A line between entries of the start menu.', template: { in: start } },
+  'start.footer': { about: 'The bottom of the start menu.', template: { in: start } },
+  'start.item': {
+    about: 'One entry of the start menu.',
+    states: ['highlighted', ...status],
+    pieces: item,
+    essential: true,
+    template: { in: bars, control: true, attributes: ['action', 'target'] },
+  },
+  'start.all': {
+    about: 'Opens the list of all apps.',
+    states: ['open'],
+    pieces: ['icon', 'label'],
+    template: { in: start, once: true, control: true },
+  },
+  'search.field': {
+    about: 'A line to type in. It finds pages, apps, settings and actions, Enter opens the first.',
+    essential: true,
+    template: { in: bars, once: true, control: true },
+  },
+  account: { about: 'The signed-in account.', pieces: ['picture', 'name', 'detail'], template: { in: bars } },
+
+  window: { about: 'A window with its border and shadow.', states: ['active', 'maximised', 'moving'], essential: true },
+  'window.title': { about: 'The title bar. Drag it to move the window.', states: ['active'], essential: true, template: { in: frame, once: true } },
+  'window.icon': { about: 'The small icon in the title bar.', template: { in: frame } },
+  'window.label': { about: 'The name in the title bar.', template: { in: frame } },
+  'window.controls': { about: 'The group of window buttons.', template: { in: frame, once: true } },
+  'window.button.minimise': { about: 'Minimises the window.', states: ['active', 'disabled'] },
+  'window.button.maximise': { about: 'Maximises the window or puts it back.', states: ['active', 'maximised', 'disabled'] },
+  'window.button.close': { about: 'Closes the window.', states: ['active', 'disabled'], essential: true },
+  'window.menubar': { about: 'The menus of the page in this window. Orbis fills them.', template: { in: frame, once: true } },
+  'window.toolbar': { about: 'Back, forward and the tools of the page. Orbis fills it.', template: { in: frame, once: true } },
+  'window.address': { about: 'Where the page is. Orbis fills it.', pieces: ['icon', 'label'], template: { in: frame, once: true } },
+  'window.status': { about: 'The bar with facts about the page. Orbis fills it.', template: { in: frame, once: true } },
+  'window.resize': { about: 'The corner that changes the size of the window.' },
+  'window.body': { about: 'The contents of a window.', essential: true },
+  'menubar.item': { about: 'One menu in the menu bar.', states: ['open', 'highlighted', 'disabled'] },
+  'toolbar.button': { about: 'One tool of a page.', states: ['selected', 'open', 'disabled'], pieces: ['icon', 'label'] },
+  'toolbar.separator': { about: 'A line between tools.' },
+  'status.cell': { about: 'One fact in the status bar.' },
+
+  menu: { about: 'A drop-down or context menu.', essential: true },
+  'menu.item': {
+    about: 'One line of a menu.',
+    states: ['highlighted', 'checked', 'disabled', 'danger'],
+    pieces: ['icon', 'label', 'shortcut'],
+    essential: true,
+  },
+  'menu.separator': { about: 'A line between the entries of a menu.' },
+  tooltip: {
+    about: 'The values at the pointer in a chart, and the help behind a question mark. Nothing else has one.',
+    selectors: [':is([part~="tooltip"],.react-tooltip)'],
+  },
+  notification: {
+    about: 'A message that appears by itself.',
+    states: levels,
+    pieces: ['icon', 'title', 'text', 'actions'],
+    essential: true,
+  },
+  'notification.close': { about: 'Closes the message.', essential: true },
+  question: {
+    about: 'Something Orbis asks before it goes on. The theme decides its form, Orbis draws the answers.',
+    states: ['danger', 'busy'],
+    pieces: ['icon', 'title', 'text', 'detail', 'actions'],
+    essential: true,
+  },
+  dialog: {
+    about: 'A question or form in front of the page.',
+    states: levels,
+    pieces: ['icon', 'title', 'text', 'body', 'actions'],
+    essential: true,
+  },
+  'dialog.close': { about: 'Closes the dialog.', essential: true },
+  'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
+
+  button: {
+    about: 'Every ordinary button.',
+    states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected'],
+    pieces: ['icon', 'label'],
+    essential: true,
+    template: { in: signedIn, control: true, attributes: ['action', 'target'] },
+  },
+  link: { about: 'A link in text.', essential: true },
+  'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
+  field: { about: 'A text field.', states: ['invalid', 'disabled', 'readonly'], essential: true },
+  select: { about: 'A box that opens a list of choices.', states: ['open', 'invalid', 'disabled'], essential: true },
+  checkbox: { about: 'A tick box.', states: ['checked', 'mixed', 'invalid', 'disabled'], essential: true },
+  radio: { about: 'One of several choices.', states: ['checked', 'invalid', 'disabled'], essential: true },
+  switch: { about: 'An on or off switch.', states: ['checked', 'disabled'], pieces: ['thumb'], essential: true },
+  slider: { about: 'A slider.', states: ['disabled'], essential: true },
+  'slider.track': {
+    about: 'The groove of a slider.',
+    selectors: ['[part~="slider"]::-webkit-slider-runnable-track', '[part~="slider"]::-moz-range-track'],
+  },
+  'slider.thumb': { about: 'The knob of a slider.', selectors: ['[part~="slider"]::-webkit-slider-thumb', '[part~="slider"]::-moz-range-thumb'] },
+  form: { about: 'A group of settings.' },
+  'form.row': { about: 'One setting with its name, control and help.', states: ['invalid', 'disabled'] },
+  'form.label': { about: 'The name of a setting.' },
+  'form.hint': { about: 'The help below a setting.' },
+  'form.problem': { about: 'What is wrong with a setting.', essential: true },
+  'form.actions': { about: 'Save, cancel and apply.', essential: true },
+
+  tab: { about: 'One tab.', states: ['selected', 'disabled'], essential: true },
+  'tab.list': { about: 'The row of tabs.', essential: true },
+  'tab.panel': { about: 'What the chosen tab shows.', essential: true },
+  table: { about: 'A table.' },
+  'table.head': { about: 'The line with the names of the columns.' },
+  'table.sort': { about: 'The name of a column that sorts the table.', states: ['selected'] },
+  'table.cell': { about: 'One cell of a table.' },
+  row: { about: 'One row of a table.', states: ['selected', 'warning', ...status] },
+  list: { about: 'A list of entries.', template: { in: anywhere } },
+  'list.item': { about: 'One entry of a list.', states: ['selected', 'disabled', 'warning', ...status], pieces: item },
+  empty: { about: 'Shown when there is nothing to list.' },
+  facts: { about: 'Names with their values, such as version and author.', pieces: ['name', 'value'] },
+  status: { about: 'A short state, such as Running.', states: [...status, ...levels], pieces: ['icon', 'label'] },
+  notice: { about: 'A remark inside a page.', states: levels, pieces: ['icon', 'title', 'text'] },
+  progress: {
+    about: 'A bar that fills up.',
+    states: ['busy', 'paused', 'failed'],
+    pieces: ['bar'],
+    template: { in: anywhere, attributes: ['value'] },
+  },
+  meter: { about: 'A bar that shows how much is used.', states: ['warning', 'error'], pieces: ['bar', 'label'] },
+  graph: { about: 'A chart over time.' },
+  'graph.legend': { about: 'The names of the lines in a chart.' },
+  code: { about: 'Text to copy, such as a command.' },
+  log: { about: 'The output of an app or an operation.' },
+  'log.line': { about: 'One line of output.' },
+  divider: { about: 'A line between two things.', template: { in: anywhere } },
+  scrollbar: { about: 'Scroll bars.', selectors: ['*::-webkit-scrollbar'] },
+  'scrollbar.track': { about: 'The groove of a scroll bar.', selectors: ['*::-webkit-scrollbar-track'] },
+  'scrollbar.thumb': { about: 'The piece of a scroll bar you drag.', selectors: ['*::-webkit-scrollbar-thumb'] },
+  'scrollbar.button': { about: 'The arrows at the ends of a scroll bar.', selectors: ['*::-webkit-scrollbar-button'] },
+
+  page: { about: 'The contents of an Orbis page.', essential: true },
+  'page.header': { about: 'The heading of a page with its tools.', pieces: item },
+  'page.actions': { about: 'The tools of a page.' },
+  'page.main': { about: 'The main column of a page.', essential: true },
+  'page.side': { about: 'The column beside it with related tasks and places.' },
+  'page.detail': { about: 'The pane that shows the chosen entry beside a list.', essential: true },
+  'side.group': { about: 'One box in the side column.', states: ['open'], pieces: ['title', 'body'] },
+  'side.link': { about: 'One task or place in the side column.', pieces: ['icon', 'label'] },
+  category: { about: 'One category of a page as a card, line or icon.', states: ['selected', 'disabled'], pieces: item, essential: true },
+  app: { about: 'One app as a card, line or icon.', states: ['selected', 'warning', ...status], pieces: item, essential: true },
+  section: { about: 'A titled part of a page.', pieces: ['title'] },
+  card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['title'], template: { in: anywhere } },
+
+  login: { about: 'The sign-in page.', pieces: ['picture', 'title', 'text'] },
+  'login.form': { about: 'The sign-in form.', states: ['busy'], essential: true },
+  power: { about: 'The question to log out, restart or turn off.', pieces: ['title', 'text'], essential: true },
+  'power.choice': { about: 'One of its answers.', states: ['highlighted', 'disabled'], pieces: item, essential: true },
+  startup: { about: 'What covers Orbis from signing in until it is ready.', pieces: ['icon', 'title', 'text'] },
+  shutdown: { about: 'What covers Orbis when the session, the server or an update ends it.', pieces: ['icon', 'title', 'text'] },
+  skip: { about: 'Ends startup or shutdown screens at once. Orbis always draws it.', essential: true },
+} as const satisfies Record<string, Part>;
+
+type Named = typeof named;
+type PieceOf<Name extends keyof Named> = Name extends string
+  ? Named[Name] extends { pieces: readonly (infer Piece extends string)[] }
+    ? `${Name}.${Piece}`
+    : never
+  : never;
+export type PartName = keyof Named | PieceOf<keyof Named>;
+
+/** Every part with its pieces. A piece of an essential part can be hidden: its name still reads it out. */
+export const parts = Object.fromEntries(
+  Object.entries<Part>(named).flatMap(([name, info]) => [
+    [name, info],
+    ...(info.pieces ?? []).map((piece): [string, Part] => [
+      `${name}.${piece}`,
+      { about: pieces[piece], ...(info.template && { template: { in: info.template.in } }) },
+    ]),
+  ]),
+) as Record<PartName, Part>;
+export const partInfo = (name: string): Part | undefined => (Object.hasOwn(parts, name) ? parts[name as PartName] : undefined);
+
+export const presentation = {
+  pages: { about: 'Pages fill the screen or open as windows, several at once.', values: ['page', 'window'] },
+  categories: { about: 'How the categories of a page are shown and opened.', values: ['cards', 'list', 'icons', 'windows'], perPage: true },
+  navigation: { about: 'The main navigation. A shell template may add more.', values: ['dock', 'taskbar', 'menubar', 'sidebar'] },
+  launcher: { about: 'How apps and pages are found.', values: ['overlay', 'start-menu'] },
+  dialogs: { about: 'Forms slide in or look like a window.', values: ['sheet', 'window'] },
+  questions: {
+    about:
+      'How Orbis asks. bar is a line in the window, inline opens beside the button, second-click asks for another click. Dangerous questions never use second-click.',
+    values: ['dialog', 'sheet', 'bar', 'balloon', 'inline', 'second-click'],
+  },
+  notifications: { about: 'Where messages appear.', values: ['toast', 'balloon'] },
+  home: { about: 'Home is a page, a window, or the desktop itself with icons.', values: ['page', 'window', 'desktop'] },
+  windows: { about: 'Windows lie freely, or one fills the space at a time. Phones start with one.', values: ['free', 'single'] },
+  saving: { about: 'Settings are saved as today, or with OK, Cancel and Apply in every window.', values: ['at-once', 'ok-cancel-apply'] },
+  open: { about: 'Icons on the desktop open with one or two clicks. Touch always needs one.', values: ['click', 'double-click'] },
+  switches: { about: 'How on and off is drawn.', values: ['switch', 'checkbox'] },
+} as const;
+export type PresentationName = keyof typeof presentation;
+
+export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks'] as const;
+export type PageName = (typeof pages)[number];
+
+type Module = { kind: ModuleKind; page?: PageName; label: string; about: string };
+const settings = (label: string, about: string) => ({ kind: 'collection', page: 'settings', label, about }) as const;
+const home = (label: string, about: string) => ({ kind: 'collection', page: 'home', label, about }) as const;
+const monitor = (label: string, about: string) => ({ kind: 'collection', page: 'monitor', label, about }) as const;
+const store = (label: string, about = 'Apps of this kind, with search.') => ({ kind: 'collection', page: 'store', label, about }) as const;
+const updates = (label: string, about: string) => ({ kind: 'collection', page: 'updates', label, about }) as const;
+const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
+
+/** The pieces pages are made of. Each page lists the same names with what they render. */
+export const modules = {
+  'home.applications': home('Applications', 'Installed apps with search and pins.'),
+  'home.status': home('System status', 'Processor, memory, storage and network now.'),
+  'home.operations': home('Recent operations', 'The latest installs, updates and backups.'),
+  'home.attention': home('Needs attention', 'Stopped apps, updates and health warnings.'),
+  'settings.general': settings('General', 'Server and network.'),
+  'settings.customise': settings('Customisation', 'Colours and workspace.'),
+  'settings.store': settings('Store', 'Sources and app updates.'),
+  'settings.updates': settings('Updates', 'Releases and schedules.'),
+  'settings.backups': settings('Backup & recovery', 'Archives and transfers.'),
+  'settings.time-machine': settings('Time Machine', 'Saved restore points.'),
+  'settings.security': settings('Security', 'Account and sign-in.'),
+  'settings.https': settings('HTTPS', 'Private secure access.'),
+  'settings.cluster': settings('Cluster', 'Paired servers and sync.'),
+  'settings.integrations': settings('Integrations', 'Tailscale, Docker and AI apps.'),
+  'settings.logs': settings('Logs', 'Server diagnostics.'),
+  'settings.about': settings('About', 'Software and hardware.'),
+  'store.apps': store('Apps', 'All apps, with search, category and source.'),
+  'store.themes': store('Themes', 'Themes to install.'),
+  'store.network': store('Network'),
+  'store.media': store('Media'),
+  'store.development': store('Development'),
+  'store.automation': store('Automation'),
+  'store.social': store('Social'),
+  'store.utilities': store('Utilities'),
+  'store.photography': store('Photography'),
+  'store.security': store('Security'),
+  'store.featured': store('Featured'),
+  'store.books': store('Books'),
+  'store.data': store('Data'),
+  'store.music': store('Music'),
+  'store.finance': store('Finance'),
+  'store.gaming': store('Gaming'),
+  'store.ai': store('AI'),
+  'monitor.overview': monitor('Overview', 'The most important readings.'),
+  'monitor.usage': monitor('Usage', 'Containers and processes.'),
+  'monitor.performance': monitor('Performance', 'Charts over time.'),
+  'monitor.devices': monitor('Devices', 'Disks and network interfaces.'),
+  'monitor.drives': monitor('Drive health', 'SMART readings and self-tests.'),
+  'monitor.sensors': monitor('Sensors', 'Temperatures, fans and graphics.'),
+  'updates.orbis': updates('Orbis', 'The version of Orbis and its update.'),
+  'updates.release': updates('Release notes', 'What is new in Orbis.'),
+  'updates.system': updates('Operating system', 'Updates of the server itself.'),
+  'updates.apps': updates('Applications', 'Updates of installed apps.'),
+  'updates.sentinel': updates('Sentinel', 'The version of Sentinel and its update.'),
+  'tasks.running': tasks('Running', 'What is happening now.'),
+  'tasks.attention': tasks('Needs attention', 'Operations that failed or wait for somebody.'),
+  'tasks.recent': tasks('Recent activity', 'What finished lately.'),
+  'tasks.history': tasks('History', 'All operations, with search.'),
+} as const satisfies Record<string, Module>;
+export type ModuleName = keyof typeof modules;
+
+const sequences = ['startup', 'shutdown'] as const;
+const ask = ['question'] as const;
+
+type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; values?: readonly string[] };
+/** Values for {braces}, if and progress. A theme gets the ones marked for its template, a widget asks for them in widget.json. */
+export const data = {
+  'server.name': { type: 'text', in: templateNames, about: 'The name of this server.' },
+  'server.address': { type: 'text', in: themeOnly, about: 'The address this server is opened with.' },
+  'server.version': { type: 'text', in: themeOnly, about: 'The version of Orbis.' },
+  'user.name': { type: 'text', in: templateNames.filter((name) => name !== 'login'), about: 'The signed-in account.' },
+  'user.picture': { type: 'image', in: templateNames.filter((name) => name !== 'login' && name !== 'widget'), about: 'The picture of the account.' },
+  'clock.time': { type: 'time', in: templateNames, about: 'The time, in the format of the viewer.' },
+  'clock.date': { type: 'date', in: templateNames, about: 'The date, in the format of the viewer.' },
+  'window.title': { type: 'text', in: frame, about: 'The name of the page or app in the window.' },
+  'window.icon': { type: 'image', in: frame, about: 'Its icon.' },
+  'window.address': { type: 'text', in: frame, about: 'Where the page is, for example Settings › Security.' },
+  'question.title': { type: 'text', in: ask, about: 'What is asked.' },
+  'question.text': { type: 'text', in: ask, about: 'The explanation. Can be absent.' },
+  'question.consequence': { type: 'text', in: ask, about: 'What happens to apps and data. Can be absent.' },
+  'question.from': { type: 'text', in: ask, about: 'Where it was asked, for example Settings › Security.' },
+  'question.danger': { type: 'flag', in: ask, about: 'Data or access can be lost.' },
+  'question.undo': { type: 'flag', in: ask, about: 'It can be undone afterwards.' },
+  'session.reason': {
+    type: 'text',
+    in: sequences,
+    values: ['logon', 'logout', 'suspend', 'off', 'restart', 'update', 'update-undone'],
+    about: 'Why Orbis starts or ends.',
+  },
+  'session.after-restart': { type: 'flag', in: sequences, about: 'Orbis was started since this browser last saw it.' },
+  'session.step': { type: 'text', in: sequences, about: 'What is happening now, in words. Absent when nothing is known.' },
+  'session.progress': { type: 'percent', in: sequences, about: 'Real progress. Absent while it is not known.' },
+  'session.problem': { type: 'text', in: sequences, about: 'Why an update was undone or something failed.' },
+  'cpu.percent': { type: 'percent', about: 'Processor use.' },
+  'memory.percent': { type: 'percent', about: 'Memory use.' },
+  'memory.used': { type: 'bytes', about: 'Memory in use.' },
+  'memory.total': { type: 'bytes', about: 'Memory installed.' },
+  'storage.percent': { type: 'percent', about: 'Use of the main disk.' },
+  'storage.used': { type: 'bytes', about: 'Space used on the main disk.' },
+  'storage.free': { type: 'bytes', about: 'Space left on the main disk.' },
+  'storage.total': { type: 'bytes', about: 'Size of the main disk.' },
+  'network.download': { type: 'rate', about: 'Incoming traffic now.' },
+  'network.upload': { type: 'rate', about: 'Outgoing traffic now.' },
+  'battery.percent': { type: 'percent', about: 'Battery level. Absent without a battery.' },
+  'battery.charging': { type: 'flag', about: 'The battery is charging.' },
+  'uptime.seconds': { type: 'duration', about: 'Time since the server started.' },
+  'apps.running': { type: 'number', about: 'Apps running now.' },
+  'apps.installed': { type: 'number', about: 'Installed apps.' },
+  'apps.attention': { type: 'number', about: 'Apps that are stopped, not healthy or have an update.' },
+  'apps.failing': { type: 'number', about: 'Apps that were started but do not run, or are not healthy. Absent when Docker does not answer.' },
+  'updates.available': { type: 'number', about: 'Apps and Orbis with an update.' },
+  'updates.orbis': { type: 'flag', about: 'Orbis itself has an update.' },
+  'updates.system': { type: 'number', about: 'System packages with an update. Absent when it is not known.' },
+  'tasks.running': { type: 'number', about: 'Operations in progress.' },
+  'tasks.failed': { type: 'number', about: 'Operations of the last day that failed.' },
+  'ai.today': {
+    type: 'number',
+    about: 'Tokens Claude Code and Codex used on this server today. What they read again from their cache is not counted.',
+  },
+  'ai.week': { type: 'number', about: 'Tokens they used in the last 7 days, counted the same way.' },
+  'ai.left': { type: 'percent', about: 'What is left of the limit that runs out first. Absent when no limit is known.' },
+  'ai.resets': { type: 'duration', about: 'Time until that limit starts again.' },
+} as const satisfies Record<string, Value>;
+export type DataName = keyof typeof data;
+/** Without `in` a value belongs to everything that shows after signing in. */
+export const valueInfo = (name: string): Value | undefined => (Object.hasOwn(data, name) ? data[name as DataName] : undefined);
+export const belongsTo = (entry: object, template: TemplateName) =>
+  ('in' in entry ? (entry.in as readonly TemplateName[]) : signedIn).includes(template);
+/** What a widget may ask for. */
+export const widgetData = (Object.keys(data) as DataName[]).filter((name) => belongsTo(data[name], 'widget'));
+
+/** Lists for <repeat>. Inside one, its fields are used by their short name: {title}. */
+export const lists = {
+  windows: { about: 'Open windows, in the order they were opened.', limit: 40, fields: { title: 'text', icon: 'image' } },
+  pages: { about: 'The Orbis pages.', limit: 12, fields: { title: 'text', icon: 'image', detail: 'text' } },
+  apps: { about: 'Installed apps that can be opened.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
+  results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
+  pinned: { about: 'Apps the account has pinned.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
+  attention: { about: 'Apps that need attention, and why.', limit: 20, fields: { title: 'text', icon: 'image', reason: 'text' } },
+  updates: { about: 'What can be updated.', limit: 30, fields: { title: 'text', icon: 'image', version: 'text' } },
+  tasks: { about: 'The latest operations, newest first.', limit: 20, fields: { title: 'text', status: 'text', level: 'level', time: 'time' } },
+  disks: {
+    about: 'Disks of the server, the main one first.',
+    limit: 16,
+    fields: { title: 'text', percent: 'percent', used: 'bytes', free: 'bytes', total: 'bytes' },
+  },
+  'ai-tools': {
+    about: 'Claude Code and Codex. A limit that is not known is absent.',
+    limit: 8,
+    fields: {
+      title: 'text',
+      today: 'number',
+      week: 'number',
+      sessionLeft: 'percent',
+      sessionResets: 'duration',
+      weekLeft: 'percent',
+      weekResets: 'duration',
+      note: 'text',
+    },
+  },
+} as const satisfies Record<string, { about: string; limit: number; fields: Record<string, ValueType> }>;
+export type ListName = keyof typeof lists;
+
+/** Lists only a theme can show. A widget can stand where there are no windows and no search. */
+export const shellLists: readonly ListName[] = ['windows', 'pages', 'results', 'pinned'];
+
+/** Everything a click may do. Orbis asks for confirmation wherever a person would be asked too. */
+export const actions = {
+  'open-page': { target: 'page or module', about: 'Opens a page, or one of its categories.' },
+  'open-app': { target: 'app', about: 'Opens an installed app.' },
+  'start-app': { target: 'app', about: 'Starts an installed app.' },
+  'stop-app': { target: 'app', about: 'Stops an installed app after a question.' },
+  search: { target: null, about: 'Opens the search.' },
+  'log-out': { target: null, about: 'Ends the session.' },
+  'switch-mode': { target: null, about: 'Changes between light and dark.' },
+  power: { target: null, about: 'Asks whether to log out, restart or turn off.' },
+  'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
+  'open-sentinel': { target: null, about: 'Opens Sentinel. Always reachable, also when no template places it.' },
+  'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
+} as const satisfies Record<string, { target: string | null; about: string }>;
+export type ActionName = keyof typeof actions;
+
+export const slots = {
+  windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
+  tray: { in: ['shell'], required: false, about: 'Status controls Orbis adds by itself.' },
+  apps: { in: ['start'], required: false, about: 'The searchable list of apps.' },
+  questions: { in: ['shell', 'window'], required: false, about: 'Where Orbis asks, when the theme wants a fixed place for it.' },
+  messages: { in: ['shell'], required: false, about: 'Where messages appear, when the theme wants a fixed place for them.' },
+  answers: { in: ['question'], required: true, about: 'The answers, and the field for the name where one has to be typed. Orbis draws them.' },
+  page: { in: ['window'], required: true, about: 'The page or app of the window.' },
+  form: { in: ['login'], required: true, about: 'The sign-in form. Orbis draws it with all its steps.' },
+  more: {
+    in: ['page.home', 'page.apps', 'page.store', 'page.monitor', 'page.updates', 'page.settings', 'page.tasks'],
+    required: false,
+    about: 'Everything of the page the template does not place. Orbis adds it at the end when it is missing.',
+  },
+} as const satisfies Record<string, { in: readonly TemplateName[]; required: boolean; about: string }>;
+export type SlotName = keyof typeof slots;
+
+/** The few values that colour everything, also the pieces a theme never mentions. */
+export const tokens = {
+  accent: { type: 'colour', about: 'Links, selection and the main button.' },
+  ink: { type: 'colour', about: 'Text.' },
+  muted: { type: 'colour', about: 'Less important text.' },
+  surface: { type: 'colour', about: 'Pages, cards, menus and dialogs.' },
+  chrome: { type: 'colour', about: 'Bars.' },
+  background: { type: 'colour', about: 'Behind everything, when there is no wallpaper.' },
+  line: { type: 'colour', about: 'Borders and dividers.' },
+  danger: { type: 'colour', about: 'Errors and destructive buttons.' },
+  warning: { type: 'colour', about: 'Things that need attention.' },
+  success: { type: 'colour', about: 'Running, finished and healthy.' },
+  focus: { type: 'colour', about: 'The ring around the control that has the keyboard.' },
+  'graph-1': { type: 'colour', about: 'The first line of a chart.' },
+  'graph-2': { type: 'colour', about: 'The second line of a chart.' },
+  'graph-3': { type: 'colour', about: 'The third line of a chart.' },
+  'graph-4': { type: 'colour', about: 'The fourth line of a chart.' },
+  radius: { type: 'length', minimum: 0, maximum: 32, about: 'Rounded corners, in pixels.' },
+  'font-size': { type: 'length', minimum: 11, maximum: 20, about: 'Size of ordinary text, in pixels.' },
+  font: { type: 'font', about: 'A font family: system-ui, serif, monospace or a .woff2 file in assets.' },
+  glass: { type: 'flag', about: 'false removes blur and transparency.' },
+} as const satisfies Record<string, { type: 'colour' | 'length' | 'font' | 'flag'; about: string; minimum?: number; maximum?: number }>;
+export type TokenName = keyof typeof tokens;
+
+/** Set by Orbis for the screen it is on. A theme uses them as var(--hairline) and cannot change them. */
+export const shellValues = {
+  hairline: 'The thinnest sharp line on this screen, for borders.',
+  'text-scale': 'The text size a person chose, 1 is normal. Multiply sizes in pixels: calc(13px * var(--text-scale)).',
+  'safe-top': 'Space the notch or status bar of a phone takes at the top. 0 elsewhere.',
+  'safe-right': 'The same on the right.',
+  'safe-bottom': 'The same at the bottom.',
+  'safe-left': 'The same on the left.',
+} as const;
+
+export const sounds = {
+  'session.login': 'After the Sign in button.',
+  'session.logout': 'When the session ends.',
+  'session.startup': 'Orbis is ready after signing in.',
+  'session.shutdown': 'The server restarts, turns off or is updated.',
+  'window.open': 'A window opens.',
+  'window.close': 'A window closes.',
+  'window.minimise': 'A window is minimised.',
+  'window.maximise': 'A window is maximised.',
+  'window.restore': 'A window goes back to its size or comes back.',
+  'notification.info': 'An ordinary message.',
+  'notification.success': 'Something worked.',
+  'notification.warning': 'Something needs attention.',
+  'notification.error': 'Something failed.',
+  'task.done': 'An installation, update or backup is finished.',
+  'task.failed': 'An operation failed.',
+  'dialog.open': 'A form or window of its own appears.',
+  'dialog.question': 'A question appears.',
+  'dialog.error': 'A question appears because something failed.',
+  'dialog.close': 'A question goes away.',
+  navigation: 'Another page is shown.',
+  control: 'A button is pressed.',
+} as const;
+export type SoundName = keyof typeof sounds;
+
+/** Icons a folder may replace: the pages, their modules and the window and bar controls. */
+export const iconNames: readonly string[] = [
+  ...pages.map((page) => `page.${page}`),
+  ...Object.keys(modules),
+  'start',
+  'app',
+  'window.minimise',
+  'window.maximise',
+  'window.restore',
+  'window.close',
+  'window.back',
+  'window.forward',
+  'log-out',
+  'restart',
+  'power',
+  'search',
+  'settings',
+  'updates',
+  'tasks',
+  'connection',
+  'battery',
+  'message.info',
+  'message.question',
+  'message.success',
+  'message.warning',
+  'message.error',
+];
+
+export const limits = {
+  files: 256,
+  folderBytes: 32 * 1024 * 1024,
+  fileBytes: 8 * 1024 * 1024,
+  textBytes: 256 * 1024,
+  imageSide: 8192,
+  templateNodes: 600,
+  repeatNodes: 40,
+  templateDepth: 16,
+  cssRules: 4000,
+  selectorsPerRule: 40,
+  blur: 40,
+  animationSeconds: 10,
+  zIndex: 10,
+  schemes: 12,
+  listEntries: 60,
+  /** All scenes of a startup or shutdown together. */
+  sceneSeconds: 12,
+  /** How long scenes may go on after Orbis is ready. An update or power action never waits for them. */
+  sceneOvertime: 3,
+} as const;
+
+export const assetTypes = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  woff2: 'font/woff2',
+  mp3: 'audio/mpeg',
+  ogg: 'audio/ogg',
+  wav: 'audio/wav',
+} as const;
+
+type RenamedKind = 'part' | 'module' | 'data' | 'list' | 'action' | 'slot' | 'token' | 'sound' | 'icon' | 'state';
+/** Names that changed. `api` is the first contract version that uses the new one. */
+export const renamed: { api: number; kind: RenamedKind; from: string; to: string }[] = [];
+
+export function currentName(kind: RenamedKind, name: string, api: number, table = renamed): string {
+  return table
+    .filter((entry) => entry.kind === kind && entry.api > api)
+    .sort((a, b) => a.api - b.api)
+    .reduce((value, { from, to }) => (value === from ? to : value), name);
+}
+
+/** The closest known name, for "did you mean". */
+export function suggest(name: string, known: Iterable<string>): string | undefined {
+  let best: string | undefined;
+  let distance = Math.max(2, Math.floor(name.length / 3)) + 1;
+  let compared = 0;
+  if (name.length > 60) return undefined;
+  for (const candidate of known) {
+    if (++compared > 600) break;
+    if (Math.abs(candidate.length - name.length) >= distance) continue;
+    let row = Array.from({ length: candidate.length + 1 }, (_, index) => index);
+    for (let i = 1; i <= name.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= candidate.length; j++)
+        next[j] = Math.min((row[j] ?? 0) + 1, (next[j - 1] ?? 0) + 1, (row[j - 1] ?? 0) + (name[i - 1] === candidate[j - 1] ? 0 : 1));
+      row = next;
+    }
+    const steps = row[candidate.length] ?? distance;
+    if (steps < distance) {
+      distance = steps;
+      best = candidate;
+    }
+  }
+  return best;
+}

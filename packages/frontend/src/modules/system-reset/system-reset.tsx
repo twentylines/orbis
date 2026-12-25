@@ -55,14 +55,14 @@ export function ResetChoices({
     <fieldset className="system-reset-choices" aria-label="Reset options">
       {resetChoices.map(({ id, title, detail, summary }) =>
         id === 'keep' && !recovery ? null : (
-          <label key={id} className={id === 'erase' ? 'system-reset-erase' : undefined}>
-            <input type="radio" name="reset-choice" value={id} checked={value === id} onChange={() => onChange(id)} />
+          <label key={id} part="form.row" className={id === 'erase' ? 'system-reset-erase' : undefined}>
+            <input part="radio" type="radio" name="reset-choice" value={id} checked={value === id} onChange={() => onChange(id)} />
             <span>
-              <strong>
+              <strong part="form.label">
                 {id === 'erase' && <IconAlertTriangle size={17} aria-hidden="true" />}
                 {title}
               </strong>
-              <span>{recovery ? detail : summary}</span>
+              <span part="form.hint">{recovery ? detail : summary}</span>
             </span>
           </label>
         ),

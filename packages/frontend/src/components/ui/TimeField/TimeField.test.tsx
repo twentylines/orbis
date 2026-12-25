@@ -10,7 +10,7 @@ function Example({ value, format = '12h', disabled = false }: { value: string | 
 
 test('shared clock has actual editable hour/minute fields, preserved labels and a canonical form value', () => {
   const html = renderToStaticMarkup(<Example value="15:00" />);
-  expect(html).toContain('<legend>Update time</legend>');
+  expect(html).toContain('<legend part="form.label">Update time</legend>');
   expect(html).toContain('id="example-time-hour"');
   expect(html).toContain('id="example-time-minute"');
   expect(html).toContain('aria-label="Update time hour, 1 to 12"');

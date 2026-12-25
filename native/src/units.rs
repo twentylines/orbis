@@ -1,5 +1,7 @@
 //! What systemd runs for Orbis.
 
+use std::net::{IpAddr, SocketAddr};
+
 pub const RESCUE: &str = "orbis-rescue.service";
 /// Started at boot, and the last one with Docker too. Sentinel goes first so there is always a way in.
 pub const ENABLED: [&str; 6] = [
@@ -142,7 +144,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=notify
 ExecStart={program} sentinel
-Environment=ORBIS_HTTP_PORT={http}
+Environment=ORBIS_HTTP_ADDRESS={address}
 {confined}
 [Install]
 WantedBy=multi-user.target
@@ -192,13 +194,50 @@ pub struct Ports {
     pub listen: Vec<String>,
 }
 
+impl Ports {
+    /// Where the proxy can be asked from this server.
+    pub fn address(&self) -> SocketAddr {
+        let address = self.listen.first().and_then(|one| one.parse().ok());
+        address.unwrap_or(SocketAddr::from(([127, 0, 0, 1], self.http)))
+    }
+
+    /// The same for HTTPS.
+    pub fn secure_address(&self) -> SocketAddr {
+        SocketAddr::new(self.address().ip(), self.https)
+    }
+
+    /// The address the proxy listens on, or `0.0.0.0` for all of them. Of several, one that other devices reach.
+    pub fn listens_on(&self) -> IpAddr {
+        let addresses = self
+            .listen
+            .iter()
+            .map(|one| one.parse().map(|one: SocketAddr| one.ip()));
+        let addresses: Vec<IpAddr> = addresses.collect::<Result<_, _>>().unwrap_or_default();
+        let others = addresses.iter().find(|address| !address.is_loopback());
+        *others.or(addresses.first()).unwrap_or(&IpAddr::from([0, 0, 0, 0]))
+    }
+
+    /// The same ports on one address, or on all of them.
+    pub fn on(http: u16, https: u16, address: IpAddr) -> Self {
+        let one = |port: u16| match address {
+            address if address.is_unspecified() => port.to_string(),
+            address => SocketAddr::new(address, port).to_string(),
+        };
+        Self {
+            http,
+            https,
+            listen: vec![one(http), one(https)],
+        }
+    }
+}
+
 pub fn files(program: &str, rescue: &str, ports: &Ports) -> Vec<(&'static str, String)> {
     let listen: String = ports.listen.iter().map(|one| format!("ListenStream={one}\n")).collect();
     let fill = |text: &str| {
         text.replace("{program}", program)
             .replace("{rescue}", rescue)
             .replace("{confined}", CONFINED)
-            .replace("{http}", &ports.http.to_string())
+            .replace("{address}", &ports.address().to_string())
             .replace("{https}", &ports.https.to_string())
             .replace("{listen}", &listen)
     };

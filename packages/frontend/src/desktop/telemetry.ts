@@ -88,6 +88,9 @@ export function readingSchedule(streamFresh: boolean, live = true) {
   };
 }
 
+/** For Home of a paired server. Every reading is a signed request, and that server refuses more than 512 in two minutes. */
+export const pairedHomeSchedule = { staleTime: 9000, refetchInterval: 10_000 };
+
 export function hostCpuPercent(cpu?: Telemetry['cpu']) {
   const value = cpu?.totalPercent;
   return cpu?.scope === 'host-proc' && typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;

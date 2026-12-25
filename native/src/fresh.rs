@@ -2,6 +2,7 @@
 
 use std::fs::{self, DirBuilder};
 use std::io;
+use std::net::IpAddr;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
@@ -12,6 +13,7 @@ use crate::auth::random;
 use crate::containers::Definition;
 use crate::docker::Docker;
 use crate::files;
+use crate::install::{self, FORWARD_AUTH, LISTEN};
 use crate::json::Json;
 use crate::package::hex;
 use crate::power::{DATABASE, PROXY};
@@ -75,6 +77,8 @@ pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()
         ("POSTGRES_PASSWORD", hex(random::<32>()?)),
         ("NGINX_PORT", wanted.http.to_string()),
         ("NGINX_PORT_SSL", wanted.https.to_string()),
+        (LISTEN, "0.0.0.0".to_owned()),
+        ("RUNTIPI_FORWARD_AUTH_URL", FORWARD_AUTH.to_owned()),
         ("TZ", time_zone()),
         ("LOCAL_DOMAIN", "orbis.lan".to_owned()),
         ("DOMAIN", "orbis.invalid".to_owned()),
@@ -113,18 +117,18 @@ fn labels(service: &str, root: &Path) -> Value {
     })
 }
 
-fn published(address: &str, port: u16) -> Value {
+pub fn published(address: IpAddr, port: u16) -> Value {
+    let address = if address.is_unspecified() {
+        String::new()
+    } else {
+        address.to_string()
+    };
     json!([{ "HostIp": address, "HostPort": port.to_string() }])
 }
 
 /// The standard definition of one service, for the installation at `root`.
 pub fn definition(service: &str, image: &str, root: &Path, state: &Path, socket: &Path) -> Definition {
     let bind = |source: &str, target: &str| format!("{}:{target}", root.join(source).display());
-    let port = |key: &str, usual: u16| {
-        files::setting(&root.join(".env"), key)
-            .and_then(|value| value.parse().ok())
-            .unwrap_or(usual)
-    };
     let mut labels = labels(service, root);
     let check = |test: Value, start: u64| {
         let second = 1_000_000_000u64;
@@ -154,14 +158,18 @@ pub fn definition(service: &str, image: &str, root: &Path, state: &Path, socket:
             "StopTimeout": 60,
             "HostConfig": host(PRIVATE_NETWORK, vec![bind("data/postgres", "/var/lib/postgresql/data")], json!({})),
         }),
-        PROXY => json!({
-            "ExposedPorts": { "80/tcp": {}, "443/tcp": {} },
-            "HostConfig": host(
-                NETWORK,
-                vec![bind("traefik", "/etc/traefik:ro"), bind("traefik/shared", "/shared"), socket_bind],
-                json!({ "80/tcp": published("", port("NGINX_PORT", 80)), "443/tcp": published("", port("NGINX_PORT_SSL", 443)) }),
-            ),
-        }),
+        PROXY => {
+            let ports = install::ports(root, None);
+            let address = ports.listens_on();
+            json!({
+                "ExposedPorts": { "80/tcp": {}, "443/tcp": {} },
+                "HostConfig": host(
+                    NETWORK,
+                    vec![bind("traefik", "/etc/traefik:ro"), bind("traefik/shared", "/shared"), socket_bind],
+                    json!({ "80/tcp": published(address, ports.http), "443/tcp": published(address, ports.https) }),
+                ),
+            })
+        }
         _ => {
             networks.push((PRIVATE_NETWORK.to_owned(), endpoint.clone()));
             let mut binds: Vec<String> = FOLDERS
@@ -202,10 +210,7 @@ pub fn definition(service: &str, image: &str, root: &Path, state: &Path, socket:
                 ("traefik.http.routers.dashboard-secure.entrypoints", "websecure"),
                 ("traefik.http.routers.dashboard-secure.service", "dashboard"),
                 ("traefik.http.routers.dashboard-secure.tls", "true"),
-                (
-                    "traefik.http.middlewares.runtipi.forwardauth.address",
-                    "http://runtipi:3000/api/auth/traefik",
-                ),
+                ("traefik.http.middlewares.runtipi.forwardauth.address", FORWARD_AUTH),
                 (
                     "traefik.http.middlewares.runtipi.forwardauth.authRequestHeaders",
                     "Cookie",

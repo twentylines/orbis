@@ -1,0 +1,757 @@
+import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
+import {
+  actions,
+  belongsTo,
+  contractVersion,
+  currentName,
+  data as knownData,
+  limits,
+  lists as knownLists,
+  modules,
+  pages,
+  partInfo,
+  parts,
+  shellLists,
+  slots,
+  suggest,
+  widgetSizes,
+  type ActionName,
+  type ListName,
+  type ModuleName,
+  type PartName,
+  type SlotName,
+  type TemplateName,
+  valueInfo,
+  type ValueType,
+  type WidgetSize,
+} from './registry.js';
+
+export const plainTags = ['div', 'span', 'p', 'strong', 'small', 'h2', 'h3', 'ul', 'li', 'img'] as const;
+export const moduleViews = ['card', 'list', 'icon', 'window'] as const;
+export type PlainTag = (typeof plainTags)[number];
+export type Text = (string | { value: string })[];
+type Common = { classes?: string[]; children: TemplateNode[] };
+export type TemplateNode =
+  | { type: 'text'; text: Text }
+  | ({ type: 'element'; tag: PlainTag; src?: string; alt?: Text } & Common)
+  | ({ type: 'part'; name: PartName; action?: ActionName; target?: Text; value?: string } & Common)
+  | { type: 'module'; name: ModuleName | (string & {}); as?: (typeof moduleViews)[number]; size?: WidgetSize; classes?: string[] }
+  | { type: 'slot'; name: SlotName; classes?: string[] }
+  | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number } & Common)
+  /** Scenes beside each other play in order. The last one stays until Orbis is ready. */
+  | ({ type: 'scene'; seconds?: number } & Common)
+  | ({ type: 'if'; data: string; test: 'exists' | 'is' | 'above' | 'below'; than?: string; not: boolean } & Common);
+
+export type TemplateOptions = {
+  file?: string;
+  api?: number;
+  assets?: Iterable<string>;
+  /** What {values} and lists may be used. A widget adds the ones of its own source. */
+  data?: Record<string, { type: ValueType }>;
+  lists?: Record<string, { fields: Record<string, ValueType> }>;
+};
+export type CheckedTemplate = { messages: Message[]; nodes: TemplateNode[]; classes: string[]; assets: string[]; modules: string[] };
+
+type Attribute = Place & { name: string; value: string | null };
+type Tag = Place & { name: string; attributes: Attribute[]; closed: boolean };
+type Open = {
+  tag: Tag;
+  children: TemplateNode[];
+  finish: (children: TemplateNode[]) => TemplateNode | null;
+  control: boolean;
+  progress?: boolean;
+  repeat?: string;
+  seconds?: number;
+  nodes: number;
+};
+
+const entities: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+  middot: '·',
+  copy: '©',
+  hellip: '…',
+  ndash: '–',
+  mdash: '—',
+};
+const allowedAttributes: Record<string, readonly string[]> = {
+  img: ['src', 'alt', 'class'],
+  part: ['name', 'class'],
+  module: ['name', 'as', 'size', 'class'],
+  slot: ['name', 'class'],
+  repeat: ['items', 'limit', 'class'],
+  scene: ['seconds', 'class'],
+  if: ['data', 'is', 'above', 'below', 'not'],
+};
+const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if'];
+const openable = ['pages', 'apps', 'pinned', 'results'];
+const replacements: Record<string, string> = {
+  script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
+  style: 'Put the rules into the css file.',
+  link: 'Orbis loads the css file by itself.',
+  iframe: 'Remove it. Nothing can be embedded.',
+  a: 'Use <part name="button" action="open-page" target="...">.',
+  button: 'Use <part name="button" action="...">.',
+  input: 'Remove it. Orbis draws all forms itself.',
+  form: 'Remove it. Orbis draws all forms itself.',
+  h1: 'Use h2. Orbis writes the main heading.',
+  section: 'Use div or <part name="card">.',
+  svg: 'Save the picture as png or webp in assets and use <img>.',
+};
+
+function readTags(
+  source: string,
+  report: Report,
+  text: (value: string, place: Place) => void,
+  open: (tag: Tag) => void,
+  close: (name: string, place: Place) => void,
+) {
+  let at = 0;
+  let line = 1;
+  let lineStart = 0;
+  const place = (): Place => ({ line, column: at - lineStart + 1 });
+  const advance = (to: number) => {
+    for (; at < to && at < source.length; at++)
+      if (source[at] === '\n') {
+        line++;
+        lineStart = at + 1;
+      }
+  };
+  while (at < source.length) {
+    const start = place();
+    if (source.startsWith('<!--', at)) {
+      const end = source.indexOf('-->', at + 4);
+      if (end < 0) report(start, 'This comment is never closed.', 'Add --> at its end.');
+      advance(end < 0 ? source.length : end + 3);
+      continue;
+    }
+    const closing = /^<\/([A-Za-z][\w-]*)\s*>/.exec(source.slice(at, at + 80));
+    if (closing?.[1]) {
+      close(closing[1].toLowerCase(), start);
+      advance(at + closing[0].length);
+      continue;
+    }
+    const opening = /^<([A-Za-z][\w-]*)/.exec(source.slice(at, at + 80));
+    if (!opening?.[1]) {
+      const next = source.indexOf('<', at + 1);
+      const end = next < 0 ? source.length : next;
+      if (source[at] === '<') report(start, 'A < on its own is not allowed.', 'Write &lt; for the character itself.');
+      else text(source.slice(at, end), start);
+      advance(end);
+      continue;
+    }
+    const tag: Tag = { ...start, name: opening[1].toLowerCase(), attributes: [], closed: false };
+    advance(at + opening[0].length);
+    for (;;) {
+      advance(at + (/^\s*/.exec(source.slice(at))?.[0].length ?? 0));
+      if (at >= source.length) {
+        report(start, `<${tag.name}> is never finished.`, 'Add > at its end.');
+        return;
+      }
+      if (source[at] === '>') {
+        advance(at + 1);
+        break;
+      }
+      if (source.startsWith('/>', at)) {
+        tag.closed = true;
+        advance(at + 2);
+        break;
+      }
+      const attribute = /^([A-Za-z][\w:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'))?/.exec(source.slice(at, at + 4096));
+      const next = attribute ? source[at + attribute[0].length] : undefined;
+      if (!attribute?.[1] || (next !== undefined && !/[\s/>]/.test(next))) {
+        report(place(), `<${tag.name}> is not written correctly here.`, 'Write attributes as name="value".');
+        const end = source.indexOf('>', at);
+        advance(end < 0 ? source.length : end + 1);
+        break;
+      }
+      tag.attributes.push({ ...place(), name: attribute[1].toLowerCase(), value: attribute[2] ?? attribute[3] ?? null });
+      advance(at + attribute[0].length);
+    }
+    open(tag);
+  }
+}
+
+export function checkTemplate(source: string, name: TemplateName, options: TemplateOptions = {}): CheckedTemplate {
+  const messages: Message[] = [];
+  return untilTooMany(
+    () => readTemplate(source, name, options, messages),
+    () => ({ messages, nodes: [], classes: [], assets: [], modules: [] }),
+  );
+}
+
+function readTemplate(source: string, name: TemplateName, options: TemplateOptions, messages: Message[]): CheckedTemplate {
+  const report = createReport(options.file ?? `templates/${name}.html`, messages);
+  const api = options.api ?? contractVersion;
+  const values: Record<string, { type: ValueType }> =
+    options.data ?? Object.fromEntries(Object.entries(knownData).filter(([, entry]) => belongsTo(entry, name)));
+  const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> = options.lists ?? (belongsTo({}, name) ? knownLists : {});
+  const assets = options.assets ? new Set(options.assets) : null;
+  const classes = new Set<string>();
+  const usedAssets = new Set<string>();
+  const usedModules = new Set<string>();
+  const usedSlots = new Set<string>();
+  const usedParts = new Set<string>();
+  const top: TemplateNode[] = [];
+  const stack: Open[] = [];
+  const page = name.startsWith('page.') ? name.slice(5) : null;
+  let count = 0;
+  let opensPages = false;
+  let seconds = 0;
+  const result = (): CheckedTemplate => ({ messages, nodes: top, classes: [...classes], assets: [...usedAssets], modules: [...usedModules] });
+
+  if (source.length > limits.textBytes) {
+    report({ line: 1, column: 1 }, `The file is larger than ${limits.textBytes / 1024} KB.`, 'Shorten it.');
+    return result();
+  }
+
+  const fields = () => {
+    const list = stack.findLast(({ repeat }) => repeat)?.repeat;
+    return list ? (lists[list]?.fields ?? {}) : {};
+  };
+  const checkValue = (value: string, place: Place): string | null => {
+    const current = Object.hasOwn(values, value) ? value : currentName('data', value, api);
+    if (Object.hasOwn(fields(), current) || Object.hasOwn(values, current)) return current;
+    if (name === 'widget' && Object.hasOwn(knownData, value)) {
+      report(place, `This widget does not ask for "${value}".`, `Add "${value}" to "data" in widget.json.`);
+      return null;
+    }
+    const near = suggest(value, [...Object.keys(fields()), ...Object.keys(values)]);
+    const list = Object.entries(lists).find(([, entry]) => Object.hasOwn(entry.fields, value))?.[0];
+    report(
+      place,
+      `There is no value called "${value}" here.`,
+      list
+        ? `{${value}} works inside <repeat items="${list}">.`
+        : valueInfo(value)?.in
+          ? `It works in ${valueInfo(value)
+              ?.in?.map((entry) => `${entry}.html`)
+              .join(', ')}.`
+          : near
+            ? `Did you mean {${near}}?`
+            : 'See the list of values in the reference.',
+      list || valueInfo(value) ? 'error' : 'compatibility',
+    );
+    return null;
+  };
+  const readText = (raw: string, place: Place): Text => {
+    const text: Text = [];
+    const add = (value: string) => {
+      const written = value.replace(/&(#\d{1,7}|#x[\da-f]{1,6}|[a-z]+);/gi, (whole, code: string) => {
+        const point = /^#x/i.test(code) ? Number.parseInt(code.slice(2), 16) : code.startsWith('#') ? Number(code.slice(1)) : null;
+        if (point !== null) return point > 0 && point <= 0x10ffff && (point < 0xd800 || point > 0xdfff) ? String.fromCodePoint(point) : '\ufffd';
+        const char = own(entities, code.toLowerCase());
+        if (!char) report(place, `"${whole}" is not known.`, 'Write the character itself.');
+        return char ?? '';
+      });
+      if (written) text.push(written);
+    };
+    let line = place.line;
+    let column = place.column;
+    let last = 0;
+    const move = (piece: string) => {
+      const breaks = piece.split('\n');
+      line += breaks.length - 1;
+      column = breaks.length > 1 ? (breaks.at(-1) ?? '').length + 1 : column + piece.length;
+    };
+    for (const match of raw.matchAll(/\{([^{}]*)\}/g)) {
+      const before = raw.slice(last, match.index);
+      add(before);
+      move(before);
+      const value = checkValue((match[1] ?? '').trim(), { line, column });
+      if (value) text.push({ value });
+      move(match[0]);
+      last = match.index + match[0].length;
+    }
+    add(raw.slice(last));
+    return text;
+  };
+  const checkImage = (attribute: Attribute) => {
+    const value = attribute.value ?? '';
+    if (/^\{[^{}]+\}$/.test(value)) {
+      const field = value.slice(1, -1).trim();
+      const type = own(fields(), field) ?? own(values, field)?.type;
+      if (type === 'image') return `{${field}}`;
+      if (checkValue(field, attribute)) report(attribute, `{${field}} is not a picture.`, 'Use a value that is a picture, such as {icon}.');
+      return undefined;
+    }
+    const path = assetPath(value);
+    if (!path || !/\.(?:png|jpe?g|webp)$/i.test(path)) {
+      report(
+        attribute,
+        /^(?:[a-z]+:|\/\/)/i.test(value) ? 'A picture cannot be loaded from outside the folder.' : `"${value}" is not a picture in assets.`,
+        'Save a png, jpg or webp file in assets and write src="assets/name.png".',
+      );
+      return undefined;
+    }
+    if (assets && !assets.has(path)) {
+      const near = suggest(path, assets);
+      report(attribute, `The file "${path}" is missing.`, near ? `Did you mean "${near}"?` : 'Add it to the folder.');
+      return undefined;
+    }
+    usedAssets.add(path);
+    return path;
+  };
+
+  const start = (tag: Tag): Omit<Open, 'tag' | 'children' | 'nodes'> | null => {
+    const given = new Map<string, Attribute>();
+    const part = tag.name === 'part' ? currentName('part', tag.attributes.find((entry) => entry.name === 'name')?.value ?? '', api) : null;
+    const partRules = part ? partInfo(part)?.template : undefined;
+    const allowed = [...(own(allowedAttributes, tag.name) ?? ['class']), ...(partRules?.attributes ?? [])];
+    for (const attribute of tag.attributes) {
+      if (given.has(attribute.name)) report(attribute, `${attribute.name} is written twice.`, 'Remove one.');
+      else if (allowed.includes(attribute.name)) given.set(attribute.name, attribute);
+      else
+        report(
+          attribute,
+          `<${tag.name}${part ? ` name="${part}"` : ''}> has no attribute "${attribute.name}".`,
+          attribute.name === 'style'
+            ? 'Give it a class and write the rule in the css file.'
+            : attribute.name === 'title'
+              ? 'Orbis has no hover tooltips. Write the words into the element, or into alt of its picture.'
+              : attribute.name.startsWith('on')
+                ? 'Templates cannot run code. Use action="..." on a button.'
+                : `It knows ${allowed.join(', ')}.`,
+        );
+    }
+    const classList = (given.get('class')?.value ?? '').split(/\s+/).filter(Boolean);
+    for (const entry of classList)
+      if (/^[A-Za-z][\w-]*$/.test(entry)) classes.add(entry);
+      else report(given.get('class') ?? tag, `"${entry}" is not a usable class name.`, 'Use letters, digits and hyphens.');
+    const common = classList.length ? { classes: classList } : {};
+    const choice = <Name extends string>(attribute: string, names: Iterable<Name>, required = true): Name | null | undefined => {
+      const entry = given.get(attribute);
+      if (!entry?.value) {
+        if (required) report(entry ?? tag, `<${tag.name}> needs ${attribute}="...".`, `It can be ${[...names].slice(0, 6).join(', ')}.`);
+        return required ? null : undefined;
+      }
+      const list = [...names];
+      const found = list.find((value) => value === entry.value);
+      if (found) return found;
+      const near = suggest(entry.value, list);
+      report(entry, `"${entry.value}" is not known here.`, near ? `Did you mean "${near}"?` : `It can be ${list.slice(0, 20).join(', ')}.`);
+      return null;
+    };
+
+    if (tag.name === 'part') {
+      if (!part || !partInfo(part)) {
+        const written = given.get('name');
+        const near = suggest(part ?? '', Object.keys(parts));
+        report(
+          written ?? tag,
+          part ? `There is no part called "${part}".` : '<part> needs a name.',
+          near ? `Did you mean "${near}"?` : 'Write <part name="button">.',
+          part ? 'compatibility' : 'error',
+        );
+        return null;
+      }
+      const place = given.get('name') ?? tag;
+      if (!partRules || !(partRules.in as readonly string[]).includes(name)) {
+        report(
+          place,
+          partRules ? `"${part}" does not belong in ${name}.html.` : `"${part}" is drawn by Orbis and cannot be placed.`,
+          partRules
+            ? `It can be used in ${partRules.in.map((entry) => `${entry}.html`).join(', ')}.`
+            : `Change how it looks in the css file with [part="${part}"].`,
+        );
+        return null;
+      }
+      const inside = stack.findLast(({ repeat }) => repeat)?.repeat;
+      if (partRules.within && inside !== partRules.within) {
+        report(place, `"${part}" stands for one entry of a list.`, `Put it inside <repeat items="${partRules.within}">.`);
+        return null;
+      }
+      if (partRules.once && (usedParts.has(part) || inside)) {
+        report(place, `"${part}" can only be there once.`, 'Remove the others.');
+        return null;
+      }
+      if (partRules.control && stack.some(({ control }) => control)) {
+        report(place, 'A button cannot stand inside another button.', 'Move it next to the other one.');
+        return null;
+      }
+      usedParts.add(part);
+      let action: ActionName | undefined;
+      let target: Text | undefined;
+      const entry = part !== 'button' && openable.includes(inside ?? '');
+      if (entry && (given.has('action') || given.has('target'))) {
+        report(given.get('action') ?? given.get('target') ?? tag, `Here "${part}" opens its entry of the list.`, 'Remove action and target.');
+        return null;
+      }
+      if (partRules.attributes?.includes('action') && !entry) {
+        const written = given.get('action');
+        if (written?.value) written.value = currentName('action', written.value, api);
+        const chosen = choice('action', Object.keys(actions) as ActionName[]);
+        if (!chosen) return null;
+        action = chosen;
+        const kind = actions[chosen].target;
+        const to = given.get('target');
+        const app = kind === 'app' && (inside === 'apps' || inside === 'pinned');
+        if (chosen === 'open-page') opensPages = true;
+        if (kind && !to?.value && !app) {
+          report(
+            written ?? tag,
+            `"${chosen}" needs target="...".`,
+            kind === 'app' ? 'Write the id of the app, or use it inside <repeat items="apps">.' : 'Write a page such as target="store".',
+          );
+          return null;
+        }
+        if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
+        if (kind && to?.value) {
+          if (kind === 'app') {
+            if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {
+              report(to, `"${to.value}" is not the id of an app.`, 'Write it as the store shows it in the address, for example "jellyfin:runtipi".');
+              return null;
+            }
+            target = [to.value];
+          } else {
+            const known = currentName('module', to.value, api);
+            const reachable = [...pages, ...Object.keys(modules)];
+            if (!reachable.includes(known)) {
+              const near = suggest(to.value, reachable);
+              report(to, `There is no page called "${to.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`);
+              return null;
+            }
+            target = [known];
+          }
+        }
+      }
+      let value: string | undefined;
+      if (partRules.attributes?.includes('value')) {
+        const written = given.get('value');
+        const wanted = written?.value?.replace(/^\{\s*|\s*\}$/g, '');
+        if (!written || !wanted) {
+          report(written ?? tag, `"${part}" needs value="...".`, 'Write for example value="{cpu.percent}".');
+          return null;
+        }
+        const found = checkValue(wanted, written);
+        if (!found) return null;
+        const type = own(fields(), found) ?? own(values, found)?.type;
+        if (type !== 'percent') {
+          report(written, `{${found}} is not a percentage.`, 'Use a value from 0 to 100, such as {memory.percent}.');
+          return null;
+        }
+        value = found;
+      }
+      return {
+        control: Boolean(partRules.control),
+        progress: part === 'progress',
+        finish: (children) => ({
+          type: 'part',
+          name: part as PartName,
+          ...common,
+          ...(action && { action }),
+          ...(target && { target }),
+          ...(value && { value }),
+          children,
+        }),
+      };
+    }
+
+    if ((tag.name === 'module' || tag.name === 'slot') && stack.some(({ progress }) => progress)) {
+      report(tag, 'A progress bar cannot show a module or slot.', 'Move it outside the progress bar.');
+      return null;
+    }
+
+    if (tag.name === 'module') {
+      const written = given.get('name');
+      const module = currentName('module', written?.value ?? '', api);
+      const info = Object.hasOwn(modules, module) ? modules[module as ModuleName] : null;
+      const near = suggest(module, Object.keys(modules));
+      if (
+        !info &&
+        (!/^[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)+$/.test(module) || (pages as readonly string[]).includes(module.split('.')[0] ?? ''))
+      ) {
+        report(
+          written ?? tag,
+          module ? `There is no module called "${module}".` : '<module> needs a name.',
+          near ? `Did you mean "${near}"?` : 'See the list of modules in the reference.',
+          module ? 'compatibility' : 'error',
+        );
+        return null;
+      }
+      if (name === 'widget') {
+        report(written ?? tag, 'A widget cannot hold other modules.', 'Show {values} instead.');
+        return null;
+      }
+      if (info?.page && page && info.page !== page) {
+        report(
+          written ?? tag,
+          `"${module}" belongs to the page "${info.page}".`,
+          `Use it in page.${info.page}.html, or place a button that opens it.`,
+        );
+        return null;
+      }
+      if (info && !page) {
+        report(
+          written ?? tag,
+          `"${module}" is too large for ${name}.html.`,
+          `Place a button: <part name="button" action="open-page" target="${module}">.`,
+        );
+        return null;
+      }
+      if (usedModules.has(module) || stack.some(({ repeat }) => repeat)) {
+        report(written ?? tag, `"${module}" can only be placed once.`, 'Remove the others.');
+        return null;
+      }
+      if (!info)
+        report(
+          written ?? tag,
+          `"${module}" is not part of Orbis.`,
+          `It stays empty where this widget is not installed.${near ? ` For the one of Orbis write "${near}".` : ''}`,
+          'warning',
+        );
+      const as = choice('as', moduleViews, false);
+      const size = choice('size', widgetSizes, false);
+      if (as === null || size === null) return null;
+      usedModules.add(module);
+      return { control: false, finish: () => ({ type: 'module', name: module, ...(as && { as }), ...(size && { size }), ...common }) };
+    }
+
+    if (tag.name === 'slot') {
+      const written = given.get('name');
+      if (written?.value) written.value = currentName('slot', written.value, api);
+      const available = (Object.keys(slots) as SlotName[]).filter((slot) => (slots[slot].in as readonly string[]).includes(name));
+      if (!available.length) {
+        report(tag, `${name}.html has no slots.`, 'Remove it.');
+        return null;
+      }
+      const slot = choice('name', available);
+      if (!slot) return null;
+      if (usedSlots.has(slot) || stack.some(({ repeat, control }) => repeat || control)) {
+        report(tag, `The slot "${slot}" can only be there once, outside of lists and buttons.`, 'Remove the others.');
+        return null;
+      }
+      if (slots[slot].required && stack.some(({ tag: around }) => around.name === 'if')) {
+        report(tag, `The slot "${slot}" always has to be there.`, 'Move it out of <if>.');
+        return null;
+      }
+      usedSlots.add(slot);
+      return { control: false, finish: () => ({ type: 'slot', name: slot, ...common }) };
+    }
+
+    if (tag.name === 'repeat') {
+      if (stack.some(({ repeat }) => repeat)) {
+        report(tag, 'A list cannot stand inside another list.', 'Put them next to each other.');
+        return null;
+      }
+      const written = given.get('items');
+      if (written?.value && !Object.hasOwn(lists, written.value)) written.value = currentName('list', written.value, api);
+      if (name === 'widget' && written?.value && !Object.hasOwn(lists, written.value) && Object.hasOwn(knownLists, written.value)) {
+        const shell = (shellLists as readonly string[]).includes(written.value);
+        report(
+          written,
+          `This widget does not ask for the list "${written.value}".`,
+          shell ? 'It belongs to the shell of a theme. Remove it.' : `Add "${written.value}" to "data" in widget.json.`,
+        );
+        return null;
+      }
+      const items = choice('items', Object.keys(lists));
+      if (!items) return null;
+      const most = given.get('limit');
+      const limit = most ? Number(most.value) : undefined;
+      if (limit !== undefined && !(Number.isInteger(limit) && limit > 0 && limit <= limits.listEntries)) {
+        report(most ?? tag, `limit is a whole number from 1 to ${limits.listEntries}.`, 'Write for example limit="6".');
+        return null;
+      }
+      return { control: false, repeat: items, finish: (children) => ({ type: 'repeat', items, ...(limit && { limit }), ...common, children }) };
+    }
+
+    if (tag.name === 'scene') {
+      if (name !== 'startup' && name !== 'shutdown') {
+        report(tag, '<scene> belongs in startup.html and shutdown.html.', 'Remove it.');
+        return null;
+      }
+      if (stack.some(({ tag: around }) => around.name === 'scene')) {
+        report(tag, 'A scene cannot stand inside another scene.', 'Put them next to each other. They play in order.');
+        return null;
+      }
+      const written = given.get('seconds');
+      const time = written ? Number(written.value) : undefined;
+      if (time !== undefined && !(time >= 0.2 && time <= limits.sceneSeconds)) {
+        report(written ?? tag, `seconds is a number from 0.2 to ${limits.sceneSeconds}.`, 'Write for example seconds="2".');
+        return null;
+      }
+      const around = stack.at(-1);
+      const total = (around ? (around.seconds ?? 0) : seconds) + (time ?? 0);
+      if (total > limits.sceneSeconds) {
+        report(tag, `These scenes last longer than ${limits.sceneSeconds} seconds together.`, 'Shorten them. People are waiting.');
+        return null;
+      }
+      if (around) around.seconds = total;
+      else seconds = total;
+      return { control: false, finish: (children) => ({ type: 'scene', ...(time && { seconds: time }), ...common, children }) };
+    }
+
+    if (tag.name === 'if') {
+      const written = given.get('data');
+      if (!written?.value) {
+        report(tag, '<if> needs data="...".', 'Write for example <if data="battery.percent" below="20">.');
+        return null;
+      }
+      const value = checkValue(written.value.replace(/^\{\s*|\s*\}$/g, ''), written);
+      const tests = (['is', 'above', 'below'] as const).filter((test) => given.has(test));
+      const test = tests[0];
+      const than = test ? given.get(test) : undefined;
+      if (tests.length > 1) report(tag, '<if> compares one thing.', 'Use one of is, above and below. Put a second <if> inside for more.');
+      if (test && test !== 'is' && !/^-?\d+(?:\.\d+)?$/.test(than?.value ?? '')) {
+        report(than ?? tag, `${test} needs a number.`, `Write for example ${test}="20".`);
+        return null;
+      }
+      const possible = valueInfo(value ?? '')?.values;
+      if (test === 'is' && possible && !possible.includes(than?.value ?? '')) {
+        const near = suggest(than?.value ?? '', possible);
+        report(than ?? tag, `"${value}" is never "${than?.value ?? ''}".`, near ? `Did you mean "${near}"?` : `It can be ${possible.join(', ')}.`);
+        return null;
+      }
+      const not = given.get('not');
+      if (not?.value) report(not, 'not has no value.', 'Write only the word: <if data="..." not>.');
+      if (!value) return null;
+      return {
+        control: false,
+        finish: (children) => ({
+          type: 'if',
+          data: value,
+          test: test ?? 'exists',
+          ...(than?.value != null && { than: than.value }),
+          not: Boolean(not),
+          children,
+        }),
+      };
+    }
+
+    const element = plainTags.find((entry) => entry === tag.name);
+    if (!element) {
+      const near = suggest(tag.name, known);
+      report(
+        tag,
+        `<${tag.name}> is not allowed.`,
+        own(replacements, tag.name) ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat, scene or if.`),
+      );
+      return null;
+    }
+    if (element === 'img') {
+      const src = given.get('src');
+      if (!src) {
+        report(tag, '<img> needs src="...".', 'Write src="assets/name.png".');
+        return null;
+      }
+      const alt = given.get('alt');
+      if (!alt) report(tag, 'This picture has no description.', 'Add alt="what it shows", or alt="" when it is decoration.', 'warning');
+      const image = checkImage(src);
+      if (!image) return null;
+      const description = alt?.value ? readText(alt.value, alt) : [];
+      return { control: false, finish: () => ({ type: 'element', tag: 'img', src: image, alt: description, ...common, children: [] }) };
+    }
+    return { control: false, finish: (children) => ({ type: 'element', tag: element, ...common, children }) };
+  };
+
+  const finish = (open: Open) => {
+    const node = open.finish(open.children);
+    if (node) (stack.at(-1)?.children ?? top).push(node);
+    if (open.repeat && count - open.nodes > limits.repeatNodes)
+      report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
+    if (open.control && node?.type === 'part' && !hasText(node.children))
+      report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
+  };
+
+  let stopped = false;
+  readTags(
+    source,
+    report,
+    (raw, place) => {
+      if (stopped || (!raw.trim() && (raw.includes('\n') || !raw))) return;
+      const lead = /^\s*/.exec(raw)?.[0] ?? '';
+      const text = readText(raw, place).map((piece) => (typeof piece === 'string' ? piece.replace(/[ \t\r\n]+/g, ' ') : piece));
+      const first = text[0];
+      if (lead.includes('\n') && typeof first === 'string') text[0] = first.trimStart();
+      if (text.length && ++count) (stack.at(-1)?.children ?? top).push({ type: 'text', text });
+    },
+    (tag) => {
+      if (stopped) return;
+      if (++count > limits.templateNodes || stack.length >= limits.templateDepth) {
+        stopped = true;
+        report(
+          tag,
+          count > limits.templateNodes
+            ? `There are more than ${limits.templateNodes} elements.`
+            : `Elements are nested more than ${limits.templateDepth} deep.`,
+          'Make the template simpler.',
+        );
+        return;
+      }
+      const started = start(tag);
+      const open: Open = { tag, children: [], nodes: count, ...(started ?? { control: false, finish: () => null }) };
+      const empty = tag.name === 'img' || tag.name === 'module' || tag.name === 'slot';
+      if (tag.closed || tag.name === 'img') finish(open);
+      else {
+        stack.push(open);
+        if (empty && started)
+          open.finish = (children) => {
+            if (children.length) report(tag, `<${tag.name}> holds nothing.`, `Write <${tag.name} name="..."/> and put the rest after it.`);
+            return started.finish([]);
+          };
+      }
+    },
+    (closing, place) => {
+      if (stopped || closing === 'img') return;
+      const index = stack.findLastIndex(({ tag }) => tag.name === closing);
+      if (index < 0) {
+        report(place, `</${closing}> closes nothing.`, 'Remove it.');
+        return;
+      }
+      while (stack.length > index) {
+        const open = stack.pop();
+        if (!open) break;
+        if (stack.length > index) report(open.tag, `<${open.tag.name}> is never closed.`, `Add </${open.tag.name}>.`);
+        finish(open);
+      }
+    },
+  );
+  for (let open = stack.pop(); open; open = stack.pop()) {
+    if (!stopped) report(open.tag, `<${open.tag.name}> is never closed.`, `Add </${open.tag.name}>.`);
+    finish(open);
+  }
+
+  const end = { line: source.split('\n').length, column: 1 };
+  for (const slot of Object.keys(slots) as SlotName[])
+    if (slots[slot].required && (slots[slot].in as readonly string[]).includes(name) && !usedSlots.has(slot))
+      report(
+        end,
+        `The slot "${slot}" is missing.`,
+        `Add <slot name="${slot}"/> where ${slot === 'windows' ? 'pages and windows' : 'it'} should appear.`,
+      );
+  if (name === 'window')
+    for (const [part, fix] of [
+      ['window.title', 'Add <part name="window.title">{window.title}</part>. It moves the window.'],
+      ['window.controls', 'Add <part name="window.controls"/>. Orbis puts the buttons there.'],
+    ] as const)
+      if (!usedParts.has(part)) report(end, `This window has no "${part}".`, fix);
+  if (name === 'shell') {
+    if (!opensPages && !['taskbar.start', 'start.item', 'desktop.icon', 'search.field'].some((part) => usedParts.has(part)))
+      report(
+        end,
+        'This shell has no way to open the pages of Orbis.',
+        'Add <part name="taskbar.start"/>, <part name="search.field"/>, or list the pages with <repeat items="pages">.',
+      );
+    if (!usedParts.has('taskbar.task'))
+      report(
+        end,
+        'Minimised windows are not listed anywhere.',
+        'Add <repeat items="windows"><part name="taskbar.task">{title}</part></repeat>. Until then Orbis hides the minimise button.',
+        'warning',
+      );
+  }
+  return result();
+}
+
+function hasText(nodes: readonly TemplateNode[]): boolean {
+  return nodes.some((node) => {
+    if (node.type === 'text') return node.text.some((piece) => typeof piece !== 'string' || piece.trim());
+    if (node.type === 'element' && node.tag === 'img') return Boolean(node.alt?.length);
+    return 'children' in node && hasText(node.children);
+  });
+}

@@ -128,6 +128,7 @@ export function CodeEditor({ label, className, readOnly, onChange, extensions = 
   return (
     <ReactCodeMirror
       {...props}
+      {...(readOnly ? { part: 'code' } : { part: 'field' })}
       readOnly={readOnly}
       onChange={onChange ? handleChange : undefined}
       className={['orbis-code-editor', className].filter(Boolean).join(' ')}
