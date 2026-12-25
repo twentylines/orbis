@@ -296,3 +296,34 @@ test('retry asks about work started during the download and releases the refused
   expect(confirm).toHaveBeenCalledOnce();
   expect(currentLook()).toBeNull();
 });
+
+test.each([true, false])('keeping a draft prevents trial rollback after Keep = %s', async (save) => {
+  await start(offerTheme('lake'));
+  const decision = Promise.withResolvers<boolean>();
+  keep = decision.promise;
+  answers.set('/api/themes/mine', () => Response.json({ message: 'Not saved.' }, { status: 409 }));
+  const trying = loader.tryLook(offerTheme('windows', { presentation: { pages: 'window' } }));
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('windows'));
+  documentDrafts.add('form');
+  confirm.mockResolvedValue(false);
+  vi.mocked(showWayBack).mockClear();
+  decision.resolve(save);
+  if (save) await expect(trying).rejects.toThrow('Not saved.');
+  else expect(await trying).toBe(false);
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(currentLook()?.id).toBe('windows');
+  expect(showWayBack).toHaveBeenCalledOnce();
+});
+
+test('a cancelled trial cannot restore a theme from an ended session', async () => {
+  await start(offerTheme('lake'));
+  const decision = Promise.withResolvers<boolean>();
+  keep = decision.promise;
+  const trying = loader.tryLook(offerTheme('hills'));
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('hills'));
+  endLookSession();
+  loader.hideTheme();
+  decision.resolve(false);
+  expect(await trying).toBe(false);
+  expect(currentLook()).toBeNull();
+});

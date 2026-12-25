@@ -215,7 +215,7 @@ export async function returnToOrbis() {
 }
 
 /**
- * Tries a look and keeps it only when somebody says so. It is loaded completely first; whatever fails, the look before stays and
+ * Tries a look and keeps it only when somebody says so. It is loaded completely first; if saving fails, restoration waits for edits and
  * the reason is thrown. Answers whether it was kept.
  */
 export async function tryLook(choice: Named | (SentChoice & { look: null })): Promise<boolean> {
@@ -229,11 +229,17 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
     const next = choice.look
       ? await load({ ...choice, look: choice.look }, AbortSignal.any([running.signal, session, AbortSignal.timeout(30_000)]), true)
       : undefined;
-    if (!(await mayLeaveDocument()) || session.aborted) {
+    if (!(await mayLeaveDocument()) || session.aborted || running.signal.aborted) {
       next?.dispose();
       return false;
     }
-    const restore = () => {
+    const restore = async () => {
+      const active = () => !session.aborted && shown === next;
+      if (!active() || !(await mayLeaveDocument()) || !active()) {
+        forget(before);
+        if (active()) guard();
+        return;
+      }
       put(before);
       if (!before) setLook(plainBefore);
       forget(next);
@@ -247,18 +253,19 @@ export async function tryLook(choice: Named | (SentChoice & { look: null })): Pr
         signal: AbortSignal.any([running.signal, session]),
       });
       if (!kept) {
-        restore();
+        await restore();
         return false;
       }
     }
     try {
       await sendChoice(choice);
     } catch (error) {
-      restore();
+      await restore();
       throw error;
     }
-    stayPlain(false);
     forget(before);
+    if (session.aborted) return false;
+    stayPlain(false);
     if (shown === next) guard();
     return true;
   } finally {
