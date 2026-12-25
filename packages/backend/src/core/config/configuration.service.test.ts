@@ -97,6 +97,55 @@ describe('the folder of the app data', () => {
   });
 });
 
+it('takes over new network settings at once, and a restored bundle never changes them', async () => {
+  const network = {
+    port: 8080,
+    sslPort: 8443,
+    listenIp: '0.0.0.0',
+    internalIp: '192.0.2.9',
+    domain: 'example.com',
+    localDomain: 'home.lan',
+    forwardAuthUrl: 'https://auth.example.com/verify',
+    trustedProxyIps: '192.0.2.1, 10.0.0.0/8',
+  };
+  const bundle = {
+    ...network,
+    advancedSettings: true,
+    allowAutoThemes: true,
+    appDataPath: '/data',
+    appsRepoUrl: 'https://example.com/apps',
+    demoMode: false,
+    dnsIp: '9.9.9.9',
+    eventsTimeout: 5,
+    experimental: { insecureCookie: false },
+    guestDashboard: false,
+    logLevel: 'info',
+    maxBackups: 7,
+    persistTraefikConfig: false,
+    postgresPort: 5432,
+    timeZone: 'Etc/GMT',
+  };
+  const service: ConfigurationService = Object.assign(Object.create(ConfigurationService.prototype), {
+    config: { internalIp: '192.0.2.2', traefik: { trustedProxyIps: [] }, userSettings: { guestDashboard: false, port: 80 } },
+  });
+  const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify({ guestDashboard: false, port: 1 }));
+  write.mockClear();
+  try {
+    await service.adoptNetworkSettings(network);
+    expect(JSON.parse(String(write.mock.calls[0]?.[1]))).toEqual({ guestDashboard: false, ...network });
+    expect(service.get('traefik').trustedProxyIps).toEqual(['192.0.2.1', '10.0.0.0/8']);
+    expect(service.get('internalIp')).toBe('192.0.2.9');
+    expect(service.networkSettings()).toEqual(network);
+
+    const other = { ...bundle, port: 1, domain: 'other.example', internalIp: '192.0.2.77', trustedProxyIps: '192.0.2.99' };
+    await service.adoptRestoredUserSettingsRuntime(other);
+    expect(service.get('userSettings').maxBackups).toBe(7);
+    expect(service.networkSettings()).toEqual(network);
+  } finally {
+    read.mockRestore();
+  }
+});
+
 describe('isValidIpOrCidr', () => {
   it('accepts valid IPv4 and IPv6 addresses', () => {
     expect(isValidIpOrCidr('192.0.2.10')).toBe(true);

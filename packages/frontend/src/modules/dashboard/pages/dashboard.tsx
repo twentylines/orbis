@@ -21,7 +21,9 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link } from 'react-router';
 import './dashboard.css';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterApps, ClusterOverview } from '@/desktop/cluster-views';
+import { ClusterHome } from '@/desktop/cluster-views';
+import { HomeAppTile } from '@/desktop/home-app-tile';
+import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 
 import { homeApps } from '@/desktop/workspace-apps';
 import { useWorkspaceSortable } from '@/desktop/workspace-sortable';
@@ -48,13 +50,7 @@ const widgetLibrary = createLazy(
 
 export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local))
-    return (
-      <div className="cluster-home" data-startup-ready="true">
-        <ClusterOverview />
-        <ClusterApps compact />
-      </div>
-    );
+  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterHome />;
   return <LocalDashboard focusOnMount={focusOnMount} />;
 }
 
@@ -151,18 +147,21 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health', true, containerHealthView);
   const tasks = useTasks();
 
-  const { installed, visibleInstalled, running, attentionApps } = useMemo(() => {
+  const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
+  const pairedLists = useClusterApps(usePairedServers(), { needed: pairedPins || editing });
+  const pairedApps = new Map(pairedLists.flatMap(({ apps }) => apps).map((app) => [app.key, app]));
+
+  const { installed, running, attentionApps } = useMemo(() => {
     const installed = apps.data?.installed.filter(({ info }) => info.available) ?? [];
     return {
       installed,
-      visibleInstalled: homeApps(installed, workspace.pinnedApps, workspace.showAllApps),
       running: installed.filter(({ app }) => app.status === 'running').length,
       attentionApps: installed.filter(
         ({ app, metadata }) =>
           app.status === 'stopped' || (Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion),
       ),
     };
-  }, [apps.data, workspace.pinnedApps, workspace.showAllApps]);
+  }, [apps.data]);
   const usedHome = (apps.data?.installed.length ?? 0) > 0 || (tasks.data?.tasks.length ?? 0) > 0;
   const checkingFirstHome = apps.data?.installed.length === 0 && !hasStarted && !usedHome && tasks.isPending;
   useEffect(() => {
@@ -224,9 +223,15 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const orderedWidgets = mergeWorkspaceOrder(movableWidgets, movableWidgets, widgetSort.order);
   const mainWidgets = orderedWidgets.filter((id) => id !== 'activity');
   const pinned = new Set(workspace.pinnedApps);
-  const visiblePinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [info.urn] : []));
-  const unpinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [] : [info.urn]));
-  const visibleAppById = new Map(visibleInstalled.map((entry) => [entry.info.urn, entry]));
+  // Apps of paired servers appear on this Home only when they are pinned.
+  const homeIds = homeApps(
+    [...installed.map(({ info }) => info.urn), ...[...pairedApps.keys()].filter((key) => pinned.has(key))].map((urn) => ({ info: { urn } })),
+    workspace.pinnedApps,
+    workspace.showAllApps,
+  ).map(({ info }) => info.urn);
+  const visiblePinnedIds = homeIds.filter((urn) => pinned.has(urn));
+  const unpinnedIds = homeIds.filter((urn) => !pinned.has(urn));
+  const installedById = new Map(installed.map((entry) => [entry.info.urn, entry]));
   const appSort = useWorkspaceSortable(
     visiblePinnedIds,
     (ordered) => saveWorkspace({ ...workspace, pinnedApps: [...ordered, ...workspace.pinnedApps.filter((urn) => !ordered.includes(urn))] }),
@@ -280,6 +285,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
               <ApplicationEditing
                 workspace={workspace}
                 apps={installed}
+                paired={pairedLists}
                 appsReady={apps.data !== undefined}
                 appsFailed={apps.isLoadingError}
                 search={appSearch}
@@ -313,7 +319,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             <span className="visually-hidden">Loading your workspace</span>
           </div>
         ) : null}
-        {apps.data && apps.data.installed.length === 0 && !hasStarted && !usedHome && tasks.isSuccess ? (
+        {homeIds.length ? null : apps.data && apps.data.installed.length === 0 && !hasStarted && !usedHome && tasks.isSuccess ? (
           <div className="workspace-get-started">
             <IconDownload size={44} stroke={1.5} aria-hidden="true" />
             <div>
@@ -332,7 +338,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             <Link to="/app-store">Open Store</Link>
           </div>
         ) : null}
-        {installed.length > 0 && !visibleInstalled.length ? (
+        {installed.length > 0 && !homeIds.length ? (
           <div className="workspace-message">
             <p>No pinned apps.</p>
             {editing ? null : (
@@ -349,11 +355,34 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             )}
           </div>
         ) : null}
-        {visibleInstalled.length > 0 ? (
+        {homeIds.length > 0 ? (
           <section className="workspace-app-region" aria-label="Installed applications">
             <div className="workspace-app-list">
               {[...appSort.order, ...unpinnedIds].map((urn) => {
-                const entry = visibleAppById.get(urn);
+                const editBar = (name: string) =>
+                  pinned.has(urn) ? (
+                    <div className="workspace-edit-reveal workspace-app-edit-reveal" inert={!editing} aria-hidden={!editing}>
+                      <div className="workspace-edit-clip">
+                        <div className="workspace-app-editbar">
+                          <button className="workspace-drag-grip workspace-app-grip" type="button" {...appSort.gripProps(urn, name)}>
+                            <IconGripVertical size={18} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="workspace-app-unpin" aria-label={`Unpin ${name}`} onClick={() => unpinApp(urn)}>
+                            <IconTrash size={18} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null;
+                const paired = pairedApps.get(urn);
+                if (paired)
+                  return (
+                    <div className="workspace-app-entry" key={urn} {...appSort.itemProps(urn)}>
+                      {editBar(`${paired.entry.info.name} on ${paired.server.name}`)}
+                      <HomeAppTile app={paired} serverName={paired.server.name} editing={editing} />
+                    </div>
+                  );
+                const entry = installedById.get(urn);
                 if (!entry) return null;
                 const { app, info, metadata } = entry;
                 const [appId, storeId] = info.urn.split(':');
@@ -369,25 +398,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
                 );
                 return (
                   <div className="workspace-app-entry" key={info.urn} {...(pinned.has(urn) ? appSort.itemProps(urn) : {})}>
-                    {pinned.has(urn) ? (
-                      <div className="workspace-edit-reveal workspace-app-edit-reveal" inert={!editing} aria-hidden={!editing}>
-                        <div className="workspace-edit-clip">
-                          <div className="workspace-app-editbar">
-                            <button className="workspace-drag-grip workspace-app-grip" type="button" {...appSort.gripProps(info.urn, info.name)}>
-                              <IconGripVertical size={18} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              className="workspace-app-unpin"
-                              aria-label={`Unpin ${info.name}`}
-                              onClick={() => unpinApp(info.urn)}
-                            >
-                              <IconTrash size={18} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ) : null}
+                    {editBar(info.name)}
                     <Link
                       draggable={false}
                       tabIndex={editing ? -1 : undefined}

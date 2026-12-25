@@ -15,6 +15,7 @@ import { appearanceBootstrap, readCachedAppearance } from './desktop/appearance-
 import { resolveColourMode, readSystemColourMode } from './desktop/colour-mode';
 import { sessionExitBootstrap } from './desktop/session-motion';
 import { coreUpdateIsPending } from './desktop/host-update-watch';
+import { networkIsChanging } from './modules/settings/helpers/network-change';
 import { claimPreloadRetry } from './components/startup/preload-retry';
 import { reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
@@ -133,8 +134,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending() || navigator.onLine === false || openPages()) {
-        // The update watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
+      if (coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
+        // The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }
       try {

@@ -1,6 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { Suspense, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { IconSwitchHorizontal } from '@tabler/icons-react';
 import { useDesktopDisplay } from './preferences';
@@ -20,14 +20,23 @@ const serverSelector = createLazy(
 );
 const ServerSelector = serverSelector.Component;
 
-export type ClusterServer = { id: string; name: string; url: string; role: 'admin' | 'member'; local: boolean; certificateSha256?: string };
+export type ClusterServer = {
+  id: string;
+  name: string;
+  url: string;
+  role: 'admin' | 'member';
+  local: boolean;
+  certificateSha256?: string;
+  pairing?: string;
+};
 export type Cluster = {
   id: string;
   name: string;
   role: 'standalone' | 'admin' | 'member';
   localId: string;
   servers: ClusterServer[];
-  admin?: { id: string; name: string };
+  /** On a member. `apps` is set when the admin server lets this one open its apps. */
+  admin?: { id: string; name: string; apps?: boolean; pairing?: string };
 };
 export type ServerReading = { cpu: number | null; memory: number | null; online?: boolean };
 export type ClusterContextValue = {
@@ -68,6 +77,19 @@ export function ClusterProvider({ children }: { children: ReactNode }) {
     refetchIntervalInBackground: false,
     retry: 1,
   });
+  const queryClient = useQueryClient();
+  const pairings = useRef<Map<string, string>>(undefined);
+  useEffect(() => {
+    if (!cluster.data) return;
+    const { servers, admin } = cluster.data;
+    const current = new Map(servers.map(({ id, url, pairing }) => [id, pairing ?? url]));
+    if (admin) current.set(admin.id, admin.pairing ?? 'admin');
+    // What an ended pairing answered must not be shown for the next one.
+    for (const [id, pairing] of pairings.current ?? [])
+      if (!current.has(id)) queryClient.removeQueries({ queryKey: ['cluster-server', id] });
+      else if (current.get(id) !== pairing) void queryClient.resetQueries({ queryKey: ['cluster-server', id] });
+    pairings.current = current;
+  }, [cluster.data, queryClient]);
   const [selection, setSelection] = useState('');
   const localId = cluster.data?.localId ?? '';
   const selectedId =

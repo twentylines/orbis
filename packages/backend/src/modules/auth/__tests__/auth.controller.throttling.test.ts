@@ -13,7 +13,11 @@ import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { INTERNAL_FORWARD_AUTH_URL } from '@/common/constants';
 import { installVerifiedIngress } from '@/common/verified-ingress';
+
+const configuration = mock<ConfigurationService>();
+configuration.get.calledWith('userSettings').mockReturnValue({ forwardAuthUrl: INTERNAL_FORWARD_AUTH_URL } as never);
 
 async function withApp(authService: AuthService, run: (app: NestExpressApplication) => Promise<void>) {
   const moduleRef = await Test.createTestingModule({
@@ -25,13 +29,17 @@ async function withApp(authService: AuthService, run: (app: NestExpressApplicati
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: AuthService, useValue: authService },
       { provide: LoggerService, useValue: mock<LoggerService>() },
-      { provide: ConfigurationService, useValue: mock<ConfigurationService>() },
+      { provide: ConfigurationService, useValue: configuration },
       { provide: CacheService, useValue: mock<CacheService>() },
     ],
   }).compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>();
   try {
-    installVerifiedIngress(app, ['127.0.0.1'], async () => []);
+    installVerifiedIngress(
+      app,
+      () => ['127.0.0.1'],
+      async () => [],
+    );
     app.useGlobalPipes(new ArkValidationPipe());
     await app.listen(0, '127.0.0.1');
     await run(app);

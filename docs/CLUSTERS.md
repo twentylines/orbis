@@ -1,23 +1,32 @@
 # Server clusters
 
-A cluster has one admin server and up to 12 member servers. Apps and their data remain on the host where they run. The admin server collects status and app inventories, and sends signed app and update requests to members. Member servers cannot issue commands to the admin or to one another.
+A cluster has one admin server and up to 12 member servers. Apps and their data remain on the host where they run. The admin server collects status and app inventories, and sends signed app and update requests to members. Member servers cannot issue commands to the admin or to one another. The admin server also sends its members the list of its own apps, so that these can be opened from there.
 
 ## Pair a server
 
 1. Install a cluster-capable Orbis build on both hosts. Existing Runtipi installations need to be migrated first.
-2. On the control host, open **Settings → Cluster**, name the group and create it. This host becomes the admin server.
+2. On the control host, open **Settings → Cluster**, name the cluster and create it. This host becomes the admin server.
 3. On the joining host, open **Settings → Cluster** and generate a pairing code. Codes expire after five minutes and can be used once.
-4. On the admin server, enter the joining host's address and code. Give it a recognizable name.
+4. On the admin server, choose **Pair a server** under **Settings → Cluster**, then enter the joining host's address and code. Give it a recognizable name.
 
-Use HTTPS with a certificate the admin server trusts. HTTP requires explicit consent and is restricted to private LAN or VPN addresses. Pairing supports RFC 1918 IPv4, the 100.64.0.0/10 shared address space used by private VPNs, and IPv6 unique local addresses. Loopback, link-local, public and IPv4-mapped IPv6 targets are refused. DNS resolution is pinned for each connection; redirects are refused.
+Use HTTPS with a certificate the admin server trusts. Existing HTTP pairs on private networks can exchange signed app lists. HTTP leaves the contents visible to anyone who can observe the connection. Pairing supports RFC 1918 IPv4, the 100.64.0.0/10 shared address space used by private VPNs, and IPv6 unique local addresses. Loopback, link-local, public and IPv4-mapped IPv6 targets are refused. DNS resolution is pinned for each connection; redirects are refused.
 
-The server switcher appears beside logout once another server is paired. Its rack selector offers individual servers and a merged dashboard. Monitor switches all readings and histories to the chosen server. The merged Applications view labels apps by server and launches their actual server address. Desktop launchers retain separate identities for identical apps on different hosts; phones use ordinary links.
+The server switcher appears beside logout once another server is paired. Its rack selector offers individual servers and **All servers**. Home, Apps, Store, Monitor and Updates then show the chosen server. With **All servers**, Apps lists the paired servers below the apps of this one, and Home shows all apps together with the state of every server. Desktop launchers retain separate identities for identical apps on different hosts; phones use ordinary links.
 
-Browse the rack objects directly in Monitor. Hover to spread the cases, drag or swipe to bring another server forward, then click or tap its case to select it. With a keyboard, use Left/Right to browse and Enter to select. The topbar switcher opens the same 3D rack, including an **All servers** case for merged views.
+Browse the rack objects directly in Monitor under **All servers**. Hover to spread the cases, drag or swipe to bring another server forward, then click or tap its case to select it. With a keyboard, use Left/Right to browse and Enter to select. The topbar switcher opens the same 3D rack, including an **All servers** case for merged views.
+
+## Open apps
+
+Apps of a paired server open like own ones: from Apps, Home, search and the page of the app. They can also be pinned to Home. This works in both directions. A member sees the apps of its admin server; members do not see each other's apps.
+
+- Every signed-in account on a member can see the admin server’s app names, states, versions and addresses. Guests cannot see them. App settings and passwords stay on the server that runs the app. Only operators on the admin server can send commands.
+- The admin server offers its list every minute and when apps change. It sends the list only after a fresh signed reply from the current member asks for it. An older member can still return its own list over trusted HTTPS.
+- The member keeps the list and last contact time across restarts. After four minutes without contact, the apps show as offline and cannot be opened. Leaving or renewing the pairing makes the old list unavailable immediately.
+- On Tailscale, Orbis uses only private routes on the same tailnet. From a public dashboard, Orbis uses HTTPS and avoids LAN addresses. An app can have its own public address even when its server’s dashboard is unreachable. Orbis asks before opening an unfamiliar host. Check the address before continuing. This browser remembers approval for that server and address, including the port.
 
 ## Manage apps
 
-Open an app of a paired server to start, stop, restart, update or uninstall it from the admin server. The command goes through that server's own app operations, with the same checks and the same backup before an update. The admin server's Task centre shows its progress, its result and the reason of a failure. App settings and backups stay on the server itself.
+Open an app of a paired server to start, stop, restart, update or uninstall it from the admin server. The command goes through that server's own app operations, with the same checks and the same backup before an update. The admin server's Task centre shows its progress, its result and the reason of a failure. App settings and backups stay on the server itself; **Settings on** and the server's name in the menu of the app opens them there.
 
 - A command is sent once, and the paired server writes its identifier down before it begins. When the answer is lost, the admin server asks for the result and never sends the command again.
 - When the paired server cannot be reached at all, the operation fails at once and nothing was changed.
@@ -33,9 +42,9 @@ When switching hosts, the app is matched by its configured store origin and bran
 
 ## Updates
 
-**Update all apps** queues available, non-ignored app updates with backups on reachable servers. The admin server's Task centre has one entry for every app of a paired server, with its result and the reason of a failure. A queued request is not a completed update. A server with an older Orbis only shows the results in its own Task centre.
+**Update all apps** queues available, non-ignored app updates with backups on the servers that are online. The admin server's Task centre has one entry for every app of a paired server, with its result and the reason of a failure. A queued request is not a completed update. A server with an older Orbis only shows the results in its own Task centre.
 
-Orbis updates have their own changelogs and review step. Each host must have Orbis Host running and a healthy installation. Review creates a separate snapshot plan per eligible host. **Update all Orbis** applies only those reviewed plans, with member requests first and the admin request last. The admin is skipped if a member request fails. A lost connection does not prove failure: inspect the host's update job before retrying.
+Orbis updates have their own changelogs and review step. Each host must have Orbis Host running and a healthy installation. Review creates a separate snapshot plan per eligible host. **Update all servers** applies only those reviewed plans, with member requests first and the admin request last. The admin is skipped if a member request fails. A lost connection does not prove failure: inspect the host's update job before retrying.
 
 Host operating-system packages retain their separate local update workflow. Pairing does not grant arbitrary shell execution or access to another host's Docker socket.
 

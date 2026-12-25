@@ -1,7 +1,5 @@
 import { isRecord } from '@/common/values';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigurationService } from '@/core/config/configuration.service';
-import { AppsService } from '../apps/apps.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { SystemService } from '../system/system.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
@@ -18,20 +16,27 @@ import { HostUpdatesService } from '../host-updates/host-updates.service';
 import { DockerAppsService } from '../docker-apps/docker-apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
-import { ClusterStateService, clusterName } from './cluster-state.service';
+import { type ClusterState, ClusterStateService, clusterName } from './cluster-state.service';
+import { pairingId } from './cluster-certificate';
+import { ANSWER_PROTOCOL, signAnswer } from './cluster-transport';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import { ClusterSharedAppsService, type Viewer } from './cluster-shared-apps.service';
 import { clusterAppActions, clusterAppLog, clusterLogRequest, newestLines, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { colorizeLogs } from '../docker/helpers/colorize-logs';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 
+/** Every browser that shows a paired server asks for these again and again. */
+const liveReadings = new Set(['telemetry', 'containers', 'host-telemetry', 'host-processes', 'host-sensors']);
+const liveReuse = 900;
+
 @Injectable()
 export class ClusterService {
+  private readonly live = new Map<string, Promise<unknown>>();
+
   constructor(
     private readonly state: ClusterStateService,
-    private readonly config: ConfigurationService,
-    private readonly apps: AppsService,
     private readonly lifecycle: AppLifecycleService,
     private readonly system: SystemService,
     private readonly releases: OrbisReleaseService,
@@ -49,6 +54,7 @@ export class ClusterService {
     private readonly drives: DriveHealthService,
     private readonly appCommands: ClusterAppCommandsService,
     private readonly appTasks: ClusterAppTasksService,
+    private readonly sharedApps: ClusterSharedAppsService,
   ) {}
 
   async invite(body: Record<string, unknown>, userId: number) {
@@ -74,10 +80,36 @@ export class ClusterService {
     return { removed: true, remoteRevoked: !forget };
   }
 
-  async read(id: string, resource: string, params: Record<string, unknown> = {}) {
+  async describe(viewer?: Viewer) {
+    const cluster = await this.state.describe();
+    if (!cluster.admin || !(await this.sharedApps.offered(viewer))) return cluster;
+    return { ...cluster, admin: { ...cluster.admin, apps: true } };
+  }
+
+  async read(id: string, resource: string, params: Record<string, unknown> = {}, viewer?: Viewer) {
     const state = await this.state.read();
-    if (id !== state.id) return this.state.send(id, { action: 'read', resource, params });
-    return this.localRead(resource, params);
+    if (id !== state.id && resource === 'apps') return this.sharedApps.read(id, viewer);
+    // A member has no way to ask its admin server. An app from the same store has the same icon here.
+    if (id !== state.id && state.role === 'member' && id === state.admin?.id && resource === 'icon') return this.localRead(resource, params);
+    if (id === state.id) return this.localRead(resource, params);
+    const read = () => this.state.send(id, { action: 'read', resource, params });
+    return liveReadings.has(resource) ? this.shared(state, id, JSON.stringify([resource, params]), read) : read();
+  }
+
+  /** Browsers that ask for the same reading within a moment get the same answer. A paired server refuses more than 512 requests in two minutes. */
+  private shared(state: ClusterState, id: string, request: string, read: () => Promise<unknown>) {
+    const peer = state.peers.find((entry) => entry.id === id);
+    if (!peer) return read();
+    const key = `${pairingId(state.id, id, peer.secret)} ${request}`;
+    const running = this.live.get(key);
+    if (running) return running;
+    const reading = read();
+    this.live.set(key, reading);
+    reading.then(
+      () => setTimeout(() => this.live.delete(key), liveReuse).unref(),
+      () => this.live.delete(key),
+    );
+    return reading;
   }
 
   async command(id: string, action: string, payload: Record<string, unknown> = {}) {
@@ -98,13 +130,20 @@ export class ClusterService {
   }
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
-    const pairing = await this.state.authorize(headers, body);
+    const { pairing, context } = await this.state.authorize(headers, body);
+    const answer = await this.answer(body, pairing);
+    return body.signed === true ? signAnswer(ANSWER_PROTOCOL, context, body, answer) : answer;
+  }
+
+  private async answer(body: Record<string, unknown>, pairing: string) {
     await this.state.transaction((state) => {
       state.name = clusterName(body.clusterName, state.name);
       if (state.admin) state.admin.name = clusterName(body.adminName, state.admin.name);
     });
     if (body.action === 'leave') return this.state.leave();
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
+    if (body.action === 'offer-apps') return this.sharedApps.offer(body.hash, pairing);
+    if (body.action === 'share-apps') return this.sharedApps.receive(body.share, pairing);
     if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
@@ -167,39 +206,8 @@ export class ClusterService {
         return this.drives.read();
       case 'host-history':
         return this.hostHistory.read(range, selection);
-      case 'apps': {
-        const settings = this.config.get('userSettings');
-        return {
-          installed: (await this.apps.getInstalledApps()).map(({ app, info, metadata }) => ({
-            app: {
-              id: app.id,
-              createdAt: app.createdAt,
-              status: app.status,
-              version: app.version,
-              ignoredVersion: app.ignoredVersion,
-              port: app.port,
-              openPort: app.openPort,
-              exposed: app.exposed,
-              exposedLocal: app.exposedLocal,
-              domain: app.domain,
-            },
-            info: {
-              urn: info.urn,
-              name: info.name,
-              available: info.available,
-              categories: info.categories,
-              no_gui: info.no_gui,
-              url_suffix: info.url_suffix,
-              port: info.port,
-              https: info.https,
-              dynamic_config: info.dynamic_config,
-            },
-            metadata: { latestVersion: metadata.latestVersion, localSubdomain: metadata.localSubdomain },
-          })),
-          addresses: { localDomain: settings.localDomain, sslPort: settings.sslPort },
-          ...(peer ? { actions: [...clusterAppActions, 'logs'] } : {}),
-        };
-      }
+      case 'apps':
+        return { ...(await this.sharedApps.inventory()), ...(peer ? { actions: [...clusterAppActions, 'logs'] } : {}) };
       case 'build':
         return { version: process.env.ORBIS_VERSION || 'development', commit: process.env.ORBIS_COMMIT || null };
       case 'release':

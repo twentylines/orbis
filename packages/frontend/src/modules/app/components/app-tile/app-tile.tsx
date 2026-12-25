@@ -10,10 +10,11 @@ import './app-tile.css';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
 import { AppTabIndicator } from '@/desktop/app-tab-indicator';
 
-type AppTileInfo = Pick<AppInfo, 'urn' | 'name' | 'short_desc' | 'deprecated'>;
+type AppTileInfo = Pick<AppInfo, 'urn' | 'name'> & Partial<Pick<AppInfo, 'short_desc' | 'deprecated'>>;
 
 type AppTileProps = {
   info: AppTileInfo;
+  logoUrl?: string;
   status: AppStatusType;
   updateAvailable: boolean;
   pendingRestart?: boolean;
@@ -24,7 +25,7 @@ type AppTileProps = {
 };
 
 export const AppTile = memo(
-  function AppTile({ info, status, updateAvailable, pendingRestart, recentlyInstalled, opensInTab, selected, docker }: AppTileProps) {
+  function AppTile({ info, logoUrl, status, updateAvailable, pendingRestart, recentlyInstalled, opensInTab, selected, docker }: AppTileProps) {
     const { t } = useTranslation();
     const health = appHealthSnapshot(docker?.data, info.urn, docker?.stale);
 
@@ -43,7 +44,7 @@ export const AppTile = memo(
     return (
       <div part="card app" {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
         <div className="card-body d-flex gap-3 align-items-start app-tile-body">
-          <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} size={60} />
+          <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} url={logoUrl} size={60} />
           <div className="d-flex flex-column app-tile-copy">
             <div className="d-flex align-items-center gap-2">
               <span part="app.label" className="fw-bolder app-tile-name">
@@ -83,6 +84,7 @@ export const AppTile = memo(
   },
   (a, b) =>
     a.info === b.info &&
+    a.logoUrl === b.logoUrl &&
     a.status === b.status &&
     a.updateAvailable === b.updateAvailable &&
     a.pendingRestart === b.pendingRestart &&

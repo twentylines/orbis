@@ -295,7 +295,7 @@ it('keeps the prepared connection through repeated starts and later process chan
   expect((await fs.promises.readFile(envFile, 'utf8')) === first).toBe(true);
 });
 
-it('leaves passwords and settings precedence unchanged and never logs connection material', async () => {
+it('keeps passwords and network settings of the file and never logs connection material', async () => {
   const custom = {
     POSTGRES_HOST: 'private-fixture-host',
     POSTGRES_DBNAME: 'private-fixture-db',
@@ -304,12 +304,16 @@ it('leaves passwords and settings precedence unchanged and never logs connection
   };
   const password = 'disposable-private-password';
   vi.stubEnv('POSTGRES_PASSWORD', 'different-disposable-process-password');
-  await fixture({ ...custom, POSTGRES_PASSWORD: password, DOMAIN: 'old.invalid', DNS_IP: '1.1.1.1' }, { domain: 'settings.invalid' });
+  const network = { DOMAIN: 'real.invalid', INTERNAL_IP: '192.0.2.9', NGINX_PORT: '80', RUNTIPI_TRUSTED_PROXY_IPS: '' };
+  await fixture(
+    { ...custom, ...network, POSTGRES_PASSWORD: password, DNS_IP: '1.1.1.1' },
+    { domain: 'older.invalid', listenIp: '0.0.0.0', port: 8080, trustedProxyIps: '192.0.2.1', dnsIp: '9.9.9.9' },
+  );
   const result = await generateSystemEnvFile();
   const parsed = await written();
   expect(result.get('POSTGRES_PASSWORD') === password && parsed.POSTGRES_PASSWORD === password).toBe(true);
-  expect(result.get('DOMAIN')).toBe('settings.invalid');
-  expect(result.get('DNS_IP')).toBe('1.1.1.1');
+  expect(parsed).toMatchObject(network);
+  expect(result.get('DNS_IP')).toBe('9.9.9.9');
   const logged = JSON.stringify(Object.values(logger).flatMap((method) => method.mock.calls));
   expect([...Object.values(custom), password].some((value) => logged.includes(value))).toBe(false);
   expect(logger.info).toHaveBeenCalledWith('Generating system env file');

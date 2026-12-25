@@ -1,3 +1,4 @@
+import { pairedIconUrl } from './cluster-data';
 import { useEffect, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { AppLogo } from '@/components/app-logo/app-logo';
@@ -64,7 +65,7 @@ export function ClusterCatalogue({ server }: { server: ClusterServer }) {
               onClick={() => setSelected(app)}
               aria-label={`Install ${app.name} on ${server.name}`}
             >
-              <AppLogo size={48} url={`/api/cluster/servers/${encodeURIComponent(server.id)}/icon?urn=${encodeURIComponent(app.urn)}`} />
+              <AppLogo size={48} url={pairedIconUrl(server, app.urn)} />
               <span>
                 <strong>
                   <WrapWords text={app.name} />

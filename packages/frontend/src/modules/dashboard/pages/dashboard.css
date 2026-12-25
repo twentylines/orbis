@@ -532,11 +532,6 @@
 .workspace-uptime strong {
   font-variant-numeric: tabular-nums;
 }
-.cluster-home {
-  display: grid;
-  gap: 32px;
-  min-width: 0;
-}
 .workspace-network:hover {
   color: var(--desktop-ink);
   text-decoration: none;
