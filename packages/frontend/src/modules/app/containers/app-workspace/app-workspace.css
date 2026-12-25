@@ -232,3 +232,15 @@
     gap: 18px;
   }
 }
+.app-workspace-notices.cluster-app-notice {
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  color: var(--desktop-ink);
+}
+.cluster-app-notice > :first-child {
+  flex: 1 1 16em;
+  margin: 0;
+}

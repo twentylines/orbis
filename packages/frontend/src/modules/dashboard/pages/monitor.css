@@ -535,6 +535,11 @@
 .monitor-section-panels {
   container-type: inline-size;
 }
+/* A theme places the sections itself, so no column is kept for the navigation. */
+.desktop-monitor .monitor-sections[data-arranged] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
 .monitor-summary-value[data-unavailable="true"] {
   font-size: 1.125rem;
   font-weight: 600;

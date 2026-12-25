@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
@@ -7,6 +8,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { useLocation, useRevalidator } from 'react-router';
+import { useUnreadableAddress } from '@/modules/settings/helpers/network-change';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { type CoreOperationProgress, observeCoreOperationProgress, readCoreOperationProgress } from '@/desktop/core-operation-progress';
@@ -590,13 +592,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   }, []);
   // Leave only once the old workspace is gone, so its unsaved work cannot hold the page.
   useEffect(() => {
-    if (replaced) window.location.replace('/');
+    if (!replaced) return;
+    leaveForGood();
+    window.location.replace('/');
   }, [replaced]);
   const authRoute = pathname === '/login' || pathname === '/reset-password';
   useEffect(() => {
     if (!signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
     const storage = operationContinuityStorage();
     if (storage && readOperationContinuity(storage)?.jobId === startedId.current) clearOperationContinuity(storage);
+    leaveForGood();
     window.location.replace('/login');
   }, [signInRequired, snapshot, authRoute]);
   useEffect(() => {
@@ -720,6 +725,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
+  const unreadable = useUnreadableAddress();
+  const newAddress = held && !core && !pendingPreparation ? unreadable : null;
   const overdue = useOverdue(reconnecting || Boolean(checkingSubmission), followingUpdate ? updatePatience : outagePatience);
   const download =
     (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
@@ -773,6 +780,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     progressDetail = core ? undefined : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
   }
   if (overdue) progressDetail = 'This is taking longer than usual.';
+  if (newAddress) {
+    progressDetail = `This page cannot reach ${newAddress} yet. Open it yourself.`;
+    if (newAddress.startsWith('https:')) progressDetail += ' If your browser warns about the certificate, accept it there.';
+  }
   const title =
     restoration?.title ??
     (kind !== 'restore' && core
@@ -846,13 +857,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
         progressContent={
           interrupted && core ? (
-            <dl className="recovery-report">
-              <dt>Last step</dt>
-              <dd>{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
-              <dt>Stop code</dt>
-              <dd>{[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}</dd>
-              <dt>Update ID</dt>
-              <dd>{core.id}</dd>
+            <dl part="facts" className="recovery-report">
+              <dt part="facts.name">Last step</dt>
+              <dd part="facts.value">{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
+              <dt part="facts.name">Stop code</dt>
+              <dd part="facts.value">
+                {[report?.phase, report?.state ?? core.outcome ?? core.phase].filter(Boolean).join('-').replaceAll('-', '_').toUpperCase()}
+              </dd>
+              <dt part="facts.name">Update ID</dt>
+              <dd part="facts.value">{core.id}</dd>
             </dl>
           ) : download ? (
             <UpdateDownloadProgress value={download} />
@@ -870,7 +883,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           server.stage === 'restarting' || (core && ['starting', 'checking', 'ready', 'returned'].includes(core.phase)) ? 'restart' : 'progress'
         }
         actions={
-          refused && resumedSubmission ? (
+          newAddress ? (
+            <Button asChild>
+              <a href={newAddress} target="_blank" rel="noreferrer">
+                Open new address
+              </a>
+            </Button>
+          ) : refused && resumedSubmission ? (
             <Button
               onClick={() => {
                 forgetSubmittedCoreUpdate(resumedSubmission.id);

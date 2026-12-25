@@ -14,8 +14,14 @@ function Checkbox({ className, label, checked, onCheckedChange, 'aria-labelledby
   const labelId = `${baseId}-label`;
 
   return (
-    <label htmlFor={inputId} className={clsx('form-check orbis-checkbox', className)}>
+    <label
+      {...(label != null ? { part: 'form.row' } : undefined)}
+      data-disabled={(label != null && props.disabled) || undefined}
+      htmlFor={inputId}
+      className={clsx('form-check orbis-checkbox', className)}
+    >
       <input
+        part="checkbox"
         {...props}
         type="checkbox"
         className="form-check-input"
@@ -26,7 +32,7 @@ function Checkbox({ className, label, checked, onCheckedChange, 'aria-labelledby
         aria-labelledby={labelledBy ?? (label != null ? labelId : undefined)}
       />
       {label != null ? (
-        <span id={labelId} className="form-check-label text-muted">
+        <span part="form.label" id={labelId} className="form-check-label text-muted">
           {label}
         </span>
       ) : null}

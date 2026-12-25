@@ -32,13 +32,21 @@ export const Input = ({
   const errorId = error ? `${id}-error` : undefined;
 
   return (
-    <div ref={motion.root} data-character-ready={motion.ready} className={clsx(className, animateCharacters && 'orbis-input-character-motion')}>
+    <div
+      {...(label ? { part: 'form.row' } : undefined)}
+      data-invalid={(Boolean(label) && hasError) || undefined}
+      data-disabled={(Boolean(label) && rest.disabled) || undefined}
+      ref={motion.root}
+      data-character-ready={motion.ready}
+      className={clsx(className, animateCharacters && 'orbis-input-character-motion')}
+    >
       {label && (
-        <label htmlFor={id} className="form-label">
+        <label part="form.label" htmlFor={id} className="form-label">
           {label}
         </label>
       )}
       <input
+        part="field"
         suppressHydrationWarning
         aria-label={label ? undefined : name}
         aria-invalid={hasError}
@@ -55,7 +63,7 @@ export const Input = ({
       {motion.overlay}
       {children}
       {error && (
-        <div id={errorId} className="invalid-feedback" role="alert">
+        <div part="form.problem" id={errorId} className="invalid-feedback" role="alert">
           {error}
         </div>
       )}

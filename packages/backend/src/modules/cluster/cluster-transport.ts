@@ -1,4 +1,4 @@
-import { sha256Hex } from '@/common/values';
+import { isRecord, sha256Hex } from '@/common/values';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
@@ -16,6 +16,7 @@ import {
 import type { ClusterCertificate } from './cluster-certificate';
 
 export const CLUSTER_PROTOCOL = 'orbis.cluster.v1';
+export const ANSWER_PROTOCOL = 'orbis.cluster.answer.v1';
 export const PAIRING_AUTH_PROTOCOL = 'orbis.cluster.account-pairing.v1';
 export const pairingMessages = {
   ingress: 'Secure pairing needs a private HTTPS connection and trusted proxy setup on this server.',
@@ -70,6 +71,38 @@ export function signedHeaders(id: string, secret: string, body: string, timestam
     'x-orbis-nonce': nonce,
     'x-orbis-signature': createHmac('sha256', secret).update(message).digest('hex'),
   };
+}
+
+export type AnswerContext = { memberId: string; adminId: string; nonce: string; secret: string };
+
+function answerProof(protocol: string, context: AnswerContext, body: object, payload: string) {
+  const { memberId, adminId, nonce, secret } = context;
+  const message = JSON.stringify([protocol, memberId, adminId, nonce, digest(JSON.stringify(body)), digest(payload)]);
+  return createHmac('sha256', secret).update(message).digest('hex');
+}
+
+/** Binds an answer to the one request it belongs to. */
+export function signAnswer(protocol: string, context: AnswerContext, body: object, payload: unknown) {
+  const encoded = JSON.stringify(payload);
+  return { protocol, payload: encoded, signature: answerProof(protocol, context, body, encoded) };
+}
+
+export function verifyAnswer(protocol: string, value: unknown, context: AnswerContext, body: object): unknown {
+  if (
+    !isRecord(value) ||
+    value.protocol !== protocol ||
+    typeof value.payload !== 'string' ||
+    typeof value.signature !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(value.signature) ||
+    value.payload.length > 1_500_000 ||
+    !equalSecret(value.signature, answerProof(protocol, context, body, value.payload))
+  )
+    return null;
+  try {
+    return JSON.parse(value.payload) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 /** The paired server refused the request or never received it, so it did nothing. Any other failure leaves that open. */

@@ -9,7 +9,17 @@ const forwardedFields = new Set(forwardedNames);
 const maximumConcurrentInspections = 24;
 const normalizeIp = (ip = '') => ip.replace(/^::ffff:(?=\d+\.)/i, '');
 
-function configuredProxies(rules: string[]) {
+function configuredProxies(read: () => string[]) {
+  let known: string[] | undefined;
+  let trusts = (_address: string) => false;
+  return (address: string) => {
+    const rules = read();
+    if (rules !== known) [known, trusts] = [rules, trustedAddresses(rules)];
+    return trusts(address);
+  };
+}
+
+function trustedAddresses(rules: string[]) {
   const trusted = new BlockList();
   for (const value of rules) {
     const [address, prefix] = value.split('/');
@@ -50,7 +60,7 @@ function coherentForwarding(request: Request) {
 
 export function installVerifiedIngress(
   app: NestExpressApplication,
-  explicitProxies: string[],
+  explicitProxies: () => string[],
   verifyManagedProxy: (address: string) => Promise<string[]>,
 ) {
   const context = new AsyncLocalStorage<{ source: string }>();

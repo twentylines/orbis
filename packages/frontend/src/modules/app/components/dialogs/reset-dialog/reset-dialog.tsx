@@ -34,7 +34,7 @@ export const ResetDialog: React.FC<IProps> = ({ anchor, menuItem, info, isOpen, 
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent expand anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
+      <AnchoredDialogContent kind="question" expand anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_RESET_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

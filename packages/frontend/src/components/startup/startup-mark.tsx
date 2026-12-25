@@ -16,6 +16,7 @@ export function StartupMark({
   formationPhase,
   assemble = false,
   variant = 'workspace',
+  part,
 }: {
   ready?: boolean;
   progress?: number;
@@ -24,6 +25,7 @@ export function StartupMark({
   formationPhase?: 'session' | 'setup';
   assemble?: boolean;
   variant?: 'workspace' | 'session' | 'setup' | 'progress';
+  part?: string;
 }) {
   const percentage = formationProgress(progress);
   const determinate = percentage !== undefined;
@@ -35,6 +37,7 @@ export function StartupMark({
   }, [ready, determinate, formationOwner, formationPhase, variation, forms]);
   return (
     <div
+      part={part}
       className="orbis-startup-mark"
       data-ready={(ready && (!forms || elapsed !== null)) || undefined}
       data-determinate={percentage !== undefined || undefined}

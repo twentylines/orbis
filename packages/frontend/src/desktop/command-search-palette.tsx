@@ -14,13 +14,14 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
     update(patch(preset));
   };
   return (
-    <section className="desktop-search-group" aria-label="Colour presets">
-      <h3>
+    <section part="section" className="desktop-search-group" aria-label="Colour presets">
+      <h3 part="section.title">
         Colour presets<span>{presets.length}</span>
       </h3>
       <div className="desktop-search-palettes">
         {presets.map((preset) => (
           <button
+            part="button"
             type="button"
             key={preset}
             data-search-preset
@@ -46,14 +47,14 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
               aria-hidden="true"
               style={{ '--search-palette-colour': presetWallpaperColours[preset].themeColour } as CSSProperties}
             />
-            <strong>{preset === 'stone' ? 'Warm stone' : presetLabels[preset]}</strong>
+            <strong part="button.label">{preset === 'stone' ? 'Warm stone' : presetLabels[preset]}</strong>
           </button>
         ))}
       </div>
       {attempt && syncState === 'error' ? (
         <p role="alert">
           This colour could not be saved.{' '}
-          <button type="button" onClick={() => void commit(patch(attempt)).catch(() => undefined)}>
+          <button part="button" type="button" onClick={() => void commit(patch(attempt)).catch(() => undefined)}>
             Retry
           </button>
         </p>

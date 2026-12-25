@@ -10,7 +10,7 @@ import { createAppQueryClient } from '@/lib/query-client';
 import type { AppInfo } from '@/types/app.types';
 import { AppCatalogueDetails } from '../components/store-discover/app-catalogue-details';
 import { InstallForm } from '../components/install-form/install-form';
-import { catalogueGallery, catalogueInstallAllowed, catalogueInstallDefaults } from './catalogue-compatibility';
+import { catalogueGallery, catalogueInstallAllowed, catalogueInstallDefaults, catalogueOffers } from './catalogue-compatibility';
 
 const compatibility = { supported: true, reasons: [], requires_auth: true };
 
@@ -115,4 +115,12 @@ test('central-auth install forms render locked authentication and direct-port sw
   expect(html).toContain('value="central-umbrel"');
   expect(html).toContain('Direct port access is disabled.');
   client.clear();
+});
+
+test('quick search keeps an app that another store can still install', () => {
+  const refusal = 'Needs a device.';
+  expect(catalogueOffers({ available: true })).toBe(true);
+  expect(catalogueOffers({ available: false })).toBe(false);
+  expect(catalogueOffers({ available: false, sources: [{ refusal }, {}] })).toBe(true);
+  expect(catalogueOffers({ available: false, sources: [{ refusal }, { refusal }] })).toBe(false);
 });

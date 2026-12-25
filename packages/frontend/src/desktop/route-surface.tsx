@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Pr
 import { revealPageFocus, useDesktopWindows } from './window-viewport';
 import { useCustomAppMotion } from './custom-app-motion';
 import { prefersReducedMotion } from './motion-setting';
+import { usePageFrame } from './page-frame';
 import { pageScrollSelector } from './dock-scroll-state';
 import { sectionMotionEasing, sectionMotionTiming, visibleSectionBounds } from './section-motion-geometry';
 import { useDesktopDisplay } from './preferences';
@@ -58,6 +59,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
   const reveal = useRef<{ animation: Animation; target: number } | null>(null);
   const { preferences } = useDesktopDisplay();
   const desktop = useDesktopWindows();
+  const frame = usePageFrame();
   const routeSection = section.split('/')[1];
   const mainSection = /^\/(?:apps|app-store|settings|tasks|monitor|updates)(?:\/|$)/.test(section);
   const sizeKey = `${section}:${window.innerWidth}:${preferences.appearance.textScale}`;
@@ -66,6 +68,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
     const pane = contentPane.current;
     if (!desktop || section !== '/apps' || !pane) return;
     const scrollAppList = (event: KeyboardEvent) => {
+      if (frame && !frame.inUse()) return;
       if (
         (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') ||
         event.defaultPrevented ||
@@ -92,7 +95,7 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
     };
     window.addEventListener('keydown', scrollAppList);
     return () => window.removeEventListener('keydown', scrollAppList);
-  }, [desktop, section]);
+  }, [desktop, frame, section]);
   useLayoutEffect(() => {
     const view = surface.current;
     const title = heading.current;
@@ -220,17 +223,17 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         >
           <div className="desktop-route-surface" aria-hidden="true" />
           <div className="desktop-route-foreground" inert={changingForm}>
-            <header ref={heading} className="desktop-page-heading">
+            <header ref={heading} part="page.header" className="desktop-page-heading">
               <div className="desktop-page-label">
                 <div className="desktop-page-title">
-                  <span className="desktop-window-icon" aria-hidden="true">
+                  <span part="page.header.icon" className="desktop-window-icon" aria-hidden="true">
                     {icon}
                   </span>
-                  <h1>{label}</h1>
+                  <h1 part="page.header.label">{label}</h1>
                 </div>
-                <div className="desktop-page-status" ref={setStatus} />
+                <div part="page.header.detail" className="desktop-page-status" ref={setStatus} />
               </div>
-              <div className="desktop-page-toolbar" ref={setToolbar} />
+              <div part="page.actions" className="desktop-page-toolbar" ref={setToolbar} />
             </header>
             <div
               ref={contentPane}

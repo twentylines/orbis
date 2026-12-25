@@ -62,12 +62,12 @@ function apply(
     tokens = {} as Record<string, string>,
     firstPaint = false,
     legacy = false,
-    framework = false,
+    themed = false,
   } = {},
 ) {
   const properties = new Map<string, string>([['--orbis-accent', 'stale']]);
   const root = {
-    dataset: (framework ? { orbisFramework: 'true' } : {}) as Record<string, string>,
+    dataset: (themed ? { orbisTheme: 'demo' } : {}) as Record<string, string>,
     style: { setProperty: (key: string, value: string) => properties.set(key, value), removeProperty: (key: string) => properties.delete(key) },
   };
   const environment = {
@@ -144,7 +144,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     expect(solid.properties.has('--orbis-dock-surface')).toBe(false);
     expect(solid.properties.get('--orbis-chrome')).toBe('rgba(8, 8, 8, 1)');
   });
-  test('keeps framework labels readable with inverted palettes over black and white wallpaper', () => {
+  test('keeps the labels of a theme readable with inverted palettes over black and white wallpaper', () => {
     for (const [dark, surface, ink, tint] of [
       [true, 'rgba(235, 249, 242, 0.96)', '#192c29', '#e4f4ed'],
       [false, 'rgba(23, 31, 54, 0.96)', '#e5edfa', '#242c4a'],
@@ -153,7 +153,7 @@ describe('saved appearance applied before hydration and to live materials', () =
         { materialMode: 'custom', surfaceOpacity: 0, transparency: 'glass' },
         {
           dark,
-          framework: true,
+          themed: true,
           tokens: { '--desktop-base-surface': surface, '--desktop-base-ink': ink, '--desktop-base-preset-tint': tint },
         },
       );

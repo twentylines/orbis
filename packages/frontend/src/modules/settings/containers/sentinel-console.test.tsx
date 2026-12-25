@@ -362,6 +362,47 @@ test.each([
   client.clear();
 });
 
+test.each([
+  ['the dashboard is down', { coreHealth: 'unavailable', job: null }],
+  [
+    'an update is stuck',
+    { coreHealth: 'unavailable', job: { id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', state: 'interrupted', targetTag: 'v0.9.15' } },
+  ],
+])('the look is reset while %s, and the controls come back', async (_, status) => {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockResolvedValue({ available: true, ...status });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  fireEvent.click(view.getByRole('button', { name: /Reset look/ }));
+  const dialog = within(view.getByRole('dialog'));
+  expect(dialog.getByText(/other accounts keep theirs/)).toBeTruthy();
+  const confirm = dialog.getByRole('button', { name: 'Reset look' });
+  vi.mocked(dashboardFetch).mockResolvedValueOnce(
+    Response.json({ message: 'The look was not reset completely. The disk is full.' }, { status: 500 }),
+  );
+  fireEvent.click(confirm);
+  await dialog.findByText('The look was not reset completely. The disk is full.');
+  vi.mocked(dashboardFetch).mockResolvedValueOnce(Response.json({ state: 'accepted', jobId: 'test' }, { status: 202 }));
+  fireEvent.click(confirm);
+  const back = await view.findByRole('button', { name: 'Back to controls' });
+  expect(document.activeElement).toBe(back);
+  const [, body] =
+    vi
+      .mocked(dashboardFetch)
+      .mock.calls.filter(([url]) => url === '/recovery/api/control')
+      .at(-1) ?? [];
+  expect(JSON.parse(String(body?.body))).toEqual({ action: 'reset-look', recoveryToken: token });
+  fireEvent.click(back);
+  fireEvent.click(await view.findByRole('button', { name: /Reset look/ }));
+  expect((within(view.getByRole('dialog')).getByRole('button', { name: 'Reset look' }) as HTMLButtonElement).disabled).toBe(false);
+  view.unmount();
+  client.clear();
+});
+
 test('the console separates power and dashboard actions, and cancel restores the selected control', async () => {
   const client = new QueryClient();
   vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', currentTag: 'v0.9.14-beta.3', job: null });

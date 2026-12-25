@@ -7,6 +7,7 @@ import { Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppFilesManager } from './app-files-manager';
+import { appSettingsRevision } from './app-settings-binding';
 import { AppsRepository } from './apps.repository';
 
 type AppList = Awaited<ReturnType<AppsRepository['getApps']>>;
@@ -90,9 +91,13 @@ export class AppsService {
    * Get the installed apps
    */
   public async getInstalledApps({ includeDescription = true } = {}) {
-    const apps = await this.appsRepository.getApps();
+    return (await this.getInstalledInventory({ includeDescription })).installed;
+  }
 
-    return this.populateAppInfo(apps, includeDescription);
+  public async getInstalledInventory({ includeDescription = true } = {}) {
+    const apps = await this.appsRepository.getApps();
+    const installed = await this.populateAppInfo(apps, includeDescription);
+    return { installed, omitted: apps.length - installed.length };
   }
 
   public async getGuestDashboardApps() {
@@ -114,6 +119,8 @@ export class AppsService {
 
   public async getApp(appUrn: AppUrn) {
     const app = await this.appsRepository.getAppByUrn(appUrn);
+    // Read before the package, so that a store replaced in between is noticed when the installation is asked for.
+    const repository = app ? undefined : await this.marketplaceService.getStoreIdentity(appUrn);
     const updateInfo = await this.marketplaceService.getAppUpdateInfo(appUrn).catch((_) => {
       return { latestVersion: 0, latestDockerVersion: '0.0.0' };
     });
@@ -138,9 +145,10 @@ export class AppsService {
       hasCustomConfig,
       localSubdomain,
       ...updateInfo,
+      ...(repository && { repository }),
     };
 
-    return { app: app ?? null, info, metadata };
+    return { app: app ? { ...app, settingsRevision: appSettingsRevision(app) } : null, info, metadata };
   }
 
   public async getRandomPort(tries = 3): Promise<number> {

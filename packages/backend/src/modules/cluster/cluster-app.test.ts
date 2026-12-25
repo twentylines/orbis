@@ -11,16 +11,19 @@ import { mock } from 'vitest-mock-extended';
 import { TranslatableError } from '@/common/error/translatable-error';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
+import type { SSEService } from '@/core/sse/sse.service';
 import type { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import type { AppsRepository } from '../apps/apps.repository';
 import type { AppsService } from '../apps/apps.service';
 import type { DockerService } from '../docker/docker.service';
+import type { PlatformAccessService } from '../platform-access/platform-access.service';
 import { TasksService } from '../tasks/tasks.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
 import type { ClusterInstallService } from './cluster-install.service';
 import { joinCluster } from './cluster.fixture';
 import { pairingId } from './cluster-certificate';
+import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
 import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
@@ -56,14 +59,14 @@ const unfinished = new Set<string>();
 const configuration = (dataDir: string) =>
   fromAny<ConfigurationService, unknown>({ get: (key: string) => (key === 'directories' ? { dataDir } : { localDomain: 'fixture.local' }) });
 const cluster = (state: ClusterStateService, commands?: ClusterAppCommandsService, tasks?: ClusterAppTasksService) => {
-  const dependencies: unknown[] = Array.from({ length: 20 });
+  const shared = new ClusterSharedAppsService(state, inventory, memberConfig, mock<PlatformAccessService>(), mock<SSEService>(), logger);
+  const dependencies: unknown[] = Array.from({ length: 19 });
   dependencies[0] = state;
-  dependencies[1] = memberConfig;
-  dependencies[3] = lifecycle;
-  dependencies[2] = inventory;
-  dependencies[15] = installs;
-  dependencies[18] = commands;
-  dependencies[19] = tasks;
+  dependencies[1] = lifecycle;
+  dependencies[13] = installs;
+  dependencies[16] = commands;
+  dependencies[17] = tasks;
+  dependencies[18] = shared;
   return new ClusterService(...(dependencies as ConstructorParameters<typeof ClusterService>));
 };
 const startMember = async () => {
@@ -149,7 +152,7 @@ beforeEach(async () => {
   lifecycle.updateApp.mockImplementation(accept('update'));
   lifecycle.uninstallApp.mockImplementation(accept('uninstall'));
   installs.install.mockImplementation(async (_payload, origin) => ({ ...(await accept('install')(origin ?? {})), urn, accepted: true }));
-  inventory.getInstalledApps.mockResolvedValue([]);
+  inventory.getInstalledInventory.mockResolvedValue({ installed: [], omitted: 0 });
   wire = deliver;
   vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => wire(body as Body, headers as Body) as Promise<never>);
 });
@@ -418,6 +421,8 @@ describe('what a paired server answers about a request', () => {
     const { id } = await only();
     await memberTasks.finish(event(id), true);
     unfinished.delete(id);
+    await ask();
+    expect(await only()).toMatchObject({ status: 'succeeded' });
     const saved = JSON.parse(await fs.readFile(ledger(), 'utf8'));
     saved.requests[0].at -= 40 * 24 * 60 * 60 * 1000;
     await fs.writeFile(ledger(), JSON.stringify(saved));
@@ -483,9 +488,12 @@ describe('a main server that cannot save its tasks', () => {
     await fs.rm(directory, { recursive: true, force: true });
     await fs.writeFile(directory, 'in the way');
     expect(await run()).toEqual({ accepted: false, message: expect.stringContaining('could not save the task, so nothing was sent') });
-    inventory.getInstalledApps.mockResolvedValue([
-      fromAny({ app: { ...installation, status: 'running', version: 1 }, info: { urn, name: 'Photos' }, metadata: { latestVersion: 2 } }),
-    ]);
+    inventory.getInstalledInventory.mockResolvedValue({
+      omitted: 0,
+      installed: [
+        fromAny({ app: { ...installation, status: 'running', version: 1 }, info: { urn, name: 'Photos' }, metadata: { latestVersion: 2 } }),
+      ],
+    });
     expect(await service.command(memberId, 'update-apps', {})).toEqual({ queued: 0, failed: 1, followed: true });
     expect(lifecycle.startApp).not.toHaveBeenCalled();
     expect(lifecycle.updateApp).not.toHaveBeenCalled();
@@ -587,6 +595,26 @@ describe('the log of an app on a paired server', () => {
   });
 });
 
+describe('installing on a paired server from the reviewed store', () => {
+  const source = { appName: 'photos', storeUrl: 'https://example.com/store', branch: 'main' };
+  const install = (reviewed: Body) => service.command(memberId, 'install-app', { name: 'Photos', urn, form: {}, ...reviewed });
+
+  it('lets a server that knows its repository check it', async () => {
+    expect(await install({ repository: 'reviewed:main' })).toMatchObject({ accepted: true });
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ repository: 'reviewed:main' }), expect.anything());
+    expect(installs.context).not.toHaveBeenCalled();
+  });
+
+  it('asks an older server again before it sends, and stops when the store was replaced', async () => {
+    installs.context.mockResolvedValue(fromAny({ info: { urn }, source }));
+    expect(await install({ source })).toMatchObject({ accepted: true });
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form: {} }, expect.anything());
+    installs.context.mockResolvedValue(fromAny({ info: { urn }, source: { ...source, storeUrl: 'https://example.com/other' } }));
+    await expect(install({ source })).rejects.toThrow('was replaced');
+    expect(installs.install).toHaveBeenCalledOnce();
+  });
+});
+
 describe('installing on a paired server', () => {
   const form = { PASSWORD: 'supplied-secret' };
   const install = () => service.command(memberId, 'install-app', { name: 'Photos', urn, form });
@@ -665,14 +693,17 @@ describe('updating all apps of a paired server', () => {
   const updateAll = () => service.command(memberId, 'update-apps', {});
   const settle = () => vi.waitFor(() => expect(fromAny<{ sending: Set<string> }, unknown>(tracker).sending.size).toBe(0), { timeout: 10_000 });
   beforeEach(() => {
-    inventory.getInstalledApps.mockResolvedValue([
-      entry('photos'),
-      entry('music'),
-      entry('current', { version: 2 }),
-      entry('ignored', { ignoredVersion: 2 }),
-      entry('busy', { status: 'updating' }),
-      entry('broken', { version: null }),
-    ]);
+    inventory.getInstalledInventory.mockResolvedValue({
+      omitted: 0,
+      installed: [
+        entry('photos'),
+        entry('music'),
+        entry('current', { version: 2 }),
+        entry('ignored', { ignoredVersion: 2 }),
+        entry('busy', { status: 'updating' }),
+        entry('broken', { version: null }),
+      ],
+    });
   });
 
   it('follows every app on its own', async () => {

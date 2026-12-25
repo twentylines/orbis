@@ -1,0 +1,454 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { KeyedQueue } from '@/common/keyed-queue';
+import { absent, isMissing, readPrivateFile } from '@/common/read-private-file';
+import { canonicalJson, sha256Hex } from '@/common/values';
+import { writePrivateFile } from '@/common/write-private-file';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { EncryptionService } from '@/core/encryption/encryption.service';
+import { LoggerService } from '@/core/logger/logger.service';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { type CheckedFolder, checkFolder } from '@runtipi/common/schemas/theme/check';
+import { assetTypes } from '@runtipi/common/schemas/theme/registry';
+import { usedSource } from '@runtipi/common/schemas/theme/widget-names';
+import type { WidgetSource } from '@runtipi/common/schemas/theme/widget-source';
+import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
+import type { WidgetContent, WidgetEntry, WidgetReview, WidgetVersion } from '@runtipi/common/schemas/widgets';
+import { type } from 'arktype';
+import { readBuiltinWidgets } from './builtin-widgets';
+import type { Secret } from './own-source';
+import { PlainFailure } from './shared-reading';
+import { widgetIdSchema } from './widget-places.schema';
+
+export type WidgetFiles = Record<string, Buffer>;
+export const widgetFolderLimits = { files: 40, bytes: 4 * 1024 * 1024 } as const;
+const maximumWidgets = 60;
+const maximumStored = 16 * 1024 * 1024;
+/** All of them together have to fit into a settings backup. */
+const maximumTogether = 48 * 1024 * 1024;
+
+const digestSchema = type(/^[a-f0-9]{64}$/);
+const filesSchema = type({ '[string]': 'string' });
+export const storedWidgetSchema = type({
+  version: '1',
+  'draft?': { files: filesSchema, digest: digestSchema, from: 'string <= 80', at: 'number' },
+  'active?': {
+    files: filesSchema,
+    digest: digestSchema,
+    at: 'number',
+    'app?': 'string <= 200',
+    'secret?': { salt: 'string', value: 'string' },
+  },
+});
+export type StoredWidget = typeof storedWidgetSchema.infer;
+type Stored = StoredWidget;
+type Active = NonNullable<Stored['active']>;
+
+/** An active widget with a source, and what Orbis needs to ask it. */
+export type ApprovedSource = { id: string; digest: string; source: WidgetSource; app?: string; secret?: () => Secret };
+
+const isWidgetId = (id: string) => widgetIdSchema.allows(id);
+const unpack = (files: Record<string, string>): WidgetFiles =>
+  Object.fromEntries(Object.entries(files).map(([name, text]) => [name, Buffer.from(text, 'base64')]));
+const pack = (files: WidgetFiles) => Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, bytes.toString('base64')]));
+
+export const checkWidget = (files: WidgetFiles): CheckedFolder => checkFolder(new Map(Object.entries(files)));
+
+/** A secret goes only where the person who entered it wanted it to go. */
+const sameTarget = (left: WidgetSource | undefined, leftApp: string | undefined, right: WidgetSource, rightApp: string | undefined) =>
+  canonicalJson([left?.address, left?.path, left?.secret?.header, left?.secret?.query, left?.secret?.before, leftApp]) ===
+  canonicalJson([right.address, right.path, right.secret?.header, right.secret?.query, right.secret?.before, rightApp]);
+
+const widgetOf = ({ manifest }: CheckedFolder) => (manifest && 'sizes' in manifest ? manifest : null);
+export function contentOf(checked: CheckedFolder): WidgetContent | null {
+  const manifest = widgetOf(checked);
+  return manifest && { manifest, nodes: checked.templates.widget ?? [], css: checked.css, types: widgetTypes(manifest), assets: checked.assets };
+}
+/** Only operators need to know where a widget asks. The files say it to them. */
+const withoutAddress = (manifest: WidgetContent['manifest']) =>
+  manifest.source ? { ...manifest, source: { every: manifest.source.every, values: {}, lists: {} } } : manifest;
+const shownSource = (checked: CheckedFolder) => {
+  const manifest = widgetOf(checked);
+  return manifest?.source && usedSource(manifest.source, checked.templates.widget ?? [], manifest.attention);
+};
+const digests = new WeakMap<Record<string, string>, string>();
+/** Always made from the files themselves. What is written beside them only says what was approved. */
+export function digestOf(packed: Record<string, string>) {
+  const known = digests.get(packed) ?? sha256Hex(canonicalJson(packed));
+  digests.set(packed, known);
+  return known;
+}
+const gone = () => new NotFoundException('This widget was removed. Take it away here too, or add it again.');
+
+@Injectable()
+export class WidgetLibraryService {
+  private readonly writes = new KeyedQueue();
+  private readonly checked = new Map<string, CheckedFolder>();
+  private builtin?: Promise<Map<string, Pick<Active, 'files' | 'digest'>>>;
+
+  constructor(
+    private readonly config: ConfigurationService,
+    private readonly encryption: EncryptionService,
+    private readonly logger: LoggerService,
+  ) {}
+
+  private builtins() {
+    this.builtin ??= readBuiltinWidgets(path.join(this.config.get('directories').appDir, 'assets', 'widgets')).then(
+      (found) => new Map([...found].map(([id, files]) => [id, { files: pack(files), digest: digestOf(pack(files)) }])),
+      (error) => {
+        this.logger.error('The widgets of Orbis could not be read', error);
+        this.builtin = undefined;
+        return new Map();
+      },
+    );
+    return this.builtin;
+  }
+
+  private folder() {
+    return path.join(this.config.get('directories').dataDir, 'state', 'widgets', 'own');
+  }
+
+  private file(id: string) {
+    if (!isWidgetId(id)) throw new NotFoundException('There is no widget with this name.');
+    return path.join(this.folder(), `${id}.json`);
+  }
+
+  private async load(id: string): Promise<Stored> {
+    try {
+      const found = await readPrivateFile(this.file(id), { maximum: maximumStored }).catch(absent);
+      return found ? storedWidgetSchema.assert(JSON.parse(found.bytes.toString())) : { version: 1 };
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error;
+      this.logger.error(`The widget ${id} could not be read`, error);
+      throw new ServiceUnavailableException(`The files of the widget "${id}" cannot be read. Remove it and add it again.`);
+    }
+  }
+
+  private change(id: string, edit: (stored: Stored) => Stored | Promise<Stored>) {
+    const file = this.file(id);
+    return this.writes.run(id, async () => {
+      const stored = await edit(await this.load(id));
+      if (!stored.draft && !stored.active) return fs.rm(file, { force: true });
+      await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
+      await writePrivateFile(file, JSON.stringify(stored));
+    });
+  }
+
+  private async ids() {
+    const names = await fs.readdir(this.folder()).catch((error) => {
+      if (isMissing(error)) return [];
+      throw error;
+    });
+    return names.flatMap((name) => (name.endsWith('.json') && isWidgetId(name.slice(0, -5)) ? [name.slice(0, -5)] : [])).sort();
+  }
+
+  private remember(digest: string, result: CheckedFolder) {
+    this.checked.set(digest, result);
+    const [oldest] = this.checked.size > maximumWidgets * 2 ? this.checked.keys() : [];
+    if (oldest) this.checked.delete(oldest);
+    return result;
+  }
+
+  /** Files are checked again whenever Orbis starts, because a newer Orbis may know other names. */
+  private read({ files }: Pick<Active, 'files'>) {
+    const digest = digestOf(files);
+    return this.checked.get(digest) ?? this.remember(digest, checkWidget(unpack(files)));
+  }
+
+  /** Why a widget that was approved once may not run now. */
+  private refusal(active: Pick<Active, 'files' | 'digest'>) {
+    if (digestOf(active.files) !== active.digest)
+      return 'The files of this widget are not the ones that were approved. Open it with Edit, look at it and approve it again.';
+    return this.read(active).ok ? undefined : 'This widget does not fit this version of Orbis. Open it with Edit to see why, and approve it again.';
+  }
+
+  private describe(version: Pick<Active, 'files' | 'digest' | 'secret'>): WidgetVersion {
+    const manifest = widgetOf(this.read(version));
+    const refusal = this.refusal(version);
+    const label = version.secret ? undefined : manifest?.source?.secret?.label;
+    const problem = refusal ?? (label && `It needs its "${label}" again. Open it with Edit and enter it.`);
+    return { digest: digestOf(version.files), ok: !refusal, manifest: manifest && withoutAddress(manifest), ...(problem && { problem }) };
+  }
+
+  async list(drafts: boolean): Promise<WidgetEntry[]> {
+    const own = await Promise.all(
+      (await this.ids()).map(async (id): Promise<WidgetEntry> => {
+        // One damaged file must not hide the others.
+        const stored = await this.load(id).catch(() => null);
+        if (!stored) return { id, damaged: true };
+        const { active, draft } = stored;
+        const written = draft && this.read(draft);
+        return {
+          id,
+          ...(active ? { active: this.describe(active) } : {}),
+          ...(drafts && written
+            ? { draft: { digest: digestOf(draft.files), ok: written.ok, manifest: widgetOf(written), from: draft.from, at: draft.at } }
+            : {}),
+        };
+      }),
+    );
+    return [
+      ...[...(await this.builtins())].map(([id, version]) => ({ id, builtin: true as const, active: this.describe(version) })),
+      ...own.filter(({ damaged, active, draft }) => damaged || active || draft),
+    ];
+  }
+
+  private async version(id: string, version: 'draft' | 'active') {
+    const found = (version === 'active' && (await this.builtins()).get(id)) || (await this.load(id))[version];
+    if (!found) throw gone();
+    return found;
+  }
+
+  async content(id: string): Promise<WidgetContent & { digest: string }> {
+    const active = await this.version(id, 'active');
+    const refusal = this.refusal(active);
+    const content = contentOf(this.read(active));
+    if (refusal || !content) throw new ServiceUnavailableException(refusal ?? 'This widget cannot be read. Open it with Edit to see why.');
+    return { ...content, manifest: withoutAddress(content.manifest), digest: active.digest };
+  }
+
+  /** One picture or font of exactly the files that `digest` names. */
+  async asset(id: string, digest: string, name: string, drafts: boolean) {
+    const builtin = (await this.builtins()).get(id);
+    const { active, draft } = builtin ? { active: builtin } : await this.load(id);
+    const usable = active && !this.refusal(active) ? active : undefined;
+    const found = [usable, drafts ? draft : undefined].find((version) => version && digestOf(version.files) === digest);
+    const kind = name.split('.').at(-1)?.toLowerCase() ?? '';
+    const text = found && this.read(found).assets.includes(name) && Object.hasOwn(found.files, name) ? found.files[name] : undefined;
+    if (text === undefined || !Object.hasOwn(assetTypes, kind)) throw gone();
+    return { bytes: Buffer.from(text, 'base64'), type: assetTypes[kind as keyof typeof assetTypes] };
+  }
+
+  /** `apps` answers which installed apps have a name. */
+  async review(id: string, apps: (name: string) => Promise<{ app: string; name: string }[]>): Promise<WidgetReview> {
+    const { draft, active } = await this.load(id);
+    if (!draft) throw new NotFoundException('This draft is no longer there.');
+    const checked = this.read(draft);
+    const source = shownSource(checked);
+    const before = active && !this.refusal(active) ? shownSource(this.read(active)) : undefined;
+    const found = source?.app ? await apps(source.app) : undefined;
+    const same =
+      Boolean(source) &&
+      (found ?? [{ app: undefined }]).some(({ app }) => source && app === active?.app && sameTarget(before, active?.app, source, app));
+    return {
+      ok: checked.ok,
+      messages: checked.messages,
+      digest: digestOf(draft.files),
+      from: draft.from,
+      content: contentOf(checked),
+      ...(source
+        ? {
+            source: {
+              ...source,
+              changed: !same,
+              secretKept: same && Boolean(this.open(active)),
+              ...(found ? { apps: found } : {}),
+            },
+          }
+        : {}),
+    };
+  }
+
+  /** The files as written, for the editor and for someone who wants to share them. Secrets are never part of them. */
+  async files(id: string, version: 'draft' | 'active') {
+    const { files } = await this.version(id, version);
+    return { files: unpack(files), digest: digestOf(files) };
+  }
+
+  /** The pictures and fonts of the widget these files belong to. */
+  async assetsLike(files: WidgetFiles): Promise<WidgetFiles> {
+    const id = checkWidget(files).manifest?.id;
+    const stored = id && isWidgetId(id) ? await this.load(id) : null;
+    const before = (stored?.draft ?? stored?.active)?.files ?? {};
+    return unpack(Object.fromEntries(Object.entries(before).filter(([name]) => name.startsWith('assets/'))));
+  }
+
+  /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
+  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', replaces?: string) {
+    const names = Object.keys(files);
+    const bytes = names.reduce((sum, name) => sum + (files[name]?.byteLength ?? 0), 0);
+    if (names.length > widgetFolderLimits.files) throw new BadRequestException(`A widget holds at most ${widgetFolderLimits.files} files.`);
+    if (bytes > widgetFolderLimits.bytes) throw new BadRequestException(`A widget is at most ${widgetFolderLimits.bytes / 1024 / 1024} MB.`);
+    const result = checkWidget(files);
+    const id = result.manifest?.id;
+    // Without a usable name there is no place to keep it. Every other mistake can wait for the next edit.
+    if (result.kind !== 'widget' || !id || !isWidgetId(id)) return { saved: false as const, messages: result.messages };
+    if ((await this.builtins()).has(id)) throw new ConflictException(`"${id}" is a widget of Orbis. Give yours another id in widget.json.`);
+    const ids = await this.ids();
+    if (!ids.includes(id) && ids.length >= maximumWidgets)
+      throw new ConflictException(`Orbis keeps up to ${maximumWidgets} widgets. Remove one first.`);
+    const packed = pack(files);
+    const digest = digestOf(packed);
+    const others = await Promise.all(
+      ids.map((other) =>
+        other === id
+          ? 0
+          : fs.stat(this.file(other)).then(
+              ({ size }) => size,
+              () => 0,
+            ),
+      ),
+    );
+    if (others.reduce((sum, size) => sum + size, (bytes * 8) / 3) > maximumTogether)
+      throw new ConflictException('Your widgets together take too much space. Use smaller pictures, or remove a widget first.');
+    this.remember(digest, result);
+    await this.change(id, (stored) => {
+      if (from === 'ai' && stored.draft?.from === 'person' && digestOf(stored.draft.files) !== replaces)
+        throw new ConflictException(
+          `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,
+        );
+      return { ...stored, draft: { files: packed, digest, from, at: Date.now() } };
+    });
+    return { saved: true as const, id, name: result.manifest?.name ?? id, digest, ok: result.ok, messages: result.messages };
+  }
+
+  /** Every widget that was made here. One that cannot be read is left out. */
+  async stored() {
+    const found = await Promise.all((await this.ids()).map(async (id) => [id, await this.load(id).catch(() => null)] as const));
+    return new Map(found.flatMap(([id, stored]) => (stored ? [[id, stored] as const] : [])));
+  }
+
+  /**
+   * What these widgets of a settings backup become here, each checked as if it were new. An approved one stays approved for
+   * exactly its files; when they do not pass any more, it comes back as a draft that says why. A secret is only kept when
+   * this server already has it for the same files.
+   */
+  async restored(saved: readonly (readonly [id: string, stored: unknown])[]) {
+    const here = await this.stored();
+    const builtins = await this.builtins();
+    const sizes = new Map([...here].map(([id, stored]) => [id, JSON.stringify(stored).length]));
+    const widgets: [id: string, stored: StoredWidget][] = [];
+    const notes = new Map<string, string[]>();
+    const note = (text: string, id: string) => void notes.set(text, [...(notes.get(text) ?? []), id]);
+    for (const [id, value] of saved) {
+      if (builtins.has(id)) {
+        note('Orbis has widgets with these names itself now, so yours were left out', id);
+        continue;
+      }
+      const next = this.fitting(id, value, here.get(id));
+      if (!next) {
+        note('These widgets are damaged in the backup and were left out', id);
+        continue;
+      }
+      const size = JSON.stringify(next).length;
+      const together = [...sizes].reduce((sum, [other, bytes]) => (other === id ? sum : sum + bytes), size);
+      if (size > maximumStored || together > maximumTogether || (!sizes.has(id) && sizes.size >= maximumWidgets)) {
+        note('There was no room for these widgets', id);
+        continue;
+      }
+      sizes.set(id, size);
+      widgets.push([id, next]);
+      if (storedWidgetSchema.assert(value).active && !next.active) note('These widgets do not fit this version of Orbis and are drafts now', id);
+      if (next.active && widgetOf(this.read(next.active))?.source?.secret && !this.open(next.active))
+        note('These widgets need their secret again. Open them with Edit and enter it', id);
+    }
+    return { widgets, notes: [...notes].map(([text, ids]) => `${text}: ${ids.join(', ')}`.slice(0, 399)).map((text) => `${text}.`) };
+  }
+
+  private fitting(id: string, value: unknown, here?: Stored): Stored | null {
+    const saved = storedWidgetSchema(value);
+    if (saved instanceof type.errors) return null;
+    const named = (files: Record<string, string>) => {
+      const checked = this.read({ files });
+      const bytes = Object.values(files).reduce((sum, text) => sum + (text.length * 3) / 4, 0);
+      const fits = Object.keys(files).length <= widgetFolderLimits.files && bytes <= widgetFolderLimits.bytes + widgetFolderLimits.files * 3;
+      return fits && checked.kind === 'widget' && checked.manifest?.id === id ? checked : undefined;
+    };
+    const drafts = [here?.draft, saved.draft && named(saved.draft.files) ? saved.draft : undefined];
+    let active: Active | undefined;
+    if (saved.active && named(saved.active.files)) {
+      const { secret: _secret, ...approved } = saved.active;
+      if (this.refusal(approved)) drafts.push({ files: approved.files, digest: digestOf(approved.files), from: 'person', at: approved.at });
+      else {
+        const same = here?.active && here.active.app === approved.app && digestOf(here.active.files) === approved.digest;
+        active = { ...approved, ...(same && here?.active?.secret ? { secret: here.active.secret } : {}) };
+      }
+    }
+    active ??= here?.active;
+    const [draft] = drafts.flatMap((entry) => (entry ? [entry] : [])).sort((left, right) => right.at - left.at);
+    return active || draft
+      ? { version: 1, ...(draft ? { draft: { ...draft, digest: digestOf(draft.files) } } : {}), ...(active ? { active } : {}) }
+      : null;
+  }
+
+  discardDraft(id: string) {
+    return this.change(id, ({ draft: _draft, ...stored }) => stored);
+  }
+
+  remove(id: string) {
+    return this.writes.run(id, () => fs.rm(this.file(id), { force: true }));
+  }
+
+  /**
+   * Makes a draft active. `digest` names exactly what the person looked at, so a draft that an AI changed meanwhile
+   * does not slip through. Only from now on may Orbis ask the address of the widget.
+   */
+  async approve(id: string, digest: string, choice: { app?: string; secret?: string }, apps: (name: string) => Promise<{ app: string }[]>) {
+    await this.change(id, async (stored) => {
+      const { draft, active } = stored;
+      if (!draft) throw new NotFoundException('This draft is no longer there.');
+      if (digestOf(draft.files) !== digest) throw new ConflictException('This draft was changed meanwhile. Look at it again before you approve it.');
+      const checked = this.read(draft);
+      const manifest = widgetOf(checked);
+      if (!checked.ok || !manifest) throw new BadRequestException('Correct the mistakes in this widget first.');
+      const { source } = manifest;
+      const before = active && !this.refusal(active) ? widgetOf(this.read(active))?.source : undefined;
+      const kept = source && sameTarget(before, active?.app, source, choice.app) ? this.open(active) : undefined;
+      if (source?.app && !(await apps(source.app)).some(({ app }) => app === choice.app))
+        throw new BadRequestException(`Choose the app "${source.app}" that this widget may ask. It has to be installed.`);
+      if (choice.secret !== undefined && !/^[\x21-\x7e]{1,2000}$/.test(choice.secret))
+        throw new BadRequestException(`"${source?.secret?.label ?? 'Secret'}" has spaces or characters that cannot be sent.`);
+      const entered = source?.secret ? choice.secret || kept : undefined;
+      if (source?.secret && !entered) throw new BadRequestException(`Enter "${source.secret.label}" for this widget.`);
+      const next = { files: draft.files, digest, at: Date.now(), ...(source?.app && choice.app ? { app: choice.app } : {}) };
+      return { version: 1, active: { ...next, ...(entered ? { secret: this.lock(next, entered) } : {}) } };
+    });
+  }
+
+  /** The files and the app are part of the key, so a secret opens for nothing but what the person approved. */
+  private salt({ files, app }: Pick<Active, 'files' | 'app'>, salt: string) {
+    return `${salt}:${digestOf(files)}:${app ?? ''}`;
+  }
+
+  private lock(active: Active, value: string) {
+    const salt = randomBytes(16).toString('hex');
+    return { salt, value: this.encryption.encrypt(value, this.salt(active, salt)) };
+  }
+
+  /** The key belongs to the server too, so a secret that came with the files of another one stays closed. */
+  private open(active: Active | undefined) {
+    try {
+      return active?.secret && this.encryption.decrypt(active.secret.value, this.salt(active, active.secret.salt));
+    } catch {
+      return undefined;
+    }
+  }
+
+  async source(id: string): Promise<ApprovedSource | null> {
+    if ((await this.builtins()).has(id)) return null;
+    const { active } = await this.load(id);
+    if (!active) throw gone();
+    const source = shownSource(this.read(active));
+    if (!source) return null;
+    const refusal = this.refusal(active);
+    if (refusal) throw new ServiceUnavailableException(refusal);
+    const { secret } = source;
+    return {
+      id,
+      digest: sha256Hex(`${active.digest} ${active.at}`),
+      source,
+      ...(active.app ? { app: active.app } : {}),
+      ...(secret && {
+        secret: () => {
+          const value = this.open(active);
+          if (!value)
+            throw new PlainFailure(
+              `This widget needs its "${secret.label}" again, because it is not on this server. Choose Add widget, open this widget with Edit and enter it.`,
+            );
+          return { ...secret, value };
+        },
+      }),
+    };
+  }
+}

@@ -1,3 +1,4 @@
+import { leaveForGood } from '@/lib/departure';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
@@ -100,7 +101,10 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
         }
       } else {
         await removePasskey({ ...confirmation, id: dialog.id });
-        if (current()) window.location.replace('/login');
+        if (current()) {
+          leaveForGood();
+          window.location.replace('/login');
+        }
       }
     } catch (reason) {
       if (current()) setError(passkeyErrorMessage(reason));

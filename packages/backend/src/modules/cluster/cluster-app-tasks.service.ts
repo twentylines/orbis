@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import {
   BadRequestException,
   ConflictException,
@@ -105,13 +106,14 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   /** An older Orbis installs as well, but cannot say how it went. */
   async install(serverId: string, payload: Record<string, unknown>) {
-    const { name, form, ...app } = payload;
+    const { name, form, repository, source, ...app } = payload;
     const server = await this.server(serverId);
+    if (repository === undefined && source !== undefined) await this.requireSameStore(server, app, source);
     if (!(await this.inventory(server)).actions.includes('install'))
       return this.state.send(serverId, { action: 'command', command: 'install-app', payload: { ...app, form } }, server.pairing);
     const { urn = await this.sameApp(server, app), ...rest } = app;
     if (payload.urn !== undefined && Object.keys(rest).length) throw new BadRequestException('Check the app command.');
-    const command = clusterAppCommand({ action: 'install', urn, form });
+    const command = clusterAppCommand({ action: 'install', urn, form, ...(repository !== undefined && { repository }) });
     return this.start(server, command, validName(name) ? name : (command.urn.split(':')[0] as string));
   }
 
@@ -137,21 +139,33 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   private async inventory(server: Server) {
     try {
-      return clusterAppInventory(await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing));
+      const { answer } = await this.state.ask(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing);
+      return clusterAppInventory(answer);
     } catch (error) {
       throw nothingHappened(error) ? new ServiceUnavailableException(refusal(error, server.name)) : error;
     }
   }
 
+  /** An older Orbis cannot check by itself that the store is still the one that was reviewed. */
+  private async requireSameStore(server: Server, app: Record<string, unknown>, reviewed: unknown) {
+    const { source } = await this.installContext(server, app);
+    if (!isDeepStrictEqual(source, reviewed))
+      throw new ConflictException(`The store of this app was replaced on ${server.name}. Close this window and look at the app again.`);
+  }
+
   /** An app that is only named by its store has its own identifier on every server. */
   private async sameApp(server: Server, params: Record<string, unknown>) {
+    return (await this.installContext(server, params)).info?.urn;
+  }
+
+  private async installContext(server: Server, params: Record<string, unknown>) {
     try {
-      const context = await this.state.send<{ info?: { urn?: unknown } }>(
+      const context = await this.state.send<{ info?: { urn?: unknown }; source?: unknown }>(
         server.id,
         { action: 'read', resource: 'install-context', params },
         server.pairing,
       );
-      return context?.info?.urn;
+      return context ?? {};
     } catch (error) {
       throw error instanceof ClusterNotCarriedOutException ? new ConflictException(refusal(error, server.name)) : error;
     }

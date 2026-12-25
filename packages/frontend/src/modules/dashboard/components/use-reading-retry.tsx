@@ -14,6 +14,7 @@ export function useReadingRetry({ isFetching, isError, refetch }: Reading, ready
   }, [isFetching, isError, ready, heading]);
   return (
     <button
+      part="button"
       type="button"
       className="btn btn-secondary"
       ref={button}

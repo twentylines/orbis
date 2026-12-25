@@ -20,6 +20,7 @@ use crate::files;
 use crate::fresh::Wanted;
 use crate::install::{Installer, describe_change, rescue};
 use crate::json::Json;
+use crate::network::{Network, Order as NetworkOrder};
 use crate::package::{Package, Trust, unpack};
 use crate::place::Place;
 use crate::power::{CORE, DATABASE, PROXY};
@@ -405,7 +406,15 @@ impl Server {
             assert!(self.has(name, image), "{name}");
         }
         assert_eq!(sight.1.len(), 6);
-        assert_eq!(self.read(".env"), "TIPI_VERSION='v4.13.0'\nMINE=1\n");
+        // What was saved but never had an effect, like the port in settings.json, does not get one now.
+        assert_eq!(
+            self.read(".env"),
+            format!(
+                "TIPI_VERSION='v4.13.0'\nMINE=1\nNGINX_PORT='{}'\nNGINX_PORT_SSL='443'\nORBIS_LISTEN_IP='127.0.0.1'\n\
+                 RUNTIPI_FORWARD_AUTH_URL='http://runtipi:3000/api/auth/traefik'\n",
+                self.port
+            )
+        );
         assert_eq!(self.read("data/postgres/table"), "before");
         assert_eq!(self.read("app-data/store/photos/picture"), "before");
         assert!(
@@ -526,6 +535,91 @@ fn restore(server: &Server) -> Work<'_> {
     server.write("app-data/store/later/file", "after");
     server.write("state/settings.json", r#"{"port":2}"#);
     Box::new(move || server.restore(&id, &key))
+}
+
+const MOVED: &str = "moved";
+
+/// Another port, another domain and another proxy to trust, all at once.
+fn network(server: &Server) -> Work<'_> {
+    network_at(server, server.fake.web())
+}
+
+fn network_at(server: &Server, port: u16) -> Work<'_> {
+    crate::place::link(&server.place.current(), &server.package().directory).unwrap();
+    fs::create_dir_all(server.root.join("traefik/dynamic")).unwrap();
+    server
+        .units
+        .active
+        .lock()
+        .unwrap()
+        .insert("orbis-sentinel.service".to_owned());
+    let network = Network {
+        place: &server.place,
+        docker: &server.docker,
+        units: &server.units,
+        root: server.root.clone(),
+        patience: Duration::from_millis(300),
+    };
+    fs::write(server.folder.join(MOVED), port.to_string()).unwrap();
+    let changes = json!({ "port": port, "domain": "orbis.family.net", "trustedProxyIps": "10.0.0.1" });
+    let order = NetworkOrder {
+        before: network.now().unwrap(),
+        changes: serde_json::from_value(changes).unwrap(),
+        proxy_file: Some("trusted".into()),
+    };
+    Box::new(move || {
+        let turn = Turn::take(&server.place.state, Duration::from_secs(1))?.unwrap();
+        let extra = json!({ "kind": "network", "order": order });
+        drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
+        network.run("a")
+    })
+}
+
+#[test]
+fn network_settings_change_or_stay_wherever_that_is_cut() {
+    fn moved(server: &Server) {
+        let sight = server.see();
+        server.assert_no_leftovers(&sight);
+        let port = fs::read_to_string(server.folder.join(MOVED)).unwrap();
+        for (name, image) in [(DATABASE, "database:0"), (CORE, "core:0"), (PROXY, "proxy:0")] {
+            assert!(server.has(name, image), "{name}");
+        }
+        assert_eq!(sight.1.len(), 6);
+        let proxy = server.docker.inspect(PROXY).unwrap();
+        let bound = json!([{ "HostIp": "127.0.0.1", "HostPort": port }]);
+        assert_eq!(proxy["HostConfig"]["PortBindings"]["80/tcp"], bound);
+        let settings = server.read(".env");
+        for line in [
+            format!("NGINX_PORT='{port}'"),
+            "DOMAIN='orbis.family.net'".to_owned(),
+            "RUNTIPI_TRUSTED_PROXY_IPS='10.0.0.1'".to_owned(),
+            "MINE=1".to_owned(),
+        ] {
+            assert!(settings.contains(&line), "{settings}");
+        }
+        assert_eq!(server.read("traefik/traefik.yml"), "trusted");
+        assert!(
+            server
+                .read(crate::entrance::ROUTES)
+                .contains("Host(`orbis.family.net`)")
+        );
+        let unit = fs::read_to_string(server.place.units.join("orbis-sentinel.service")).unwrap();
+        assert!(
+            unit.contains(&format!("ORBIS_HTTP_ADDRESS=127.0.0.1:{port}\n")),
+            "{unit}"
+        );
+        assert_eq!(server.read("state/settings.json"), r#"{"port":1}"#);
+    }
+    everywhere("network", network, moved);
+}
+
+#[test]
+fn network_settings_that_do_not_work_go_back_wherever_that_is_cut() {
+    fn broken(server: &Server) -> Work<'_> {
+        // Nothing answers there.
+        network_at(server, 1)
+    }
+    everywhere("unmoved", broken, |_| panic!("it cannot work"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 import { TranslatableError } from '@/common/error/translatable-error';
+import { requireRevision } from '@/common/revision';
 import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, HttpStatus, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
@@ -10,10 +11,12 @@ import { appFormSchema } from '../dto/app-lifecycle.dto';
 import { AppValidationService } from '../services/app-validation.service';
 import type { HandlerResult } from './app-state.handler';
 import { randomUUID } from 'node:crypto';
-import { appSettingsBinding } from '../../apps/app-settings-binding';
+import { appSettingsBinding, appSettingsRevision } from '../../apps/app-settings-binding';
 
 export type UpdateConfigParams = {
   form: unknown;
+  /** The settings the person saw before editing. */
+  loaded?: string;
 };
 
 @Injectable()
@@ -27,7 +30,7 @@ export class UpdateConfigHandler {
   ) {}
 
   async prepare(appUrn: AppUrn, params?: UpdateConfigParams) {
-    const { form } = params ?? { form: {} };
+    const { form, loaded } = params ?? { form: {} };
 
     const parsedForm = appFormSchema(form);
 
@@ -41,6 +44,8 @@ export class UpdateConfigHandler {
       throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
     }
     if (!['running', 'stopped'].includes(app.status)) throw new ConflictException('Wait for the current app operation to finish.');
+
+    requireRevision(loaded, appSettingsRevision(app));
 
     const appInfo = await this.appFilesManager.getInstalledAppInfo(appUrn);
 

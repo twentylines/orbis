@@ -7,13 +7,13 @@ import { SelectionGroup } from '../SelectionGroup/SelectionGroup';
 import './tabs.css';
 
 const Tabs = ({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Root>) => (
-  <TabsPrimitive.Root className={clsx('card', className)} {...props}>
+  <TabsPrimitive.Root part="card" className={clsx('card', className)} {...props}>
     {children}
   </TabsPrimitive.Root>
 );
 
 const TabsList = ({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.List>) => (
-  <TabsPrimitive.List className={clsx('', className)} {...props}>
+  <TabsPrimitive.List part="tab.list" className={clsx('', className)} {...props}>
     <div className="card-header">
       <SelectionGroup className="nav nav-tabs card-header-tabs">{children}</SelectionGroup>
     </div>
@@ -22,14 +22,14 @@ const TabsList = ({ className, children, ...props }: React.ComponentProps<typeof
 
 const TabsTrigger = ({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Trigger>) => {
   return (
-    <TabsPrimitive.Trigger className={clsx('trigger nav-link', className)} {...props}>
+    <TabsPrimitive.Trigger part="tab" className={clsx('trigger nav-link', className)} {...props}>
       {children}
     </TabsPrimitive.Trigger>
   );
 };
 
 const TabsContent = ({ className, children, ...props }: React.ComponentProps<typeof TabsPrimitive.Content>) => (
-  <TabsPrimitive.Content className={clsx('', className)} {...props}>
+  <TabsPrimitive.Content part="tab.panel" className={clsx('', className)} {...props}>
     <div className="card-body">{children}</div>
   </TabsPrimitive.Content>
 );

@@ -1,7 +1,10 @@
+import { pairedIconUrl } from './cluster-data';
 import { duringCoreUpdateRequest } from './core-update-request';
 import { useMutation, useQueries, useQueryClient, type Query } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { IconServer } from '@tabler/icons-react';
+import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
@@ -12,93 +15,105 @@ import type { OrbisRelease } from './orbis-release';
 import { formatOrbisVersion } from './orbis-version';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
+import { isUpdatingOrbis, ServerHeading, updateStatusQuery, serverState, type UpdateStatus } from './server-state';
+import { serverAppsQuery, type ServerApps } from './paired-apps';
 import { useWindowVisible } from './window-visibility';
 import { updateAppsOn, type Outcome } from './cluster-app-updates';
+import { mayLeavePages } from './open-pages';
 import { rememberAcceptedCoreUpdate } from './host-update-watch';
 import { appMutationInvalidation } from './app-event-cache';
 import './cluster-updates.css';
 
-type AppUpdates = {
-  installed: {
-    app: { version: number; ignoredVersion: number | null; status?: string };
-    info: { urn: string; name: string };
-    metadata: { latestVersion: number };
-  }[];
-};
 type Release = OrbisRelease;
-type Status = {
-  available: boolean;
-  enrolled?: boolean;
-  currentTag?: string;
-  imageMatches?: boolean;
-  coreState?: string;
-  coreHealth?: string;
-  reason?: string;
-  job?: { state: string; targetTag: string; message?: string };
-};
-type Inventory = { build: { version: string }; release: Release | null; releaseFailed: boolean; status: Status | null };
+type Inventory = { build: { version: string }; release: Release | null; releaseFailed: boolean };
 type Plan = { planId: string; targetTag: string; currentTag: string; snapshotBytes: number; appsMustBeStopped: boolean };
 const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
 const command = <T,>(id: string, action: string, payload?: object) => clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
 const updateKey = ['cluster-updates'] as const;
-const isUpdating = ({ app }: AppUpdates['installed'][number]) => app.status === 'updating';
-const canUpdate = ({ app, metadata }: AppUpdates['installed'][number]) =>
+const isUpdating = ({ app }: ServerApps['installed'][number]) => app.status === 'updating';
+const canUpdate = ({ app, metadata }: ServerApps['installed'][number]) =>
   (app.status === undefined || app.status === 'running' || app.status === 'stopped') &&
   Number(app.version) < Number(metadata.latestVersion) &&
   app.ignoredVersion !== metadata.latestVersion;
 
-export function ClusterUpdates({ local = false }: { local?: boolean }) {
+export function ClusterUpdates() {
   const entry = useLocation().key;
   const lastEntry = useRef(entry);
   const cluster = useCluster();
   const visible = useWindowVisible();
   const { user } = useAppContext();
   const queryClient = useQueryClient();
-  const servers = (cluster.data?.servers ?? []).filter((server) => (local ? server.local : cluster.merged || server.id === cluster.selectedId));
+  const servers = (cluster.data?.servers ?? []).filter((server) => cluster.merged || server.id === cluster.selectedId);
   const appInventories = useQueries({
     queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'apps'],
-      queryFn: () => read<AppUpdates>(server.id, 'apps'),
+      ...serverAppsQuery(server),
       enabled: visible,
       refetchOnMount: 'always',
       refetchOnWindowFocus: false,
-      refetchInterval: (query: Query<AppUpdates>) => (query.state.data?.installed.some((item) => isUpdating(item) || canUpdate(item)) ? 5000 : false),
+      refetchInterval: (query: Query<ServerApps>) =>
+        query.state.data?.installed.some((item) => isUpdating(item) || canUpdate(item)) ? 5000 : 30_000,
       refetchIntervalInBackground: false,
       retry: false,
     })),
   });
+  const statuses = useQueries({
+    queries: servers.map((server) => ({
+      ...updateStatusQuery(server),
+      staleTime: 35_000,
+      enabled: visible,
+      refetchOnMount: 'always' as const,
+      refetchInterval: (query: Query<UpdateStatus>) => (isUpdatingOrbis(query.state.data) ? 4000 : 30_000),
+    })),
+  });
+  const updatingServers = servers
+    .filter((_, index) => isUpdatingOrbis(statuses[index]?.data))
+    .map(({ id }) => id)
+    .join();
   const inventories = useQueries({
     queries: servers.map((server) => ({
-      queryKey: [...updateKey, server.id],
+      queryKey: [...updateKey, server.id, server.pairing],
       queryFn: async (): Promise<Inventory> => {
-        const [build, releaseResult, status] = await Promise.all([
+        const [build, releaseResult] = await Promise.all([
           read<Inventory['build']>(server.id, 'build'),
           read<Release | null>(server.id, 'release').then(
             (value) => ({ value, failed: false }),
             () => ({ value: null, failed: true }),
           ),
-          read<Status>(server.id, 'update-status').catch(() => null),
         ]);
-        return { build, release: releaseResult.value, releaseFailed: releaseResult.failed, status };
+        return { build, release: releaseResult.value, releaseFailed: releaseResult.failed };
       },
       enabled: visible,
       refetchOnMount: 'always',
       refetchOnWindowFocus: false,
-      refetchInterval: (query: Query<Inventory>) => (['running', 'recovering'].includes(query.state.data?.status?.job?.state ?? '') ? 4000 : false),
-      refetchIntervalInBackground: false,
       retry: false,
     })),
   });
+  const lastUpdating = useRef(updatingServers);
+  useEffect(() => {
+    if (lastUpdating.current === updatingServers) return;
+    lastUpdating.current = updatingServers;
+    void queryClient.invalidateQueries({ queryKey: updateKey });
+  }, [updatingServers, queryClient]);
   useEffect(() => {
     if (lastEntry.current === entry) return;
     lastEntry.current = entry;
     void queryClient.refetchQueries({
       type: 'active',
-      predicate: ({ queryKey }) => queryKey[0] === updateKey[0] || (queryKey[0] === 'cluster-server' && queryKey[2] === 'apps'),
+      predicate: ({ queryKey }) =>
+        queryKey[0] === updateKey[0] || (queryKey[0] === 'cluster-server' && ['apps', 'update-status'].includes(String(queryKey[2]))),
     });
   }, [entry, queryClient]);
-  const [confirmApps, setConfirmApps] = useState(false);
+  const states = servers.map((_, index) =>
+    serverState({
+      pending: appInventories[index]?.isPending || statuses[index]?.isPending,
+      failed: appInventories[index]?.isError || statuses[index]?.isError,
+      offline: appInventories[index]?.data?.offline,
+      update: statuses[index]?.data,
+      updateReadAt: statuses[index]?.dataUpdatedAt,
+    }),
+  );
+  const [confirmApps, setConfirmApps] = useState<string>();
   const appUpdateAnchor = useRef<HTMLButtonElement>(null);
   const [confirmAppsPoint, setConfirmAppsPoint] = useState<ConfirmationPoint>();
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
@@ -106,37 +121,51 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
     const query = appInventories[index];
     if (!query?.data) return [];
     const apps = query.data.installed.filter((item) => isUpdating(item) || canUpdate(item));
-    const available = query.isError ? 0 : apps.filter(canUpdate).length;
-    const updating = query.isError ? 0 : apps.filter(isUpdating).length;
-    return [{ server, apps, available, updating, stale: query.isError }];
+    // A server that is away cannot be asked to update anything.
+    const stale = cluster.isError || query.isError || Boolean(query.data.offline) || states[index]?.kind === 'offline';
+    return [{ server, apps, available: stale ? 0 : apps.filter(canUpdate).length, updating: stale ? 0 : apps.filter(isUpdating).length, stale }];
   });
   const ready = servers.flatMap((server, index) => {
     const inventory = inventories[index];
     if (!inventory?.data || inventory.isError) return [];
     const data = inventory.data;
-    const job = data.status?.job;
+    const reading = statuses[index];
+    const status = reading?.data;
+    const offline = states[index]?.kind === 'offline';
+    const checking = reading?.isPending || reading?.isStale || inventory.isFetching;
     const canPlan = Boolean(
-      data.release?.imageManifestUrl &&
+      states[index]?.kind === 'online' &&
+        !cluster.isError &&
+        !checking &&
+        data.release?.imageManifestUrl &&
         data.release.tag !== data.build.version &&
-        data.status?.available &&
-        data.status.enrolled &&
-        data.status.imageMatches &&
-        data.status.coreState === 'running' &&
-        data.status.coreHealth === 'healthy' &&
-        data.status.currentTag === data.build.version &&
-        !['running', 'recovering', 'interrupted'].includes(job?.state ?? ''),
+        status?.available &&
+        status.enrolled &&
+        status.imageMatches &&
+        status.coreState === 'running' &&
+        status.coreHealth === 'healthy' &&
+        status.currentTag === data.build.version &&
+        !['running', 'recovering', 'interrupted'].includes(status.job?.state ?? ''),
     );
-    return [{ server, data, canPlan }];
+    return [{ server, data, status, offline, checking, canPlan }];
   });
   const appCount = appSections.reduce((total, entry) => total + entry.available, 0);
   const updatingCount = appSections.reduce((total, entry) => total + entry.updating, 0);
+  // The question names these servers, so it is asked again when they are no longer the same.
+  const reviewed = appSections
+    .filter((entry) => entry.available)
+    .map(({ server }) => server.pairing ?? server.id)
+    .join();
+  useEffect(() => {
+    if (confirmApps !== undefined && confirmApps !== reviewed) setConfirmApps(undefined);
+  }, [confirmApps, reviewed]);
   const pending = inventories.some((query) => query.isPending) || appInventories.some((query) => query.isPending);
   const ordered = <T extends { server: ClusterServer }>(items: T[]) =>
     [...items].sort((left, right) => Number(left.server.local) - Number(right.server.local));
   const runApps = useMutation({
     meta: { invalidates: false },
     mutationFn: async () => {
-      setConfirmApps(false);
+      setConfirmApps(undefined);
       setOutcomes([]);
       const selected = appSections.filter((item) => item.available);
       const serverIds = new Set(selected.map(({ server }) => server.id));
@@ -158,6 +187,7 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
   });
   const runOrbis = useMutation({
     mutationFn: async () => {
+      if (ready.some((item) => item.canPlan && item.server.local) && !(await mayLeavePages())) return;
       setOutcomes([]);
       let failed = false;
       for (const entry of ordered(ready.filter((item) => item.canPlan))) {
@@ -193,29 +223,26 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
           ]);
         }
       }
-      await queryClient.invalidateQueries({ queryKey: updateKey });
+      await queryClient.invalidateQueries({
+        predicate: ({ queryKey }) => queryKey[0] === updateKey[0] || (queryKey[0] === 'cluster-server' && queryKey[2] === 'update-status'),
+      });
     },
     retry: false,
   });
   const busy = runApps.isPending || runOrbis.isPending;
   const operator = user.operator && cluster.data?.role !== 'member';
+  const rows = appSections.flatMap(({ server, apps, stale }) => apps.map((item) => ({ server, item, stale })));
+  // Paired servers usually wait for the same release, so its notes are shown once.
+  const notes = new Map(
+    ready.flatMap(({ data: { release, build } }) =>
+      release && release.tag !== build.version ? [[`${build.version}:${release.tag}`, { release, installed: build.version }] as const] : [],
+    ),
+  );
   return (
     <div className="cluster-updates">
-      <header className="cluster-updates-heading">
-        <div>
-          <h2>{local ? 'Updates' : cluster.merged ? cluster.data?.name : cluster.selectedServer?.name}</h2>
-        </div>
-        <Link to="/settings?tab=cluster">Manage cluster</Link>
-      </header>
-      {pending ? <output>Checking servers…</output> : null}
       {servers.map((server, index) =>
-        inventories[index]?.isError ? (
-          <p className="workspace-message" role="alert" key={server.id}>
-            {server.name} is unavailable.{' '}
-            <button type="button" onClick={() => void inventories[index]?.refetch()}>
-              Retry
-            </button>
-          </p>
+        states[index] && (servers.length === 1 || states[index].kind === 'offline') ? (
+          <ServerHeading key={server.id} name={server.name} state={states[index]} />
         ) : null,
       )}
       {outcomes.length ? (
@@ -231,106 +258,123 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
       <section className="cluster-update-section" aria-labelledby="cluster-app-update-heading" data-dialog-focus-fallback tabIndex={-1}>
         <header>
           <div>
-            <h3 id="cluster-app-update-heading">App updates</h3>
+            <h2 id="cluster-app-update-heading">Apps</h2>
             <p>
-              {appCount} available{updatingCount ? ` · ${updatingCount} updating` : ''} ·{' '}
-              <span className="cluster-update-count">
-                {appSections.length} {appSections.length === 1 ? 'server' : 'servers'}
-              </span>
+              {pending
+                ? 'Checking for updates…'
+                : appCount || updatingCount
+                  ? [appCount ? `${appCount} available` : '', updatingCount ? `${updatingCount} updating` : ''].filter(Boolean).join(' · ')
+                  : appInventories.some((query) => query.isError || query.data?.offline)
+                    ? 'No updates known for the servers that answer'
+                    : 'Up to date'}
             </p>
           </div>
-          <Button
-            ref={appUpdateAnchor}
-            aria-haspopup="dialog"
-            disabled={!operator || busy || !appCount}
-            onClick={(event) => {
-              setConfirmAppsPoint(confirmationPointer(event, appUpdateAnchor.current));
-              setConfirmApps(true);
-            }}
-          >
-            {runApps.isPending ? 'Queuing updates…' : 'Update all apps'}
-          </Button>
+          {appCount || runApps.isPending ? (
+            <Button
+              ref={appUpdateAnchor}
+              aria-haspopup="dialog"
+              disabled={!operator || busy || !appCount}
+              onClick={(event) => {
+                setConfirmAppsPoint(confirmationPointer(event, appUpdateAnchor.current));
+                setConfirmApps(reviewed);
+              }}
+            >
+              {runApps.isPending ? 'Queuing updates…' : 'Update all apps'}
+            </Button>
+          ) : null}
         </header>
         {servers.map((server, index) =>
           appInventories[index]?.isError ? (
-            <p className="workspace-message" role="alert" key={server.id}>
-              App update status is unavailable for {server.name}.{' '}
+            <p className="cluster-update-problem" role="alert" key={server.id}>
+              {server.name}: {appInventories[index].error?.message}{' '}
               <button type="button" onClick={() => void appInventories[index]?.refetch()}>
                 Retry
               </button>
             </p>
           ) : null,
         )}
-        {!appCount && !updatingCount && appSections.length && !pending && !appInventories.some((query) => query.isError) ? (
-          <p>No app updates available.</p>
+        {rows.length ? (
+          <ul className="cluster-update-rows">
+            {rows.map(({ server, item, stale }) => (
+              <li key={`${server.id}/${item.info.urn}`}>
+                <AppLogo urn={item.info.urn} url={server.local ? undefined : pairedIconUrl(server, item.info.urn)} size={40} alt="" />
+                <span>
+                  <strong>{item.info.name}</strong>
+                  {servers.length > 1 ? <small>{server.name}</small> : null}
+                </span>
+                <small>{stale ? 'Offline' : isUpdating(item) ? 'Updating' : 'Update available'}</small>
+              </li>
+            ))}
+          </ul>
         ) : null}
-        {appSections
-          .filter(({ apps }) => apps.length > 0)
-          .map(({ server, apps, stale }) => (
-            <div className="cluster-update-server" key={server.id}>
-              <h4>{server.name}</h4>
-              <ul>
-                {apps.map((item) => (
-                  <li key={item.info.urn}>
-                    {item.info.name}
-                    {isUpdating(item) ? <small className="cluster-app-update-state">{stale ? 'Updating (last reported)' : 'Updating'}</small> : null}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
       </section>
       <section className="cluster-update-section" aria-labelledby="cluster-orbis-update-heading">
         <header>
           <div>
-            <h3 id="cluster-orbis-update-heading">Orbis updates</h3>
+            <h2 id="cluster-orbis-update-heading">Orbis</h2>
           </div>
-          <Button disabled={!operator || busy || !ready.some((entry) => entry.canPlan)} onClick={() => runOrbis.mutate()}>
-            {runOrbis.isPending ? 'Updating…' : 'Update all Orbis'}
-          </Button>
+          {ready.some((entry) => entry.canPlan) || runOrbis.isPending ? (
+            <Button disabled={!operator || busy || !ready.some((entry) => entry.canPlan)} onClick={() => runOrbis.mutate()}>
+              {runOrbis.isPending ? 'Updating…' : servers.length > 1 ? 'Update all servers' : 'Update Orbis'}
+            </Button>
+          ) : null}
         </header>
-        {ready.map(({ server, data, canPlan }) => (
-          <div className="cluster-update-server" key={server.id}>
-            <h4>
-              {server.name}
-              {server.role === 'admin' ? ' · Admin' : ''}
-            </h4>
-            <p>
-              Installed {formatOrbisVersion(data.build.version)}
-              {data.release && data.release.tag !== data.build.version ? ` · Available ${formatOrbisVersion(data.release.tag)}` : ''}
+        <ul className="cluster-update-rows">
+          {ready.map(({ server, data, status, offline, checking, canPlan }) => {
+            const waiting = data.release && data.release.tag !== data.build.version ? data.release : null;
+            const job = status?.job;
+            const updating = !offline && isUpdatingOrbis(status);
+            const failed = job && !['complete', 'running', 'recovering'].includes(job.state);
+            const problem = failed ? job.message || job.state : undefined;
+            return (
+              <li key={server.id}>
+                <IconServer size={22} aria-hidden="true" />
+                <span>
+                  <strong>{server.name}</strong>
+                  <small>Orbis {formatOrbisVersion(data.build.version)}</small>
+                  {problem ? <small className="cluster-update-problem">The last update did not finish. {problem}</small> : null}
+                  {waiting && !canPlan && !problem && !updating && !offline && !checking ? (
+                    <small className="cluster-update-problem">
+                      {status?.reason || 'This server cannot update itself right now. Open its own Updates page to see why.'}
+                    </small>
+                  ) : null}
+                </span>
+                <small>
+                  {offline
+                    ? 'Offline'
+                    : updating
+                      ? job?.message || 'Updating'
+                      : waiting
+                        ? `${formatOrbisVersion(waiting.tag)} available`
+                        : data.releaseFailed
+                          ? 'The release check failed'
+                          : 'Up to date'}
+                </small>
+              </li>
+            );
+          })}
+        </ul>
+        {servers.map((server, index) =>
+          inventories[index]?.isError ? (
+            <p className="cluster-update-problem" role="alert" key={server.id}>
+              {server.name} did not answer.{' '}
+              <button type="button" onClick={() => void inventories[index]?.refetch()}>
+                Retry
+              </button>
             </p>
-            {data.status?.job ? (
-              <output>
-                {data.status.job.state === 'complete' ? 'Last update' : 'Update'} · {data.status.job.state}
-                {data.status.job.message && data.status.job.state !== 'complete' ? ` · ${data.status.job.message}` : ''}
-              </output>
-            ) : null}
-            {canPlan ? null : (
-              <p>
-                {data.status?.reason ||
-                  (data.release?.tag === data.build.version
-                    ? 'Up to date.'
-                    : 'Host service enrollment and a healthy matching installation are required.')}
-              </p>
-            )}
-            {data.release ? (
-              <>
-                <OrbisReleaseNotes
-                  key={`${server.id}:${data.build.version}:${data.release.tag}`}
-                  latest={data.release}
-                  installed={data.build.version}
-                />
-                <a href={data.release.url} target="_blank" rel="noopener noreferrer">
-                  View release on GitHub
-                </a>
-              </>
-            ) : (
-              <p>{data.releaseFailed ? 'Release check unavailable. App updates can still be queued.' : 'No published release found.'}</p>
-            )}
+          ) : null,
+        )}
+        {[...notes].map(([key, { release, installed }]) => (
+          <div className="cluster-update-notes" key={key}>
+            <OrbisReleaseNotes latest={release} installed={installed} />
           </div>
         ))}
       </section>
-      <Dialog modal={false} open={confirmApps} onOpenChange={setConfirmApps}>
+      <Dialog
+        modal={false}
+        open={confirmApps !== undefined && confirmApps === reviewed}
+        onOpenChange={(open) => setConfirmApps(open ? reviewed : undefined)}
+      >
         <AnchoredDialogContent action anchor={appUpdateAnchor} point={confirmAppsPoint} size="sm">
           <DialogHeader>
             <DialogTitle>Update apps?</DialogTitle>
@@ -346,11 +390,11 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
           <ActionConfirmationChoices
             cancelLabel="Cancel"
             confirmLabel="Update all apps"
-            onCancel={() => setConfirmApps(false)}
+            onCancel={() => setConfirmApps(undefined)}
             onConfirm={() => {
-              if (operator && appCount && !busy) runApps.mutate();
+              if (operator && appCount && !busy && confirmApps === reviewed) runApps.mutate();
             }}
-            disabled={!operator || !appCount || busy}
+            disabled={!operator || !appCount || busy || confirmApps !== reviewed}
           />
         </AnchoredDialogContent>
       </Dialog>

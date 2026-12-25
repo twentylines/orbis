@@ -1,3 +1,4 @@
+import { discardThen } from './open-pages';
 import { endDesktopSessionEvent } from '@/components/startup/auth-session-navigation';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import {
@@ -25,6 +26,7 @@ import { useDesktopWindows } from './window-viewport';
 import { dockNavigationFocusTarget } from './dock';
 import { dockTraySlot } from './dock-tray';
 import { useDesktopPreferences } from './preferences';
+import { useReviewedAppLaunch } from './paired-address-confirmation';
 import { appRestorePlan } from './app-opening';
 import { readOpenedApps, rememberOpenedApp, type OpenedApps } from './app-library';
 import { appWindowReducer, appWorkspace, minimizedAppGroups, type AppLaunchRequest } from './app-window-state';
@@ -46,20 +48,22 @@ const appWindowLayer = createLazy(
 const AppWindowLayer = appWindowLayer.Component;
 const trayMemberSelector = (urn: string) => `[data-tray-member="${CSS.escape(urn)}"]`;
 
-const AppLauncherContext = createContext<(request: AppLaunchRequest) => boolean>(() => false);
+const AppLauncherContext = createContext<(request: AppLaunchRequest, tab?: boolean) => boolean>(() => false);
 const AppTrayContext = createContext<ReactNode>(null);
 const OpenedAppsContext = createContext<OpenedApps>({});
 export const useOpenedApps = () => useContext(OpenedAppsContext);
 export const useAppLauncher = () => useContext(AppLauncherContext);
 export const MinimizedApps = () => useContext(AppTrayContext);
 
-export function AppLauncherProvider({ children }: PropsWithChildren) {
+/** `workspace` keeps every app in one place, for desktops that do not change when another page is shown. */
+export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChildren<{ workspace?: string }>) {
   const access = usePlatformAccess();
   const { restricted, apps, appsPending, appsFailed, status } = access;
   const desktop = useDesktopWindows();
   useIdlePreload(appWindowLayer.preload, desktop);
   const location = useLocation();
-  const section = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
+  const visited = desktopNavigation.find(({ path }) => location.pathname === path || location.pathname.startsWith(`${path}/`))?.path ?? '/dashboard';
+  const section = fixed ?? visited;
   const { preferences, update } = useDesktopPreferences();
   const windowsEnabled = desktop && preferences.appLaunch.mode !== 'tab';
   const latestPreferences = useRef(preferences);
@@ -142,8 +146,8 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
       permits(request) ? appRestorePlan(preferences.appLaunch, request, members.filter(permitsFrame), window.location.origin, desktop) : undefined,
     [desktop, preferences.appLaunch, permits, permitsFrame],
   );
-  const openApp = useCallback(
-    (request: AppLaunchRequest) => {
+  const launch = useCallback(
+    (request: AppLaunchRequest, tab = false) => {
       if (!permits(request)) {
         reportPrivateAccess(request.urn);
         return true;
@@ -153,7 +157,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
       if (!plan) return false;
 
       remember(request);
-      if (plan.mode === 'tab') {
+      if (tab || plan.mode === 'tab') {
         window.open(plan.url, '_blank', 'noopener,noreferrer');
         if (document.activeElement?.closest('.orbis-app-tray')) dockNavigationFocusTarget()?.focus({ preventScroll: true });
         dispatch({ type: 'remove', urn: request.urn });
@@ -176,6 +180,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
     },
     [planRestore, remember, trayButton, captureOpener, permits, permitsFrame, reportPrivateAccess],
   );
+  const { openApp, confirmation } = useReviewedAppLaunch(launch);
   useEffect(() => {
     const launch = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
@@ -285,17 +290,19 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
                     className="app-tray-close"
                     size="icon"
                     aria-label={`Close ${names}`}
-                    onClick={() => {
-                      const next = minimized[index + 1] ?? minimized[index - 1];
-                      const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
-                      const urns = members.map((item) => item.request.urn);
-                      dispatch({ type: 'remove-group', urns });
-                      for (const urn of urns) {
-                        origins.current.delete(urn);
-                        openers.current.delete(urn);
-                      }
-                      target?.focus({ preventScroll: true });
-                    }}
+                    onClick={() =>
+                      discardThen(requests, () => {
+                        const next = minimized[index + 1] ?? minimized[index - 1];
+                        const target = next ? trayButton(next[0].request.urn) : dockNavigationFocusTarget();
+                        const urns = members.map((item) => item.request.urn);
+                        dispatch({ type: 'remove-group', urns });
+                        for (const urn of urns) {
+                          origins.current.delete(urn);
+                          openers.current.delete(urn);
+                        }
+                        target?.focus({ preventScroll: true });
+                      })
+                    }
                   >
                     <IconX size={12} stroke={2.6} aria-hidden="true" />
                   </Button>
@@ -313,6 +320,7 @@ export function AppLauncherProvider({ children }: PropsWithChildren) {
         <AppLauncherContext.Provider value={openApp}>
           <AppTrayContext.Provider value={minimizedApps}>
             {children}
+            {confirmation}
             {launchableWindows.length > 0 && typeof document !== 'undefined' ? (
               <Suspense fallback={null}>
                 <AppWindowLayer

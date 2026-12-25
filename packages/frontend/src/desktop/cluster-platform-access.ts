@@ -2,6 +2,7 @@ import { sendJson } from '@/lib/dashboard-json';
 import { useContext, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ClusterContext } from './cluster-context';
+import { pairedServers } from './cluster-data';
 import { usePlatformAccess } from './platform-access-context';
 import {
   appsOnDashboard,
@@ -70,11 +71,11 @@ export function usePairedPlatformAccess(needed: boolean) {
   const current = cluster?.isError ? undefined : cluster?.data;
   const dashboardUrl = local.status?.dashboardUrl;
   const sessionSignal = local.sessionSignal;
-  const peers = useMemo(() => (current?.role === 'admin' ? current.servers.filter((server) => !server.local) : []), [current]);
+  const peers = useMemo(() => pairedServers(current), [current]);
   const pairedIds = useMemo(() => new Set(peers.map(({ id }) => id)), [peers]);
   const allowed = !!sessionSignal && local.restricted && local.status?.mode === 'tailscale' && !!dashboardUrl && peers.length > 0;
   const query = useQuery({
-    queryKey: [pairedPlatformAccessKey, dashboardUrl, current?.id, peers.map(({ id, url, certificateSha256 }) => [id, url, certificateSha256])],
+    queryKey: [pairedPlatformAccessKey, dashboardUrl, current?.id, peers.map(({ id, url, pairing }) => [id, pairing ?? url])],
     queryFn: async ({ signal }): Promise<unknown> => {
       const combined = AbortSignal.any([signal, ...(sessionSignal ? [sessionSignal] : []), AbortSignal.timeout(16_000)]);
       const response = await sendJson('/api/cluster/platform-access/apps', { signal: combined });

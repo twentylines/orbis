@@ -50,15 +50,21 @@ export const InputGroup = ({
   }
 
   return (
-    <div className={clsx('orbis-input-field', className)}>
+    <div
+      {...(label ? { part: 'form.row' } : undefined)}
+      data-invalid={(Boolean(label) && Boolean(error || isInvalid)) || undefined}
+      data-disabled={(Boolean(label) && rest.disabled) || undefined}
+      className={clsx('orbis-input-field', className)}
+    >
       {label && (
-        <label htmlFor={controlId} className="form-label">
+        <label part="form.label" htmlFor={controlId} className="form-label">
           {label}
         </label>
       )}
       <div className={groupClassName ?? 'input-group orbis-input-group'}>
         {prefix}
         <input
+          part="field"
           suppressHydrationWarning
           aria-label={label ? undefined : name}
           aria-invalid={Boolean(error || isInvalid)}
@@ -72,7 +78,7 @@ export const InputGroup = ({
         {suffix}
       </div>
       {error && (
-        <div id={errorId} className="invalid-feedback d-block">
+        <div part="form.problem" id={errorId} className="invalid-feedback d-block">
           {error}
         </div>
       )}

@@ -38,6 +38,7 @@ export const DeleteLinkDialog: React.FC<DeleteLinkDialogProps> = ({ isOpen, onCl
       }
       submitLabel={t('LINKS_DELETE_SUBMIT')}
       intent="danger"
+      busy={deleteLink.isPending}
       isOpen={isOpen}
       onClose={onClose}
       onConfirm={() => deleteLink.mutate({ path: { id: linkId } })}

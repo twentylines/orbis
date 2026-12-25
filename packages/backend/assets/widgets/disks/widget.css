@@ -1,0 +1,12 @@
+.line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.figure {
+  font-size: 1.5rem;
+  font-weight: 650;
+  line-height: 1.25;
+}

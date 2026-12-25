@@ -16,22 +16,26 @@ import { useReducedMotion } from '@/desktop/motion-preferences';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useInfiniteScroll } from '@/lib/hooks/use-infinite-scroll';
 import { iconForCategory } from '@/modules/app/helpers/table-helpers';
-import { useAppStoreState } from '@/stores/app-store';
+import { createAppStoreState, useAppStoreState } from '@/stores/app-store';
 import type { AppCategory, AppInfo, AppInfoSimple } from '@/types/app.types';
-import { IconSearch, IconX } from '@tabler/icons-react';
+import { IconPackage, IconPalette, IconSearch, IconX } from '@tabler/icons-react';
 import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient, useSuspenseQuery } from '@tanstack/react-query';
-import { useCallback, useMemo, useEffect, useRef, useState } from 'react';
+import { useCallback, useMemo, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { storeView } from '../components/store-discover/store-curation';
 import { useTranslation } from 'react-i18next';
-import { Navigate, useLocation, useParams, useSearchParams } from 'react-router';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useStore } from 'zustand';
 import { StoreViewTransition } from '../components/store-discover/store-view-transition';
 import { StoreCatalogue, StoreCatalogueSkeleton } from './store-catalogue';
 import { nextStorePreviewHistory, type StorePreviewHistory } from './store-preview-navigation';
 import { useStorePreview } from './store-preview-context';
 import { useDockSections } from '@/desktop/dock-sections';
+import type { PageModule } from '@/desktop/page-modules';
+import { ShownModules, useShownModules } from '@/desktop/shown-modules';
+import { storeCategory, storeSection, storeSections, type StoreSection } from './store-sections';
 import './app-store-page.css';
-import { ThemeStore } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeStore } from '@/modules/themes/library/theme-store';
 import { InstallDialog } from '../components/dialogs/install-dialog/install-dialog';
 import toast from 'react-hot-toast';
 import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';
@@ -41,10 +45,44 @@ export const AppStorePageSuspense = () => <DelayedRouteLoading label="Loading ap
 export default function AppStorePage() {
   const cluster = useCluster();
   if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterStore />;
-  return <LocalStore />;
+  return <StoreModules />;
 }
 
-function LocalStore() {
+function StoreModules() {
+  const { t } = useTranslation();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const current = storeSection(location.search);
+  const shown = useShownModules('store', current);
+  if (!shown) return <LocalStore />;
+  return (
+    <ShownModules
+      page="store"
+      shown={shown}
+      modules={storeSections.map(({ id, label }): PageModule<StoreSection> => {
+        const category = storeCategory(id);
+        return {
+          id,
+          label: category ? t(`APP_CATEGORY_${category.toUpperCase()}`) : label,
+          Icon: iconForCategory.find((item) => item.id === id)?.icon ?? (id === 'themes' ? IconPalette : IconPackage),
+          available: true,
+          headed: true,
+          render: () => <LocalStore key={id} module={id} />,
+        };
+      })}
+      current={current}
+      open={(id) => void navigate(`/app-store?${storeCategory(id) ? 'category' : 'view'}=${id}`)}
+      back={{ label: 'All of the Store', run: () => void navigate('/app-store') }}
+    />
+  );
+}
+
+const OneView = ({ active, apps, themes }: { active: 'apps' | 'themes'; apps: ReactNode; themes: ReactNode }) =>
+  active === 'themes' ? themes : apps;
+
+/** With a module it is one part of the Store with a search of its own, as a theme may show several at once. */
+function LocalStore({ module }: { module?: StoreSection }) {
+  const ownCategory = storeCategory(module);
   const params = useParams<{ storeId: string; appId: string }>();
   const preview = useStorePreview();
   const splitPreview = Boolean(preview?.split && preview.selectedUrn);
@@ -52,10 +90,11 @@ function LocalStore() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedStore = searchParams.get('store') ?? undefined;
-  const { setCategory, category, storeId, setStoreId, search: querySearch, setSearch } = useAppStoreState();
+  const [state] = useState(() => (module ? createAppStoreState(ownCategory) : useAppStoreState));
+  const { setCategory, category, storeId, setStoreId, search: querySearch, setSearch } = useStore(state);
   const [search, setLocalSearch] = useState(querySearch);
   const [themeSearch, setThemeSearch] = useState('');
-  const view = storeView(searchParams.get('view'));
+  const view = module ? storeView(module) : storeView(searchParams.get('view'));
   const browsing = view === 'apps';
   const themes = view === 'themes';
   const visible = useWindowVisible();
@@ -75,11 +114,19 @@ function LocalStore() {
     return { installedApps, pendingApps };
   }, [installed.data, tasks.data]);
   const queryClient = useQueryClient();
-  const [install, setInstall] = useState<{ request: number; app: AppInfoSimple; info?: AppInfo; previewInfo?: AppInfo; open: boolean } | null>(null);
+  const [install, setInstall] = useState<{
+    request: number;
+    app: AppInfoSimple;
+    info?: AppInfo;
+    previewInfo?: AppInfo;
+    open: boolean;
+    missing?: boolean;
+    repository?: string;
+  } | null>(null);
   const installAnchor = useRef<HTMLButtonElement>(null);
   const openingInstall = install?.open && !install.info;
   const installGeneration = useRef(0);
-  const installScope = `${visible}:${location.pathname}:${location.search}`;
+  const installScope = `${location.pathname}${location.search}`;
   const scopeNow = useRef(installScope);
   const previousScope = useRef(installScope);
   scopeNow.current = installScope;
@@ -131,7 +178,8 @@ function LocalStore() {
           toast.error('This app is unavailable for installation.');
           return;
         }
-        setInstall({ request: generation, app, info: details.info, open: true });
+        const { repository } = details.metadata;
+        setInstall({ request: generation, app, info: details.info, open: true, missing: details.app?.status === 'missing', repository });
       } catch {
         if (generation === installGeneration.current && scopeNow.current === scope)
           toast.error('Installation options could not be loaded. Try again.');
@@ -172,7 +220,7 @@ function LocalStore() {
     changeQuery((next) => next.set('view', 'apps'));
   };
   useDockSections(
-    params.appId
+    params.appId || module
       ? null
       : {
           path: '/app-store',
@@ -185,13 +233,13 @@ function LocalStore() {
           choose: (id) => changeQuery((next) => next.set('view', id)),
         },
   );
-  const hasFilters = Boolean(search || category || selectedStore);
+  const hasFilters = Boolean(search || (category && !ownCategory) || selectedStore);
   const clearFilters = () => {
     clearSearch();
-    setCategory(undefined);
+    setCategory(ownCategory);
     changeQuery((next) => {
       next.delete('store');
-      next.set('view', 'apps');
+      if (!ownCategory) next.set('view', 'apps');
     });
   };
   const { data, hasNextPage, isFetchingNextPage, isFetching, isError, isFetchNextPageError, isPlaceholderData, refetch, fetchNextPage } =
@@ -228,6 +276,7 @@ function LocalStore() {
   });
 
   if (params.storeId && !params.appId) return <Navigate to={`/app-store?store=${encodeURIComponent(params.storeId)}`} />;
+  const Views = module ? OneView : StoreViewTransition;
   return (
     <section
       className="orbis-store"
@@ -236,7 +285,7 @@ function LocalStore() {
       data-reduced-motion={reduced ? 'true' : undefined}
       aria-label="Store catalogue"
     >
-      <div className="orbis-store-toolbar">
+      <div part="page.actions" className="orbis-store-toolbar" data-alone={module ? 'true' : undefined}>
         <div className="orbis-store-search">
           <IconSearch size={20} aria-hidden="true" />
           <Input
@@ -254,63 +303,73 @@ function LocalStore() {
           />
           {visibleSearch ? (
             <button
+              part="button"
               type="button"
               className="orbis-store-clear-search"
               onClick={themes ? () => setThemeSearch('') : clearSearch}
               aria-label={themes ? 'Clear theme search' : 'Clear app search'}
             >
-              <IconX size={18} aria-hidden="true" />
+              <IconX part="button.icon" size={18} aria-hidden="true" />
             </button>
           ) : null}
         </div>
-        <SelectionGroup className="orbis-store-view-choice" role="group" aria-label="Store view">
-          <button type="button" data-store-view="apps" aria-label="Apps" aria-pressed={!themes} onClick={() => browse(category)}>
-            <span className="orbis-control-label">Apps</span>
-          </button>
-          <button
-            type="button"
-            data-store-view="themes"
-            aria-label="Themes"
-            aria-pressed={themes}
-            onClick={() => changeQuery((next) => next.set('view', 'themes'))}
-          >
-            <span className="orbis-control-label">Themes</span>
-          </button>
-        </SelectionGroup>
+        {module ? null : (
+          <SelectionGroup className="orbis-store-view-choice" role="group" aria-label="Store view">
+            <button part="button" type="button" data-store-view="apps" aria-label="Apps" aria-pressed={!themes} onClick={() => browse(category)}>
+              <span part="button.label" className="orbis-control-label">
+                Apps
+              </span>
+            </button>
+            <button
+              part="button"
+              type="button"
+              data-store-view="themes"
+              aria-label="Themes"
+              aria-pressed={themes}
+              onClick={() => changeQuery((next) => next.set('view', 'themes'))}
+            >
+              <span part="button.label" className="orbis-control-label">
+                Themes
+              </span>
+            </button>
+          </SelectionGroup>
+        )}
         <div
           className="orbis-store-filters"
           data-inactive={themes ? 'true' : undefined}
           aria-hidden={themes || undefined}
           inert={themes || undefined}
         >
-          <div className="orbis-store-category">
-            <Select value={category ?? 'all'} onValueChange={(value) => browse(value === 'all' ? undefined : (value as AppCategory))}>
-              <SelectTrigger aria-label="App category">
-                {category ? null : (
-                  <span className="orbis-store-compact-filter-name" aria-hidden="true">
-                    Category
-                  </span>
-                )}
-                <SelectValue className={category ? 'orbis-store-category-value' : 'orbis-store-category-value orbis-store-filter-default'} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">
-                  <span className="orbis-store-category-text">All categories</span>
-                </SelectItem>
-                {iconForCategory.map((item) => {
-                  const CategoryIcon = item.icon;
-                  return (
-                    <SelectItem key={item.id} value={item.id}>
-                      <span className="orbis-store-category-option">
-                        <CategoryIcon size={18} aria-hidden="true" />
-                        <span className="orbis-store-category-text">{t(`APP_CATEGORY_${item.id.toUpperCase()}`)}</span>
-                      </span>
-                    </SelectItem>
-                  );
-                })}
-              </SelectContent>
-            </Select>
-          </div>
+          {ownCategory ? null : (
+            <div className="orbis-store-category">
+              <Select value={category ?? 'all'} onValueChange={(value) => browse(value === 'all' ? undefined : (value as AppCategory))}>
+                <SelectTrigger aria-label="App category">
+                  {category ? null : (
+                    <span className="orbis-store-compact-filter-name" aria-hidden="true">
+                      Category
+                    </span>
+                  )}
+                  <SelectValue className={category ? 'orbis-store-category-value' : 'orbis-store-category-value orbis-store-filter-default'} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    <span className="orbis-store-category-text">All categories</span>
+                  </SelectItem>
+                  {iconForCategory.map((item) => {
+                    const CategoryIcon = item.icon;
+                    return (
+                      <SelectItem key={item.id} value={item.id}>
+                        <span className="orbis-store-category-option">
+                          <CategoryIcon size={18} aria-hidden="true" />
+                          <span className="orbis-store-category-text">{t(`APP_CATEGORY_${item.id.toUpperCase()}`)}</span>
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {appStores.appStores.length > 1 || selectedStore ? (
             <div className="orbis-store-source">
               <Select
@@ -353,15 +412,15 @@ function LocalStore() {
           <RefreshAppStoresButton />
         </div>
       </div>
-      <StoreViewTransition
+      <Views
         active={view}
         themes={<ThemeStore search={themeSearch} />}
         apps={
           <div className="orbis-store-catalogue">
-            <div className="orbis-store-results" aria-busy={updating || undefined}>
+            <div part="section" className="orbis-store-results" aria-busy={updating || undefined}>
               <div className="orbis-store-result-heading">
                 <div>
-                  <h2>{category ? t(`APP_CATEGORY_${category.toUpperCase()}`) : search ? 'Search results' : 'All apps'}</h2>
+                  <h2 part="section.title">{category ? t(`APP_CATEGORY_${category.toUpperCase()}`) : search ? 'Search results' : 'All apps'}</h2>
                   <p aria-live="polite">
                     {updating
                       ? 'Updating results…'
@@ -373,14 +432,17 @@ function LocalStore() {
                   </p>
                 </div>
                 {hasFilters ? (
-                  <button type="button" onClick={clearFilters}>
-                    <span className="orbis-control-label">Clear filters</span> <IconX size={16} aria-hidden="true" />
+                  <button part="button" type="button" onClick={clearFilters}>
+                    <span part="button.label" className="orbis-control-label">
+                      Clear filters
+                    </span>{' '}
+                    <IconX part="button.icon" size={16} aria-hidden="true" />
                   </button>
                 ) : null}
               </div>
               {isError ? (
-                <div className="orbis-store-message" role="alert">
-                  <p>
+                <div part="notice" data-level="error" className="orbis-store-message" role="alert">
+                  <p part="notice.text">
                     {isFetchNextPageError
                       ? 'More apps could not be loaded.'
                       : data
@@ -389,7 +451,7 @@ function LocalStore() {
                           ? 'These results could not be loaded. The previous results are shown.'
                           : 'The app catalogue could not be loaded.'}
                   </p>
-                  <button type="button" onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>
+                  <button part="button" type="button" onClick={() => void (isFetchNextPageError ? fetchNextPage() : refetch())}>
                     Try again
                   </button>
                 </div>
@@ -413,17 +475,17 @@ function LocalStore() {
                       <span>
                         {apps.length.toLocaleString()} of {total.toLocaleString()} apps loaded.
                       </span>
-                      <button type="button" disabled={isFetching || updating} onClick={loadMore}>
+                      <button part="button" type="button" disabled={isFetching || updating} onClick={loadMore}>
                         {isFetchingNextPage ? 'Loading more apps…' : 'Load more apps'}
                       </button>
                     </div>
                   ) : null}
                 </>
               ) : data && !isError ? (
-                <div className="orbis-store-message">
+                <div part="empty" className="orbis-store-message">
                   <p>{hasFilters ? t('APP_STORE_NO_RESULTS_SUBTITLE') : 'No apps are available from the enabled repositories.'}</p>
                   {hasFilters ? (
-                    <button type="button" onClick={clearFilters}>
+                    <button part="button" type="button" onClick={clearFilters}>
                       Show all apps
                     </button>
                   ) : null}
@@ -442,6 +504,8 @@ function LocalStore() {
           checking={!install.info}
           isOpen={install.open}
           onClose={closeInstall}
+          requireNew={!install.missing}
+          repository={install.repository}
         />
       ) : null}
     </section>

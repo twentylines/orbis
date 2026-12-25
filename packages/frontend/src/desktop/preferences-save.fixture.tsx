@@ -101,6 +101,7 @@ mock.module('@/context/user-context', () => ({
 for (const [path, name] of [
   ['@/components/providers/i18n/i18n-provider', 'I18nProvider'],
   ['@/components/providers/theme/theme-provider', 'ThemeProvider'],
+  ['@/modules/themes/theme-host', 'ThemeHost'],
 ] as const)
   mock.module(path, () => ({ [name]: ({ children }: { children: React.ReactNode }) => children }));
 mock.module('@/components/debug-panel/debug-panel', () => ({ DebugPanel: () => null }));
@@ -515,9 +516,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: true,
       workspaceLayout: true,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     layoutCapability = false;
     server = structuredClone(defaultDesktopPreferences);
@@ -527,9 +525,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: false,
       workspaceLayout: false,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     await act(async () => {
       await controls.commit({ serverName: 'Downgraded server' });
@@ -542,9 +537,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: false,
       workspaceLayout: false,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     await act(async () => {
       await controls.commit({ serverName: 'Old server compatible' });
@@ -558,9 +550,6 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(controls.workspaceCapabilities).toEqual({
       toolbarOrder: true,
       workspaceLayout: true,
-      frameworkThemes: false,
-      frameworkSelected: false,
-      frameworkDefault: false,
     });
     const toolbarOrder = ['search', 'mode', 'tasks', 'battery', 'logout', 'connection'] as const;
     const workspace = {

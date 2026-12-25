@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -73,6 +74,11 @@ fn taken_port(message: &str) -> Option<u16> {
         None => address.split_once(':')?.1,
     };
     address.split(':').next()?.parse().ok()
+}
+
+/// Docker was told to use an address that no network of this server has.
+fn lost_address(message: &str) -> bool {
+    message.contains("cannot assign requested address")
 }
 
 /// Something that Docker does not have is not a failure.
@@ -160,39 +166,53 @@ impl Docker {
     /// Afterwards it runs and reaches Docker, even if it ran before.
     pub fn revive(&self, id: &str) -> io::Result<()> {
         let mut result = self.start(id);
-        // Whatever used the port may just be ending, like the program or container that had it before.
+        // Whatever used the port may just be ending, like the program or container that had it before, and the network of
+        // this server may just be starting.
         for _ in 0..PORT_WAIT {
-            if !matches!(&result, Err(error) if taken_port(&error.to_string()).is_some()) {
+            let passes = |text: &str| taken_port(text).is_some() || lost_address(text);
+            if !matches!(&result, Err(error) if passes(&error.to_string())) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500));
             result = self.start(id);
         }
-        result.map_err(|error| self.port_holder(error))?;
+        result.map_err(|error| self.explained(error))?;
         self.reconnect(id, 30)
     }
 
     /// Docker only says that a port is in use, not by whom.
-    fn port_holder(&self, error: io::Error) -> io::Error {
-        let Some(port) = taken_port(&error.to_string()) else {
-            return error;
-        };
+    fn explained(&self, error: io::Error) -> io::Error {
+        let text = error.to_string();
+        if lost_address(&text) && text.contains(crate::power::PROXY) {
+            return refuse(
+                "Orbis is set to listen on an address that this server does not have any more. Let it listen on every \
+                 address with: sudo orbis network listen=0.0.0.0",
+            );
+        }
+        let Some(port) = taken_port(&text) else { return error };
+        let holder = self.publisher(port, None).or_else(|| crate::ports::holder(port));
+        refuse(format!(
+            "Port {port} is used by {}. Stop that and try again.",
+            holder.as_deref().unwrap_or("another program")
+        ))
+    }
+
+    /// The running container that has a port of this server, on this address or on any.
+    pub fn publisher(&self, port: u16, address: Option<IpAddr>) -> Option<String> {
         let containers = self.get("/containers/json", 20).unwrap_or_default();
-        let container = containers.each().find(|one| {
-            let mut ports = one["Ports"].each();
-            ports.any(|open| open["PublicPort"].as_u64() == Some(port.into()) && open["Type"] == "tcp")
-        });
-        let holder = match container {
-            Some(one) => Some(format!(
-                "the container {}",
-                one["Names"][0].text().trim_start_matches('/')
-            )),
-            None => crate::ports::holder(port),
+        let meets = |open: &Value| {
+            let theirs = open["IP"].text().parse::<IpAddr>().ok();
+            open["PublicPort"].as_u64() == Some(port.into())
+                && open["Type"] == "tcp"
+                && address
+                    .zip(theirs)
+                    .is_none_or(|(one, other)| one == other || one.is_unspecified() || other.is_unspecified())
         };
-        refuse(match holder {
-            Some(holder) => format!("Port {port} is used by {holder}. Stop that and try again."),
-            None => format!("Port {port} is used by another program. Stop that and try again."),
-        })
+        let container = containers.each().find(|one| one["Ports"].each().any(meets))?;
+        Some(format!(
+            "the container {}",
+            container["Names"][0].text().trim_start_matches('/')
+        ))
     }
 
     /// Docker can restart without its containers. They then keep a socket that leads nowhere.
@@ -590,6 +610,13 @@ mod tests {
             said.starts_with(&format!("Port {port} is used by ")) && !said.contains("another program"),
             "{said}"
         );
+        fake.refuse(
+            "proxy",
+            "on endpoint runtipi-reverse-proxy (d1e): failed to bind host port for 10.9.9.9:80:172.18.0.3:80/tcp: \
+             cannot assign requested address",
+        );
+        let said = docker.revive("proxy").unwrap_err().to_string();
+        assert!(said.ends_with("sudo orbis network listen=0.0.0.0"), "{said}");
         fake.refuse("proxy", "no space left on device");
         assert_eq!(
             docker.revive("proxy").unwrap_err().to_string(),

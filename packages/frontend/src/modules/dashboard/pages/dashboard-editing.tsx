@@ -1,22 +1,24 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { IconPin } from '@tabler/icons-react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Switch } from '@/components/ui/Switch/Switch';
-import type { WorkspacePreferences, WidgetId } from '@/desktop/preferences';
+import type { WorkspacePreferences } from '@/desktop/preferences';
+import { ClusterContext } from '@/desktop/cluster-context';
+import { pairedPinIsGone, type ClusterServerApps } from '@/desktop/paired-apps';
 import { maximumHomePins } from '@/desktop/workspace-apps';
+import { homeCards } from '@/modules/widgets/home-cards';
 
-const labels: Record<WidgetId, string> = {
-  applications: 'Applications',
-  activity: 'System status',
-  storage: 'Recent operations',
-  attention: 'Needs attention',
-};
 type EditingProps = {
   workspace: WorkspacePreferences;
   save: (next: WorkspacePreferences) => void;
 };
 
-export function DashboardEditing({ workspace, save, reset }: Pick<EditingProps, 'workspace' | 'save'> & { reset: () => void }) {
+export function DashboardEditing({
+  workspace,
+  save,
+  reset,
+  addWidget,
+}: Pick<EditingProps, 'workspace' | 'save'> & { reset: () => void; addWidget: () => void }) {
   const options = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -46,13 +48,23 @@ export function DashboardEditing({ workspace, save, reset }: Pick<EditingProps, 
         {workspace.order.map((id) => (
           <Switch
             key={id}
-            label={labels[id]}
+            label={homeCards[id].label}
             checked={!workspace.hidden.includes(id)}
             onCheckedChange={(checked) =>
               save({ ...workspace, hidden: checked ? workspace.hidden.filter((item) => item !== id) : [...workspace.hidden, id] })
             }
           />
         ))}
+        <button
+          type="button"
+          className="workspace-reset-layout"
+          onClick={() => {
+            if (options.current) options.current.open = false;
+            addWidget();
+          }}
+        >
+          Add widget
+        </button>
         <button type="button" className="workspace-reset-layout" onClick={reset}>
           Reset layout
         </button>
@@ -65,6 +77,7 @@ export function DashboardEditing({ workspace, save, reset }: Pick<EditingProps, 
 export function ApplicationEditing({
   workspace,
   apps,
+  paired,
   appsReady,
   appsFailed,
   search,
@@ -74,6 +87,7 @@ export function ApplicationEditing({
   save,
 }: EditingProps & {
   apps: { info: { urn: string; name: string } }[];
+  paired: ClusterServerApps[];
   appsReady: boolean;
   appsFailed: boolean;
   search: string;
@@ -81,12 +95,26 @@ export function ApplicationEditing({
   chooserOpen: boolean;
   setChooserOpen: (open: boolean) => void;
 }) {
+  const cluster = useContext(ClusterContext);
   const searchInput = useRef<HTMLInputElement>(null);
   const chooser = useRef<HTMLDetailsElement>(null);
   const query = search.trim().toLocaleLowerCase();
-  const choices = apps.filter(({ info }) => !workspace.pinnedApps.includes(info.urn) && info.name.toLocaleLowerCase().includes(query));
-  const installed = new Set(apps.map(({ info }) => info.urn));
-  const missingPins = appsReady ? workspace.pinnedApps.filter((urn) => !installed.has(urn)) : [];
+  const available = [
+    ...apps.map(({ info }) => ({ urn: info.urn, name: info.name, logoUrl: undefined, server: undefined })),
+    ...paired.flatMap(({ apps, server }) =>
+      apps
+        .filter(({ entry }) => entry.info.available)
+        .map(({ key, logoUrl, entry }) => ({ urn: key, name: entry.info.name, logoUrl, server: server.name })),
+    ),
+  ];
+  const choices = available.filter(
+    ({ urn, name, server }) => !workspace.pinnedApps.includes(urn) && `${name} ${server ?? ''}`.toLocaleLowerCase().includes(query),
+  );
+  const known = new Set(available.map(({ urn }) => urn));
+  const membership = cluster?.isError ? undefined : cluster?.data;
+  const missingPins = appsReady
+    ? workspace.pinnedApps.filter((urn) => !known.has(urn) && (!urn.includes('/') || pairedPinIsGone(urn, membership, paired)))
+    : [];
   return (
     <div className="workspace-app-editing workspace-editor-options">
       <details ref={chooser} className="workspace-app-chooser" open={chooserOpen} onToggle={(event) => setChooserOpen(event.currentTarget.open)}>
@@ -102,18 +130,18 @@ export function ApplicationEditing({
             placeholder="Search apps"
           />
           <div className="workspace-pin-list">
-            {choices.map(({ info }) => (
+            {choices.map(({ urn, name, logoUrl, server }) => (
               <button
-                key={info.urn}
+                key={urn}
                 type="button"
                 disabled={workspace.pinnedApps.length >= maximumHomePins}
                 onClick={() => {
-                  save({ ...workspace, pinnedApps: [...workspace.pinnedApps, info.urn] });
+                  save({ ...workspace, pinnedApps: [...workspace.pinnedApps, urn] });
                   searchInput.current?.focus({ preventScroll: true });
                 }}
               >
-                <AppLogo urn={info.urn} size={28} alt="" loading="lazy" startupOptional />
-                <span>{info.name}</span>
+                <AppLogo urn={urn} url={logoUrl} size={28} alt="" loading="lazy" startupOptional />
+                <span>{server ? `${name} on ${server}` : name}</span>
                 <IconPin size={16} aria-hidden="true" />
               </button>
             ))}
@@ -125,7 +153,7 @@ export function ApplicationEditing({
               <p>
                 {query
                   ? 'No unpinned apps match this search.'
-                  : apps.length
+                  : available.length
                     ? 'All installed apps are pinned.'
                     : 'Install an app from the Store before pinning it.'}
               </p>
@@ -140,7 +168,7 @@ export function ApplicationEditing({
         <button
           type="button"
           onClick={() => {
-            save({ ...workspace, pinnedApps: workspace.pinnedApps.filter((urn) => installed.has(urn)) });
+            save({ ...workspace, pinnedApps: workspace.pinnedApps.filter((urn) => !missingPins.includes(urn)) });
             chooser.current?.querySelector('summary')?.focus({ preventScroll: true });
           }}
         >

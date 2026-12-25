@@ -20,7 +20,7 @@ const temperature = (value: number) => `${value.toLocaleString(undefined, { maxi
 
 function SensorCoverage({ omitted, unavailable }: { omitted: number; unavailable: boolean }) {
   return omitted || unavailable ? (
-    <p className="host-sensor-coverage">
+    <p part="notice" className="host-sensor-coverage">
       {unavailable ? 'Some readings could not be read. ' : ''}
       {omitted ? `${omitted.toLocaleString()} additional ${omitted === 1 ? 'item is' : 'items are'} not shown.` : ''}
     </p>
@@ -35,11 +35,11 @@ function GpuFacts({ gpu }: { gpu: HostGpu }) {
   ] as const;
   const known = facts.flatMap(([label, value, show]) => (value === null ? [] : [{ label, text: show(value) }]));
   return known.length ? (
-    <dl className="host-gpu-facts">
+    <dl part="facts" className="host-gpu-facts">
       {known.map(({ label, text }) => (
         <div key={label}>
-          <dt>{label}</dt>
-          <dd>{text}</dd>
+          <dt part="facts.name">{label}</dt>
+          <dd part="facts.value">{text}</dd>
         </div>
       ))}
     </dl>
@@ -57,31 +57,35 @@ export const HostSensorsView = memo(function HostSensorsView() {
   const retry = useReadingRetry(query, Boolean(ready), heading);
 
   return (
-    <section className="host-sensors" id="sensors" aria-labelledby="host-sensors-title">
+    <section part="section" className="host-sensors" id="sensors" aria-labelledby="host-sensors-title">
       <header className="host-sensors-heading">
-        <h2 id="host-sensors-title" tabIndex={-1} ref={heading}>
+        <h2 part="section.title" id="host-sensors-title" tabIndex={-1} ref={heading}>
           Hardware sensors
         </h2>
-        <span className="host-sensors-state" data-stale={stale}>
+        <span part="status" className="host-sensors-state" data-stale={stale}>
           {ready ? (stale ? 'Readings delayed' : 'Updates every 30 seconds') : 'Temperatures, fans and GPUs'}
         </span>
       </header>
-      {query.isPending ? <output>Loading hardware readings…</output> : null}
+      {query.isPending ? (
+        <output part="status" data-status="busy">
+          Loading hardware readings…
+        </output>
+      ) : null}
       {query.isError || data?.available === false ? (
-        <div className="host-sensors-notice" role={query.isError ? 'alert' : 'status'}>
-          <p>{query.isError ? 'Hardware readings could not be refreshed.' : data?.available === false ? data.reason : ''}</p>
+        <div part="notice" data-level={query.isError ? 'error' : 'warning'} className="host-sensors-notice" role={query.isError ? 'alert' : 'status'}>
+          <p part="notice.text">{query.isError ? 'Hardware readings could not be refreshed.' : data?.available === false ? data.reason : ''}</p>
           {retry}
         </div>
       ) : null}
       {ready ? (
         <>
           {stale ? (
-            <output className="host-sensors-stale">
+            <output part="notice" data-level="warning" className="host-sensors-stale">
               Last hardware sample: <time dateTime={ready.sampledAt}>{new Date(ready.sampledAt).toLocaleString()}</time>. Values may be stale.
             </output>
           ) : null}
           {ready.limited || ready.unreadable > 0 ? (
-            <p className="host-sensor-coverage">
+            <p part="notice" className="host-sensor-coverage">
               {ready.limited ? 'The hardware scan reached its limit; some readings may be missing. ' : ''}
               {ready.unreadable
                 ? `${ready.unreadable.toLocaleString()} hardware ${ready.unreadable === 1 ? 'attribute' : 'attributes'} could not be read.`
@@ -95,20 +99,30 @@ export const HostSensorsView = memo(function HostSensorsView() {
           !ready.limited &&
           !ready.unreadable &&
           !Object.values(ready.omitted).some(Boolean) ? (
-            <p className="host-sensors-empty">This host exposes no temperature sensors, fans or GPUs.</p>
+            <p part="empty" className="host-sensors-empty">
+              This host exposes no temperature sensors, fans or GPUs.
+            </p>
           ) : (
             <div className="host-sensor-groups">
-              <section aria-labelledby="host-temperatures-title">
-                <h3 id="host-temperatures-title">Temperatures</h3>
+              <section part="section" aria-labelledby="host-temperatures-title">
+                <h3 part="section.title" id="host-temperatures-title">
+                  Temperatures
+                </h3>
                 <div className="host-sensor-list">
                   {ready.temperatures.map((sensor) => {
                     const critical = highTemperature(sensor);
                     const limit = temperatureLimit(sensor);
                     return (
-                      <article className="host-sensor-card" key={sensor.id} data-sensor-id={sensor.id}>
-                        <h4>{sensor.label}</h4>
+                      <article part="card" className="host-sensor-card" key={sensor.id} data-sensor-id={sensor.id}>
+                        <h4 part="card.title">{sensor.label}</h4>
                         <p className="host-sensor-chip">{sensor.chip}</p>
-                        <strong className="host-sensor-reading" data-status={sensor.status} data-warning={critical || sensor.status === 'fault'}>
+                        <strong
+                          part="status"
+                          {...(critical || sensor.status === 'fault' ? { 'data-level': 'error' } : undefined)}
+                          className="host-sensor-reading"
+                          data-status={sensor.status}
+                          data-warning={critical || sensor.status === 'fault'}
+                        >
                           {sensor.celsius === null ? sensorState[sensor.status] || 'Unavailable' : temperature(sensor.celsius)}
                         </strong>
                         {limit !== null ? (
@@ -121,48 +135,74 @@ export const HostSensorsView = memo(function HostSensorsView() {
                     );
                   })}
                 </div>
-                {ready.temperatures.length ? null : <p className="host-sensor-empty">No temperature readings returned.</p>}
+                {ready.temperatures.length ? null : (
+                  <p part="empty" className="host-sensor-empty">
+                    No temperature readings returned.
+                  </p>
+                )}
                 <SensorCoverage omitted={ready.omitted.temperatures} unavailable={ready.unavailable.includes('temperatures')} />
               </section>
-              <section aria-labelledby="host-fans-title">
-                <h3 id="host-fans-title">Fans</h3>
+              <section part="section" aria-labelledby="host-fans-title">
+                <h3 part="section.title" id="host-fans-title">
+                  Fans
+                </h3>
                 <div className="host-sensor-list">
                   {ready.fans.map((sensor) => (
-                    <article className="host-sensor-card" key={sensor.id} data-sensor-id={sensor.id}>
-                      <h4>{sensor.label}</h4>
+                    <article part="card" className="host-sensor-card" key={sensor.id} data-sensor-id={sensor.id}>
+                      <h4 part="card.title">{sensor.label}</h4>
                       <p className="host-sensor-chip">{sensor.chip}</p>
-                      <strong className="host-sensor-reading" data-status={sensor.status} data-warning={sensor.status === 'fault'}>
+                      <strong
+                        part="status"
+                        {...(sensor.status === 'fault' ? { 'data-level': 'error' } : undefined)}
+                        className="host-sensor-reading"
+                        data-status={sensor.status}
+                        data-warning={sensor.status === 'fault'}
+                      >
                         {sensor.rpm === null ? sensorState[sensor.status] || 'Unavailable' : `${sensor.rpm.toLocaleString()} RPM`}
                       </strong>
                     </article>
                   ))}
                 </div>
-                {ready.fans.length ? null : <p className="host-sensor-empty">No fan readings returned.</p>}
+                {ready.fans.length ? null : (
+                  <p part="empty" className="host-sensor-empty">
+                    No fan readings returned.
+                  </p>
+                )}
                 <SensorCoverage omitted={ready.omitted.fans} unavailable={ready.unavailable.includes('fans')} />
               </section>
-              <section aria-labelledby="host-gpus-title">
-                <h3 id="host-gpus-title">GPUs</h3>
+              <section part="section" aria-labelledby="host-gpus-title">
+                <h3 part="section.title" id="host-gpus-title">
+                  GPUs
+                </h3>
                 <div className="host-sensor-list">
                   {ready.gpus.map((gpu) => (
-                    <article className="host-sensor-card" key={gpu.id} data-sensor-id={gpu.id}>
-                      <h4>{gpu.label}</h4>
+                    <article part="card" className="host-sensor-card" key={gpu.id} data-sensor-id={gpu.id}>
+                      <h4 part="card.title">{gpu.label}</h4>
                       <p className="host-sensor-chip" data-fallback={!gpu.vendor && !gpu.driver}>
                         {[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}
                       </p>
                       <GpuFacts gpu={gpu} />
-                      {gpu.note ? <p className="host-sensor-threshold">{gpu.note}</p> : null}
+                      {gpu.note ? (
+                        <p part="notice" className="host-sensor-threshold">
+                          {gpu.note}
+                        </p>
+                      ) : null}
                     </article>
                   ))}
                 </div>
-                {ready.gpus.length ? null : <p className="host-sensor-empty">No GPUs reported.</p>}
+                {ready.gpus.length ? null : (
+                  <p part="empty" className="host-sensor-empty">
+                    No GPUs reported.
+                  </p>
+                )}
                 <SensorCoverage omitted={ready.omitted.gpus} unavailable={ready.unavailable.includes('gpus')} />
               </section>
             </div>
           )}
         </>
       ) : null}
-      <details className="host-sensors-about">
-        <summary>
+      <details part="section" className="host-sensors-about">
+        <summary part="section.title">
           <DisclosureIndicator size={16} />
           <span>About these readings</span>
         </summary>

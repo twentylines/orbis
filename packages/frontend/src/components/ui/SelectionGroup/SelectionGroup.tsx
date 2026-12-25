@@ -42,6 +42,7 @@ export function SelectionGroup({ as = 'div', className, children, ...props }: HT
     </>
   );
   const attributes = {
+    ...(props.role === 'tablist' ? { part: 'tab.list' } : undefined),
     ...props,
     className: clsx('orbis-selection-group', className),
     ref: (element: HTMLElement | null) => {

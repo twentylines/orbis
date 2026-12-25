@@ -1,16 +1,19 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_NAME } from '@/common/constants';
+import { FORWARD_AUTH_COOKIE_NAME, INTERNAL_FORWARD_AUTH_URL, SESSION_COOKIE_NAME } from '@/common/constants';
 import { Test } from '@nestjs/testing';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { ArkValidationPipe } from 'nestjs-arktype';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
+import { forwardAuthProblem } from '../external-forward-auth';
 import { issueBrowserSession } from '../browser-session';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
@@ -101,6 +104,7 @@ describe('AuthController reset-password security', () => {
     cache.getByPrefix.mockReset();
     platformAccess.privateAppRoute.mockReset();
     config.get.mockReset();
+    config.get.mockReturnValue({ forwardAuthUrl: INTERNAL_FORWARD_AUTH_URL } as never);
   });
 
   it('issues negotiated dashboard authorization without setting a live session cookie', async () => {
@@ -430,5 +434,37 @@ describe('AuthController reset-password security', () => {
     route.requiresSignIn = true;
     const response = await verify('/albums').expect(302);
     expect(response.headers.location).toContain(`${dashboardOrigin}/login?`);
+  });
+
+  it('asks another sign-in service about visitors, and only Orbis itself where that service cannot sign anybody in', async () => {
+    const decide = vi.fn<http.RequestListener>((_, res) => void res.writeHead(403).end());
+    const service = http.createServer(decide);
+    await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(service.address() as AddressInfo).port}/verify`;
+    config.get.mockReturnValue({ forwardAuthUrl: url } as never);
+    const route = { appOrigin: '', dashboardOrigin: 'https://orbis.example-tailnet.ts.net', urn: 'photos:store', requiresSignIn: true };
+    platformAccess.privateAppRoute.mockImplementation(async (origin) => (origin.includes('unknown') ? null : { ...route, appOrigin: origin }));
+    const verify = (host: string) =>
+      request(app.getHttpServer())
+        .get('/auth/traefik')
+        .set({ 'X-Forwarded-Uri': '/', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host })
+        .set('Cookie', `${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`);
+    for (const host of ['photos.example.com', 'photos.orbis.lan']) await verify(host).expect(403);
+    expect(decide).toHaveBeenCalledTimes(2);
+    for (const host of ['photos.example-tailnet.ts.net', 'orbis.example-tailnet.ts.net:21001']) {
+      const { headers } = await verify(host).expect(302);
+      expect(headers.location).toContain('https://orbis.example-tailnet.ts.net/login?');
+    }
+    await verify('unknown.example-tailnet.ts.net').expect(401);
+    expect(decide).toHaveBeenCalledTimes(2);
+
+    const own = 'orbis.example-tailnet.ts.net:21001';
+    vi.stubGlobal('fetch', async () => new Response(null, { status: (await verify(own)).status }));
+    try {
+      expect(await forwardAuthProblem(`https://${own}/`, 'example.com')).toContain('leads back to Orbis');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    service.close();
   });
 });

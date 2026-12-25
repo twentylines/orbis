@@ -15,12 +15,15 @@ import { AppTabIndicator } from '@/desktop/app-tab-indicator';
 import { useAppContext } from '@/context/app-context';
 import { useTasks, taskIsActive, taskLabels, taskStates } from '@/desktop/tasks';
 import { IconApps, IconGripVertical, IconTrash, IconSettings, IconDownload, IconPencil, IconCheck } from '@tabler/icons-react';
+import { maximumPlacements } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import './dashboard.css';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterApps, ClusterOverview } from '@/desktop/cluster-views';
+import { ClusterHome } from '@/desktop/cluster-views';
+import { HomeAppTile } from '@/desktop/home-app-tile';
+import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 
 import { homeApps } from '@/desktop/workspace-apps';
 import { useWorkspaceSortable } from '@/desktop/workspace-sortable';
@@ -35,23 +38,19 @@ import { HomeAttention } from '../components/home-attention';
 import { HomeGreeting } from './home-greeting';
 import './home-heading.css';
 import { HomeApplicationsHeading } from './home-applications-heading';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
+import { type HomeItem, homeCards, homeItem, homeOrder, isHomeCard, newPlacement } from '@/modules/widgets/home-cards';
+import { useWidgetPlace } from '@/modules/widgets/widget-data';
+import { Widget } from '@/modules/widgets/widget-view';
 
-const labels: Record<WidgetId, string> = {
-  applications: 'Applications',
-  activity: 'System status',
-  storage: 'Recent operations',
-  attention: 'Needs attention',
-};
+const widgetLibrary = createLazy(
+  () => import('@/modules/widgets/widget-library'),
+  ({ WidgetLibrary }) => WidgetLibrary,
+);
 
 export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local))
-    return (
-      <div className="cluster-home" data-startup-ready="true">
-        <ClusterOverview />
-        <ClusterApps compact />
-      </div>
-    );
+  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterHome />;
   return <LocalDashboard focusOnMount={focusOnMount} />;
 }
 
@@ -132,23 +131,37 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const [saveRequested, setSaveRequested] = useState(false);
   const { preferences, update, syncState } = useDesktopPreferences();
   const { workspace } = preferences;
+  const home = useWidgetPlace('home');
+  const placedWidgets = new Map(home.placed.map((placed) => [homeItem(placed), placed]));
+  const [addingWidget, setAddingWidget] = useState(false);
+  const [addedWidget, setAddedWidget] = useState<HomeItem>();
+  const libraryOpened = useOpenedOnce(addingWidget);
+  const addedIsPlaced = addedWidget !== undefined && placedWidgets.has(addedWidget);
+  useEffect(() => {
+    if (!addedIsPlaced) return;
+    workspaceElement.current?.querySelector(`[data-sortable-id="${addedWidget}"]`)?.scrollIntoView({ block: 'center' });
+    setAddedWidget(undefined);
+  }, [addedIsPlaced, addedWidget]);
   const statusVisible = !workspace.hidden.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
   const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health', true, containerHealthView);
   const tasks = useTasks();
 
-  const { installed, visibleInstalled, running, attentionApps } = useMemo(() => {
+  const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
+  const pairedLists = useClusterApps(usePairedServers(), { needed: pairedPins || editing });
+  const pairedApps = new Map(pairedLists.flatMap(({ apps }) => apps).map((app) => [app.key, app]));
+
+  const { installed, running, attentionApps } = useMemo(() => {
     const installed = apps.data?.installed.filter(({ info }) => info.available) ?? [];
     return {
       installed,
-      visibleInstalled: homeApps(installed, workspace.pinnedApps, workspace.showAllApps),
       running: installed.filter(({ app }) => app.status === 'running').length,
       attentionApps: installed.filter(
         ({ app, metadata }) =>
           app.status === 'stopped' || (Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion),
       ),
     };
-  }, [apps.data, workspace.pinnedApps, workspace.showAllApps]);
+  }, [apps.data]);
   const usedHome = (apps.data?.installed.length ?? 0) > 0 || (tasks.data?.tasks.length ?? 0) > 0;
   const checkingFirstHome = apps.data?.installed.length === 0 && !hasStarted && !usedHome && tasks.isPending;
   useEffect(() => {
@@ -180,10 +193,11 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
       )?.focus({ preventScroll: true });
     });
   };
-  const hideWidget = (id: WidgetId) => {
+  const hideWidget = (id: HomeItem) => {
     const position = orderedWidgets.indexOf(id);
     const next = orderedWidgets[position + 1] ?? orderedWidgets[position - 1] ?? orderedWidgets[0];
-    saveWorkspace({ ...workspace, hidden: [...workspace.hidden, id] });
+    if (isHomeCard(id)) saveWorkspace({ ...workspace, hidden: [...workspace.hidden, id] });
+    else if (home.ready) home.save.mutate({ ...home.content, widgets: home.content.widgets.filter((placed) => homeItem(placed) !== id) });
     requestAnimationFrame(() => {
       const target = next
         ? workspaceElement.current?.querySelector<HTMLButtonElement>(`.workspace-widget[data-sortable-id="${next}"] .workspace-drag-grip`)
@@ -194,11 +208,14 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     });
   };
 
-  const movableWidgets = workspace.order.filter((id) => !workspace.hidden.includes(id) && (!roomy || id !== 'activity'));
+  const movableCards = workspace.order.filter((id) => !workspace.hidden.includes(id) && (!roomy || id !== 'activity'));
+  const movableWidgets = homeOrder(movableCards, home.content.widgets, home.content.order);
   const widgetSort = useWorkspaceSortable(
     movableWidgets,
     (order, moved) => {
-      if (movableWidgets.includes(moved)) saveWorkspace({ ...workspace, order: mergeWorkspaceOrder(workspace.order, movableWidgets, order) });
+      if (!movableWidgets.includes(moved)) return;
+      saveWorkspace({ ...workspace, order: mergeWorkspaceOrder(workspace.order, movableCards, order.filter(isHomeCard)) });
+      if (home.ready && home.content.widgets.length) home.save.mutate({ ...home.content, order });
     },
     editing,
     'swap',
@@ -206,9 +223,15 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const orderedWidgets = mergeWorkspaceOrder(movableWidgets, movableWidgets, widgetSort.order);
   const mainWidgets = orderedWidgets.filter((id) => id !== 'activity');
   const pinned = new Set(workspace.pinnedApps);
-  const visiblePinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [info.urn] : []));
-  const unpinnedIds = visibleInstalled.flatMap(({ info }) => (pinned.has(info.urn) ? [] : [info.urn]));
-  const visibleAppById = new Map(visibleInstalled.map((entry) => [entry.info.urn, entry]));
+  // Apps of paired servers appear on this Home only when they are pinned.
+  const homeIds = homeApps(
+    [...installed.map(({ info }) => info.urn), ...[...pairedApps.keys()].filter((key) => pinned.has(key))].map((urn) => ({ info: { urn } })),
+    workspace.pinnedApps,
+    workspace.showAllApps,
+  ).map(({ info }) => info.urn);
+  const visiblePinnedIds = homeIds.filter((urn) => pinned.has(urn));
+  const unpinnedIds = homeIds.filter((urn) => !pinned.has(urn));
+  const installedById = new Map(installed.map((entry) => [entry.info.urn, entry]));
   const appSort = useWorkspaceSortable(
     visiblePinnedIds,
     (ordered) => saveWorkspace({ ...workspace, pinnedApps: [...ordered, ...workspace.pinnedApps.filter((urn) => !ordered.includes(urn))] }),
@@ -223,13 +246,14 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     };
   }, [editing]);
   useEffect(() => {
-    if (!saveRequested) return;
-    if (syncState === 'saved' || syncState === 'local') {
+    if (!saveRequested || home.save.isPending) return;
+    if (home.save.isError) setSaveRequested(false);
+    else if (syncState === 'saved' || syncState === 'local') {
       changeEditing(false);
       setSaveRequested(false);
       editToggle.current?.focus({ preventScroll: true });
     } else if (syncState === 'error') setSaveRequested(false);
-  }, [saveRequested, syncState, changeEditing]);
+  }, [saveRequested, syncState, changeEditing, home.save.isPending, home.save.isError]);
 
   const finishEditing = () => {
     if (saveRequested) return;
@@ -242,6 +266,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     }
     setSaveRequested(true);
     if (syncState === 'error') saveWorkspace({ ...workspace });
+    if (home.ready && home.save.isError) home.save.mutate(home.content);
   };
   const widgets: Record<WidgetId, ReactNode> = {
     applications: (
@@ -260,6 +285,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
               <ApplicationEditing
                 workspace={workspace}
                 apps={installed}
+                paired={pairedLists}
                 appsReady={apps.data !== undefined}
                 appsFailed={apps.isLoadingError}
                 search={appSearch}
@@ -293,7 +319,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             <span className="visually-hidden">Loading your workspace</span>
           </div>
         ) : null}
-        {apps.data && apps.data.installed.length === 0 && !hasStarted && !usedHome && tasks.isSuccess ? (
+        {homeIds.length ? null : apps.data && apps.data.installed.length === 0 && !hasStarted && !usedHome && tasks.isSuccess ? (
           <div className="workspace-get-started">
             <IconDownload size={44} stroke={1.5} aria-hidden="true" />
             <div>
@@ -312,7 +338,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             <Link to="/app-store">Open Store</Link>
           </div>
         ) : null}
-        {installed.length > 0 && !visibleInstalled.length ? (
+        {installed.length > 0 && !homeIds.length ? (
           <div className="workspace-message">
             <p>No pinned apps.</p>
             {editing ? null : (
@@ -329,11 +355,34 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
             )}
           </div>
         ) : null}
-        {visibleInstalled.length > 0 ? (
+        {homeIds.length > 0 ? (
           <section className="workspace-app-region" aria-label="Installed applications">
             <div className="workspace-app-list">
               {[...appSort.order, ...unpinnedIds].map((urn) => {
-                const entry = visibleAppById.get(urn);
+                const editBar = (name: string) =>
+                  pinned.has(urn) ? (
+                    <div className="workspace-edit-reveal workspace-app-edit-reveal" inert={!editing} aria-hidden={!editing}>
+                      <div className="workspace-edit-clip">
+                        <div className="workspace-app-editbar">
+                          <button className="workspace-drag-grip workspace-app-grip" type="button" {...appSort.gripProps(urn, name)}>
+                            <IconGripVertical size={18} aria-hidden="true" />
+                          </button>
+                          <button type="button" className="workspace-app-unpin" aria-label={`Unpin ${name}`} onClick={() => unpinApp(urn)}>
+                            <IconTrash size={18} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null;
+                const paired = pairedApps.get(urn);
+                if (paired)
+                  return (
+                    <div className="workspace-app-entry" key={urn} {...appSort.itemProps(urn)}>
+                      {editBar(`${paired.entry.info.name} on ${paired.server.name}`)}
+                      <HomeAppTile app={paired} serverName={paired.server.name} editing={editing} />
+                    </div>
+                  );
+                const entry = installedById.get(urn);
                 if (!entry) return null;
                 const { app, info, metadata } = entry;
                 const [appId, storeId] = info.urn.split(':');
@@ -349,25 +398,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
                 );
                 return (
                   <div className="workspace-app-entry" key={info.urn} {...(pinned.has(urn) ? appSort.itemProps(urn) : {})}>
-                    {pinned.has(urn) ? (
-                      <div className="workspace-edit-reveal workspace-app-edit-reveal" inert={!editing} aria-hidden={!editing}>
-                        <div className="workspace-edit-clip">
-                          <div className="workspace-app-editbar">
-                            <button className="workspace-drag-grip workspace-app-grip" type="button" {...appSort.gripProps(info.urn, info.name)}>
-                              <IconGripVertical size={18} aria-hidden="true" />
-                            </button>
-                            <button
-                              type="button"
-                              className="workspace-app-unpin"
-                              aria-label={`Unpin ${info.name}`}
-                              onClick={() => unpinApp(info.urn)}
-                            >
-                              <IconTrash size={18} aria-hidden="true" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ) : null}
+                    {editBar(info.name)}
                     <Link
                       draggable={false}
                       tabIndex={editing ? -1 : undefined}
@@ -493,35 +524,62 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         layout: layout.widgets.applications ? { ...defaultWorkspaceLayout, widgets: { applications: layout.widgets.applications } } : undefined,
       },
     });
+    if (home.ready && home.content.order) home.save.mutate({ widgets: home.content.widgets });
   };
-  const renderWidget = (id: WidgetId) => (
-    <div
-      className={`workspace-widget workspace-widget-${id}`}
-      key={id}
-      style={
-        {
-          ...(id !== 'applications' && layout.widgets[id] ? { '--workspace-widget-height': `${layout.widgets[id]?.height}px` } : {}),
-        } as CSSProperties
-      }
-      data-workspace-slot={workspace.order.indexOf(id)}
-      {...(movableWidgets.includes(id) ? widgetSort.itemProps(id) : {})}
-    >
-      <div className="workspace-widget-editbar" inert={!editing} aria-hidden={!editing}>
-        {movableWidgets.includes(id) ? (
-          <button className="workspace-drag-grip" type="button" {...widgetSort.gripProps(id, labels[id])}>
-            <IconGripVertical size={18} aria-hidden="true" />
+  const frameOf = (id: HomeItem) => {
+    if (isHomeCard(id))
+      return {
+        label: homeCards[id].label,
+        remove: `Hide ${homeCards[id].label}`,
+        body: widgets[id],
+        props: {
+          className: `workspace-widget workspace-widget-${id}`,
+          style: {
+            ...(id !== 'applications' && layout.widgets[id] ? { '--workspace-widget-height': `${layout.widgets[id]?.height}px` } : {}),
+          } as CSSProperties,
+          'data-workspace-slot': workspace.order.indexOf(id),
+        },
+      };
+    const placed = placedWidgets.get(id);
+    const label = placed?.name ?? 'widget';
+    return {
+      label,
+      remove: `Remove ${label}`,
+      body: placed ? (
+        <section className="widget-card">
+          <Widget id={placed.widget} size={placed.size} />
+        </section>
+      ) : null,
+      props: { className: 'workspace-widget workspace-widget-placed', 'data-widget-size': placed?.size },
+    };
+  };
+  const renderWidget = (id: HomeItem) => {
+    const { label, remove, body, props } = frameOf(id);
+    return (
+      <div key={id} {...props} {...(movableWidgets.includes(id) ? widgetSort.itemProps(id) : {})}>
+        <div className="workspace-widget-editbar" inert={!editing} aria-hidden={!editing}>
+          {movableWidgets.includes(id) ? (
+            <button className="workspace-drag-grip" type="button" {...widgetSort.gripProps(id, label)}>
+              <IconGripVertical size={18} aria-hidden="true" />
+            </button>
+          ) : null}
+          <button
+            className="workspace-widget-hide"
+            type="button"
+            aria-label={remove}
+            disabled={!isHomeCard(id) && !home.ready}
+            onClick={() => hideWidget(id)}
+          >
+            <IconTrash size={17} aria-hidden="true" />
           </button>
-        ) : null}
-        <button className="workspace-widget-hide" type="button" aria-label={`Hide ${labels[id]}`} onClick={() => hideWidget(id)}>
-          <IconTrash size={17} aria-hidden="true" />
-        </button>
+        </div>
+        <div className="workspace-widget-content">
+          <div className="workspace-widget-material" aria-hidden="true" />
+          {body}
+        </div>
       </div>
-      <div className="workspace-widget-content">
-        <div className="workspace-widget-material" aria-hidden="true" />
-        {widgets[id]}
-      </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div
@@ -534,7 +592,9 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
       <div className="workspace-heading">
         <HomeGreeting headingRef={heading} focusable={focusOnMount} />
         <div className="workspace-actions">
-          {editing ? <DashboardEditing workspace={workspace} save={saveWorkspace} reset={resetLayout} /> : null}
+          {editing ? (
+            <DashboardEditing workspace={workspace} save={saveWorkspace} reset={resetLayout} addWidget={() => setAddingWidget(true)} />
+          ) : null}
           <div className="workspace-edit-controls">
             <button
               type="button"
@@ -560,6 +620,32 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         </p>
       ) : null}
 
+      {home.save.error ? (
+        <p className="workspace-editor-sync" role="alert">
+          Your widgets could not be saved. {home.save.error.message}
+        </p>
+      ) : editing && home.problem ? (
+        <p className="workspace-editor-sync" role="alert">
+          Your widgets cannot be changed now. {home.problem.message}
+        </p>
+      ) : null}
+      {libraryOpened ? (
+        <Suspense>
+          <widgetLibrary.Component
+            open={addingWidget}
+            place="home"
+            canAdd={home.ready && home.content.widgets.length < maximumPlacements}
+            onAdd={(widget, size) => {
+              const added = newPlacement(widget, size);
+              home.save.mutate({ ...home.content, widgets: [...home.content.widgets, added] });
+              setAddingWidget(false);
+              setAddedWidget(homeItem(added));
+            }}
+            onClose={() => setAddingWidget(false)}
+          />
+        </Suspense>
+      ) : null}
+
       <span className="visually-hidden" id="workspace-move-help">
         Press Space to pick up, arrows to move, Enter to drop, or Escape to cancel.
       </span>
@@ -579,7 +665,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         ) : (
           orderedWidgets.map(renderWidget)
         )}
-        {workspace.hidden.length === workspace.order.length ? (
+        {workspace.hidden.length === workspace.order.length && !home.content.widgets.length ? (
           <div className="workspace-all-hidden">
             <strong>All widgets are hidden</strong>
             <p>Show widgets in Edit workspace.</p>

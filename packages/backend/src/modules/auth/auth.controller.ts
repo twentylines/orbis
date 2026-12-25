@@ -3,6 +3,7 @@ import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
 import { FORWARD_AUTH_COOKIE_NAME, SESSION_COOKIE_MAX_AGE, SESSION_COOKIE_NAME } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { CacheService } from '@/core/cache/cache.service';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import {
   BadRequestException,
@@ -30,6 +31,7 @@ import {
   BROWSER_SESSION_TRANSPORT_HEADER,
   readForwardAuthAccount,
 } from './browser-session';
+import { askForwardAuth, isBeingChecked, isExternalForwardAuth } from './external-forward-auth';
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
@@ -81,6 +83,7 @@ export class AuthController {
     private readonly logger: LoggerService,
     private readonly cache: CacheService,
     private readonly passkeys: PasskeyService,
+    private readonly config: ConfigurationService,
     @Optional() private readonly platformAccess?: PlatformAccessService,
   ) {}
 
@@ -443,6 +446,10 @@ export class AuthController {
       redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);
       return res.status(302).redirect(redirectUrl.toString());
     }
+    const { forwardAuthUrl } = this.config.get('userSettings');
+    // A browser never sends the cookie of another sign-in service to a Tailscale name, so Orbis decides there itself.
+    if (tailnet && isBeingChecked(target.host)) return res.status(508).send();
+    if (!tailnet && isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
     if (req.user && req.authMethod === 'forward-auth') {
       if (!privateRoute) return res.status(200).send();
       const cookie = req.cookies[FORWARD_AUTH_COOKIE_NAME];

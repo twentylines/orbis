@@ -56,12 +56,14 @@ export class ResetState {
     const targets = [
       ...users.flatMap((id) => [
         ...['desktop', 'onboarding', 'theme-settings'].map((scope) => path.join(state, scope, `${id}.json`)),
+        path.join(state, 'widgets', 'places', `${id}.json`),
         path.join(state, 'theme-packs', String(id)),
         path.join(state, 'wallpapers', `${id}.image`),
         path.join(state, 'wallpapers', `${id}.image.saved`),
       ]),
+      path.join(state, 'themes'),
       path.join(this.dataDir, '.orbis-onboarding-origin.json'),
-      ...(accounts === 'remove' ? [path.join(state, 'password-change-request'), path.join(state, 'agent-keys.json')] : []),
+      ...(accounts === 'remove' ? ['password-change-request', 'agent-keys.json', 'widgets'].map((name) => path.join(state, name)) : []),
     ];
     for (const target of targets) await fs.rm(target, { recursive: true, force: true });
   }

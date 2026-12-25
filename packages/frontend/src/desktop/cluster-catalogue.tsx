@@ -1,15 +1,17 @@
+import { pairedIconUrl } from './cluster-data';
 import { useEffect, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
+import { storeLabel, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
 import { clusterRequest, type ClusterServer } from './cluster';
 import { ClusterInstallDialog } from './cluster-install';
 import { useWindowVisible } from './window-visibility';
 import './cluster-catalogue.css';
 
-type CatalogueApp = { urn: string; name: string; short_desc: string; categories: string[] };
+type CatalogueApp = { urn: string; name: string; short_desc: string; categories: string[]; sources?: AppSourceEntry[]; store?: string };
 type Catalogue = { data: CatalogueApp[]; nextCursor: string | null; total: number };
 
 export function ClusterCatalogue({ server }: { server: ClusterServer }) {
@@ -63,13 +65,13 @@ export function ClusterCatalogue({ server }: { server: ClusterServer }) {
               onClick={() => setSelected(app)}
               aria-label={`Install ${app.name} on ${server.name}`}
             >
-              <AppLogo size={48} url={`/api/cluster/servers/${encodeURIComponent(server.id)}/icon?urn=${encodeURIComponent(app.urn)}`} />
+              <AppLogo size={48} url={pairedIconUrl(server, app.urn)} />
               <span>
                 <strong>
                   <WrapWords text={app.name} />
                 </strong>
                 <span>
-                  <WrapWords text={app.short_desc} />
+                  <WrapWords text={app.store ? `${storeLabel(app.store)} · ${app.short_desc}` : app.short_desc} />
                 </span>
               </span>
             </button>
@@ -84,6 +86,7 @@ export function ClusterCatalogue({ server }: { server: ClusterServer }) {
         <ClusterInstallDialog
           key={`${server.id}:${selected.urn}`}
           urn={selected.urn}
+          sources={selected.sources}
           name={selected.name}
           serverId={server.id}
           isOpen
