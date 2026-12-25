@@ -1,6 +1,7 @@
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, ForbiddenException, Get, Header, Param, Patch, Req, UseGuards } from '@nestjs/common';
+import { AssistantService } from './modules/assistant/assistant.service';
+import { Optional, Body, Controller, ForbiddenException, Get, Header, Param, Patch, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AppContextDto, NetworkChangeDto, UpdatedSettingsDto, UserSettingsBody, UserContextDto } from './app.dto';
 import { AppService } from './app.service';
@@ -20,6 +21,7 @@ export class AppController {
     private readonly appsService: AppsService,
     private readonly marketplaceService: MarketplaceService,
     private readonly network: NetworkSettingsService,
+    @Optional() private readonly assistant?: AssistantService,
   ) {}
 
   @Get('/user-context')
@@ -53,7 +55,8 @@ export class AppController {
   async appContext(@Req() req: Request) {
     const version = this.appService.getVersion();
     const { userSettings } = this.configuration.getConfig();
-    const context = { version, userSettings, user: req.user as UserDto };
+    const assistantReady = req.user?.operator === true && req.authMethod === 'session' && (await this.assistant?.available().catch(() => false));
+    const context = { version, userSettings, user: req.user as UserDto, ...(assistantReady && { assistantReady }) };
 
     if (req.headers['x-orbis-context'] === 'desktop') {
       return AppContextDto.parse({ ...context, apps: [], updatesAvailable: 0 }, { reportOnly: true });

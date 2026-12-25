@@ -57,5 +57,6 @@ export function useConversation(id: string | null, open: boolean) {
     };
   }, [open, running, id, client, attempt]);
 
-  return { ...query, running, show };
+  const tracking = query.data?.messages.some((m) => m.parts.some((p) => p.type === 'action' && p.state === 'running'));
+  return { ...query, running: running || Boolean(tracking), show };
 }

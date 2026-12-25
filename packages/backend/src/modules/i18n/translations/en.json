@@ -408,7 +408,7 @@
   "SETTINGS_GENERAL_APP_DATA_CHECK": "Check",
   "SETTINGS_GENERAL_APP_DATA_FAILED": "{{app}} does not run. {{reason}}",
   "SETTINGS_GENERAL_APP_DATA_FAILED_RETRY": "Try again",
-  "SETTINGS_GENERAL_APP_DATA_MISSING": "The disk with the data of your apps is not there. It belongs at {{path}}. Connect it again, and your apps start by themselves.",
+  "SETTINGS_GENERAL_APP_DATA_MISSING": "The disk with the data of your apps is not there. It belongs at {{path}}. Check that it is connected, unlocked and mounted.",
   "SETTINGS_GENERAL_APP_DATA_MISSING_TEXT": "Your apps start with empty folders. The data on the missing disk stays there, but your apps do not use it again, even if you connect the disk later.",
   "SETTINGS_GENERAL_APP_DATA_MISSING_TITLE": "Go on without the disk?",
   "SETTINGS_GENERAL_APP_DATA_MOVE": "Move",

@@ -1,0 +1,599 @@
+import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconSearch, IconTrash } from '@tabler/icons-react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { isComposingInput } from '@/lib/keyboard-input';
+import { AskChat } from '@/modules/ask/ask-chat';
+import { AskDoing } from '@/modules/ask/ask-doing';
+import { AskList } from '@/modules/ask/ask-list';
+import { AskMark } from '@/modules/ask/ask-mark';
+import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
+import { AskRing } from '@/modules/ask/ask-ring';
+import { useAsk } from '@/modules/ask/use-ask';
+import '@/modules/ask/ask.css';
+import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
+import type { AskWish } from './ask-bar';
+import './ask-bar.css';
+import { prefersReducedMotion } from './motion-setting';
+import { clamp, frameSeconds, mix, Spring } from './spring';
+
+const gap = 8;
+type Place = {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  radius: number;
+  /** The room for the panel, down to the bottom menu or the keyboard. */
+  room: number;
+  /** The small field at rest, measured from the edges of the bar. */
+  field: { left: number; right: number; top: number; height: number; radius: number; icon: number; label: number | null };
+  /** The mark of Orbis at rest. A bar without one shows it only while it is open. */
+  mark: { left: number; size: number; seen: boolean };
+};
+
+type Aside = { style: CSSStyleDeclaration; side: -1 | 0 | 1 };
+/** What the bar holds steps aside, each side with its own edge of the growing field. The glass in the middle stretches. */
+const asideIn = (bar: HTMLElement) =>
+  (
+    [
+      [':scope > .desktop-brand > :not(.orbis-logo), :scope > .desktop-current', -1],
+      [':scope > .desktop-system-material', 0],
+      ['.desktop-system-actions > :not(.desktop-toolbar-action), .desktop-toolbar-content > *', 1],
+    ] as const
+  ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
+
+function measure(trigger: HTMLElement): Place | null {
+  const bar = trigger.closest<HTMLElement>('.desktop-system-bar');
+  if (!bar) return null;
+  const box = bar.getBoundingClientRect();
+  const field = trigger.getBoundingClientRect();
+  const icon = trigger.querySelector('svg')?.getBoundingClientRect();
+  const label = trigger.querySelector('span')?.getBoundingClientRect();
+  const logo = bar.querySelector('.desktop-brand .orbis-logo')?.getBoundingClientRect();
+  const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
+  const view = window.visualViewport;
+  const floor = Math.min(
+    dock && dock.height > 0 && dock.top > window.innerHeight / 2 ? dock.top : window.innerHeight,
+    view ? view.offsetTop + view.height : window.innerHeight,
+  );
+  const seen = Boolean(logo?.width);
+  return {
+    left: box.left,
+    top: box.top,
+    width: box.width,
+    height: box.height,
+    radius: Number.parseFloat(getComputedStyle(bar).borderTopLeftRadius) || 18,
+    room: Math.max(120, floor - box.bottom - gap * 2),
+    field: {
+      left: field.left - box.left,
+      right: box.right - field.right,
+      top: field.top - box.top,
+      height: field.height,
+      radius: Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 11,
+      icon: icon ? icon.left - box.left : field.left - box.left + 10,
+      label: label?.width ? label.left - box.left : null,
+    },
+    mark: { left: seen && logo ? logo.left - box.left : 15, size: 28, seen },
+  };
+}
+
+function Letters({ text }: { text: string }) {
+  const letters = [...text].slice(0, 90);
+  return (
+    <span className="ask-letters" aria-hidden="true">
+      {letters.map((letter, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: The letters of a sent question never change.
+        <span key={index} style={{ animationDelay: `${Math.round(index * Math.min(7, 220 / letters.length))}ms` }}>
+          {letter}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+export function AskBarLayer({
+  trigger,
+  wish,
+  early,
+  open,
+  onClose,
+}: {
+  trigger: RefObject<HTMLButtonElement | null>;
+  wish: AskWish;
+  /** What was typed while this was still loading. */
+  early: RefObject<string>;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const id = useId();
+  const [shown, setShown] = useState(false);
+  const [place, setPlace] = useState<Place | null>(null);
+  const [picking, setPicking] = useState<'open' | 'closing' | false>(false);
+  const [byKey, setByKey] = useState(false);
+  const layer = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const dim = useRef<HTMLDivElement>(null);
+  const whole = useRef<HTMLElement>(null);
+  const aside = useRef<Aside[]>([]);
+  const panel = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const pick = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const follow = useRef(true);
+  const [reduced] = useState(prefersReducedMotion);
+  const ask = useAsk({ open: open && shown, scope: wish.scope, reduced, onLeave: onClose });
+  const current = useRef({ ask, open, place });
+  current.current = { ask, open, place };
+
+  const springs = useRef<{ left: Spring; right: Spring; height: Spring; frame: number; last: number }>(null);
+  springs.current ??= { left: new Spring(0, 430, 29), right: new Spring(0, 300, 25), height: new Spring(0, 430, 29), frame: 0, last: 0 };
+
+  const draw = useCallback(() => {
+    const motion = springs.current;
+    const { place: at, open: wanted } = current.current;
+    const element = layer.current;
+    if (!motion || !at || !element) return;
+    // Opening may overshoot by a few pixels, closing ends flat.
+    const left = Math.max(0, motion.left.value);
+    const right = Math.max(0, motion.right.value);
+    const over = wanted ? 1 + (Math.max(0, left - 1) + Math.max(0, right - 1)) * 0.12 : 1;
+    const { field: from } = at;
+    const pixels = (value: number) => `${value.toFixed(2)}px`;
+    // Only what moves gets the values. On the whole layer they would restyle every row in every frame.
+    if (dim.current) dim.current.style.opacity = String(clamp(left));
+    const style = whole.current?.style;
+    if (!style) return;
+    style.setProperty('--ask-left', left.toFixed(4));
+    style.scale = `${over.toFixed(5)} 1`;
+    style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
+    style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
+    style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
+    style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
+    for (const { style: item, side } of aside.current) {
+      if (!side) {
+        item.scale = `${over.toFixed(5)} 1`;
+        continue;
+      }
+      const gone = side < 0 ? left : right;
+      item.opacity = clamp(1 - gone * 2.6).toFixed(3);
+      item.translate = `${(gone * side * 46).toFixed(2)}px`;
+    }
+    if (panel.current) {
+      const height = Math.max(0, motion.height.value);
+      panel.current.style.height = pixels(height);
+      panel.current.style.opacity = String(clamp(height / 18));
+      panel.current.style.visibility = height < 0.5 ? 'hidden' : 'visible';
+    }
+  }, []);
+
+  const settle = useCallback(() => {
+    if (current.current.open) return;
+    const bar = trigger.current?.closest<HTMLElement>('.desktop-system-bar');
+    if (bar) {
+      bar.removeAttribute('data-ask');
+      bar.inert = false;
+      for (const { style } of aside.current) for (const name of ['opacity', 'translate', 'scale']) style.removeProperty(name);
+      aside.current = [];
+    }
+    const { activeElement } = document;
+    const inside = !activeElement || activeElement === document.body || layer.current?.contains(activeElement);
+    setShown(false);
+    setPicking(false);
+    current.current.ask.closed();
+    if (!inside) return;
+    const back = returnTo.current;
+    (back?.isConnected && !back.closest('[inert], [hidden]') ? back : trigger.current)?.focus({ preventScroll: true });
+  }, [trigger]);
+
+  const wake = useCallback(() => {
+    const motion = springs.current;
+    if (!motion || motion.frame) return;
+    motion.last = performance.now();
+    const tick = (now: number) => {
+      const seconds = frameSeconds(now, motion.last);
+      motion.last = now;
+      const still = prefersReducedMotion();
+      let busy = false;
+      for (const spring of [motion.left, motion.right, motion.height]) busy = spring.step(seconds, still) || busy;
+      draw();
+      const flat = !current.current.open && motion.left.value < 0.004 && motion.right.value < 0.004 && motion.height.value < 0.5;
+      motion.frame = busy && !flat ? requestAnimationFrame(tick) : 0;
+      if (!motion.frame && !current.current.open) {
+        for (const spring of [motion.left, motion.right, motion.height]) spring.snap(0);
+        settle();
+      }
+    };
+    motion.frame = requestAnimationFrame(tick);
+  }, [draw, settle]);
+
+  /** Lets the panel be as high as what is in it, and keeps the end of a conversation in sight. */
+  const fit = useCallback(() => {
+    const motion = springs.current;
+    const { ask: now, open: wanted, place: at } = current.current;
+    if (!motion || !content.current) return;
+    const height = wanted && at && !now.flying ? Math.min(at.room, content.current.offsetHeight) : 0;
+    if (now.view === 'chat' && follow.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+    if (Math.abs(motion.height.target - height) < 0.5) return;
+    motion.height.target = height;
+    wake();
+  }, [wake]);
+
+  const { write } = ask;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each wish opens the bar once.
+  useLayoutEffect(() => {
+    if (!open || !trigger.current) return;
+    if (!shown) {
+      const active = document.activeElement;
+      returnTo.current = active instanceof HTMLElement && active !== document.body && !layer.current?.contains(active) ? active : null;
+      const at = measure(trigger.current);
+      if (!at) return;
+      setPlace(at);
+      setShown(true);
+      const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
+      if (bar) {
+        aside.current = asideIn(bar);
+        bar.setAttribute('data-ask', '');
+        bar.inert = true;
+      }
+    }
+    const text = wish.text || early.current;
+    early.current = '';
+    if (text) write(text);
+  }, [wish, open]);
+
+  useLayoutEffect(() => {
+    const motion = springs.current;
+    if (!shown || !motion) return;
+    if (open) {
+      draw();
+      input.current?.focus({ preventScroll: true });
+      motion.left.target = 1;
+      // The right edge sets off one frame later.
+      const later = requestAnimationFrame(() => {
+        motion.right.target = 1;
+        wake();
+      });
+      fit();
+      wake();
+      return () => cancelAnimationFrame(later);
+    }
+    input.current?.blur();
+    setPicking((now) => (now ? 'closing' : now));
+    for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
+    wake();
+  }, [open, shown, draw, fit, wake]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
+  useLayoutEffect(() => {
+    if (shown) fit();
+  }, [shown, ask.flying, ask.view, place, fit]);
+  useEffect(() => {
+    if (!shown || !content.current) return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(content.current);
+    const resize = () => {
+      const at = trigger.current && measure(trigger.current);
+      if (at) setPlace(at);
+      draw();
+    };
+    window.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('resize', resize);
+    window.visualViewport?.addEventListener('scroll', resize);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('resize', resize);
+      window.visualViewport?.removeEventListener('scroll', resize);
+    };
+  }, [shown, fit, draw, trigger]);
+  useEffect(
+    () => () => {
+      if (springs.current) cancelAnimationFrame(springs.current.frame);
+      const bar = document.querySelector<HTMLElement>('.desktop-system-bar[data-ask]');
+      if (!bar) return;
+      bar.removeAttribute('data-ask');
+      bar.inert = false;
+    },
+    [],
+  );
+
+  const away = useRef(onClose);
+  away.current = onClose;
+  useEffect(() => {
+    if (!open || !shown) return;
+    // The document hears a key before the window, where Escape would leave the page.
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || isComposingInput(event)) return;
+      if (event.target instanceof Element && event.target.closest('[role="dialog"]:not(.ask-models)')) return;
+      event.preventDefault();
+      const { ask: now } = current.current;
+      if (layer.current?.querySelector('.ask-models[data-open]')) {
+        setPicking('closing');
+        input.current?.focus({ preventScroll: true });
+      } else if (!((now.doing?.stage === 'asking' || now.deleting) && now.back())) away.current();
+    };
+    const still = (event: WheelEvent | TouchEvent) => {
+      if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
+      if (event.target instanceof Element && event.target.closest('.ask-scroll, .ask-model-list, [role="dialog"]:not(.ask-models)')) return;
+      event.preventDefault();
+    };
+    const options = { capture: true, passive: false };
+    document.addEventListener('keydown', dismiss);
+    window.addEventListener('wheel', still, options);
+    window.addEventListener('touchmove', still, options);
+    return () => {
+      document.removeEventListener('keydown', dismiss);
+      window.removeEventListener('wheel', still, true);
+      window.removeEventListener('touchmove', still, true);
+    };
+  }, [open, shown]);
+
+  const keys = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (isComposingInput(event.nativeEvent)) return;
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (event.repeat) return;
+      if (event.metaKey || event.ctrlKey) {
+        if (ask.ai) ask.askNow();
+      } else ask.enter();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (ask.view === 'chat') return;
+      event.preventDefault();
+      ask.move(event.key === 'ArrowDown' ? 1 : -1);
+    } else if (event.key === 'Backspace' && !event.currentTarget.value && !event.repeat && ask.view !== 'search') {
+      event.preventDefault();
+      ask.fresh();
+    }
+  };
+  useEffect(() => {
+    if (ask.view !== 'chat') document.getElementById(`${id}-rows-${ask.selected}`)?.scrollIntoView({ block: 'nearest' });
+  }, [ask.selected, ask.view, id]);
+
+  const removal = ask.removing ? (
+    <UninstallDialog anchor={trigger} menuItem={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} />
+  ) : null;
+  if (!shown || !place) return removal;
+
+  const listed = ask.view !== 'chat' && !ask.doing;
+  const models = picking !== false && ask.choice;
+  const problem = ask.view === 'chat' ? undefined : (ask.problem ?? (ask.usesAi ? ask.missing : undefined));
+  const { mark, field } = place;
+  const said = ask.doing
+    ? `${ask.doing.label}. ${ask.doing.detail}${ask.doing.stage === 'asking' ? `. Press Enter to ${ask.doing.yes.toLowerCase()}, Escape to go back.` : ''}`
+    : listed && ask.text.trim()
+      ? ask.rows.length
+        ? `${ask.rows.length} ${ask.rows.length === 1 ? 'result' : 'results'}. ${ask.rows[ask.selected]?.label ?? ''}`
+        : ask.empty
+      : ask.view === 'chat' && ask.lit
+        ? 'Orbis is working on an answer'
+        : '';
+  return createPortal(
+    // biome-ignore lint/a11y/noStaticElementInteractions: It only notices that the focus or a press went elsewhere.
+    <div
+      ref={layer}
+      className="ask-layer"
+      data-open={open || undefined}
+      data-ai={ask.ai || undefined}
+      data-local={(ask.text.trim() !== '' && !ask.usesAi) || undefined}
+      data-working={ask.lit || undefined}
+      style={
+        {
+          '--bar-left': `${place.left}px`,
+          '--bar-top': `${place.top}px`,
+          '--bar-width': `${place.width}px`,
+          '--bar-height': `${place.height}px`,
+          '--bar-round': `${place.radius}px`,
+          '--ask-room': `${place.room}px`,
+          '--mark-left': `${mark.left}px`,
+          '--mark-size': `${mark.size}px`,
+          '--field-icon': `${field.icon}px`,
+          '--field-label': `${field.label ?? 0}px`,
+        } as CSSProperties
+      }
+      onBlur={(event) => {
+        const next = event.relatedTarget;
+        if (!open || !(next instanceof Element) || layer.current?.contains(next) || next.closest('[role="dialog"], .orbis-notifications')) return;
+        onClose();
+      }}
+      onPointerDownCapture={(event) => {
+        if (picking === 'open' && event.target instanceof Element && !event.target.closest('.ask-models, .ask-pick')) setPicking('closing');
+      }}
+    >
+      <div
+        ref={dim}
+        className="ask-dim"
+        aria-hidden="true"
+        style={{
+          clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
+        }}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          onClose();
+        }}
+      />
+      <search ref={whole} className="ask-bar">
+        <span className="ask-glide" aria-hidden="true" />
+        <AskRing on={ask.lit && open} radius={place.radius} />
+        <span className="ask-rest" aria-hidden="true">
+          <IconSearch size={20} />
+          {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
+        </span>
+        <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
+          <AskMark size={mark.size} lit={ask.lit} />
+        </span>
+        <div className="ask-field">
+          <span className="ask-query">
+            <input
+              ref={input}
+              value={ask.text}
+              role="combobox"
+              aria-label={ask.ai ? 'Search or ask Orbis' : 'Search Orbis'}
+              aria-expanded={listed && ask.rows.length > 0}
+              aria-controls={`${id}-rows`}
+              aria-autocomplete="list"
+              data-focus-surface="parent"
+              aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
+              placeholder={
+                ask.working
+                  ? ''
+                  : ask.view === 'chat'
+                    ? 'Ask something else'
+                    : wish.scope === 'apps'
+                      ? 'Search apps'
+                      : ask.ai
+                        ? 'Search or ask Orbis'
+                        : 'Search'
+              }
+              maxLength={8000}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              enterKeyHint={ask.usesAi ? 'send' : 'go'}
+              onChange={(event) => ask.write(event.target.value)}
+              onKeyDown={keys}
+            />
+            {ask.flying ? <Letters text={ask.sent} /> : null}
+          </span>
+          {ask.ai && ask.choice ? (
+            <AskModelButton
+              choice={ask.choice}
+              open={picking === 'open'}
+              buttonRef={pick}
+              onOpen={(next, key) => {
+                setByKey(key);
+                setPicking(next ? 'open' : 'closing');
+              }}
+            />
+          ) : null}
+          {ask.ai ? (
+            ask.working && !ask.flying ? (
+              <button
+                type="button"
+                className="ask-go"
+                aria-label="Stop"
+                disabled={ask.stopping}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={ask.stop}
+              >
+                <IconPlayerStopFilled size={20} aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="ask-go"
+                aria-label="Ask Orbis"
+                data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
+                disabled={ask.flying}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={ask.askNow}
+              >
+                <IconArrowUp size={20} stroke={2.4} aria-hidden="true" />
+              </button>
+            )
+          ) : null}
+        </div>
+      </search>
+      <div ref={panel} className="ask-panel">
+        <div
+          ref={scroller}
+          className="ask-scroll"
+          onScroll={({ currentTarget }) => {
+            follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
+          }}
+        >
+          <div ref={content} className="ask-content">
+            {ask.view === 'chat' ? (
+              <div className="ask-tools">
+                <button type="button" aria-label="New question" onMouseDown={(event) => event.preventDefault()} onClick={ask.fresh}>
+                  <IconMessagePlus size={18} aria-hidden="true" />
+                </button>
+                {ask.hasEarlier ? (
+                  <button type="button" aria-label="Earlier questions" onMouseDown={(event) => event.preventDefault()} onClick={ask.earlier}>
+                    <IconHistory size={18} aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {ask.doing ? (
+              <AskDoing doing={ask.doing} onYes={ask.yes} onNo={ask.no} />
+            ) : ask.deleting ? (
+              <AskDoing
+                doing={{
+                  stage: 'asking',
+                  label: `Delete “${ask.deleting.title}”?`,
+                  detail: ask.deleteProblem ?? 'It is deleted from this server. The AI company may keep what was sent to it.',
+                  icon: <IconTrash size={20} aria-hidden="true" />,
+                  yes: 'Delete',
+                }}
+                onYes={ask.deleteYes}
+                onNo={ask.deleteNo}
+              />
+            ) : ask.view === 'chat' ? (
+              <AskChat
+                messages={ask.messages}
+                sent={ask.sent || undefined}
+                from={ask.from}
+                deciding={ask.deciding}
+                problem={ask.problem}
+                nameOf={ask.nameOf}
+                onDecide={ask.decide}
+              />
+            ) : ask.rows.length ? (
+              <AskList
+                id={`${id}-rows`}
+                label={ask.view === 'earlier' ? 'Earlier questions' : 'Results'}
+                rows={ask.rows}
+                selected={ask.selected}
+                hint={ask.text.trim() ? 'ask' : undefined}
+                onRun={ask.run}
+              />
+            ) : (
+              <p className="ask-empty">{ask.empty}</p>
+            )}
+            {problem ? (
+              <div className="ask-missing">
+                <p role="alert">{problem}</p>
+                <button type="button" onClick={ask.openSettings}>
+                  Open settings
+                </button>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+      {models ? (
+        <AskModels
+          programs={ask.programs}
+          choice={models}
+          favourites={ask.favourites}
+          open={picking === 'open'}
+          byKey={byKey}
+          button={pick}
+          onChoose={ask.choose}
+          onFavourite={ask.favour}
+          onClose={() => {
+            setPicking('closing');
+            input.current?.focus({ preventScroll: true });
+          }}
+          onGone={() => setPicking(false)}
+        />
+      ) : null}
+      <output className="visually-hidden" aria-live="polite">
+        {said}
+      </output>
+    </div>,
+    document.body,
+  );
+}

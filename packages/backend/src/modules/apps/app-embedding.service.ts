@@ -6,6 +6,7 @@ import { isIP } from 'node:net';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
+import { AppFrames } from './app-frames';
 import { AppFilesManager } from './app-files-manager';
 import { AppsRepository } from './apps.repository';
 
@@ -13,6 +14,7 @@ export type EmbeddingCompatibility = {
   status: 'blocked' | 'not-blocked-by-headers' | 'unknown';
   reason: string;
   targetUrl: string;
+  probePath?: string;
   checkedAt: number;
   expiresAt: number;
 };
@@ -54,6 +56,7 @@ export function safeEmbeddingAddress(address: string): boolean {
 function ancestorMatches(source: string, parent: URL, target: URL): boolean | undefined {
   if (source.toLowerCase() === "'self'") return parent.origin === target.origin;
   if (source === '*') return true;
+  if (/^(chrome|moz|safari-web)-extension:/i.test(source)) return false;
   if (/^https?:$/i.test(source))
     return source.toLowerCase() === parent.protocol || (source.toLowerCase() === 'http:' && parent.protocol === 'https:');
   const match = /^(?:(https?):\/\/)?(\*|\*\.[a-z0-9.-]+|\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::(\*|\d{1,5}))?\/?$/i.exec(source);
@@ -179,16 +182,30 @@ export async function embeddingHeaders(url: URL): Promise<HeaderObservation> {
   }
 }
 
+export function localCertificateFailure(error: unknown, target: URL, dashboard: URL, internalIp: string) {
+  return (
+    target.protocol === 'https:' &&
+    [internalIp, dashboard.hostname].includes(target.hostname) &&
+    error instanceof Error &&
+    'code' in error &&
+    ['DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN'].includes(String(error.code))
+  );
+}
+
 @Injectable()
 export class AppEmbeddingService {
   private readonly cache = new Map<string, EmbeddingCompatibility>();
   private readonly pending = new Map<string, Promise<EmbeddingCompatibility>>();
 
+  readonly frames: AppFrames;
+
   constructor(
     private readonly repository: AppsRepository,
     private readonly files: AppFilesManager,
     private readonly configuration: ConfigurationService,
-  ) {}
+  ) {
+    this.frames = new AppFrames(configuration, repository);
+  }
 
   public async check(urn: AppUrn, target: URL, parent: URL, refresh = false): Promise<EmbeddingCompatibility> {
     const app = await this.repository.getAppByUrn(urn);
@@ -202,9 +219,9 @@ export class AppEmbeddingService {
       if (url) allowed.push(url.href);
     };
     const suffix = info.url_suffix || '';
-    if (app.openPort || !info.dynamic_config) {
+    if (!app.enableAuth && (app.openPort || !info.dynamic_config)) {
       const domain = userSettings.domain ? embeddingUrl(`https://${userSettings.domain}`, true)?.hostname : undefined;
-      for (const hostname of [internalIp, domain].filter((host): host is string => !!host)) {
+      for (const hostname of [internalIp, domain, userSettings.localDomain].filter((host): host is string => !!host)) {
         const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname;
         add(`${(info.https ? 'https://' : 'http://') + host}:${app.port ?? info.port}${suffix}`);
       }
@@ -220,8 +237,11 @@ export class AppEmbeddingService {
       return { status, reason, targetUrl: target.href, checkedAt, expiresAt: checkedAt + CACHE_MS };
     };
     if (!allowed.includes(target.href)) return result('unknown', 'unverified-destination');
+    if (urn.startsWith('vaultwarden:') && parent.protocol === 'http:' && target.protocol === 'http:') return result('blocked', 'secure-context');
     if (parent.protocol === 'https:' && target.protocol === 'http:') return result('blocked', 'mixed-content');
     if (target.origin === parent.origin) return result('blocked', 'same-origin');
+    const probePath = await this.frames.prepare(urn, app, target, parent).catch(() => undefined);
+    if (probePath) return { ...result('unknown', 'check-window'), probePath };
     const key = JSON.stringify([urn, target.href, parent.origin]);
     const cached = this.cache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached;
@@ -234,7 +254,9 @@ export class AppEmbeddingService {
         return result(policy.status, policy.reason);
       })
       .catch((error: unknown) =>
-        result('unknown', error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED' ? 'connection-refused' : 'unreachable'),
+        localCertificateFailure(error, target, parent, internalIp)
+          ? result('blocked', 'local-certificate')
+          : result('unknown', error instanceof Error && 'code' in error && error.code === 'ECONNREFUSED' ? 'connection-refused' : 'unreachable'),
       )
       .then((value) => {
         this.cache.delete(key);

@@ -1,3 +1,7 @@
+import { MarketplaceModule } from '../marketplace/marketplace.module';
+import { AssistantToolsController } from './assistant-tools.controller';
+import { UserModule } from '../user/user.module';
+import { TasksModule } from '../tasks/tasks.module';
 import { SSEModule } from '@/core/sse/sse.module';
 import { Module } from '@nestjs/common';
 import { AgentAccessModule } from '../agent-access/agent-access.module';
@@ -6,8 +10,8 @@ import { AssistantController } from './assistant.controller';
 import { AssistantService } from './assistant.service';
 
 @Module({
-  imports: [AuthModule, AgentAccessModule, SSEModule],
-  controllers: [AssistantController],
+  imports: [MarketplaceModule, TasksModule, UserModule, AuthModule, AgentAccessModule, SSEModule],
+  controllers: [AssistantController, AssistantToolsController],
   providers: [AssistantService],
   exports: [AssistantService],
 })

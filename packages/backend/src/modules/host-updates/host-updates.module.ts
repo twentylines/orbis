@@ -1,5 +1,6 @@
 import { AuthModule } from '../auth/auth.module';
 import { Module } from '@nestjs/common';
+import { OrbisPowerController } from './orbis-power.controller';
 import { HostUpdatesController } from './host-updates.controller';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService } from './host-updates.service';
@@ -14,7 +15,7 @@ import { AppLifecycleModule } from '../app-lifecycle/app-lifecycle.module';
 
 @Module({
   imports: [AuthModule, MonitoringActivityModule, SystemModule, AppsModule, MarketplaceModule, AppLifecycleModule],
-  controllers: [HostUpdatesController, AutomaticUpdatesController],
+  controllers: [HostUpdatesController, AutomaticUpdatesController, OrbisPowerController],
   providers: [HostUpdatesService, HostUpdatesGuard, OrbisDowngradeService, AutomaticUpdatesService],
   exports: [HostUpdatesService, AutomaticUpdatesService],
 })

@@ -6,7 +6,10 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { CommandSearch } from './command-search';
 import { dockerAppsKey } from './docker-inventory';
 
-vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true, locale: 'en' }, userSettings: { timeZone: 'UTC' } }) }));
+let connected = true;
+vi.mock('@/context/app-context', () => ({
+  useAppContext: () => ({ assistantReady: connected, user: { operator: true, locale: 'en' }, userSettings: { timeZone: 'UTC' } }),
+}));
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: vi.fn() }));
 vi.mock('./app-launcher', () => ({ useAppLauncher: () => vi.fn() }));
 vi.mock('./platform-access-context', () => ({ usePlatformAccess: () => ({}) }));
@@ -20,6 +23,7 @@ vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
 }));
 
 afterEach(() => {
+  connected = true;
   cleanup();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
@@ -78,5 +82,31 @@ it('searches the shared Docker inventory in All and Apps and navigates to the ex
   fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'why is it slow' } });
   fireEvent.click(await view.findByRole('button', { name: 'Ask Orbis, “why is it slow”' }));
   await waitFor(() => expect(asked).toHaveBeenCalledWith('why is it slow'));
+  expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => String(url).includes('assistant'))).toBe(false);
+  client.clear();
+});
+
+it('keeps Ask out of search without a connection and does not ask the Host', async () => {
+  connected = false;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.mocked(dashboardFetch).mockResolvedValue(Response.json({ apps: [] }));
+  const client = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <CommandSearch />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(view.getByRole('button', { name: 'Search Orbis' }));
+  fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'Ask Orbis' } });
+  expect(view.queryByRole('button', { name: /Ask Orbis/i })).toBeNull();
+  expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => String(url).includes('assistant'))).toBe(false);
   client.clear();
 });

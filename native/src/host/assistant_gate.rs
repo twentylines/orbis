@@ -136,7 +136,7 @@ impl Ways {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let mut head = format!(
-            "{} {TOOLS} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n",
+            "{} /api/assistant/tools HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n",
             request.method,
             self.orbis,
             self.key,
@@ -296,7 +296,7 @@ mod tests {
         assert!(all(say(&address, request)).ends_with("the tools"));
         let heard = heard.join().unwrap();
         assert!(
-            heard.starts_with("POST /api/mcp HTTP/1.1\r\n") && heard.ends_with("\r\n\r\n{}"),
+            heard.starts_with("POST /api/assistant/tools HTTP/1.1\r\n") && heard.ends_with("\r\n\r\n{}"),
             "{heard}"
         );
         assert!(heard.contains("Authorization: Bearer a-key\r\n"), "{heard}");

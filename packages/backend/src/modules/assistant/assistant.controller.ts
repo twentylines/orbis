@@ -14,6 +14,8 @@ import { AssistantService } from './assistant.service';
 
 const askSchema = type({
   'conversation?': UUID_V4,
+  'model?': '1 <= string <= 128',
+  'effort?': '1 <= string <= 128',
   program: 'string <= 80',
   text: type('string.trim').to('1 <= string <= 8000'),
 }).onUndeclaredKey('reject');
@@ -24,6 +26,19 @@ class DecideAssistantActionDto extends createArkDto(type({ confirm: 'boolean' })
 class ChooseAssistantProgramDto extends createArkDto(type({ program: 'string <= 80', use: 'boolean' }).onUndeclaredKey('reject'), {
   name: 'ChooseAssistantProgramDto',
 }) {}
+
+const kind = "'claude' | 'codex'" as const;
+class ManageAssistantDto extends createArkDto(type({ program: kind, action: "'install' | 'update' | 'remove'" }).onUndeclaredKey('reject'), {
+  name: 'ManageAssistantDto',
+}) {}
+class LoginAssistantDto extends createArkDto(type({ program: kind }).onUndeclaredKey('reject'), { name: 'LoginAssistantDto' }) {}
+class FinishAssistantDto extends createArkDto(type({ id: UUID_V4, 'code?': '1 <= string <= 4096', 'cancel?': 'boolean' }).onUndeclaredKey('reject'), {
+  name: 'FinishAssistantDto',
+}) {}
+class FavouriteAssistantDto extends createArkDto(
+  type({ program: 'string <= 80', model: /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,127}$/, favourite: 'boolean' }).onUndeclaredKey('reject'),
+  { name: 'FavouriteAssistantDto' },
+) {}
 
 const person = (request: Request) => requirePerson(request, 'use the assistant');
 
@@ -39,8 +54,7 @@ export class AssistantController {
   @Get()
   @Header('Cache-Control', 'private, no-store')
   assistantStatus(@Req() request: Request) {
-    person(request);
-    return this.assistant.status();
+    return this.assistant.status(person(request));
   }
 
   @Put()
@@ -63,7 +77,30 @@ export class AssistantController {
   async chooseAssistantProgram(@Req() request: Request, @Body() body: ChooseAssistantProgramDto) {
     person(request);
     await this.assistant.choose(body.program, body.use);
-    return this.assistant.status();
+    return this.assistant.status(person(request));
+  }
+
+  @Put('favourites')
+  favourite(@Req() request: Request, @Body() body: FavouriteAssistantDto) {
+    return this.assistant.favourite(person(request), body);
+  }
+
+  @Post('manage')
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  manage(@Req() request: Request, @Body() body: ManageAssistantDto) {
+    return this.assistant.manage(person(request), body.program, body.action);
+  }
+
+  @Post('login')
+  @Header('Cache-Control', 'private, no-store')
+  @Throttle({ default: { limit: 6, ttl: 60000 } })
+  login(@Req() request: Request, @Body() body: LoginAssistantDto) {
+    return this.assistant.begin(person(request), body.program);
+  }
+
+  @Post('finish')
+  finish(@Req() request: Request, @Body() body: FinishAssistantDto) {
+    return this.assistant.finish(person(request), body.id, body.code, body.cancel);
   }
 
   @Get('conversations')
@@ -87,7 +124,7 @@ export class AssistantController {
   @Post('messages')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
-    return this.assistant.ask(person(request), body as typeof askSchema.infer);
+    return this.assistant.ask(person(request), body as typeof askSchema.infer, request.socket.localPort ?? 3000);
   }
 
   @Post('conversations/:id/stop')
@@ -99,6 +136,11 @@ export class AssistantController {
   @Post('conversations/:id/actions/:action')
   decideAssistantAction(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
     return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm);
+  }
+
+  @Post('conversations/:id/actions/:action/reviewed')
+  reviewed(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
+    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, true);
   }
 
   @Sse('conversations/:id/live')

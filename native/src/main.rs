@@ -116,6 +116,26 @@ fn run_app_data(arguments: &[String]) -> Outcome {
         patience: Duration::from_secs(300),
     };
     Ok(match action.as_str() {
+        "status" => {
+            print!("{}", mover.status()?);
+            Ok(())
+        }
+        "watch" => {
+            if let Err(error) = mover.watch_disk() {
+                print!("{error}");
+            }
+            Ok(())
+        }
+        "recover" => {
+            let disk = orbis::disk::Disk::read(&place.state)?.ok_or("The disk record changed.")?;
+            if disk.mark.marker != *what || orbis::change::read(&place.state)?.is_some() {
+                return Err("The app data is changing.".into());
+            }
+            if let Err(error) = orbis::disk::recover(&place.state, &disk) {
+                print!("{error}");
+            }
+            Ok(())
+        }
         "clear" => orbis::partial::clear(&place.state),
         "remove" => mover.remove_now(what),
         _ => mover.run(what),
@@ -186,10 +206,16 @@ fn main() -> ExitCode {
         Some("sentinel") => run_sentinel(),
         Some("door") => run_door(),
         Some("host") => run_host(),
+        Some("power-work") => orbis::host::orbis_power::work(
+            arguments.get(1).map_or("", String::as_str),
+            arguments.get(2).map_or("", String::as_str),
+        )
+        .map_err(Into::into),
         Some("backup-work") => run_backup(&arguments[1..]),
         Some("ai-usage") => orbis::host::ai_usage::work().map_err(Into::into),
         Some("assistant-work") => Err(orbis::host::assistant::work().into()),
         Some("network-work") => run_network(arguments.get(1).map_or("", String::as_str)),
+        Some("disk-check") => orbis::disk::check(arguments.get(1).map_or("", String::as_str)).map_err(Into::into),
         Some("app-data-work") => run_app_data(&arguments[1..]),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
         _ => return ExitCode::from(cli::main(&arguments) as u8),

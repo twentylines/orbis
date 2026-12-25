@@ -7,7 +7,7 @@ import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import './markdown.css';
 
-type Element = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: Element[] };
+type Element = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: Element[] };
 const names: Record<string, { part: string } | undefined> = {
   a: { part: 'link' },
   hr: { part: 'divider' },
@@ -26,6 +26,22 @@ function nameElements({ children = [] }: Element, parent?: string) {
     nameElements(child, tagName);
   }
 }
+/** Each word gets its own element, so that words which arrive later can appear on their own. */
+function splitWords(node: Element) {
+  if (node.tagName === 'pre') return;
+  node.children = node.children?.flatMap((child): Element[] => {
+    if (child.type !== 'text') {
+      splitWords(child);
+      return [child];
+    }
+    return (child.value?.match(/\s+|\S+/g) ?? []).map((value) =>
+      value.trim()
+        ? { type: 'element', tagName: 'span', properties: { className: 'orbis-markdown-word' }, children: [{ type: 'text', value }] }
+        : { type: 'text', value },
+    );
+  });
+}
+const wordParts = () => splitWords;
 const nameParts = () => (tree: Element) => nameElements(tree);
 
 const MarkdownTable = ({ children, part }: { children?: React.ReactNode; part?: string }) => (
@@ -53,17 +69,18 @@ const passive: Components = {
   ),
 };
 
-export const Markdown: React.FC<{ content: string; className: string; tabIndex?: number; label?: string; isPassive?: boolean }> = ({
-  content,
-  className,
-  tabIndex,
-  label,
-  isPassive,
-}) => {
+export const Markdown: React.FC<{
+  content: string;
+  className: string;
+  tabIndex?: number;
+  label?: string;
+  isPassive?: boolean;
+  hasWords?: boolean;
+}> = ({ content, className, tabIndex, label, isPassive, hasWords }) => {
   const rendered = (
     <ReactMarkdown
       remarkPlugins={[remarkBreaks, remarkGfm]}
-      rehypePlugins={isPassive ? [nameParts] : [rehypeRaw, rehypeSanitize, nameParts]}
+      rehypePlugins={[...(isPassive ? [] : [rehypeRaw, rehypeSanitize]), nameParts, ...(hasWords ? [wordParts] : [])]}
       skipHtml={isPassive}
       components={{ table: MarkdownTable, pre: MarkdownCodeBlock, ...(isPassive ? passive : {}) }}
     >

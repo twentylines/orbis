@@ -129,13 +129,15 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
   });
 
   const ready = status.data?.programs.filter(({ state }) => state === 'ready') ?? [];
-  const program = ready.find((one) => one.id === (chosen ?? status.data?.program)) ?? ready[0];
+  const choice = data?.choice ?? status.data?.choice;
+  const program = ready.find((one) => one.id === (chosen ?? choice?.program ?? status.data?.program)) ?? ready[0];
+  const options = choice && choice.program === program?.id ? choice : { model: 'default', effort: 'default' };
 
   const ask = useMutation({
     meta: { invalidates: false },
     mutationFn: (text: string) =>
       requestJson('/api/assistant/messages', {
-        body: { ...(id ? { conversation: id } : {}), program: program?.id, text },
+        body: { ...(id ? { conversation: id } : {}), program: program?.id, model: options.model, effort: options.effort, text },
         timeout: 30_000,
         refused,
       }) as Promise<AssistantConversation>,
@@ -149,13 +151,14 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
     onError: () => void client.invalidateQueries({ queryKey: assistantKey }),
   });
   const stop = useMutation({
+    onSuccess: () => void conversation.refetch(),
     meta: { invalidates: false },
     mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
   });
   const decide = useMutation({
     meta: { invalidates: false },
     mutationFn: ({ action, confirm }: { action: AssistantAction; confirm: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}`, {
+      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
         body: { confirm },
         timeout: 150_000,
         refused,

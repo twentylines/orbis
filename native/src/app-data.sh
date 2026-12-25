@@ -16,7 +16,7 @@ right() {
   [ "$(cat "$1/.orbis-app-data" 2>/dev/null)" = "$marker" ] || return 1
   [ "$(stat -L -c %i "$1" 2>/dev/null)" = "$number" ] || return 1
   now=$(findmnt -n -o UUID -T "$1" 2>/dev/null | head -n 1 | tr -d ' ')
-  [ -z "$now" ] || [ -z "$uuid" ] || [ "$now" = "$uuid" ]
+  [ -z "$uuid" ] || [ "$now" = "$uuid" ]
 }
 
 search() {

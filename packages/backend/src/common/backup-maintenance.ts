@@ -165,7 +165,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   if (request.method === 'GET' && /^\/api\/widgets\/(?:own\/[^/]+\/data|sources\/[^/]+)\/?$/.test(pathname) && !backupMaintenanceActive())
     return next();
   // An AI request makes its own requests, and each of those passes this gate.
-  if (/^\/api\/(?:mcp|assistant\/conversations\/[^/]+\/actions\/[^/]+)\/?$/.test(pathname)) return next();
+  if (/^\/api\/(?:mcp|assistant\/tools|assistant\/conversations\/[^/]+\/actions\/[^/]+)\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.
   if (
     !held &&
@@ -174,7 +174,13 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   )
     return next();
   // They wait for the AI tools and their makers, and pass this gate themselves for the moment in which they save.
-  if (!held && /^(?:GET \/api\/assistant|PUT \/api\/assistant\/programs)\/?$/.test(`${request.method} ${pathname}`)) return next();
+  if (
+    !held &&
+    /^(?:GET \/api\/assistant|PUT \/api\/assistant\/programs|POST \/api\/assistant\/(?:manage|login|finish))\/?$/.test(
+      `${request.method} ${pathname}`,
+    )
+  )
+    return next();
   const release = enterBackupMutation('HTTP authentication or guards');
   if (!release) {
     response.setHeader('Cache-Control', 'no-store');

@@ -3,21 +3,32 @@ import path from 'node:path';
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { SHA256, UUID_V4, isRecord } from '@/common/values';
+import { syncDirectory } from '@/common/sync-directory';
 import { writePrivateFile } from '@/common/write-private-file';
 import type { Plan } from '../agent-access/agent-effects';
-import type { AssistantConversation } from '@runtipi/common/schemas/assistant';
+import type { AssistantChoice, AssistantFavourite, AssistantConversation } from '@runtipi/common/schemas/assistant';
 
 export const maximumConversation = 1024 * 1024;
 export const maximumConversations = 50;
 
+export type Suggestion = {
+  tool: string;
+  input: Record<string, unknown>;
+  plan: Plan;
+  era: string;
+  stage?: 'approved' | 'dispatching' | 'task' | 'review' | 'resume';
+  task?: string;
+  stop?: boolean;
+  review?: Plan['effects'];
+};
 export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
   /** What each open suggestion would do. Only the server ever reads this. */
-  suggestions: Record<string, { tool: string; input: Record<string, unknown>; plan: Plan; era: string }>;
+  suggestions: Record<string, Suggestion>;
 };
 /** The installation that a person allowed, down to the exact file. */
-export type ChosenProgram = { id: string; sha256: string };
+export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
 type Settings = {
   version: 1;
   /** New each time it is switched on, and gone when it is off. A suggestion counts only in its own era. */
@@ -65,7 +76,7 @@ export class AssistantStore {
       chosen: Object.fromEntries(
         Object.entries(isRecord(chosen) ? chosen : {}).flatMap(([kind, one]) =>
           isRecord(one) && typeof one.id === 'string' && typeof one.sha256 === 'string' && SHA256.test(one.sha256)
-            ? [[kind, { id: one.id, sha256: one.sha256 }]]
+            ? [[kind, { id: one.id, sha256: one.sha256, ready: one.ready === true }]]
             : [],
         ),
       ),
@@ -80,10 +91,50 @@ export class AssistantStore {
     });
   }
 
+  private resetMarker = () => path.join(this.state(), 'assistant-reset-pending');
+
+  finishReset(clear: () => Promise<void>) {
+    return this.writes.run('settings', async () => {
+      const marker = this.resetMarker();
+      if (!(await readPrivateFile(marker, { maximum: 32 }).catch(absent))) return;
+      await clear();
+      await fs.unlink(marker);
+      await syncDirectory(path.dirname(marker));
+    });
+  }
+
   /** Off with nothing chosen, whatever is in the file now. */
   reset() {
     const empty: Settings = { version: 1, era: null, program: null, chosen: {} };
-    return this.writes.run('settings', () => writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty)));
+    return this.writes.run('settings', async () => {
+      const marker = this.resetMarker();
+      await writePrivateFile(marker, 'pending');
+      await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty));
+    });
+  }
+
+  preferences(
+    userId: number,
+    edit?: (saved: { choice?: AssistantChoice; favourites: AssistantFavourite[] }) => { choice?: AssistantChoice; favourites: AssistantFavourite[] },
+  ) {
+    const id = `preferences-${userId}`;
+    return this.writes.run(id, async () => {
+      const file = await readPrivateFile(this.file(id), { maximum: 65536 }).catch(absent);
+      const data = file ? parsed(file.bytes.toString()) : null;
+      const valid = (value: unknown): value is AssistantFavourite =>
+        isRecord(value) && typeof value.program === 'string' && typeof value.model === 'string';
+      const choice =
+        isRecord(data) && valid(data.choice) && 'effort' in data.choice && typeof data.choice.effort === 'string'
+          ? { program: data.choice.program, model: data.choice.model, effort: data.choice.effort }
+          : undefined;
+      const favourites = isRecord(data) && Array.isArray(data.favourites) ? data.favourites.filter(valid) : [];
+      const saved = { ...(choice && { choice }), favourites };
+      if (!edit) return saved;
+      const next = edit(saved);
+      await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
+      await writePrivateFile(this.file(id), JSON.stringify(next));
+      return next;
+    });
   }
 
   read(id: string, userId: number): Promise<SavedConversation | null> {
@@ -94,6 +145,20 @@ export class AssistantStore {
       const saved: unknown = JSON.parse(file.bytes.toString());
       return isConversation(saved) && saved.userId === userId ? saved : null;
     });
+  }
+
+  async pending() {
+    const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
+    const pending: { id: string; userId: number }[] = [];
+    for (const name of names) {
+      const id = name.slice(0, -5);
+      if (!name.endsWith('.json') || !UUID_V4.test(id)) continue;
+      const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(() => null);
+      const saved = file && parsed(file.bytes.toString());
+      if (isConversation(saved) && saved.id === id && Object.values(saved.suggestions).some((one) => one.stage))
+        pending.push({ id, userId: saved.userId });
+    }
+    return pending;
   }
 
   async list(userId: number) {

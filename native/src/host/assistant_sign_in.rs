@@ -175,6 +175,29 @@ impl SignIn {
         })
     }
 
+    pub fn empty(kind: &'static Kind, home: &Path) -> io::Result<Self> {
+        let folder = home.join(kind.folder);
+        files::directory(&folder, 0o700)?;
+        Ok(Self {
+            kind,
+            home: File::open(folder)?,
+            id: 0,
+            group: 0,
+            given: Value::Null,
+            folder: None,
+        })
+    }
+
+    pub fn accept(&self) -> io::Result<()> {
+        let folder = self.folder.as_ref().ok_or(io::ErrorKind::NotConnected)?;
+        let source = File::from(folder.try_clone()?);
+        let credentials = self.kind.share(&load(&within(&source, self.kind.file))?);
+        if !self.given.is_null() || credentials.pointer(self.kind.within).is_none() {
+            return Err(refuse("No sign-in was saved. Start again."));
+        }
+        files::save(&within(&self.home, self.kind.file), &credentials)
+    }
+
     pub fn given(&self) -> &Value {
         &self.given
     }
@@ -186,6 +209,9 @@ impl SignIn {
 
     /// Saves the sign-in for the account if the program has renewed it.
     pub fn take_back(&mut self) -> io::Result<bool> {
+        if self.given.is_null() {
+            return Ok(false);
+        }
         let Some(folder) = &self.folder else { return Ok(false) };
         let name = std::ffi::CString::new(self.kind.file)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;

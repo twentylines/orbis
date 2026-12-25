@@ -11,6 +11,7 @@ mod dbus;
 mod doors;
 pub mod drives;
 mod nearby;
+pub mod orbis_power;
 pub mod packages;
 pub mod processes;
 pub mod restart;
@@ -51,6 +52,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    windows: Arc<crate::passage::windows::Windows>,
     assistant: Assistant,
     ai_usage: AiUsage,
     counters: Arc<Counters>,
@@ -103,6 +105,7 @@ impl Host {
             Desk::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
         Arc::new(Self {
+            windows: crate::passage::windows::Windows::new(&config),
             assistant: Assistant::new(&config, &program),
             ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
@@ -141,12 +144,22 @@ impl Host {
         let body = request.json().unwrap_or_default();
         let field = |name: &str| body[name].text();
         match (request.method.as_str(), request.path.as_str()) {
+            ("POST", "/v1/app-windows") => answered(200, self.windows.open(&body)),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
+            ("GET", "/v1/orbis/power") => answer(orbis_power::status(&self.config)),
+            ("POST", "/v1/orbis/power") if field("action") == "reboot" => {
+                answered(202, self.restart.apply(field("planId")))
+            }
+            ("POST", "/v1/orbis/power") => answered(
+                202,
+                self.restart
+                    .before(|| orbis_power::queue(&self.config, field("action"))),
+            ),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
             ("POST", "/v1/drives/tools/apply") => {
@@ -188,6 +201,8 @@ impl Host {
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
+            ("POST", "/v1/assistant/code") => answered(200, self.assistant.code(&body)),
+            ("POST", "/v1/assistant/reset") => answered(200, self.assistant.reset()),
             ("POST", "/v1/assistant/clear") => answer(self.assistant.clear()),
             ("GET", "/v1/restart") => answer(self.restart.status()),
             ("POST", "/v1/restart/plan") => answered(200, self.restart.review()),
@@ -279,6 +294,18 @@ impl Host {
                     self.assistant.signed_in(&request.json().unwrap_or_default(), &stream),
                 )
             }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/models") => {
+                answered(200, self.assistant.models(&request.json().unwrap_or_default(), &stream))
+            }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/manage") => {
+                answered(200, self.assistant.manage(&request.json().unwrap_or_default(), &stream))
+            }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/login") => {
+                match self.assistant.login(&request.json().unwrap_or_default(), &mut stream) {
+                    Ok(()) => return,
+                    Err(e) => answered(200, Err(e)),
+                }
+            }
             Ok(request) => self.respond(&request),
             Err(_) => Response::json(400, &json!({ "error": "The request is not complete." })),
         };
@@ -347,6 +374,16 @@ mod tests {
         };
         let reply = ask("GET", "/v1/telemetry", None);
         assert_eq!((reply.status, &reply.json().unwrap()["available"]), (200, &json!(true)));
+        for action in ["install", "suspend", "restart", "shutdown", "poweroff"] {
+            let reply = ask("POST", "/v1/orbis/power", Some(&json!({ "action": action })));
+            assert_eq!(reply.status, 409);
+            let error = reply.json().unwrap();
+            assert!(error["error"].text().contains(if action == "install" {
+                "Unknown"
+            } else {
+                "not installed"
+            }));
+        }
         let refused = ask("POST", "/v1/drives/test", Some(&json!({ "id": 5 })));
         assert_eq!(
             (refused.status, refused.json().unwrap()["error"].is_string()),

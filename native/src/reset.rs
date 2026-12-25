@@ -112,6 +112,11 @@ pub struct Reset<'a> {
 }
 
 impl Reset<'_> {
+    // PostgreSQL initializes a new database on startup without a nonempty PG_VERSION.
+    pub fn initialized(&self) -> bool {
+        fs::metadata(self.root.join(DATA).join("PG_VERSION")).is_ok_and(|info| info.is_file() && info.len() > 0)
+    }
+
     /// Fails only if Docker does not answer. That says nothing about the database, and neither does one that is stopped:
     /// it is only started with `wake`, for whoever has the power lock.
     pub fn look(&self, patience: Duration, wake: bool) -> io::Result<Option<Database>> {
@@ -123,6 +128,11 @@ impl Reset<'_> {
         let docker = self.orbis.docker;
         let started = match (database.stopped(), wake) {
             (true, false) => return Ok(None),
+            (true, true) if !self.initialized() => {
+                return Ok(Some(Database::Lost(
+                    "The database version file is missing, empty or unreadable.".into(),
+                )));
+            }
             (true, true) => docker.start(&database.id),
             (false, _) => Ok(()),
         };
@@ -355,6 +365,7 @@ impl Reset<'_> {
             gone.extend(users.iter().map(|id| state.join(folder).join(format!("{id}{end}"))));
         }
         if accounts == Accounts::Remove {
+            gone.push(self.orbis.state.join("assistant"));
             gone.extend(list.with_accounts.iter().map(|name| state.join(name)));
         }
         for path in gone {
@@ -392,7 +403,9 @@ impl Reset<'_> {
             .and_then(|()| {
                 let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
                 files::retry(limit, 500, || ask(docker, self.root, "SELECT 1", MINUTE))
-            });
+            })
+            // The entrypoint appends Core's access rule to pg_hba.conf after initdb has synced its files.
+            .and_then(|_| crate::change::flush(&data));
         let Err(error) = ready else {
             return Ok(Renewed::Works);
         };

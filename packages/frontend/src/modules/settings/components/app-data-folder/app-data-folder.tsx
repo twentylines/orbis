@@ -114,7 +114,7 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
         <InlineFeedback variant="warning">
           <p>
             {[
-              t('SETTINGS_GENERAL_APP_DATA_MISSING', { path: data.missing.path }),
+              data.missing.reason ?? t('SETTINGS_GENERAL_APP_DATA_MISSING', { path: data.missing.path }),
               data.missing.replaced && t('SETTINGS_GENERAL_APP_DATA_MISSING_REPLACED', { path: data.missing.path }),
             ]
               .filter(Boolean)

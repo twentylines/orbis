@@ -23,6 +23,11 @@ const people = {
   operator: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', dashboardSessionId: 'one' },
   member: { user: { id: 2, username: 'mallory', operator: false }, authMethod: 'session', dashboardSessionId: 'two' },
   agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: [] } },
+  full: {
+    user: { id: 1, username: 'olivia', operator: true },
+    authMethod: 'session',
+    agent: { name: 'Full', rights: [], fullControl: async () => true },
+  },
   publisher: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: ['publish-themes'] } },
   proxied: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'forward-auth' },
 };
@@ -301,6 +306,18 @@ describe('drafts', () => {
   });
   const save = (person: Person, files: Record<string, string>, replaces?: string) =>
     call('post', '/api/themes/drafts', person).send({ files, ...(replaces ? { replaces } : {}) });
+
+  it('allows Full Control to install exactly the reviewed local draft and choose it for sign-in', async () => {
+    const {
+      body: { digest },
+    } = await save('full', texts('hills', '1.0.0', { 'theme.css': '' })).expect(200);
+    await call('post', '/api/themes/drafts/hills/approve', 'full')
+      .send({ digest: '0'.repeat(64) })
+      .expect(409);
+    await call('post', '/api/themes/drafts/hills/approve', 'full').send({ digest }).expect(201);
+    await call('put', '/api/themes/sign-in', 'full').send({ theme: 'hills' }).expect(200);
+    await call('post', '/api/themes/repair', 'full').expect(403);
+  });
 
   it('are looked at by operators only, and installed by a person exactly as they were seen', async () => {
     const saved = await send('/api/themes/drafts', 'operator', folder()).expect(200);

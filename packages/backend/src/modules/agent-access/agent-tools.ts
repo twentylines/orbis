@@ -13,6 +13,7 @@ import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 import type { AgentRight } from './agent-tickets';
+import { fullTools } from './full-tools';
 import { themeTools } from './theme-tools';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
@@ -563,7 +564,7 @@ export const agentTools: Record<string, Tool> = {
     prepares: ({ replaces }) => replaces === undefined,
     title: 'Save a widget as a draft',
     description:
-      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
+      'Saves a widget as a draft. It is not shown and reads no address until approved in Orbis or with install_widget. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
     input: {
       files: widgetFiles,
       continues: { ...digest, description: 'digest from save_widget_draft or get_widget, for a draft an AI wrote' },
@@ -579,12 +580,13 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...saved,
         next: saved.ok
-          ? 'Ask the person to look at the draft and approve it.'
+          ? 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.'
           : 'Correct what messages says and save it again with this digest as continues. Only then ask the person to look at it.',
       };
     },
   },
   ...themeTools,
+  ...fullTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',

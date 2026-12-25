@@ -713,38 +713,35 @@ test('Add custom app fades through blur without sliding or stacking pages', asyn
   await expect(open).toBeEnabled();
 });
 
-test('search fades on a fixed grid with the same border geometry through the last frame', async ({ page }) => {
+test('the search field grows over the whole top bar and leaves it as it was', async ({ page }) => {
   await page.goto('/dashboard');
   await expect(page.locator('.workspace-operations')).toBeVisible();
   const shadows = await page
     .locator('.workspace-widget-content > section')
     .evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).boxShadow));
   expect(shadows.every((shadow) => shadow === 'none')).toBe(true);
+  const edges = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((node) => {
+        const { left, right } = node.getBoundingClientRect();
+        return [Math.round(left), Math.round(right)];
+      });
+  const bar = await edges('.desktop-system-bar');
   await page.locator('.desktop-search-trigger').click();
-  const panel = page.locator('.desktop-search-dropdown');
-  await expect(panel).toBeVisible();
-  const positions = await panel.evaluate(async (node) => {
-    const card = node.querySelector('.desktop-search-result');
-    if (!card) throw new Error('Expected a search result');
-    const position = () => {
-      const { x, y, width, height } = card.getBoundingClientRect();
-      return JSON.stringify([x, y, width, height, getComputedStyle(card).borderRadius]);
-    };
-    const samples = [position()];
-    const motion = node.getAnimations().find((a) => a.id === 'orbis-search-results-open');
-    if (motion) {
-      for (const time of [125, 220, 380, 455]) {
-        motion.pause();
-        motion.currentTime = time;
-        await new Promise(requestAnimationFrame);
-        samples.push(position());
-      }
-      motion.finish();
-      samples.push(position());
-    }
-    return samples;
-  });
-  expect(new Set(positions).size).toBe(1);
+  await expect(page.getByRole('combobox', { name: /^Search/ })).toBeFocused();
+  await expect(page.locator('.ask-row').first()).toBeVisible();
+  await expect.poll(() => edges('.ask-glide')).toEqual(bar);
+  await expect.poll(() => edges('.ask-panel')).toEqual(bar);
+  const columns = await page.evaluate(() =>
+    ['.ask-query > input', '.ask-row-text'].map((selector) => Math.round(document.querySelector(selector)?.getBoundingClientRect().left ?? 0)),
+  );
+  expect(columns[0]).toBe(columns[1]);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.ask-layer')).toHaveCount(0);
+  await expect(page.locator('.desktop-system-bar')).not.toHaveAttribute('data-ask');
+  await expect(page.locator('.desktop-search-trigger')).toBeFocused();
 });
 
 test('the dashboard keeps the shutdown screen after Sentinel loses the controller', async ({ page }) => {

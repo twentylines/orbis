@@ -28,7 +28,7 @@ import { PackageProblem } from './theme-files';
 import { RefusedTheme } from './theme-store.service';
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { themeIdSchema } from './theme-schemas';
-import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
+import { ThemeAuthorGuard, ThemeManagerGuard, ThemeLocalGuard } from './themes.guard';
 
 const digest = type(SHA256);
 const approval = type({ digest, 'replace?': digest }).onUndeclaredKey('reject');
@@ -63,14 +63,14 @@ export class ThemeDraftsController {
   @HttpCode(200)
   @UseInterceptors(ThemeUpload)
   async save(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    const { replaces, onto, ...sent } = isRecord(body) ? body : {};
+    const { replaces, onto, ownDraft, ...sent } = isRecord(body) ? body : {};
     if (replaces !== undefined && !digest.allows(replaces)) throw new BadRequestException('"replaces" is the digest of the draft you have read.');
     const files = await sentFiles(sent, uploads).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
     if (uploads?.length) return this.drafts.save(files, author(request), replaces);
     const { files: complete, gone } = await this.drafts.completed(files, baseOf(onto));
-    return { ...(await this.drafts.save(complete, author(request), replaces)), ...(gone.length ? { gone } : {}) };
+    return { ...(await this.drafts.save(complete, author(request), replaces, ownDraft === true)), ...(gone.length ? { gone } : {}) };
   }
 
   /** The way out when the list of drafts cannot be read. */
@@ -88,7 +88,7 @@ export class ThemeDraftsController {
   }
 
   @Post('drafts/:id/approve')
-  @UseGuards(ThemeManagerGuard)
+  @UseGuards(ThemeLocalGuard)
   approve(@Param('id') id: string, @Body() body: unknown) {
     const given = approval(body);
     if (given instanceof type.errors) throw new BadRequestException('Look at the draft again, then install it.');

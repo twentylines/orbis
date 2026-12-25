@@ -1,3 +1,6 @@
+import { MarketplaceService } from '../../marketplace/marketplace.service';
+import { AssistantToolsController } from '../assistant-tools.controller';
+import type { SavedConversation } from '../assistant-store';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,6 +11,7 @@ import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { SSEService } from '@/core/sse/sse.service';
+import { TasksService } from '../../tasks/tasks.service';
 import { AgentKeysService } from '@/modules/agent-access/agent-keys.service';
 import { agentTickets } from '@/modules/agent-access/agent-tickets';
 import { McpController } from '@/modules/agent-access/mcp.controller';
@@ -52,14 +56,33 @@ const realFetch = globalThis.fetch;
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Get('themes/drafts/night')
+  draft() {
+    return { ok: true, id: 'night', name: 'Night', digest: themeDigest, version: '1.1', installed: null };
+  }
+  @Get('themes/mine')
+  choice() {
+    return { theme: mine };
+  }
+  @Get('themes')
+  themes() {
+    return { themes: [{ id: 'night', name: 'Night', look: {}, digest: themeDigest, version: '1.1' }] };
+  }
+
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
     if (urn !== 'photos:store' && urn !== 'music:store') throw new NotFoundException();
     return {
       app: urn === 'music:store' ? null : installed,
       info: { urn, name: urn === 'photos:store' ? 'Photos\n of   mine' : 'Music', version: '2.1', port: 8300, form_fields: fields },
-      metadata: { latestVersion: 2, ...(urn === 'music:store' && { repository }) },
+      metadata: { latestVersion: 2, latestDockerVersion: '2.4.0', ...(urn === 'music:store' && { repository }) },
     };
+  }
+
+  @Get('apps/:urn/compose-diff')
+  compose() {
+    const compose = JSON.stringify({ services: { web: { ports: ['8080:80'], volumes: ['/data:/data:ro'] } } });
+    return { current: compose, new: compose };
   }
 
   @Get('app-context')
@@ -98,7 +121,11 @@ class DashboardRoutes {
   @Post('host-updates/restart/apply')
   restart(@Body() body: unknown) {
     received(body);
-    return { state: 'restarting' };
+    return { state: 'restarting', jobId: 'plan-1' };
+  }
+  @Get('host-updates/restart')
+  status() {
+    return { job: { id: 'plan-1', state: 'complete' } };
   }
 }
 
@@ -111,6 +138,10 @@ let app: INestApplication;
 let base: string;
 let host: http.Server;
 let program: Program;
+let continuing = false;
+let phase = 'succeeded';
+let themeDigest = 'a'.repeat(64);
+let mine: string | null = null;
 let questions: Question[];
 let installed: Record<string, unknown> | null;
 let fields: unknown[];
@@ -148,6 +179,10 @@ beforeEach(async () => {
     const [checksum] = published;
     return Response.json({ platforms: { [`linux-${process.arch}`]: { checksum } } });
   });
+  phase = 'succeeded';
+  continuing = false;
+  mine = null;
+  themeDigest = 'a'.repeat(64);
   program = async (_question, say) => say({ done: true });
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-assistant-'));
   await fs.mkdir(path.join(folder, 'state'));
@@ -156,6 +191,22 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v1/orbis/power') {
+      if (!body) {
+        response.end(JSON.stringify({ job: { id: 'power-1', action: 'suspend', state: phase === 'running' ? 'accepted' : 'complete' } }));
+        return;
+      }
+      const input = JSON.parse(body);
+      received(input);
+      response
+        .writeHead(202)
+        .end(
+          JSON.stringify(
+            input.action === 'reboot' ? { state: 'restarting', jobId: input.planId } : { state: 'accepted', action: input.action, jobId: 'power-1' },
+          ),
+        );
+      return;
+    }
     const said = hostSays[route];
     const sent = body ? Object.keys(JSON.parse(body) as object) : undefined;
     if (!said || String(sent) !== String(said.body && Object.keys(said.body))) misunderstood.push(`${route} ${sent}`);
@@ -176,6 +227,10 @@ beforeEach(async () => {
     questions.push(question);
     const gone = new Promise<void>((resolve) => response.once('close', resolve));
     response.write('{}\n');
+    if (question.question.includes('Orbis has recorded the decision') && !continuing) {
+      response.end('{"done":true}\n');
+      return;
+    }
     await program(question, (event) => response.write(`${JSON.stringify(event)}\n`), gone);
     response.end();
   });
@@ -193,12 +248,33 @@ beforeEach(async () => {
   const cache = mock<CacheService>();
   cache.get.mockImplementation((key) => (key === 'session:browser' ? '3' : undefined));
   const module = await Test.createTestingModule({
-    controllers: [McpController, AssistantController, DashboardRoutes, WidgetsController],
+    controllers: [AssistantToolsController, McpController, AssistantController, DashboardRoutes, WidgetsController],
     providers: [
+      {
+        provide: MarketplaceService,
+        useValue: {
+          getSourceDockerComposeYaml: async () => ({ content: { services: { web: { ports: ['8080:80'], volumes: ['/data:/data:ro'] } } } }),
+        },
+      },
       AgentKeysService,
       McpService,
       I18nService,
       AssistantService,
+      {
+        provide: TasksService,
+        useValue: {
+          read: async () => ({
+            tasks: ['task-1', 'task-2', 'task-3'].map((id) => ({
+              id,
+              appUrn: id === 'task-3' ? 'music:store' : 'photos:store',
+              status: phase,
+              phase: 'starting',
+              error: phase === 'failed' ? 'Disk is full' : undefined,
+              finishedAt: phase === 'running' ? null : 'now',
+            })),
+          }),
+        },
+      },
       WidgetLibraryService,
       WidgetPlacesService,
       AppPlacesService,
@@ -251,7 +327,7 @@ const send = (method: string, route: string, body?: unknown, headers: Record<str
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 const use = async (key: string, name: string, input: unknown = {}) => {
-  const response = await fetch(`${base}/mcp`, {
+  const response = await fetch(`${base}/assistant/tools`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: input } }),
@@ -273,7 +349,7 @@ const read = async (id: string) => (await (await send('GET', `/conversations/${i
 const ended = (id: string) =>
   vi.waitFor(async () => {
     const message = (await read(id)).messages.at(-1) as AssistantMessage;
-    if (message.state === 'running') throw new Error('still running');
+    if (message.state === 'running' || actions(message).some((a) => a.state === 'running')) throw new Error('still running');
     return message;
   });
 const actions = (message: AssistantMessage) => message.parts.filter((part): part is AssistantAction => part.type === 'action');
@@ -352,6 +428,27 @@ it('gives a conversation only to what the maker published, also after a change',
   expect(await ended((await ask('Hello')).id)).toMatchObject({ state: 'done' });
 });
 
+it('shows once per app what was read, short and without secrets', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    for (const app of ['photos:store', 'photos:store', 'music:store']) await use(key, 'get_app_logs', { app });
+    say({ text: 'Fine.' });
+    say({ done: true });
+  };
+  docker.getLogsSnapshot.mockResolvedValue({ text: `${'old line\n'.repeat(900)}password=hunter2\nlast line`, truncated: false });
+  const { parts } = await ended((await ask('What do the logs say?')).id);
+  const looks = parts.flatMap((part) => (part.type === 'tool' ? [part] : []));
+  expect(looks.map((look) => look.subject)).toEqual([
+    { name: 'photos', app: 'photos:store' },
+    { name: 'music', app: 'music:store' },
+  ]);
+  for (const { read = '' } of looks) {
+    expect(read.length).toBeLessThan(4100);
+    expect(read).toMatch(/^…[\s\S]*last line$/);
+    expect(read).not.toContain('hunter2');
+  }
+});
+
 it('streams the answer, remembers it and sends the conversation along', async () => {
   await enable();
   program = async ({ key }, say) => {
@@ -365,7 +462,7 @@ it('streams the answer, remembers it and sends the conversation along', async ()
   expect(await ended(id)).toMatchObject({
     state: 'done',
     parts: [
-      { type: 'tool', title: 'App logs' },
+      { type: 'tool', title: 'App logs', tool: 'get_app_logs', read: 'all fine' },
       { type: 'text', text: 'All good.\n\nBye.' },
     ],
   });
@@ -458,7 +555,11 @@ it('saves a widget only as a draft, and asks before it replaces the draft of a p
   };
   const { id } = await ask('Make me a widget that says hello');
   const card = { type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', digest: expect.stringMatching(/^[a-f0-9]{64}$/), at: expect.any(Number) };
-  expect((await ended(id)).parts).toEqual([{ type: 'tool', title: 'Widget guide' }, card, { type: 'text', text: 'It is ready to review.' }]);
+  expect((await ended(id)).parts).toEqual([
+    expect.objectContaining({ type: 'tool', title: 'Widget guide' }),
+    card,
+    { type: 'text', text: 'It is ready to review.' },
+  ]);
   expect(tried).toEqual([false, false, 401]);
   expect((await widgets('GET', '/own/hello')).status).toBe(404);
 
@@ -505,7 +606,7 @@ it('carries out exactly what the person confirms, once', async () => {
   expect(both.map(({ status }) => status).sort()).toEqual([201, 409]);
   expect(received).toHaveBeenCalledExactlyOnceWith(3, { urn: 'photos:store', action: 'restart' });
   await decide(id, String(second?.id), true);
-  expect(received).toHaveBeenLastCalledWith({ planId: 'plan-1' });
+  expect(received).toHaveBeenLastCalledWith({ action: 'reboot', planId: 'plan-1' });
   expect((await decide(id, String(first?.id), true)).status).toBe(409);
   expect(actions(await ended(id))).toMatchObject([{ state: 'done', result: expect.stringContaining('task-1') }, { state: 'done' }]);
 });
@@ -518,9 +619,17 @@ it('does not touch an app that was installed again since the suggestion', async 
   };
   const { id } = await ask('Remove Photos');
   const [action] = actions(await ended(id));
+  expect(action?.approval).toMatchObject({
+    tool: 'uninstall_app',
+    target: { kind: 'app', id: 'photos:store' },
+    effects: { downtime: true, dataLoss: true, irreversible: true },
+  });
   installed = { ...installed, id: 8, createdAt: 6 };
   await decide(id, String(action?.id), true);
-  expect(actions(await ended(id))).toMatchObject([{ state: 'failed', result: expect.stringContaining('has changed meanwhile') }]);
+  expect(actions(await ended(id))).toMatchObject([
+    { state: 'failed', result: expect.stringContaining('has changed meanwhile') },
+    { state: 'waiting' },
+  ]);
   expect(received).not.toHaveBeenCalled();
   await ask('Again', id);
   await decide(id, String(actions(await ended(id))[0]?.id), true);
@@ -577,6 +686,12 @@ it('shows everything an install would really do, and installs only that', async 
   expect(answers[0]).toContain('"ADMIN" (Name) is needed');
   expect(other).toBeUndefined();
   expect(action?.title).toBe('Install Music');
+  expect(action?.approval?.access).toMatchObject({
+    network: ['8080:80', '8300'],
+    folders: ['/data:/data:ro'],
+    addresses: ['music.test'],
+    complete: true,
+  });
   expect(action?.details.map(({ label, value }) => `${label}: ${value}`)).toEqual([
     'App: music:store',
     'Version: 2.1',
@@ -594,7 +709,10 @@ it('shows everything an install would really do, and installs only that', async 
   fields.push({ env_variable: 'ACCESS', type: 'text', label: 'Access', default: 'everyone' });
   await decide(id, String(action?.id), true);
   expect(received).not.toHaveBeenCalled();
-  expect(actions(await ended(id))).toMatchObject([{ state: 'failed', result: expect.stringContaining('has changed meanwhile') }]);
+  expect(actions(await ended(id))).toMatchObject([
+    { state: 'failed', result: expect.stringContaining('has changed meanwhile') },
+    { state: 'waiting' },
+  ]);
   repository = 'other:main';
   await ask('Again', id);
   await ended(id);
@@ -781,4 +899,196 @@ it('understands what the Host really says', async () => {
   expect(message.problem).toContain('signed in');
   refuses = true;
   expect((await ended((await ask('Why?')).id)).problem).toContain('changed meanwhile');
+});
+
+it('keeps the model, effort and favourites for the person and handles a vanished model', async () => {
+  const service = app.get(AssistantService);
+  await send('PUT', '', { enabled: true });
+  expect(await service.available()).toBe(false);
+  await choose('claude:anna');
+  const selected = await service.status(3);
+  expect(selected.programs[0]?.models).toEqual([
+    { id: 'default', name: 'Default', efforts: [] },
+    { id: 'opus', name: 'Opus', efforts: ['high'] },
+  ]);
+  expect(await service.available()).toBe(true);
+  const favourite = { program: 'claude:anna', model: 'opus' };
+  const choice = { ...favourite, effort: 'high' };
+  expect((await send('PUT', '/favourites', { ...favourite, favourite: true })).status).toBe(200);
+  const { id } = (await (await send('POST', '/messages', { ...choice, text: 'Hi' })).json()) as AssistantConversation;
+  await ended(id);
+  expect(questions[0]).toMatchObject(choice);
+  expect((await read(id)).choice).toEqual(choice);
+  expect(await service.status(3)).toMatchObject({ choice, favourites: [favourite] });
+  expect(await service.status(4)).toMatchObject({ program: null, favourites: [] });
+  program = async (_q, say) => {
+    say({ fallback: true });
+    say({ done: true });
+  };
+  await send('POST', '/messages', { ...choice, text: 'Again', conversation: id });
+  expect((await ended(id)).parts[0]).toMatchObject({ text: expect.stringContaining('Using the default') });
+  expect((await read(id)).choice).toMatchObject({ model: 'default', effort: 'default' });
+  await choose('claude:anna', false);
+  expect(await service.available()).toBe(false);
+});
+
+it('finishes clearing old sign-ins before a new account can turn Ask on', async () => {
+  const socket = process.env.ORBIS_HOST_SOCKET;
+  vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'offline.sock'));
+  await app.get(AssistantService).forget();
+  expect((await send('PUT', '', { enabled: true })).status).toBe(409);
+  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  expect((await send('PUT', '', { enabled: true })).status).toBe(200);
+  expect(asked).toEqual(['/v1/assistant/reset']);
+});
+
+async function proposal() {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    say({ done: true });
+  };
+  const { id } = await ask('Restart Photos');
+  const action = actions(await ended(id))[0] as AssistantAction;
+  return { id, action };
+}
+
+it.each(['approved', 'dispatching'] as const)('recovers a durable %s decision without replay', async (stage) => {
+  const { id, action } = await proposal();
+  const file = path.join(folder, 'state/assistant', `${id}.json`);
+  const saved = JSON.parse(await fs.readFile(file, 'utf8')) as SavedConversation;
+  Object.assign(saved.suggestions[action.id] ?? {}, { stage });
+  Object.assign(actions(saved.messages[1] as AssistantMessage)[0] ?? {}, { state: 'running' });
+  await fs.writeFile(file, JSON.stringify(saved));
+  const service = app.get(AssistantService);
+  await service.recover(Number(new URL(base).port));
+  await ended(id);
+  await service.recover(Number(new URL(base).port));
+  expect(received).toHaveBeenCalledTimes(stage === 'approved' ? 1 : 0);
+  expect(actions(await ended(id))[0]?.state).toBe(stage === 'approved' ? 'done' : 'unsure');
+});
+
+it('passes a refusal to the next step without running the refused action', async () => {
+  const { id, action } = await proposal();
+  continuing = true;
+  program = async ({ key, question }, say) => {
+    expect(question).toContain('the user declined it');
+    await use(key, 'control_app', { app: 'photos:store', action: 'stop' });
+    say({ done: true });
+  };
+  await decide(id, action.id, false);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'declined' }, { state: 'waiting', title: expect.stringContaining('Stop') }]);
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('follows a task with the window closed and reports the real failure only once', async () => {
+  const { id, action } = await proposal();
+  phase = 'running';
+  await decide(id, action.id, true);
+  await vi.waitFor(async () => expect(actions((await read(id)).messages[1] as AssistantMessage)[0]?.progress?.phase).toBe('starting'));
+  expect(questions).toHaveLength(1);
+  phase = 'failed';
+  await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 4000 });
+  expect(questions[1]?.question).toContain('Disk is full');
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'failed', result: 'Disk is full' });
+});
+
+it('stops following without claiming to cancel an app task', async () => {
+  const { id, action } = await proposal();
+  phase = 'running';
+  await decide(id, action.id, true);
+  await send('POST', `/conversations/${id}/stop`);
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'unsure', result: expect.stringContaining('may still be running') });
+  expect(questions).toHaveLength(1);
+});
+
+it('asks again if somebody changed the theme draft before yes', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'install_theme', { id: 'night' });
+    say({ done: true });
+  };
+  const { id } = await ask('Install Night');
+  const first = actions(await ended(id))[0];
+  themeDigest = 'b'.repeat(64);
+  await decide(id, String(first?.id), true);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'failed' }, { state: 'waiting', appearance: { digest: themeDigest } }]);
+});
+
+it('checks the actual theme after the dashboard review', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'activate_theme', { id: 'night' });
+    say({ done: true });
+  };
+  const { id } = await ask('Use Night');
+  const first = actions(await ended(id))[0] as AssistantAction;
+  expect(first.approval).toMatchObject({ target: { kind: 'theme', name: 'Night' }, effects: { disconnect: true } });
+  await decide(id, first.id, true);
+  expect(actions((await read(id)).messages[1] as AssistantMessage)[0]?.reviewing).toBe(true);
+  mine = 'night';
+  expect((await decide(id, first.id, true)).status).toBe(409);
+  await send('POST', `/conversations/${id}/actions/${first.id}/reviewed`, { confirm: true });
+  expect(actions(await ended(id))[0]?.state).toBe('done');
+});
+
+it('derives update access, revision and downtime from the package', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'update_app', { app: 'photos:store' });
+    say({ done: true });
+  };
+  const { id } = await ask('Update Photos');
+  const card = actions(await ended(id))[0];
+  expect(card?.approval).toMatchObject({
+    tool: 'update_app',
+    target: { kind: 'app', name: 'Photos of mine' },
+    effects: { downtime: true, restart: true },
+    access: { network: ['8080:80'], folders: ['/data:/data:ro'], complete: true },
+    revision: expect.any(String),
+  });
+  expect(card?.approval?.changes).toEqual([{ label: 'Version', before: '2.1', after: '2.4.0' }]);
+});
+
+it('runs a second step only after a second yes', async () => {
+  const { id, action } = await proposal();
+  continuing = true;
+  program = async ({ key, question }, say) => {
+    if (!question.includes('Stop Photos of mine')) {
+      expect(question).toContain('Task task-1 succeeded');
+      await use(key, 'control_app', { app: 'photos:store', action: 'stop' });
+    }
+    say({ done: true });
+  };
+  await decide(id, action.id, true);
+  const both = actions(await ended(id));
+  expect(both).toMatchObject([{ state: 'done' }, { state: 'waiting' }]);
+  expect(received).toHaveBeenCalledTimes(1);
+  await decide(id, String(both[1]?.id), true);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done' }]);
+  expect(received).toHaveBeenCalledTimes(2);
+  expect(questions).toHaveLength(3);
+});
+
+it('keeps a power receipt pending and never grants the program power itself', async () => {
+  await enable();
+  phase = 'running';
+  program = async ({ key }, say) => {
+    expect((await use(key, 'suspend_orbis', { action: 'poweroff' })).error).toBe(true);
+    await use(key, 'suspend_orbis');
+    say({ done: true });
+  };
+  const { id } = await ask('Suspend Orbis');
+  const first = actions(await ended(id))[0] as AssistantAction;
+  expect(first.approval).toMatchObject({ tool: 'suspend_orbis', effects: { disconnect: true, downtime: true } });
+  expect(first.details[0]?.value).toContain('Apps keep running');
+  expect(received).not.toHaveBeenCalled();
+  await decide(id, first.id, true);
+  expect(received).toHaveBeenCalledExactlyOnceWith({ action: 'suspend' });
+  expect(actions((await read(id)).messages[1] as AssistantMessage)[0]).toMatchObject({ state: 'running', progress: { status: 'accepted' } });
+  expect((await decide(id, first.id, true)).status).toBe(409);
+  expect(questions).toHaveLength(1);
+  phase = 'succeeded';
+  await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
+  expect(actions(await ended(id))[0]?.state).toBe('done');
 });

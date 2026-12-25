@@ -10,6 +10,7 @@
       <part name="chart" kind="line" value="{cpu.history}" full="100" label="Processor, last half hour" />
     </part>
     <part name="fact" label="Usage">{cpu.percent}</part>
+    <part name="fact" label="Memory">{memory.used} of {memory.total}</part>
   </if>
   <if data="theme" is="flint">
     <part name="widget.header" icon="processor">Processor</part>

@@ -54,6 +54,8 @@ export function primaryAppAddress(destinations: { url: string }[], origin: strin
   // Prefer an address that can be framed safely. Keep the best available
   // direct address as a tab fallback when none is eligible for a window.
   return (
+    addresses.find(({ address }) => (parent.protocol !== 'https:' || address.startsWith('https:')) && !appEmbeddingBoundary(address, parent.origin))
+      ?.url ??
     addresses.find(({ address }) => !appEmbeddingBoundary(address, parent.origin))?.url ??
     (parent.protocol === 'https:' ? addresses.find(({ address }) => address.startsWith('https:'))?.url : undefined) ??
     addresses[0]?.url
@@ -77,14 +79,14 @@ export function restoreAppBounds(area: WindowArea, floating: DesktopWindowBounds
   return bounds.width >= area.width - 1 && bounds.height >= area.height - 1 ? initialAppBounds(area, undefined, categories) : bounds;
 }
 
-export type AppEmbeddingCheck = { status: 'blocked' | 'not-blocked-by-headers' | 'unknown'; reason: string };
+export type AppEmbeddingCheck = { status: 'blocked' | 'not-blocked-by-headers' | 'unknown'; reason: string; frameUrl?: string };
 
 export function isAppFramePolicyAdvisory(check?: AppEmbeddingCheck) {
   return check?.status === 'blocked' && ['x-frame-options-deny', 'x-frame-options-sameorigin', 'csp-frame-ancestors'].includes(check.reason);
 }
 
 export function shouldOfferAppWindowRecovery(check?: AppEmbeddingCheck) {
-  return isAppFramePolicyAdvisory(check) || (check?.status === 'unknown' && check.reason === 'connection-refused');
+  return check?.status === 'blocked' || (check?.status === 'unknown' && check.reason !== 'head-unsupported');
 }
 
 export function compatibleAppAlternative(
@@ -102,12 +104,47 @@ export function appEmbeddingBoundary(url: string | undefined, origin: string): A
   const target = appUrl(url);
   const source = appUrl(origin);
   if (!target || !source) return { status: 'blocked', reason: 'invalid-address' };
-  if (source.protocol === 'https:' && target.protocol === 'http:') return { status: 'blocked', reason: 'mixed-content' };
+  if (
+    source.protocol === 'https:' &&
+    target.protocol === 'http:' &&
+    !(target.port && (target.hostname === source.hostname || /^\d+\.\d+\.\d+\.\d+$/.test(target.hostname)))
+  )
+    return { status: 'blocked', reason: 'mixed-content' };
   if (target.origin === source.origin) return { status: 'blocked', reason: 'same-origin' };
 }
 
-export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
+export function appEmbeddingWarning(check?: AppEmbeddingCheck, urn?: string) {
   if (check?.status === 'blocked') {
+    if (check.reason === 'secure-context')
+      return {
+        blocked: true,
+        title: 'Vaultwarden needs HTTPS',
+        description: 'Open Orbis over HTTPS, then open Vaultwarden again. The web vault needs a secure connection.',
+      };
+    if (check.reason === 'https-window' || check.reason === 'local-certificate')
+      return {
+        blocked: true,
+        title: 'Use a secure window',
+        description: 'Open Orbis over HTTPS to keep this app’s connection secure, or open the app in a tab.',
+      };
+    if (check.reason === 'address-rejected' || check.reason === 'access-rejected')
+      return {
+        blocked: true,
+        title: 'The app refused this window',
+        description: urn?.startsWith('homeassistant-1:')
+          ? 'Home Assistant rejected the proxy request. Open a tab or check its trusted proxies.'
+          : urn?.startsWith('nextcloud:')
+            ? 'Nextcloud rejected the window address. Open a tab or check its trusted domains.'
+            : urn?.startsWith('qbittorrent:')
+              ? 'qBittorrent rejected the window port. Open the app on its original port in a tab.'
+              : 'The app rejected the window address or proxy request. Open it in a tab.',
+      };
+    if (check.reason === 'external-address')
+      return {
+        blocked: true,
+        title: 'Open this address in a browser tab',
+        description: 'This link is outside the app addresses Orbis can verify. Orbis does not proxy it.',
+      };
     if (check?.reason === 'mixed-content')
       return {
         blocked: true,
@@ -135,6 +172,24 @@ export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
       };
     }
   }
+  if (check?.reason === 'host-unavailable')
+    return {
+      blocked: false,
+      title: 'The app window could not connect',
+      description: 'The Orbis host could not open a window port. Try again or open the app in a tab.',
+    };
+  if (check?.reason === 'entrance-unavailable')
+    return {
+      blocked: false,
+      title: 'The app window could not connect',
+      description: 'The window port did not respond or the browser rejected the connection. Check the firewall and certificate, or open a tab.',
+    };
+  if (check?.status === 'unknown' && check.reason === 'window-unavailable')
+    return {
+      blocked: false,
+      title: 'The app window could not connect',
+      description: 'Your browser could not confirm the app address. Open a tab to check the connection and certificate.',
+    };
   if (check?.status === 'unknown' && check.reason === 'connection-refused')
     return {
       blocked: false,
@@ -151,13 +206,19 @@ export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
     return {
       blocked: false,
       title: 'The app asks for sign-in',
-      description: 'The server check had no app credentials. Sign in from a browser tab if sign-in in the window fails.',
+      description: 'Open the app in a tab to sign in, then check again.',
     };
   if (check?.status === 'unknown' && check.reason === 'redirect')
     return {
       blocked: false,
       title: 'The app redirects',
-      description: 'The server check stops at the redirect. Open a browser tab if the destination or sign-in does not work in a window.',
+      description: 'Open the app in a tab to follow the redirect or finish signing in.',
+    };
+  if (check?.status === 'unknown' && check.reason !== 'head-unsupported')
+    return {
+      blocked: false,
+      title: 'Check unavailable',
+      description: 'Orbis could not confirm that this address allows a window. Try again or open a browser tab.',
     };
   return undefined;
 }

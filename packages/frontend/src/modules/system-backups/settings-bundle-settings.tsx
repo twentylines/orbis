@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/Input';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { preferenceStorageKey } from '@/desktop/appearance-cache';
+import { leaveForGood } from '@/lib/departure';
 import { hasDashboardSessionAuthorization } from '@/lib/dashboard-session-transport';
 import type { SettingsBackupRestoreJob } from '@runtipi/common/schemas/settings-backup-import';
 import { BackupAccountFields } from './backup-account-fields';
@@ -202,6 +203,7 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
     } catch {
       /* Server state remains authoritative. */
     }
+    leaveForGood();
     window.location.replace('/dashboard');
   }, [restore, restoreFresh]);
   const jobs = exportsQuery.data?.jobs ?? [];

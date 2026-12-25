@@ -30,6 +30,11 @@ use crate::entrance::{hand_over, take_over};
 use crate::files;
 use crate::json::Json;
 
+mod control;
+mod install;
+mod login;
+mod models;
+
 const UNITS: &str = "orbis-assistant-";
 const HOST: &str = "orbis-host.service";
 const AT_ONCE: usize = 2;
@@ -57,7 +62,7 @@ const CLAUDE: Program = Program {
     id: "claude",
     sign_in: &sign_in::CLAUDE,
     names: &["api.anthropic.com", "platform.claude.com"],
-    check: &["auth", "status"],
+    check: &["auth", "status", "--json"],
 };
 const CODEX: Program = Program {
     id: "codex",
@@ -77,7 +82,7 @@ impl Program {
             return [
                 "-p --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --no-chrome",
                 "--verbose --include-partial-messages --output-format stream-json --permission-mode dontAsk",
-                "--model sonnet --tools= --setting-sources= --allowedTools=mcp__orbis__*",
+                "--tools= --setting-sources= --allowedTools=mcp__orbis__*",
                 &format!("--system-prompt-file {RULES}"),
             ]
             .iter()
@@ -119,7 +124,6 @@ impl Program {
             "features.code_mode={direct_only_tool_namespaces=[\"mcp__orbis\"]}".to_owned(),
             "web_search=\"disabled\"".to_owned(),
             "approval_policy=\"never\"".to_owned(),
-            "model_reasoning_effort=\"low\"".to_owned(),
             "skills.include_instructions=false".to_owned(),
             "project_doc_max_bytes=0".to_owned(),
             "sqlite_home=\"/tmp\"".to_owned(),
@@ -255,6 +259,7 @@ impl Drop for Turn<'_> {
 
 /// What the program should do once it is locked in. It arrives as its input, where no other account can read it.
 struct Job {
+    login: bool,
     file: PathBuf,
     arguments: Vec<String>,
     /// Where the key works. It never reaches the program itself.
@@ -267,6 +272,9 @@ struct Job {
 /// A program at work. Nothing of it is left once this is dropped.
 struct Running {
     child: Child,
+    input: Option<UnixStream>,
+    errors: Vec<u8>,
+    errors_done: bool,
     unit: String,
     own: bool,
     _gate: Option<Gate>,
@@ -467,6 +475,8 @@ pub struct Assistant {
     /// The programs that may start, where no account can change them any more.
     copies: PathBuf,
     copying: Mutex<()>,
+    installing: Mutex<()>,
+    codes: Mutex<HashMap<String, UnixStream>>,
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
@@ -486,6 +496,8 @@ impl Assistant {
             folders: FOLDERS.map(PathBuf::from).into(),
             copies: config.state.join("assistant"),
             copying: Mutex::default(),
+            installing: Mutex::default(),
+            codes: Mutex::default(),
             own: false,
             address: Box::new(move || {
                 let proxy = crate::docker::Docker::context(&context)
@@ -521,6 +533,11 @@ impl Assistant {
                     "id": format!("{}:{}", program.id, account.name), "program": program.id, "account": account.name,
                     "version": version(&path), "everyone": for_everyone(&path), "path": path,
                 }));
+            }
+            if self.managed(program).home.join("program").is_file() {
+                list.push(
+                    json!({"id":format!("{}:~orbis",program.id),"program":program.id,"account":"Orbis","managed":true,"signedIn":self.managed(program).home.join(folder).join(login).is_file()}),
+                );
             }
             if !list.iter().any(|one| one["program"] == program.id) {
                 let root = Path::new("/root").join(folder).join(login).exists();
@@ -580,7 +597,11 @@ impl Assistant {
     pub fn signed_in(&self, body: &Value, stream: &UnixStream) -> io::Result<Value> {
         let id = body["program"].text();
         let (program, account, file) = self.approved(body)?;
-        let key = format!("{id} {}", body["sha256"].text());
+        let key = format!(
+            "{id} {} {:?}",
+            body["sha256"].text(),
+            stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
+        );
         let known = files::locked(&self.known).get(&key).cloned();
         let (state, reason) = match known {
             Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
@@ -609,6 +630,7 @@ impl Assistant {
             program,
             account,
             Job {
+                login: false,
                 file,
                 arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
                 orbis: String::new(),
@@ -621,6 +643,7 @@ impl Assistant {
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let (mut rest, mut said, mut locked) = (Vec::new(), Vec::new(), false);
+        let mut status = String::new();
         let mut open = [out.as_raw_fd(), errors.as_raw_fd(), stream.as_raw_fd()];
         while open[0] >= 0 {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -633,7 +656,12 @@ impl Assistant {
             }
             if answers {
                 let (lines, over) = lines(&mut out, &mut rest)?;
-                locked |= lines.iter().any(|line| line.contains(LOCKED));
+                for line in lines {
+                    if locked && status.len() < 65536 {
+                        status.push_str(&line);
+                    }
+                    locked |= line.contains(LOCKED);
+                }
                 if over {
                     open[0] = -1;
                 }
@@ -642,7 +670,8 @@ impl Assistant {
                 open[1] = -1;
             }
         }
-        let good = running.child.wait()?.success();
+        let good = running.child.wait()?.success()
+            && (program.id != CLAUDE.id || serde_json::from_str::<Value>(&status).is_ok_and(|s| s["loggedIn"] == true));
         if !locked {
             listen(&mut errors, &mut said);
             return Err(refuse(crate::command::last_words(&said)));
@@ -651,7 +680,12 @@ impl Assistant {
     }
 
     fn start(&self, program: &Program, account: &Account, job: Job) -> io::Result<Running> {
-        let sign_in = SignIn::read(program.sign_in, &account.home, account.id, account.group)?;
+        let login = job.login && account.id == 0;
+        let sign_in = if login {
+            SignIn::empty(program.sign_in, &account.home)?
+        } else {
+            SignIn::read(program.sign_in, &account.home, account.id, account.group)?
+        };
         let unit = format!("{UNITS}{}.service", crate::guard::identifier());
         let own = &self.work[0];
         let inside = format!("/{}", program.id);
@@ -701,7 +735,12 @@ impl Assistant {
             .args(properties.iter().map(|one| format!("--property={one}")))
             .arg("--")
             .args(&self.work);
+        let interactive = job
+            .arguments
+            .iter()
+            .any(|a| a == "app-server" || a == "--input-format" || a == "login" && program.id == CLAUDE.id);
         let input = json!({
+            "interactive":interactive,
             "file": inside, "arguments": job.arguments, "rules": job.rules, "question": job.question,
             "folder": program.sign_in.folder, "login": program.sign_in.file, "sign_in": sign_in.given(),
             "network": fs::read_link(NETWORK)?,
@@ -723,6 +762,9 @@ impl Assistant {
         drop(command);
         let mut running = Running {
             child,
+            input: None,
+            errors: vec![],
+            errors_done: false,
             unit,
             own: self.own,
             _gate: None,
@@ -736,11 +778,23 @@ impl Assistant {
             .and_then(|()| Ok((take_over(&line, &mut [0])?, take_over(&line, &mut [0])?)));
         // Without them the program has not started, and it says itself why.
         if let Ok((folder, listener)) = handed {
+            if interactive {
+                running.input = Some(UnixStream::from(take_over(&line, &mut [0])?));
+            }
             running.sign_in.watch(folder);
             running._gate = Some(Gate::open(
                 TcpListener::from(listener),
                 Ways {
-                    names: program.names,
+                    names: if login && program.id == CLAUDE.id {
+                        &[
+                            "api.anthropic.com",
+                            "platform.claude.com",
+                            "claude.ai",
+                            "console.anthropic.com",
+                        ]
+                    } else {
+                        program.names
+                    },
                     orbis: job.orbis,
                     key: job.key,
                     reach: self.reach,
@@ -755,6 +809,11 @@ impl Assistant {
         let missing = || refuse("This AI program is no longer on the server.");
         let (program, name) = id.split_once(':').ok_or_else(missing)?;
         let program = PROGRAMS.into_iter().find(|one| one.id == program).ok_or_else(missing)?;
+        if name == "~orbis" {
+            let account = self.managed(program);
+            let file = self.hashed(account.home.join("program"))?;
+            return Ok((program, account, file));
+        }
         let account = accounts(&self.accounts)
             .into_iter()
             .find(|one| one.name == name)
@@ -800,6 +859,17 @@ impl Assistant {
     }
 
     /// Frees the space of programs that nobody uses any more.
+    pub fn reset(&self) -> io::Result<Value> {
+        let _one = files::locked(&self.copying);
+        if self.copies.try_exists()? {
+            fs::remove_dir_all(&self.copies)?;
+            files::certain(&self.copies)?;
+        }
+        files::locked(&self.known).clear();
+        files::locked(&self.hashed).clear();
+        Ok(json!({"cleared":true}))
+    }
+
     pub fn clear(&self) -> Value {
         let _one = files::locked(&self.copying);
         PROGRAMS.iter().for_each(|program| self.forget(program.id));
@@ -813,10 +883,19 @@ impl Assistant {
             return Err(refuse("Two answers are being written already. Wait for one of them."));
         }
         let (program, account, file) = self.approved(body)?;
-        let known = format!("{} {}", body["program"].text(), body["sha256"].text());
+        let known = format!(
+            "{} {} {:?}",
+            body["program"].text(),
+            body["sha256"].text(),
+            stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
+        );
+        let (extra, fallback) = self.selection(body, program, &account);
+        let mut arguments = program.arguments();
+        arguments.splice(1..1, extra);
         let job = Job {
+            login: false,
             file,
-            arguments: program.arguments(),
+            arguments,
             orbis: (self.address)(),
             key: body["key"].text().to_owned(),
             rules: body["rules"].text().to_owned(),
@@ -827,7 +906,7 @@ impl Assistant {
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")?;
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
         // An empty line shows early whether the other side is still there.
-        say(json!({}))?;
+        say(if fallback { json!({"fallback":true}) } else { json!({}) })?;
         let end = match self.follow(program, &mut running, stream) {
             Ok(end) => end,
             Err(error) => Some(("crashed", error.to_string())),
@@ -1017,13 +1096,21 @@ pub fn work() -> io::Error {
     let begin = || -> io::Result<io::Error> {
         let folder = Path::new(HOME).join(job["folder"].text());
         fs::create_dir(&folder)?;
-        fs::write(folder.join(job["login"].text()), job["sign_in"].to_string())?;
+        if !job["sign_in"].is_null() {
+            fs::write(folder.join(job["login"].text()), job["sign_in"].to_string())?;
+        }
         fs::write(RULES, job["rules"].text())?;
         // The input is a line to the Host. Whatever is handed over there works out there, not in here.
         let line = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(0) });
         hand_over(&line, b" ", File::open(&folder)?.as_fd())?;
         hand_over(&line, b" ", TcpListener::bind(gate::INSIDE)?.as_fd())?;
-        let question = memory(job["question"].text().as_bytes())?;
+        let question = if job["interactive"] == true {
+            let (read, write) = UnixStream::pair()?;
+            hand_over(&line, b" ", write.as_fd())?;
+            Stdio::from(OwnedFd::from(read))
+        } else {
+            Stdio::from(memory(job["question"].text().as_bytes())?)
+        };
         let mut out = io::stdout();
         writeln!(out, "\n{LOCKED}")?;
         out.flush()?;
@@ -1037,6 +1124,8 @@ pub fn work() -> io::Error {
             .env("PATH", "/nowhere")
             .env("LANG", "C.UTF-8")
             .env("TMPDIR", "/tmp")
+            .env("BROWSER", "true")
+            .env("NO_COLOR", "1")
             .env("DISABLE_AUTOUPDATER", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("CLAUDE_CODE_MAX_RETRIES", "3")
@@ -1080,7 +1169,15 @@ pub mod tests {
         int main(int count, char **list) {
             char question[64] = "", path[512]; int port = 0;
             const char *login = strcat(strcpy(path, getenv("HOME")), "/.claude/.credentials.json");
-            if (count > 2 && !strcmp(list[1], "auth")) return !reads(login);
+            if (count > 2 && !strcmp(list[1], "auth") && !strcmp(list[2], "login")) {
+                puts("https://claude.ai/oauth/authorize?state=test");
+                fflush(stdout);
+                if (!fgets(question,64,stdin) || strcmp(question,"example\n")) return 1;
+                FILE *saved = fopen(login,"w");
+                fputs("{\"claudeAiOauth\":{\"accessToken\":\"test\"}}",saved);
+                return fclose(saved);
+            }
+            if (count > 2 && !strcmp(list[1], "auth")) { puts("{\"loggedIn\":true}"); return !reads(login); }
             fgets(question, 64, stdin);
             puts("{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__orbis__list_apps\"],\"mcp_servers\":[{\"name\":\"orbis\"}]}");
             fflush(stdout);
@@ -1140,6 +1237,8 @@ pub mod tests {
             folders: Vec::new(),
             copies: root.join("copies"),
             copying: Mutex::default(),
+            installing: Mutex::default(),
+            codes: Mutex::default(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
             reach: |_| Err(io::ErrorKind::NotFound.into()),
@@ -1148,6 +1247,81 @@ pub mod tests {
             known: Mutex::default(),
         };
         (assistant, home)
+    }
+
+    #[test]
+    fn managed_sign_in_stays_private_and_is_removed_with_the_program() {
+        if !can_lock() {
+            return;
+        }
+        let root = Folder::new("managed-login");
+        let (assistant, personal) = person(&root);
+        let home = assistant.managed(&CLAUDE).home;
+        files::directory(&home, 0o700).unwrap();
+        build(&root, &home.join("program"));
+        let (mut host, client) = UnixStream::pair().unwrap();
+        client.set_read_timeout(Some(Duration::from_secs(8))).unwrap();
+        let mut client = BufReader::new(client);
+        let body = json!({"program":"claude:~orbis"});
+        std::thread::scope(|scope| {
+            scope.spawn(|| assistant.login(&body, &mut host).unwrap());
+            let mut line = String::new();
+            loop {
+                line.clear();
+                client.read_line(&mut line).unwrap();
+                if line.starts_with('{') {
+                    break;
+                }
+            }
+            let invite: Value = serde_json::from_str(&line).unwrap();
+            let code = json!({"id":invite["id"],"code":"example"});
+            assistant.code(&code).unwrap();
+            assert!(assistant.code(&code).is_err());
+            line.clear();
+            client.read_line(&mut line).unwrap();
+            assert_eq!(line.trim(), r#"{"done":true}"#);
+        });
+        let found = assistant.identify(&body).unwrap();
+        let check = json!({"program":body["program"],"sha256":found["sha256"]});
+        assert_eq!(assistant.signed_in(&check, &host).unwrap()["state"], "ready");
+        assistant
+            .manage(&json!({"program":"claude","action":"remove"}), &host)
+            .unwrap();
+        assert!(!home.exists());
+        assert_eq!(
+            fs::read_to_string(personal.join(".claude/.credentials.json")).unwrap(),
+            login("a", 1)
+        );
+    }
+
+    #[test]
+    #[ignore = "downloads both official programs into a test folder and requires user systemd"]
+    fn sandbox_models() {
+        let root = Folder::new("assistant-models");
+        let (assistant, _) = person(&root);
+        let (stream, _other) = UnixStream::pair().unwrap();
+        for program in PROGRAMS {
+            let account = assistant.managed(program);
+            files::directory(&account.home.join(program.sign_in.folder), 0o700).unwrap();
+            fs::write(
+                account.home.join(program.sign_in.folder).join(program.sign_in.file),
+                "{}",
+            )
+            .unwrap();
+            assistant
+                .manage(&json!({"program":program.id,"action":"install"}), &stream)
+                .unwrap();
+            let mut body = json!({"program":format!("{}:~orbis",program.id),"refresh":true});
+            body["sha256"] = assistant.identify(&body).unwrap()["sha256"].clone();
+            let result = assistant.models(&body, &stream).unwrap();
+            let saved = assistant.models(&body, &stream).unwrap();
+            assert_eq!(result, saved);
+            assistant
+                .manage(&json!({"program":program.id,"action":"remove"}), &stream)
+                .unwrap();
+            assert!(!account.home.exists());
+            assert!(result["models"].each().count() > 1);
+        }
     }
 
     fn systemd(program: &str, arguments: &[&str]) -> Option<String> {

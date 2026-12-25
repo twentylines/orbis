@@ -22,12 +22,19 @@ use crate::partial::{MARKER, Mark};
 use crate::systemd::Units;
 use crate::units;
 
+pub(crate) mod returning;
+pub use returning::{check, probe, recover, report};
+
 /// The record of the disk and the script that is made from it are one file, so they can never disagree.
 pub const SCRIPT: &str = "app-data.sh";
 /// In the closed folder, for whoever looks into it: where the data really is.
 pub const NOTE: &str = ".orbis-disk-missing";
 
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Mount {
+    id: u64,
+    device: String,
+    root: PathBuf,
     pub place: PathBuf,
     pub kind: String,
     source: PathBuf,
@@ -35,18 +42,25 @@ pub struct Mount {
 
 /// Every disk that is mounted.
 pub fn mounts() -> io::Result<Vec<Mount>> {
+    Ok(parse(&fs::read_to_string("/proc/self/mountinfo")?))
+}
+
+fn parse(text: &str) -> Vec<Mount> {
     let path = |text: &str| PathBuf::from(std::ffi::OsStr::from_bytes(&files::unescape(text, b'\\', 3, 8)));
-    let text = fs::read_to_string("/proc/self/mountinfo")?;
     let mount = |line: &str| {
         let (first, last) = line.split_once(" - ")?;
         let mut last = last.split(' ');
+        let mut first = first.split(' ');
         Some(Mount {
-            place: path(first.split(' ').nth(4)?),
+            id: first.next()?.parse().ok()?,
+            device: first.nth(1)?.to_owned(),
+            root: path(first.next()?),
+            place: path(first.next()?),
             kind: last.next()?.to_owned(),
             source: path(last.next()?),
         })
     };
-    Ok(text.lines().filter_map(mount).collect())
+    text.lines().filter_map(mount).collect()
 }
 
 /// The disk that a path is on, or will be.
@@ -74,6 +88,8 @@ pub struct Disk {
     pub inner: PathBuf,
     #[serde(flatten)]
     pub mark: Mark,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    encrypted: Option<String>,
 }
 
 impl Disk {
@@ -84,6 +100,7 @@ impl Disk {
         Ok(Self {
             home: home.to_owned(),
             inner: Path::new("/").join(inner),
+            encrypted: returning::encrypted(&mark.uuid),
             mark,
         })
     }
@@ -116,6 +133,28 @@ impl Disk {
     /// Whether the usual place shows this very folder. A disk that was taken out and put back is another device, and what
     /// was shown from it before is dead.
     pub fn is_shown(&self) -> bool {
+        self.check_shown().unwrap_or(false)
+    }
+
+    pub(crate) fn check_shown(&self) -> io::Result<bool> {
+        if cfg!(test) {
+            return Ok(self.shown_here());
+        }
+        let record = serde_json::to_string(self)?;
+        probe("disk-check", &record, 2)
+            .map(|answer| answer == "yes")
+            .map_err(|e| {
+                refuse(format!(
+                    "Could not check the app data at {}. {e} Check the disk and its connection.",
+                    self.mark.path.display()
+                ))
+            })
+    }
+
+    fn shown_here(&self) -> bool {
+        if !self.mark.uuid.is_empty() && !returning::on_disk(self, &self.home) {
+            return false;
+        }
         let same = || {
             let (home, now) = (fs::metadata(&self.home).ok()?, fs::metadata(&self.mark.path).ok()?);
             Some((home.dev(), home.ino()) == (now.dev(), now.ino()))
@@ -131,11 +170,13 @@ impl Disk {
                 && files::mounts().is_ok_and(|all| all.iter().any(|place| self.mark.fits(&place.join(inner))))
     }
 
-    fn words(&self) -> String {
-        format!(
-            "The disk with the app data is not there. It belongs at {}. Connect it again, and the apps start by themselves.",
-            self.mark.path.display()
-        )
+    pub(crate) fn words(&self, state: &Path) -> String {
+        returning::reason(state, self).unwrap_or_else(|| {
+            format!(
+                "The app data at {} is unavailable. Connect and unlock its disk, then check that it is mounted.",
+                self.mark.path.display()
+            )
+        })
     }
 }
 
@@ -149,11 +190,11 @@ pub fn missing(state: &Path) -> Option<Disk> {
 }
 
 pub fn require(state: &Path) -> io::Result<()> {
-    missing(state).map_or(Ok(()), |disk| Err(refuse(disk.words())))
+    missing(state).map_or(Ok(()), |disk| Err(refuse(disk.words(state))))
 }
 
 pub fn told(state: &Path) -> Option<String> {
-    missing(state).map(|disk| disk.words())
+    missing(state).map(|disk| disk.words(state))
 }
 
 pub fn is_mounted(place: &Path) -> io::Result<bool> {
@@ -174,9 +215,10 @@ pub fn attach(units: &dyn Units, state: &Path) -> io::Result<()> {
     units.manage("daemon-reload", &[])?;
     units.manage("restart", &unit())?;
     if disk.is_shown() {
+        let _ = returning::observe(state, &disk);
         return Ok(());
     }
-    Err(refuse(disk.words()))
+    Err(refuse(disk.words(state)))
 }
 
 /// Only while nothing uses it.

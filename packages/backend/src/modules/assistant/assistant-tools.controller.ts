@@ -1,0 +1,92 @@
+import { isPower, powerActions, powerPlan } from './assistant-power';
+import { isRecord } from '@/common/values';
+import { BadRequestException, Body, Controller, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
+import type { Request, Response } from 'express';
+import { AgentApi } from '../agent-access/agent-api';
+import { checkInput, objectSchema, ToolError } from '../agent-access/agent-input';
+import { hideSecretLines } from '../agent-access/agent-secrets';
+import { conversationKeys } from '../agent-access/conversation-keys';
+import { McpService, MCP_VERSIONS } from '../agent-access/mcp.service';
+import { themeTools } from '../agent-access/theme-tools';
+import { UserRepository } from '../user/user.repository';
+import { isReview, reviews } from './assistant-appearance';
+
+const target = { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } } as const;
+const save = themeTools.save_theme_draft;
+@Controller('assistant/tools')
+export class AssistantToolsController {
+  constructor(
+    private readonly mcp: McpService,
+    private readonly users: UserRepository,
+  ) {}
+  @Post()
+  @ApiExcludeEndpoint()
+  async tools(@Req() request: Request, @Res() response: Response, @Body() body: unknown) {
+    response.setHeader('Cache-Control', 'no-store');
+    const agent = conversationKeys.find(request.headers.authorization);
+    if (!agent?.person || !(await this.users.getUserById(agent.userId))?.operator) throw new UnauthorizedException();
+    const version = request.headers['mcp-protocol-version'];
+    if (version !== undefined && !MCP_VERSIONS.includes(String(version))) throw new BadRequestException();
+    const port = request.socket.localPort ?? 3000;
+    if (
+      isRecord(body) &&
+      body.jsonrpc === '2.0' &&
+      (typeof body.id === 'string' || typeof body.id === 'number') &&
+      body.method === 'tools/call' &&
+      isRecord(body.params)
+    ) {
+      const { name, arguments: args } = body.params;
+      if (typeof name === 'string' && (isReview(name) || name === 'save_theme_draft' || (isPower(name) && name !== 'restart_server'))) {
+        const api = new AgentApi(port, agent.userId, { name: 'Assistant', rights: [] }, (message) => message);
+        const send = (text: string, isError = false) =>
+          response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
+        try {
+          if (isPower(name)) return send(await agent.person.suggest(name, checkInput(args ?? {}, {}), powerPlan()));
+          if (isReview(name)) {
+            const input = checkInput(args, target, ['id']);
+            return send(await agent.person.suggest(name, input, { effects: [], targets: [] }));
+          }
+          const input = checkInput(args, save?.input ?? {}, ['files']);
+          const owner = agent.person as { ownsTheme?: (digest: unknown) => boolean };
+          if (input.replaces && !owner.ownsTheme?.(input.replaces)) throw new ToolError('Only continue a draft from this conversation.');
+          const saved = await api.post('/themes/drafts', {}, { ...input, ownDraft: true });
+          agent.person.used(name, input, saved);
+          return send(hideSecretLines(JSON.stringify(saved)).slice(0, 60000));
+        } catch (error) {
+          return send(error instanceof ToolError ? hideSecretLines(error.message) : 'Orbis could not review this change.', true);
+        }
+      }
+    }
+    const reply = await this.mcp.handle(body, { ...agent, port });
+    if (
+      isRecord(body) &&
+      body.method === 'tools/list' &&
+      reply &&
+      !Array.isArray(reply) &&
+      isRecord(reply.result) &&
+      Array.isArray(reply.result.tools)
+    ) {
+      reply.result.tools.push({
+        name: 'save_theme_draft',
+        description: 'Save a theme for preview. Only replace your own draft using its last digest as replaces.',
+        inputSchema: objectSchema(save?.input ?? {}, ['files']),
+      });
+      for (const [name, power] of Object.entries(powerActions))
+        if (name !== 'restart_server')
+          reply.result.tools.push({
+            name,
+            title: power.title,
+            description: `Ask for a separate confirmation. ${power.effect} ${power.resume} Wait for Orbis to report the outcome.`,
+            inputSchema: objectSchema({}),
+          });
+      for (const [name, title] of Object.entries(reviews))
+        reply.result.tools.push({
+          name,
+          description: `Ask the person to ${title}. Use orbis to return to the built-in theme.`,
+          inputSchema: objectSchema(target, ['id']),
+        });
+    }
+    return reply ? response.status(200).json(reply) : response.status(202).end();
+  }
+}
