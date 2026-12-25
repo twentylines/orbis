@@ -192,6 +192,14 @@ export const states = {
   digits: ':is([data-kind="digits"])',
   used: ':is([data-kind="used"])',
   free: ':is([data-kind="free"])',
+  tasks: ':is([data-tray="tasks"])',
+  connection: ':is([data-tray="connection"])',
+  servers: ':is([data-tray="servers"])',
+  apps: ':is([data-tray="apps"])',
+  leave: ':is([data-tray="leave"])',
+  'add-link': ':is([data-dialog="add-link"])',
+  install: ':is([data-dialog="install"])',
+  uninstall: ':is([data-dialog="uninstall"])',
 } as const;
 
 const shell = ['shell'] as const;
@@ -239,7 +247,12 @@ const named = {
     template: { in: shell, once: true, control: true },
   },
   tray: { about: 'Small status controls: updates, connection, tasks and power.', template: { in: shell, once: true } },
-  'tray.item': { about: 'One status control.', states: ['open', 'busy', ...levels], pieces: ['icon', 'label', 'count'] },
+  'tray.item': {
+    about:
+      'One status control. [tasks] [connection] [servers] [apps] [leave] say which one. Its icon is "tasks", "connection", "servers" or "log-out" of "icons".',
+    states: ['open', 'busy', ...levels, 'tasks', 'connection', 'servers', 'apps', 'leave'],
+    pieces: ['icon', 'label', 'count'],
+  },
   'tray.clock': { about: 'The time in the bar.', states: ['open'], template: { in: bars } },
   popover: { about: 'A small panel that opens beside a control.', pieces: ['title', 'body'], essential: true },
   calendar: { about: 'The calendar behind the clock.' },
@@ -311,13 +324,14 @@ const named = {
   'notification.close': { about: 'Closes the message.', essential: true },
   question: {
     about: 'Something Orbis asks before it goes on. The theme decides its form, Orbis draws the answers.',
-    states: ['danger', 'busy'],
+    states: ['danger', 'busy', 'uninstall'],
     pieces: ['icon', 'title', 'text', 'detail', 'actions'],
     essential: true,
   },
   dialog: {
-    about: 'A question or form in front of the page.',
-    states: levels,
+    about:
+      'A form in front of the page: title with its close button, text, body and actions, in this order. [add-link] and [install] say which one it is.',
+    states: [...levels, 'add-link', 'install'],
     pieces: ['icon', 'title', 'text', 'body', 'actions'],
     essential: true,
   },
@@ -628,6 +642,8 @@ export const data = {
   'question.text': { type: 'text', in: ask, about: 'The explanation. Can be absent.' },
   'question.from': { type: 'text', in: ask, about: 'The window that asks, for example Settings. Can be absent.' },
   'question.danger': { type: 'flag', in: ask, about: 'Data or access can be lost.' },
+  'question.sign': { type: 'text', in: ask, values: ['question', 'warning', 'info'], about: 'Which sign belongs to it.' },
+  'question.icon': { type: 'image', in: ask, about: 'The picture of that sign, message.question, message.warning or message.info in "icons".' },
   'session.reason': {
     type: 'text',
     in: sequences,
@@ -930,6 +946,8 @@ export const iconNames: readonly string[] = [
   'updates',
   'tasks',
   'connection',
+  'servers',
+  'folder',
   'battery',
   'message.info',
   'message.question',
@@ -938,6 +956,22 @@ export const iconNames: readonly string[] = [
   'message.error',
   ...widgetIcons.map((name) => `widget.${name}`),
 ];
+
+/** The most the own contents of Orbis may use while the theme is on. theme.css is not bound by it. */
+export const ownLimits = {
+  corner: { minimum: 0, maximum: 40, about: 'Round corners.' },
+  control: { minimum: 16, maximum: 64, about: 'Height of buttons, fields and rows. Phones and touch screens keep 44 px.' },
+  gap: { minimum: 0, maximum: 40, about: 'Gaps, padding and margins.' },
+  text: { minimum: 10, maximum: 24, about: 'Size of text.' },
+  heading: { minimum: 10, maximum: 40, about: 'Size of headings.' },
+  shadow: { about: 'false takes the soft shadows away.' },
+} as const;
+export type OwnLimits = { [Name in Exclude<keyof typeof ownLimits, 'shadow'>]?: number } & { shadow?: boolean };
+
+export const windowBars = ['menubar', 'toolbar', 'address', 'status'] as const;
+export type WindowBar = (typeof windowBars)[number];
+/** Smallest and largest size a theme can ask for. The screen and the contents have the last word. */
+export const windowSides = { width: [240, 1600], height: [160, 1200] } as const;
 
 export const limits = {
   files: 256,

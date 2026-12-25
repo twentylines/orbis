@@ -147,6 +147,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
           size="md"
           anchor={anchor}
           closeDisabled={busy}
+          data-dialog="install"
           className="app-form-confirm store-install-confirm"
         >
           <DialogHeader>
@@ -193,7 +194,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
         if (!next) void close();
       }}
     >
-      <DialogContent>
+      <DialogContent data-dialog="install">
         <DialogHeader>
           <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

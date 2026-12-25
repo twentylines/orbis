@@ -9,6 +9,7 @@ import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useHostUpdateWatch } from './host-update-watch';
 import { coreWatchIsActive, coreUpdateTitle } from './core-update-state';
+import { TrayFormContext } from './tray-form';
 import { ClusterContext } from './cluster-context';
 import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
@@ -146,6 +147,7 @@ export function ClusterProvider({ children }: { children: ReactNode }) {
 export const useOptionalCluster = () => useContext(ClusterContext);
 
 export function ClusterConnection() {
+  const tray = useContext(TrayFormContext);
   const { selectedServer } = useCluster();
   const { userSettings } = useAppContext();
   const hubStatus = useConnectionStore((state) => state.status);
@@ -188,7 +190,8 @@ export function ClusterConnection() {
           : 'Reconnecting';
   return (
     <output
-      className="desktop-connection"
+      className={tray ? undefined : 'desktop-connection'}
+      {...(tray && { part: 'tray.item', 'data-tray': 'connection', 'data-level': connectionState === 'connected' ? undefined : 'warning' })}
       data-connection-kind={connectionState === 'connected' ? 'address' : 'status'}
       data-connection-state={connectionState}
       aria-label={
@@ -201,10 +204,16 @@ export function ClusterConnection() {
               : label
       }
     >
-      <span className={`desktop-connection-dot is-${connectionState}`} aria-hidden="true">
-        {connectionState === 'connected' ? <span className="desktop-connection-pulse" /> : null}
-      </span>
-      <span className="desktop-connection-label">{label}</span>
+      {tray ? (
+        <span part="tray.item.icon">{tray.picture('connection', <span className="shell-connection-dot" />)}</span>
+      ) : (
+        <>
+          <span className={`desktop-connection-dot is-${connectionState}`} aria-hidden="true">
+            {connectionState === 'connected' ? <span className="desktop-connection-pulse" /> : null}
+          </span>
+          <span className="desktop-connection-label">{label}</span>
+        </>
+      )}
     </output>
   );
 }
@@ -228,6 +237,7 @@ export function useCluster() {
 
 export function ClusterSwitcher() {
   const cluster = useCluster();
+  const tray = useContext(TrayFormContext);
   const opener = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const opened = useOpenedOnce(open);
@@ -238,7 +248,8 @@ export function ClusterSwitcher() {
     <>
       <button
         type="button"
-        className="desktop-icon-button cluster-switcher"
+        className={tray ? 'shell-control' : 'desktop-icon-button cluster-switcher'}
+        {...(tray && { part: 'tray.item', 'data-tray': 'servers' })}
         ref={opener}
         aria-label={`Switch server in ${cluster.data?.name}`}
         aria-haspopup="dialog"
@@ -247,7 +258,11 @@ export function ClusterSwitcher() {
         onFocus={serverSelector.preload}
         onClick={() => setOpen(true)}
       >
-        <IconSwitchHorizontal size={20} aria-hidden="true" />
+        {tray ? (
+          <span part="tray.item.icon">{tray.picture('servers', <IconSwitchHorizontal stroke={1.75} aria-hidden="true" />)}</span>
+        ) : (
+          <IconSwitchHorizontal size={20} aria-hidden="true" />
+        )}
       </button>
       {opened ? (
         <Suspense fallback={null}>

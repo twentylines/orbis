@@ -1,0 +1,106 @@
+import postcss, { list, type AtRule, type ChildNode, type Container, type Declaration, type Rule } from 'postcss';
+
+/**
+ * Orbis' own sizes, limited by what a theme allows. Each stylesheet gets a second one, loaded only while a theme sets limits.
+ * It repeats every rule about a limited property, also those it does not change, so that the order between them stays as it was.
+ */
+const none = '99999px';
+const limited = (value: string, limit: string) => `min(${value},var(--limit-${limit},${none}))`;
+
+const keyword =
+  /^(?:0|0px|auto|none|normal|inherit|initial|unset|revert|revert-layer|fit-content|min-content|max-content|stretch|-.*|[\d.]+(?:%|fr|vh|dvh|svh|vw|vmin|vmax|cqi|cqw|ch|s|ms)?)$/;
+// These make room for a bar, a notch or an icon. They are no empty space.
+const measured = /var\(--[\w-]*(?:height|inset|safe|bar|dock|top|bottom|width|left|right|offset|drawer)/;
+const sizes = (value: string, limit: string) =>
+  list
+    .space(value)
+    .map((part) => (part === '/' || keyword.test(part) || measured.test(part) ? part : limited(part, limit)))
+    .join(' ');
+
+const px = (value: string) => {
+  const [, number, unit] = /^([\d.]+)(px|rem)$/.exec(value) ?? [];
+  return number ? Number(number) * (unit === 'rem' ? 16 : 1) : undefined;
+};
+const isControl = (prop: string, value: string) => {
+  const size = px(value);
+  // What only has to be so high at least still grows with its content.
+  return size !== undefined && size >= 28 && size <= (prop.startsWith('min-') ? 120 : 64);
+};
+const heading = /(?:^|[\s>+~])h[1-4]\b[^\s>+~]*$|(?:title|heading|headline)[^\s>+~]*$/;
+const corners = /^border(?:-[a-z]+)*-radius$/;
+const spaces = /^(?:padding|margin)(?:-[a-z]+)*$|^(?:row-|column-)?gap$/;
+const heights = ['height', 'min-height', 'block-size', 'min-block-size'];
+const widths = ['width', 'min-width', 'inline-size', 'min-inline-size'];
+const pictures = /logo|avatar|picture|image|photo|screenshot|preview|wallpaper|chart|graph|spark|skeleton|canvas|map|code|editor|textarea|scroll/i;
+const searches = /search|find|input|field|select/i;
+/** What covers the whole screen before and after a session keeps its size. */
+const scenes = /startup|splash|orbit|recovery|welcome|onboarding|auth-|login|logging|session-|guest/i;
+
+const blurred = (value: string) =>
+  list.comma(value).some((shadow) => {
+    if (/^var\(/.test(shadow)) return !/ring|focus|edge|line/.test(shadow);
+    if (/\binset\b/.test(shadow)) return false;
+    const [, , blur = ''] = list.space(shadow).filter((part) => /^-?[\d.]+(?:px|rem|em)?$/.test(part));
+    return Number.parseFloat(blur) > 1;
+  });
+
+function change({ prop, value }: Declaration, rule: Rule): { prop: string; value: string } | null {
+  const selector = rule.selector;
+  if (corners.test(prop)) return { prop, value: sizes(value, 'corner') };
+  if (spaces.test(prop)) {
+    const roomForIcon = searches.test(selector) && /^padding/.test(prop) && /-(?:left|right|inline(?:-start|-end)?)$/.test(prop);
+    return { prop, value: roomForIcon ? value : sizes(value, 'gap') };
+  }
+  if (heights.includes(prop)) return { prop, value: isControl(prop, value) && !pictures.test(selector) ? limited(value, 'control') : value };
+  if (widths.includes(prop)) {
+    const square = rule.nodes.some((node) => node.type === 'decl' && heights.includes(node.prop) && node.value === value);
+    return { prop, value: square && isControl(prop, value) && !pictures.test(selector) ? limited(value, 'control') : value };
+  }
+  const written = heading.test(selector) ? 'heading' : 'text';
+  if (prop === 'font-size') return { prop, value: sizes(value, written) };
+  if (prop === 'font') {
+    if (keyword.test(value)) return { prop: 'font-size', value };
+    const size = list.space(value).find((part) => /^(?:[\d.]+(?:px|rem|em|%)|(?:calc|min|max|clamp)\(.*\))(?:\/|$)/.test(part));
+    return size ? { prop: 'font-size', value: sizes(size.replace(/\/[^()]*$/, ''), written) } : null;
+  }
+  if (prop === 'box-shadow' || prop === 'text-shadow') return { prop, value: blurred(value) ? `var(--limit-shadow,${value})` : value };
+  return null;
+}
+
+/** One id above Orbis and below a theme. */
+const raise = (selector: string) => selector.replace(/^(?:[a-z][\w-]*|\*)?/i, (tag) => `${tag}:not(#o)`);
+
+function limit(container: Container): ChildNode[] {
+  return (container.nodes ?? []).flatMap((node): ChildNode[] => {
+    if (node.type === 'atrule') {
+      const rule = node as AtRule;
+      if (!['media', 'container', 'supports', 'layer'].includes(rule.name) || !rule.nodes) return [];
+      const inside = limit(rule);
+      return inside.length ? [rule.clone({ nodes: inside })] : [];
+    }
+    if (node.type !== 'rule') return [];
+    const rule = node as Rule;
+    const selectors = rule.selectors.filter((selector) => !scenes.test(selector));
+    if (!selectors.length) return [];
+    const declarations = rule.nodes.flatMap((inner) => {
+      if (inner.type !== 'decl') return [];
+      const changed = change(inner, rule);
+      return changed ? [postcss.decl({ ...changed, important: inner.important })] : [];
+    });
+    return declarations.length ? [postcss.rule({ selectors: selectors.map(raise), nodes: declarations })] : [];
+  });
+}
+
+export function limitSheet(css: string): string {
+  const sheet = postcss.root({ nodes: limit(postcss.parse(css)) });
+  sheet.walk((node) => {
+    node.raws = {
+      before: '',
+      between: node.type === 'decl' ? ':' : '',
+      after: '',
+      semicolon: false,
+      ...(node.type === 'atrule' && { afterName: ' ' }),
+    };
+  });
+  return sheet.toString();
+}

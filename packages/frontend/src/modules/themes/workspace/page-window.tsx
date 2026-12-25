@@ -12,7 +12,7 @@ import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { useLook } from '../active-look';
 import { pageDetails } from './page-registry';
 import { stackId, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
-import { WindowTitleContext } from './window-page';
+import { WindowTitleContext } from './window-title';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from './window-parts';
 import { firstWindowDepth, topWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
 

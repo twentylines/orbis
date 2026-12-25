@@ -8,7 +8,7 @@ import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogCont
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { QuestionFormContext, type QuestionForm, type QuestionShape } from '@/components/ui/Dialog/question-form';
 import { Switch } from '@/components/ui/Switch/Switch';
-import { WindowTitleContext } from '../workspace/window-page';
+import { WindowTitleContext } from '../workspace/window-title';
 import { createQuestionForm } from './question';
 
 const world = vi.hoisted(() => ({ broken: false }));

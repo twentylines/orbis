@@ -11,7 +11,7 @@ import { InlineFeedback, type AlertProps } from '../Alert/Alert';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
-import { QuestionFormContext, TellContext, useQuestionPlace } from './question-form';
+import { DialogEndContext, QuestionFormContext, TellContext, useQuestionPlace } from './question-form';
 import './Dialog.css';
 
 export type Sizes = 'sm' | 'md' | 'lg' | 'xl';
@@ -200,8 +200,10 @@ const DialogContent = ({
   const beside = presentation === 'anchored' || form?.shape === 'bar' || form?.shape === 'sheet';
   const shape = form && kind === 'question' && presentation !== 'scene' ? (beside ? form.shape : 'dialog') : undefined;
   const Template = shape && form?.Template;
+  const [end, setEnd] = useState<HTMLElement | null>(null);
   const place = useQuestionPlace(shape === 'bar' && open, asker);
   const hasHeader = !Template && containsDialogHeader(children);
+  const destructive = type === 'danger' || 'data-destructive' in props;
   const audible = presentation !== 'anchored' || kind === 'question';
   useLayoutEffect(() => {
     if (!visible || !open || !audible) return;
@@ -299,11 +301,14 @@ const DialogContent = ({
           <RetainedDialogContents>
             <DialogCloseContext.Provider value={{ disabled: closeDisabled, inHeader: hasHeader, hidden: hideClose }}>
               {Template ? (
-                <Template danger={type === 'danger' || 'data-destructive' in props}>{children}</Template>
+                <Template danger={destructive} sign={destructive || type === 'warning' ? 'warning' : type === 'info' ? 'info' : 'question'}>
+                  {children}
+                </Template>
               ) : (
                 <>
                   <div data-testid="modal-status" className={clsx('modal-status', type ? `bg-${type}` : 'd-none')} />
-                  {children}
+                  {form ? <DialogEndContext.Provider value={end}>{children}</DialogEndContext.Provider> : children}
+                  {form ? <div ref={setEnd} className="orbis-dialog-end" /> : null}
                 </>
               )}
               {hasHeader ? null : <DialogCloseButton />}
@@ -318,12 +323,20 @@ const DialogContent = ({
 
 const DialogHeader = ({ className, children, actions, ...props }: React.HTMLAttributes<HTMLDivElement> & { actions?: React.ReactNode }) => {
   const { inHeader } = useContext(DialogCloseContext);
+  const isThemed = useContext(QuestionFormContext) !== null;
   if (useContext(TellContext))
     return (
       <>
         {children}
         {actions}
       </>
+    );
+  if (isThemed)
+    return (
+      <div data-testid="modal-header" className={clsx('orbis-dialog-bar', className)} {...props}>
+        {children}
+        {actions ? <div className="orbis-dialog-header-actions">{actions}</div> : null}
+      </div>
     );
   return (
     <div
@@ -364,6 +377,7 @@ DialogFooter.displayName = 'DialogFooter';
 const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typeof DialogPrimitive.Title>) => {
   const { title } = useNames();
   const isThemed = useContext(QuestionFormContext) !== null;
+  const { inHeader } = useContext(DialogCloseContext);
   if (useContext(TellContext))
     return (
       <DialogPrimitive.Title {...props} hidden>
@@ -371,10 +385,19 @@ const DialogTitle = ({ className, children, ...props }: React.ComponentProps<typ
       </DialogPrimitive.Title>
     );
   const words = typeof children === 'string' ? <WrapWords text={children} /> : children;
+  if (isThemed)
+    return (
+      <div {...title} className="orbis-dialog-title-bar">
+        <DialogPrimitive.Title className={clsx('modal-title', className)} {...props}>
+          {/* A title that a theme lays out as a row would lose the spaces between its words. */}
+          <span>{words}</span>
+        </DialogPrimitive.Title>
+        {inHeader ? <DialogCloseButton /> : null}
+      </div>
+    );
   return (
     <DialogPrimitive.Title {...title} className={clsx('modal-title', className)} {...props}>
-      {/* A title that a theme lays out as a row would lose the spaces between its words. */}
-      {isThemed ? <span>{words}</span> : words}
+      {words}
     </DialogPrimitive.Title>
   );
 };

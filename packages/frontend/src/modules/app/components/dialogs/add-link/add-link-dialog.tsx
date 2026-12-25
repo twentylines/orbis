@@ -5,7 +5,8 @@ import { createLinkMutation, editLinkMutation, getGuestLinksQueryKey, getLinksQu
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import '../../app-form-confirm.css';
-import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { QuestionFormContext } from '@/components/ui/Dialog/question-form';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
@@ -16,7 +17,7 @@ import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
 import type React from 'react';
-import { useRef, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
@@ -38,6 +39,7 @@ type AddLinkDialogProps = {
 
 export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, onClose, link }) => {
   const { t } = useTranslation();
+  const isThemed = useContext(QuestionFormContext) !== null;
   const showError = useErrorToast();
   const { userSettings } = useAppContext();
   const { guestDashboard } = userSettings;
@@ -168,6 +170,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
         size="md"
         anchor={anchor}
         closeDisabled={mutationExecuting}
+        data-dialog="add-link"
         aria-describedby={undefined}
         className="app-form-confirm orbis-link-dialog"
         onOpenAutoFocus={(event) => {
@@ -178,6 +181,7 @@ export const AddLinkDialog: React.FC<AddLinkDialogProps> = ({ anchor, isOpen, on
         <DialogHeader>
           <DialogTitle>{link ? t('LINKS_EDIT_TITLE') : t('LINKS_ADD_TITLE')}</DialogTitle>
         </DialogHeader>
+        {isThemed ? <DialogDescription>A link stands beside your apps and opens another web address.</DialogDescription> : null}
         <ActionConfirmationChoices
           cancelLabel={t('APP_ACTION_CANCEL')}
           confirmLabel={link ? 'Save' : 'Add'}

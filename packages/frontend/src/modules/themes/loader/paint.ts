@@ -1,5 +1,6 @@
 import type { Tokens } from '@runtipi/common/schemas/theme/manifest';
-import { tokens as knownTokens, type TokenName } from '@runtipi/common/schemas/theme/registry';
+import { tokens as knownTokens, type OwnLimits, type TokenName } from '@runtipi/common/schemas/theme/registry';
+import { limitValues } from './own-limits';
 
 export type Rgba = readonly [number, number, number, number];
 const names = Object.keys(knownTokens) as TokenName[];
@@ -21,7 +22,7 @@ function declarations(tokens: Tokens) {
 }
 
 /** The values of theme.json and of the screen as a style sheet. The one of the theme stands behind it. */
-export function valueSheet({ light, dark }: { light: Tokens; dark: Tokens }, asset: (path: string) => string | undefined) {
+export function valueSheet({ light, dark }: { light: Tokens; dark: Tokens }, asset: (path: string) => string | undefined, limits: OwnLimits = {}) {
   const font = typeof light.font === 'string' && light.font.startsWith('assets/') ? asset(light.font) : undefined;
   return [
     font ? `@font-face{font-family:"${fontName}";src:url("${font}") format("woff2");font-display:swap}` : '',
@@ -31,6 +32,7 @@ export function valueSheet({ light, dark }: { light: Tokens; dark: Tokens }, ass
     `:root[data-desktop-mode="dark"]{${declarations(dark)}}`,
     light.font === undefined ? '' : ':root body,:root [data-bs-theme]{--orbis-font-ui:var(--theme-font)}',
     typeof light['font-size'] === 'number' ? `:root{font-size:calc(100% * ${light['font-size'] / 16} * var(--orbis-text-scale))}` : '',
+    limitValues(limits),
     light.radius === undefined
       ? ''
       : `:root{--orbis-control-radius:var(--theme-radius)}${raise} :is(${rounded.map((part) => `[part~="${part}"]`).join(',')}){border-radius:var(--theme-radius)}`,

@@ -1,5 +1,6 @@
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { presetWallpaperSources, presetWidth } from '../src/desktop/wallpaper-presets';
+import { limitSheet } from './limit-sheet';
 import { buildPreloadScript, collectPreloadAssets, injectPreloadHead, parseRouteManifest } from './preload-assets';
 
 // Only the page itself and public content-hashed bundles get sidecars. Never compress API responses.
@@ -14,6 +15,13 @@ const manifest = parseRouteManifest(manifests[0]);
 const page = await Bun.file(`${root}/index.html`).text();
 const { shell, apps } = collectPreloadAssets(manifest, page);
 await Bun.write(`${root}/index.html`, injectPreloadHead(page, buildPreloadScript(shell, apps)));
+
+const styles = [...new Bun.Glob('*.css').scanSync(`${root}/assets`)].filter((name) => !name.startsWith('limits.'));
+const texts = await Promise.all(styles.map((name) => Bun.file(`${root}/assets/${name}`).text()));
+// The sheet of phones only wins over the one of pages while both are in one file, in this order.
+if (texts.filter((text) => text.includes('--desktop-route-header-gap:')).length !== 1)
+  throw new Error('The styles of pages were split into several files.');
+await Promise.all(styles.map((name, at) => Bun.write(`${root}/assets/limits.${name}`, limitSheet(texts[at] ?? ''))));
 
 const paths = ['index.html', ...new Bun.Glob('{assets,recovery}/*.{js,css}').scanSync(root)];
 if (paths.length < 2) throw new Error('No bundles to compress.');

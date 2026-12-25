@@ -9,6 +9,7 @@ import { useAppWindowArea } from '@/desktop/app-window-area';
 import { ClusterConnection, ClusterSwitcher } from '@/desktop/cluster';
 import { CommandSearch } from '@/desktop/command-search';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
+import { TrayFormContext } from '@/desktop/tray-form';
 import { useTopWindow } from '@/desktop/window-stack';
 import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
@@ -129,19 +130,36 @@ function Switcher({ node, tasks, children }: { node: Part; tasks: readonly Task[
   );
 }
 
-function TrayControls({ listed, logOut }: { listed: boolean; logOut?: (() => void) | undefined }) {
+function TrayControls({
+  listed,
+  logOut,
+  icons,
+  asset,
+}: {
+  listed: boolean;
+  logOut?: (() => void) | undefined;
+  icons: Icons;
+  asset: TemplateHost['asset'];
+}) {
+  const form = useMemo(() => {
+    const picture = (name: string, fallback: ReactNode) => {
+      const address = icons[name] && asset(icons[name].small);
+      return address ? <img src={address} alt="" draggable={false} /> : fallback;
+    };
+    return { picture };
+  }, [icons, asset]);
   return (
-    <>
+    <TrayFormContext value={form}>
       {listed ? null : <MinimizedApps />}
       <DesktopTaskLink />
       <ClusterConnection />
       <ClusterSwitcher />
       {logOut ? (
-        <button type="button" part="tray.item" className="shell-control" aria-label="Log out" onClick={logOut}>
-          <IconLogout part="tray.item.icon" size={16} aria-hidden="true" />
+        <button type="button" part="tray.item" data-tray="leave" className="shell-control" aria-label="Log out" onClick={logOut}>
+          <span part="tray.item.icon">{form.picture('log-out', <IconLogout stroke={1.75} aria-hidden="true" />)}</span>
         </button>
       ) : null}
-    </>
+    </TrayFormContext>
   );
 }
 
@@ -201,7 +219,8 @@ export function createThemeShell({
       slot: ({ name }) => {
         if (name === 'windows') return <div className="page-window-area shell-windows" data-window-area id="desktop-content" />;
         if (name === 'messages') return <div ref={messages} className="shell-messages" />;
-        if (name === 'tray') return <TrayControls listed={listsWindows} logOut={endsSession ? undefined : outer['log-out']} />;
+        if (name === 'tray')
+          return <TrayControls icons={icons} asset={asset} listed={listsWindows} logOut={endsSession ? undefined : outer['log-out']} />;
         return null;
       },
       part: (node, children) => {

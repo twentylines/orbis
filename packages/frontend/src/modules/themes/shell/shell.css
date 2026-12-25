@@ -49,6 +49,10 @@
   width: 100%;
   padding: 6px 10px;
 }
+[part~="tray.item.icon"] :is(img, svg) {
+  width: 100%;
+  height: 100%;
+}
 .shell-control img,
 .shell-control svg,
 .theme-shell [part~="window.icon"] :is(img, svg) {
@@ -103,12 +107,40 @@ body:has(.theme-shell) .desktop-search-query {
   max-height: min(60vh, 480px);
   overflow-y: auto;
 }
-.theme-shell .desktop-connection[data-connection-kind="address"] .desktop-connection-label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
+.theme-shell [part~="tray"] {
+  display: flex;
+  align-items: center;
+}
+.theme-shell [part~="tray.item"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: stretch;
+  gap: 2px;
+  padding: 0 2px;
+  line-height: 1;
+}
+[part~="tray.item.icon"] {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+}
+.shell-connection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--desktop-positive);
+}
+[data-level] > * > .shell-connection-dot {
+  background: var(--desktop-warning);
+}
+@media (pointer: coarse) {
+  .theme-shell [part~="tray.item"] {
+    min-width: 32px;
+    justify-content: center;
+  }
 }
 .shell-search-place {
   position: fixed;

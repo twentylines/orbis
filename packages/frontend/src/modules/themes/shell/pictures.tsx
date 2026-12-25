@@ -1,6 +1,7 @@
 import type { Icon } from '@runtipi/common/schemas/theme/manifest';
 import { createContext, useContext, type ReactNode } from 'react';
 import { own } from '@/modules/widgets/template-view';
+import { IconAlertTriangle, IconHelpCircle, IconInfoCircle } from '@tabler/icons-react';
 import { pageDetails, pageIds } from '../workspace/page-registry';
 
 export type Icons = Record<string, Icon>;
@@ -16,11 +17,12 @@ function Named({ name, alt, classes, icons, asset }: { name: string; alt: string
   const icon = icons[name] ?? icons[`page.${page}`];
   const address = icon && asset(small ? icon.small : icon.large);
   if (address) return <img src={address} alt={alt} {...own(classes)} draggable={false} />;
-  const Drawn = pageDetails(pageIds.find((id) => id === page || name === `page.${id}`) ?? 'apps')?.Icon;
+  const Drawn = signs[name as keyof typeof signs] ?? pageDetails(pageIds.find((id) => id === page || name === `page.${id}`) ?? 'apps')?.Icon;
   return Drawn ? <Drawn {...own(classes)} stroke={1.75} {...(alt ? { role: 'img', 'aria-label': alt } : { 'aria-hidden': true })} /> : null;
 }
 
-const isNamed = (name: string) => name.startsWith('page.') || pageIds.some((page) => name.startsWith(`${page}.`));
+const signs = { 'message.question': IconHelpCircle, 'message.warning': IconAlertTriangle, 'message.info': IconInfoCircle };
+const isNamed = (name: string) => Object.hasOwn(signs, name) || name.startsWith('page.') || pageIds.some((page) => name.startsWith(`${page}.`));
 /** Icons of pages and their categories: the ones of the theme, or those of Orbis. Apps keep their own logo. */
 export const createPictures = (icons: Icons, asset: Asset) => (name: string, alt: string, classes: string[]) =>
   isNamed(name) ? <Named name={name} alt={alt} classes={classes} icons={icons} asset={asset} /> : undefined;

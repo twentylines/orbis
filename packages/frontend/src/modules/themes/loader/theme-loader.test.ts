@@ -39,6 +39,8 @@ const manifest = (id: string, changes: Partial<ThemeManifest> = {}): ThemeManife
   tablet: {},
   sounds: {},
   icons: {},
+  limits: {},
+  windows: {},
   schemes: [],
   screenshots: [],
   changes: [],

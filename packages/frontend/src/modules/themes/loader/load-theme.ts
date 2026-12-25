@@ -5,6 +5,7 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
 import type { Look, ThemeOfLook } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
+import { followLimits } from './own-limits';
 import { paint, valueSheet } from './paint';
 
 export type ThemeFiles = {
@@ -38,6 +39,8 @@ export type LoadedTheme = {
   shape: string;
   /** Puts its styles into a document, after what is there. */
   dress: (document: Document) => HTMLStyleElement[];
+  /** Keeps the own sizes of Orbis within the limits of the theme. */
+  limit: (document: Document) => ReturnType<typeof followLimits> | undefined;
   show: () => void;
   hide: () => void;
   dispose: () => void;
@@ -82,11 +85,14 @@ export async function loadTheme(
     complete,
     before,
     onPageFailed,
+    elsewhere = false,
   }: {
     signal: AbortSignal;
     complete: boolean;
     before?: Pick<LoadedTheme, 'arrangement' | 'chrome' | 'session'> | undefined;
     onPageFailed: (page: PageName, error: unknown) => void;
+    /** It is only drawn in a document of its own. */
+    elsewhere?: boolean;
   },
 ): Promise<LoadedTheme> {
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
@@ -146,7 +152,10 @@ export async function loadTheme(
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
   const corner = presentation.notifications === 'balloon';
-  let chrome: Chrome = { text: JSON.stringify([windows && [shell, start, frame, manifest.icons, twice, corner], question, asks]), source: { asset } };
+  let chrome: Chrome = {
+    text: JSON.stringify([windows && [shell, start, frame, manifest.icons, twice, corner], question, asks, question && manifest.icons]),
+    source: { asset },
+  };
   if (before?.chrome.text === chrome.text) chrome = before.chrome;
   else {
     const { source } = chrome;
@@ -157,7 +166,7 @@ export async function loadTheme(
       windows && frame && import('../shell/window-frame'),
       (question || asks) && import('../shell/question'),
     ]);
-    if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, asset: parts.asset });
+    if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
@@ -174,7 +183,7 @@ export async function loadTheme(
     }
   }
   const css = [
-    valueSheet(tokens, asset),
+    valueSheet(tokens, asset, manifest.limits),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
   ];
   const sounds = Object.fromEntries(
@@ -187,6 +196,13 @@ export async function loadTheme(
     }),
   );
   const sheets: HTMLStyleElement[] = [];
+  const limit = (target: Document) => (Object.keys(manifest.limits ?? {}).length ? followLimits(target) : undefined);
+  let limited = elsewhere ? undefined : limit(document);
+  if (limited) {
+    await limited.ready;
+    if (signal.aborted) limited.stop();
+    signal.throwIfAborted();
+  }
   const { theme, mode, scheme } = choice;
   const dress = (target: Document) => {
     if (scheme) target.documentElement.dataset.themeScheme = scheme;
@@ -201,6 +217,7 @@ export async function loadTheme(
   };
   return {
     dress,
+    limit,
     address: choice.look,
     choice: { theme, mode, scheme },
     arrangement,
@@ -242,13 +259,20 @@ export async function loadTheme(
       arrangement.source.asset = asset;
       chrome.source.asset = asset;
       session.source.asset = asset;
+      limited ??= limit(document);
       if (!sheets.length) sheets.push(...dress(document));
     },
     hide() {
+      limited?.stop();
+      limited = undefined;
       for (const sheet of sheets.splice(0)) sheet.remove();
       if (document.querySelector(`style[${themeStyleMark}]`)) return;
       delete document.documentElement.dataset.themeScheme;
     },
-    dispose,
+    dispose() {
+      limited?.stop();
+      limited = undefined;
+      dispose();
+    },
   };
 }

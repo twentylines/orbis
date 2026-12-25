@@ -1,8 +1,9 @@
 import { useContext } from 'react';
+import { createPortal } from 'react-dom';
 import { IconCheck, IconLoader2, IconX } from '@tabler/icons-react';
 import { Button } from '../Button';
 import { DialogFooter } from './Dialog';
-import { QuestionFormContext } from './question-form';
+import { DialogEndContext, QuestionFormContext } from './question-form';
 
 export function ActionConfirmationChoices({
   confirmLabel,
@@ -21,8 +22,9 @@ export function ActionConfirmationChoices({
   disabled?: boolean;
   cancelDisabled?: boolean;
 }) {
-  if (useContext(QuestionFormContext))
-    return (
+  const end = useContext(DialogEndContext);
+  if (useContext(QuestionFormContext)) {
+    const answers = (
       <DialogFooter>
         <Button type="button" variant="outline" data-confirmation-cancel disabled={cancelDisabled} onClick={onCancel}>
           {cancelLabel}
@@ -32,6 +34,8 @@ export function ActionConfirmationChoices({
         </Button>
       </DialogFooter>
     );
+    return end === undefined ? answers : end && createPortal(answers, end);
+  }
   return (
     <DialogFooter className="orbis-action-choices">
       <Button

@@ -2,7 +2,7 @@ import { panelPosition, usePanelPosition } from './use-panel-position';
 import { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
 import * as Dialog from '@radix-ui/react-dialog';
 import { IconActivity, IconAlertTriangle } from '@tabler/icons-react';
-import { useCallback, useEffect, useMemo, useRef, useState, Suspense, useSyncExternalStore } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, Suspense, useSyncExternalStore } from 'react';
 import { useLocation } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useReducedMotion } from './motion-preferences';
@@ -21,6 +21,7 @@ import { useHostUpdateWatch } from './host-update-watch';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import toast from 'react-hot-toast';
+import { TrayFormContext } from './tray-form';
 import { TaskPillFace, useTaskPill } from './task-pill';
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
@@ -38,6 +39,7 @@ export const preloadTaskBadge = animatedTaskBadge.preload;
 
 export function DesktopTaskLink() {
   const [open, setOpen] = useState(false);
+  const tray = useContext(TrayFormContext);
   const pill = useTaskPill();
   // The button grows from its right edge, so the panel hangs from there.
   const { trigger, panel, position } = usePanelPosition(open, ({ right, bottom }, width, viewport) =>
@@ -174,27 +176,46 @@ export function DesktopTaskLink() {
         <button
           ref={trigger}
           type="button"
-          className="desktop-task-trigger"
+          className={tray ? 'shell-control' : 'desktop-task-trigger'}
+          {...(tray && {
+            part: 'tray.item',
+            'data-tray': 'tasks',
+            'data-status': activeTasks ? 'busy' : undefined,
+            'data-level': alerts || saved.isError ? 'warning' : undefined,
+          })}
           data-attention-state={attentionState}
           aria-busy={attentionState === 'loading' || undefined}
           onPointerEnter={taskPopover.preload}
           onFocus={taskPopover.preload}
           aria-label={`Open task centre, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}${pill ? `, ${pill.label}` : ''}`}
         >
-          <TaskPillFace pill={pill}>
-            {saved.isError ? (
-              <IconAlertTriangle size={20} style={{ color: 'var(--orbis-chrome-warning, var(--desktop-warning))' }} aria-hidden="true" />
-            ) : (
-              <IconActivity size={20} aria-hidden="true" />
-            )}
-          </TaskPillFace>
-          {LoadedBadge ? (
-            <LoadedBadge count={count} alert={alerts > 0} reducedMotion={reducedMotion} />
-          ) : count > 0 ? (
-            <span className="desktop-task-badge desktop-task-count" data-alert={alerts > 0 || undefined} aria-hidden="true">
-              {count}
-            </span>
-          ) : null}
+          {tray ? (
+            <>
+              <span part="tray.item.icon">{tray.picture('tasks', <IconActivity stroke={1.75} aria-hidden="true" />)}</span>
+              {alerts || activeTasks + pendingRequests ? (
+                <span part="tray.item.count" aria-hidden="true">
+                  {alerts || activeTasks + pendingRequests}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <>
+              <TaskPillFace pill={pill}>
+                {saved.isError ? (
+                  <IconAlertTriangle size={20} style={{ color: 'var(--orbis-chrome-warning, var(--desktop-warning))' }} aria-hidden="true" />
+                ) : (
+                  <IconActivity size={20} aria-hidden="true" />
+                )}
+              </TaskPillFace>
+              {LoadedBadge ? (
+                <LoadedBadge count={count} alert={alerts > 0} reducedMotion={reducedMotion} />
+              ) : count > 0 ? (
+                <span className="desktop-task-badge desktop-task-count" data-alert={alerts > 0 || undefined} aria-hidden="true">
+                  {count}
+                </span>
+              ) : null}
+            </>
+          )}
         </button>
       </Dialog.Trigger>
       <Dialog.Portal>
