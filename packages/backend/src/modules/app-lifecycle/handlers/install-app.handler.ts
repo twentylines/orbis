@@ -39,6 +39,7 @@ export type InstallAppParams = {
   form: unknown;
   skipRun?: boolean;
   requireNew?: boolean;
+  requestId?: string;
 };
 
 const sameReservation = (row: InstallAppReservation, app: InstallAppReservation) =>
@@ -77,7 +78,7 @@ export class InstallAppHandler {
     const release = enterBackupMutation();
     if (!release) throw new ConflictException('A full backup or app recovery is in progress. Retry when it finishes.');
     let releaseApp: (() => void) | undefined;
-    const requestId = randomUUID();
+    const requestId = params?.requestId ?? randomUUID();
     try {
       if (await this.jobs.hasUnsettledJob(appUrn))
         throw new ConflictException('Review the unfinished app operation before installing or starting this app.');
@@ -89,7 +90,7 @@ export class InstallAppHandler {
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
       const createdApp = await this.reserveApp(appUrn, parsedForm, request, params?.requireNew);
-      if (!createdApp) return await this.appState.start(appUrn);
+      if (!createdApp) return await this.appState.start(appUrn, params?.requestId ? { requestId } : undefined);
 
       const finished = this.appEventsQueue
         .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun } })

@@ -12,6 +12,7 @@ import messages from '@/modules/i18n/translations/en.json';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { AppsRepository } from '../apps/apps.repository';
 import { TasksService } from '../tasks/tasks.service';
+import { ClusterInstallService } from './cluster-install.service';
 import { clusterAppCommand, requestId, requestIds, type ClusterAppCommand, type ClusterAppReport } from './cluster-app.schema';
 
 const entrySchema = type({ id: requestId, at: 'number', 'refused?': 'string', 'never?': 'true' });
@@ -44,6 +45,7 @@ export class ClusterAppCommandsService {
     private readonly lifecycle: AppLifecycleService,
     private readonly apps: AppsRepository,
     private readonly tasks: TasksService,
+    private readonly installs: ClusterInstallService,
     private readonly logger: LoggerService,
   ) {}
 
@@ -120,15 +122,23 @@ export class ClusterAppCommandsService {
     }
   }
 
-  private async carryOut(requestId: string, { action, urn: appUrn }: ClusterAppCommand) {
+  private async carryOut(requestId: string, command: ClusterAppCommand) {
+    const { action, urn: appUrn } = command;
     if ((await this.tasks.read()).tasks.some(({ id }) => id === requestId)) throw new ConflictException('This request is already in use.');
     const app = await this.apps.getAppByUrn(appUrn);
-    if (app && !['running', 'stopped'].includes(app.status))
+    if (app?.status === 'missing' && action !== 'install')
+      throw new ConflictException('The files of this app are missing on this server. Open Orbis there to repair or uninstall it.');
+    if (app && !['running', 'stopped', 'missing'].includes(app.status))
       throw new ConflictException(
         `Another operation is still changing this app (${app.status.replaceAll('_', ' ')}). Try again when it has finished.`,
       );
     this.logger.info(`The admin server asked to ${action} ${appUrn}`);
-    switch (action) {
+    switch (command.action) {
+      case 'install': {
+        const result = await this.installs.install({ urn: appUrn, form: command.form }, requestId);
+        if (!result.accepted) throw new ConflictException(result.message);
+        return;
+      }
       case 'start':
         return this.lifecycle.startApp({ appUrn, requestId });
       case 'stop':

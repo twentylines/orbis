@@ -13,9 +13,11 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import type { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import type { AppsRepository } from '../apps/apps.repository';
+import type { AppsService } from '../apps/apps.service';
 import { TasksService } from '../tasks/tasks.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import type { ClusterInstallService } from './cluster-install.service';
 import { joinCluster } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
@@ -43,6 +45,8 @@ let peer: ClusterService;
 let wire: Wire;
 const lifecycle = mock<AppLifecycleService>();
 const apps = mock<AppsRepository>();
+const installs = mock<ClusterInstallService>();
+const inventory = mock<AppsService>();
 const unfinished = new Set<string>();
 
 const configuration = (dataDir: string) =>
@@ -50,7 +54,9 @@ const configuration = (dataDir: string) =>
 const cluster = (state: ClusterStateService, commands?: ClusterAppCommandsService, tasks?: ClusterAppTasksService) => {
   const dependencies: unknown[] = Array.from({ length: 20 });
   dependencies[0] = state;
+  dependencies[1] = memberConfig;
   dependencies[3] = lifecycle;
+  dependencies[2] = inventory;
   dependencies[18] = commands;
   dependencies[19] = tasks;
   return new ClusterService(...(dependencies as ConstructorParameters<typeof ClusterService>));
@@ -59,7 +65,7 @@ const startMember = async () => {
   member = new ClusterStateService(memberConfig);
   memberTasks = new TasksService(memberConfig, logger);
   await memberTasks.onModuleInit();
-  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, logger));
+  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, installs, logger));
 };
 const startAdmin = async () => {
   tracker?.onModuleDestroy();
@@ -115,6 +121,8 @@ beforeEach(async () => {
   lifecycle.stopApp.mockImplementation(accept('stop'));
   lifecycle.restartApp.mockImplementation(accept('restart'));
   lifecycle.updateApp.mockImplementation(accept('update'));
+  installs.install.mockImplementation(async (_payload, id) => ({ ...(await accept('install')({ requestId: id })), urn, accepted: true }));
+  inventory.getInstalledApps.mockResolvedValue([]);
   wire = deliver;
   vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => wire(body as Body, headers as Body) as Promise<never>);
 });
@@ -283,6 +291,129 @@ describe('a paired server that does not answer', () => {
   });
 });
 
+describe('installing on a paired server', () => {
+  const form = { PASSWORD: 'supplied-secret' };
+  const install = () => service.command(memberId, 'install-app', { name: 'Photos', urn, form });
+  beforeEach(() => void apps.getAppByUrn.mockResolvedValue(undefined));
+
+  it('is followed to its real end, and keeps the submitted values out of every record', async () => {
+    expect(await install()).toMatchObject({ accepted: true, followed: true });
+    const { id } = await only();
+    expect(installs.install).toHaveBeenCalledExactlyOnceWith({ urn, form }, id);
+    await memberTasks.start(event(id, 'install'));
+    await memberTasks.finish(event(id, 'install'), false, { error: 'The image could not be downloaded.' });
+    unfinished.delete(id);
+    await ask();
+    expect(await only()).toMatchObject({ action: 'install', displayName: 'Photos', status: 'failed', error: 'The image could not be downloaded.' });
+    const files = await Promise.all(
+      [
+        [roots[0], 'orbis-tasks/history.json'],
+        [roots[1], 'orbis-tasks/history.json'],
+        [roots[1], 'cluster-app-requests.json'],
+      ].map(([root, name]) => fs.readFile(path.join(root as string, 'state', name as string), 'utf8')),
+    );
+    expect(files.join()).not.toContain('supplied-secret');
+  });
+
+  it('says why the paired server refused', async () => {
+    installs.install.mockResolvedValue({ accepted: false, message: 'That port is already in use.' });
+    expect(await install()).toEqual({ accepted: false, message: 'That port is already in use.' });
+    expect(await only()).toMatchObject({ status: 'failed', error: 'That port is already in use.' });
+  });
+
+  it('does not say that it started when the answer is lost', async () => {
+    wire = async (body, headers) => {
+      const answer = await deliver(body, headers);
+      if (body.command === 'app') throw lost();
+      return answer;
+    };
+    expect(await install()).toMatchObject({ accepted: true, message: expect.stringContaining('Attic has not confirmed this yet') });
+    await ask();
+    expect(await only()).toMatchObject({ status: 'queued' });
+    expect(installs.install).toHaveBeenCalledOnce();
+  });
+
+  it('says that the server cannot be reached, and leaves no open task', async () => {
+    wire = async () => Promise.reject(away());
+    await expect(install()).rejects.toThrow('Attic cannot be reached, so nothing was changed.');
+    expect(await shown()).toEqual([]);
+  });
+});
+
+describe('updating all apps of a paired server', () => {
+  const entry = (name: string, app = {}) =>
+    fromAny<Awaited<ReturnType<AppsService['getInstalledApps']>>[number], unknown>({
+      app: { status: 'running', version: 1, ignoredVersion: null, ...app },
+      info: { urn: `${name}:store`, name },
+      metadata: { latestVersion: 2 },
+    });
+  const updateAll = () => service.command(memberId, 'update-apps', {});
+  const settle = () => vi.waitFor(() => expect(fromAny<{ sending: Set<string> }, unknown>(tracker).sending.size).toBe(0), { timeout: 10_000 });
+  beforeEach(() => {
+    inventory.getInstalledApps.mockResolvedValue([
+      entry('photos'),
+      entry('music'),
+      entry('current', { version: 2 }),
+      entry('ignored', { ignoredVersion: 2 }),
+      entry('busy', { status: 'updating' }),
+      entry('broken', { version: null }),
+    ]);
+  });
+
+  it('follows every app on its own', async () => {
+    lifecycle.updateApp.mockImplementation(async ({ appUrn, requestId }) => {
+      if (appUrn !== urn) throw new ConflictException('A backup of this server is running.');
+      unfinished.add(requestId as string);
+      await memberTasks.enqueue(event(requestId as string, 'update'));
+      return { requestId: requestId as string };
+    });
+    expect(await updateAll()).toEqual({ queued: 2, failed: 0, followed: true });
+    await settle();
+    const photos = (await shown()).find(({ displayName }) => displayName === 'photos') as TaskRecord;
+    expect(photos).toMatchObject({ action: 'update', status: 'queued' });
+    expect((await shown()).find(({ displayName }) => displayName === 'music')).toMatchObject({
+      status: 'failed',
+      error: 'A backup of this server is running.',
+    });
+    expect(await updateAll()).toMatchObject({ queued: 1 });
+    await settle();
+    expect(lifecycle.updateApp.mock.calls.filter(([{ appUrn }]) => appUrn === urn)).toHaveLength(1);
+  });
+
+  it('stops asking a server that went away in between', async () => {
+    let sent = 0;
+    wire = async (body, headers) => {
+      if (body.command !== 'app') return deliver(body, headers);
+      sent++;
+      throw away();
+    };
+    await updateAll();
+    await settle();
+    expect(sent).toBe(1);
+    expect((await shown()).map(({ status, error }) => [status, error?.includes('cannot be reached')])).toEqual([
+      ['failed', true],
+      ['failed', true],
+    ]);
+  });
+});
+
+describe('a paired server with an older Orbis', () => {
+  it.each([
+    ['install-app', { name: 'Photos', urn, form: { port: 80 } }, { urn, form: { port: 80 } }, { accepted: true, requestId: 'there' }],
+    ['update-apps', {}, {}, { queued: 1, failed: 0 }],
+  ])('still gets %s as before, without a task that nobody can follow', async (command, payload, passed, answer) => {
+    const sent: Body[] = [];
+    wire = async (body) => {
+      sent.push(body);
+      return body.action === 'read' ? { installed: [], addresses: {} } : answer;
+    };
+    expect(await service.command(memberId, command, payload)).toEqual(answer);
+    expect(sent.at(-1)).toMatchObject({ command, payload: passed });
+    expect(sent).toHaveLength(2);
+    expect(await shown()).toEqual([]);
+  });
+});
+
 describe('what a paired server accepts', () => {
   const send = async (command: string, payload: unknown) => admin.send(memberId, { action: 'command', command, payload });
 
@@ -322,6 +453,10 @@ describe('what a paired server accepts', () => {
     { id: randomUUID(), command: { action: 'start', urn: '../../etc:store' } },
     { id: randomUUID(), command: { action: 'start', urn: `${'x'.repeat(300)}:store` } },
     { id: randomUUID(), command: { action: 'start' } },
+    { id: randomUUID(), command: { action: 'start', urn, form: {} } },
+    { id: randomUUID(), command: { action: 'install', urn } },
+    { id: randomUUID(), command: { action: 'install', urn, form: 'x' } },
+    { id: randomUUID(), command: { action: 'install', urn, form: {}, skipRun: true } },
     { id: randomUUID(), command: { action: 'reset', urn } },
     { id: randomUUID(), command: 'start' },
   ])('refuses the malformed command %j', async (payload) => {

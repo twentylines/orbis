@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { type } from 'arktype';
 import { taskPhaseSchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { AppUrn } from '@runtipi/common/types';
@@ -8,7 +8,7 @@ import { isRecord, UUID_V4 } from '@/common/values';
 /** An older Orbis answers the same to an action that it does not know. */
 export const UNSUPPORTED_COMMAND = 'Unsupported cluster command.';
 export const RESULT_BATCH = 50;
-export const clusterAppActions = ['start', 'stop', 'restart', 'update'] as const;
+export const clusterAppActions = ['start', 'stop', 'restart', 'update', 'install'] as const;
 
 const urn = type('string <= 256').narrow((value) => {
   try {
@@ -17,7 +17,10 @@ const urn = type('string <= 256').narrow((value) => {
     return false;
   }
 });
-const commandSchema = type({ '+': 'reject', action: "'start' | 'stop' | 'restart' | 'update'", urn: urn.as<AppUrn>() });
+const commandSchema = type.or(
+  { '+': 'reject', action: "'start' | 'stop' | 'restart' | 'update'", urn: urn.as<AppUrn>() },
+  { '+': 'reject', action: "'install'", urn: urn.as<AppUrn>(), form: 'object' },
+);
 export type ClusterAppCommand = typeof commandSchema.infer;
 
 /** The admin server checks a command before it sends it, and the paired server before it carries it out. */
@@ -62,4 +65,16 @@ export function clusterAppReport(value: unknown): ClusterAppReport {
     ...(phase instanceof type.errors ? {} : { phase }),
     ...(reason ? { reason } : {}),
   };
+}
+
+const inventorySchema = type({ 'actions?': 'string[]', installed: 'unknown[]' });
+const installedApp = type({
+  app: { status: 'string', version: 'number', 'ignoredVersion?': 'number | null' },
+  info: { urn, name: 'string' },
+  metadata: { latestVersion: 'number' },
+});
+export function clusterAppInventory(value: unknown) {
+  const inventory = inventorySchema(value);
+  if (inventory instanceof type.errors) throw new ServiceUnavailableException('The paired server returned an invalid app list.');
+  return { actions: inventory.actions ?? [], installed: inventory.installed.filter((entry) => installedApp.allows(entry)) };
 }

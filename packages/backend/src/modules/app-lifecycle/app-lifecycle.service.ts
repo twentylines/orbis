@@ -41,6 +41,12 @@ const refused = (message: string, extra: Omit<AppResult, 'success' | 'message'> 
 const NO_RESERVATION = 'This install request no longer owns an app reservation. Review the app before retrying.';
 const UNFINISHED = 'Review the unfinished app operation before starting another app action.';
 
+type Updatable = { app: { status: string; version: number; ignoredVersion?: number | null }; metadata: { latestVersion: number } };
+export const hasAvailableUpdate = ({ app, metadata }: Updatable) =>
+  (app.status === 'running' || app.status === 'stopped') &&
+  Number(app.version) < Number(metadata.latestVersion) &&
+  app.ignoredVersion !== metadata.latestVersion;
+
 @Injectable()
 export class AppLifecycleService {
   /** What the user entered for an install that failed. It can hold secrets, so it never leaves this process except to the install form. */
@@ -496,11 +502,11 @@ export class AppLifecycleService {
     return this.admitAppRequest(appUrn, 'start', () => this.appState.start(appUrn, rest));
   }
 
-  async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; userId?: number }) {
+  async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; requestId?: string; userId?: number }) {
     const { appUrn, userId, ...rest } = params;
-    const { requestId } = await withAppChange(appUrn, () => this.installAppHandler.execute(appUrn, rest), 'install');
-    this.installers.set(appUrn, { requestId, userId });
-    return { requestId };
+    const accepted = this.accepted(await withAppChange(appUrn, () => this.installAppHandler.execute(appUrn, rest), 'install'));
+    this.installers.set(appUrn, { requestId: accepted.requestId, userId });
+    return accepted;
   }
 
   public async stopApp(params: { appUrn: AppUrn; requestId?: string }) {
@@ -614,13 +620,7 @@ export class AppLifecycleService {
   }
 
   async getAppsWithAvailableUpdates() {
-    const installedApps = await this.appsService.getInstalledApps();
-    return installedApps.filter(
-      ({ app, metadata }) =>
-        (app.status === 'running' || app.status === 'stopped') &&
-        Number(app.version) < Number(metadata.latestVersion) &&
-        app.ignoredVersion !== metadata.latestVersion,
-    );
+    return (await this.appsService.getInstalledApps()).filter(hasAvailableUpdate);
   }
 
   /** One app that cannot be changed does not keep the others from it. Only when a backup holds all of them, that is the answer. */

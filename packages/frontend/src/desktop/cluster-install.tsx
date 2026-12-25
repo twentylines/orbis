@@ -24,7 +24,7 @@ type InstallContext = {
   installed: boolean;
   settings: InstallSettings;
 };
-type AcceptedInstall = { accepted: true; urn: string; requestId: string } | { accepted: false; message: string };
+type AcceptedInstall = { accepted: true; urn: string; requestId: string; followed?: true; message?: string } | { accepted: false; message: string };
 
 export function ClusterInstallDialog({
   urn,
@@ -87,6 +87,7 @@ export function ClusterInstallDialog({
       const result = await clusterRequest<AcceptedInstall>(`/servers/${encodeURIComponent(choice)}/command`, 'POST', {
         action: 'install-app',
         payload: {
+          name: context.info.name,
           urn: context.info.urn,
           form: {
             ...values,
@@ -99,8 +100,10 @@ export function ClusterInstallDialog({
       if (!result.accepted) throw new Error(result.message);
       return result;
     },
-    onSuccess: () => {
-      toast.success(`Installation started on ${targetName}.`);
+    onSuccess: ({ followed, message }) => {
+      if (message) toast(message);
+      else toast.success(`Installation started on ${targetName}.${followed ? ' The Task centre shows its progress.' : ''}`);
+      void queryClient.invalidateQueries({ queryKey: ['tasks'] });
       void queryClient.invalidateQueries({ queryKey: ['cluster-server', choice, 'apps'] });
       void queryClient.invalidateQueries({ queryKey: ['cluster-install-context'] });
       void queryClient.invalidateQueries({ queryKey: ['cluster-install-target'] });

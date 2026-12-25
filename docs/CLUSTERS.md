@@ -28,11 +28,11 @@ Open an app of a paired server to start, stop, restart or update it from the adm
 
 Select a paired server through the rack in **Store** to browse its catalogue without leaving the admin dashboard. Opening an app loads that server's configuration form. **Change server** opens the rack selector to choose where the app will run; the form then uses the target host's app version, network settings and port allocator.
 
-When switching hosts, the app is matched by its configured store origin and branch rather than by a host-specific store identifier. The store must already be enabled on the target host. Orbis checks architecture, form values and app settings on that host, and refuses to overwrite an existing installation. An accepted request starts an installation; check Applications on that server for its eventual status.
+When switching hosts, the app is matched by its configured store origin and branch rather than by a host-specific store identifier. The store must already be enabled on the target host. Orbis checks architecture, form values and app settings on that host, and refuses to overwrite an existing installation. The Task centre of the admin server shows the progress and result of the installation, as for the other app actions. A server with an older Orbis installs the app too, but only shows the result itself.
 
 ## Updates
 
-**Update all apps** queues available, non-ignored app updates with backups on reachable servers. Results distinguish queued requests from failures; a queued request is not a completed update. Use each server's task history to inspect completion.
+**Update all apps** queues available, non-ignored app updates with backups on reachable servers. The admin server's Task centre has one entry for every app of a paired server, with its result and the reason of a failure. A queued request is not a completed update. A server with an older Orbis only shows the results in its own Task centre.
 
 Orbis updates have their own changelogs and review step. Each host must have Orbis Host running and a healthy installation. Review creates a separate snapshot plan per eligible host. **Update all Orbis** applies only those reviewed plans, with member requests first and the admin request last. The admin is skipped if a member request fails. A lost connection does not prove failure: inspect the host's update job before retrying.
 

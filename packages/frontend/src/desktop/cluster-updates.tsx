@@ -145,12 +145,12 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
         .flatMap(({ apps }) => apps.filter(canUpdate).map(({ info }) => appMutationInvalidation(info.urn, true)));
       for (const entry of selected) {
         try {
-          const result = await command<{ queued: number; failed: number }>(entry.server.id, 'update-apps');
+          const result = await command<{ queued: number; failed: number; followed?: true }>(entry.server.id, 'update-apps');
           setOutcomes((current) => [
             ...current,
             {
               server: entry.server.name,
-              message: `${result.queued} app update${result.queued === 1 ? '' : 's'} queued.${result.failed ? ` ${result.failed} could not be queued.` : ''} Track completion on this server.`,
+              message: `${result.queued} app update${result.queued === 1 ? '' : 's'} queued.${result.failed ? ` ${result.failed} could not be queued.` : ''} ${result.followed ? 'The Task centre shows how each one ends.' : 'Track completion on this server.'}`,
               failed: result.failed > 0,
             },
           ]);
@@ -163,9 +163,10 @@ export function ClusterUpdates({ local = false }: { local?: boolean }) {
       }
       await queryClient.invalidateQueries({
         predicate: ({ queryKey }) =>
-          queryKey[0] === 'cluster-server'
+          queryKey[0] === 'tasks' ||
+          (queryKey[0] === 'cluster-server'
             ? serverIds.has(String(queryKey[1])) && queryKey[2] === 'apps'
-            : localInvalidations.some((affects) => affects(queryKey)),
+            : localInvalidations.some((affects) => affects(queryKey))),
       });
     },
   });

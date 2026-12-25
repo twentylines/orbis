@@ -84,6 +84,8 @@ export class ClusterService {
     if (state.role === 'member') throw new ForbiddenException('Use the admin server for cluster commands.');
     if (id === state.id) return this.localCommand(action, payload);
     if (action === 'app') return this.appTasks.run(id, payload);
+    if (action === 'install-app') return this.appTasks.install(id, payload);
+    if (action === 'update-apps') return this.appTasks.updateAll(id);
     if (action === 'app-results') throw new BadRequestException(UNSUPPORTED_COMMAND);
     return this.state.send(id, { action: 'command', command: action, payload });
   }
