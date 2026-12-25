@@ -17,6 +17,7 @@ const style = `
 button, a { appearance: none; cursor: pointer; background: #22312e; color: #f5f8f2; border: 1px solid #5d6f6a; border-radius: 10px; min-height: 40px; padding: 0 12px; text-decoration: none; display: grid; place-items: center; }
 .main { background: #f5f8f2; color: #16211f; border-color: #f5f8f2; }
 button:focus-visible, a:focus-visible { outline: 3px solid #7fd6c2; outline-offset: 2px; }
+.panel:focus { outline: none; }
 .handle[hidden], .panel[hidden] { display: none; }
 `;
 const logo =
@@ -157,9 +158,10 @@ export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
 /** Asks in the same place. Without an answer the look before comes back. The clock waits while somebody has unsaved work in the new look. */
 export function askToKeep({ name, seconds, waits, signal }: { name: string; seconds: number; waits: () => boolean; signal: AbortSignal }) {
   return new Promise<boolean>((resolve) => {
-    const { box } = open();
+    const { box, shadow } = open();
     const panel = make('div', 'panel');
     panel.setAttribute('role', 'alertdialog');
+    panel.tabIndex = -1;
     const title = make('strong', '', `Keep ${name}?`);
     title.id = 'title';
     panel.setAttribute('aria-labelledby', title.id);
@@ -175,21 +177,31 @@ export function askToKeep({ name, seconds, waits, signal }: { name: string; seco
       resolve(keep);
     };
     const cancelled = () => done(false);
-    const keep = button('Keep', () => done(true), 'main');
     actions.append(
       button('Go back', () => done(false)),
-      keep,
+      button('Keep', () => done(true), 'main'),
     );
     panel.append(title, clock, actions);
     box.append(panel);
     tell();
-    keep.focus();
+    // The panel itself, so that a key pressed for something else answers nothing. The menu or page that is just closing may take it once more.
+    panel.focus();
+    const holding = new AbortController();
+    const release = () => holding.abort();
+    const hold = { signal: holding.signal, capture: true };
+    document.addEventListener('focusin', () => shadow.activeElement ?? panel.focus(), hold);
+    document.addEventListener('pointerdown', release, hold);
+    document.addEventListener('keydown', release, hold);
+    window.setTimeout(release, 2000);
     const timer = window.setInterval(() => {
       if (!waits()) left--;
       if (left <= 0) done(false);
       else tell();
     }, 1000);
-    stop = () => window.clearInterval(timer);
+    stop = () => {
+      release();
+      window.clearInterval(timer);
+    };
     if (signal.aborted) cancelled();
     else signal.addEventListener('abort', cancelled, { once: true });
   });

@@ -160,7 +160,7 @@ export async function followChoice(choice: ThemeChoice & { manage?: boolean }, {
   if (!look) {
     if (!shown) return;
     const gone = choice.problem;
-    const message = gone ? `${gone.name} cannot be used any more. ${gone.reason}` : 'Another look was chosen for your account.';
+    const message = gone ? `${gone.name} cannot be used any more. ${gone.reason}` : 'Your look was changed or removed.';
     if (shown.shape === plainShape) return void forget(put(undefined));
     return void tell(message, { label: 'Use the Orbis look', press: () => void leaveLook() });
   }
@@ -177,10 +177,13 @@ async function leaveLook() {
   if (await mayLeaveDocument()) forget(put(undefined));
 }
 
-/** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. */
+/** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. False when somebody stays because of unsaved work. */
 export async function returnToOrbis() {
-  if (trial) return trial.abort();
-  if (!(await mayLeaveDocument())) return;
+  if (trial) {
+    trial.abort();
+    return false;
+  }
+  if (!(await mayLeaveDocument())) return false;
   stayPlain(true);
   forget(put(undefined));
   try {
@@ -189,6 +192,7 @@ export async function returnToOrbis() {
   } catch (error) {
     tell(`This tab shows the Orbis look. It could not be saved for later: ${reasonOf(error)}`);
   }
+  return true;
 }
 
 /**

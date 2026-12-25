@@ -1,4 +1,4 @@
-import { ThemeSetting } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeSetting } from '@/modules/themes/library/theme-setting';
 import {
   defaultDesktopPreferences,
   isPreferences,
@@ -23,6 +23,7 @@ import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-sa
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
+import { useShownTheme } from '@/modules/themes/library/themes-api';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 
 const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> = {
@@ -104,7 +105,7 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 
 export const Appearance = () => {
   const { preferences, frameworkAppearanceMode, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
-  const themed = frameworkAppearanceMode === 'framework';
+  const themed = useShownTheme() !== null || frameworkAppearanceMode === 'framework';
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);

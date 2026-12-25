@@ -117,6 +117,7 @@ export async function loadTheme(
         name: manifest.name,
         identity: `${choice.look.url} ${scheme ?? ''}`,
         mode,
+        scheme,
         paint: (root) => paint(root, { id: manifest.id, glass, wallpaper }),
         appearance: (personal) => ({
           ...personal,

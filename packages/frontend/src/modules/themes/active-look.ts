@@ -11,6 +11,8 @@ export type ThemeOfLook = {
   identity: string;
   /** Null follows the choice in Settings. */
   mode: ColourMode | null;
+  /** The colour variant that was chosen of it. */
+  scheme: string | null;
   /** Gives the colours of the theme to everything it does not mention. Answers how to take them back. */
   paint: (root: HTMLElement) => () => void;
   appearance: (personal: DesktopAppearance) => DesktopAppearance;
