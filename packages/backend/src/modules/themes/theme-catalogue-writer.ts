@@ -2,11 +2,10 @@ import { createPublicKey, type KeyObject, sign } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { sha256Hex } from '@/common/values';
-import { checkFolder } from '@runtipi/common/schemas/theme/check';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { type Catalogue, catalogueSchema, signedAs } from './theme-catalogue.service';
 import { writePackage } from './theme-files';
-import { themeOf } from './theme-store.service';
+import { checkTheme, themeOf } from './theme-check';
 
 /** What a server needs to recognise this store: ORBIS_THEME_CATALOGUE_KEY. */
 export const publicKeyText = (key: KeyObject) => createPublicKey(key).export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64');
@@ -23,7 +22,7 @@ export async function addVersion(
   files: Map<string, Uint8Array>,
   about: { orbis: string; date: string; notes?: string },
 ) {
-  const checked = checkFolder(files);
+  const checked = checkTheme(files);
   const manifest = themeOf(checked);
   if (!checked.ok || !manifest) throw new Error(checked.messages.map(formatMessage).join('\n') || 'This is not a theme.');
   const { id, name, version, api, author, licence, description } = manifest;

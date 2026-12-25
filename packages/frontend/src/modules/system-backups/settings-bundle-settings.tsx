@@ -517,6 +517,9 @@ function SettingsBundleWorkspace({ initialFile, onReturn, restoreOnly }: { initi
                 ? 'Undo this interrupted restore before starting another backup or restore.'
                 : 'Restore finished.'}
           </p>
+          {restore.notes?.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
           {restore.canRollback ? (
             <Button type="button" disabled={busy || !restoreFresh} onClick={() => open({ kind: 'rollback', id: restore.id })}>
               Roll back

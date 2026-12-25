@@ -63,6 +63,7 @@ export class SettingsBackupApplyService {
       stage: state.phase,
       needsRecovery,
       canRollback: !terminal,
+      ...(state.phase === 'complete' && state.notes ? { notes: state.notes } : {}),
     });
   }
   async status(ownerId: number) {
@@ -144,7 +145,7 @@ export class SettingsBackupApplyService {
         const prepared = await this.incoming(value, passphrase, staging, signal);
         maintenance = await acquireBackupMaintenance(signal);
         setSettingsRestoreRecoveryRequired(true);
-        const files = await this.files(initial.state.ownerId, value, prepared.assets);
+        const { files, notes } = await this.files(initial.state.ownerId, value, prepared.assets);
         const runtime = prepared.server ? runtimeUserSettingsSchema.assert(structuredClone(this.config.get('userSettings'))) : null;
         const runtimeAfter =
           runtime && prepared.server
@@ -161,7 +162,7 @@ export class SettingsBackupApplyService {
             : null;
         const before = runtime ? Buffer.from(JSON.stringify(runtime)) : undefined;
         try {
-          await transaction.prepare(files, signal, before);
+          await transaction.prepare(files, signal, before, notes);
         } finally {
           before?.fill(0);
           for (const file of files) file.data?.fill(0);
@@ -217,6 +218,7 @@ export class SettingsBackupApplyService {
   }
   private async files(ownerId: number, value: Selected, assets: Map<SettingsPreferenceSection, Awaited<ReturnType<typeof readSettingsAssetPart>>>) {
     const files: { relative: string; data: Buffer | null }[] = [];
+    const notes: string[] = [];
     const patches: Partial<Record<SettingsPreferenceSection, unknown>> = {};
     for (const item of value.parts) {
       const kind = item.part.kind;
@@ -242,7 +244,9 @@ export class SettingsBackupApplyService {
         const payload = assets.get(kind);
         if (!payload) throw fail();
         patches[kind] = payload.desktop;
-        files.push(...(await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined)));
+        const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
+        files.push(...themes.files);
+        notes.push(...themes.notes);
       }
     }
     if (Object.keys(patches).length) {
@@ -251,7 +255,7 @@ export class SettingsBackupApplyService {
         data: encode(mergeSettingsPreferences(await this.desktop.backupSnapshot(ownerId), patches)),
       });
     }
-    return files;
+    return { files, notes };
   }
   async rollback(id: string, ownerId: number, request: Request, credentials: Credentials) {
     const actor = await this.auth.operatorActionContext(request);

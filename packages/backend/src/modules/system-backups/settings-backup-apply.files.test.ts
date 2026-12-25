@@ -370,8 +370,38 @@ async function restoreThemes() {
   const checked = await review();
   const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
   accepted.start();
-  expect((await terminal(accepted.job.id))?.status).toBe('succeeded');
+  const job = await terminal(accepted.job.id);
+  expect(job?.status).toBe('succeeded');
+  return job;
 }
+
+it('restores a list that got damaged meanwhile without losing the themes of this server', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  await themes.install(folder('own'), 'file');
+  await fs.writeFile(path.join(root, 'state/themes/installed.json'), 'damaged');
+  expect((await restoreThemes())?.notes).toBeUndefined();
+  expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['hills', 'own']);
+});
+
+it('restores no themes while it is unknown what was withdrawn, and says so', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  const record = path.join(root, 'state/themes/withdrawals.json');
+  await fs.writeFile(record, 'damaged');
+  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Themes were not restored\. Orbis cannot read/)]);
+  expect(await fs.readFile(record, 'utf8')).toBe('damaged');
+});
+
+it('asks what the store withdrew, also for a theme that was removed since', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  await themes.heed({ key: 'k', issue: 2, withdrawn: [{ id: 'hills', reason: 'Harmful.' }] });
+  await restoreThemes();
+  expect(await themes.current(7)).toMatchObject({ look: null, problem: { reason: 'It was withdrawn: Harmful.' } });
+});
 
 it('keeps a theme withdrawn that was withdrawn after the backup', async () => {
   await themes.install(folder('hills'), 'catalogue');
@@ -400,7 +430,7 @@ it('leaves out a theme that this Orbis would not install, and restores the rest'
   await backup();
   await themes.remove('hills');
   await themes.remove('lake');
-  await restoreThemes();
+  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./)]);
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['lake']);
   expect((await themes.current(7)).look?.id).toBe('lake');
   expect(await themes.current('sign-in')).toMatchObject({ theme: null, look: null });

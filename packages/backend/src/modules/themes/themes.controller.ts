@@ -1,7 +1,10 @@
+import { sameJson } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
+import { AuthService } from '@/modules/auth/auth.service';
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   Delete,
   Get,
@@ -12,16 +15,17 @@ import {
   Put,
   Req,
   Res,
+  ServiceUnavailableException,
   UnauthorizedException,
   UploadedFiles,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
-import { checkFolder } from '@runtipi/common/schemas/theme/check';
 import { formatMessage, type Message } from '@runtipi/common/schemas/theme/messages';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
+import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { PackageProblem } from './theme-files';
 import { withdrawnSchema } from './theme-schemas';
@@ -50,6 +54,7 @@ export class ThemesController {
   constructor(
     private readonly store: ThemeStoreService,
     private readonly catalogue: ThemeCatalogueService,
+    private readonly auth: AuthService,
   ) {}
 
   @Get()
@@ -58,20 +63,21 @@ export class ThemesController {
   async list(@Req() request: Request) {
     person(request);
     const themes = [];
-    for (const theme of (await this.store.installed()).themes) {
+    const known = await this.store.installed();
+    for (const theme of known.themes) {
       const loaded = await this.store.load(theme);
       const { id, name, version, bytes, addedAt, source, digest } = theme;
-      const known = 'reason' in loaded ? null : loaded.manifest;
+      const about = 'reason' in loaded ? null : loaded.manifest;
       themes.push({
         id,
         name,
         version,
-        author: known?.author,
-        description: known?.description,
-        licence: known?.licence,
-        website: known?.website,
-        screenshots: known?.screenshots.map((file) => filesUrl(digest, file)) ?? [],
-        changes: known?.changes ?? [],
+        author: about?.author,
+        description: about?.description,
+        licence: about?.licence,
+        website: about?.website,
+        screenshots: about?.screenshots.map((file) => filesUrl(digest, file)) ?? [],
+        changes: about?.changes ?? [],
         bytes,
         addedAt,
         source,
@@ -80,7 +86,7 @@ export class ThemesController {
         update: source === 'catalogue' ? this.catalogue.updateFor(id, version) : null,
       });
     }
-    return { manage: request.user?.operator === true, themes };
+    return { manage: request.user?.operator === true, problem: known.state === 'unknown' ? known.reason : null, themes };
   }
 
   @Get('mine')
@@ -126,7 +132,7 @@ export class ThemesController {
   @UseInterceptors(ThemeUpload)
   async check(@Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     try {
-      const { ok, kind, manifest, messages } = checkFolder(await sentFiles(body, uploads));
+      const { ok, kind, manifest, messages } = checkTheme(await sentFiles(body, uploads));
       return { ok, kind, manifest, messages, text: verdict(messages, ok) };
     } catch (error) {
       if (!(error instanceof PackageProblem)) throw error;
@@ -143,8 +149,22 @@ export class ThemesController {
 
   @Post('catalogue/:id')
   @UseGuards(AuthGuard, ThemeManagerGuard)
-  installFromCatalogue(@Param('id') id: string) {
-    return this.catalogue.install(id);
+  async installFromCatalogue(@Req() request: Request, @Param('id') id: string) {
+    const before = await this.auth.operatorActionContext(request);
+    return this.catalogue.install(id, async () => {
+      if (!sameJson(before, await this.auth.operatorActionContext(request)))
+        throw new ConflictException('Your sign-in changed, so nothing was installed. Try again.');
+    });
+  }
+
+  /** For a lost record of withdrawals. Themes stay off until an operator allows each of them again. */
+  @Post('repair')
+  @HttpCode(200)
+  @UseGuards(AuthGuard, ThemeManagerGuard)
+  async repair() {
+    const known = await this.store.repair();
+    if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
+    return { themes: known.themes.map(({ id, name, withdrawn }) => ({ id, name, withdrawn: withdrawn?.reason ?? null })) };
   }
 
   @Get('files/:digest/*file')

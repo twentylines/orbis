@@ -72,6 +72,35 @@ test('a routed file cannot upload while settings restore recovery is held', () =
   client.clear();
 });
 
+test('a finished restore says what it left out', () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
+  client.setQueryData(appContextQueryKey(), { user: { id: 7, operator: true } });
+  client.setQueryData(['orbis-settings-bundles', 7, 'exports'], { version: 1, jobs: [] });
+  client.setQueryData(['orbis-settings-bundles', 7, 'imports'], { available: true, jobs: [] });
+  const note = 'Hills 1.0.0 was left out. This Orbis cannot read it.';
+  client.setQueryData(['orbis-settings-bundles', 7, 'restore'], {
+    job: {
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      status: 'succeeded',
+      stage: 'complete',
+      needsRecovery: false,
+      canRollback: false,
+      notes: [note],
+    },
+  });
+  const html = renderToStaticMarkup(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <AppContextProvider>
+          <SettingsBundleSettings restoreOnly />
+        </AppContextProvider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(html).toContain(note);
+  client.clear();
+});
+
 test('shows verified contents and download for a ready backup', () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } } });
   client.setQueryData(appContextQueryKey(), { user: { id: 7, operator: true } });

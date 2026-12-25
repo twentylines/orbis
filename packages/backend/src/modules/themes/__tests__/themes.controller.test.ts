@@ -9,6 +9,8 @@ import { ThrottlerModule } from '@nestjs/throttler';
 import type { NextFunction, Request, Response } from 'express';
 import supertest from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AuthModule } from '@/modules/auth/auth.module';
+import { AuthService } from '@/modules/auth/auth.service';
 import { ThemesModule } from '../themes.module';
 import { asZip, folder, orbisPackage } from './theme-package.fixture';
 
@@ -22,6 +24,8 @@ const people = {
   proxied: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'forward-auth' },
 };
 type Person = keyof typeof people;
+class SignedIn {}
+const auth = { operatorActionContext: async () => ({ userId: 1 }) };
 let dataDir: string;
 let app: NestExpressApplication;
 
@@ -30,6 +34,8 @@ beforeEach(async () => {
   await fs.mkdir(path.join(dataDir, 'state'));
   const logger = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   const module = await Test.createTestingModule({ imports: [ThrottlerModule.forRoot([{ ttl: 1, limit: 1000 }]), ThemesModule] })
+    .overrideModule(AuthModule)
+    .useModule({ module: SignedIn, providers: [{ provide: AuthService, useValue: auth }], exports: [AuthService] })
     .useMocker((token) => (token === ConfigurationService ? { get: () => ({ dataDir }) } : token === LoggerService ? logger : undefined))
     .compile();
   app = module.createNestApplication<NestExpressApplication>();
@@ -138,6 +144,17 @@ it('installs sent text that still has the list of an older package', async () =>
   const { body } = await call('get', '/api/themes/mine', 'operator').expect(200);
   expect(body).toMatchObject({ look: { version: '1.1.0' } });
   await call('get', body.look.url, 'operator').expect(200);
+});
+
+it('says that the themes cannot be read, and lets an operator repair them', async () => {
+  await install('hills');
+  await fs.rm(path.join(dataDir, 'state/themes/withdrawals.json'));
+  expect((await call('get', '/api/themes', 'member')).body).toMatchObject({ themes: [], problem: expect.stringContaining('cannot read') });
+  await call('delete', '/api/themes/hills', 'operator').expect(503);
+  for (const person of ['member', 'agent'] as const) await call('post', '/api/themes/repair', person).expect(403);
+  const { body } = await call('post', '/api/themes/repair', 'operator').expect(200);
+  expect(body.themes).toMatchObject([{ id: 'hills', withdrawn: expect.stringContaining('Allow this theme again') }]);
+  expect((await call('get', '/api/themes', 'member')).body.problem).toBeNull();
 });
 
 describe('without signing in', () => {
