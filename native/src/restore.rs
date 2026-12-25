@@ -323,8 +323,9 @@ impl Restorer<'_> {
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
         // Made while a disk was missing, it would delete the only data there is.
         for app in &summary.apps {
-            if backup::has_data(&data, &app.urn)
-                && !backup::folder(&app.urn).is_some_and(|folder| held.contains(&folder))
+            if let Some(folder) = backup::folder(&app.urn)
+                && backup::populated(&files::real(&data.join(&folder)))?
+                && !held.contains(&folder)
             {
                 return Err(refuse(format!(
                     "This backup does not hold the data of {}, which is still on this server. Choose another backup.",
