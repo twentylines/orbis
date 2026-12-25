@@ -517,8 +517,9 @@ export class AppLifecycleService {
     return this.admitAppRequest(params.appUrn, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, params.requestId));
   }
 
-  public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean }) {
-    return this.admitAppRequest(params.appUrn, 'uninstall', () => this.appState.uninstall(params.appUrn, params.removeBackups), true);
+  public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean; requestId?: string }) {
+    const { appUrn, removeBackups, requestId } = params;
+    return this.admitAppRequest(appUrn, 'uninstall', () => this.appState.uninstall(appUrn, removeBackups, requestId), true);
   }
 
   /** Only installed Orbis rows can enter a reset. Never discover targets by enumerating Docker or storage. */

@@ -8,7 +8,7 @@ import { isRecord, UUID_V4 } from '@/common/values';
 /** An older Orbis answers the same to an action that it does not know. */
 export const UNSUPPORTED_COMMAND = 'Unsupported cluster command.';
 export const RESULT_BATCH = 50;
-export const clusterAppActions = ['start', 'stop', 'restart', 'update', 'install'] as const;
+export const clusterAppActions = ['start', 'stop', 'restart', 'update', 'install', 'uninstall'] as const;
 
 const urn = type('string <= 256').narrow((value) => {
   try {
@@ -20,6 +20,7 @@ const urn = type('string <= 256').narrow((value) => {
 const commandSchema = type.or(
   { '+': 'reject', action: "'start' | 'stop' | 'restart' | 'update'", urn: urn.as<AppUrn>() },
   { '+': 'reject', action: "'install'", urn: urn.as<AppUrn>(), form: 'object' },
+  { '+': 'reject', action: "'uninstall'", urn: urn.as<AppUrn>(), removeBackups: 'boolean' },
 );
 export type ClusterAppCommand = typeof commandSchema.infer;
 
@@ -29,6 +30,20 @@ export function clusterAppCommand(value: unknown): ClusterAppCommand {
   const command = commandSchema(value);
   if (command instanceof type.errors) throw new BadRequestException('Check the app command.');
   return command;
+}
+
+const logRequest = type({ '+': 'reject', urn: urn.as<AppUrn>(), lines: '1 <= number.integer <= 1000' });
+export function clusterLogRequest(value: unknown) {
+  const request = logRequest(value);
+  if (request instanceof type.errors) throw new BadRequestException('Check the requested log.');
+  return request;
+}
+
+const log = type({ text: 'string', truncated: 'boolean' });
+export function clusterAppLog(value: unknown) {
+  const answer = log(value);
+  if (answer instanceof type.errors) throw new ServiceUnavailableException('The paired server returned an invalid log.');
+  return answer;
 }
 
 export const requestId = type(UUID_V4);

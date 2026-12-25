@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BadRequestException, ConflictException, HttpException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { type } from 'arktype';
 import { pause } from '@/common/app-changes';
 import { TranslatableError } from '@/common/error/translatable-error';
@@ -11,9 +11,11 @@ import { LoggerService } from '@/core/logger/logger.service';
 import messages from '@/modules/i18n/translations/en.json';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { AppsRepository } from '../apps/apps.repository';
+import { failureReason } from '../tasks/task-failure';
 import { TasksService } from '../tasks/tasks.service';
+import { DockerService } from '../docker/docker.service';
 import { ClusterInstallService } from './cluster-install.service';
-import { clusterAppCommand, requestId, requestIds, type ClusterAppCommand, type ClusterAppReport } from './cluster-app.schema';
+import { clusterAppCommand, clusterLogRequest, requestId, requestIds, type ClusterAppCommand, type ClusterAppReport } from './cluster-app.schema';
 
 const entrySchema = type({ id: requestId, at: 'number', 'refused?': 'string', 'never?': 'true' });
 const ledgerSchema = type({ version: '1', requests: entrySchema.array() });
@@ -24,7 +26,7 @@ const retention = 30 * 24 * 60 * 60 * 1000;
 /** Long enough for nearly every refusal, and well below the time after which the admin server gives up on an answer. */
 const admissionWait = 5000;
 
-function refusal(error: unknown) {
+function describe(error: unknown) {
   if (error instanceof TranslatableError) {
     const { message, intlParams } = error.getResponse() as { message: string; intlParams?: Record<string, string | undefined> };
     const text = (messages as Record<string, string>)[message] ?? message;
@@ -33,6 +35,10 @@ function refusal(error: unknown) {
   if (error instanceof HttpException) return error.message;
   return `Orbis could not start this. ${error instanceof Error ? error.message : String(error)}`;
 }
+
+/** An error can repeat what was entered, so it passes the same filter as every other recorded reason. */
+const refusal = (error: unknown, command: ClusterAppCommand) =>
+  failureReason(describe(error), command.action === 'install' ? (command.form as Record<string, unknown>) : {}) ?? 'This server gave no reason.';
 
 /** Carries out what the admin server asks for. Each request is written down before it begins, so that it can never begin twice. */
 @Injectable()
@@ -46,6 +52,7 @@ export class ClusterAppCommandsService {
     private readonly apps: AppsRepository,
     private readonly tasks: TasksService,
     private readonly installs: ClusterInstallService,
+    private readonly docker: DockerService,
     private readonly logger: LoggerService,
   ) {}
 
@@ -113,11 +120,11 @@ export class ClusterAppCommandsService {
     try {
       await this.carryOut(id, command);
     } catch (error) {
-      const refused = refusal(error);
+      const refused = refusal(error, command);
       this.logger.warn(`The admin server asked to ${command.action} ${command.urn}, which was refused: ${refused}`);
       await this.change((entries) => {
         const entry = entries.find((candidate) => candidate.id === id);
-        if (entry) entry.refused = refused.slice(0, 500);
+        if (entry) entry.refused = refused;
       }).catch((failure) => this.logger.error('The refusal could not be saved.', failure));
     }
   }
@@ -126,8 +133,8 @@ export class ClusterAppCommandsService {
     const { action, urn: appUrn } = command;
     if ((await this.tasks.read()).tasks.some(({ id }) => id === requestId)) throw new ConflictException('This request is already in use.');
     const app = await this.apps.getAppByUrn(appUrn);
-    if (app?.status === 'missing' && action !== 'install')
-      throw new ConflictException('The files of this app are missing on this server. Open Orbis there to repair or uninstall it.');
+    if (app?.status === 'missing' && !['install', 'uninstall'].includes(action))
+      throw new ConflictException('The files of this app are missing on this server. Uninstall it, or open Orbis there to repair it.');
     if (app && !['running', 'stopped', 'missing'].includes(app.status))
       throw new ConflictException(
         `Another operation is still changing this app (${app.status.replaceAll('_', ' ')}). Try again when it has finished.`,
@@ -147,6 +154,19 @@ export class ClusterAppCommandsService {
         return this.lifecycle.restartApp({ appUrn, requestId });
       case 'update':
         return this.lifecycle.updateApp({ appUrn, performBackup: true, requestId });
+      case 'uninstall':
+        return this.lifecycle.uninstallApp({ appUrn, removeBackups: command.removeBackups, requestId });
+    }
+  }
+
+  async logs(payload: Record<string, unknown>) {
+    const { urn: appUrn, lines } = clusterLogRequest(payload);
+    if (!(await this.apps.getAppByUrn(appUrn))) throw new NotFoundException('This app is not installed on this server.');
+    try {
+      return await this.docker.getLogsSnapshot(lines, appUrn);
+    } catch (error) {
+      this.logger.error(`The log of ${appUrn} could not be read for the admin server.`, error);
+      throw new ConflictException('Docker could not read the log of this app. Try again, or open the app on that server.');
     }
   }
 

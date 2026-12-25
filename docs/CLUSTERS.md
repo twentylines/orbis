@@ -17,11 +17,12 @@ Browse the rack objects directly in Monitor. Hover to spread the cases, drag or 
 
 ## Manage apps
 
-Open an app of a paired server to start, stop, restart or update it from the admin server. The command goes through that server's own app operations, with the same checks and the same backup before an update. The admin server's Task centre shows its progress, its result and the reason of a failure. App settings and backups stay on the server itself.
+Open an app of a paired server to start, stop, restart, update or uninstall it from the admin server. The command goes through that server's own app operations, with the same checks and the same backup before an update. The admin server's Task centre shows its progress, its result and the reason of a failure. App settings and backups stay on the server itself.
 
 - A command is sent once, and the paired server writes its identifier down before it begins. When the answer is lost, the admin server asks for the result and never sends the command again.
 - When the paired server cannot be reached at all, the operation fails at once and nothing was changed.
 - When the connection is lost halfway, the operation stays “Awaiting confirmation” until the paired server answers again. Nothing is reported as completed before that server confirms it.
+- **Show logs** reads the newest container output of a running app, at most 1,000 lines and 256 KB, and refreshes it while it is open. Only an operator on the admin server can read it.
 - A paired server with an older Orbis does not offer these actions. Update Orbis there first.
 
 ## Install apps
@@ -40,7 +41,7 @@ Host operating-system packages retain their separate local update workflow. Pair
 
 ## Permissions and recovery
 
-Cluster setup, pairing, removal, installation, app and update commands require an operator browser session on the admin server. A joining host must also be authorized locally before it can produce a code. Paired requests use distinct per-member secrets, signed bodies, short timestamp windows and persistent replay protection. Codes and secrets are never included in the dashboard response. The private configuration is `state/cluster.json` in the Orbis data directory; include it in private backups and never publish it.
+Cluster setup, pairing, removal, installation, app and update commands and app logs require an operator browser session on the admin server. A joining host must also be authorized locally before it can produce a code. Paired requests use distinct per-member secrets, signed bodies, short timestamp windows and persistent replay protection. Codes and secrets are never included in the dashboard response. The private configuration is `state/cluster.json` in the Orbis data directory; include it in private backups and never publish it.
 
 Remove a member from the admin server while it is reachable. Removal revokes trust on the member before deleting the admin's record. An offline revocation fails visibly and can be retried. The recovery option **Forget unreachable server** deletes only the admin's record; leave the cluster locally on that member to revoke its saved trust as well. Local host accounts remain available for recovery and are not shared across the cluster.
 

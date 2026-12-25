@@ -15,13 +15,14 @@ import { AppClientConnection } from '../components/app-client-connection/app-cli
 import { useDockBack } from '@/desktop/dock-back';
 import { IconArrowLeft } from '@tabler/icons-react';
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
 import { Link, useNavigate, useParams } from 'react-router';
 import AppDetailsPage from './app-details-page';
 import CustomAppDetailsPage from './custom-app-details-page';
 import { useStorePreview } from './store-preview-context';
 import { useAppContext } from '@/context/app-context';
+import { PairedAppLogs } from '../containers/app-logs/paired-app-logs';
 import { PairedAppActions, usePairedAppTask } from '../containers/app-actions/paired-app-actions';
 import '../containers/app-workspace/app-workspace.css';
 
@@ -49,6 +50,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const access = usePlatformAccess();
   const { user } = useAppContext();
   const task = usePairedAppTask(server, urn);
+  const [showLogs, setShowLogs] = useState(false);
   const privateAccess = usePairedPlatformAccess(visible);
   const inventory = useSuspenseQuery({
     queryKey: ['cluster-server', server.id, 'apps'],
@@ -56,7 +58,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
     refetchInterval: ({ state }) => {
       if (!visible) return false;
       const status = state.data?.installed.find(({ info }) => info.urn === urn)?.app.status;
-      return (task && task.status !== 'unconfirmed') || (status && !['running', 'stopped'].includes(status)) ? 3000 : 30_000;
+      return (task && task.status !== 'unconfirmed') || (status && !['running', 'stopped', 'missing'].includes(status)) ? 3000 : 30_000;
     },
     refetchIntervalInBackground: false,
     staleTime: 29_000,
@@ -98,6 +100,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   const docked = useDockBack(entry && !preview?.split ? 'Back to Apps' : null, () => (preview ? preview.close() : void navigate('/apps')));
   if (!entry) return <UnavailablePreview>This app is no longer installed on {server.name}.</UnavailablePreview>;
   const offered = user.operator && !inventory.isError ? (inventory.data.actions ?? []) : [];
+  const logsOffered = offered.includes('logs') && entry.app.status === 'running';
   const openControls = (
     <>
       {launchUrl ? (
@@ -202,12 +205,24 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
       </dl>
       {inventory.isError ? <p role="alert">The paired server is unavailable. Showing the previous app inventory.</p> : null}
       <p>App settings and additional details are available on {server.name}.</p>
-      {manageUrl && (!privateServer || dashboard) ? (
-        <Button asChild>
-          <a href={manageUrl} target="_blank" rel="noopener noreferrer">
-            Manage on {server.name}
-          </a>
-        </Button>
+      <div className="d-flex flex-wrap gap-2">
+        {manageUrl && (!privateServer || dashboard) ? (
+          <Button asChild>
+            <a href={manageUrl} target="_blank" rel="noopener noreferrer">
+              Manage on {server.name}
+            </a>
+          </Button>
+        ) : null}
+        {logsOffered ? (
+          <Button aria-expanded={showLogs} onClick={() => setShowLogs(!showLogs)}>
+            {showLogs ? 'Hide logs' : 'Show logs'}
+          </Button>
+        ) : null}
+      </div>
+      {logsOffered && showLogs ? (
+        <div className="mt-3">
+          <PairedAppLogs key={appKey} server={server} urn={urn} />
+        </div>
       ) : null}
     </div>
   );
@@ -215,10 +230,11 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
 
 function UnavailablePreview({ children }: { children: ReactNode }) {
   const preview = useStorePreview();
+  const navigate = useNavigate();
   return (
     <div className="store-preview-error" role="alert">
       <p>{children}</p>
-      <button type="button" onClick={preview?.close}>
+      <button type="button" onClick={() => (preview ? preview.close() : void navigate('/apps'))}>
         Back to Apps
       </button>
     </div>

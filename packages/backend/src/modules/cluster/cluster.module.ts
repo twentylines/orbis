@@ -5,6 +5,7 @@ import { AppLifecycleModule } from '../app-lifecycle/app-lifecycle.module';
 import { SystemModule } from '../system/system.module';
 import { HostUpdatesModule } from '../host-updates/host-updates.module';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
+import { DockerModule } from '../docker/docker.module';
 import { DockerAppsModule } from '../docker-apps/docker-apps.module';
 import { MarketplaceModule } from '../marketplace/marketplace.module';
 import { AppStoreModule } from '../app-stores/app-store.module';
@@ -35,6 +36,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     AppLifecycleModule,
     SystemModule,
     HostUpdatesModule,
+    DockerModule,
     DockerAppsModule,
     MarketplaceModule,
     AppStoreModule,

@@ -54,11 +54,12 @@ export class AppStateHandler {
     });
   }
 
-  uninstall(appUrn: AppUrn, removeBackups: boolean) {
+  uninstall(appUrn: AppUrn, removeBackups: boolean, requestId?: string) {
     return this.change(appUrn, {
       command: 'uninstall',
       during: 'uninstalling',
       failure: 'stopped',
+      requestId,
       payload: (app) => ({ appId: app.id, removeBackups }),
     });
   }

@@ -26,6 +26,8 @@ test('only the latest failure of an action can be tried again', () => {
   expect(isLatestFailure(second, [first, second])).toBe(true);
   expect(isLatestFailure(first, [first, task(3, { action: 'stop', status: 'succeeded' })])).toBe(false);
   expect(isLatestFailure(first, [first, task(3, { action: 'backup' })])).toBe(true);
+  const remote = task(4, { server: { id: 'attic', name: 'Attic' } });
+  expect(isLatestFailure(remote, [remote])).toBe(false);
   expect(isLatestFailure(first, [first, task(3, { appUrn: 'music:main' as TaskRecord['appUrn'] })])).toBe(true);
 });
 

@@ -848,17 +848,20 @@ export class DockerService {
       });
       const chunks: Buffer[] = [];
       let bytes = 0;
+      let truncated = false;
       const append = (chunk: Buffer) => {
-        chunks.push(chunk.subarray(0, Math.max(0, maximum - bytes)));
+        chunks.push(chunk);
         bytes += chunk.length;
-        if (bytes > maximum) child.kill();
+        truncated ||= bytes > maximum;
+        while (chunks[0] && bytes - chunks[0].length >= maximum) bytes -= chunks.shift()?.length ?? 0;
       };
       child.stdout.on('data', append);
       child.stderr.on('data', append);
       child.once('error', reject);
       child.once('close', (code) => {
-        if (code === 0 || bytes > maximum) resolve({ text: Buffer.concat(chunks).toString('utf8'), truncated: bytes > maximum });
-        else reject(new ServiceUnavailableException('The logs could not be read.'));
+        if (code !== 0) return reject(new ServiceUnavailableException('The logs could not be read.'));
+        const text = Buffer.concat(chunks).subarray(-maximum).toString('utf8');
+        resolve({ text: truncated ? text.slice(text.indexOf('\n') + 1) : text, truncated });
       });
     });
   }

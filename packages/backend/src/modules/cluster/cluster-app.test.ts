@@ -14,6 +14,7 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import type { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import type { AppsRepository } from '../apps/apps.repository';
 import type { AppsService } from '../apps/apps.service';
+import type { DockerService } from '../docker/docker.service';
 import { TasksService } from '../tasks/tasks.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
@@ -47,6 +48,7 @@ const lifecycle = mock<AppLifecycleService>();
 const apps = mock<AppsRepository>();
 const installs = mock<ClusterInstallService>();
 const inventory = mock<AppsService>();
+const docker = mock<DockerService>();
 const unfinished = new Set<string>();
 
 const configuration = (dataDir: string) =>
@@ -65,7 +67,7 @@ const startMember = async () => {
   member = new ClusterStateService(memberConfig);
   memberTasks = new TasksService(memberConfig, logger);
   await memberTasks.onModuleInit();
-  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, installs, logger));
+  peer = cluster(member, new ClusterAppCommandsService(memberConfig, lifecycle, apps, memberTasks, installs, docker, logger));
 };
 const startAdmin = async () => {
   tracker?.onModuleDestroy();
@@ -121,6 +123,7 @@ beforeEach(async () => {
   lifecycle.stopApp.mockImplementation(accept('stop'));
   lifecycle.restartApp.mockImplementation(accept('restart'));
   lifecycle.updateApp.mockImplementation(accept('update'));
+  lifecycle.uninstallApp.mockImplementation(accept('uninstall'));
   installs.install.mockImplementation(async (_payload, id) => ({ ...(await accept('install')({ requestId: id })), urn, accepted: true }));
   inventory.getInstalledApps.mockResolvedValue([]);
   wire = deliver;
@@ -151,18 +154,29 @@ describe('an app command for a paired server', () => {
     expect(clusterRequest).not.toHaveBeenCalled();
   });
 
-  it('shows the real reason of a failure, also when the paired server still writes it down', async () => {
+  it('shows the real reason of a failure once the paired server is done with it', async () => {
     await run();
     const { id } = await only();
-    const begun = new Date().toISOString();
     await memberTasks.start(event(id));
-    await memberTasks.finish(event(id), false);
+    await memberTasks.finish(event(id), false, { error: 'Port 8080 is already in use.' });
     await ask();
     expect(await only()).toMatchObject({ status: 'running', finishedAt: null });
-    await memberTasks.explain(event(id), 'Port 8080 is already in use.\nStop the other app.', begun);
     unfinished.delete(id);
     await ask();
-    expect(await only()).toMatchObject({ status: 'failed', error: 'Port 8080 is already in use. Stop the other app.' });
+    expect(await only()).toMatchObject({ status: 'failed', error: 'Port 8080 is already in use.' });
+  });
+
+  it('hides secrets in what a paired server gives as the reason', async () => {
+    wire = async (body) => ({
+      id: (body.payload as Body).id,
+      known: true,
+      settled: true,
+      status: 'failed',
+      reason: 'Login failed: password=hunter2-hunter2',
+    });
+    const answer = await run();
+    expect(answer).toEqual({ accepted: false, message: 'Login failed: password=[hidden]' });
+    expect(await only()).toMatchObject({ status: 'failed', error: 'Login failed: password=[hidden]' });
   });
 
   it.each([
@@ -255,7 +269,7 @@ describe('a paired server that does not answer', () => {
     expect(await only()).toMatchObject({ status: 'running' });
     unfinished.delete(id);
     await ask();
-    expect(await only()).toMatchObject({ status: 'interrupted', error: expect.stringContaining('interrupted on Attic') });
+    expect(await only()).toMatchObject({ status: 'interrupted', error: expect.stringContaining('restarted while this was running') });
   });
 
   it('keeps following after this server restarted, also when it stopped before the command left', async () => {
@@ -291,6 +305,70 @@ describe('a paired server that does not answer', () => {
   });
 });
 
+describe('uninstalling from a paired server', () => {
+  it.each([true, false])('passes on whether the backups go as well: %s', async (removeBackups) => {
+    expect(await run('uninstall', { removeBackups })).toMatchObject({ accepted: true });
+    const { id } = await only();
+    expect(lifecycle.uninstallApp).toHaveBeenCalledExactlyOnceWith({ appUrn: urn, removeBackups, requestId: id });
+    await memberTasks.finish(event(id, 'uninstall'), true);
+    unfinished.delete(id);
+    apps.getAppByUrn.mockResolvedValue(undefined);
+    await ask();
+    expect(await only()).toMatchObject({ action: 'uninstall', status: 'succeeded' });
+  });
+
+  it('still works when the files of the app are gone, unlike the other actions', async () => {
+    apps.getAppByUrn.mockResolvedValue(fromAny({ id: 1, status: 'missing' }));
+    expect(await run('start')).toMatchObject({ accepted: false, message: expect.stringContaining('files of this app are missing') });
+    expect(await run('uninstall', { removeBackups: false })).toMatchObject({ accepted: true });
+  });
+});
+
+describe('the log of an app on a paired server', () => {
+  const read = (payload: Body = { urn, lines: 300 }) => service.command(memberId, 'app-logs', payload);
+
+  it('is read there with a limit and arrives as harmless text', async () => {
+    docker.getLogsSnapshot.mockResolvedValue({ text: 'one\r\n<img src=x onerror=alert(1)>\n', truncated: true });
+    expect(await read()).toEqual({ lines: ['one', '&lt;img src=x onerror=alert(1)&gt;'], truncated: true });
+    expect(docker.getLogsSnapshot).toHaveBeenCalledExactlyOnceWith(300, urn);
+    expect(await shown()).toEqual([]);
+  });
+
+  it.each([
+    {},
+    { urn },
+    { lines: 10 },
+    { urn, lines: 0 },
+    { urn, lines: 1001 },
+    { urn, lines: 1.5 },
+    { urn, lines: '10' },
+    { urn: '../x:store', lines: 10 },
+    { urn, lines: 10, follow: true },
+  ])('refuses the malformed request %j on both servers', async (payload) => {
+    await expect(read(payload)).rejects.toThrow('Check the requested log.');
+    await expect(admin.send(memberId, { action: 'command', command: 'app-logs', payload })).rejects.toThrow('Check the requested log.');
+    expect(docker.getLogsSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('is only given to the admin server, and never through the reads that every account may do', async () => {
+    const body = { action: 'command', command: 'app-logs', payload: { urn, lines: 10 } };
+    await expect(peer.peer({}, body)).rejects.toThrow('Invalid cluster signature.');
+    await expect(peer.command('other', 'app-logs', body.payload)).rejects.toThrow('Use the admin server');
+    await expect(service.command((await admin.read()).id, 'app-logs', body.payload)).rejects.toThrow('Unsupported');
+    await expect(service.read(memberId, 'app-logs', body.payload)).rejects.toThrow('Unsupported');
+    expect(docker.getLogsSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('says why it cannot be read', async () => {
+    docker.getLogsSnapshot.mockRejectedValue(new ServiceUnavailableException('private detail'));
+    await expect(read()).rejects.toThrow('Docker could not read the log of this app.');
+    apps.getAppByUrn.mockResolvedValue(undefined);
+    await expect(read()).rejects.toThrow('This app is not installed on this server.');
+    wire = async () => ({ text: 5 });
+    await expect(read()).rejects.toThrow('The paired server returned an invalid log.');
+  });
+});
+
 describe('installing on a paired server', () => {
   const form = { PASSWORD: 'supplied-secret' };
   const install = () => service.command(memberId, 'install-app', { name: 'Photos', urn, form });
@@ -319,6 +397,12 @@ describe('installing on a paired server', () => {
     installs.install.mockResolvedValue({ accepted: false, message: 'That port is already in use.' });
     expect(await install()).toEqual({ accepted: false, message: 'That port is already in use.' });
     expect(await only()).toMatchObject({ status: 'failed', error: 'That port is already in use.' });
+  });
+
+  it('does not repeat a submitted value in the reason of a refusal', async () => {
+    installs.install.mockRejectedValue(new Error('Cannot use supplied-secret here'));
+    expect(await install()).toEqual({ accepted: false, message: 'Orbis could not start this. Cannot use [hidden] here' });
+    expect(await fs.readFile(path.join(roots[1] as string, 'state', 'cluster-app-requests.json'), 'utf8')).not.toContain('supplied-secret');
   });
 
   it('does not say that it started when the answer is lost', async () => {
@@ -454,6 +538,9 @@ describe('what a paired server accepts', () => {
     { id: randomUUID(), command: { action: 'start', urn: `${'x'.repeat(300)}:store` } },
     { id: randomUUID(), command: { action: 'start' } },
     { id: randomUUID(), command: { action: 'start', urn, form: {} } },
+    { id: randomUUID(), command: { action: 'uninstall', urn } },
+    { id: randomUUID(), command: { action: 'uninstall', urn, removeBackups: 'false' } },
+    { id: randomUUID(), command: { action: 'start', urn, removeBackups: true } },
     { id: randomUUID(), command: { action: 'install', urn } },
     { id: randomUUID(), command: { action: 'install', urn, form: 'x' } },
     { id: randomUUID(), command: { action: 'install', urn, form: {}, skipRun: true } },
@@ -462,6 +549,7 @@ describe('what a paired server accepts', () => {
   ])('refuses the malformed command %j', async (payload) => {
     await expect(send('app', payload)).rejects.toThrow(/Check the app command|Unsupported cluster command/);
     expect(lifecycle.startApp).not.toHaveBeenCalled();
+    expect(lifecycle.uninstallApp).not.toHaveBeenCalled();
   });
 
   it.each([{}, { ids: [] }, { ids: ['x'] }, { ids: Array.from({ length: 51 }, () => randomUUID()) }, { ids: [randomUUID()], more: 1 }])(

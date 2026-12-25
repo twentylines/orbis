@@ -22,7 +22,8 @@ import { ClusterStateService, clusterName } from './cluster-state.service';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
-import { clusterAppActions, UNSUPPORTED_COMMAND } from './cluster-app.schema';
+import { clusterAppActions, clusterAppLog, clusterLogRequest, UNSUPPORTED_COMMAND } from './cluster-app.schema';
+import { colorizeLogs } from '../docker/helpers/colorize-logs';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 
 @Injectable()
@@ -86,6 +87,11 @@ export class ClusterService {
     if (action === 'app') return this.appTasks.run(id, payload);
     if (action === 'install-app') return this.appTasks.install(id, payload);
     if (action === 'update-apps') return this.appTasks.updateAll(id);
+    if (action === 'app-logs') {
+      const request = clusterLogRequest(payload);
+      const { text, truncated } = clusterAppLog(await this.state.send(id, { action: 'command', command: action, payload: request }));
+      return { lines: await colorizeLogs(text.split(/\r\n|\r|\n/).filter(Boolean)), truncated };
+    }
     if (action === 'app-results') throw new BadRequestException(UNSUPPORTED_COMMAND);
     return this.state.send(id, { action: 'command', command: action, payload });
   }
@@ -100,6 +106,7 @@ export class ClusterService {
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
     if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload));
     if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload));
+    if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
     if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload));
     throw new BadRequestException('Unsupported cluster request.');
   }
@@ -189,7 +196,7 @@ export class ClusterService {
             metadata: { latestVersion: metadata.latestVersion, localSubdomain: metadata.localSubdomain },
           })),
           addresses: { localDomain: settings.localDomain, sslPort: settings.sslPort },
-          ...(peer ? { actions: clusterAppActions } : {}),
+          ...(peer ? { actions: [...clusterAppActions, 'logs'] } : {}),
         };
       }
       case 'build':
