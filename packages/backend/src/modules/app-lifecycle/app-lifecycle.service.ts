@@ -1,3 +1,4 @@
+import type { App } from '@/core/database/drizzle/types';
 import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,6 +47,10 @@ export const hasAvailableUpdate = ({ app, metadata }: Updatable) =>
   (app.status === 'running' || app.status === 'stopped') &&
   Number(app.version) < Number(metadata.latestVersion) &&
   app.ignoredVersion !== metadata.latestVersion;
+
+/** The installation that an action was meant for. The same app installed again is another one. */
+export type AppInstallation = Pick<App, 'id' | 'createdAt'>;
+type Asked = { appUrn: AppUrn; requestId?: string; installation?: AppInstallation };
 
 @Injectable()
 export class AppLifecycleService {
@@ -459,12 +464,22 @@ export class AppLifecycleService {
   }
 
   private async admitAppRequest(
-    appUrn: AppUrn,
+    { appUrn, installation }: Asked,
     command: string,
     request: () => Promise<HandlerResult>,
     allowInstallRecovery = false,
   ): Promise<Pick<HandlerResult, 'requestId'>> {
-    return this.accepted(await this.admit(appUrn, command, request, allowInstallRecovery));
+    const checked = async () => {
+      if (installation) await this.requireInstallation(appUrn, installation);
+      return request();
+    };
+    return this.accepted(await this.admit(appUrn, command, checked, allowInstallRecovery));
+  }
+
+  private async requireInstallation(appUrn: AppUrn, { id, createdAt }: AppInstallation) {
+    const app = await this.appRepository.getAppByUrn(appUrn);
+    if (app?.id !== id || app.createdAt !== createdAt)
+      throw new ConflictException('This app was removed or installed again in the meantime, so nothing was changed. Look at it again first.');
   }
 
   private accepted({ requestId, finished }: HandlerResult) {
@@ -497,9 +512,9 @@ export class AppLifecycleService {
     return this.publishing.has(requestId) || (await this.appEventsQueue.unfinishedRequests()).has(requestId);
   }
 
-  async startApp(params: { appUrn: AppUrn; skipPull?: boolean; requestId?: string }) {
-    const { appUrn, ...rest } = params;
-    return this.admitAppRequest(appUrn, 'start', () => this.appState.start(appUrn, rest));
+  async startApp(params: Asked & { skipPull?: boolean }) {
+    const { appUrn, skipPull, requestId } = params;
+    return this.admitAppRequest(params, 'start', () => this.appState.start(appUrn, { skipPull, requestId }));
   }
 
   async installApp(params: { appUrn: AppUrn; form: unknown; skipRun?: boolean; requireNew?: boolean; requestId?: string; userId?: number }) {
@@ -509,17 +524,17 @@ export class AppLifecycleService {
     return accepted;
   }
 
-  public async stopApp(params: { appUrn: AppUrn; requestId?: string }) {
-    return this.admitAppRequest(params.appUrn, 'stop', () => this.appState.stop(params.appUrn, params.requestId), true);
+  public async stopApp(params: Asked) {
+    return this.admitAppRequest(params, 'stop', () => this.appState.stop(params.appUrn, params.requestId), true);
   }
 
-  public async restartApp(params: { appUrn: AppUrn; skipPull?: boolean; requestId?: string }) {
-    return this.admitAppRequest(params.appUrn, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, params.requestId));
+  public async restartApp(params: Asked & { skipPull?: boolean }) {
+    return this.admitAppRequest(params, 'restart', () => this.appState.restart(params.appUrn, params.skipPull, params.requestId));
   }
 
-  public async uninstallApp(params: { appUrn: AppUrn; removeBackups: boolean; requestId?: string }) {
+  public async uninstallApp(params: Asked & { removeBackups: boolean }) {
     const { appUrn, removeBackups, requestId } = params;
-    return this.admitAppRequest(appUrn, 'uninstall', () => this.appState.uninstall(appUrn, removeBackups, requestId), true);
+    return this.admitAppRequest(params, 'uninstall', () => this.appState.uninstall(appUrn, removeBackups, requestId), true);
   }
 
   /** Only installed Orbis rows can enter a reset. Never discover targets by enumerating Docker or storage. */
@@ -575,7 +590,7 @@ export class AppLifecycleService {
   }
 
   public async resetApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, 'reset', () => this.appState.reset(params.appUrn));
+    return this.admitAppRequest(params, 'reset', () => this.appState.reset(params.appUrn));
   }
 
   public async updateAppSettings(params: { appUrn: AppUrn; form: unknown }) {
@@ -607,17 +622,17 @@ export class AppLifecycleService {
     }
   }
 
-  public async updateApp(params: { appUrn: AppUrn; performBackup: boolean; requestId?: string }) {
-    const { appUrn, ...rest } = params;
-    return this.admitAppRequest(appUrn, 'update', () => this.updateAppHandler.execute(appUrn, rest));
+  public async updateApp(params: Asked & { performBackup: boolean }) {
+    const { appUrn, performBackup, requestId } = params;
+    return this.admitAppRequest(params, 'update', () => this.updateAppHandler.execute(appUrn, { performBackup, requestId }));
   }
 
   public async backupApp(params: { appUrn: AppUrn }) {
-    return this.admitAppRequest(params.appUrn, 'backup', () => this.backupAppHandler.execute(params.appUrn));
+    return this.admitAppRequest(params, 'backup', () => this.backupAppHandler.execute(params.appUrn));
   }
 
   public async restoreApp(params: { appUrn: AppUrn; filename: string }) {
-    return this.admitAppRequest(params.appUrn, 'restore', () => this.appState.restore(params.appUrn, params.filename));
+    return this.admitAppRequest(params, 'restore', () => this.appState.restore(params.appUrn, params.filename));
   }
 
   async getAppsWithAvailableUpdates() {

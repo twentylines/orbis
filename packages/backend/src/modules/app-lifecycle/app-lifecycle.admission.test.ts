@@ -34,6 +34,7 @@ let repository: ReturnType<typeof mock<AppsRepository>>;
 let factory: ReturnType<typeof mock<AppLifecycleCommandFactory>>;
 const execute = vi.fn(async () => ({ success: true, message: 'Complete' }));
 
+const meant = { id: 7, createdAt: 5 };
 const request = (action: Action) => {
   switch (action) {
     case 'start':
@@ -105,6 +106,26 @@ it('checks the operation record again after acquiring the admission lock', async
   await expect(request('uninstall')).rejects.toThrow('unfinished app operation');
   expect(queue.publish).not.toHaveBeenCalled();
   expect(mutex.resourceLocks.size).toBe(0);
+});
+
+it.each([
+  ['start', () => service.startApp({ appUrn: urn, installation: meant })],
+  ['stop', () => service.stopApp({ appUrn: urn, installation: meant })],
+  ['restart', () => service.restartApp({ appUrn: urn, installation: meant })],
+  ['update', () => service.updateApp({ appUrn: urn, performBackup: true, installation: meant })],
+  ['uninstall', () => service.uninstallApp({ appUrn: urn, removeBackups: true, installation: meant })],
+])('does not %s an app that was installed again since it was asked for', async (_action, ask) => {
+  for (const app of [{ id: 8 }, { createdAt: 6 }]) {
+    repository.getAppByUrn.mockImplementation(async () => {
+      expect(mutex.resourceLocks.has(urn)).toBe(true);
+      return createMockApp({ status: 'running', ...meant, ...app });
+    });
+    await expect(ask()).rejects.toThrow('installed again in the meantime');
+  }
+  repository.getAppByUrn.mockReset().mockResolvedValue(undefined);
+  await expect(ask()).rejects.toThrow('removed or installed again');
+  expect(status.transitionTo).not.toHaveBeenCalled();
+  expect(queue.publish).not.toHaveBeenCalled();
 });
 
 it('preserves install-recovery stop and uninstall when no app job remains', async () => {
