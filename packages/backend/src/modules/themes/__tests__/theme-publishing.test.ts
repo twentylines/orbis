@@ -435,6 +435,8 @@ describe('the whole way', () => {
   it('leads from the draft of an AI to another server, an update and a withdrawal, with the script of the store in between', async () => {
     const folder = path.join(root, 'real');
     const { stdout } = await script('create', folder);
+    expect(await fs.readdir(folder)).not.toContain('store-key.pem');
+    expect((await fs.stat(`${folder}-key.pem`)).mode & 0o777).toBe(0o600);
     for (const line of stdout.trim().split('\n')) vi.stubEnv(line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1));
     const [maker, reader] = [server('one'), server('two')];
     const look = () => reader.catalogue.latest({ afresh: true });
