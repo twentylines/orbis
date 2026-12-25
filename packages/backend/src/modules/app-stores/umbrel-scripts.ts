@@ -18,15 +18,18 @@ export const umbrelSecretIdentifier = (id: string) => `app-${id}-seed`;
  * Values are Compose text: `$` is escaped and a secret is a reference to its scoped variable.
  */
 export function parseUmbrelExports(source: string, id: string, scope: (name: string) => string) {
+  if (source.length > 256 * 1024) fail();
+  let remaining = 256 * 1024;
   const values = new Map<string, string>();
   const secrets = new Map<string, UmbrelSecret>();
   // Umbrel derives a secret from its identifier, so it stays the same when a package renames the variable that holds it.
   const secret = (match: RegExpExecArray) => {
+    if ((match[1]?.length ?? 0) > 512) return fail();
     const identifier = (match[1] ?? '').replaceAll('${app_entropy_identifier}', umbrelSecretIdentifier(id)).replaceAll('${EXPORTS_APP_ID}', id);
     const length = Number(match[2] ?? match[3] ?? 64);
     const encoding = match[4] ? 'base64' : 'hex';
     // Orbis keeps 32 bytes behind a base64 secret and 64 characters behind a plain one.
-    if (length < 8 || length > 64 || (encoding === 'base64' && length !== 32)) fail();
+    if (identifier.length > 512 || length < 32 || length > 64 || (encoding === 'base64' && length !== 32)) fail();
     const own = { [umbrelSecretIdentifier(id)]: 'APP_SEED', [`${umbrelSecretIdentifier(id)}-APP_PASSWORD`]: 'APP_PASSWORD' }[identifier];
     if (own) return length === 64 && encoding === 'hex' ? own : fail();
     const known = [...secrets.values()].find((entry) => entry.identifier === identifier);
@@ -34,6 +37,7 @@ export function parseUmbrelExports(source: string, id: string, scope: (name: str
       if (known.length !== length || known.encoding !== encoding) fail();
       return known.name;
     }
+    if (secrets.size >= 64) return fail();
     const created: UmbrelSecret = { identifier, name: scope(`SECRET_${sha256Hex(identifier).slice(0, 16).toUpperCase()}`), length, encoding };
     secrets.set(created.name, created);
     return created.name;
@@ -53,6 +57,7 @@ export function parseUmbrelExports(source: string, id: string, scope: (name: str
         else fail();
       } else if (generated) result += `\${${secret(generated)}}`;
       else fail();
+      if (result.length > remaining) fail();
       rest = rest.slice((literal ?? reference ?? generated)?.[0].length ?? fail());
     }
     return result;
@@ -62,13 +67,15 @@ export function parseUmbrelExports(source: string, id: string, scope: (name: str
     if (!text || text.startsWith('#')) continue;
     const [, name, raw = ''] = assignment.exec(text) ?? [];
     if (!name) return fail();
-    const value = raw.replace(/\s+#.*$/, '').trim();
+    const value = raw.replace(/\s#.*$/, '').trim();
     const single = /^'([^']*)'$/.exec(value);
     const double = /^"(.*)"$/.exec(value);
     if (single) values.set(name, (single[1] ?? '').replaceAll('$', '$$$$'));
     else if (double) values.set(name, read(double[1] ?? ''));
     else if (/^\$\(/.test(value) || /^[\w./:@,+${}-]*$/.test(value)) values.set(name, read(value));
     else fail();
+    remaining -= values.get(name)?.length ?? 0;
+    if (remaining < 0) fail();
   }
   return { values, secrets };
 }
@@ -86,11 +93,16 @@ export function umbrelPreparedFolders(script: string) {
   ]);
   const folders = new Set<string>();
   const resolve = (value: string) => {
+    let remaining = 16384;
     let result = value.replaceAll(ownFolder, '@');
-    for (let depth = 0; depth < 4; depth++)
-      result = result.replaceAll(/\$\{([A-Z_]+)(?::-[^${}]*)?\}/g, (match, name: string) => values.get(name) ?? match);
+    for (let depth = 0; depth < 4 && result.includes('$'); depth++)
+      result = result.replaceAll(/\$\{([A-Z_]+)(?::-[^${}]*)?\}/g, (match, name: string) => {
+        const replacement = values.get(name) ?? match;
+        remaining -= replacement.length;
+        return remaining < 0 ? fail() : replacement;
+      });
     const plain = result.replace(/^"([^"]*)"$/, '$1');
-    return /^@(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/.test(plain) ? plain : undefined;
+    return result.length <= 4096 && /^@(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/.test(plain) ? plain : undefined;
   };
   for (const line of script.split(/\r?\n/)) {
     const text = line.trim();

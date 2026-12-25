@@ -84,6 +84,38 @@ describe('Umbrel package translation', () => {
     expect(main.networks.recipe_umbrel_network.aliases).toEqual(['web', 'recipe_web_1']);
     expect(main.networks.tipi_main_network).not.toHaveProperty('aliases');
   });
+  it('lists the actual access ahead of the store description', () => {
+    const source = web({
+      ports: ['2222:22'],
+      volumes: ['${UMBREL_ROOT}/data/storage/downloads/music:/media:ro', '${UMBREL_ROOT}/data/storage/downloads/temp:/temp'],
+    });
+    const result = translate(
+      { services: { ...source.services, app_proxy: proxied({ PROXY_AUTH_WHITELIST: '/api/*' }).services.app_proxy } },
+      { ...manifest, description: 'Recipe' },
+    );
+    expect(result.info.description).toContain('Paths without Orbis sign-in** — `/api/*`');
+    expect(result.info.description).toContain('Extra ports without Orbis sign-in** — `2222:22`');
+    expect(result.info.description).toContain('`downloads/music` (read only)');
+    expect(result.info.description).toContain('`downloads/temp` (read and write)');
+    expect(result.info.description.endsWith('Recipe')).toBe(true);
+  });
+
+  it('keeps dependencies visible even with missing Compose services', () => {
+    expect(reasons(translate({}, { ...manifest, dependencies: ['bitcoin', 'lightning'] }))).toEqual(
+      expect.arrayContaining(['Needs the Umbrel app bitcoin.', 'Needs the Umbrel app lightning.']),
+    );
+  });
+
+  it('refuses unsafe environment values, excessive input expansion and port counts', () => {
+    for (const version of ['1.0\nAPP_DATA_DIR=/', '${HOME}', '"invalid']) expect(translate(definition, { ...manifest, version }).compose).toBeNull();
+    const references = 'A=abcdefgh\n' + 'A="$A$A"\n'.repeat(20);
+    expect(packaged({ 'exports.sh': references }).compose).toBeNull();
+    expect(packaged({ 'exports.sh': `A=${'a'.repeat(4096)}` }, web({ command: '$A '.repeat(100) })).compose).toBeNull();
+    expect(translate(web({ ports: ['10000-11000:10000-11000', '12000-13000:12000-13000'] })).compose).toBeNull();
+    expect(translate({ services: { web: { image: 'app', ports: ['127.0.0.1:9925:80'] } } }).compose).toBeNull();
+    expect(packaged({ 'dir/file.template': 'template' }, web({ volumes: ['${APP_DATA_DIR}/dir:/dir'] })).compose).toBeNull();
+  });
+
   it('opens only the paths that the app excepts from the sign-in', () => {
     const result = translate(proxied({ PROXY_AUTH_WHITELIST: '/api/public/*, /health,/feed*' }));
     if (!result.compose) throw new Error('Expected supported Compose');
@@ -280,7 +312,7 @@ describe('Umbrel package translation', () => {
   it.each([
     [{ security_opt: ['no-new-privileges:true'], cap_add: ['NET_BIND_SERVICE'], cpu_shares: 512, ulimits: { nofile: 1024 } }, true],
     [{ logging: { driver: 'json-file' }, stop_signal: 'SIGINT', deploy: { resources: { limits: { memory: '1G' } } } }, true],
-    [{ extra_hosts: ['host.docker.internal:host-gateway'], privileged: false }, true],
+    [{ extra_hosts: ['host.docker.internal:host-gateway'], privileged: false }, false],
     [{ security_opt: ['seccomp:unconfined'] }, false],
     [{ cap_add: ['NET_ADMIN'] }, false],
     [{ deploy: { resources: { reservations: { devices: [{ driver: 'nvidia' }] } } } }, false],
@@ -360,6 +392,7 @@ describe('Umbrel package translation', () => {
     expect(fields('APP_RECIPE_ADMIN', 'app-recipe-seed-APP_PASSWORD')).toEqual(direct);
   });
   it.each([
+    'export KEY=$(derive_entropy key | head -c 8)',
     'export KEY=$(cat /etc/shadow)',
     'export KEY=`id`',
     'export KEY="$(derive_entropy a | sha256sum)"',

@@ -10,7 +10,7 @@ import { parseUmbrelExports, umbrelPreparedFolders, type UmbrelSecret } from './
 export const UMBREL_TEXT_LIMIT = 256 * 1024;
 export const UMBREL_ASSET_LIMIT = 16 * 1024 * 1024;
 const identifier = /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/;
-const serviceIdentifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
+const serviceIdentifier = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/;
 /** An exact path, everything below a path (`/api/*`) or everything that begins with it (`/api*`). */
 export const UMBREL_PUBLIC_PATH = /^\/[A-Za-z0-9._~/-]*\*?$/;
 function reject(reason: string): never {
@@ -223,7 +223,11 @@ function translatePublicPaths(value: string) {
     .split(/[, ]+/)
     .map((item) => item.trim())
     .filter(Boolean);
-  if (paths.length > 64 || paths.some((item) => !UMBREL_PUBLIC_PATH.test(item) || /^\/\*?\*$/.test(item) || item.split('/').includes('..')))
+  if (
+    value.length > 4096 ||
+    paths.length > 64 ||
+    paths.some((item) => !UMBREL_PUBLIC_PATH.test(item) || /^\/\*?\*$/.test(item) || item.split('/').includes('..'))
+  )
     reject('Its exceptions from the sign-in cannot be translated.');
   return [...new Set(paths)];
 }
@@ -293,6 +297,11 @@ function translateCompose(
     if (['DEVICE_DOMAIN_NAME', 'DEVICE_HOSTNAME', 'APP_DOMAIN'].includes(name)) return HOST;
     return exported?.values.get(name);
   };
+  let remaining = UMBREL_TEXT_LIMIT;
+  const bounded = (value: string) => {
+    remaining -= value.length;
+    return remaining < 0 ? reject('Umbrel definition exceeds its size limit.') : value;
+  };
   const interpolate = (value: string, nested = false): string =>
     value.replace(variable, (match, braced?: string, operator?: string, fallback?: string, plain?: string) => {
       if (match === '$$' || match === '$') return match;
@@ -310,7 +319,7 @@ function translateCompose(
         throw unavailable;
       }
       if (!result && operator === ':-') return fallback ?? '';
-      return nested || !exported?.values.has(name) ? result : interpolate(result, true);
+      return nested || !exported?.values.has(name) ? bounded(result) : interpolate(bounded(result), true);
     });
   const otherApp = new RegExp(`(?<![\\w.@-])(?!${id}_)[a-z][a-z0-9-]*_[a-z][a-z0-9-]*_1(?![\\w-])`);
   const expand = (value: string) => {
@@ -344,11 +353,12 @@ function translateCompose(
       else if (Object.keys(network).some((key) => key !== 'aliases')) issues.add('Uses fixed addresses of the Umbrel network.');
       else if (Array.isArray(network.aliases)) extra.push(...network.aliases);
     }
-    if (extra.some((alias) => typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(alias)))
+    if (extra.length > 64 || extra.some((alias) => typeof alias !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(alias)))
       reject('Invalid Umbrel container name.');
     if (extra.length) aliases[name] = [...new Set(extra as string[])];
   }
 
+  let publishedPorts = 0;
   const ports = new Map<string, NonNullable<ReturnType<typeof translatePort>>[]>();
   for (const name of names) {
     const source = input.services[name] as Record<string, unknown>;
@@ -357,7 +367,10 @@ function translateCompose(
     const translated = attempt(() =>
       (source.ports as unknown[]).map((item) => {
         if (typeof item !== 'string' && typeof item !== 'number') reject('Opens a port in a way that Orbis cannot translate.');
-        return translatePort(expand(String(item)));
+        const binding = translatePort(expand(String(item)));
+        publishedPorts += binding.to - binding.from + 1;
+        if (publishedPorts > 1024) reject('Opens too many ports on the server.');
+        return binding;
       }),
     );
     if (translated) ports.set(name, translated);
@@ -371,7 +384,7 @@ function translateCompose(
   if (proxy === undefined) {
     const direct = [...ports].flatMap(([name, entries]) => entries.map((entry) => ({ name, entry })));
     const web = direct.filter(({ entry }) => !entry.udp && entry.from === publicPort && entry.to === publicPort);
-    if (web.length !== 1 || !web[0]) issues.add('Has no web address that Orbis can open.');
+    if (web.length !== 1 || !web[0] || web[0].entry.text.startsWith('127.0.0.1:')) issues.add('Has no web address that Orbis can open.');
     else {
       main = web[0].name;
       internalPort = web[0].entry.target;
@@ -429,7 +442,11 @@ function translateCompose(
     if (files.has(`${relative}.template`)) reject('Reads a settings file that Umbrel builds from a template.');
     // Umbrel keeps packaged files next to its own. Only data belongs to the app here, so everything else moves below it.
     // This must not depend on the files of one version, because an update would move the folder away from its content.
-    for (const name of files.keys()) if (name === relative || name.startsWith(`${relative}/`)) packaged.add(name);
+    for (const name of files.keys()) {
+      if (name !== relative && !name.startsWith(`${relative}/`)) continue;
+      if (name.endsWith('.template')) reject('Reads a settings file that Umbrel builds from a template.');
+      packaged.add(name);
+    }
     return `\${APP_DATA_DIR}/${UMBREL_FILES}/${relative}${suffix}`;
   };
   const awaited = new Set<string>();
@@ -443,8 +460,8 @@ function translateCompose(
     for (const key of Object.keys(source))
       if (!serviceKeys.has(key) && !(key === 'privileged' && source.privileged === false))
         issues.add(refusedOptions[key] ?? `Uses the container option ${key}, which Orbis does not support.`);
-    const service: Record<string, unknown> = {};
-    const separate = ['environment', 'volumes', 'depends_on', 'ports', 'networks', 'container_name', 'hostname', 'extra_hosts', 'logging'];
+    const service: Record<string, unknown> = { image: source.image };
+    const separate = ['image', 'environment', 'volumes', 'depends_on', 'ports', 'networks', 'container_name', 'hostname', 'extra_hosts', 'logging'];
     for (const [key, value] of Object.entries(source)) {
       if (!serviceKeys.has(key) || separate.includes(key)) continue;
       const translated = attempt(() => rewrite(value));
@@ -473,13 +490,12 @@ function translateCompose(
       (!Array.isArray(source.security_opt) || source.security_opt.some((option) => !/^no-new-privileges(?:[:=]true)?$/.test(String(option))))
     )
       issues.add('Turns off protection of the server.');
-    if (isRecord(source.deploy) && (Object.keys(source.deploy).join() !== 'resources' || JSON.stringify(source.deploy).includes('"devices"')))
+    if (
+      source.deploy !== undefined &&
+      (!isRecord(source.deploy) || Object.keys(source.deploy).join() !== 'resources' || JSON.stringify(source.deploy).includes('"devices"'))
+    )
       issues.add('Uses the container option deploy, which Orbis does not support.');
-    if (source.extra_hosts !== undefined) {
-      if (!Array.isArray(source.extra_hosts) || source.extra_hosts.some((host) => host !== 'host.docker.internal:host-gateway'))
-        issues.add('Needs fixed addresses of the server.');
-      else service.extra_hosts = source.extra_hosts;
-    }
+    if (source.extra_hosts !== undefined) issues.add('Needs fixed addresses of the server.');
     if (source.volumes !== undefined) {
       if (!Array.isArray(source.volumes) || source.volumes.length > 64) issues.add('Invalid Umbrel volume list.');
       else service.volumes = source.volumes.map((mount) => attempt(() => volume(mount)));
@@ -559,18 +575,21 @@ function manifestIssues(manifest: Record<string, unknown>, services: Record<stri
     const value = manifest[key] ?? [];
     return Array.isArray(value) ? value : reject(`Invalid Umbrel ${key}.`);
   };
-  for (const dependency of list('dependencies')) issues.add(`Needs the Umbrel app ${text(dependency, 'dependency', 128)}.`);
+
   for (const permission of list('permissions'))
     if (!['STORAGE_DOWNLOADS', 'GPU'].includes(String(permission))) issues.add(`Needs the Umbrel permission ${String(permission).slice(0, 80)}.`);
+  if (list('folderAccess').length > 64) reject('Invalid Umbrel folderAccess.');
   for (const folder of list('folderAccess')) {
     const mounts = isRecord(folder) && Array.isArray(folder.mounts) ? folder.mounts : [undefined];
-    const mounted = mounts.every((mount) => {
-      const targets = Object.entries(services ?? {})
-        .filter(([name]) => !isRecord(mount) || mount.service === undefined || mount.service === name)
-        .flatMap(([, service]) => (isRecord(service) && Array.isArray(service.volumes) ? service.volumes : []))
-        .map((item) => String(item).split(':')[1]);
-      return isRecord(mount) && targets.includes(String(mount.targetPath));
-    });
+    const mounted =
+      mounts.length <= 64 &&
+      mounts.every((mount) => {
+        const targets = Object.entries(services ?? {})
+          .filter(([name]) => !isRecord(mount) || mount.service === undefined || mount.service === name)
+          .flatMap(([, service]) => (isRecord(service) && Array.isArray(service.volumes) ? service.volumes : []))
+          .map((item) => String(item).split(':')[1]);
+        return isRecord(mount) && targets.includes(String(mount.targetPath));
+      });
     if (services && !mounted) issues.add('Needs a folder that you choose in the settings of Umbrel.');
   }
 }
@@ -599,11 +618,16 @@ export function translateUmbrelApp(input: {
   const issues = new Set(input.packageIssues ?? []);
   let translation: Translation | undefined;
   try {
+    if (!/^[a-zA-Z0-9._+:-]+$/.test(text(manifest.version, 'version', 200))) issues.add('Invalid Umbrel version.');
     translation = translateCompose(parseUmbrelYaml(input.compose), id, manifest, input.urn, files, issues);
     manifestIssues(manifest, translation?.services, issues);
   } catch (error) {
     issues.add(error instanceof Error ? error.message : 'Unsupported Umbrel Compose.');
   }
+  if (Array.isArray(manifest.dependencies)) {
+    for (const dependency of manifest.dependencies)
+      issues.add(typeof dependency === 'string' && dependency.length <= 128 ? `Needs the Umbrel app ${dependency}.` : 'Invalid Umbrel dependency.');
+  } else if (manifest.dependencies != null) issues.add('Invalid Umbrel dependencies.');
   const requiresHttps = manifest.requiresHttps === true;
   const username = text(String(manifest.defaultUsername ?? ''), 'user name', 200);
   const defaultPassword = text(String(manifest.defaultPassword ?? ''), 'password', 200);
@@ -624,6 +648,23 @@ export function translateUmbrelApp(input: {
       : null;
   if (compose instanceof type.errors) issues.add('Translated Umbrel Compose is invalid.');
   const reasons = [...issues];
+  const access = new Set<string>();
+  if (translation && !reasons.length) {
+    const listed = (values: string[]) => values.map((value) => `\`${value}\``).join(', ');
+    if (translation.publicPaths.length) access.add(`**Paths without Orbis sign-in** — ${listed(translation.publicPaths)}`);
+    for (const service of Object.values(translation.services)) {
+      if (!isRecord(service)) continue;
+      if (Array.isArray(service.ports)) access.add(`**Extra ports without Orbis sign-in** — ${listed(service.ports)}`);
+      for (const mount of Array.isArray(service.volumes) ? service.volumes : []) {
+        const [from, , mode] = String(mount).split(':');
+        const prefix = '${ROOT_FOLDER_HOST}/media/';
+        if (from?.startsWith(prefix))
+          access.add(
+            `**Shared files** — \`${from.slice(prefix.length)}\` (${mode === 'ro' ? 'read only' : 'read and write'}). App backups do not include these files.`,
+          );
+      }
+    }
+  }
   const notes = [
     ...(!choosesPassword && (username || defaultPassword)
       ? [
@@ -661,7 +702,7 @@ export function translateUmbrelApp(input: {
     urn: input.urn,
     name: text(manifest.name, 'name', 200),
     short_desc: text(manifest.tagline ?? '', 'tagline', 1000),
-    description: [text(manifest.description ?? '', 'description', 100000), ...(reasons.length ? [] : notes)].join('\n\n'),
+    description: [...access, text(manifest.description ?? '', 'description', 100000), ...(reasons.length ? [] : notes)].join('\n\n'),
     author: text(String(manifest.developer ?? ''), 'developer'),
     version: text(manifest.version, 'version', 200),
     source: url(manifest.repo) ?? '',
