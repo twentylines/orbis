@@ -66,13 +66,7 @@ export function HomeSystemStatus() {
   const memoryUsed = memoryAvailable ? memoryTotal - memoryFree : null;
   const cpuPercent = system.data?.cpu.scope === 'host-proc' ? system.data.cpu.totalPercent : null;
   const network = statusNetwork(host.isError ? undefined : host.data, system.data);
-  const reportedGpus = (sensors.data?.available && !sensors.data.stale && !sensors.isError ? sensors.data.gpus : []).filter(
-    (gpu) =>
-      typeof gpu.utilizationPercent === 'number' &&
-      Number.isFinite(gpu.utilizationPercent) &&
-      gpu.utilizationPercent >= 0 &&
-      gpu.utilizationPercent <= 100,
-  );
+  const gpus = sensors.data?.available && !sensors.data.stale && !sensors.isError ? sensors.data.gpus : [];
   const demoGpu = previewGpu(import.meta.env.VITE_ORBIS_SNAPSHOT_NAME, import.meta.env.VITE_ORBIS_PREVIEW_GPU, system.data?.sampledAt);
   return (
     <section className="workspace-activity" aria-labelledby="workspace-activity-title">
@@ -102,7 +96,7 @@ export function HomeSystemStatus() {
             diskUsed={disk?.usedBytes ?? null}
             diskTotal={disk?.sizeBytes ?? null}
             diskLabel={diskLabel}
-            gpus={reportedGpus.length ? reportedGpus : (demoGpu ?? [])}
+            gpus={gpus.length ? gpus : (demoGpu ?? [])}
           />
           <div className="workspace-uptime">
             <span>

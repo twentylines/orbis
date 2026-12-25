@@ -90,16 +90,13 @@ describe('selected host sensor contract', () => {
     expect(() => parseHostSensors({ ...sample(), gpus: [{ ...gpu(), memoryUsedBytes: 101, memoryTotalBytes: 100 }] })).toThrow();
   });
 
-  it.each(['nvidia', 'i915', 'virtio_gpu', null])('requires unsupported %s GPU metrics to remain unavailable', (driver) => {
-    const unsupported = { ...gpu(), driver, utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null };
-    expect(parseHostSensors({ ...sample(), gpus: [unsupported] })).toMatchObject({ gpus: [unsupported] });
-    for (const [field, value] of [
-      ['utilizationPercent', 1],
-      ['memoryUsedBytes', 0],
-      ['memoryTotalBytes', 1024],
-    ] as const) {
-      expect(() => parseHostSensors({ ...sample(), gpus: [{ ...unsupported, [field]: value }] })).toThrow();
-    }
+  it('takes readings of every driver, and the reason when there are none', () => {
+    const nvidia = { ...gpu(), vendor: 'NVIDIA', driver: 'nvidia', utilizationPercent: 7, note: null };
+    expect(parseHostSensors({ ...sample(), gpus: [nvidia] })).toMatchObject({ gpus: [nvidia] });
+    const asleep = { ...nvidia, utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null, note: 'Asleep to save power.' };
+    expect(parseHostSensors({ ...sample(), gpus: [asleep] })).toMatchObject({ gpus: [asleep] });
+    expect(parseHostSensors(sample())).toMatchObject({ gpus: [{ note: null }] });
+    expect(() => parseHostSensors({ ...sample(), gpus: [{ ...asleep, note: 'two\nlines' }] })).toThrow();
   });
 
   it('selects only public fields and never exposes arbitrary helper error reasons', () => {

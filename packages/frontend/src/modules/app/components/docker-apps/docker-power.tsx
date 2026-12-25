@@ -1,5 +1,6 @@
 import './docker-power.css';
 import { useEffect } from 'react';
+import toast from 'react-hot-toast';
 import type { DockerApp, DockerApps } from '@runtipi/common/schemas';
 import { IconPlayerPlay, IconPlayerStop, IconRefresh, IconLoader2 } from '@tabler/icons-react';
 import { useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
@@ -24,7 +25,10 @@ export function DockerPower({ app, disabled, manage }: { app: DockerApp; disable
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action, powerKey: app.powerKey }),
       });
-      if (!response.ok) throw new Error('Docker power action failed.');
+      if (!response.ok) {
+        const answer = (await response.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(answer?.message || 'Docker did not answer. Try again.');
+      }
       return (await response.json()) as DockerApp;
     },
     onSuccess: async (result) => {
@@ -38,6 +42,7 @@ export function DockerPower({ app, disabled, manage }: { app: DockerApp; disable
           },
       );
     },
+    onError: (error) => toast.error(error.message),
     onSettled: () => {
       void client.invalidateQueries({ queryKey: dockerAppsKey });
       void client.invalidateQueries({ queryKey: ['container-telemetry'] });

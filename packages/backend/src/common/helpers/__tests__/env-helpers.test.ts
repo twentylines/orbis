@@ -314,3 +314,15 @@ it('leaves passwords and settings precedence unchanged and never logs connection
   expect([...Object.values(custom), password].some((value) => logged.includes(value))).toBe(false);
   expect(logger.info).toHaveBeenCalledWith('Generating system env file');
 });
+
+it('keeps the folder of the app data that this container was made with', async () => {
+  await fixture({ RUNTIPI_APP_DATA_PATH: '/mnt/disk/app-data' }, { appDataPath: '/imported' });
+  await generateSystemEnvFile();
+  expect((await written()).RUNTIPI_APP_DATA_PATH).toBe('/mnt/disk');
+  await fixture({}, { appDataPath: '/chosen/' });
+  await generateSystemEnvFile();
+  expect((await written()).RUNTIPI_APP_DATA_PATH).toBe('/chosen');
+  await fixture();
+  await generateSystemEnvFile();
+  expect((await written()).RUNTIPI_APP_DATA_PATH).toBe('/disposable/orbis');
+});

@@ -103,6 +103,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
     }
   }, [pendingDestination, routeNavigation.state, routeNavigation.formMethod, location.pathname, location.search, location.hash]);
   const { loggingOff, handleLogout } = useLogout();
+  const [setupPrompt, setSetupPrompt] = useState<{ epoch: object; content: ReactNode } | null>(null);
   const desktop = useRef<HTMLDivElement>(null);
   useEscapeBack(!requiresOnboarding && !loggingOff);
   useTabFocus();
@@ -242,7 +243,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   if (requiresOnboarding)
     return (
       <Suspense fallback={<DashboardLayoutSuspense />}>
-        <Welcome />
+        <Welcome showSetupPrompt={(content) => setSetupPrompt(content ? { epoch: sessionEpoch, content } : null)} />
       </Suspense>
     );
 
@@ -260,6 +261,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
     <HostUpdateProvider suspended={loggingOff} desktopReady={startupComplete}>
       <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
         <ClusterProvider>
+          {setupPrompt?.epoch === sessionEpoch && !loggingOff && user.operator ? setupPrompt.content : null}
           <AppLauncherProvider>
             <div
               ref={desktop}

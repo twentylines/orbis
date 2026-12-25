@@ -2,7 +2,6 @@ import { KeyedQueue } from '@/common/keyed-queue';
 import { isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
@@ -12,16 +11,20 @@ import { type } from 'arktype';
 import { taskAttentionKey, taskAttentionLedgerSchema } from '@runtipi/common/schemas/task-history';
 import { Subject } from 'rxjs';
 import { taskPhaseSchema, type TaskPhase } from '@runtipi/common/schemas/task-history';
+import { syncDirectory } from '@/common/sync-directory';
 import { writePrivateFile } from '@/common/write-private-file';
+import { failureReason, type TaskFailure } from './task-failure';
 
-type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string };
+/** With this, the whole history stays below the size that is read back. */
+const detailBudget = 160 * 1024;
+type TaskEvent = { requestId: string; appUrn: AppUrn; command: TaskAction; displayName?: string; server?: TaskRecord['server'] };
 const limit = 300;
 const retentionDays = 30;
 const active = new Set<TaskRecord['status']>(['queued', 'running', 'cancelling', 'unconfirmed']);
 /** Its worker never began, so doing it now cannot repeat anything. */
 export const neverStarted = (task: TaskRecord | undefined) =>
   task?.startedAt === null && ['queued', 'unconfirmed', 'interrupted'].includes(task.status);
-const storedHistory = taskRecordSchema.array().narrow((tasks) => tasks.length <= limit);
+const storedHistory = taskRecordSchema.array();
 
 @Injectable()
 export class TasksService implements OnModuleInit {
@@ -71,15 +74,18 @@ export class TasksService implements OnModuleInit {
   private async readStored() {
     try {
       const file = this.file();
-      if ((await fs.stat(file)).size > 512 * 1024) throw new Error('Task history exceeds the storage limit');
+      if ((await fs.stat(file)).size > 1024 * 1024) throw new Error('Task history exceeds the storage limit');
       const parsed = storedHistory(JSON.parse(await fs.readFile(file, 'utf8')));
       if (parsed instanceof type.errors) throw new Error('Task history is invalid');
       const now = new Date().toISOString();
       this.tasks = parsed.map((task) => {
+        // The paired server knows how its own operation goes on.
+        if (task.server) return task;
         if (task.cancellable !== undefined) task.cancellable = false;
         if (task.startedAt === null && !task.finishedAt) this.inherited.push(task);
         if (active.has(task.status) && !neverStarted(task)) {
           this.transition(task, 'interrupted');
+          task.error ??= 'Orbis was restarted while this was running. Check the app before trying again.';
           task.updatedAt = now;
         }
         return task;
@@ -96,37 +102,43 @@ export class TasksService implements OnModuleInit {
 
   private prune() {
     const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
-    this.tasks = this.tasks
-      .filter((task) => active.has(task.status) || Date.parse(task.updatedAt) >= cutoff)
-      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
-      .slice(0, limit);
+    const unfinished = this.tasks.filter((task) => active.has(task.status));
+    const newest = (tasks: TaskRecord[]) => tasks.sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+    const finished = newest(this.tasks.filter((task) => !active.has(task.status) && Date.parse(task.updatedAt) >= cutoff));
+    this.tasks = newest([...unfinished, ...finished.slice(0, Math.max(0, limit - unfinished.length))]);
+    let remaining = detailBudget;
+    for (const detail of ['error', 'log'] as const) {
+      for (const task of this.tasks) {
+        remaining -= Buffer.byteLength(JSON.stringify(task[detail] ?? ''));
+        if (remaining < 0) delete task[detail];
+      }
+    }
   }
 
   private async persist() {
     if (this.unreadable) return;
     const file = this.file();
-    const temporary = `${file}.${randomUUID()}.tmp`;
     try {
-      await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-      await fs.writeFile(temporary, `${JSON.stringify(this.tasks)}\n`, { mode: 0o600 });
-      await fs.rename(temporary, file);
+      const created = await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+      await writePrivateFile(file, `${JSON.stringify(this.tasks)}\n`);
+      if (created) await syncDirectory(path.dirname(created));
       this.storage = 'persistent';
     } catch {
       this.storage = 'unavailable';
       this.logger.warn('Task history could not be saved. Operations continue; current history is available in memory only.');
-    } finally {
-      await fs.rm(temporary, { force: true }).catch(() => undefined);
     }
   }
 
-  private async change(event: TaskEvent, update: (task: TaskRecord) => void, requireStarted = false) {
+  private async change(event: TaskEvent, update: (task: TaskRecord) => void, only?: 'known' | 'started') {
     await this.load();
     this.writes = this.writes
       .catch(() => undefined)
       .then(async () => {
         let task = this.tasks.find((item) => item.id === event.requestId);
+        // It can have been finished and dropped in the meantime.
+        if (only && !task) return;
         if (
-          requireStarted &&
+          only === 'started' &&
           (!task ||
             !task.startedAt ||
             !['running', 'cancelling', 'unconfirmed'].includes(task.status) ||
@@ -146,6 +158,7 @@ export class TasksService implements OnModuleInit {
             startedAt: null,
             finishedAt: null,
             ...(event.displayName ? { displayName: event.displayName } : {}),
+            ...(event.server ? { server: event.server } : {}),
           };
           this.tasks.unshift(task);
         }
@@ -166,10 +179,20 @@ export class TasksService implements OnModuleInit {
     return this.change(event, () => undefined);
   }
 
+  /** Whether the new task is on disk, and stays there until it is finished. */
+  async save(event: TaskEvent) {
+    await this.load();
+    if (this.tasks.filter((task) => active.has(task.status)).length >= limit) return false;
+    await this.enqueue(event);
+    return this.storage === 'persistent';
+  }
+
   start(event: TaskEvent) {
     return this.change(event, (task) => {
       this.transition(task, 'running');
       delete task.phase;
+      delete task.error;
+      delete task.log;
       task.startedAt = new Date().toISOString();
       task.updatedAt = task.startedAt;
       task.finishedAt = null;
@@ -187,12 +210,13 @@ export class TasksService implements OnModuleInit {
         task.phase = phase;
         task.updatedAt = new Date().toISOString();
       },
-      true,
+      'started',
     );
   }
 
-  finish(event: TaskEvent, success: boolean) {
+  finish(event: TaskEvent, success: boolean, failure?: TaskFailure) {
     return this.change(event, (task) => {
+      this.explain(task, success ? undefined : failure);
       this.transition(task, success ? 'succeeded' : 'failed');
       task.finishedAt = new Date().toISOString();
       task.updatedAt = task.finishedAt;
@@ -200,10 +224,38 @@ export class TasksService implements OnModuleInit {
     });
   }
 
-  setCancellable(event: TaskEvent, value: boolean) {
+  /** Settings and command output only get here through the filters of task-failure.ts. */
+  private explain(task: TaskRecord, failure?: TaskFailure) {
+    const error = failureReason(failure?.error);
+    if (error) task.error = error;
+    else delete task.error;
+    if (failure?.log) task.log = failure.log;
+    else delete task.log;
+  }
+
+  /** What a paired server reports about an operation that it carries out for this one. A settled operation stays as it is. */
+  follow(event: TaskEvent, { status, phase, reason, settled }: Pick<TaskRecord, 'status' | 'phase'> & { reason?: string; settled: boolean }) {
     return this.change(event, (task) => {
-      task.cancellable = value && ['queued', 'running', 'unconfirmed'].includes(task.status);
+      if (!task.server || task.finishedAt) return;
+      const now = new Date().toISOString();
+      this.explain(task, { error: reason });
+      this.transition(task, status);
+      if (phase) task.phase = phase;
+      else delete task.phase;
+      if (status === 'running') task.startedAt ??= now;
+      if (settled) task.finishedAt = now;
+      task.updatedAt = now;
     });
+  }
+
+  setCancellable(event: TaskEvent, value: boolean) {
+    return this.change(
+      event,
+      (task) => {
+        task.cancellable = value && ['queued', 'running', 'unconfirmed'].includes(task.status);
+      },
+      'known',
+    );
   }
 
   /** What an earlier process queued only waits as long as the queue still has it. */
@@ -211,26 +263,38 @@ export class TasksService implements OnModuleInit {
     await this.load();
     const lost = this.inherited.filter((task) => neverStarted(task) && !unfinished.has(task.id));
     this.inherited = [];
-    for (const task of lost) await this.interrupt({ requestId: task.id, appUrn: task.appUrn, command: task.action });
+    for (const task of lost)
+      await this.interrupt(
+        { requestId: task.id, appUrn: task.appUrn, command: task.action },
+        { error: 'Orbis was restarted before this could begin. Nothing was changed.' },
+      );
     return lost;
   }
 
   requeue(task: TaskRecord) {
-    return this.change({ requestId: task.id, appUrn: task.appUrn, command: task.action }, (current) => {
-      if (!neverStarted(current)) return;
-      current.status = 'queued';
-      current.cancellable = true;
-      current.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      { requestId: task.id, appUrn: task.appUrn, command: task.action },
+      (current) => {
+        if (!neverStarted(current)) return;
+        current.status = 'queued';
+        current.cancellable = true;
+        current.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
   cancelling(event: TaskEvent) {
-    return this.change(event, (task) => {
-      if (!active.has(task.status)) return;
-      this.transition(task, 'cancelling');
-      task.cancellable = false;
-      task.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      event,
+      (task) => {
+        if (!active.has(task.status)) return;
+        this.transition(task, 'cancelling');
+        task.cancellable = false;
+        task.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
   cancelled(event: TaskEvent) {
@@ -243,16 +307,21 @@ export class TasksService implements OnModuleInit {
   }
 
   unconfirmed(event: TaskEvent) {
-    return this.change(event, (task) => {
-      if (!active.has(task.status)) return;
-      this.transition(task, 'unconfirmed');
-      task.updatedAt = new Date().toISOString();
-    });
+    return this.change(
+      event,
+      (task) => {
+        if (!active.has(task.status)) return;
+        this.transition(task, 'unconfirmed');
+        task.updatedAt = new Date().toISOString();
+      },
+      'known',
+    );
   }
 
-  interrupt(event: TaskEvent) {
+  interrupt(event: TaskEvent, failure?: TaskFailure) {
     return this.change(event, (task) => {
       if (!active.has(task.status)) return;
+      this.explain(task, failure);
       this.transition(task, 'interrupted');
       task.updatedAt = new Date().toISOString();
     });

@@ -1,8 +1,12 @@
+use std::collections::BTreeSet;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,6 +78,17 @@ pub fn replace(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     certain(path)
 }
 
+/// What this process is writing. In a container every run can have the same process number, so that alone says nothing.
+static WRITING: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+struct Writing(PathBuf);
+
+impl Drop for Writing {
+    fn drop(&mut self) {
+        locked(&WRITING).remove(&self.0);
+    }
+}
+
 /// The same without knowing which of them it would be. After a failure it is still the old one.
 pub fn swap(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| invalid("The path has no directory"))?;
@@ -81,7 +96,11 @@ pub fn swap(path: &Path, data: &[u8], mode: u32) -> io::Result<()> {
         .file_name()
         .ok_or_else(|| invalid("The path has no name"))?
         .to_string_lossy();
-    let temporary = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    static WRITES: AtomicU32 = AtomicU32::new(0);
+    let number = WRITES.fetch_add(1, Ordering::Relaxed);
+    let temporary = parent.join(format!(".{name}.{}-{number}.tmp", std::process::id()));
+    locked(&WRITING).insert(temporary.clone());
+    let _writing = Writing(temporary.clone());
     clear_leftovers(path);
     let result = (|| {
         point()?;
@@ -108,10 +127,15 @@ pub fn clear_leftovers(path: &Path) {
     let prefix = format!(".{}.", name.to_string_lossy());
     for entry in items(parent) {
         let name = entry.file_name();
-        let writer = name
-            .to_str()
-            .and_then(|name| name.strip_prefix(&*prefix)?.strip_suffix(".tmp")?.parse::<u32>().ok());
-        if writer.is_some_and(|pid| pid == std::process::id() || !Path::new(&format!("/proc/{pid}")).exists()) {
+        let writer = name.to_str().and_then(|name| {
+            let from = name.strip_prefix(&*prefix)?.strip_suffix(".tmp")?;
+            from.split('-').next()?.parse::<u32>().ok()
+        });
+        let over = |pid| match pid == std::process::id() {
+            true => !locked(&WRITING).contains(&entry.path()),
+            false => !Path::new(&format!("/proc/{pid}")).exists(),
+        };
+        if writer.is_some_and(over) {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -195,6 +219,8 @@ pub fn certain(path: &Path) -> io::Result<()> {
 
 pub fn rename(from: &Path, to: &Path) -> io::Result<()> {
     point()?;
+    #[cfg(test)]
+    crate::fake::hold_mounts(&[from, to])?;
     fs::rename(from, to)
 }
 
@@ -205,6 +231,16 @@ pub fn real(path: &Path) -> PathBuf {
         (_, Some(parent), Some(name)) => real(parent).join(name),
         _ => path.to_owned(),
     }
+}
+
+/// Every place where something else is mounted.
+pub fn mounts() -> io::Result<Vec<PathBuf>> {
+    let text = fs::read_to_string("/proc/self/mountinfo")?;
+    let places = text.lines().filter_map(|line| line.split(' ').nth(4));
+    let places = places.map(|place| PathBuf::from(OsString::from_vec(unescape(place, b'\\', 3, 8))));
+    #[cfg(test)]
+    let places = places.chain(crate::fake::mounted());
+    Ok(places.collect())
 }
 
 /// A process that holds an flock. The kernel shows the lock beside every descriptor that keeps it, also in a child that
@@ -268,6 +304,13 @@ mod tests {
         fs::write(root.join(".value.4194999.tmp"), "half").unwrap();
         replace(&path, b"two", 0o600).unwrap();
         assert_eq!(read_trusted(&path, 3).unwrap(), b"two");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::write(root.join(format!(".value.{}-999.tmp", std::process::id())), "half").unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| (0..5).for_each(|_| replace(&path, b"two", 0o600).unwrap()));
+            }
+        });
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         assert!(read_trusted(&path, 2).is_err());
         symlink(&path, root.join("link")).unwrap();

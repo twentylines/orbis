@@ -368,7 +368,10 @@ export class FreshAppStorage {
       }
       if (Object.keys(state.freshInstall.allocations).some((name) => !selected.has(name))) throw fail();
       for (const [name] of selected) {
-        if (this.initialVolumes.includes(name) || (await volume(docker, name))) throw fail();
+        if (this.initialVolumes.includes(name) || (await volume(docker, name)))
+          throw new Error(
+            `The volume ${name} from an earlier install is still there and was not touched. If you do not need its data, run "docker volume rm ${name}" and install again.`,
+          );
         // Journal before frozen Compose may allocate it; exact project/logical labels and absence bind the readback.
         const retained = state.freshInstall.allocations[name];
         if (retained && retained.phase !== 'create-intent') throw fail();

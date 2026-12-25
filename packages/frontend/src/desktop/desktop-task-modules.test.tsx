@@ -8,6 +8,7 @@ import { DesktopTaskPanel, taskSections, type TaskSection } from './desktop-task
 import { PageFrameContext } from './page-frame';
 import { PageArrangementsContext, type PageArrangement } from './page-modules';
 
+vi.mock('./task-try-again', () => ({ TaskTryAgain: () => null }));
 vi.mock('./motion-preferences', () => ({ useReducedMotion: () => true, useReducedTransparency: () => true }));
 beforeAll(() => {
   vi.stubGlobal(

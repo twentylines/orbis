@@ -78,6 +78,38 @@ export class AppJobStore {
     if (value && value.appUrn !== appUrn) throw jobStoreError();
     return value;
   }
+  /** An operation whose record cannot be read any more would hold its app for ever. An update still has its own notes. The file stays for a look at it. */
+  async setAside(appUrn: string) {
+    const directory = await this.directory(false);
+    if (directory) await this.rename(this.currentFilename(directory, appUrn));
+  }
+  private async rename(file: string) {
+    await fs.rename(file, `${file}.unreadable`).catch(absent);
+  }
+
+  /** The latest operation of every app. */
+  async list(): Promise<AppJobRecord[]> {
+    const directory = await this.directory(false);
+    if (!directory) return [];
+    const names = (await fs.readdir(directory)).filter((name) => /^app-[a-f0-9]{64}\.json$/.test(name));
+    const latest = async (name: string) => {
+      const current = await this.readFile(directory, path.join(directory, name));
+      if (!current) return null;
+      const record = await this.read(current.requestId);
+      if (!record) throw jobStoreError();
+      return record;
+    };
+    const records = await Promise.all(
+      names.map((name) =>
+        latest(name).catch(async (error: NodeJS.ErrnoException) => {
+          // A disk that does not answer right now says nothing about the record.
+          if (error.errno === undefined) await this.rename(path.join(directory, name));
+          return null;
+        }),
+      ),
+    );
+    return records.filter((record) => record !== null);
+  }
   private async readFile(directory: string, filename: string): Promise<AppJobRecord | null> {
     const parent = await fs.lstat(directory);
     const file = await readPrivateFile(filename, { maximum: 8192, exact: true, fail: jobStoreError }).catch(absent);

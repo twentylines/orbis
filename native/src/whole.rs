@@ -36,6 +36,12 @@ pub struct Server {
     pub folder: Folder,
 }
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.fake.close(self.port);
+    }
+}
+
 /// Everything that counts: files, containers and services.
 type Sight = (
     BTreeMap<PathBuf, String>,
@@ -218,6 +224,7 @@ impl Server {
             configuration,
             &self.place.current(),
             &self.folder.join("volumes"),
+            &self.folder.join("mnt"),
         ] {
             walk(path, &mut seen);
         }
@@ -666,6 +673,167 @@ fn data_behind_a_link_is_changed_and_written_where_it_really_is() {
     assert_eq!(steps, 2, "the disk of the link and the one it leads to");
 }
 
+/// Media, a store, an app and a volume of films, each on a disk of its own, some behind a link.
+fn spread(server: &Server) {
+    let mnt = server.folder.join("mnt");
+    fs::create_dir_all(&mnt).unwrap();
+    server.write("app-data/far/maps/tile", "before");
+    server.write("app-data/far/near/tile", "before");
+    for (path, name) in [
+        ("media", "media"),
+        ("app-data/store/photos", "photos"),
+        ("app-data/far/near", "near"),
+        ("app-data/far", "far"),
+    ] {
+        fs::rename(server.root.join(path), mnt.join(name)).unwrap();
+        std::os::unix::fs::symlink(mnt.join(name), server.root.join(path)).unwrap();
+    }
+    server.write("app-data/store/notes/disk/page", "before");
+    server.write("media/films/one", "before");
+    crate::fake::mount(&server.root.join("app-data/store/notes/disk"));
+    crate::fake::mount(&mnt.join("media/films"));
+    crate::fake::mount(&mnt.join("far"));
+}
+
+fn restore_spread(server: &Server) -> Work<'_> {
+    spread(server);
+    let work = restore(server);
+    for path in SPREAD {
+        server.write(path, "after");
+    }
+    server.write("app-data/store/notes/disk/later", "after");
+    server.write("app-data/store/empty/disk/theirs", "after");
+    crate::fake::mount(&server.root.join("app-data/store/empty/disk"));
+    work
+}
+
+const SPREAD: [&str; 6] = [
+    "media/film",
+    "media/films/one",
+    "app-data/store/photos/picture",
+    "app-data/store/notes/disk/page",
+    "app-data/far/maps/tile",
+    "app-data/far/near/tile",
+];
+
+fn assert_spread(server: &Server) {
+    server.assert_restored();
+    for path in SPREAD {
+        let expected = if path == "media/film" { "x" } else { "before" };
+        assert_eq!(server.read(path), expected, "{path}");
+    }
+    let mnt = server.folder.join("mnt");
+    for (path, name) in [
+        ("media", "media"),
+        ("app-data/store/photos", "photos"),
+        ("app-data/far", "far"),
+        ("app-data/far/near", "near"),
+    ] {
+        assert_eq!(fs::read_link(server.root.join(path)).unwrap(), mnt.join(name), "{path}");
+    }
+    assert!(!server.root.join("app-data/store/notes/disk/later").exists());
+    assert_eq!(
+        server.read("app-data/store/empty/disk/theirs"),
+        "after",
+        "not in the backup"
+    );
+}
+
+#[test]
+fn data_on_other_disks_is_restored_where_it_is_wherever_that_is_cut() {
+    everywhere("spread", restore_spread, assert_spread);
+}
+
+#[test]
+fn data_on_other_disks_goes_back_wherever_that_is_cut() {
+    fn broken(server: &Server) -> Work<'_> {
+        let work = restore_spread(server);
+        server.fake.refuse("pg_restore", "unexpected end of file");
+        work
+    }
+    everywhere("unspread", broken, |_| panic!("it cannot work"));
+}
+
+/// The same backup as an earlier version made it: a link instead of what it leads to.
+fn with_link(server: &Server, id: &str, key: &Key, part: &str, target: &Path) -> Key {
+    repack(server, id, key, part, Some(target))
+}
+
+/// The same backup, made while this was not there.
+fn without(server: &Server, id: &str, key: &Key, part: &str) -> Key {
+    repack(server, id, key, part, None)
+}
+
+fn repack(server: &Server, id: &str, key: &Key, part: &str, target: Option<&Path>) -> Key {
+    let path = Store::new(&server.root).of(id).join(crate::backup::FILE);
+    let mut contents = crate::backup::Contents::open(fs::File::open(&path).unwrap(), key).unwrap();
+    let lock = crate::seal::Lock::new(false).unwrap();
+    let key = lock.key(None).unwrap();
+    let mut packer = crate::archive::Packer::new(crate::seal::Sealer::new(Vec::new(), lock, &key).unwrap());
+    while let Some(mut entry) = contents.advance().unwrap() {
+        if entry.path == Path::new(crate::backup::SUMMARY) {
+            let text = serde_json::to_vec(contents.summary.as_ref().unwrap()).unwrap();
+            entry.size = text.len() as u64;
+            packer.add(&entry, &text[..]).unwrap();
+        } else if let Some(target) = target.filter(|_| entry.path == Path::new(part)) {
+            entry.kind = crate::archive::Kind::Link;
+            entry.target = target.to_owned();
+            packer.add(&entry, io::empty()).unwrap();
+        } else if !entry.path.starts_with(part) {
+            packer.add(&entry, &mut contents.unpacker).unwrap();
+        }
+    }
+    fs::write(path, packer.finish().unwrap().finish().unwrap()).unwrap();
+    key
+}
+
+#[test]
+fn a_backup_that_only_knows_a_link_deletes_nothing_behind_it() {
+    let server = Server::new("known");
+    spread(&server);
+    let (id, key) = server.back_up();
+    let mnt = server.folder.join("mnt");
+    server.write("media/film", "after");
+    server.write("app-data/store/photos/picture", "after");
+    server.write("state/settings.json", r#"{"port":2}"#);
+    let key = with_link(&server, &id, &key, "data/media", &mnt.join("media"));
+    let key = with_link(&server, &id, &key, "app-data/store/photos", &mnt.join("photos"));
+    server.restore(&id, &key).unwrap();
+    assert_eq!(server.read("media/film"), "after");
+    assert_eq!(server.read("app-data/store/photos/picture"), "after");
+    assert_eq!(server.read("app-data/store/notes/note"), "before");
+
+    let live = server.see();
+    let key = with_link(&server, &id, &key, "data/state", &server.root.join("state"));
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("only holds a link"), "{error}");
+    server.rescue().unwrap();
+    assert_eq!(
+        server.see().0.get(&server.root.join("state")),
+        live.0.get(&server.root.join("state"))
+    );
+    assert_eq!(server.read("state/settings.json"), r#"{"port":2}"#);
+}
+
+#[test]
+fn a_backup_says_what_it_leaves_behind_a_link() {
+    let server = Server::new("outside");
+    let films = server.folder.join("mnt/films");
+    fs::create_dir_all(&films).unwrap();
+    std::os::unix::fs::symlink(&films, server.root.join("app-data/store/photos/films")).unwrap();
+    std::os::unix::fs::symlink("picture", server.root.join("app-data/store/photos/inside")).unwrap();
+    let remote = json!({ "device": ":/films", "type": "nfs" });
+    server.fake.volume("album");
+    server.fake.volumes.lock().unwrap().get_mut("album").unwrap()["Options"] = remote;
+    let (id, _) = server.back_up();
+    let notes = Store::new(&server.root).read(&id).unwrap().notes;
+    let expected = [
+        "Not included: the storage album of photos:store.".to_owned(),
+        format!("Not included: {}, which a link leads to.", films.display()),
+    ];
+    assert_eq!(notes, expected);
+}
+
 /// A record that was cut right after this state was written down.
 fn cut_after(server: &Server, state: State, kind: Value, retired: &str) {
     let mut change = Change::new("a", None, "2.0.0", kind);
@@ -744,6 +912,71 @@ fn host_starts_what_a_backup_could_not_for_as_long_as_it_takes() {
     assert!(files::wait_for(Duration::from_secs(5), 20, || server
         .fake
         .runs("photos")));
+}
+
+#[test]
+fn a_backup_without_the_data_of_an_app_is_not_made() {
+    let server = Server::new("without");
+    let (data, away) = (server.root.join("app-data"), server.folder.join("away"));
+    let make = || {
+        let backups = server.backups();
+        let id = backups.make(&Server::order()).unwrap().id;
+        let made = server.worker().run("make", &id).map_err(|error| error.to_string());
+        server.units.active.lock().unwrap().remove(&crate::backup::unit(&id));
+        let kept = Store::new(&server.root).read(&id).unwrap();
+        assert_eq!(made.is_ok(), kept.state == crate::backup::State::Ready);
+        made
+    };
+    server.write("apps/store/left/config.json", "{}");
+    make().unwrap();
+
+    // The disk is not mounted, and Docker made the folders of the apps anew.
+    fs::rename(&data, &away).unwrap();
+    fs::create_dir_all(data.join("store/photos/cache")).unwrap();
+    let error = make().unwrap_err();
+    assert!(error.contains("The data of left, notes, photos is not in"), "{error}");
+    assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
+
+    // Only one app is on a disk of its own, and stopped apps have no containers.
+    fs::remove_dir_all(&data).unwrap();
+    fs::rename(&away, &data).unwrap();
+    server.docker.remove(&server.fake.id("notes").unwrap()).unwrap();
+    fs::rename(data.join("store/notes"), &away).unwrap();
+    std::os::unix::fs::symlink(server.folder.join("nowhere"), data.join("store/notes")).unwrap();
+    assert!(make().unwrap_err().contains("notes"));
+    fs::remove_file(data.join("store/notes")).unwrap();
+    fs::rename(&away, data.join("store/notes")).unwrap();
+    make().unwrap();
+}
+
+#[test]
+fn a_disk_that_goes_away_during_a_backup_spoils_it() {
+    let server = Server::new("vanish");
+    let data = server.root.join("app-data");
+    let photos = server.fake.id("photos").unwrap();
+    *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| {
+        if call == format!("start {photos}") {
+            fs::remove_dir_all(data.join("store")).unwrap();
+        }
+    }));
+    let id = server.backups().make(&Server::order()).unwrap().id;
+    let error = server.worker().run("make", &id).unwrap_err().to_string();
+    assert!(error.contains("The data of"), "{error}");
+}
+
+#[test]
+fn a_backup_that_lacks_the_data_of_an_app_deletes_none() {
+    let server = Server::new("lacks");
+    let (id, key) = server.back_up();
+    let key = without(&server, &id, &key, "app-data/store/photos");
+    let before = server.see();
+    let error = server.restore(&id, &key).unwrap_err().to_string();
+    assert!(error.contains("does not hold the data of photos:store"), "{error}");
+    server.rescue().unwrap();
+    assert_eq!(server.see().0, before.0);
+    // Where nothing can be lost, it is as good as any other.
+    fs::remove_dir_all(server.root.join("app-data/store/photos")).unwrap();
+    server.restore(&id, &key).unwrap();
 }
 
 #[test]

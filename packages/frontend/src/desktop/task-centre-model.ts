@@ -4,6 +4,7 @@ import { restoreExportStage } from '@/modules/host-transfer/receiver-request-api
 import { taskLabels, taskStates, taskIsActive } from './tasks';
 import type { SystemActivityRecord } from './system-task-activity';
 import { taskProgressLabel } from './task-progress';
+import { isLatestFailure } from './task-retry';
 
 export type TaskCentreBucket = 'active' | 'review' | 'recent';
 export type TaskCentreOutcome = 'active' | 'review' | 'succeeded' | 'failed' | 'interrupted' | 'unconfirmed' | 'cancelled';
@@ -21,6 +22,8 @@ export type TaskCentreRecord = {
   finishedAt?: number;
   phase?: string;
   message?: string;
+  log?: string;
+  retry?: boolean;
   progress?: { completed: number; total?: number | null };
   stale?: boolean;
   task?: TaskRecord;
@@ -64,12 +67,13 @@ export function taskCentreRecords({
 }): TaskCentreRecord[] {
   const records: TaskCentreRecord[] = tasks.map((task) => {
     const source = names.get(task.appUrn) ?? task.displayName ?? task.appUrn.split(':')[0] ?? 'Application';
-    const [appId, storeId] = task.appUrn.split(':');
+    const { server } = task;
+    const [appId, storeId] = (server ? task.appUrn.slice(server.id.length + 1) : task.appUrn).split(':');
     const bucket = taskIsActive(task) ? 'active' : task.status === 'succeeded' || task.status === 'cancelled' ? 'recent' : 'review';
     return {
       key: `app:${task.id}`,
-      title: `${taskLabels[task.action]} ${source}`,
-      source,
+      title: `${taskLabels[task.action]} ${source}${server ? ` on ${server.name}` : ''}`,
+      source: server ? `${source} on ${server.name}` : source,
       sourceKey: task.appUrn,
       status: taskProgressLabel(task) ?? taskStates[task.status],
       bucket,
@@ -77,16 +81,25 @@ export function taskCentreRecords({
       time: timestamp(task.finishedAt) ?? timestamp(task.updatedAt),
       startedAt: timestamp(task.startedAt),
       finishedAt: timestamp(task.finishedAt),
+      message: task.error,
+      log: task.log,
+      retry: isLatestFailure(task, tasks),
       task,
       actions: [
-        {
-          label: 'View application',
-          path:
-            storeId === '_user'
-              ? `/apps/${encodeURIComponent(appId ?? '')}`
-              : `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`,
-        },
-        { label: 'Orbis logs', path: '/settings?tab=logs' },
+        // A removed custom app has no page, and neither has an app that only Docker knows.
+        ...(!server && (storeId === 'external' || (storeId === '_user' && !names.has(task.appUrn)))
+          ? []
+          : [
+              {
+                label: 'View application',
+                path: server
+                  ? `/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`
+                  : storeId === '_user'
+                    ? `/apps/${encodeURIComponent(appId ?? '')}`
+                    : `/apps/${encodeURIComponent(storeId ?? '')}/${encodeURIComponent(appId ?? '')}`,
+              },
+            ]),
+        ...(server ? [] : [{ label: 'Orbis logs', path: '/settings?tab=logs' }]),
       ],
     };
   });

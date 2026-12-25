@@ -5,6 +5,7 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import type Dockerode from 'dockerode';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { Subject } from 'rxjs';
+import { isDoorKey } from '@/common/door-key';
 import { appNames } from './tailnet-routes';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -34,7 +35,7 @@ const installed = (appName: string, status = 'running', enableAuth = false, more
 const container = (app: string, ports: object[], more = {}) => ({
   Names: [`/${app}`],
   State: 'running',
-  Labels: { 'runtipi.managed': 'true', 'runtipi.appurn': `${app}:test` },
+  Labels: { 'runtipi.managed': 'true', 'runtipi.appurn': `${app}:test`, 'com.docker.compose.service': 'web' },
   Ports: ports,
   HostConfig: { NetworkMode: 'bridge' },
   NetworkSettings: { Networks: { runtipi_tipi_main_network: { Gateway: '172.18.0.1' } } },
@@ -46,7 +47,7 @@ const unavailable = (reason: string) => ({ state: 'unavailable', url: null, reas
 let area: string | undefined;
 let server: http.Server | undefined;
 
-function service(apps = [installed('notes')], info: Record<string, Info> = {}, containers: object[] = []) {
+function service(apps = [installed('notes')], info: Record<string, Info> = {}, containers: object[] = [], main: Record<string, object> = {}) {
   const events = new Subject<never>();
   const access = new PlatformAccessService(
     {
@@ -54,7 +55,13 @@ function service(apps = [installed('notes')], info: Record<string, Info> = {}, c
       getAppByUrn: (urn: string) => Promise.resolve(apps.find((app) => `${app.appName}:${app.appStoreSlug}` === urn)),
     } as unknown as AppsRepository,
     { get: (key: string) => (key === 'directories' ? { dataDir: area } : { localDomain: 'orbis.home' }) } as unknown as ConfigurationService,
-    { getInstalledAppInfo: (urn: string) => Promise.resolve(info[urn] ?? {}) } as unknown as AppFilesManager,
+    {
+      getInstalledAppInfo: (urn: string) => Promise.resolve(info[urn] ?? {}),
+      getSourceDockerComposeYaml: (urn: string) =>
+        main[urn]
+          ? Promise.resolve({ content: { services: { web: { 'x-runtipi': { is_main: true, ...main[urn] } } } } })
+          : Promise.reject(new Error()),
+    } as unknown as AppFilesManager,
     { getTopicObservable: () => events } as unknown as SSEService,
     { warn: vi.fn() } as unknown as LoggerService,
     { listContainers: vi.fn().mockResolvedValue(containers) } as unknown as Dockerode,
@@ -62,14 +69,20 @@ function service(apps = [installed('notes')], info: Record<string, Info> = {}, c
   return access;
 }
 
-async function startHost(reply: unknown) {
+async function startHost(reply: unknown, doors?: { asked?: object[] }) {
   area = await mkdtemp(path.join(await realpath(tmpdir()), 'a-'));
   await mkdir(path.join(area, 'traefik/dynamic'), { recursive: true });
   const socket = path.join(area, 'h');
   const calls: string[] = [];
-  server = http.createServer((req, res) => {
+  server = http.createServer(async (req, res) => {
     calls.push(req.url ?? '');
-    res.end(JSON.stringify(reply));
+    if (req.url !== '/v1/tailscale/apps') return res.end(JSON.stringify(reply));
+    const { apps, key } = JSON.parse(Buffer.concat(await req.toArray()).toString());
+    expect(isDoorKey(key)).toBe(true);
+    if (!doors) return res.writeHead(404).end('{}');
+    doors.asked = apps;
+    const opened = apps.map((app: { id: string }, index: number) => [app.id, `${dashboardUrl.slice(0, -1)}:${21000 + index}`]);
+    res.end(JSON.stringify({ version: 1, apps: { ...Object.fromEntries(opened), 'elsewhere:test': 'https://other.example-tailnet.ts.net:21000' } }));
   });
   await new Promise<void>((resolve, reject) => server?.once('error', reject).listen(socket, resolve));
   vi.stubEnv('ORBIS_HOST_SOCKET', socket);
@@ -109,7 +122,11 @@ it('gives every running app its own name below the Dashboard and tells the proxy
       container('unsafe', [web(8124)]),
       container('headless', [{ ...web(25565, 25565) }, { ...web(25565, 25565), Type: 'udp' }, { ...web(9000), IP: '127.0.0.1' }]),
       container('labelled', [{ PrivatePort: 3000, Type: 'tcp' }], {
-        Labels: { 'runtipi.appurn': 'labelled:test', 'traefik.http.services.labelled-test.loadbalancer.server.port': '3000' },
+        Labels: {
+          'runtipi.managed': 'true',
+          'runtipi.appurn': 'labelled:test',
+          'traefik.http.services.labelled-test.loadbalancer.server.port': '3000',
+        },
       }),
       container('shared', [], { HostConfig: { NetworkMode: 'host' }, NetworkSettings: { Networks: { host: {} } } }),
     ],
@@ -169,6 +186,53 @@ it('offers the open port of an app until its name works, and forgets names that 
     vi.useRealTimers();
   }
   expect(await proxyFile()).toBeNull();
+});
+
+it('gives every app a port on the name of the server until Tailscale can give out more names', async () => {
+  const doors: { asked?: object[] } = {};
+  await startHost({ ...status, appNames: false }, doors);
+  const apps = [
+    installed('photos', 'running', true, { port: 8123 }),
+    installed('notes', 'running', false, { port: 8124 }),
+    installed('closed'),
+    installed('headless'),
+    installed('stopped', 'stopped'),
+  ];
+  const elsewhere = { NetworkSettings: { Networks: { own: {} } } };
+  const access = service(
+    apps,
+    { 'photos:test': { https: true, url_suffix: '/library' }, 'headless:test': { no_gui: true } },
+    [
+      container('photos', [web(8123, 443)]),
+      container('notes', [web(8124)], elsewhere),
+      container('closed', [{ PrivatePort: 3000, Type: 'tcp' }], elsewhere),
+      container('headless', [web(25565)]),
+    ],
+    { 'closed:test': { internal_port: 3000 } },
+  );
+  const at = (port: number, path = '/') => `${dashboardOrigin}:${port}${path}`;
+  const host = 'orbis.example-tailnet.ts.net';
+  await expect(access.launches(dashboardOrigin)).resolves.toEqual({
+    version: 1,
+    apps: {
+      'photos:test': ready(at(21000, '/library')),
+      'notes:test': ready(at(21001)),
+      'closed:test': ready(at(21002)),
+      'headless:test': unavailable('no-web-interface'),
+      'stopped:test': unavailable('app-stopped'),
+    },
+    tcpEndpoints: { 'headless:test': [{ protocol: 'tcp', host, port: 25565 }] },
+  });
+  expect(doors.asked).toEqual([
+    { id: 'photos:test', container: 'photos', port: 443, published: 8123, secure: true, signIn: true },
+    { id: 'notes:test', container: 'notes', port: 80, published: 8124, secure: false, signIn: false },
+    { id: 'closed:test', container: 'closed', port: 3000, secure: false, signIn: true },
+  ]);
+  expect(await proxyFile()).toBeNull();
+  const route = (port: number) => access.privateAppRoute(`${dashboardOrigin}:${port}`);
+  await expect(route(21001)).resolves.toMatchObject({ urn: 'notes:test', requiresSignIn: false });
+  await expect(route(21002)).resolves.toMatchObject({ urn: 'closed:test', requiresSignIn: true });
+  await expect(route(21003)).resolves.toBeNull();
 });
 
 it('keeps the names while Tailscale is away', async () => {

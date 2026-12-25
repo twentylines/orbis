@@ -25,6 +25,11 @@ const isUuid = (v: unknown): v is string =>
 const isTimestamp = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
 const opt = (obj: Record<string, unknown>, key: string, check: (v: unknown) => boolean) => !Object.hasOwn(obj, key) || check(obj[key]);
 
+const isServer = (v: unknown) => {
+  const server = v as { id?: unknown; name?: unknown; pairing?: unknown } | null;
+  return [server?.id, server?.name, server?.pairing].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 64);
+};
+
 function isTaskRecord(v: unknown): v is TaskRecord {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
@@ -42,7 +47,10 @@ function isTaskRecord(v: unknown): v is TaskRecord {
     (o.startedAt === null || isTimestamp(o.startedAt)) &&
     (o.finishedAt === null || isTimestamp(o.finishedAt)) &&
     opt(o, 'attentionRevision', (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2147483647) &&
-    opt(o, 'cancellable', (value) => typeof value === 'boolean')
+    opt(o, 'cancellable', (value) => typeof value === 'boolean') &&
+    opt(o, 'error', (value) => typeof value === 'string' && value.length <= 600) &&
+    opt(o, 'log', (value) => typeof value === 'string' && value.length <= 3000) &&
+    opt(o, 'server', isServer)
   );
 }
 
@@ -51,7 +59,7 @@ export function isTaskHistory(v: unknown): v is TaskHistory {
   const o = v as Record<string, unknown>;
   return (
     Array.isArray(o.tasks) &&
-    o.tasks.length <= 300 &&
+    o.tasks.length <= 2000 &&
     o.tasks.every(isTaskRecord) &&
     (o.storage === 'persistent' || o.storage === 'unavailable') &&
     isTimestamp(o.sampledAt) &&

@@ -11,6 +11,7 @@ import { castAppUrn } from '@/common/helpers/app-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
+import { portInUse } from '../docker/docker.service';
 import { TasksService } from '../tasks/tasks.service';
 import { dockerAppGroup, dockerAppHash, dockerAppSummary, dockerContainerDefinition, protectedDockerContainer } from './docker-apps.model';
 import { joinLogFrames } from '../docker/container-logs';
@@ -246,7 +247,8 @@ export class DockerAppsService {
         return app;
       } catch (error) {
         if (error instanceof ConflictException || error instanceof NotFoundException) throw error;
-        throw new ServiceUnavailableException(`Docker could not ${action} the whole app. Check its status and retry.`);
+        const reason = portInUse(error instanceof Error ? error.message : '') ?? 'Check its status and retry.';
+        throw new ServiceUnavailableException(`Docker could not ${action} the whole app. ${reason}`);
       }
     });
   }
@@ -334,11 +336,12 @@ export class DockerAppsService {
       return { success: true, requestId, removedContainers: removed.size, retainedData: true };
     } catch (error) {
       if (journal && record) await this.writeRecord(journal, { ...record, phase: 'failed', removedIds: [...removed] }).catch(() => undefined);
-      if (started) await this.tasks.finish(event, false);
-      if (error instanceof ConflictException || error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
-      throw new ServiceUnavailableException(
-        'Uninstall did not finish. Refresh the app list to review the remaining containers. Persistent data was retained.',
-      );
+      const known = error instanceof ConflictException || error instanceof NotFoundException || error instanceof ServiceUnavailableException;
+      const message = known
+        ? error.message
+        : 'Uninstall did not finish. Refresh the app list to review the remaining containers. Persistent data was retained.';
+      if (started) await this.tasks.finish(event, false, { error: message });
+      throw known ? error : new ServiceUnavailableException(message);
     } finally {
       this.changing.delete(id);
       this.epoch++;

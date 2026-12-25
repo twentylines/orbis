@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -98,6 +99,25 @@ fn label(id: &str) -> Option<String> {
     (parts.len() == 4 && !parts[0].is_empty()).then(|| crate::host::sample::line(&parts[..3].join(" "), 200))
 }
 
+/// The package database itself. PackageKit answers from memory, which is old after a change that ended with an error.
+fn recorded(names: &[String]) -> Option<HashSet<(String, String)>> {
+    let format = "%{NAME}:%{ARCH} %|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n";
+    let mut rpm = Command::new("/usr/bin/rpm");
+    let found = rpm.env("LC_ALL", "C").args(["-q", "--qf", format, "--"]).args(names);
+    let text = found.output().ok()?.stdout;
+    let pair = |line: &str| {
+        line.split_once(' ')
+            .map(|(name, version)| (name.to_owned(), version.to_owned()))
+    };
+    Some(String::from_utf8_lossy(&text).lines().filter_map(pair).collect())
+}
+
+fn all_there(operations: &[Value], installed: &HashSet<(String, String)>) -> bool {
+    let field = |row: &Value, key: &str| row[key].text().to_owned();
+    let mut rows = operations.iter();
+    rows.all(|row| installed.contains(&(field(row, "name"), field(row, "candidateVersion"))))
+}
+
 impl<'a> PackageKit<'a> {
     pub fn open(log: Option<&'a mut dyn FnMut(&str)>) -> io::Result<Self> {
         let bus = Bus::system().map_err(|_| refuse("The system message bus is not available."))?;
@@ -132,7 +152,7 @@ impl<'a> PackageKit<'a> {
         let deadline = Instant::now() + limit;
         let mut result = Finished::default();
         let mut problem = None;
-        let mut last = String::new();
+        let mut said = HashSet::new();
         loop {
             let signal = self.bus.signal(deadline)?;
             if signal.path != path {
@@ -140,10 +160,9 @@ impl<'a> PackageKit<'a> {
             }
             if let Some(line) = self
                 .take(&signal, &mut result, &mut problem)?
-                .filter(|line| *line != last)
+                .filter(|line| said.insert(line.clone()))
             {
                 self.say(&line);
-                last = line;
             }
             if signal.member == "Finished" {
                 let success = signal.values().number()? == 1;
@@ -331,12 +350,12 @@ impl<'a> PackageKit<'a> {
             .iter()
             .filter_map(|row| Some(row["name"].as_str()?.split(':').next()?.to_owned()))
             .collect();
-        let installed: HashSet<(String, String)> = self.installed(&names)?.collect();
-        let done = checked.operations.iter().all(|row| {
-            let field = |key: &str| row[key].text().to_owned();
-            installed.contains(&(field("name"), field("candidateVersion")))
-        });
-        // Only what is installed counts. Updating PackageKit itself can cut off its last answer.
+        // Only what is installed counts. Updating PackageKit itself can cut off its last answer,
+        // and a driver that is built for a new kernel can lock the package database at the end.
+        let done = match recorded(&names) {
+            Some(installed) => all_there(&checked.operations, &installed),
+            None => all_there(&checked.operations, &self.installed(&names)?.collect()),
+        };
         let restart = match result {
             Ok(result) if done => result.restart,
             Err(_) if done => false,
@@ -356,9 +375,27 @@ pub fn present() -> bool {
     std::path::Path::new("/usr/share/dbus-1/system-services/org.freedesktop.PackageKit.service").is_file()
 }
 
+/// Some owners turn the service off on purpose. Nothing can start it then.
+pub fn turned_off(root: &std::path::Path) -> bool {
+    ["etc", "run"].iter().any(|place| {
+        let unit = root.join(place).join("systemd/system/packagekit.service");
+        std::fs::read_link(unit).is_ok_and(|to| to == std::path::Path::new("/dev/null"))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_a_service_that_was_turned_off() {
+        let root = crate::fake::Folder::new("packagekit");
+        let units = root.join("etc/systemd/system");
+        std::fs::create_dir_all(&units).unwrap();
+        assert!(!turned_off(&root));
+        std::os::unix::fs::symlink("/dev/null", units.join("packagekit.service")).unwrap();
+        assert!(turned_off(&root));
+    }
 
     fn plan(rows: &[(u32, &str)]) -> Vec<Package> {
         let package = |(info, id): &(u32, &str)| Package {
@@ -408,6 +445,22 @@ mod tests {
             (REMOVING, "kernel-core;7.3.8-300.fc45;x86_64;installed"),
         ]);
         assert_eq!(refused(&planned, "7.3.10-300.fc45.x86_64").len(), 1);
+    }
+
+    #[test]
+    fn an_update_counts_once_every_version_is_there() {
+        let operations = [
+            json!({ "name": "git:x86_64", "candidateVersion": "2.98.0-1.fc45" }),
+            json!({ "name": "hplip:x86_64", "candidateVersion": "1:3.26.10-1.fc45" }),
+        ];
+        let pair = |name: &str, version: &str| (name.to_owned(), version.to_owned());
+        let mut installed = HashSet::from([
+            pair("git:x86_64", "2.98.0-1.fc45"),
+            pair("hplip:x86_64", "3.26.10-1.fc45"),
+        ]);
+        assert!(!all_there(&operations, &installed));
+        installed.insert(pair("hplip:x86_64", "1:3.26.10-1.fc45"));
+        assert!(all_there(&operations, &installed));
     }
 
     #[test]

@@ -4,6 +4,8 @@ import { AppsRepository } from '@/modules/apps/apps.repository';
 import type { AppEvent, AppEventFormInput } from '@/modules/queue/entities/app-events';
 import type { QueueDelivery } from '@/modules/queue/pg-queue';
 import { TasksService } from '@/modules/tasks/tasks.service';
+import { failureReason } from '@/modules/tasks/task-failure';
+import { DockerService } from '@/modules/docker/docker.service';
 import type { ModuleRef } from '@nestjs/core';
 import type { AppUrn } from '@runtipi/common/types';
 import type Dockerode from 'dockerode';
@@ -59,12 +61,22 @@ export abstract class ReplaceAppDataCommand extends AppLifecycleCommand {
       saving.catch((error) => this.moduleRef.get(LoggerService, { strict: false }).warn(`The status of ${appUrn} could not be saved.`, error));
     if (success)
       await report(statuses.emitSuccess({ ...now, event: `${command}_success` as 'restore_success', clearPendingRestart: started?.success }));
-    else await report(statuses.emitError({ ...now, event: `${command}_error` as 'restore_error', error: message }));
+    else
+      await report(
+        statuses.emitError({
+          ...now,
+          event: `${command}_error` as 'restore_error',
+          error: failureReason(message, app.config ?? {}) ?? 'The data of the app could not be replaced.',
+        }),
+      );
     if (!started) return;
-    if (!started.success) await report(statuses.emitError({ ...now, event: 'start_error', error: started.message }));
+    const error = failureReason(started.message, app.config ?? {}) ?? 'The app could not be started.';
+    if (!started.success) await report(statuses.emitError({ ...now, event: 'start_error', error }));
     const tasks = this.moduleRef.get(TasksService, { strict: false });
     const task = { requestId: randomUUID(), appUrn, command: 'start' as const };
     await tasks.start(task);
-    await tasks.finish(task, started.success);
+    if (started.success) return tasks.finish(task, true);
+    const log = this.moduleRef.get(DockerService, { strict: false }).takeFailureLog(appUrn);
+    await tasks.finish(task, false, { error, log });
   }
 }

@@ -20,6 +20,7 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { rememberAcceptedCoreUpdate } from '@/desktop/host-update-watch';
 import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
 import { validCoreUpdate } from '@/desktop/core-update-state';
+import { orbisUpdateNoticeOptions } from '@/desktop/orbis-release';
 import { formatOrbisVersion } from '@/desktop/orbis-version';
 import {
   applyStableChannelInstall,
@@ -83,6 +84,7 @@ export function ReleaseChannelSettings() {
   const { user } = useAppContext();
   const queryClient = useQueryClient();
   const status = useQuery({ ...orbisReleaseChannelsOptions(), enabled: visible });
+  const stable = useQuery(orbisUpdateNoticeOptions(visible, 'stable'));
   const [dialog, setDialog] = useState<DialogMode>(null);
   const [busy, setBusy] = useState(false);
   const [plan, setPlan] = useState<StableChannelPlan | null>(null);
@@ -203,7 +205,9 @@ export function ReleaseChannelSettings() {
     }
   };
 
-  const available = (id: string) => status.data?.channels.find((channel) => channel.id === id)?.available === true;
+  const noStable = Boolean(stable.data && !stable.data[0]?.imageManifestUrl);
+  const available = (id: string) =>
+    status.data?.channels.find((channel) => channel.id === id)?.available === true && !(id === 'stable' && noStable && current !== 'stable');
   const stableAction = plan && (plan.operation === 'downgrade' ? 'Downgrade' : compare(plan.targetTag, plan.currentTag) > 0 ? 'Upgrade' : 'Continue');
 
   return (
@@ -251,6 +255,7 @@ export function ReleaseChannelSettings() {
         {status.data ? (
           <>
             {busy && !dialog ? <output className="release-channel-note">Changing release channel…</output> : null}
+            {noStable ? <p className="release-channel-note">There is no stable release yet.</p> : null}
             {operator ? null : <p className="release-channel-note">An operator account is required to change the release channel.</p>}
             {error && !dialog ? <InlineFeedback className="release-channel-page-feedback">{error}</InlineFeedback> : null}
           </>

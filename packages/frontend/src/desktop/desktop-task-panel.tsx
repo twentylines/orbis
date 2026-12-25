@@ -27,6 +27,7 @@ import { ShownModules, useShownModules } from './shown-modules';
 import { activityIsHidden, canDismissActivity, completedActivity } from './task-centre-visibility';
 import { useTaskCentreVisibility } from './use-task-centre-visibility';
 import './desktop-task-panel.css';
+import { TaskTryAgain } from './task-try-again';
 import { AppJobCancel } from '@/modules/app/components/app-job-progress/app-job-progress';
 
 type TaskPanelProps = {
@@ -160,7 +161,17 @@ function TaskRow({
   );
 }
 
-export function TaskDetails({ record, close, owner = 'current' }: { record: TaskCentreGroup; close: () => void; owner?: string }) {
+export function TaskDetails({
+  record,
+  close,
+  back = close,
+  owner = 'current',
+}: {
+  record: TaskCentreGroup;
+  close: () => void;
+  back?: () => void;
+  owner?: string;
+}) {
   const progress = reportedProgress(record);
   const duration = taskDuration(record);
   const explanation =
@@ -168,7 +179,7 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
     (record.outcome === 'unconfirmed' || record.outcome === 'interrupted'
       ? 'The outcome has not been confirmed. Check the application or service before trying again.'
       : record.outcome === 'failed'
-        ? 'This operation failed. The server did not provide an error message in this record. Open the service or logs for diagnostics.'
+        ? 'This operation failed and no reason is available here. The logs can say more.'
         : record.bucket === 'active'
           ? 'This is the latest reported operation state.'
           : 'This is the recorded result. Application health is checked separately.');
@@ -185,6 +196,13 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
         {record.title}
       </h3>
       <p>{explanation}</p>
+      {record.log ? (
+        <section className="task-centre-log" aria-label="App log">
+          <h4>App log</h4>
+          {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The log scrolls on its own and needs native keyboard access. */}
+          <pre tabIndex={0}>{record.log}</pre>
+        </section>
+      ) : null}
       {record.phase ? (
         <p className="task-centre-stage">
           <strong>Stage</strong> {record.phase.replaceAll('-', ' ')}
@@ -243,6 +261,7 @@ export function TaskDetails({ record, close, owner = 'current' }: { record: Task
         </div>
       </dl>
       <div className="task-centre-detail-actions">
+        {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
         {record.task && record.task.cancellable !== undefined && ['backup', 'update', 'install'].includes(record.task.action) ? (
           <AppJobCancel
             key={`${owner}:${record.task.id}`}
@@ -831,7 +850,7 @@ export function DesktopTaskPanel({
             )}
             {selected ? (
               selectedRecord ? (
-                <TaskDetails owner={visibilityOwner} record={selectedRecord} close={close} />
+                <TaskDetails owner={visibilityOwner} record={selectedRecord} close={close} back={back} />
               ) : (
                 <div part="empty" className="task-centre-empty">
                   <h3>Record no longer available</h3>

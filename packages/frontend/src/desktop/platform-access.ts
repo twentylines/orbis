@@ -203,7 +203,7 @@ export function parsePrivateAppRoutes(value: unknown) {
   };
 }
 
-/** Every app lives under the name of its own server. */
+/** Every app lives under the name of its own server, or on one of the ports that Orbis opens on that name. */
 export function appsOnDashboard(apps: PrivateAppAccessList, dashboardUrl: string): PrivateAppAccessList {
   const dashboard = privateTailscaleUrl(dashboardUrl);
   if (!dashboard) return new Map();
@@ -211,7 +211,9 @@ export function appsOnDashboard(apps: PrivateAppAccessList, dashboardUrl: string
   for (const [urn, app] of apps) {
     if (app.state !== 'ready') continue;
     const endpoint = privateTailscaleUrl(app.url);
-    if (!endpoint?.hostname.endsWith(`.${dashboard.hostname}`)) result.set(urn, { state: 'unavailable', url: null, reason: 'route-conflict' });
+    const opened = endpoint?.hostname === dashboard.hostname && /^21\d{3}$/.test(endpoint.port);
+    if (!opened && !endpoint?.hostname.endsWith(`.${dashboard.hostname}`))
+      result.set(urn, { state: 'unavailable', url: null, reason: 'route-conflict' });
   }
   return result;
 }

@@ -13,7 +13,7 @@ import { frameworkJsonDataAllows, frameworkSettingAllows, validateThemeFramework
 
 function checked(document: ThemeFrameworkDocument): ThemeFrameworkDocument {
   const result = validateThemeFrameworkDocument(document);
-  if (!result.valid) throw new TypeError('Invalid theme framework document.');
+  if (!result.valid) throw new TypeError('Invalid Daymoon Engine theme document.');
   return result.document;
 }
 function valuesFor(document: ThemeFrameworkDocument, supplied: unknown): Map<string, unknown> {

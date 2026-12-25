@@ -31,7 +31,7 @@ export function ThemeSetting() {
           <SelectContent>
             {applied ? (
               <SelectItem value="framework-layout" disabled>
-                Framework layout
+                Custom theme
               </SelectItem>
             ) : null}
             <SelectItem value="orbis">Default</SelectItem>
@@ -61,7 +61,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       </h2>
       <div className="theme-packs-content" aria-busy={packages.busy}>
         <div className="theme-packs-toolbar">
-          <span>{applied ? 'A theme is applied.' : 'Using Default.'}</span>
+          <span>Daymoon Engine · {applied ? 'Custom theme' : 'Default'}</span>
           {user.operator ? (
             <Button
               id={`${id}-refresh`}

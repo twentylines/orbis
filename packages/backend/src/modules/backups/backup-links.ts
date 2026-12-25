@@ -10,7 +10,16 @@ const hasControls = (value: string) => {
 /** Link targets are kept as text. They are never resolved or followed. */
 export const validBackupLinkTarget = (target: unknown): target is string =>
   typeof target === 'string' && target.length > 0 && Buffer.byteLength(target) <= 4096 && !hasControls(target) && !target.includes('\\');
-export async function validateBackupTree(root: string, signal?: AbortSignal): Promise<void> {
+/** Sockets, pipes and devices belong to running programs. In a live tree they are left out. */
+export const readBackupNames = async (directory: string, live = false) => {
+  if (!live) return (await fs.promises.readdir(directory)).sort();
+  const names = await fs.promises.readdir(directory, { withFileTypes: true });
+  return names
+    .filter((entry) => entry.isFile() || entry.isDirectory() || entry.isSymbolicLink())
+    .map(({ name }) => name)
+    .sort();
+};
+export async function validateBackupTree(root: string, signal?: AbortSignal, live = false): Promise<void> {
   signal?.throwIfAborted();
   if (!(await fs.promises.lstat(root)).isDirectory()) throw unsupported();
   const entries: ArchiveEntry[] = [];
@@ -24,10 +33,10 @@ export async function validateBackupTree(root: string, signal?: AbortSignal): Pr
       ...(entry.isSymbolicLink() ? { linkTarget: await fs.promises.readlink(file) } : {}),
     });
     if (entry.isDirectory()) {
-      for (const name of await fs.promises.readdir(file)) await visit(path.join(file, name));
+      for (const name of await readBackupNames(file, live)) await visit(path.join(file, name));
     } else if (entry.isSymbolicLink()) {
       if (file === root) throw unsupported();
-    } else if (!entry.isFile() || entry.nlink !== 1) throw unsupported();
+    } else if (!entry.isFile() || (entry.nlink !== 1 && !live)) throw unsupported();
   };
   await visit(root);
   validateArchiveLinks(entries, (value) => value);

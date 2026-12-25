@@ -24,11 +24,13 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
           ? coreApplyTimeoutMs
           : path === 'plan' || path.startsWith('downgrade/') || path.startsWith('versions')
             ? 110_000
-            : path === 'packages/plan' || path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
-              ? 70_000
-              : path === 'packages'
-                ? 40_000
-                : 20_000,
+            : path === 'packages/plan'
+              ? 160_000
+              : path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
+                ? 70_000
+                : path === 'packages'
+                  ? 100_000
+                  : 20_000,
     }),
   );
   const result: unknown = await response.json().catch(() => null);

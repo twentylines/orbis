@@ -38,6 +38,8 @@ it('keeps paired app library fields while excluding private saved configuration'
     mock<Dependencies[15]>(),
     mock<Dependencies[16]>(),
     mock<Dependencies[17]>(),
+    mock<Dependencies[18]>(),
+    mock<Dependencies[19]>(),
   );
 
   const result = await service.read('local-server', 'apps');
@@ -56,6 +58,8 @@ const peerFixture = () => {
   const drives = mock<Dependencies[17]>();
   const updates = mock<Dependencies[12]>();
   const lifecycle = mock<Dependencies[3]>();
+  const appCommands = mock<Dependencies[18]>();
+  const appTasks = mock<Dependencies[19]>();
   const service = new ClusterService(
     state,
     mock<Dependencies[1]>(),
@@ -75,13 +79,15 @@ const peerFixture = () => {
     mock<Dependencies[15]>(),
     activity,
     drives,
+    appCommands,
+    appTasks,
   );
-  return { state, activity, drives, updates, lifecycle, service };
+  return { state, activity, drives, updates, lifecycle, appCommands, appTasks, service };
 };
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {
   const { state, lifecycle, service } = peerFixture();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   const info = createMockAppInfo({ id: 'ready' });
   lifecycle.getAppsWithAvailableUpdates.mockResolvedValue([
     { app: createMockApp({ status: 'stopped' }), info, metadata: { latestVersion: 2, latestDockerVersion: '2', localSubdomain: 'ready' } },
@@ -91,7 +97,7 @@ it('queues only apps admitted by the shared bulk update selection and retains ba
     failed: 0,
     results: [{ urn: info.urn, accepted: true }],
   });
-  expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: info.urn, performBackup: true });
+  expect(lifecycle.updateApp).toHaveBeenCalledExactlyOnceWith({ appUrn: info.urn, performBackup: true, pairing: 'pairing' });
 });
 
 it('renews remote sampling only after peer authentication and valid monitoring parameters', async () => {
@@ -99,7 +105,7 @@ it('renews remote sampling only after peer authentication and valid monitoring p
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'telemetry' })).rejects.toThrow('Invalid signature');
   expect(activity.touchPeer).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   for (const body of [
     { action: 'read', resource: 'unknown' },
     { action: 'read', resource: 'history', params: { range: 'forever' } },
@@ -128,7 +134,7 @@ it('reads drive health through authenticated peers without starting unrelated te
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'read', resource: 'drives' })).rejects.toThrow('Invalid signature');
   expect(drives.read).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   const sample = { available: false as const, reason: 'Drive is sleeping.' };
   drives.read.mockResolvedValue(sample);
   expect(await service.peer({}, { action: 'read', resource: 'drives' })).toEqual(sample);
@@ -142,7 +148,7 @@ it('dispatches a signed drive self-test and rejects additional or missing parame
   state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
   await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload })).rejects.toThrow('Invalid signature');
   expect(updates.driveTest).not.toHaveBeenCalled();
-  state.authorize.mockResolvedValue(true);
+  state.authorize.mockResolvedValue('pairing');
   for (const invalid of [{}, { id: payload.id }, { ...payload, force: true }, { ...payload, path: '/dev/sda' }]) {
     await expect(service.peer({}, { action: 'command', command: 'drive-self-test', payload: invalid })).rejects.toThrow(
       'Choose one drive and a supported self-test.',

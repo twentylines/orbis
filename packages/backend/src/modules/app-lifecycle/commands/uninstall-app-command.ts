@@ -8,11 +8,12 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { DockerService } from '@/modules/docker/docker.service';
 import type { AppUrn } from '@runtipi/common/types';
+import { appContainers, appResourceFilters } from '../../docker/app-containers';
 import { AppLifecycleCommand } from './command';
 
 export class UninstallAppCommand extends AppLifecycleCommand {
-  /** Its first install never finished, so volumes it did not make may be older and stay. */
-  unfinished = false;
+  /** When an install began that never finished. Volumes from before that are not its own and stay. */
+  unfinishedSince?: number;
 
   constructor(
     moduleRef: ModuleRef,
@@ -34,7 +35,7 @@ export class UninstallAppCommand extends AppLifecycleCommand {
       if (this.removeBackups) await this.moduleRef.get(BackupManager, { strict: false }).deleteAppBackupsByUrn(appUrn);
       logger.info(`Uninstalling app ${appUrn}`);
 
-      const filters = { label: [`com.docker.compose.project=${appUrn.replace(':', '_')}`] };
+      const filters = appResourceFilters(appUrn);
       // A cancelled installation can leave an empty reservation with no
       // Compose file. Never infer that from a failed Compose command.
       if (resetOperationActive() && backupMaintenanceLeaseHeld()) {
@@ -54,22 +55,28 @@ export class UninstallAppCommand extends AppLifecycleCommand {
           return { success: true, message: 'Removed incomplete app installation.' };
         }
       }
-      try {
-        await dockerService.composeApp(appUrn, 'down --remove-orphans -v --rmi all');
-      } catch (error) {
-        // An app whose files are gone or damaged must not stay forever. Docker knows what belongs to it as well.
-        logger.warn(`${appUrn} is removed without its Compose file.`, error);
+      if ((await appContainers(this.docker, appUrn)).shared) {
+        logger.warn(`Another Compose project has the name of ${appUrn}. Its containers, and the networks and volumes with that name, stay.`);
+        await this.removeResources(appUrn);
+      } else {
+        const unfinished = this.unfinishedSince !== undefined;
+        let composed = true;
         try {
-          await this.removeResources(filters);
-        } catch {
-          throw error;
+          await dockerService.composeApp(appUrn, `down --remove-orphans ${unfinished ? '' : '-v '}--rmi all`);
+        } catch (error) {
+          composed = false;
+          // An app whose files are gone or damaged must not stay forever. Docker knows what belongs to it as well.
+          logger.warn(`${appUrn} is removed without its Compose file.`, error);
+          try {
+            await this.removeResources(appUrn);
+          } catch {
+            throw error;
+          }
         }
+        if (composed && unfinished) await this.removeVolumes(appUrn);
       }
-      const remaining = await this.docker.listContainers({
-        all: true,
-        filters,
-      });
-      if (!Array.isArray(remaining) || remaining.length) throw new Error('App containers could not be confirmed removed. App files were preserved.');
+      if ((await appContainers(this.docker, appUrn)).own.length)
+        throw new Error('App containers could not be confirmed removed. App files were preserved.');
       logger.info(`Successfully cleaned up all Docker resources for ${appUrn}`);
 
       await appFilesManager.deleteAppDataDir(appUrn);
@@ -82,12 +89,20 @@ export class UninstallAppCommand extends AppLifecycleCommand {
     }
   }
 
-  private async removeResources(filters: { label: string[] }) {
-    for (const { Id } of await this.docker.listContainers({ all: true, filters }))
-      await this.docker.getContainer(Id).remove({ force: true, v: true });
-    for (const { Id } of await this.docker.listNetworks({ filters })) await this.docker.getNetwork(Id).remove();
-    if (this.unfinished) return;
-    for (const { Name } of (await this.docker.listVolumes({ filters })).Volumes) await this.docker.getVolume(Name).remove();
+  /** Networks and volumes only carry the name of the project, so they are removed only when all its containers are of the app. */
+  private async removeResources(appUrn: AppUrn) {
+    const { own, shared } = await appContainers(this.docker, appUrn);
+    for (const { Id } of own) await this.docker.getContainer(Id).remove({ force: true, v: true });
+    if (!own.length || shared) return;
+    for (const { Id } of await this.docker.listNetworks({ filters: appResourceFilters(appUrn) })) await this.docker.getNetwork(Id).remove();
+    await this.removeVolumes(appUrn);
+  }
+
+  private async removeVolumes(appUrn: AppUrn) {
+    for (const volume of (await this.docker.listVolumes({ filters: appResourceFilters(appUrn) })).Volumes) {
+      const created = Date.parse((volume as { CreatedAt?: string }).CreatedAt ?? '') / 1000;
+      if (this.unfinishedSince === undefined || created >= this.unfinishedSince) await this.docker.getVolume(volume.Name).remove();
+    }
   }
 }
 

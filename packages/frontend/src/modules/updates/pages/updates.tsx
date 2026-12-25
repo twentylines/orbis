@@ -7,6 +7,7 @@ import { hostPackageInventoryOptions, type HostPackage } from '@/desktop/host-pa
 import { updateRequestRejected } from '@/desktop/core-update-request';
 import { hostRequest, type ReleaseCompatibility } from '@/desktop/core-update-api';
 import { useInstallReview } from './core-install-notice';
+import { useCoreDownload } from './use-core-download';
 import {
   applyPackageUpdate,
   type PackageReview,
@@ -47,7 +48,7 @@ import { UpdateAllButton } from '@/modules/app/components/update-all-button/upda
 import { UpdateTerminal } from './update-terminal';
 import { SystemUpdateActivity, SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
 import { UpdateCheckButton } from './update-check-button';
-import { compatibilityReviewTime, useCompatibilityResult } from './use-compatibility-result';
+import { useCompatibilityResult } from './use-compatibility-result';
 import { useHostUpdateWatch, serverRestartQueryKey, type PackageUpdateStatus, type ServerRestartStatus } from '@/desktop/host-update-watch';
 import { coreUpdatePhaseMessage, coreUpdateTitle, coreWatchIsActive } from '@/desktop/core-update-state';
 import { orbisReleaseErrorMessage, orbisReleasesOptions } from '@/desktop/orbis-release';
@@ -65,16 +66,6 @@ import { appUpdateMutationKey } from '@/modules/app/components/app-update-review
 import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus, isAppUpdateAvailable } from './application-update-row';
 import { OperatingSystemArtwork } from './operating-system-artwork';
 
-type HostPlan = {
-  canDownload?: boolean;
-  planId: string;
-  currentTag: string;
-  targetTag: string;
-  targetDigest: string;
-  snapshotBytes: number;
-  appsMustBeStopped: boolean;
-  backupPolicy?: 'none' | 'automatic';
-};
 type HostPackageChangelog = {
   name: string;
   candidateVersion: string;
@@ -169,8 +160,7 @@ function LocalUpdates() {
   const { user } = useAppContext();
   const { watch, restart, restartError, offer } = useHostUpdateWatch();
   if (!offer) throw new Error('HostUpdateProvider is missing');
-  const { host, build, channels, releases, latest, orbisUpdateAvailable, eligibilityOptions, eligibility, releaseEligible, canPlan, packageJob } =
-    offer;
+  const { host, build, channels, releases, latest, orbisUpdateAvailable, eligibility, releaseEligible, canPlan, packageJob } = offer;
   const queryClient = useQueryClient();
   const restarting = coreWatchIsActive(watch) && watch?.phase === 'starting';
   const [restartPlan, setRestartPlan] = useState<{ planId: string; expiresAt: number; rebootRequired: boolean } | null>(null);
@@ -353,45 +343,7 @@ function LocalUpdates() {
   });
   const packageReview = installPackages.data && 'extras' in installPackages.data ? installPackages.data : null;
   const packageReviewExpired = useReviewExpired(packageReview ? packageReview.expiresAt * 1000 : undefined);
-  const reviewCore = useMutation({
-    meta: { invalidates: false },
-    mutationKey: ['orbis-compatibility', 'update', user.id, build.data?.version ?? ''],
-    gcTime: compatibilityReviewTime,
-    mutationFn: async (tag: string) => {
-      if (!install || !build.data) throw new Error('Reopen Updates to continue.');
-      const intent = ++install.intent.current;
-      const installed = build.data.version;
-      const deadline = Date.now() + compatibilityReviewTime;
-      install.setTransfer(null);
-      if (tag !== latest?.tag) throw new Error('The selected release changed. Check for updates again.');
-      const result = await queryClient.fetchQuery(eligibilityOptions);
-      if (intent !== install.intent.current) return;
-      if (!result.hostUpdateSupported) return { ...result, installed, deadline, intent };
-      const plan = await hostRequest<HostPlan>('plan', { tag });
-      if (plan.targetTag !== tag || !plan.planId) throw new Error('The checked release changed. Refresh before updating.');
-      if (result.crossesRuntipiBoundary && plan.backupPolicy !== 'automatic')
-        throw new Error('The host did not confirm a recovery backup for this base upgrade.');
-      if (plan.canDownload === true) {
-        while (intent === install.intent.current) {
-          if (Date.now() >= deadline) throw new Error('The update plan expired. Check for updates again.');
-          const progress = await hostRequest<{ state: string; download?: unknown }>('download', { planId: plan.planId });
-          if (progress.state === 'ready') {
-            if (intent === install.intent.current && progress.download) install.setTransfer(progress.download);
-            break;
-          }
-          if (progress.state !== 'downloading') throw new Error('Orbis could not download and verify this release. Try again.');
-          if (intent !== install.intent.current) return;
-          install.setTransfer(progress.download);
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-        }
-      }
-      return { ...result, plan, installed, deadline, intent };
-    },
-    onSuccess: (result) => {
-      if (install && result && result.intent === install.intent.current) install.setReview(result);
-    },
-    retry: false,
-  });
+  const downloadCore = useCoreDownload();
   const coreUpdateKey = ['orbis-compatibility', 'update', user.id, build.data?.version ?? '', 'apply'];
   const coreUpdates = useMutationState({
     filters: { mutationKey: coreUpdateKey, exact: true },
@@ -681,9 +633,7 @@ function LocalUpdates() {
                   busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
                   disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
                   ref={inView('orbis') ? install?.setButton : undefined}
-                  onClick={() => {
-                    if (latest && !queryClient.isMutating({ mutationKey: ['orbis-compatibility', 'update', user.id] })) reviewCore.mutate(latest.tag);
-                  }}
+                  onClick={downloadCore}
                 />
               </div>
               <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>

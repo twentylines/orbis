@@ -38,7 +38,7 @@ export const links: Route.LinksFunction = () => [
   { rel: 'manifest', href: '/icons/site.webmanifest?v=c1eb491eafa0' },
 ];
 
-const isAuthOrRecoveryPath = (pathname: string) => /^\/(?:login|register|reset-password|playground|recovery)(?:\/|$)/.test(pathname);
+const isAuthOrRecoveryPath = (pathname: string) => /^\/(?:login|register|reset-password|recovery)(?:\/|$)/.test(pathname);
 
 let navigationRecoveryChecked = false;
 let reloadDestinationChecked = false;

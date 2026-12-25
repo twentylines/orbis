@@ -20,7 +20,7 @@ Run this on a 64-bit Linux server with systemd.
 curl -fsSL https://raw.githubusercontent.com/twentylines/orbis/main/install.sh | sh
 ```
 
-It installs Docker if the server has none, asks whether you want **Stable** or **Preview**, and prints the address to open. Run the same command again at any time to repair or update Orbis. Your accounts, settings and apps stay.
+It installs Docker if the server has none, asks which releases you want, and prints the address to open. There is no stable release yet, so choose **Preview** for now. Run the same command again at any time to repair or update Orbis. Your accounts, settings and apps stay.
 
 Orbis is in beta. Moving from Runtipi or an older Orbis? The same command does it. [What it keeps and changes](INSTALLATION.md).
 

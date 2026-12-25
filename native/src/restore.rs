@@ -1,5 +1,6 @@
 //! Putting a backup in place of what is there. Like an update, it either works or everything returns.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
@@ -276,6 +277,7 @@ impl Restorer<'_> {
         let mut contents = Contents::open(file, key)?;
         let mut folders: Vec<(Entry, PathBuf)> = Vec::new();
         let mut done = 0;
+        let mut held = BTreeSet::new();
         while let Some(mut entry) = contents.advance()? {
             done += entry.size;
             self.wanted(record)?;
@@ -285,6 +287,9 @@ impl Restorer<'_> {
             let below = match entry.path.strip_prefix("app-data") {
                 Ok(rest) => {
                     entry.path = rest.to_owned();
+                    if entry.kind != Kind::Directory {
+                        held.insert(entry.path.iter().take(2).collect::<PathBuf>());
+                    }
                     &apps
                 }
                 Err(_) => &near,
@@ -316,12 +321,30 @@ impl Restorer<'_> {
         let summary = contents
             .summary
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
+        // Made while a disk was missing, it would delete the only data there is.
+        for app in &summary.apps {
+            if backup::has_data(&data, &app.urn)
+                && !backup::folder(&app.urn).is_some_and(|folder| held.contains(&folder))
+            {
+                return Err(refuse(format!(
+                    "This backup does not hold the data of {}, which is still on this server. Choose another backup.",
+                    app.urn
+                )));
+            }
+        }
         for needed in [DUMP, "data/.env", "data/state"] {
             if !near.join(needed).exists() {
                 return Err(refuse("This file is not a complete Orbis backup."));
             }
         }
         let theirs = near.join("data");
+        for part in PARTS {
+            if theirs.join(part).is_symlink() {
+                return Err(refuse(format!(
+                    "This backup only holds a link to the directory {part}, not what was in it."
+                )));
+            }
+        }
         settings(
             &self.root.join("state/settings.json"),
             &theirs.join("state/settings.json"),
@@ -358,9 +381,12 @@ impl Restorer<'_> {
     }
 
     /// Puts one directory in place of another, or an empty one with the same rights. Links to it stay, and what was there
-    /// is kept beside it, on the same disk.
-    fn exchange(&self, record: &mut Record, new: &Path, path: &Path) -> io::Result<()> {
+    /// is kept beside it, on the same disk. `fixed` cannot be moved.
+    fn exchange(&self, record: &mut Record, new: &Path, path: &Path, fixed: &[PathBuf]) -> io::Result<()> {
         let path = files::real(path);
+        if path.is_dir() && fixed.iter().any(|one| one.starts_with(&path)) {
+            return self.refill(record, new, &path, fixed);
+        }
         let name = path
             .file_name()
             .ok_or(io::ErrorKind::InvalidFilename)?
@@ -380,6 +406,48 @@ impl Restorer<'_> {
         if let Some(info) = before {
             std::os::unix::fs::chown(&path, Some(info.uid()), Some(info.gid()))?;
             fs::set_permissions(&path, fs::Permissions::from_mode(info.mode() & 0o7777))?;
+        }
+        Ok(())
+    }
+
+    /// Exchanges what is in a directory that has to stay, because it is a disk of its own or has one below it.
+    fn refill(&self, record: &mut Record, new: &Path, path: &Path, fixed: &[PathBuf]) -> io::Result<()> {
+        let old = path.join(format!(".orbis-before-{}", record.change.id));
+        record.write(|change| {
+            change.copies.push(old.clone());
+            change.written.push(path.to_owned());
+        })?;
+        for item in fs::read_dir(path)? {
+            let item = item?;
+            let (now, next) = (item.path(), new.join(item.file_name()));
+            if item.file_name().to_string_lossy().starts_with(".orbis-") {
+                continue;
+            }
+            let stays = now.is_dir() && fixed.iter().any(|one| one.starts_with(&now));
+            let comes = fs::symlink_metadata(&next).is_ok_and(|info| info.is_dir());
+            if stays && (comes || !now.is_symlink()) {
+                // A disk that the backup knows nothing about is none of its business.
+                if comes || !fixed.contains(&now) {
+                    self.exchange(record, &next, &now, fixed)?;
+                }
+            } else {
+                record.move_away(&now, &old.join(item.file_name()))?;
+            }
+        }
+        if !new.is_dir() {
+            return Ok(());
+        }
+        for item in fs::read_dir(new)? {
+            let item = item?;
+            let to = path.join(item.file_name());
+            if fs::symlink_metadata(&to).is_ok() {
+                continue;
+            }
+            record.can_undo(Undo::Path {
+                path: to.clone(),
+                copy: None,
+            })?;
+            files::rename(&item.path(), &to).or_else(|_| change::copy(&item.path(), &to))?;
         }
         Ok(())
     }
@@ -434,39 +502,32 @@ impl Restorer<'_> {
             set(&root.join(".env"), "JWT_SECRET", &secret)?;
         }
         let parts = PARTS.iter().chain(found.summary.media.then_some(&MEDIA));
+        let mut fixed = files::mounts()?;
+        fixed.extend(backup::linked(&found.data));
         for part in parts.filter(|part| !OWN.contains(part)) {
-            self.exchange(record, &found.near.join("data").join(part), &root.join(part))?;
-        }
-        // The directory itself stays, because it can be a disk of its own.
-        let old = found.data.join(format!(".orbis-before-{id}"));
-        record.write(|change| change.copies.push(old.clone()))?;
-        for item in fs::read_dir(&found.data)? {
-            let item = item?;
-            if !item.file_name().to_string_lossy().starts_with(".orbis-") {
-                record.move_away(&item.path(), &old.join(item.file_name()))?;
+            let new = found.near.join("data").join(part);
+            // Earlier versions saved a link to the media instead of the media.
+            if part != &MEDIA || fs::symlink_metadata(&new).is_ok_and(|info| info.is_dir()) {
+                self.exchange(record, &new, &root.join(part), &fixed)?;
             }
         }
-        for item in fs::read_dir(&found.apps)? {
-            let item = item?;
-            let path = found.data.join(item.file_name());
-            record.can_undo(Undo::Path {
-                path: path.clone(),
-                copy: None,
-            })?;
-            files::rename(&item.path(), &path)?;
-        }
+        // The directory itself stays, because it can be a disk of its own.
+        self.refill(record, &found.apps, &found.data, &fixed)?;
         for volume in &found.summary.volumes {
             let new = found.near.join("volumes").join(&volume.name);
             let details = match docker::found(self.docker.volume(&volume.name))? {
                 Some(details) => details,
                 None => self.docker.create_volume(&volume.name, &volume.labels)?,
             };
-            if let Some(path) = details["Mountpoint"].as_str().filter(|_| new.is_dir()) {
-                self.exchange(record, &new, Path::new(path))?;
+            if let Some(path) = details["Mountpoint"]
+                .as_str()
+                .filter(|_| new.is_dir() && details["Options"]["device"].is_null())
+            {
+                self.exchange(record, &new, Path::new(path), &fixed)?;
             }
         }
         let database = Database::of(self.docker, &self.root)?;
-        self.exchange(record, &found.near.join("data/postgres"), &database.outside)?;
+        self.exchange(record, &found.near.join("data/postgres"), &database.outside, &fixed)?;
         // The dashboard must not find anything of this without the rest, whatever happens to the server.
         for place in &record.change.written {
             change::flush(place)?;

@@ -16,9 +16,10 @@ import { StartAppCommand } from './commands/power-app-commands';
 import { StopAppCommand } from './commands/power-app-commands';
 import { UninstallAppCommand } from './commands/uninstall-app-command';
 import { UpdateAppCommand } from './commands/update-app-command';
+import { AppsRepository } from '../apps/apps.repository';
 import { TasksService } from '../tasks/tasks.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { hasInstallRequestHold, type InstallRequestOwnership } from './install-request-receipt';
+import { hasInstallRequestHold, readInstallHold, type InstallRequestOwnership } from './install-request-receipt';
 import { reconcileAppUpdateCommit, resumeAppUpdate } from './commands/resume-app-update';
 import type { AppJobContext } from './services/app-job.service';
 
@@ -28,6 +29,10 @@ export class AppLifecycleCommandFactory {
     private readonly moduleRef: ModuleRef,
     @Inject(DOCKERODE) private readonly docker: Dockerode,
   ) {}
+
+  takeFailureLog(appUrn: typeof appEventSchema.infer.appUrn) {
+    return this.moduleRef.get(DockerService, { strict: false }).takeFailureLog(appUrn);
+  }
 
   discardResetAppUpdate(appUrn: typeof appEventSchema.infer.appUrn) {
     return this.moduleRef.get(DockerService, { strict: false }).discardResetAppUpdate(appUrn);
@@ -46,14 +51,18 @@ export class AppLifecycleCommandFactory {
     return {
       execute: async (appUrn: typeof eventData.appUrn, form: typeof eventData.form) => {
         const service = this.moduleRef.get(DockerService, { strict: false });
+        service.takeFailureLog(appUrn);
         if (eventData.command === 'uninstall' && eventData.appUrn === appUrn) {
-          if (command instanceof UninstallAppCommand)
-            command.unfinished = await hasInstallRequestHold(
-              this.moduleRef.get(ConfigurationService, { strict: false }).get('directories').dataDir,
-              appUrn,
-            ).catch(() => true);
+          const { dataDir } = this.moduleRef.get(ConfigurationService, { strict: false }).get('directories');
+          const unfinished = await hasInstallRequestHold(dataDir, appUrn).catch(() => true);
+          const app = unfinished ? await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn) : undefined;
+          if (command instanceof UninstallAppCommand && unfinished) {
+            // The row of a custom app can be much older than its install.
+            const hold = await readInstallHold(dataDir, appUrn).catch(() => null);
+            command.unfinishedSince = hold?.since ?? app?.createdAt ?? Number.POSITIVE_INFINITY;
+          }
           const guard = await service.readAppImageUpdateGuard(appUrn);
-          if (guard?.version === 2) {
+          if (guard?.version === 2 && unfinished) {
             const install = [this.moduleRef, this.docker, appUrn, guard.requestId, guard.id] as const;
             const released =
               guard.phase === 'activation-attempted' &&
@@ -61,8 +70,14 @@ export class AppLifecycleCommandFactory {
                 () => true,
                 () => false,
               ));
-            if (!released) await abandonFailedInstall(...install);
+            if (!released) {
+              await abandonFailedInstall(...install).catch((error) => {
+                // The uninstall below removes the same things, also when an earlier attempt already removed some of them.
+                if (app?.status !== 'uninstalling') throw error;
+              });
+            }
           }
+          if (guard) await service.discardFailedAppUpdate(appUrn);
         }
         await service.requireAppImagePinUpdate(appUrn);
         return command.execute(appUrn, form);

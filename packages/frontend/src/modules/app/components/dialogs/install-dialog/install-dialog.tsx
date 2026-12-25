@@ -27,22 +27,33 @@ type IProps = {
   isOpen: boolean;
   checking?: boolean;
   onClose: () => void;
+  initialValues?: Record<string, unknown>;
+  requireNew?: boolean;
 } & (
   | { info: AppInfo; anchor?: never; preview?: never }
   | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
 );
 
 export const InstallDialog: React.FC<IProps> = (props) => {
-  const { info, isOpen, onClose } = props;
+  const { info, isOpen, onClose, initialValues } = props;
   const cluster = useOptionalCluster();
   const { user } = useAppContext();
   if (user.operator && cluster?.data?.role === 'admin' && cluster.data.servers.length > 1) {
-    return info ? <ClusterInstallDialog urn={info.urn} serverId={cluster.data.localId} name={info.name} isOpen={isOpen} onClose={onClose} /> : null;
+    return info ? (
+      <ClusterInstallDialog
+        urn={info.urn}
+        serverId={cluster.data.localId}
+        name={info.name}
+        initialValues={initialValues}
+        isOpen={isOpen}
+        onClose={onClose}
+      />
+    ) : null;
   }
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking }) => {
+const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew }) => {
   const urn = preview ? preview.urn : info.urn;
   const { t } = useTranslation();
   const showError = useErrorToast();
@@ -74,7 +85,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
       toast.error('This app is unavailable for installation.');
       return;
     }
-    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data) });
+    installMutation.mutate({ path: { urn }, body: normalizeFormValues(data), ...(requireNew && { query: { requireNew } }) });
   };
   const content = info && (
     <>
@@ -91,7 +102,14 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
           </div>
         </Alert>
       )}
-      <InstallForm onSubmit={submit} formFields={info.form_fields} info={info} formId={formId} loading={installMutation.isPending} />
+      <InstallForm
+        onSubmit={submit}
+        formFields={info.form_fields}
+        info={info}
+        formId={formId}
+        initialValues={initialValues}
+        loading={installMutation.isPending}
+      />
     </>
   );
 

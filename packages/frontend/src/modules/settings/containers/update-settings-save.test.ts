@@ -22,6 +22,7 @@ const scenarios = [
   'system-newer-draft',
   'core-toggle-keeps-time-draft',
   'system-toggle-keeps-time-draft',
+  'system-unsupported',
   'global-session-prepare',
   'global-session-error',
   'global-session-new-save',

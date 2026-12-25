@@ -48,6 +48,7 @@ import { finishSetup, prepareSetupHome, setupAppUpdateSteps, setupScheduleAllows
 import { nextSetupStep, previousSetupStep, setupCanFinish, setupPosition, setupStepCopy, type SetupEntry, type SetupStep } from './setup-navigation';
 import { setupShortcut } from './setup-shortcuts';
 import { SetupStage } from './setup-stage';
+import SetupUpdatePrompt from './setup-update-prompt';
 import './welcome.css';
 import { setupPreparationMinimum } from '@/components/startup/startup-timing';
 
@@ -201,7 +202,7 @@ function SetupStepPanel({
   );
 }
 
-export const Welcome = () => {
+export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactNode) => void }) => {
   const { preferences, completeOnboarding, syncState, onboardingOrigin } = useDesktopPreferences();
   const { user } = useAppContext();
   const queryClient = useQueryClient();
@@ -386,6 +387,7 @@ export const Welcome = () => {
         async (destination, options) => {
           await navigate(destination, options);
           await startupSession.finish();
+          if (entry === 'fresh' && canManageUpdates) showSetupPrompt(<SetupUpdatePrompt onDone={() => showSetupPrompt(null)} />);
         },
       );
     } catch (reason) {
