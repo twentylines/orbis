@@ -30,7 +30,7 @@ const targetImage = 'example.test/target:fixture-only';
 const previousImageId = `sha256:${'4'.repeat(64)}`;
 const capturedImageId = `sha256:${'5'.repeat(64)}`;
 const binding = { activationSha256: '6'.repeat(64), imageIds: { web: capturedImageId, worker: capturedImageId } };
-const expectedRecovery = 'App update requires explicit recovery. Its metadata and any new app writes were preserved.';
+const expectedRecovery = 'The new version did not start properly.';
 
 const fixture = ({
   performBackup = false,
@@ -660,7 +660,7 @@ describe('staged app update', () => {
   it('holds recovery without restarting originals after possible new writes', async () => {
     const f = fixture();
     f.plan.activate.mockRejectedValueOnce(new Error('Target failed.'));
-    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: `Target failed. ${expectedRecovery}` });
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, startFailed: true, message: `Target failed. ${expectedRecovery}` });
     expect(f.transaction.activationAttempted).toHaveBeenCalledOnce();
     expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
     expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
@@ -669,12 +669,22 @@ describe('staged app update', () => {
     expect(f.current()).toMatchObject({ version: 1, status: 'updating' });
   });
 
+  it('reports unhealthy without authorizing an automatic return', async () => {
+    const f = fixture();
+    f.plan.activate.mockImplementationOnce(async () => {
+      for (const { state } of f.activateTarget()) Object.assign(state, { Health: { Status: 'unhealthy' } });
+    });
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: 'Docker reports that the new version is unhealthy.' });
+    expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
+    expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
+  });
+
   it('holds recovery when the ready container reports a different immutable image', async () => {
     const f = fixture();
     f.plan.activate.mockImplementationOnce(async () => {
       f.activateTarget(previousImageId);
     });
-    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: expectedRecovery });
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, startFailed: true, message: expectedRecovery });
     expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
     expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
   });
@@ -683,7 +693,7 @@ describe('staged app update', () => {
     const f = fixture({ performBackup: true });
     f.backups.backupApp.mockRejectedValueOnce(new Error('Backup failed'));
     f.transaction.restoreMetadata.mockRejectedValueOnce(new Error(expectedRecovery));
-    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: expectedRecovery });
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: `Backup failed ${expectedRecovery}` });
     expect(f.containers[0]?.container.start).not.toHaveBeenCalled();
   });
 });

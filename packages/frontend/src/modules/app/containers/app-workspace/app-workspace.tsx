@@ -12,6 +12,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { AppStatus } from '../../components/app-status/app-status';
+import { UnfinishedUpdate } from '../../components/unfinished-update/unfinished-update';
 import { AppActions } from '../app-actions/app-actions';
 import { AppDetailsTabs } from '../app-details-tabs/app-details-tabs';
 import './app-workspace.css';
@@ -81,6 +82,7 @@ export function AppWorkspace({ info, app, metadata, logo }: Props) {
       {app && (app.status === 'updating' || app.status === 'backing_up') ? (
         <AppJobProgress key={`${user.id}:${info.urn}`} owner={String(user.id)} appUrn={info.urn} />
       ) : null}
+      {app && (app.status === 'running' || app.status === 'stopped') ? <UnfinishedUpdate appUrn={info.urn} name={info.name} /> : null}
       <dl className="app-workspace-facts">
         <div>
           <dt>{t('APP_DETAILS_VERSION')}</dt>

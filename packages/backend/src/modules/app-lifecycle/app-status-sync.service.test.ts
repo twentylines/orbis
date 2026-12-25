@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type Dockerode from 'dockerode';
 import { createAppUrn } from '@/common/helpers/app-helpers';
@@ -11,6 +11,9 @@ import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { createMockApp } from '@/tests/helpers/app-mocks';
 import { AppStatusSyncService } from './app-status-sync.service';
 import { AppJobService } from './services/app-job.service';
+import { appsAreMoved } from '@/common/app-changes';
+
+vi.mock('@/common/app-changes', () => ({ appsAreMoved: vi.fn(async () => false) }));
 
 const appUrn = 'fixture:store' as const;
 const repository = mock<AppsRepository>();
@@ -57,6 +60,14 @@ it.each(['updating', 'backing_up', 'restoring', 'installing', 'stopping'] as con
     }
   },
 );
+
+it('leaves every status as it is while a move of the app data stops and starts the apps', async () => {
+  app.status = 'running';
+  vi.mocked(appsAreMoved).mockResolvedValueOnce(true);
+  expect(await service.syncAllAppStatuses()).toMatchObject({ success: true, syncedCount: 0, skippedCount: 1 });
+  expect(repository.updateAppById).not.toHaveBeenCalled();
+  expect(await service.syncAllAppStatuses()).toMatchObject({ syncedCount: 1 });
+});
 
 it('keeps a queued or interrupted durable operation unchanged after the live lock is gone', async () => {
   jobs.hasUnsettledJob.mockResolvedValue(true);

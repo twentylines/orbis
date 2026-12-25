@@ -88,6 +88,8 @@ export const appEventResultSchema = type({
   cancelled: 'boolean?',
   updateStatus: type("'running' | 'stopped'").optional(),
   settled: 'boolean?',
+  /** This very attempt started the new version of an update, and it did not run. */
+  startFailed: 'boolean?',
 });
 
 export type AppEventFormInput = typeof queueAppFormSchema.inferIn;

@@ -37,8 +37,8 @@ export class AppLifecycleCommand {
     protected docker: Dockerode,
   ) {}
 
-  protected async captureStoppedAppBackup(appUrn: AppUrn, snapshotReady?: () => Promise<void>) {
-    await captureStoppedAppBackup(this.moduleRef, appUrn, snapshotReady, this.job);
+  protected async captureStoppedAppBackup(appUrn: AppUrn, options: Omit<Parameters<typeof captureStoppedAppBackup>[2] & object, 'job'> = {}) {
+    await captureStoppedAppBackup(this.moduleRef, appUrn, { ...options, job: this.job });
   }
 
   protected async backupApp(appUrn: AppUrn, resumeAfterSuccess = false) {
@@ -48,7 +48,7 @@ export class AppLifecycleCommand {
       dockerService: this.moduleRef.get(DockerService, { strict: false }),
       resumeAfterSuccess,
       reportProgress: (phase) => this.reportProgress(phase),
-      backup: (snapshotReady) => this.captureStoppedAppBackup(appUrn, snapshotReady),
+      backup: (snapshotReady) => this.captureStoppedAppBackup(appUrn, { snapshotReady }),
       job: this.job,
     });
     return result;

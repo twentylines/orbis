@@ -204,8 +204,12 @@ impl Memory {
     }
 
     fn since(&self, tool: &str, first: i64) -> u64 {
+        self.sum(tool, |day| day >= first)
+    }
+
+    fn sum(&self, tool: &str, wanted: impl Fn(i64) -> bool) -> u64 {
         let counted = self.counted.get(tool).into_iter().flat_map(HashMap::values);
-        let tokens = counted.filter(|(day, _)| *day >= first).map(|(_, tokens)| *tokens);
+        let tokens = counted.filter(|(day, _)| wanted(*day)).map(|(_, tokens)| *tokens);
         tokens.fold(0, u64::saturating_add).min(SAFE)
     }
 }
@@ -640,6 +644,7 @@ fn describe(home: &Path, store: &Path, now: i64, ask: impl Fn(&str) -> Option<Ve
                 "tool": tool.id,
                 "today": memory.since(tool.id, today),
                 "week": memory.since(tool.id, today - DAYS + 1),
+                "days": (today - DAYS + 1..=today).map(|one| memory.sum(tool.id, |day| day == one)).collect::<Vec<_>>(),
                 "limits": limits,
             });
             if limits.is_empty() {
@@ -713,6 +718,9 @@ mod tests {
             (&first["tool"], &first["today"], &first["week"]),
             (&json!("claude"), &json!(720), &json!(1720))
         );
+        let days = first["days"].as_array().unwrap();
+        assert_eq!((days.len(), &days[6]), (7, &json!(720)));
+        assert_eq!(days.iter().filter_map(Value::as_u64).sum::<u64>(), 1720);
         assert_eq!(
             (&second["tool"], &second["today"], &second["week"]),
             (&json!("codex"), &json!(1500), &json!(1500))
@@ -772,6 +780,7 @@ mod tests {
         let person = |name: &str| Account {
             name: name.to_owned(),
             id: 1000,
+            group: 1000,
             home: "/home/x".into(),
         };
         let counting = || Ok(json!({ "tools": [], "counting": true }));

@@ -1,6 +1,7 @@
-import type { PartName, ValueType } from './theme/registry.js';
-import type { PlainTag, TemplateNode, Text } from './theme/template.js';
+import type { PartName, StateName, ValueType } from './theme/registry.js';
+import type { Block, PlainTag, TemplateNode, Text, Tone } from './theme/template.js';
 import type { AttentionLevel, AttentionRule } from './theme/widget-names.js';
+import { ownPrefix, type SourcePick } from './theme/widget-source.js';
 import type { WidgetRow, WidgetValue } from './widgets.js';
 
 /** What a template can name right now. A value that is not known is missing here. */
@@ -8,16 +9,58 @@ export type TemplateScope = {
   values: Record<string, WidgetValue>;
   lists: Record<string, WidgetRow[]>;
   types: TemplateTypes;
+  /** Which entry of a list is now. Without it this is the moment of drawing. */
+  now?: number;
 };
 export type TemplateTypes = { values: Record<string, ValueType>; lists: Record<string, Record<string, ValueType>> };
 export type FormatValue = (value: WidgetValue, type: ValueType) => string;
 
 export type ViewAction = { action: string; target?: string };
+export type ChartEntry = {
+  /** Both from 0 to 100, from the bottom. */
+  value: number;
+  from: number;
+  text: string;
+  tone?: Tone;
+  marked?: true;
+};
+/** A block with everything worked out: numbers from 0 to 100 and words. */
+export type DrawnBlock = {
+  kind?: StateName;
+  /** The name of an icon of Orbis, "mark:" with a provider, or "app:" with the app whose logo it is. */
+  icon?: string;
+  tint?: string;
+  tone?: Tone;
+  off?: true;
+  label?: string;
+  detail?: string;
+  number?: string;
+  unit?: string;
+  /** What a screen reader says for a drawing. */
+  text?: string;
+  entries?: ChartEntry[];
+  /** Below a chart from its left to its right edge, or one per bar. */
+  labels?: string[];
+  each?: true;
+  /** Where zero lies in a chart. */
+  from?: number;
+  /** Entries that did not fit. */
+  more?: number;
+};
 /** A template with its values filled in. Conditions and lists are gone, so whoever draws it needs no rules of its own. */
 export type ViewNode = { key: string } & (
   | { type: 'text'; text: string }
   | { type: 'element'; tag: PlainTag; classes: string[]; children: ViewNode[]; image?: { src: string; alt: string } }
-  | { type: 'part'; name: PartName; classes: string[]; children: ViewNode[]; press?: ViewAction; percent?: number | null; row?: WidgetRow }
+  | {
+      type: 'part';
+      name: PartName;
+      classes: string[];
+      children: ViewNode[];
+      press?: ViewAction;
+      percent?: number | null;
+      row?: WidgetRow;
+      block?: DrawnBlock;
+    }
   | { type: 'scene'; seconds?: number; classes: string[]; children: ViewNode[] }
   | Extract<TemplateNode, { type: 'module' | 'slot' }>
 );
@@ -29,7 +72,8 @@ const own = <Value>(record: Record<string, Value> | undefined, name: string) => 
 type Row = { values: WidgetRow; types: Record<string, ValueType> };
 /** Finds and writes values as they stand at one place, which can be inside an entry of a list. */
 function reader(scope: TemplateScope, format: FormatValue, row?: Row) {
-  const find = (name: string) => own(row?.values, name) ?? (own(row?.types, name) ? undefined : own(scope.values, name));
+  const find = (name: string) =>
+    own(row?.values, name) ?? (own(row?.types, name) ? undefined : (own(scope.values, name) ?? own(scope.lists, name)?.length));
   const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? 'text';
   const write = (text: Text) =>
     text
@@ -39,8 +83,9 @@ function reader(scope: TemplateScope, format: FormatValue, row?: Row) {
         return value === undefined ? missingValue : format(value, kindOf(piece.value));
       })
       .join('');
-  return { find, write };
+  return { find, write, kindOf };
 }
+type Reader = ReturnType<typeof reader>;
 const rowsOf = (scope: TemplateScope, name: string): Row[] =>
   (own(scope.lists, name) ?? []).map((values) => ({ values, types: own(scope.types.lists, name) ?? {} }));
 
@@ -60,8 +105,10 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           return typeof src === 'string' && src ? [{ ...shared, children: [], image: { src, alt: write(node.alt ?? []) } }] : [];
         }
         case 'part': {
+          if (node.block || blockParts.has(node.name))
+            return drawBlock(node, key, reader(scope, format, row), scope, format, (children) => walk(children, row), row);
           const amount = node.value === undefined ? undefined : find(node.value);
-          const target = node.target ? write(node.target) : typeof row?.values.id === 'string' ? row.values.id : undefined;
+          const press = pressOf(node, write, row);
           return [
             {
               key,
@@ -69,14 +116,16 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
               name: node.name,
               classes: node.classes ?? [],
               children: walk(node.children, row),
-              ...(node.action && { press: { action: node.action, ...(target && { target }) } }),
+              ...(press && { press }),
               ...(node.value !== undefined && { percent: typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null }),
               ...(row && { row: row.values }),
             },
           ];
         }
         case 'repeat': {
-          const entries = rowsOf(scope, node.items).flatMap((entry, position) => walk(node.children, entry, `${key}.${position}.`));
+          const entries = rowsOf(scope, node.items)
+            .slice(0, node.limit)
+            .flatMap((entry, position) => walk(node.children, entry, `${key}.${position}.`));
           return node.classes ? [{ key, type: 'element', tag: 'div', classes: node.classes, children: entries }] : entries;
         }
         case 'if': {
@@ -95,9 +144,241 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
   return walk(nodes);
 }
 
+type PartNode = Extract<TemplateNode, { type: 'part' }>;
+function pressOf({ action, target }: PartNode, write: (text: Text) => string, row?: Row): ViewAction | undefined {
+  if (!action) return undefined;
+  const to = target ? write(target) : typeof row?.values.id === 'string' ? row.values.id : undefined;
+  return { action, ...(to && { target: to }) };
+}
+
+const blockParts = new Set<PartName>(['widget.header', 'gauge', 'chart', 'value', 'icon', 'icons', 'clock', 'fact']);
+const tones = ['success', 'warning', 'error'] as const;
+const within = (number: number) => Math.min(100, Math.max(0, number));
+const rounded = (number: number) => Math.round(number * 100) / 100;
+
+function toneOf({ tone, tones: rules = [] }: Block, amount: WidgetValue | undefined, { find }: Pick<Reader, 'find'>): Tone | undefined {
+  const written = typeof tone === 'object' ? find(tone.value) : tone;
+  const holding = rules.filter(({ test, than }) => typeof amount === 'number' && (test === 'above' ? amount > than : amount < than));
+  const found = [...holding.map((rule) => rule.tone), ...tones.filter((name) => name === written)];
+  return tones.findLast((name) => found.includes(name));
+}
+
+/** "1.4 TB" as a large number with a small unit behind it. */
+export function splitValue(value: WidgetValue, type: ValueType, format: FormatValue): { number: string; unit?: string } {
+  if (type === 'duration' && typeof value === 'number' && value >= 3600 && value < 86_400)
+    return { number: `${Math.floor(value / 3600)}:${String(Math.floor((value % 3600) / 60)).padStart(2, '0')}`, unit: 'h' };
+  const text = format(value, type);
+  const [, number, unit] = (typeof value === 'number' && /^([-−]?\d(?:[\d.,:\u00a0\u202f]*\d)?)\s*(\D.*)?$/.exec(text)) || [];
+  return number ? { number, ...(unit && { unit }) } : { number: text };
+}
+
+function drawBlock(
+  node: PartNode,
+  key: string,
+  reading: Reader,
+  scope: TemplateScope,
+  format: FormatValue,
+  walk: (nodes: readonly TemplateNode[]) => ViewNode[],
+  row?: Row,
+): ViewNode[] {
+  const { find, write, kindOf } = reading;
+  const block = node.block ?? {};
+  const amount = node.value === undefined ? undefined : find(node.value);
+  const picture = (entry: { value: string } | string | undefined) => {
+    if (typeof entry !== 'object') return entry;
+    const found = find(entry.value);
+    return typeof found === 'string' && found ? (found.startsWith('mark:') ? found : `app:${found}`) : undefined;
+  };
+  const icon = picture(block.icon);
+  const tint = picture(block.tint) ?? (icon?.startsWith('mark:') ? icon : undefined);
+  const tone = toneOf(block, amount, reading);
+  const label = block.label && !block.items ? write(block.label) : undefined;
+  const press = pressOf(node, write, row);
+  const drawn: DrawnBlock = {
+    ...(block.kind && { kind: block.kind }),
+    ...(icon && { icon }),
+    ...(tint && { tint }),
+    ...(tone && { tone }),
+    ...(block.off && find(block.off.value) === true && { off: true as const }),
+    ...(label && { label }),
+    ...(block.detail && { detail: write(block.detail) }),
+  };
+  const part = (more: Partial<Extract<ViewNode, { type: 'part' }>> = {}): ViewNode[] => [
+    {
+      key,
+      type: 'part',
+      name: node.name,
+      classes: node.classes ?? [],
+      children: walk(node.children),
+      ...(press && { press }),
+      ...(row && { row: row.values }),
+      block: drawn,
+      ...more,
+    },
+  ];
+  switch (node.name) {
+    case 'icon':
+      return icon ? part() : [];
+    case 'value': {
+      if (node.value === undefined) return part();
+      const { number, unit } = amount === undefined ? { number: missingValue } : splitValue(amount, kindOf(node.value), format);
+      const written = block.unit ? write(block.unit) : unit;
+      return part({ block: { ...drawn, number, ...(written && { unit: written }) } });
+    }
+    case 'gauge': {
+      const full = typeof block.full === 'object' ? find(block.full.value) : (block.full ?? 100);
+      const known = typeof amount === 'number' && typeof full === 'number' && full > 0;
+      const text = node.value === undefined || typeof amount !== 'number' ? 'Not known' : format(amount, kindOf(node.value));
+      return part({ percent: known ? rounded(within((amount / full) * 100)) : null, block: { ...drawn, text } });
+    }
+    case 'chart':
+      return part({ block: { ...drawn, ...chartOf(node, reading, scope, format) } });
+    case 'icons': {
+      const more = node.children.reduce(
+        (sum, child) => sum + (child.type === 'repeat' && child.limit ? Math.max(0, rowsOf(scope, child.items).length - child.limit) : 0),
+        0,
+      );
+      const [view] = part({ block: drawn });
+      if (!more || view?.type !== 'part') return view ? [view] : [];
+      // The last place says how many there are besides.
+      return [{ ...view, children: view.children.slice(0, -1), block: { ...drawn, more: more + 1 } }];
+    }
+    default:
+      return part();
+  }
+}
+
+/** The next round number, so that a line uses its height and still stands for something. */
+function roundAbove(number: number) {
+  if (number <= 0) return 1;
+  const step = 10 ** Math.floor(Math.log10(number));
+  return step * ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((part) => part * step >= number) ?? 10);
+}
+
+function chartOf(
+  node: PartNode,
+  around: Reader,
+  scope: TemplateScope,
+  format: FormatValue,
+): Pick<DrawnBlock, 'entries' | 'labels' | 'each' | 'text' | 'from'> {
+  const block = node.block ?? {};
+  const bars = block.kind === 'bars';
+  const series = !block.items && node.value ? around.find(node.value) : undefined;
+  const rows = block.items ? rowsOf(scope, block.items) : [];
+  const field = node.value ?? '';
+  const type = own(rows[0]?.types, field) ?? 'number';
+  const all = block.items
+    ? rows.map((row) => ({ number: own(row.values, field), row }))
+    : (Array.isArray(series) ? series : []).map((number) => ({ number, row: undefined }));
+  const entries = all.filter((entry): entry is { number: number; row: Row | undefined } => typeof entry.number === 'number');
+  const numbers = entries.map(({ number }) => number);
+  if (!numbers.length) return { entries: [], text: 'Nothing to show yet' };
+  const highest = Math.max(0, ...numbers);
+  const bottom = Math.min(0, ...numbers);
+  const full = typeof block.full === 'object' ? around.find(block.full.value) : block.full;
+  const top = typeof full === 'number' && full > bottom ? full : bars ? highest || (bottom ? 0 : 1) : roundAbove(highest);
+  const place = (number: number) => within(((number - bottom) / (top - bottom)) * 100);
+
+  const names = entries.map(({ row }) => (row && block.label ? reader(scope, format, row).write(block.label) : ''));
+  const lone = block.label?.length === 1 && typeof block.label[0] === 'object' ? block.label[0].value : undefined;
+  const moments = Object.entries(rows[0]?.types ?? {}).flatMap(([name, kind]) => (kind === 'time' || kind === 'hour' ? [name] : []));
+  const timed = moments.find((name) => name === lone) ?? moments[0];
+  const times = timed ? entries.map(({ row }) => own(row?.values, timed)) : [];
+  const marked = markedEntry(block, entries, times, scope);
+  const text = (number: number) => format(number, type);
+  const said = names.some(Boolean) && entries.length <= 60 ? entries.map(({ number }, at) => `${names[at]} ${text(number)}`).join(', ') : undefined;
+  const summary = `${entries.length} values from ${text(Math.min(...numbers))} to ${text(Math.max(...numbers))}, ${marked === undefined ? 'last' : 'marked'} ${text(numbers[marked ?? numbers.length - 1] ?? 0)}`;
+
+  const written = [block.first, block.middle, block.last].map((label) => (label ? around.write(label) : ''));
+  const each = bars && entries.length <= 7 && names.every((name) => name && name.length <= 3);
+  const ticks = lone && lone === timed ? timeTicks(times, bars, scope.values['widget.size'] === 'small') : undefined;
+  const labels = written.some(Boolean)
+    ? written.filter((label, at) => label || at !== 1)
+    : each
+      ? names
+      : ticks && lone
+        ? ticks.map((time) => format(time, rows[0]?.types[lone] ?? 'hour'))
+        : names.some(Boolean)
+          ? [names[0] ?? '', ...(names.length > 4 && names.length % 2 ? [names[(names.length - 1) / 2] ?? ''] : []), names.at(-1) ?? '']
+          : undefined;
+  return {
+    entries: entries.map(({ number, row }, at) => {
+      const tone = toneOf(block, number, row ? reader(scope, format, row) : around);
+      const [low, high] = [place(Math.min(0, number)), place(Math.max(0, number))];
+      return {
+        value: rounded(bars ? high - low : place(number)),
+        from: bars ? rounded(low) : 0,
+        text: `${names[at] ? `${names[at]} ` : ''}${text(number)}`,
+        ...(tone && { tone }),
+        ...(marked === at && { marked: true as const }),
+      };
+    }),
+    ...(labels && { labels }),
+    ...(each && !written.some(Boolean) && { each: true as const }),
+    ...(bottom && { from: rounded(place(0)) }),
+    text: said ?? summary,
+  };
+}
+
+function markedEntry(
+  { marked }: Block,
+  entries: { number: number; row: Row | undefined }[],
+  times: (WidgetValue | undefined)[],
+  { now = Date.now() }: TemplateScope,
+): number | undefined {
+  if (!marked) return undefined;
+  const at = (found: number) => (found < 0 ? undefined : found);
+  const numbers = entries.map(({ number }) => number);
+  if (typeof marked === 'object') return at(entries.findIndex(({ row }) => own(row?.values, marked.value) === true));
+  if (marked === 'first') return 0;
+  if (marked === 'last') return numbers.length - 1;
+  if (marked === 'lowest') return at(numbers.indexOf(Math.min(...numbers)));
+  if (marked === 'highest') return at(numbers.indexOf(Math.max(...numbers)));
+  return at(currentEntry(times, now));
+}
+/** The latest entry that has begun, unless the last one began so long ago that it is over too. */
+export function currentEntry(times: readonly (WidgetValue | undefined)[], now: number): number {
+  const numbers = times.map((time) => (typeof time === 'number' ? time : Number.NaN));
+  const found = numbers.reduce((best, time, at) => (time <= now && !(time <= (numbers[best] ?? Number.NEGATIVE_INFINITY)) ? at : best), -1);
+  const step = numbers.length > 1 ? Math.abs((numbers[1] ?? 0) - (numbers[0] ?? 0)) : Number.POSITIVE_INFINITY;
+  return found >= 0 && now - (numbers[found] ?? 0) > Math.max(step, 60_000) * 1.5 ? -1 : found;
+}
+
+/** The values a widget takes out of a list, for this moment. */
+export function pickedValues(picks: Record<string, SourcePick> | undefined, lists: TemplateScope['lists'], now: number): TemplateScope['values'] {
+  return Object.fromEntries(
+    Object.entries(picks ?? {}).flatMap(([name, { list, field, pick, by }]) => {
+      const rows = own(lists, ownPrefix + list) ?? [];
+      const numbers = rows.map((row) => own(row, by));
+      const known = numbers.filter((number) => typeof number === 'number');
+      const at =
+        pick === 'first'
+          ? 0
+          : pick === 'last'
+            ? rows.length - 1
+            : pick === 'now'
+              ? currentEntry(numbers, now)
+              : numbers.indexOf(pick === 'lowest' ? Math.min(...known) : Math.max(...known));
+      const value = own(rows[at], field);
+      return value === undefined ? [] : [[ownPrefix + name, value]];
+    }),
+  );
+}
+
+/** Round moments from the left edge to the right one. Bars reach until the next one would begin. */
+function timeTicks(times: readonly (WidgetValue | undefined)[], bars: boolean, narrow: boolean): number[] | undefined {
+  const [first, second] = times;
+  if (typeof first !== 'number' || typeof second !== 'number' || second <= first) return undefined;
+  const step = second - first;
+  if (times.some((time, at) => typeof time !== 'number' || Math.abs(time - first - at * step) > 1000)) return undefined;
+  const steps = times.length - (bars ? 0 : 1);
+  const pieces = (narrow ? [2, 3, 1] : [4, 3, 2, 1]).find((count) => steps % count === 0) ?? 1;
+  return Array.from({ length: pieces + 1 }, (_, at) => first + (at * steps * step) / pieces);
+}
+
 /** Without a comparison it asks whether there is something to show. An unknown value and a flag that is off are nothing, zero is something. */
 function holds({ test, than }: Pick<Extract<TemplateNode, { type: 'if' }>, 'test' | 'than'>, value: WidgetValue | undefined): boolean {
-  if (test === 'exists') return value !== undefined && value !== '' && value !== false;
+  if (test === 'exists') return value !== undefined && value !== '' && value !== false && !(Array.isArray(value) && !value.length);
   if (value === undefined) return false;
   if (test === 'is') return String(value) === (than ?? '');
   return typeof value === 'number' && (test === 'above' ? value > Number(than) : value < Number(than));
@@ -117,17 +398,19 @@ export function attentionOf(rules: readonly AttentionRule[], scope: TemplateScop
 }
 
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
+/** The number never gets a fourth digit: 1000 GB is 1 TB for whoever reads it. */
 const size = (value: number) => {
-  const step = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log2(Math.max(1, value)) / 10)));
+  let step = 0;
+  while (step < units.length - 1 && Math.round(value / 1024 ** step) >= 1000) step += 1;
   const amount = value / 1024 ** step;
-  return `${amount.toFixed(step > 0 && amount < 10 ? 1 : 0)} ${units[step]}`;
+  return `${amount.toFixed(step > 0 && amount < 10 ? 1 : 0).replace(/\.0$/, '')} ${units[step]}`;
 };
 const duration = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds));
   const [days, hours, minutes] = [Math.floor(total / 86_400), Math.floor((total % 86_400) / 3600), Math.floor((total % 3600) / 60)];
-  if (days) return hours ? `${days}d ${hours}h` : `${days}d`;
-  if (hours) return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
-  return minutes ? `${minutes}m` : `${total}s`;
+  if (days) return hours ? `${days} d ${hours} h` : `${days} d`;
+  if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
+  return minutes ? `${minutes} min` : `${total} s`;
 };
 
 const levelNames: Record<string, string> = { success: 'Good', warning: 'Warning', error: 'Problem' };
@@ -165,10 +448,29 @@ export function createFormat({ hour12, locale, timeZone }: { hour12: boolean; lo
         return date.format(value);
       case 'time':
         return time.format(value);
+      case 'hour':
+        return hour12 ? time.format(value).replace(/:00(?=\D)/, '') : time.format(value);
       default:
         return String(value);
     }
   };
+}
+
+function blockText({ name, block = {}, percent, press }: Extract<ViewNode, { type: 'part' }>): string {
+  const { kind, icon, tone, label, detail, number, unit, text, entries, labels, more } = block;
+  const said = [label, detail].filter(Boolean).join(', ');
+  const amount = percent === undefined ? '' : percent === null ? missingValue : `${Math.round(percent)}%`;
+  const inBrackets = (...words: (string | false | undefined)[]) => `[${words.filter(Boolean).join(' ')}] `;
+  if (name === 'widget.header') return inBrackets('heading', icon) + (detail ? `(${detail}) ` : '');
+  if (name === 'value') return `${inBrackets('large', tone)}${[number, unit].filter(Boolean).join(' ')} ${said} `;
+  if (name === 'gauge' || name === 'progress') return inBrackets(kind ?? 'bar', amount, tone, icon, label);
+  if (name === 'chart') return inBrackets(kind, entries?.length ? `chart: ${text}` : 'chart without values', labels && `| ${labels.join(' · ')}`);
+  if (name === 'icon') return inBrackets('icon', icon, label, tone, block.off && 'off');
+  if (name === 'icons') return inBrackets('icons', kind, more ? `and ${more} more` : '');
+  if (name === 'clock') return inBrackets('clock', kind);
+  if (name === 'status') return inBrackets('status', tone);
+  if (name === 'fact') return `${label ?? ''}: `;
+  return press ? inBrackets('button', icon, label) : '';
 }
 
 /** What a template says, line by line. An AI and a test can read a widget this way without a screen. */
@@ -182,9 +484,7 @@ export function viewText(nodes: readonly ViewNode[]): string {
         const inline = node.type === 'element' && ['span', 'strong', 'small', 'img'].includes(node.tag);
         if (!inline) lines.push('');
         if (node.type === 'element' && node.image) lines[lines.length - 1] += node.image.alt ? `[${node.image.alt}]` : '';
-        if (node.type === 'part' && node.percent !== undefined)
-          lines[lines.length - 1] += `[bar ${node.percent === null ? missingValue : `${Math.round(node.percent)}%`}]`;
-        if (node.type === 'part' && node.press) lines[lines.length - 1] += '[button] ';
+        if (node.type === 'part') lines[lines.length - 1] += blockText(node);
         write(node.children);
         if (inline) lines[lines.length - 1] += ' ';
         else lines.push('');

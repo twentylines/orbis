@@ -1,3 +1,4 @@
+import { appDataOptions } from './app-data-move';
 import { useDriveTestActivity } from './drive-test-activity';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
@@ -60,6 +61,7 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
     queryFn: ({ signal }) => readSettingsRestore(AbortSignal.any([signal, sessionAbortSignal])),
     refetchInterval: ({ state }) => systemActivityPollInterval(poll, Boolean(state.error), state.data?.job?.status === 'running'),
   });
+  const data = useQuery(appDataOptions(user.id, enabled));
   const drives = useDriveTestActivity();
   const host = useHostUpdateWatch();
   if (user.operator !== true || sessionAbortSignal.aborted)
@@ -86,6 +88,10 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
   if (imports.data?.available === false && !imports.isError) {
     notices.push({ message: 'Settings imports are unavailable on this server.', retry: retryRead(imports.refetch) });
   }
+  if (data.data?.missing)
+    notices.push({
+      message: `The disk with the data of your apps is not there. It belongs at ${data.data.missing.path}. Connect it again, and your apps start by themselves.`,
+    });
   const updateStatusUnavailable = host.unavailable || host.core?.available === false;
   if (updateStatusUnavailable) {
     notices.push({
@@ -101,13 +107,14 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
     imports: imports.data?.available === false ? undefined : imports.data?.jobs,
     restore: restore.data?.job,
     core: host.core,
+    move: data.data?.move,
     coreStale: updateStatusUnavailable,
   });
   return {
     records: drives.concat(
       records.map((record) => ({
         ...record,
-        stale: record.stale || Boolean({ exports, imports, restore }[record.feed as string]?.isError),
+        stale: record.stale || Boolean({ exports, imports, restore, data }[record.feed as string]?.isError),
       })),
     ),
     notices,

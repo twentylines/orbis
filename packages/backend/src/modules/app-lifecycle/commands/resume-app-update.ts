@@ -16,9 +16,16 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { resumeMigratingAppUpdate } from './resume-app-migrations';
 import { requestInputHash } from './update-app-command';
-import { currentContainers, originalStopped, stopOriginalUpdateRuntime, verifyAppUpdateRuntime } from './app-update-runtime';
+import {
+  currentContainers,
+  originalStopped,
+  stopOriginalUpdateRuntime,
+  targetNeverStarted,
+  UnhealthyApp,
+  verifyAppUpdateRuntime,
+} from './app-update-runtime';
 
-const recovery = () => new Error('This interrupted app update needs recovery. Its saved files and any new app writes were kept.');
+const recovery = () => new Error('The update was cut off, and Orbis could not continue it.');
 
 /** Reopens the recorded request and saved target images. Only explicitly unallocated migration preparation may select its first images. */
 export async function resumeAppUpdate(input: {
@@ -32,16 +39,29 @@ export async function resumeAppUpdate(input: {
 }): Promise<typeof appEventResultSchema.infer> {
   const service = input.moduleRef.get(DockerService, { strict: false });
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
+  let refusal: string | undefined;
+  let activated = false;
+  let canReturn = false;
+  const activate = async (selected: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>>) => {
+    activated = true;
+    await selected.activate().catch((error: unknown) => {
+      refusal = error instanceof Error ? error.message : undefined;
+      throw error;
+    });
+  };
   let stage: AppUpdateStage | undefined;
   let plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>> | undefined;
   try {
     stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId);
+    if (await stage.goingBack()) throw recovery();
     let state = await stage.read();
     if (!state.context && state.existingBaseline) {
       await resumeExistingAppBaseline({ ...input, stage });
       state = await stage.read();
     }
     const context = state.context;
+    const stageId = state.id;
+    canReturn = state.phase === 'target-ready' && state.migrationPreparation?.phase !== 'ready';
     if (
       !context ||
       context.purpose !== undefined ||
@@ -58,6 +78,7 @@ export async function resumeAppUpdate(input: {
         stage,
         report: input.report,
         performBackup: input.performBackup,
+        activate,
       });
     if (['committing', 'commit-verified'].includes(state.phase)) {
       await stage.reconcileOrdinaryCommitted(repository);
@@ -89,7 +110,7 @@ export async function resumeAppUpdate(input: {
       await stopOriginalUpdateRuntime(input.docker, input.appUrn, context);
       if (input.performBackup) {
         await input.report('backing_up');
-        await captureStoppedAppBackup(input.moduleRef, input.appUrn);
+        await captureStoppedAppBackup(input.moduleRef, input.appUrn, { stage, refresh: true });
       }
     }
     if (state.phase === 'target-ready' || state.phase === 'switching') {
@@ -107,19 +128,34 @@ export async function resumeAppUpdate(input: {
         await input.report('starting');
         // The activation intent is durable. Verify the exact target below even
         // if Compose loses its reply, without sending another activation.
-        await plan.activate().catch(() => undefined);
+        await activate(plan).catch(() => undefined);
       }
     }
     await input.report('verifying');
-    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stage.id, state.pulledImages.imageIds);
+    const images = state.pulledImages.imageIds;
+    await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images).catch(async (error) => {
+      if (error instanceof UnhealthyApp) throw error;
+      // People may already use what is there. Only a start that never happened is repeated.
+      if (state.phase !== 'activation-attempted' || !plan || !(await targetNeverStarted(input.docker, input.appUrn, context))) throw error;
+      await input.report('starting');
+      await activate(plan).catch(() => undefined);
+      await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images);
+    });
     if (!(await plan.isCurrent())) throw recovery();
     await input.report('committing');
     await stage.commitOrdinary(repository, context.updateStatus === 'running' ? false : null);
     return { success: true, message: `App ${input.appUrn} update resumed successfully`, updateStatus: context.updateStatus };
-  } catch {
+  } catch (error) {
+    if (error instanceof UnhealthyApp) return { success: false, message: refusal ? `${refusal} ${error.message}` : error.message };
     await stage?.close().catch(() => undefined);
     stage = undefined;
-    return (await reconcileAppUpdateCommit(input)) ?? { success: false, message: recovery().message };
+    return (
+      (await reconcileAppUpdateCommit(input)) ?? {
+        success: false,
+        message: refusal ? `${refusal} The new version did not start properly.` : recovery().message,
+        ...(activated && canReturn ? { startFailed: true } : {}),
+      }
+    );
   } finally {
     await plan?.release().catch(() => undefined);
     await stage?.close().catch(() => undefined);

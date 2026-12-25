@@ -10,7 +10,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::config::Config;
-use crate::docker::{Container, Docker};
+use crate::docker::{Container, Docker, found};
 use crate::files;
 use crate::guard::is_identifier;
 use crate::hold;
@@ -144,6 +144,20 @@ impl Orbis<'_> {
         let old = self.units.active("orbis-upgrade-*.service")?;
         units.extend(old.into_iter().filter(|unit| is_update_worker(unit)));
         Ok(units)
+    }
+
+    /// The same without a move of the app data, which leaves the proxy alone and can take hours.
+    pub fn proxy_workers(&self) -> io::Result<Vec<String>> {
+        let mut units = self.update_workers()?;
+        if let Some(moving) = self.moving() {
+            units.retain(|unit| !unit.contains(&moving));
+        }
+        Ok(units)
+    }
+
+    pub fn moving(&self) -> Option<String> {
+        let change = crate::change::read(&self.state).ok().flatten();
+        change.filter(crate::relocate::is_move).map(|change| change.id)
     }
 
     /// Updates of any version, except the one doing this. What is only being downloaded can go on.
@@ -370,6 +384,15 @@ impl Orbis<'_> {
         self.start(progress)
     }
 
+    /// Whether everything that the dashboard needs runs.
+    pub fn is_up(&self) -> bool {
+        self.stack().is_ok_and(|stack| {
+            [DATABASE, CORE, PROXY]
+                .iter()
+                .all(|name| stack.iter().any(|item| item.is(name) && item.state == "running"))
+        })
+    }
+
     /// A part was deleted, which only an installation can put back.
     pub fn incomplete(&self) -> bool {
         self.stack().is_ok_and(|stack| {
@@ -380,10 +403,11 @@ impl Orbis<'_> {
     }
 
     pub fn remove_dashboard(&self) -> io::Result<()> {
-        let stack = self.stack()?;
-        let core = stack.iter().find(|item| item.is(CORE)).ok_or(io::ErrorKind::NotFound)?;
-        self.halt(&[core]);
-        self.docker.remove(&core.id)
+        for core in self.stack()?.iter().filter(|item| item.is(CORE)) {
+            self.halt(&[core]);
+            found(self.docker.force_remove(&core.id))?;
+        }
+        Ok(())
     }
 
     pub fn proxy_down(&self) -> io::Result<bool> {
@@ -394,14 +418,7 @@ impl Orbis<'_> {
     /// After the server or Docker started. Docker leaves alone what was stopped before, whatever the reason was.
     pub fn after_boot(&self) -> io::Result<()> {
         start_waiting_apps(self.docker, self.units, &self.state);
-        let up = || {
-            self.stack().is_ok_and(|stack| {
-                [DATABASE, CORE, PROXY]
-                    .iter()
-                    .all(|name| stack.iter().any(|item| item.is(name) && item.state == "running"))
-            })
-        };
-        if files::wait_for(Duration::from_secs(10), 500, up) {
+        if files::wait_for(Duration::from_secs(10), 500, || self.is_up()) {
             self.reconnect()
         } else {
             self.start(|_| ())
@@ -446,10 +463,10 @@ pub fn add_waiting_apps(state: &Path, ids: &[String]) -> io::Result<()> {
 }
 
 /// Whether all of them run now. One that does not start stays in the list, and one that was removed does not. A backup
-/// may be copying the data of any of them, so they wait for it.
+/// may be copying the data of any of them, so they wait for it, and also for a disk that is not there.
 pub fn start_waiting_apps(docker: &Docker, units: &dyn Units, state: &Path) -> bool {
     let Ok(ids) = waiting_apps(state) else { return false };
-    if ids.is_empty() || units.busy(crate::backup::UNITS) {
+    if ids.is_empty() || units.busy(crate::backup::UNITS) || crate::disk::missing(state).is_some() {
         return ids.is_empty();
     }
     let left = crate::backup::start_all(docker, &Vec::from_iter(ids.clone()));

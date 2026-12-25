@@ -1,0 +1,13 @@
+{
+  "always": ["themes"],
+  "perAccount": [
+    "desktop/{id}.json",
+    "onboarding/{id}.json",
+    "theme-settings/{id}.json",
+    "theme-packs/{id}",
+    "wallpapers/{id}.image",
+    "wallpapers/{id}.image.saved",
+    "widgets/places/{id}.json"
+  ],
+  "withAccounts": ["password-change-request", "agent-keys.json", "assistant.json", "assistant", "widgets"]
+}

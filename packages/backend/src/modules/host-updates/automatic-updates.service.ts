@@ -493,20 +493,6 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       next.revision++;
     });
   }
-  async pauseForDowngrade() {
-    await this.change((next) => {
-      next.settings.orbis.enabled = false;
-      next.pauseReason = 'Automatic Orbis updates were paused for a downgrade. Enable them again when you are ready.';
-      next.revision++;
-    });
-    if (!this.systemError && (this.system.enabled || this.system.attempt?.state === 'accepted')) {
-      await this.changeSystem((next) => {
-        next.enabled = false;
-        next.pauseReason = 'Automatic system updates were paused for a downgrade. Enable them again when you are ready.';
-        next.revision++;
-      });
-    }
-  }
 
   async readSystem() {
     await this.load();

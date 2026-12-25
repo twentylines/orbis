@@ -1,23 +1,30 @@
 import { hostCount, hostName, hostRecord } from '@/modules/system/host-readings';
 import { readHostSocket } from '@/modules/system/host-socket';
-import { lists } from '@runtipi/common/schemas/theme/registry';
+import { lists, markPrefix } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
 
-const tools: Record<string, string> = { claude: 'Claude Code', codex: 'Codex' };
+const tools: Record<string, { name: string; mark: string }> = {
+  claude: { name: 'Claude Code', mark: 'claude' },
+  codex: { name: 'Codex', mark: 'openai' },
+};
 /** Limits run for some hours, for a week, or both. Everything up to a day counts as the short one. */
 const shortWindow = 24 * 60;
 
 type Window = { minutes: number; left: number; resetsAt: number };
-type Tool = { title: string; today: number; week: number; windows: Window[]; note?: string };
+type Tool = { title: string; icon: string; days?: number[]; today: number; week: number; windows: Window[]; note?: string };
 
 function readTool(input: unknown): Tool {
-  const { tool, account, today, week, limits, note } = hostRecord(input);
-  const name = typeof tool === 'string' && Object.hasOwn(tools, tool) ? tools[tool] : undefined;
-  if (!name) throw new Error('Unknown AI tool');
+  const { tool, account, today, week, days, limits, note } = hostRecord(input);
+  const known = typeof tool === 'string' && Object.hasOwn(tools, tool) ? tools[tool] : undefined;
+  if (!known) throw new Error('Unknown AI tool');
+  const { name, mark } = known;
   const windows = Array.isArray(limits) ? limits.slice(0, 8) : [];
   return {
     title: account === undefined || account === null ? name : `${name} (${hostName(account, 64)})`,
+    icon: markPrefix + mark,
+    // An older host service does not count single days.
+    ...(Array.isArray(days) && { days: days.slice(-7).map((day) => hostCount(day)) }),
     today: hostCount(today),
     week: hostCount(week),
     windows: windows.flatMap((window) => {
@@ -50,16 +57,21 @@ export function aiUsageContents({ counting, tools: found }: ReturnType<typeof pa
     values: {
       'ai.today': found.reduce((sum, { today }) => sum + today, 0),
       'ai.week': found.reduce((sum, { week }) => sum + week, 0),
+      ...(found.every(({ days }) => days?.length === 7)
+        ? { 'ai.days': Array.from({ length: 7 }, (_, at) => found.reduce((sum, { days }) => sum + (days?.[at] ?? 0), 0)) }
+        : {}),
       ...(next ? { 'ai.left': next.left, 'ai.resets': resets(next) } : {}),
     },
     lists: {
-      'ai-tools': found.map(({ title, today, week, windows, note }): WidgetRow => {
+      'ai-tools': found.map(({ title, icon, today, week, days, windows, note }): WidgetRow => {
         const session = tightest(open(windows).filter(({ minutes }) => minutes <= shortWindow));
         const weekly = tightest(open(windows).filter(({ minutes }) => minutes > shortWindow));
         return {
           title,
+          icon,
           today,
           week,
+          ...(days ? { days } : {}),
           ...(session ? { sessionLeft: session.left, sessionResets: resets(session) } : {}),
           ...(weekly ? { weekLeft: weekly.left, weekResets: resets(weekly) } : {}),
           ...(note && !session && !weekly ? { note } : {}),

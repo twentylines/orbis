@@ -1,5 +1,5 @@
 import { credentialWriters } from '@/modules/auth/credential-writers';
-import { replaceFile } from '@/common/helpers/replace-file';
+import { overwriteFile, replaceFile } from '@/common/helpers/replace-file';
 import fs from 'node:fs';
 import path from 'node:path';
 import { type UserSettingsBody, settingsSchema } from '@/app.dto';
@@ -259,6 +259,21 @@ export class ConfigurationService {
     this.config.internalIp = internalIp;
     this.config.traefik.trustedProxyIps = parseTrustedProxyIps(trustedProxyIps).trustedProxyIps;
     await this.setUserSettings(changes);
+  }
+
+  /** Apps take their folder from here when they start. It is written down last, so a cut leaves the difference to be seen again. */
+  public async settleAppDataPath(appDataPath: string, restartApps: () => Promise<void>) {
+    const { userSettings } = this.config;
+    this.config.userSettings = { ...userSettings, appDataPath };
+    try {
+      await restartApps();
+    } catch (error) {
+      this.config.userSettings = { ...this.config.userSettings, appDataPath: userSettings.appDataPath };
+      throw error;
+    }
+    const utils = new EnvUtils();
+    const env = utils.envStringToMap(await fs.promises.readFile(this.envPath, 'utf8'));
+    await overwriteFile(this.envPath, utils.envMapToString(env.set('RUNTIPI_APP_DATA_PATH', appDataPath)));
   }
 
   public async adoptRestoredUserSettingsRuntime(value: unknown) {

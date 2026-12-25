@@ -1,19 +1,71 @@
 <if data="widget.size" is="bar"><span>Disk {storage.percent}</span></if>
 <if data="widget.size" is="small">
-  <h2>System disk</h2>
-  <p class="figure">{storage.free} free</p>
-  <part name="progress" value="{storage.percent}"></part>
-  <small>{storage.percent} of {storage.total} used</small>
+  <repeat items="disks" limit="1">
+    <part name="widget.header" icon="disk">{title}</part>
+    <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+    <part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part>
+  </repeat>
 </if>
 <if data="widget.size" is="medium">
-  <h2>Disks</h2>
-  <ul>
-    <repeat items="disks">
-      <li>
-        <span class="line"><span>{title}</span><strong>{percent}</strong></span>
-        <part name="progress" value="{percent}"></part>
-        <small>{free} free of {total}</small>
-      </li>
+  <if data="disks" is="1">
+    <repeat items="disks" limit="1">
+      <part name="widget.header" icon="disk" detail="{percent} used">{title}</part>
+      <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+      <part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part>
     </repeat>
-  </ul>
+  </if>
+  <if data="disks" is="2">
+    <part name="columns">
+      <repeat items="disks" limit="2">
+        <part name="column">
+          <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+          <part name="group"><part name="icon" icon="disk" /><part name="name">{title}</part></part>
+          <part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part>
+        </part>
+      </repeat>
+    </part>
+  </if>
+  <if data="disks" above="2">
+    <part name="widget.header" icon="disk" detail="{disks} disks">Disks</part>
+    <ul>
+      <repeat items="disks" limit="3">
+        <li>
+          <part name="group" kind="apart"><part name="name">{title}</part><part name="line">{free} free</part></part>
+          <part name="gauge" kind="bar" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+        </li>
+      </repeat>
+    </ul>
+  </if>
+</if>
+<if data="widget.size" is="large">
+  <if data="disks" is="1">
+    <repeat items="disks" limit="1">
+      <part name="widget.header" icon="disk" detail="{percent} used">{title}</part>
+      <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+      <part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part>
+    </repeat>
+  </if>
+  <if data="disks" is="2">
+    <part name="columns">
+      <repeat items="disks" limit="2">
+        <part name="column">
+          <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+          <part name="group"><part name="icon" icon="disk" /><part name="name">{title}</part></part>
+          <part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part>
+        </part>
+      </repeat>
+    </part>
+  </if>
+  <if data="disks" above="2">
+    <part name="widget.header" icon="disk" detail="{disks} disks">Disks</part>
+    <ul>
+      <repeat items="disks" limit="6">
+        <li>
+          <part name="group" kind="apart"><part name="name">{title}</part><part name="line">{percent}</part></part>
+          <part name="gauge" kind="bar" value="{percent}" label="{title} used" warning="above 90" error="above 97" />
+          <part name="line">{free} free of {total}</part>
+        </li>
+      </repeat>
+    </ul>
+  </if>
 </if>

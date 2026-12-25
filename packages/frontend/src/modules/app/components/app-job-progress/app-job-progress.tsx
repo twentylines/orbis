@@ -7,7 +7,7 @@ import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { cancelAppJob, getAppJob } from '@/api-client/sdk.gen';
 import { Button } from '@/components/ui/Button';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { taskProgressLabel } from '@/desktop/task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { taskStates } from '@/desktop/tasks';
 import { TranslatableError } from '@/types/error.types';
 import { createServerClock, jobElapsed } from './app-job-time';

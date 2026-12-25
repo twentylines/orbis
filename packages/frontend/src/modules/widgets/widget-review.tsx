@@ -1,4 +1,4 @@
-import type { WidgetReview as Review } from '@runtipi/common/schemas/widgets';
+import type { WidgetApp, WidgetReview as Review } from '@runtipi/common/schemas/widgets';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { type FormEvent, useId, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -21,10 +21,17 @@ const spell = (seconds: number) => {
 /** Says in one sentence what Orbis will do from now on when somebody looks at this widget. */
 export function sourceSentence(
   { address, app, path, every, secret }: Pick<Source, 'address' | 'app' | 'path' | 'every' | 'secret'>,
-  appName?: string,
+  chosen?: Pick<WidgetApp, 'name'> & { port?: number },
 ) {
-  const place = address ?? `${path} of ${appName ?? app}`;
-  return `While somebody looks at it, Orbis reads ${place} at most every ${spell(every)}${secret ? ` and sends your ${secret.label} there` : ''}.`;
+  // Written as it is asked for, so that letters that only look like others show.
+  const place = address ? (URL.parse(address)?.href ?? address) : `${path} of ${chosen?.name ?? app}${chosen?.port ? ` on port ${chosen.port}` : ''}`;
+  const sentence = `While somebody looks at it, Orbis reads ${place} at most every ${spell(every)}`;
+  if (!secret) return `${sentence}.`;
+  const before = secret.before ? ` after "${secret.before.trim()}"` : '';
+  const way = secret.header
+    ? `in the header "${secret.header}"${before}.`
+    : `as "${secret.query}" in the address${before}. The service can write addresses into its logs.`;
+  return `${sentence} and sends your ${secret.label} there ${way}`;
 }
 
 const typeWords: Record<Source['values'][string]['type'], string> = {
@@ -37,6 +44,8 @@ const typeWords: Record<Source['values'][string]['type'], string> = {
   temperature: 'a temperature',
   date: 'a date',
   time: 'a time',
+  hour: 'a time',
+  series: 'a row of numbers',
   flag: 'yes or no',
   level: 'a state',
 };
@@ -66,17 +75,18 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
   const form = useId();
   const { source } = data;
   const [chosen, setChosen] = useState('');
-  const app = chosen || source?.apps?.[0]?.app;
+  const app = source?.apps?.find((entry) => entry.app === chosen) ?? source?.apps?.[0];
   const approve = useMutation({
     meta: { invalidates: false },
-    mutationFn: (secret: string) => approveDraft(id, { digest: data.digest, ...(app && source?.app ? { app } : {}), ...(secret ? { secret } : {}) }),
+    mutationFn: (secret: string) =>
+      approveDraft(id, { digest: data.digest, ...(app?.place ? { app: app.app, place: app.place } : {}), ...(secret ? { secret } : {}) }),
     onSuccess: onDone,
     // Someone changed the draft meanwhile: ask what it is now.
     onError: onRefused,
   });
   const assets = useWidgetFiles(id, data.digest, data.content?.assets);
   const missingApp = source?.apps?.length === 0;
-  const needsSecret = Boolean(source?.secret && !(source.secretKept && app === source.apps?.[0]?.app));
+  const needsSecret = Boolean(source?.secret && !(source.secretKept && app === source.apps?.[0]));
   const fields = source ? sharedFields(source) : [];
   const error = approve.error ?? problem;
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -90,11 +100,7 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
         {data.content ? <WidgetPreview content={data.content} assets={assets} /> : null}
         <WidgetMessages messages={data.messages} />
         <form id={form} className="widget-review" onSubmit={submit}>
-          {source ? (
-            <p>{sourceSentence(source, source.apps?.find((entry) => entry.app === app)?.name)}</p>
-          ) : (
-            <p>It shows readings of Orbis and asks no other address.</p>
-          )}
+          {source ? <p>{sourceSentence(source, app)}</p> : <p>It shows readings of Orbis and asks no other address.</p>}
           {fields.length ? (
             <div className="widget-fields">
               <p>From the answer it takes only this. Every account on this server can see it:</p>
@@ -106,7 +112,7 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
             </div>
           ) : null}
           {source?.apps && source.apps.length > 1 ? (
-            <Select value={app} onValueChange={setChosen} disabled={approve.isPending || changed}>
+            <Select value={app?.app ?? ''} onValueChange={setChosen} disabled={approve.isPending || changed}>
               <SelectTrigger id={`${form}-app`} label="App">
                 <SelectValue />
               </SelectTrigger>
@@ -121,6 +127,8 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
           ) : null}
           {source?.secret && needsSecret && !changed ? (
             <PasswordInput
+              // What was typed for one app is not meant for another.
+              key={app?.app}
               name="secret"
               id={`${form}-secret`}
               label={source.secret.label}
@@ -133,8 +141,9 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
         </form>
       </DialogSection>
       {missingApp ? <DialogFeedback>{`Install the app "${source?.app}" first. This widget reads from it.`}</DialogFeedback> : null}
+      {app?.problem && !changed ? <DialogFeedback>{app.problem}</DialogFeedback> : null}
       {changed ? (
-        <DialogFeedback>{`This draft was changed after you opened it.${needsSecret ? ' What you entered was removed.' : ''} Look at the new version before you use it.`}</DialogFeedback>
+        <DialogFeedback>{`This draft or its app was changed after you opened it.${needsSecret ? ' What you entered was removed.' : ''} Look at the new version before you use it.`}</DialogFeedback>
       ) : error ? (
         <DialogFeedback>{error.message}</DialogFeedback>
       ) : null}
@@ -147,7 +156,13 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
             Show new version
           </Button>
         ) : (
-          <Button type="submit" form={form} intent="primary" loading={approve.isPending} disabled={!data.ok || missingApp}>
+          <Button
+            type="submit"
+            form={form}
+            intent="primary"
+            loading={approve.isPending}
+            disabled={!data.ok || missingApp || app?.problem !== undefined}
+          >
             Use this widget
           </Button>
         )}
@@ -155,6 +170,13 @@ function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onS
     </>
   );
 }
+
+/** What an approval is about: these files, and the installations of the app that can be chosen. */
+const targetOf = ({ digest, source }: Review) =>
+  JSON.stringify([
+    digest,
+    ...(source?.apps ?? []).map(({ app, place }) => [app, place]).sort((left, right) => String(left[0]).localeCompare(String(right[0]))),
+  ]);
 
 /** What was shown first stays on the screen until the person asks for the newer one. Only the version they looked at can be approved. */
 export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () => void; onDone: () => void }) {
@@ -177,10 +199,10 @@ export function WidgetReview({ id, onEdit, onDone }: { id: string; onEdit: () =>
         <LoadingRows label="Loading the draft" />
       </DialogSection>
     );
-  const changed = latest !== undefined && latest.digest !== seen.digest;
+  const changed = latest !== undefined && targetOf(latest) !== targetOf(seen);
   return (
     <ReviewForm
-      key={seen.digest}
+      key={targetOf(seen)}
       id={id}
       data={changed || !latest ? seen : latest}
       changed={changed}

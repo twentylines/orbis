@@ -1604,6 +1604,7 @@ it('routes retained rollback through interrupted migration recovery and reports 
   ]);
   const report = vi.fn(async () => {});
   const result = await resumeMigratingAppUpdate({
+    activate: (plan) => plan.activate(),
     moduleRef: { get: (token: unknown) => services.get(token) } as ModuleRef,
     docker,
     appUrn: operation.appUrn as never,

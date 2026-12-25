@@ -4,6 +4,7 @@
   "name": "Clock",
   "version": "1.0.0",
   "description": "The time and the date where you are.",
-  "sizes": ["bar", "small"],
+  "icon": "clock",
+  "sizes": ["bar", "small", "medium", "large"],
   "data": ["clock.time", "clock.date"]
 }

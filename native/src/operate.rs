@@ -120,8 +120,8 @@ fn doctor(config: &Config) -> io::Result<i32> {
     let working = change
         .as_ref()
         .is_some_and(|change| at_work(&Systemd, change).unwrap_or(false));
-    if working {
-        println!("  - Orbis is updating right now.");
+    if let Some(change) = change.as_ref().filter(|_| working) {
+        println!("  - Orbis is working on this right now: {}.", change.kind());
     } else {
         let problem = change.as_ref().and_then(|change| change.problems.first());
         let help = "Run orbis to go back to the version you had";
@@ -134,6 +134,9 @@ fn doctor(config: &Config) -> io::Result<i32> {
         "Docker answers",
         "Start Docker with: sudo systemctl start docker",
     );
+    if let Some(missing) = crate::disk::told(&config.state) {
+        say(false, "Disk with the app data", &missing);
+    }
     let asleep = orbis.suspended();
     for name in [DATABASE, CORE, PROXY] {
         let state = stack

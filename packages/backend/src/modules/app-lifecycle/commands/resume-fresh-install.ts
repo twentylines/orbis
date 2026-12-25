@@ -185,6 +185,7 @@ export async function completeFreshInstall(input: {
 
 /** Continues only the saved fresh request and immutable image plan. Durable effect intents prevent repeating uncertain create/start/SQL. */
 export async function reconcileFreshInstall(input: {
+  verifyOnly: boolean;
   moduleRef: ModuleRef;
   docker: Dockerode;
   appUrn: AppUrn;
@@ -233,6 +234,7 @@ export async function reconcileFreshInstall(input: {
     if (!custody?.reservation) return;
     stage = await service.reopenStagedAppUpdate(input.appUrn, input.requestId);
     let state = await stage.read();
+    if (input.verifyOnly && !['activation-attempted', 'committing', 'commit-verified'].includes(state.phase)) return;
     if (!state.context) {
       await resumeFreshPreparation({ ...input, stage, reservation: custody.reservation, verifyCustody: custody.verify });
       state = await stage.read();

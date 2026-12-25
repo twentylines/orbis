@@ -36,8 +36,8 @@ const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/packages') return 200_000;
   if (/^\/v1\/(?:packages\/(?:apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
   if (endpoint === '/v1/drives/test' || endpoint === '/v1/network') return 35_000;
-  if (endpoint.startsWith('/v1/backups/')) return 120_000;
-  if (endpoint === '/v1/backups') return 30_000;
+  if (/^\/v1\/(?:backups|app-data)\//.test(endpoint)) return 120_000;
+  if (endpoint === '/v1/backups' || endpoint === '/v1/app-data') return 30_000;
   if (endpoint.startsWith('/v1/packages/changelog')) return 25_000;
   return 10_000;
 };
@@ -186,15 +186,36 @@ export type HostRestartStatus = {
   };
 };
 
+export type HostAppDataStatus = {
+  folder: string;
+  path: string;
+  home: string;
+  split: string | null;
+  missing: null | { path: string; replaced: boolean; since: number | null };
+  move: null | {
+    id: string;
+    state: 'changing' | 'undoing' | 'complete' | 'undone';
+    step: string;
+    percent: number | null;
+    reason: string | null;
+    notes: string[];
+    failed: Array<{ app: string; reason: string }>;
+    from: string;
+    to: string;
+    started: number | null;
+    changed: number;
+  };
+  old: Array<{ path: string; bytes: number; since: number; removing: boolean; reason: string | null }>;
+};
+
+export type HostAppDataReview = { from: string; to: string; disk: string | null; free: number; notes: string[] };
+
 export type HostRestartPlan = { planId: string; expiresAt: number; rebootRequired: boolean };
 
 @Injectable()
 export class HostUpdatesService {
   private readonly socketPath = process.env.ORBIS_HOST_SOCKET;
-  private readonly plans = new Map<
-    string,
-    { downgrade: boolean; selection: boolean; returnToStable: boolean; revision: string; expiresAt: number }
-  >();
+  private readonly plans = new Map<string, { downgrade: boolean; returnToStable: boolean; revision: string; expiresAt: number }>();
 
   constructor(
     private readonly channels: OrbisReleaseChannelsService,
@@ -230,6 +251,7 @@ export class HostUpdatesService {
       | '/v1/network'
       | `/v1/network?id=${string}`
       | `/v1/backups${string}`
+      | `/v1/app-data${string}`
       | '/v1/drives/tools/plan'
       | '/v1/drives/tools/apply'
       | `/v1/packages/changelog?name=${string}`,
@@ -237,8 +259,8 @@ export class HostUpdatesService {
   ): Promise<T> {
     const socketPath = this.requireSocket();
     const payload = body === undefined ? undefined : JSON.stringify(body);
-    // A plan changes nothing on the server, so only other requests leave their outcome open.
-    const changes = payload !== undefined && !endpoint.endsWith('/plan');
+    // A review changes nothing on the server, so only other requests leave their outcome open.
+    const changes = payload !== undefined && !/\/(?:plan|check)$/.test(endpoint);
     const signal = AbortSignal.timeout(requestTimeout(endpoint));
     const response = await new Promise<{ status: number; data: unknown }>((resolve, reject) => {
       const request = http.request(
@@ -289,6 +311,8 @@ export class HostUpdatesService {
       if (response.status === 404 && endpoint.startsWith('/v1/restart')) {
         throw new ServiceUnavailableException('Update the Orbis host service to enable server restarts.');
       }
+      if (response.status === 404 && endpoint.startsWith('/v1/app-data'))
+        throw new ServiceUnavailableException('Update the Orbis host service to move the app data.');
       const message =
         typeof response.data === 'object' && response.data !== null && 'error' in response.data && typeof response.data.error === 'string'
           ? response.data.error
@@ -346,6 +370,10 @@ export class HostUpdatesService {
       `/v1/network?id=${id}`,
     );
     return { id: change.id, state: change.state, reason: change.reason, tailnetAddress: change.tailnet ?? null };
+  }
+
+  appData<T>(action = '', body?: object): Promise<T> {
+    return this.call<T>(`/v1/app-data${action}`, body);
   }
 
   packages(): Promise<HostPackageInventory> {
@@ -513,12 +541,12 @@ export class HostUpdatesService {
     return this.call<{ jobId: string; state: string }>('/v1/packages/apply', { planId });
   }
 
-  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<HostUpdatePlan> {
+  async plan(tag: unknown, reviewedDowngrade = false, returnToStable = false): Promise<HostUpdatePlan> {
     if (!isPublishedOrbisReleaseTag(tag)) {
       throw new BadRequestException('Choose a valid Orbis release tag.');
     }
     const channel = await this.channels.read();
-    if (process.env.ORBIS_INTERNAL_BUILD && !selection) throw new BadRequestException('Internal builds use the local update feed.');
+    if (process.env.ORBIS_INTERNAL_BUILD) throw new BadRequestException('Internal builds use the local update feed.');
     const installed = process.env.ORBIS_VERSION;
     if (returnToStable) {
       if (channel.channel !== 'nightly' || !isStableOrbisReleaseTag(tag))
@@ -549,7 +577,6 @@ export class HostUpdatesService {
       if (this.plans.size >= 32) this.plans.delete(this.plans.keys().next().value as string);
       this.plans.set(plan.planId, {
         downgrade: reviewedDowngrade,
-        selection,
         returnToStable,
         revision: channel.revision,
         expiresAt: Date.now() + 15 * 60_000,
@@ -558,7 +585,7 @@ export class HostUpdatesService {
     });
   }
 
-  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false, selection = false) {
+  private async reviewedPlanId(planId: unknown, reviewedDowngrade = false, returnToStable = false) {
     if (typeof planId !== 'string' || !PLAN_ID.test(planId)) {
       throw new BadRequestException('Create a new update plan first.');
     }
@@ -566,7 +593,6 @@ export class HostUpdatesService {
     if (
       !plan ||
       plan.expiresAt < Date.now() ||
-      plan.selection !== selection ||
       plan.downgrade !== reviewedDowngrade ||
       plan.returnToStable !== returnToStable ||
       plan.revision !== (await this.channels.read()).revision
@@ -581,8 +607,8 @@ export class HostUpdatesService {
     return this.call('/v1/download', { planId });
   }
 
-  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false, selection = false): Promise<{ jobId: string; state: string }> {
-    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable, selection);
+  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false): Promise<{ jobId: string; state: string }> {
+    const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable);
     this.plans.delete(planId);
     const accepted = await this.call<{ jobId: string; state: string }>('/v1/apply', { planId });
     void followUpdate(notifyClientStatusChanged).then(notifyClientStatusChanged);

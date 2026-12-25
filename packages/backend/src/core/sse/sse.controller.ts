@@ -1,7 +1,18 @@
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { DesktopPreferencesService } from '@/modules/desktop-preferences/desktop-preferences.service';
-import { BadRequestException, type CanActivate, Controller, type MessageEvent, Query, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import {
+  BadRequestException,
+  type CanActivate,
+  Controller,
+  ForbiddenException,
+  type MessageEvent,
+  Query,
+  Req,
+  Res,
+  Sse,
+  UseGuards,
+} from '@nestjs/common';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
 import { defer, EMPTY, finalize, map, merge, Observable } from 'rxjs';
@@ -13,7 +24,7 @@ import { detailsFor } from '@/modules/tasks/task-failure';
 import { TasksService } from '@/modules/tasks/tasks.service';
 import { CacheService } from '../cache/cache.service';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
-import { prepareStreamResponse, requestStream } from './session-stream';
+import { prepareTransport, requestStream } from './session-stream';
 
 // Pipes run inside interceptor observables; SSE would commit HTTP 200 before their errors.
 const validateLogQuery = (validate: (query: unknown) => unknown): CanActivate => ({
@@ -24,9 +35,10 @@ const validateLogQuery = (validate: (query: unknown) => unknown): CanActivate =>
   },
 });
 
-const prepareTransport: CanActivate = {
+/** Logs can hold anything that an app prints. */
+const requireOperator: CanActivate = {
   canActivate(context) {
-    prepareStreamResponse(context.switchToHttp().getResponse<Response>());
+    if (context.switchToHttp().getRequest<Request>().user?.operator !== true) throw new ForbiddenException('An operator account is required.');
     return true;
   },
 };
@@ -82,7 +94,7 @@ export class SSEController {
   }
 
   @Sse('app-logs')
-  @UseGuards(validateLogQuery(streamAppQuerySchema))
+  @UseGuards(requireOperator, validateLogQuery(streamAppQuerySchema))
   async appLogsEvents(
     @Req() request: Request,
     @Query() query: StreamAppLogsQueryDto,
@@ -94,7 +106,7 @@ export class SSEController {
   }
 
   @Sse('runtipi-logs')
-  @UseGuards(validateLogQuery(streamRuntipiQuerySchema))
+  @UseGuards(requireOperator, validateLogQuery(streamRuntipiQuerySchema))
   async runtipiLogsEvents(
     @Req() request: Request,
     @Query() query: StreamRuntipiLogsQueryDto,

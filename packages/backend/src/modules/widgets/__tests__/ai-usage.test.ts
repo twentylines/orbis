@@ -21,7 +21,14 @@ const recorded = {
         { minutes: 10_080, used: 61, resetsAt: at + 200_000 },
       ],
     },
-    { tool: 'codex', today: 10, week: 700, limits: [{ minutes: 300, used: 99, resetsAt: at - 60 }], note: 'Its limit is not known.' },
+    {
+      tool: 'codex',
+      today: 10,
+      week: 700,
+      days: [90, 100, 100, 200, 200, 0, 10],
+      limits: [{ minutes: 300, used: 99, resetsAt: at - 60 }],
+      note: 'Its limit is not known.',
+    },
   ],
 };
 
@@ -30,8 +37,17 @@ it('shows use, what is left of the tightest limit and when it starts again', () 
     values: { 'ai.today': 1_250, 'ai.week': 6_000, 'ai.left': 39, 'ai.resets': 200_000 },
     lists: {
       'ai-tools': [
-        { title: 'Claude Code', today: 1_240, week: 5_300, sessionLeft: 58, sessionResets: 9_000, weekLeft: 39, weekResets: 200_000 },
-        { title: 'Codex', today: 10, week: 700, note: 'Its limit is not known.' },
+        {
+          title: 'Claude Code',
+          icon: 'mark:claude',
+          today: 1_240,
+          week: 5_300,
+          sessionLeft: 58,
+          sessionResets: 9_000,
+          weekLeft: 39,
+          weekResets: 200_000,
+        },
+        { title: 'Codex', icon: 'mark:openai', today: 10, week: 700, days: [90, 100, 100, 200, 200, 0, 10], note: 'Its limit is not known.' },
       ],
     },
   });
@@ -40,7 +56,7 @@ it('shows use, what is left of the tightest limit and when it starts again', () 
 it('never guesses a limit', () => {
   const [, codex] = recorded.tools;
   const { values, lists } = aiUsageContents(parseAiUsage({ tools: [codex] }), now);
-  expect(values).toEqual({ 'ai.today': 10, 'ai.week': 700 });
+  expect(values).toEqual({ 'ai.today': 10, 'ai.week': 700, 'ai.days': [90, 100, 100, 200, 200, 0, 10] });
   expect(lists['ai-tools']?.[0]).not.toHaveProperty('sessionLeft');
 });
 

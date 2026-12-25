@@ -20,17 +20,19 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
       body,
       signal,
       timeout:
-        path === 'apply' || path === 'versions/apply'
+        path === 'apply'
           ? coreApplyTimeoutMs
-          : path === 'plan' || path.startsWith('downgrade/') || path.startsWith('versions')
+          : path === 'plan'
             ? 110_000
-            : path === 'packages/plan'
-              ? 310_000
-              : path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
-                ? 70_000
-                : path === 'packages'
-                  ? 210_000
-                  : 20_000,
+            : path.startsWith('app-data/')
+              ? 130_000
+              : path === 'packages/plan'
+                ? 310_000
+                : path === 'packages/apply' || path === 'packages/refresh' || path === 'packages/setup'
+                  ? 70_000
+                  : path === 'packages'
+                    ? 210_000
+                    : 20_000,
     }),
   );
   const result: unknown = await response.json().catch(() => null);
@@ -50,9 +52,9 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
 
 // A proxy rebind can close the connection carrying the acknowledgement.
 // Read back the exact accepted job. Never submit the installation twice.
-export async function applyCoreUpdate(planId: string, tag: string, route: 'apply' | 'versions/apply' = 'apply', recoveryToken?: string) {
+export async function applyCoreUpdate(planId: string, tag: string) {
   try {
-    return await hostRequest<{ jobId: string; state: string }>(route, route === 'versions/apply' ? { planId, recoveryToken } : { planId });
+    return await hostRequest<{ jobId: string; state: string }>('apply', { planId });
   } catch (error) {
     if (updateRequestRejected(error)) throw error;
     // The operation boundary continues watching if neither endpoint can answer yet.

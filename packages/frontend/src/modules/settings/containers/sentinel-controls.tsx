@@ -1,5 +1,5 @@
 import { SentinelSelect } from './sentinel-select';
-import { SentinelVersions } from './sentinel-versions';
+import { SentinelVersions, type Installation } from './sentinel-versions';
 import {
   IconAdjustmentsHorizontal,
   IconArrowLeft,
@@ -14,10 +14,12 @@ import {
   IconPower,
   IconRefresh,
 } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { openSuspensionScreen } from '@/lib/suspension';
 import { sentinelReason, sentinelRequest } from './sentinel-access';
+import { followTask } from './sentinel-task';
 import { resetPhrase, submitReset } from '@/modules/system-reset/reset-api';
 import { rememberResetCompletion } from '@/modules/system-reset/reset-completion';
 import { ResetBlackout } from '@/modules/system-reset/reset-blackout';
@@ -61,7 +63,7 @@ const actions = {
     title: 'Uninstall dashboard',
     detail:
       'Remove the Orbis dashboard container. Reinstallation is required to use it again. Apps, mounted data, the database, proxy, Host and Sentinel stay on this server.',
-    pending: 'Removal requested. This page will disconnect when the dashboard stops.',
+    pending: 'The dashboard was removed. Your apps and their data are still here.',
   },
   restart: {
     title: 'Restart host',
@@ -93,36 +95,72 @@ const options = {
 type Action = keyof typeof actions;
 type Selection = keyof typeof options;
 
+const resetSteps: Record<string, string | undefined> = {
+  checking: 'Checking the database…',
+  settings: 'Clearing settings…',
+  accounts: 'Updating accounts…',
+  starting: 'Starting Orbis…',
+};
+type Review = {
+  /** What was going on, which is all that a confirmation may end. */
+  stops: string[];
+  notes: string[];
+  /** Sentinel was opened with another account than the one that is left afterwards. */
+  password: boolean;
+  databaseLost?: boolean;
+  reason?: string | null;
+  keep?: string | null;
+};
+
 const packagesActive = 'This server is installing system updates. Turning it off now can damage Linux.';
 
-async function submit(action: Action, data: FormData, recoveryToken: string, onLock: () => void, force: boolean) {
+type Submission = {
+  action: Action;
+  data: FormData;
+  recoveryToken: string;
+  onLock: () => void;
+  force: boolean;
+  /** What Sentinel found, if it does this itself. */
+  review?: Review;
+  onStep: (step: string) => void;
+  onWorking: (working: boolean) => void;
+};
+
+function openSetup(receipt: { id: string; state: 'resetting' }) {
+  rememberResetCompletion(receipt);
+  markResetAccepted();
+  beginResetStartup('accepted');
+  window.location.assign('/');
+}
+
+const credentials = (data: FormData) => ({
+  password: String(data.get('password') ?? ''),
+  totpCode: String(data.get('totpCode') ?? '') || undefined,
+});
+
+async function submit({ action, data, recoveryToken, onLock, force, review, onStep, onWorking }: Submission) {
   const confirmation = String(data.get('confirmation') ?? '')
     .trim()
     .toUpperCase();
+  const accounts = data.get('accounts');
   if (action === 'reset') {
-    const accounts = data.get('accounts');
     if (accounts !== 'remove' && accounts !== 'keep' && accounts !== 'erase') return 'Choose what to erase.';
-    const receipt = await submitReset(
-      accounts,
-      confirmation,
-      accounts === 'erase'
-        ? { method: 'password', password: String(data.get('password') ?? ''), totpCode: String(data.get('totpCode') ?? '') || undefined }
-        : { method: 'sentinel', recoveryToken },
-      AbortSignal.timeout(70_000),
-    );
-    rememberResetCompletion(receipt);
-    markResetAccepted();
-    beginResetStartup('accepted');
-    window.location.assign('/');
-    return;
+    if (!review) {
+      const proof = accounts === 'keep' ? { method: 'sentinel' as const, recoveryToken } : { method: 'password' as const, ...credentials(data) };
+      openSetup(await submitReset(accounts, confirmation, proof, AbortSignal.timeout(70_000)));
+      return;
+    }
   }
   let receipt: { state?: string; jobId?: string };
   try {
     receipt = await sentinelRequest('control', {
       action,
       recoveryToken,
-      confirmation: action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : action === 'uninstall' ? confirmation : undefined,
+      confirmation: action === 'stop-orbis' ? 'SHUT DOWN ORBIS' : action === 'uninstall' || action === 'reset' ? confirmation : undefined,
       force: force || undefined,
+      ...(review && { stops: review.stops }),
+      ...(review && action === 'reset' && { accounts, databaseLost: review.databaseLost }),
+      ...((review?.password || accounts === 'remove') && credentials(data)),
     });
   } catch (error) {
     const { status } = error as { status?: number };
@@ -132,6 +170,8 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
       onLock();
       return 'Unlock Sentinel again.';
     }
+    if (status === 400 && review)
+      return `${action === 'reset' ? 'Reset' : 'Uninstall'} was not confirmed. Check your password and authentication code, then try again.`;
     return (
       sentinelReason(error) ??
       (status === 409 || status === 503
@@ -141,32 +181,42 @@ async function submit(action: Action, data: FormData, recoveryToken: string, onL
   }
   if (receipt?.state !== (action === 'restart' || action === 'shutdown' ? 'restarting' : 'accepted') || typeof receipt.jobId !== 'string')
     throw new Error();
+  if (action !== 'reset' && action !== 'uninstall') return;
+  onWorking(true);
+  const problem = await followTask(receipt.jobId, onStep);
+  if (!problem && action === 'reset') openSetup({ id: receipt.jobId, state: 'resetting' });
+  return problem;
 }
 
 export function SentinelControls({
   overview,
   history,
   services,
-  blocked,
-  suspendBlocked = blocked,
+  dashboard,
+  suspendBlocked,
   recoveryRequired,
-  unavailable = 'Restart Orbis first. This action needs the dashboard.',
   token,
   onLock,
+  onWorking,
+  installation,
+  onInstall,
   onShutdown,
 }: {
+  /** Whether the dashboard can do its own part. Everything else works without it. */
+  dashboard: boolean;
+  onWorking: (working: boolean) => void;
+  installation: Installation;
+  onInstall: (jobId: string) => void;
   onShutdown: (action: 'stop-orbis' | 'shutdown') => void;
   token: string;
   onLock: () => void;
   overview: ReactNode;
   history: ReactNode;
   services: ReactNode;
-  blocked: boolean;
-  suspendBlocked?: boolean;
+  suspendBlocked: boolean;
   recoveryRequired: boolean;
-  unavailable?: string;
 }) {
-  const [selected, select] = useState<Selection>('overview');
+  const [selected, select] = useState<Selection>(() => (window.location.hash === '#versions' ? 'versions' : 'overview'));
   const [sending, setSending] = useState(false);
   const [accepted, setAccepted] = useState<Exclude<Action, 'suspend' | 'stop-orbis' | 'shutdown'>>();
   const [feedback, setFeedback] = useState('');
@@ -188,12 +238,20 @@ export function SentinelControls({
   }, [action]);
   const hostPower = action === 'restart' || action === 'shutdown';
   const force = hostPower && feedback === packagesActive;
-  const actionBlocked =
-    action === 'restart-orbis'
-      ? recoveryRequired
-      : action === 'suspend'
-        ? suspendBlocked
-        : action !== 'stop-orbis' && action !== 'reset-look' && !hostPower && blocked;
+  const actionBlocked = action === 'suspend' ? suspendBlocked : action !== 'stop-orbis' && action !== 'reset-look' && !hostPower && recoveryRequired;
+  const [step, setStep] = useState('');
+  const [refused, setRefused] = useState(false);
+  const ownReset = !dashboard || refused;
+  const reviewed = action === 'uninstall' || (action === 'reset' && ownReset);
+  const review = useQuery({
+    queryKey: ['sentinel-review', action],
+    enabled: reviewed && !actionBlocked && !sending,
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    queryFn: ({ signal }) => sentinelRequest<Review>('control', { action: `review-${action}`, recoveryToken: token }, signal),
+  });
+  const found = reviewed ? review.data : undefined;
   const page = action ? 'overview' : selected;
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -206,11 +264,15 @@ export function SentinelControls({
   }, [action]);
   const nav = useRef<HTMLElement>(null);
   const [resetScope, setResetScope] = useState<'keep' | 'remove' | 'erase' | null>(null);
+  const erases = action === 'reset' && (resetScope === 'erase' || resetScope === 'remove');
   const phrase = action === 'uninstall' ? 'UNINSTALL ORBIS' : action === 'reset' && resetScope ? resetPhrase(resetScope) : null;
   function choose(next: Selection) {
     if (submitted.current || sending) return;
     setFeedback('');
-    if (next !== selected) setResetScope(null);
+    if (next !== selected) {
+      setResetScope(null);
+      setRefused(false);
+    }
     setDelay(next === 'restart' || next === 'shutdown' ? hostPowerDelay : 0);
     select(next);
   }
@@ -248,7 +310,7 @@ export function SentinelControls({
   }, [accepted]);
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!action || delay || actionBlocked || submitted.current) return;
+    if (!action || delay || actionBlocked || (reviewed && !found) || submitted.current) return;
     submitted.current = true;
     setFeedback('');
     setSending(true);
@@ -260,7 +322,16 @@ export function SentinelControls({
       if (field instanceof HTMLInputElement) field.value = '';
     }
     try {
-      const problem = await submit(action, data, token, onLock, force);
+      const problem = await submit({
+        action,
+        data,
+        recoveryToken: token,
+        onLock,
+        force,
+        review: found,
+        onStep: setStep,
+        onWorking,
+      });
       if (!problem) {
         if (action === 'suspend') return openSuspensionScreen();
         if (action === 'stop-orbis' || action === 'shutdown') {
@@ -272,9 +343,21 @@ export function SentinelControls({
         return;
       }
       setFeedback(problem);
-    } catch {
-      setFeedback('Could not confirm the request. Check the server before trying again.');
+    } catch (error) {
+      const { status, message } = error as { status?: number; message?: string };
+      if (action !== 'reset' || found) setFeedback('Could not confirm the request. Check the server before trying again.');
+      else if (status === 400 || status === 429) setFeedback(message ?? '');
+      else if (data.get('accounts') === 'erase') setFeedback(message ?? 'The dashboard does not answer. Restart Orbis, then try again.');
+      else {
+        setRefused(true);
+        setResetScope(null);
+        setFeedback('The dashboard could not start the reset. Sentinel can do it instead. Choose again.');
+      }
+    } finally {
+      onWorking(false);
     }
+    if (found) void review.refetch();
+    setStep('');
     submitted.current = false;
     setSending(false);
   }
@@ -394,7 +477,7 @@ export function SentinelControls({
   );
   return (
     <fieldset className="firmware" aria-label="Recovery console">
-      {sending && action === 'reset' ? <ResetBlackout /> : null}
+      {sending && action === 'reset' && !ownReset ? <ResetBlackout /> : null}
       {navigation}
       <aside className="system-versions" aria-label="Service status">
         {services}
@@ -402,7 +485,7 @@ export function SentinelControls({
       <div className="workspace" key={page} tabIndex={-1} ref={workspace}>
         {page === 'overview' ? (
           <section id="overview" className="dashboard" aria-label="System controls">
-            {actionBlocked && action && recoveryRequired ? null : overview}
+            {actionBlocked && action ? null : overview}
             <section>
               <h2>Orbis power</h2>
               <div className="action-pair dashboard-power">
@@ -431,8 +514,15 @@ export function SentinelControls({
           </section>
         ) : selected === 'versions' ? (
           <>
-            {recoveryRequired ? overview : null}
-            <SentinelVersions token={token} blocked={blocked} onSubmitting={setSending} />
+            {overview}
+            <SentinelVersions
+              token={token}
+              blocked={recoveryRequired}
+              dashboard={dashboard}
+              installation={installation}
+              onSubmitting={setSending}
+              onInstall={onInstall}
+            />
             {history}
           </>
         ) : null}
@@ -451,35 +541,70 @@ export function SentinelControls({
               </h2>
               <p>{actions[action].detail}</p>
               {actionBlocked ? (
-                recoveryRequired ? (
-                  overview
-                ) : (
-                  <output>{unavailable}</output>
-                )
+                (overview ?? <output>Wait until the status of Orbis is known.</output>)
               ) : (
                 <>
-                  {action === 'reset' ? (
+                  {reviewed && !found ? (
+                    review.isError && !review.isFetching ? (
+                      <>
+                        <output>
+                          {sentinelReason(review.error) ??
+                            (action === 'reset' ? 'Sentinel could not check what can be reset.' : 'Sentinel could not check what is running.')}
+                        </output>
+                        <button type="button" onClick={() => void review.refetch()}>
+                          Retry
+                        </button>
+                      </>
+                    ) : (
+                      <output>{action === 'reset' ? 'Checking what can be reset…' : 'Checking what is running…'}</output>
+                    )
+                  ) : null}
+                  {action === 'reset' && found?.databaseLost ? (
+                    <>
+                      <p role="alert">
+                        The database cannot be opened. A reset starts with an empty one. You will lose all accounts, links, added app stores and the
+                        list of installed apps with their settings. Apps keep running and their data stays, but Orbis no longer manages them. The old
+                        database is kept in the data folder of Orbis.
+                      </p>
+                      {found.reason ? <p>{found.reason}</p> : null}
+                    </>
+                  ) : null}
+                  {found?.notes.map((note) => (
+                    <p key={note} role="alert">
+                      {note}
+                    </p>
+                  ))}
+                  {action === 'reset' && found ? (
+                    <>
+                      {found.keep ? <p>{found.keep}</p> : null}
+                      <p>Erase data is only available while the dashboard works, because Sentinel does not know what belongs to each app.</p>
+                    </>
+                  ) : null}
+                  {action === 'reset' && (!ownReset || found) ? (
                     <SentinelSelect
                       label="Reset options"
                       name="accounts"
                       placeholder="Choose a reset option"
                       value={resetScope ?? ''}
+                      disabled={sending}
                       options={[
-                        { value: 'erase', label: 'Erase data' },
-                        { value: 'keep', label: 'Keep all accounts' },
+                        ...(ownReset ? [] : [{ value: 'erase', label: 'Erase data' }]),
+                        ...(found?.keep ? [] : [{ value: 'keep', label: 'Keep all accounts' }]),
                         { value: 'remove', label: 'Remove all accounts' },
                       ]}
                       onValueChange={(value) => setResetScope(value === 'keep' || value === 'remove' || value === 'erase' ? value : null)}
                     />
                   ) : null}
                   {action === 'reset' && resetScope === 'erase' ? (
+                    <p role="alert">
+                      Erase all accounts, settings, Orbis-managed Docker apps and their data. Backups and independent Docker apps stay in place. This
+                      cannot be undone.
+                    </p>
+                  ) : null}
+                  {erases || found?.password ? (
                     <>
-                      <p role="alert">
-                        Erase all accounts, settings, Orbis-managed Docker apps and their data. Backups and independent Docker apps stay in place.
-                        This cannot be undone.
-                      </p>
                       <label>
-                        Current account password
+                        {found?.password ? 'Account password from before the restore' : 'Current account password'}
                         <input type="password" name="password" autoComplete="current-password" required maxLength={1024} />
                       </label>
                       <label>
@@ -488,7 +613,7 @@ export function SentinelControls({
                       </label>
                     </>
                   ) : null}
-                  {phrase ? (
+                  {phrase && (!reviewed || found) ? (
                     <label>
                       Type {phrase} to confirm
                       <input key={phrase} name="confirmation" autoComplete="off" required pattern={phrase} />
@@ -497,6 +622,7 @@ export function SentinelControls({
                 </>
               )}
               {feedback ? <output>{feedback}</output> : null}
+              {sending && resetSteps[step] ? <output>{resetSteps[step]}</output> : null}
               <div className="return-actions">
                 <button type="button" className="quiet" disabled={sending} onClick={cancel}>
                   Cancel
@@ -504,7 +630,7 @@ export function SentinelControls({
                 <button
                   type="submit"
                   className={action === 'shutdown' || action === 'stop-orbis' ? 'power-off' : undefined}
-                  disabled={delay > 0 || actionBlocked || sending || (action === 'reset' && !resetScope)}
+                  disabled={delay > 0 || actionBlocked || sending || (reviewed && !found) || (action === 'reset' && !resetScope)}
                 >
                   {sending
                     ? 'Confirming…'

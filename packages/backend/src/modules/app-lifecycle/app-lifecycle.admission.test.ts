@@ -94,7 +94,7 @@ afterEach(async () => {
 
 it.each(actions)('refuses %s admission before changing status while a durable operation is unfinished', async (action) => {
   jobs.hasUnsettledJob.mockResolvedValue(true);
-  await expect(request(action)).rejects.toThrow('unfinished app operation');
+  await expect(request(action)).rejects.toThrow('is not finished');
   expect(queue.publish).not.toHaveBeenCalled();
   expect(status.transitionTo).not.toHaveBeenCalled();
   expect(repository.updateAppById).not.toHaveBeenCalled();
@@ -103,7 +103,7 @@ it.each(actions)('refuses %s admission before changing status while a durable op
 
 it('checks the operation record again after acquiring the admission lock', async () => {
   jobs.hasUnsettledJob.mockResolvedValueOnce(false).mockResolvedValue(true);
-  await expect(request('uninstall')).rejects.toThrow('unfinished app operation');
+  await expect(request('uninstall')).rejects.toThrow('is not finished');
   expect(queue.publish).not.toHaveBeenCalled();
   expect(mutex.resourceLocks.size).toBe(0);
 });
@@ -114,6 +114,9 @@ it.each([
   ['restart', () => service.restartApp({ appUrn: urn, installation: meant })],
   ['update', () => service.updateApp({ appUrn: urn, performBackup: true, installation: meant })],
   ['uninstall', () => service.uninstallApp({ appUrn: urn, removeBackups: true, installation: meant })],
+  ['reset', () => service.resetApp({ appUrn: urn, installation: meant })],
+  ['restore', () => service.restoreApp({ appUrn: urn, filename: 'saved.tar.gz', installation: meant })],
+  ['save the settings of', () => service.updateAppSettings({ appUrn: urn, form: {}, installation: meant })],
 ])('does not %s an app that was installed again since it was asked for', async (_action, ask) => {
   for (const app of [{ id: 8 }, { createdAt: 6 }]) {
     repository.getAppByUrn.mockImplementation(async () => {
@@ -273,7 +276,7 @@ it.each(['queued', 'running', 'succeeded', 'failed', 'interrupted'] as const)(
     await service.invokeCommand(event, reply);
     expect(reply.mock.calls[0]?.[0]).toMatchObject({ success: false, operationBlocked: true });
     if (recorded === 'queued')
-      expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false, { error: expect.stringContaining('unfinished app operation') });
+      expect(tasks.finish).toHaveBeenCalledExactlyOnceWith(event, false, { error: expect.stringContaining('is not finished') });
     else expect(tasks.finish).not.toHaveBeenCalled();
     expect(factory.createCommand).not.toHaveBeenCalled();
   },

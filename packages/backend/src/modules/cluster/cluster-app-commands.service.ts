@@ -235,6 +235,8 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
       const status = task && ['queued', 'cancelling'].includes(task.status) ? task.status : 'running';
       return { id, known: true, settled: false, status, ...(task?.phase ? { phase: task.phase } : {}) };
     }
+    if (task?.action === 'update' && task.status === 'interrupted' && (await this.lifecycle.unfinishedUpdate(task.appUrn))?.requestId === id)
+      return { id, known: true, settled: false, status: 'interrupted', reason: task.error };
     const status = task?.status === 'failed' || task?.status === 'cancelled' ? task.status : 'interrupted';
     const reason = task ? task.error : 'That server has no record of how this ended. Check the app there.';
     return { id, known: true, settled: true, status, ...(reason ? { reason } : {}) };

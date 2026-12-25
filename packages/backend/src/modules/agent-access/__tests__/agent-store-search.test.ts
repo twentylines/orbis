@@ -47,6 +47,7 @@ it('installs only new apps, from the store that was read', async () => {
     '/app-lifecycle/:urn/install',
     { urn: 'hoarder:runtipi' },
     { port: 8080 },
+    {},
     { requireNew: 'true', repository: 'reviewed:main' },
   );
 });

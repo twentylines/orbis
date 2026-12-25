@@ -7,7 +7,7 @@
 use std::fs::File;
 use std::io::{self, IoSlice, IoSliceMut};
 use std::net::{Ipv4Addr, TcpListener};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -84,8 +84,13 @@ fn message<'a>(data: &'a mut libc::iovec, control: &'a mut [u64; 4]) -> libc::ms
 }
 
 pub fn send(stream: &UnixStream, listener: &TcpListener) -> io::Result<()> {
+    hand_over(stream, ACCEPTED, listener.as_fd())
+}
+
+/// Gives another process something that is open here, together with a few bytes.
+pub fn hand_over(stream: &UnixStream, bytes: &[u8], open: BorrowedFd) -> io::Result<()> {
     let mut control = [0; 4];
-    let mut data = IoSlice::new(ACCEPTED);
+    let mut data = IoSlice::new(bytes);
     let message = message(unsafe { &mut *(&raw mut data).cast() }, &mut control);
     let sent = unsafe {
         let header = libc::CMSG_FIRSTHDR(&message);
@@ -94,10 +99,10 @@ pub fn send(stream: &UnixStream, listener: &TcpListener) -> io::Result<()> {
         (*header).cmsg_len = libc::CMSG_LEN(size_of::<libc::c_int>() as u32) as _;
         libc::CMSG_DATA(header)
             .cast::<libc::c_int>()
-            .write_unaligned(listener.as_raw_fd());
+            .write_unaligned(open.as_raw_fd());
         libc::sendmsg(stream.as_raw_fd(), &message, libc::MSG_NOSIGNAL)
     };
-    if sent == ACCEPTED.len() as isize {
+    if sent == bytes.len() as isize {
         Ok(())
     } else {
         Err(io::Error::last_os_error())
@@ -107,11 +112,15 @@ pub fn send(stream: &UnixStream, listener: &TcpListener) -> io::Result<()> {
 /// Asks the guard for the listener that belongs to the proxy running now.
 pub fn request(guard: &Path) -> io::Result<TcpListener> {
     use std::io::Write;
-    let mut stream = UnixStream::connect(guard)?;
-    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let mut stream = crate::http::connect(guard, std::time::Instant::now() + Duration::from_secs(10))?;
     stream.write_all(b"POST /entrance HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n")?;
-    let (mut control, mut bytes) = ([0; 4], [0; 1024]);
-    let mut data = IoSliceMut::new(&mut bytes);
+    Ok(take_over(&stream, &mut [0; 1024])?.into())
+}
+
+/// Takes what another process hands over.
+pub fn take_over(stream: &UnixStream, bytes: &mut [u8]) -> io::Result<OwnedFd> {
+    let mut control = [0; 4];
+    let mut data = IoSliceMut::new(bytes);
     let mut message = message(unsafe { &mut *(&raw mut data).cast() }, &mut control);
     let count = unsafe { libc::recvmsg(stream.as_raw_fd(), &mut message, libc::MSG_CMSG_CLOEXEC) };
     if count <= 0 {
@@ -121,8 +130,7 @@ pub fn request(guard: &Path) -> io::Result<TcpListener> {
     if header.is_null() || unsafe { (*header).cmsg_type } != libc::SCM_RIGHTS {
         return Err(io::ErrorKind::NotConnected.into());
     }
-    let descriptor = unsafe { OwnedFd::from_raw_fd(libc::CMSG_DATA(header).cast::<libc::c_int>().read_unaligned()) };
-    Ok(descriptor.into())
+    Ok(unsafe { OwnedFd::from_raw_fd(libc::CMSG_DATA(header).cast::<libc::c_int>().read_unaligned()) })
 }
 
 pub fn is_host(name: &str) -> bool {

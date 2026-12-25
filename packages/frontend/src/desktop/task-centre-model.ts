@@ -3,7 +3,7 @@ import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } 
 import { restoreExportStage } from '@/modules/host-transfer/receiver-request-api';
 import { taskLabels, taskStates, taskIsActive } from './tasks';
 import type { SystemActivityRecord } from './system-task-activity';
-import { taskProgressLabel } from './task-progress';
+import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { isLatestFailure } from './task-retry';
 
 export type TaskCentreBucket = 'active' | 'review' | 'recent';
@@ -40,6 +40,7 @@ const systemSources = {
   imports: 'Settings imports',
   restore: 'Settings restore',
   core: 'Orbis updates',
+  data: 'App data',
 };
 const dateValue = (record: TaskCentreRecord) => record.time ?? 0;
 const byTime = (left: TaskCentreRecord, right: TaskCentreRecord) => dateValue(right) - dateValue(left) || left.key.localeCompare(right.key);

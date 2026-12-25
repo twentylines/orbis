@@ -1,0 +1,353 @@
+//! The app data on another disk, without anybody noticing a different path.
+//!
+//! The folder of the apps never moves. The one on the other disk is put over it by a small script that systemd runs before
+//! Docker starts, and that needs nothing of Orbis. Below it is a closed folder: if the disk is not there, no container can
+//! create anything in it, so no app starts empty, whatever else is broken.
+
+use std::ffi::CString;
+use std::fs::{self, File};
+use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::change;
+use crate::files;
+use crate::http::refuse;
+use crate::partial::{MARKER, Mark};
+use crate::systemd::Units;
+use crate::units;
+
+/// The record of the disk and the script that is made from it are one file, so they can never disagree.
+pub const SCRIPT: &str = "app-data.sh";
+/// In the closed folder, for whoever looks into it: where the data really is.
+pub const NOTE: &str = ".orbis-disk-missing";
+
+pub struct Mount {
+    pub place: PathBuf,
+    pub kind: String,
+    source: PathBuf,
+}
+
+/// Every disk that is mounted.
+pub fn mounts() -> io::Result<Vec<Mount>> {
+    let path = |text: &str| PathBuf::from(std::ffi::OsStr::from_bytes(&files::unescape(text, b'\\', 3, 8)));
+    let text = fs::read_to_string("/proc/self/mountinfo")?;
+    let mount = |line: &str| {
+        let (first, last) = line.split_once(" - ")?;
+        let mut last = last.split(' ');
+        Some(Mount {
+            place: path(first.split(' ').nth(4)?),
+            kind: last.next()?.to_owned(),
+            source: path(last.next()?),
+        })
+    };
+    Ok(text.lines().filter_map(mount).collect())
+}
+
+/// The disk that a path is on, or will be.
+pub fn of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
+    let above = mounts.iter().filter(|mount| path.starts_with(&mount.place));
+    // Of several at one place, the last one counts.
+    above.max_by_key(|mount| mount.place.components().count())
+}
+
+/// The number of the disk that a path is on. Not every kind has one.
+pub fn number(path: &Path) -> String {
+    let mounts = mounts().unwrap_or_default();
+    let device = of(&mounts, path).and_then(|mount| mount.source.canonicalize().ok());
+    let mut known = files::items("/dev/disk/by-uuid");
+    let found = known.find(|item| device.is_some() && item.path().canonicalize().ok() == device);
+    found.map_or_else(String::new, |item| item.file_name().to_string_lossy().into_owned())
+}
+
+/// The folder on another disk that is shown at the usual place.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Disk {
+    /// Where every container and Orbis look for the data.
+    pub home: PathBuf,
+    /// The same folder inside its disk, wherever that is mounted.
+    pub inner: PathBuf,
+    #[serde(flatten)]
+    pub mark: Mark,
+}
+
+impl Disk {
+    pub fn new(home: &Path, mark: Mark) -> io::Result<Self> {
+        let mounts = mounts()?;
+        let place = of(&mounts, &mark.path).map_or(Path::new("/"), |mount| &mount.place);
+        let inner = mark.path.strip_prefix(place).unwrap_or(&mark.path);
+        Ok(Self {
+            home: home.to_owned(),
+            inner: Path::new("/").join(inner),
+            mark,
+        })
+    }
+
+    pub fn read(state: &Path) -> io::Result<Option<Self>> {
+        let text = match files::read_trusted(&state.join(SCRIPT), 1 << 20) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            text => String::from_utf8_lossy(&text?).into_owned(),
+        };
+        let record = text.lines().nth(1).and_then(|line| line.strip_prefix("# "));
+        Ok(Some(serde_json::from_str(record.unwrap_or_default())?))
+    }
+
+    /// From here on this is the disk with the app data, also at the next start of the server.
+    pub fn write(&self, state: &Path) -> io::Result<()> {
+        let text = |path: &Path| quoted(&path.to_string_lossy());
+        let script = include_str!("app-data.sh")
+            .replace("{record}", &serde_json::to_string(self)?)
+            .replace("{home}", &text(&self.home))
+            .replace("{path}", &text(&self.mark.path))
+            .replace("{inner}", &text(&self.inner))
+            .replace("{uuid}", &quoted(&self.mark.uuid))
+            .replace("{number}", &self.mark.number.to_string())
+            .replace("{marker}", &quoted(&self.mark.marker));
+        let path = state.join(SCRIPT);
+        files::swap(&path, script.as_bytes(), 0o700)?;
+        files::certain(&path)
+    }
+
+    /// Whether the usual place shows this very folder. A disk that was taken out and put back is another device, and what
+    /// was shown from it before is dead.
+    pub fn is_shown(&self) -> bool {
+        let same = || {
+            let (home, now) = (fs::metadata(&self.home).ok()?, fs::metadata(&self.mark.path).ok()?);
+            Some((home.dev(), home.ino()) == (now.dev(), now.ino()))
+        };
+        self.mark.fits(&files::real(&self.home)) && (!self.mark.is_here() || same() == Some(true))
+    }
+
+    /// Whether the folder is anywhere on this server now.
+    pub fn is_near(&self) -> bool {
+        let inner = self.inner.strip_prefix("/").unwrap_or(&self.inner);
+        self.mark.is_here()
+            || !self.mark.uuid.is_empty()
+                && files::mounts().is_ok_and(|all| all.iter().any(|place| self.mark.fits(&place.join(inner))))
+    }
+
+    fn words(&self) -> String {
+        format!(
+            "The disk with the app data is not there. It belongs at {}. Connect it again, and the apps start by themselves.",
+            self.mark.path.display()
+        )
+    }
+}
+
+fn quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
+/// The disk that should be there and is not.
+pub fn missing(state: &Path) -> Option<Disk> {
+    Disk::read(state).ok().flatten().filter(|disk| !disk.is_shown())
+}
+
+pub fn require(state: &Path) -> io::Result<()> {
+    missing(state).map_or(Ok(()), |disk| Err(refuse(disk.words())))
+}
+
+pub fn told(state: &Path) -> Option<String> {
+    missing(state).map(|disk| disk.words())
+}
+
+pub fn is_mounted(place: &Path) -> io::Result<bool> {
+    #[cfg(test)]
+    if crate::fake::below(place).exists() {
+        return Ok(true);
+    }
+    Ok(files::mounts()?.iter().any(|mount| mount == place))
+}
+
+fn unit() -> Vec<String> {
+    vec![units::DISK.to_owned()]
+}
+
+/// Shows the disk that is written down, with the same unit that does it when the server starts.
+pub fn attach(units: &dyn Units, state: &Path) -> io::Result<()> {
+    let disk = Disk::read(state)?.ok_or(io::ErrorKind::NotFound)?;
+    units.manage("daemon-reload", &[])?;
+    units.manage("restart", &unit())?;
+    if disk.is_shown() {
+        return Ok(());
+    }
+    Err(refuse(disk.words()))
+}
+
+/// Only while nothing uses it.
+pub fn detach(units: &dyn Units, home: &Path) -> io::Result<()> {
+    let _ = units.stop(&unit());
+    while is_mounted(home)? {
+        let place = home.to_string_lossy();
+        crate::systemd::run("umount", &[&place], Duration::from_secs(60))
+            .map_err(|error| refuse(format!("{place} could not be let go: {error}")))?;
+    }
+    Ok(())
+}
+
+/// Puts the unit in place that shows the disk before Docker starts. It waits for that disk for as long as systemd does.
+pub fn enable(units: &dyn Units, state: &Path, path: &Path, folder: &Path) -> io::Result<()> {
+    let mounts: Vec<String> = folder
+        .ancestors()
+        .filter(|path| *path != Path::new("/"))
+        .map(|path| format!("{}.mount", escape(path)))
+        .collect();
+    let text = units::DISK_UNIT
+        .replace("{script}", &state.join(SCRIPT).to_string_lossy())
+        .replace("{mounts}", &mounts.join(" "));
+    files::replace(path, text.as_bytes(), 0o644)?;
+    units.enable(&unit())
+}
+
+/// After this, nothing of it is left and Docker waits for nothing.
+pub fn forget(units: &dyn Units, state: &Path, path: &Path) -> io::Result<()> {
+    change::remove(&state.join(SCRIPT))?;
+    if path.exists() {
+        let _ = units.manage("disable", &unit());
+        change::remove(path)?;
+        let _ = units.manage("daemon-reload", &[]);
+    }
+    Ok(())
+}
+
+/// Makes a folder in which no app can start. Docker cannot create the folder of an app where its store is a file, so this
+/// holds from the first moment, even before [`lock`].
+pub fn close(place: &Path, like: &Path, path: &Path) -> io::Result<()> {
+    let new = unnamed(place);
+    let _ = fs::remove_dir_all(&new);
+    files::directory(&new, 0o755)?;
+    for item in files::items(like) {
+        let is_plain = !item.file_name().to_string_lossy().starts_with('.');
+        if is_plain && fs::metadata(item.path()).is_ok_and(|info| info.is_dir()) {
+            File::create_new(new.join(item.file_name()))?;
+        }
+    }
+    files::replace(&new.join(NOTE), format!("{}\n", path.display()).as_bytes(), 0o644)?;
+    files::rename(&new, place)?;
+    files::certain(place)
+}
+
+/// Where a closed folder is made, so it is complete as soon as it has its name.
+fn unnamed(place: &Path) -> PathBuf {
+    let name = place.file_name().unwrap_or_default().to_string_lossy();
+    place.with_file_name(format!(".orbis-closed-{name}"))
+}
+
+/// Whether this is such a folder and nothing else came into it.
+pub fn is_closed(place: &Path) -> bool {
+    let plain = |item: fs::DirEntry| item.file_type().is_ok_and(|kind| kind.is_file());
+    place.join(NOTE).is_file() && files::items(place).all(plain)
+}
+
+/// Removes a closed folder that is not needed any more.
+pub fn remove_closed(place: &Path) -> io::Result<()> {
+    change::remove(&unnamed(place))?;
+    let empty = place.is_dir() && !place.is_symlink() && files::items(place).next().is_none();
+    if !empty && !is_closed(place) || is_mounted(place)? {
+        return Ok(());
+    }
+    flag(place, false)?;
+    for item in files::items(place) {
+        fs::remove_file(item.path())?;
+    }
+    fs::remove_dir(place)
+}
+
+/// Exchanges two folders on one disk. The usual place is never without one, not even for a moment.
+pub fn exchange(one: &Path, other: &Path) -> io::Result<()> {
+    const EXCHANGE: libc::c_uint = 2;
+    files::point()?;
+    if is_mounted(one)? || is_mounted(other)? {
+        return Err(refuse(format!("{} is still in use.", one.display())));
+    }
+    let [from, to] = [one, other].map(|path| CString::new(path.as_os_str().as_bytes()));
+    let (from, to, here) = (from?, to?, libc::AT_FDCWD);
+    let result = unsafe { libc::syscall(libc::SYS_renameat2, here, from.as_ptr(), here, to.as_ptr(), EXCHANGE) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    files::certain(one)
+}
+
+/// Nothing can be created in it from here on, not by root either, and this is certain when it returns.
+pub fn lock(folder: &Path) -> io::Result<()> {
+    files::point()?;
+    flag(folder, true)?;
+    let test = folder.join(".orbis-test");
+    if !cfg!(test) && File::create_new(&test).is_ok() {
+        let _ = fs::remove_file(&test);
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok(())
+}
+
+pub fn unlock(folder: &Path) -> io::Result<()> {
+    flag(folder, false)
+}
+
+fn flag(folder: &Path, on: bool) -> io::Result<()> {
+    const GET: u64 = 0x8008_6601;
+    const SET: u64 = 0x4008_6602;
+    const IMMUTABLE: libc::c_long = 0x10;
+    // Only root may do this.
+    if cfg!(test) {
+        return Ok(());
+    }
+    let file = File::open(folder)?;
+    let mut flags: libc::c_long = 0;
+    if unsafe { libc::ioctl(file.as_raw_fd(), GET as _, &mut flags) } != 0 {
+        return if on { Err(io::Error::last_os_error()) } else { Ok(()) };
+    }
+    let wanted = if on { flags | IMMUTABLE } else { flags & !IMMUTABLE };
+    if wanted != flags && unsafe { libc::ioctl(file.as_raw_fd(), SET as _, &wanted) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// The two folders that [`can_close`] tries it with.
+pub fn tried(above: &Path) -> [PathBuf; 2] {
+    ["a", "b"].map(|end| above.join(format!(".orbis-check-{end}")))
+}
+
+/// Whether the disk of this folder can close one, and exchange two of them.
+pub fn can_close(above: &Path) -> bool {
+    let [one, other] = tried(above);
+    let works = || -> io::Result<()> {
+        remove_closed(&one)?;
+        remove_closed(&other)?;
+        fs::create_dir(&one)?;
+        fs::create_dir(&other)?;
+        exchange(&one, &other)?;
+        lock(&one)
+    };
+    let result = works();
+    for path in [&one, &other] {
+        let _ = remove_closed(path);
+    }
+    result.is_ok()
+}
+
+/// How systemd names the unit of a mounted path.
+fn escape(path: &Path) -> String {
+    let mut name = String::new();
+    for byte in path.as_os_str().as_bytes().iter().skip(1) {
+        match byte {
+            b'/' => name.push('-'),
+            b'.' if name.is_empty() => name.push_str("\\x2e"),
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b':' | b'_' | b'.' => name.push(char::from(*byte)),
+            _ => name.push_str(&format!("\\x{byte:02x}")),
+        }
+    }
+    name
+}
+
+/// Removes the marker from a folder that is only itself again.
+pub fn unmark(folder: &Path) -> io::Result<()> {
+    change::remove(&folder.join(MARKER))
+}

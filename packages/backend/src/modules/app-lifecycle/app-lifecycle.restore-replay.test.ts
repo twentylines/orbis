@@ -16,6 +16,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AppLifecycleCommandFactory } from './app-lifecycle-command.factory';
 import { AppLifecycleService } from './app-lifecycle.service';
+import { AppJobService } from './services/app-job.service';
 
 describe.each(['restore', 'reset'] as const)('%s request replay protection', (command) => {
   let directory: string;
@@ -63,6 +64,7 @@ describe.each(['restore', 'reset'] as const)('%s request replay protection', (co
     module = await Test.createTestingModule({ providers: [AppLifecycleService] })
       .useMocker((token) => {
         if (token === AppEventsQueue) return queue;
+        if (token === AppJobService) return { hasUnsettledJob: async () => false, cutOff: async () => null };
         if (token === TasksService) return tasks;
         if (token === BackupManager) return backups;
         if (token === DOCKERODE) return docker;

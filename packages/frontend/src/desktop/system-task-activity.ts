@@ -2,12 +2,13 @@ import { orbisName } from './orbis-version';
 import type { SettingsBackupJob } from '@runtipi/common/schemas/settings-backup';
 import type { SettingsBackupImportJob, SettingsBackupRestoreJob } from '@runtipi/common/schemas/settings-backup-import';
 import { coreJobIsActive, validCoreUpdate, type CoreUpdateStatus } from './core-update-state';
+import { appDataMoveActive, appDataMoveStep, type AppDataMove } from './app-data-move';
 import { readDownloadProgress } from './download-progress';
 
 export type SystemActivityBucket = 'active' | 'review' | 'recent';
 export type SystemActivityRecord = {
   key: string;
-  feed: 'drives' | 'exports' | 'imports' | 'restore' | 'core';
+  feed: 'drives' | 'exports' | 'imports' | 'restore' | 'core' | 'data';
   title: string;
   status: string;
   state?: string;
@@ -40,6 +41,7 @@ export function systemActivityRecords(input: {
   restore?: SettingsBackupRestoreJob | null;
   core?: CoreUpdateStatus;
   coreStale?: boolean;
+  move?: AppDataMove | null;
 }) {
   const records: SystemActivityRecord[] = [];
   for (const job of input.exports ?? []) {
@@ -106,6 +108,23 @@ export function systemActivityRecords(input: {
       bucket: job.status === 'running' ? 'active' : job.needsRecovery ? 'review' : 'recent',
       path: backups,
       action: 'View restore',
+    });
+  }
+  if (input.move) {
+    const { move } = input;
+    const active = appDataMoveActive(move);
+    records.push({
+      key: `app-data:${move.id}`,
+      feed: 'data',
+      state: move.state === 'undone' ? 'failed' : move.state,
+      title: 'Move of the app data',
+      status: active ? appDataMoveStep(move) : move.state === 'complete' ? 'App data moved' : 'App data not moved',
+      message: (active ? null : move.reason) ?? `From ${move.from} to ${move.to}`,
+      bucket: active ? 'active' : 'recent',
+      time: (active ? (move.started ?? move.changed) : move.changed) * 1000,
+      ...(active && move.percent !== null ? { completed: move.percent, total: 100 } : {}),
+      path: '/settings?tab=general#setting-appDataPath',
+      action: 'View app data',
     });
   }
   const core = input.core?.job;

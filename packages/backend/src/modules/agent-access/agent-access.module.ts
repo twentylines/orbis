@@ -12,5 +12,6 @@ import { McpService } from './mcp.service';
   imports: [AuthModule, UserModule, DockerModule, I18nModule],
   controllers: [AgentAccessController, McpController],
   providers: [AgentKeysService, McpService],
+  exports: [McpService],
 })
 export class AgentAccessModule {}

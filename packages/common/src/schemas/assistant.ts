@@ -1,0 +1,49 @@
+/** An action waits for the person, and only Orbis itself changes its state. */
+export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'expired' | 'unsure';
+export type AssistantAction = {
+  type: 'action';
+  id: string;
+  title: string;
+  /** What it is about, by name. The address belongs to an app of Orbis, which has a picture. */
+  subject?: { name: string; app?: string };
+  details: { label: string; value: string }[];
+  destructive: boolean;
+  state: AssistantActionState;
+  at: number;
+  /** What Orbis answered, in the words of its tool. */
+  result?: string;
+  /** It only started and goes on as a task. */
+  isTask?: boolean;
+};
+/** Something the assistant made that does nothing until the person approves it where such things are approved. */
+export type AssistantDraft = { type: 'draft'; kind: 'widget'; id: string; name: string; at: number };
+export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction | AssistantDraft;
+export type AssistantMessage = {
+  id: string;
+  role: 'person' | 'assistant';
+  at: number;
+  parts: AssistantPart[];
+  /** Only for answers. */
+  state?: 'running' | 'done' | 'stopped' | 'failed';
+  problem?: string;
+};
+export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };
+export type AssistantConversation = AssistantConversationSummary & { createdAt: number; messages: AssistantMessage[] };
+export type AssistantProgram = {
+  id: string;
+  name: string;
+  company: string;
+  account?: string;
+  /** Found is there, but nobody has chosen it, so it gets nothing. */
+  state: 'ready' | 'found' | 'signed-out' | 'missing' | 'blocked';
+  chosen: boolean;
+  hint: string;
+};
+export type AssistantStatus = {
+  enabled: boolean;
+  /** The one that was used last, if it is still ready. */
+  program: string | null;
+  programs: AssistantProgram[];
+  unavailable?: string;
+};
+export type AssistantLive = { running: boolean; message: AssistantMessage | null };

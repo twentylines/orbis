@@ -78,6 +78,12 @@ function requireOriginals(values: Container[], context: AppUpdateContext, valid:
   }
 }
 export const originalStopped = (values: Container[], context: AppUpdateContext) => requireOriginals(values, context, stopped);
+export class UnhealthyApp extends Error {
+  constructor() {
+    super('Docker reports that the new version is unhealthy.');
+  }
+}
+
 function targetHealthy(values: Container[], context: AppUpdateContext, stageId: string, images: Record<string, string>) {
   const covered = new Set<string>();
   for (const value of values) {
@@ -88,15 +94,11 @@ function targetHealthy(values: Container[], context: AppUpdateContext, stageId: 
       value.Image !== images[service] ||
       value.Config.Labels?.['io.orbis.app-update.stage'] !== stageId ||
       context.originalContainers.some(({ id }) => id === value.Id) ||
-      (!value.finished &&
-        (!value.State.Running ||
-          value.State.Paused ||
-          value.State.Restarting ||
-          value.State.Dead ||
-          value.State.Pid <= 0 ||
-          (value.State.Health && value.State.Health.Status !== 'healthy')))
+      (!value.finished && (!value.State.Running || value.State.Paused || value.State.Restarting || value.State.Dead || value.State.Pid <= 0))
     )
       throw recovery();
+    if (!value.finished && value.State.Health?.Status === 'unhealthy') throw new UnhealthyApp();
+    if (!value.finished && value.State.Health && value.State.Health.Status !== 'healthy') throw recovery();
     covered.add(service);
   }
   if (values.every(({ finished }) => finished) || !sameJson([...covered].sort(), Object.keys(images).sort())) throw recovery();
@@ -112,6 +114,32 @@ export async function verifyAppUpdateRuntime(
   const current = await currentContainers(docker, appUrn);
   if (context.updateStatus === 'running') targetHealthy(current, context, stageId, images);
   else originalStopped(current, context);
+}
+
+export async function targetNeverStarted(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
+  if (!context.originalContainers.length) return false;
+  originalStopped(await currentContainers(docker, appUrn), context);
+  return true;
+}
+
+/** Whether a part of the target ended, keeps restarting or was never started. One that runs but is not healthy may only need more time. */
+export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext, images: Record<string, string>, stage: string) {
+  const current = await currentContainers(docker, appUrn);
+  const targets = current.filter(({ Id }) => !context.originalContainers.some(({ id }) => id === Id));
+  if (
+    targets.some(
+      ({ Config, Image, State }) =>
+        Config.Labels?.['io.orbis.app-update.stage'] !== stage ||
+        images[Config.Labels?.['com.docker.compose.service'] ?? ''] !== Image ||
+        (State.Running && State.Health?.Status !== undefined && State.Health.Status !== 'healthy'),
+    )
+  )
+    return false;
+  const services = new Set(targets.map(({ Config }) => Config.Labels?.['com.docker.compose.service']));
+  return (
+    Object.keys(images).some((service) => !services.has(service)) ||
+    targets.some(({ State }) => State.Restarting || State.Dead || (!State.Running && !(State.Status === 'exited' && State.ExitCode === 0)))
+  );
 }
 
 /** Only preparation before checkpoint capture may finish stopping the original saved deployment. */

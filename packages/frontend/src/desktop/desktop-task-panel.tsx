@@ -29,6 +29,7 @@ import { activityIsHidden, canDismissActivity, completedActivity } from './task-
 import { useTaskCentreVisibility } from './use-task-centre-visibility';
 import './desktop-task-panel.css';
 import { TaskTryAgain } from './task-try-again';
+import { UnfinishedUpdateActions } from '@/modules/app/components/unfinished-update/unfinished-update';
 import { AppJobCancel } from '@/modules/app/components/app-job-progress/app-job-progress';
 
 type TaskPanelProps = {
@@ -210,7 +211,7 @@ export function TaskDetails({
       {progress ? (
         <progress part="progress" aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
       ) : null}
-      {record.system?.feed !== 'drives' && record.progress && record.progress.completed > 0 ? (
+      {!['drives', 'data'].includes(record.system?.feed ?? '') && record.progress && record.progress.completed > 0 ? (
         <p className="task-centre-detail-bytes">
           {formatBackupBytes(record.progress.completed)}
           {record.progress.total && record.progress.total >= record.progress.completed
@@ -256,6 +257,9 @@ export function TaskDetails({
       </dl>
       <div className="task-centre-detail-actions">
         {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
+        {record.task?.action === 'update' && record.task.status === 'interrupted' && !record.task.server ? (
+          <UnfinishedUpdateActions key={record.task.id} appUrn={record.task.appUrn} name={record.source} requestId={record.task.id} />
+        ) : null}
         {record.task && record.task.cancellable !== undefined && ['backup', 'update', 'install'].includes(record.task.action) ? (
           <AppJobCancel
             key={`${owner}:${record.task.id}`}

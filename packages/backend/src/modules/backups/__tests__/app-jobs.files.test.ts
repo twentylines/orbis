@@ -1,3 +1,4 @@
+import { AppStateHandler } from '@/modules/app-lifecycle/handlers/app-state.handler';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -431,18 +432,20 @@ it.each([
   ['delivered again', 'sealed'],
   ['lost by the queue', 'running'],
   ['lost by the queue', 'sealed'],
-] as const)('frees the app of a backup that a crash cut off, %s while %s', async (how, state) => {
+] as const)('holds the app of a backup that a crash cut off only until it is settled, %s while %s', async (how, state) => {
   const data = event('backup');
   await admit(data);
   const context = await begin(data);
   if (state === 'sealed') await context.seal();
-  const renewedTasks = new TasksService(config, mock<LoggerService>());
-  const renewed = new AppJobService(config, repository, renewedTasks);
+  const renewed = new AppJobService(config, repository, new TasksService(config, mock<LoggerService>()));
   expect(await renewed.hasUnsettledJob(urn)).toBe(true);
-  if (how === 'delivered again') expect((await renewed.begin(data, true)).result).toMatchObject({ success: false, statePreserved: true });
+  if (how === 'delivered again') expect((await renewed.begin(data, true)).result).toMatchObject({ success: false });
   else await renewed.release(new Set());
-  expect((await renewedTasks.read()).tasks[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('The backup did not finish') });
-  expect(await renewed.hasUnsettledJob(urn)).toBe(false);
+  const cut = await renewed.cutOff(urn);
+  expect(cut?.state).toBe('interrupted');
+  expect(await renewed.hasUnsettledJob(urn, true)).toBe(false);
+  if (!cut) return;
+  await renewed.settle(cut, false, { error: 'The backup did not finish.' });
   app = { ...app, status: 'running' };
   await renewed.admit(event('backup'), app);
 });
@@ -736,10 +739,13 @@ it.each([
     await fs.unlink(retained);
     return { success: true, message: 'Removed fixture' };
   });
+  const stateHandler = mock<AppStateHandler>();
+  stateHandler.restore.mockResolvedValue({ requestId: randomUUID(), finished: Promise.resolve() });
   const factory = mock<AppLifecycleCommandFactory>();
   factory.createCommand.mockReturnValue({ execute } as never);
   const module = await Test.createTestingModule({ providers: [AppLifecycleService] })
     .useMocker((token) => {
+      if (token === AppStateHandler) return stateHandler;
       if (token === AppJobService) return restarted;
       if (token === AppLifecycleCommandFactory) return factory;
       if (token === APP_ASYNC_MUTEX) return new AsyncMutex();
@@ -753,15 +759,18 @@ it.each([
   const service = module.get(AppLifecycleService);
   for (const request of [
     () => service.startApp({ appUrn: urn }),
-    () => service.stopApp({ appUrn: urn }),
     () => service.restartApp({ appUrn: urn }),
     () => service.resetApp({ appUrn: urn }),
-    ...(state === 'queued' ? [() => service.uninstallApp({ appUrn: urn, removeBackups: true })] : []),
-    () => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' }),
+    ...(state === 'queued' ? [() => service.stopApp({ appUrn: urn }), () => service.uninstallApp({ appUrn: urn, removeBackups: true })] : []),
+    ...(state === 'queued' ? [() => service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' })] : []),
     () => service.updateApp({ appUrn: urn, performBackup: false }),
     () => service.backupApp({ appUrn: urn }),
   ])
-    await expect(request()).rejects.toThrow('unfinished app operation');
+    await expect(request()).rejects.toThrow('is not finished');
+  if (state === 'interrupted') {
+    await service.restoreApp({ appUrn: urn, filename: 'retained-backup.tar.gz' });
+    expect(stateHandler.restore).toHaveBeenCalledWith(urn, 'retained-backup.tar.gz');
+  }
   const delayed = appEventSchema.assert({
     command: state === 'queued' ? 'uninstall' : 'start',
     appUrn: urn,

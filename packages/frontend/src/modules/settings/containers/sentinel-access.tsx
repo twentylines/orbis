@@ -1,6 +1,6 @@
 import { IconFingerprint, IconLock } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { isSha256 } from '@/lib/identifiers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 
@@ -62,11 +62,13 @@ async function askPasskey(challenge: string, signal: AbortSignal) {
   };
 }
 
-export function SentinelUnlock({ onUnlock }: { onUnlock: (value: RecoveryGrant) => void }) {
+/** `unreachable` is shown instead while Sentinel does not answer. */
+export function SentinelUnlock({ onUnlock, unreachable }: { onUnlock: (value: RecoveryGrant) => void; unreachable?: ReactNode }) {
   const requirements = useQuery({
     queryKey: ['sentinel-unlock'],
     queryFn: ({ signal }) => sentinelRequest<{ requiresTotp: boolean }>('unlock', undefined, signal),
     retry: false,
+    refetchInterval: ({ state }) => (state.error ? 5000 : false),
     gcTime: 0,
   });
   const passkeys = useQuery({
@@ -136,6 +138,7 @@ export function SentinelUnlock({ onUnlock }: { onUnlock: (value: RecoveryGrant) 
       return { passkey };
     });
   }
+  if (requirements.isError && unreachable) return unreachable;
   return (
     <div className="unlock-stage">
       <form className="unlock-panel" onSubmit={unlock}>

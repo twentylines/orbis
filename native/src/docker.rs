@@ -3,7 +3,7 @@ use std::fs::File;
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -20,6 +20,8 @@ const PORT_WAIT: usize = if cfg!(test) { 2 } else { 20 };
 
 pub struct Docker {
     socket: PathBuf,
+    /// Nothing waits for an answer after this.
+    until: Option<Instant>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -92,7 +94,18 @@ pub fn found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 
 impl Docker {
     pub fn at(socket: impl Into<PathBuf>) -> Self {
-        Self { socket: socket.into() }
+        Self {
+            socket: socket.into(),
+            until: None,
+        }
+    }
+
+    /// For whoever would rather know nothing than wait longer than this in all for a Docker that hangs.
+    pub fn within(&self, patience: Duration) -> Self {
+        Self {
+            socket: self.socket.clone(),
+            until: Some(Instant::now() + patience),
+        }
     }
 
     pub fn socket(&self) -> &Path {
@@ -116,6 +129,8 @@ impl Docker {
         if method != "GET" {
             files::point()?;
         }
+        let left = self.until.map(|until| until.saturating_duration_since(Instant::now()));
+        let timeout = left.map_or(timeout, |left| timeout.min(left));
         let reply = http::call(&self.socket, method, target, &[], body, LIST_LIMIT, timeout).map_err(|error| {
             // A missing socket must never look like a missing container.
             let kind = match error.kind() {
@@ -306,6 +321,11 @@ impl Docker {
 
     /// Runs a program inside a container. If it fails, its own words are the error.
     pub fn execute(&self, id: &str, command: &[&str], environment: &[String], limit: Duration) -> io::Result<()> {
+        self.output(id, command, environment, limit).map(drop)
+    }
+
+    /// The same for what the program says.
+    pub fn output(&self, id: &str, command: &[&str], environment: &[String], limit: Duration) -> io::Result<String> {
         let quick = Duration::from_secs(30);
         let body =
             json!({ "Cmd": command, "Env": environment, "AttachStdout": true, "AttachStderr": true, "Tty": true });
@@ -319,7 +339,7 @@ impl Docker {
         let said = self.send("POST", &format!("/exec/{job}/start"), Some(&body), limit)?;
         let result = self.get(&format!("/exec/{job}/json"), 30)?;
         if result["ExitCode"] == 0 {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&said.body).into_owned());
         }
         let last = crate::command::last_words(&said.body);
         Err(refuse(if last.is_empty() {
@@ -419,7 +439,7 @@ impl Docker {
     }
 
     /// The newest lines a container wrote, to say why it does not work.
-    fn last_words(&self, id: &str) -> String {
+    pub fn last_words(&self, id: &str) -> String {
         let target = format!("/containers/{id}/logs?stdout=1&stderr=1&tail=60");
         let body = self
             .send("GET", &target, None, Duration::from_secs(5))

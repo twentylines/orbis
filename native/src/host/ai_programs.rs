@@ -14,6 +14,7 @@ pub const FOLDERS: [&str; 3] = ["/usr/local/bin", "/usr/bin", "/home/linuxbrew/.
 pub struct Account {
     pub name: String,
     pub id: u32,
+    pub group: u32,
     pub home: PathBuf,
 }
 
@@ -23,15 +24,16 @@ pub fn accounts(list: &Path) -> Vec<Account> {
     text.lines()
         .filter_map(|line| {
             let parts: Vec<&str> = line.split(':').collect();
-            let [name, _, id, _, _, home, ..] = parts[..] else {
+            let [name, _, id, group, _, home, ..] = parts[..] else {
                 return None;
             };
-            let id = id.parse().ok()?;
+            let (id, group) = (id.parse().ok()?, group.parse().ok()?);
             let home = fs::canonicalize(home).ok()?;
             let person = (1000..60_000).contains(&id) && home.is_dir() && home != Path::new("/");
             (person && plain(name) && plain_path(&home)).then(|| Account {
                 name: name.to_owned(),
                 id,
+                group,
                 home,
             })
         })
@@ -39,7 +41,7 @@ pub fn accounts(list: &Path) -> Vec<Account> {
 }
 
 /// systemd reads some other letters as something else.
-pub fn plain(text: &str) -> bool {
+fn plain(text: &str) -> bool {
     !text.is_empty()
         && text
             .bytes()
@@ -50,7 +52,7 @@ pub fn plain_path(path: &Path) -> bool {
     path.to_str().is_some_and(plain)
 }
 
-fn children(path: &Path) -> Vec<PathBuf> {
+pub fn children(path: &Path) -> Vec<PathBuf> {
     files::items(path).map(|entry| entry.path()).collect()
 }
 
@@ -112,6 +114,7 @@ mod tests {
         let account = Account {
             name: "anna".to_owned(),
             id: unsafe { libc::geteuid() },
+            group: unsafe { libc::getegid() },
             home: home.clone(),
         };
         let place = |path: &str, mode: u32, text: &[u8]| {

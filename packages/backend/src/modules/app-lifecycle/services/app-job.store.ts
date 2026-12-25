@@ -15,6 +15,8 @@ const jobRecordSchema = type({
   appId: 'number.integer > 0',
   appCreatedAt: 'number.integer >= 0',
   appVersion: 'number.integer >= 0',
+  'activeContainers?': type({ id: 'string', paused: 'boolean' }).array(),
+  'reason?': 'string',
   previousStatus: "'running' | 'stopped'",
   inputSha256: '/^[a-f0-9]{64}$/',
   state: "'queued' | 'running' | 'cancel-requested' | 'sealed' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted'",
@@ -112,7 +114,7 @@ export class AppJobStore {
   }
   private async readFile(directory: string, filename: string): Promise<AppJobRecord | null> {
     const parent = await fs.lstat(directory);
-    const file = await readPrivateFile(filename, { maximum: 8192, exact: true, fail: jobStoreError }).catch(absent);
+    const file = await readPrivateFile(filename, { maximum: 64 * 1024, exact: true, fail: jobStoreError }).catch(absent);
     if (!file) return null;
     if (identity(await fs.lstat(directory)) !== identity(parent)) throw jobStoreError();
     return jobRecordSchema.assert(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)));

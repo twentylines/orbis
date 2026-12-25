@@ -131,12 +131,14 @@ export class ClusterInstallService {
   async context(params: Record<string, unknown>) {
     const { urn, info, source, repository } = await this.resolve(params);
     const settings = this.config.get('userSettings');
+    const app = await this.apps.getAppByUrn(urn);
     return {
       info,
       source,
       repository,
       sources: await this.marketplace.getAppSources(urn),
-      installed: !!(await this.apps.getAppByUrn(urn)),
+      installed: !!app,
+      status: app?.status,
       settings: {
         guestDashboard: settings.guestDashboard,
         localDomain: settings.localDomain,

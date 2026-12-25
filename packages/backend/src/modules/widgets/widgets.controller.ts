@@ -36,8 +36,10 @@ import { WidgetPlacesService } from './widget-places.service';
 import { WidgetSourcesService } from './widget-sources.service';
 import { WidgetApproverGuard, WidgetAuthorGuard } from './widgets.guard';
 
-const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string' }).onUndeclaredKey('reject');
-const approval = type({ digest: /^[a-f0-9]{64}$/, 'app?': 'string <= 200', 'secret?': 'string <= 2000' }).onUndeclaredKey('reject');
+const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string', 'onlyNew?': 'boolean' }).onUndeclaredKey('reject');
+const approval = type({ digest: /^[a-f0-9]{64}$/, 'app?': 'string <= 200', 'place?': 'string <= 200', 'secret?': 'string <= 2000' }).onUndeclaredKey(
+  'reject',
+);
 /** A folder is sent as one form field per file, named after its path. That also carries pictures. */
 const folder = AnyFilesInterceptor({
   limits: { fileSize: widgetFolderLimits.bytes, files: widgetFolderLimits.files, parts: widgetFolderLimits.files, fields: 0, fieldNameSize: 200 },
@@ -137,7 +139,8 @@ export class WidgetsController {
   @UseInterceptors(folder)
   async saveDraft(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     const replaces = isRecord(body) && typeof body.replaces === 'string' ? body.replaces : undefined;
-    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces);
+    const onlyNew = isRecord(body) && body.onlyNew === true;
+    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces, onlyNew);
   }
 
   @Get('drafts/:id')
@@ -173,8 +176,8 @@ export class WidgetsController {
 
   @Get('own/:id/data')
   @Header('Cache-Control', 'private, no-store')
-  async ownData(@Param('id') id: string) {
-    return { reading: await this.own.read(id) };
+  async ownData(@Param('id') id: string, @Query('approval') approval?: string) {
+    return { reading: await this.own.read(id, approval) };
   }
 
   @Get('own/:id/files')

@@ -2151,6 +2151,74 @@
         ]
       }
     },
+    "/api/app-lifecycle/{urn}/unfinished-update": {
+      "get": {
+        "operationId": "appLifecycleGetUnfinishedUpdate",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnfinishedUpdateDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      },
+      "post": {
+        "operationId": "appLifecycleFinishUpdate",
+        "parameters": [
+          {
+            "name": "urn",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishUpdateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "default": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LifecycleRequestDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "AppLifecycle"
+        ]
+      }
+    },
     "/api/app-lifecycle/{urn}/update-config": {
       "patch": {
         "operationId": "updateAppSettings",
@@ -3207,76 +3275,6 @@
         ]
       }
     },
-    "/api/host-updates/versions": {
-      "get": {
-        "operationId": "hostUpdatesVersions",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HostUpdates"
-        ]
-      }
-    },
-    "/api/host-updates/versions/plan": {
-      "post": {
-        "operationId": "hostUpdatesVersionPlan",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HostUpdates"
-        ]
-      }
-    },
-    "/api/host-updates/versions/apply": {
-      "post": {
-        "operationId": "hostUpdatesVersionApply",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HostUpdates"
-        ]
-      }
-    },
-    "/api/host-updates/downgrade/plan": {
-      "post": {
-        "operationId": "hostUpdatesDowngradePlan",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HostUpdates"
-        ]
-      }
-    },
-    "/api/host-updates/downgrade/apply": {
-      "post": {
-        "operationId": "hostUpdatesDowngradeApply",
-        "parameters": [],
-        "responses": {
-          "202": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "HostUpdates"
-        ]
-      }
-    },
     "/api/host-updates/release-compatibility": {
       "get": {
         "operationId": "hostUpdatesReleaseCompatibility",
@@ -3390,6 +3388,104 @@
     "/api/host-updates/drives/test": {
       "post": {
         "operationId": "hostUpdatesDriveTest",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data": {
+      "get": {
+        "operationId": "hostUpdatesAppData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/check": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/move": {
+      "post": {
+        "operationId": "hostUpdatesAppDataMove",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/cancel": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCancel",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/old/remove": {
+      "post": {
+        "operationId": "hostUpdatesAppDataRemoveOld",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/go-on": {
+      "post": {
+        "operationId": "hostUpdatesAppDataGoOn",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/settle": {
+      "post": {
+        "operationId": "hostUpdatesAppDataSettle",
         "parameters": [],
         "responses": {
           "202": {
@@ -9218,6 +9314,149 @@
         },
         "required": [
           "performBackup"
+        ]
+      },
+      "UnfinishedUpdateDto": {
+        "type": "object",
+        "properties": {
+          "unfinished": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "back": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "keepsVolumes": {
+                            "type": "boolean"
+                          },
+                          "snapshot": {
+                            "type": "string"
+                          },
+                          "withData": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "keepsVolumes",
+                          "withData"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "error": {
+                    "type": "string"
+                  },
+                  "keep": {
+                    "type": "boolean"
+                  },
+                  "requestId": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "description": "a UUID",
+                        "format": "uuid",
+                        "pattern": "[\\da-f]{8}-[\\da-f]{4}-[1-8][\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}"
+                      },
+                      {
+                        "const": "00000000-0000-0000-0000-000000000000",
+                        "description": "a UUID",
+                        "format": "uuid"
+                      },
+                      {
+                        "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                        "description": "a UUID",
+                        "format": "uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "back",
+                  "keep",
+                  "requestId"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "unfinished"
+        ]
+      },
+      "FinishUpdateBody": {
+        "type": "object",
+        "properties": {
+          "back": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "keepsVolumes": {
+                    "type": "boolean"
+                  },
+                  "snapshot": {
+                    "type": "string"
+                  },
+                  "withData": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "keepsVolumes",
+                  "withData"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "choice": {
+            "type": "string",
+            "enum": [
+              "back",
+              "keep"
+            ]
+          },
+          "requestId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "a UUID",
+                "format": "uuid",
+                "pattern": "[\\da-f]{8}-[\\da-f]{4}-[1-8][\\da-f]{3}-[89ab][\\da-f]{3}-[\\da-f]{12}"
+              },
+              {
+                "const": "00000000-0000-0000-0000-000000000000",
+                "description": "a UUID",
+                "format": "uuid"
+              },
+              {
+                "const": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                "description": "a UUID",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "choice",
+          "requestId"
         ]
       },
       "LinksDto": {
