@@ -64,6 +64,16 @@ impl Target {
         }
         origin
     }
+    fn valid_source(&self) -> bool {
+        let (scheme, default) = if self.secure { ("https", 443) } else { ("http", 80) };
+        let port = if self.port == default {
+            String::new()
+        } else {
+            format!(":{}", self.port)
+        };
+        self.source == format!("{scheme}://{}{port}", self.ip)
+            || self.source == format!("{scheme}://{}{port}", self.hostname)
+    }
     fn available(&self, docker: &Docker) -> io::Result<bool> {
         let info = docker.inspect(&self.container)?;
         Ok(info["Id"] == self.container
@@ -106,7 +116,16 @@ struct Permit {
     until: Instant,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Mode {
+    #[default]
+    Window,
+    PublishedHttps,
+    Published,
+}
+
 struct Door {
+    mode: Mutex<Mode>,
     target: Target,
     port: u16,
     tls: Option<Arc<rustls::ServerConfig>>,
@@ -118,6 +137,27 @@ impl Door {
     }
     fn cookie(&self) -> String {
         format!("orbis-window-{}", self.port)
+    }
+    fn probe(&self, mut check: impl FnMut(Mode) -> io::Result<Head>) -> io::Result<&'static str> {
+        let current = *locked(&self.mode);
+        let mut status = probe_status(&check(current)?);
+        if !matches!(status, "403 Forbidden" | "421 Misdirected Request") {
+            return Ok(status);
+        }
+        for mode in [Mode::Window, Mode::PublishedHttps, Mode::Published] {
+            if mode == current || (mode == Mode::PublishedHttps && (!self.target.https || self.target.secure)) {
+                continue;
+            }
+            status = probe_status(&check(mode)?);
+            if status == "204 No Content" {
+                *locked(&self.mode) = mode;
+                break;
+            }
+            if !matches!(status, "403 Forbidden" | "421 Misdirected Request") {
+                break;
+            }
+        }
+        Ok(status)
     }
     fn issue(&self, key: String) -> io::Result<Value> {
         let ticket = secret()?;
@@ -197,6 +237,7 @@ impl Windows {
                 .hostname
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+            || !target.valid_source()
             || !target.path.starts_with('/')
             || target.path.starts_with("//")
             || target.path.bytes().any(|b| !b.is_ascii_graphic() || b == b'\\')
@@ -266,6 +307,7 @@ impl Windows {
             port,
             tls,
             permits: Mutex::default(),
+            mode: Mutex::default(),
         });
         let result = door.issue(key.to_owned())?;
         let own = self.clone();
@@ -474,24 +516,32 @@ impl Windows {
         head.drop(&["x-forwarded-proto"]);
         head.add("X-Forwarded-Proto", target.scheme().as_bytes());
         asked.frame = Some(parent);
-        asked.local = Some(Local {
+        let local = Local {
             remaining: length - rest.len() as u64,
             source: target.source.clone(),
             origin,
             ip: target.ip,
             port: target.port,
-        });
+        };
         if probe {
-            let status = (|| -> io::Result<&str> {
-                let mut app = App::connect(&way, &self.tls)?;
-                app.write_all(&head.bytes())?;
-                let (answer, _) = read_head(&mut app)?;
-                Ok(probe_status(&answer))
-            })()
-            .unwrap_or("502 Bad Gateway");
+            let status = door
+                .probe(|mode| {
+                    let mut trial = Head {
+                        first: head.first.clone(),
+                        lines: head.lines.clone(),
+                    };
+                    local.request(&mut trial, mode);
+                    let mut app = App::connect(&way, &self.tls)?;
+                    app.write_all(&trial.bytes())?;
+                    let (answer, _) = read_head(&mut app)?;
+                    Ok(answer)
+                })
+                .unwrap_or("502 Bad Gateway");
             reply(browser, status, &cors)?;
             return Ok(true);
         }
+        local.request(&mut head, *locked(&door.mode));
+        asked.local = Some(local);
         let mut app = App::connect(&way, &self.tls)?;
         watch(app.socket());
         let first = [head.bytes(), rest].concat();
@@ -577,24 +627,76 @@ pub(super) struct Local {
 }
 
 impl Local {
-    pub fn redirect(&self, line: Vec<u8>) -> Vec<u8> {
-        if is(&line, "location") {
-            let host = self.origin.split_once("://").unwrap().1;
-            let name = host.split_once(':').unwrap().0;
-            let scheme = self.source.split_once("://").unwrap().0;
-            for base in [
-                self.source.clone(),
-                format!("{scheme}://{}:{}", self.ip, self.port),
-                format!("{scheme}://{name}:{}", self.port),
-                format!("//{name}:{}", self.port),
-                format!("http://{host}"),
-            ] {
-                if let Some(rest) = value(&line).strip_prefix(base.as_bytes())
-                    && matches!(rest.first(), None | Some(b'/' | b'?' | b'#'))
-                {
-                    return [b"Location: ", self.origin.as_bytes(), rest].concat();
-                }
+    fn request(&self, head: &mut Head, mode: Mode) {
+        if mode == Mode::Window {
+            return;
+        }
+        head.lines.retain(|l| !starts(name(l), "x-forwarded-"));
+        head.drop(&["host", "forwarded", "x-real-ip"]);
+        head.add("Host", self.source.split_once("://").unwrap().1.as_bytes());
+        if mode == Mode::PublishedHttps {
+            head.add("X-Forwarded-Proto", b"https");
+        }
+        head.lines.retain_mut(|line| {
+            if is(line, "origin") || is(line, "referer") {
+                let Some(rest) = value(line).strip_prefix(self.origin.as_bytes()) else {
+                    return false;
+                };
+                *line = [name(line), b": ", self.source.as_bytes(), rest].concat();
             }
+            true
+        });
+    }
+
+    pub fn redirect(&self, line: Vec<u8>) -> Vec<u8> {
+        let mut url = value(&line);
+        let mut quoted = false;
+        if is(&line, "refresh") {
+            let Some(separator) = url.iter().position(|b| *b == b';') else {
+                return line;
+            };
+            url = url[separator + 1..].trim_ascii_start();
+            if starts(url, "url") {
+                let Some(after) = url[3..].trim_ascii_start().strip_prefix(b"=") else {
+                    return line;
+                };
+                url = after.trim_ascii_start();
+            }
+            if matches!(url.first(), Some(b'\'' | b'"')) {
+                quoted = url.len() > 1 && url.first() == url.last();
+                url = &url[1..];
+            }
+        } else if !is(&line, "location") && !is(&line, "content-location") {
+            return line;
+        }
+        let offset = line.trim_ascii_end().len() - url.len();
+        let host = self.origin.split_once("://").unwrap().1;
+        let name = host.split_once(':').unwrap().0;
+        let source = self.source.split_once("://").unwrap().1;
+        let authority = if starts(url, "http://") {
+            &url[7..]
+        } else if starts(url, "https://") {
+            &url[8..]
+        } else if let Some(rest) = url.strip_prefix(b"//") {
+            rest
+        } else {
+            return line;
+        };
+        let end = authority
+            .iter()
+            .position(|b| b"/?#".contains(b))
+            .unwrap_or(authority.len() - usize::from(quoted));
+        let address = &authority[..end];
+        if [
+            host,
+            source,
+            &format!("{}:{}", self.ip, self.port),
+            &format!("{name}:{}", self.port),
+        ]
+        .iter()
+        .any(|candidate| address.eq_ignore_ascii_case(candidate.as_bytes()))
+        {
+            return [&line[..offset], self.origin.as_bytes(), &authority[end..]].concat();
         }
         line
     }
@@ -605,12 +707,176 @@ mod tests {
     use super::*;
     use crate::fake::{Fake, Folder};
     use std::thread;
+    #[test]
+    fn retry_only_a_refused_address_and_remember_only_an_accepted_mode() {
+        let mut door = door(21001, 8080);
+        door.target.https = true;
+        let run = |codes: &[u16], expected: &[Mode], result: &str| {
+            let mut seen = Vec::new();
+            let status = door
+                .probe(|mode| {
+                    let code = codes[seen.len()];
+                    seen.push(mode);
+                    Head::parse(format!("HTTP/1.1 {code} Response\r\n\r\n").as_bytes())
+                })
+                .unwrap();
+            assert!(status.starts_with(result));
+            assert_eq!(seen, expected);
+        };
+        use Mode::*;
+        run(&[200], &[Window], "204");
+        run(&[500], &[Window], "502");
+        run(&[403, 403, 401], &[Window, PublishedHttps, Published], "403");
+        run(&[400, 302], &[Window, PublishedHttps], "204");
+        run(&[200], &[PublishedHttps], "204");
+        run(&[400, 421, 200], &[PublishedHttps, Window, Published], "204");
+        run(&[200], &[Published], "204");
+        run(&[400, 200], &[Published, Window], "204");
+    }
+
+    #[test]
+    fn translate_only_the_published_authority_in_redirects_and_refresh() {
+        let local = Local {
+            remaining: 0,
+            source: "http://10.1.2.3:8080".into(),
+            origin: "https://home.lan:21000".into(),
+            ip: "10.1.2.3".parse().unwrap(),
+            port: 8080,
+        };
+        for (line, expected) in [
+            (
+                "Location: http://10.1.2.3:8080/login",
+                "Location: https://home.lan:21000/login",
+            ),
+            (
+                "Content-Location: //10.1.2.3:8080/a",
+                "Content-Location: https://home.lan:21000/a",
+            ),
+            (
+                "Location: HTTPS://10.1.2.3:8080?b",
+                "Location: https://home.lan:21000?b",
+            ),
+            (
+                "Refresh: 5; Url = 'http://10.1.2.3:8080/start?q=x'",
+                "Refresh: 5; Url = 'https://home.lan:21000/start?q=x'",
+            ),
+            (
+                "Refresh: 0;url=//home.lan:8080#p",
+                "Refresh: 0;url=https://home.lan:21000#p",
+            ),
+        ] {
+            assert_eq!(local.redirect(line.as_bytes().to_vec()), expected.as_bytes());
+        }
+        for untouched in [
+            "Location: http://10.1.2.3:8080@outside.test/",
+            "Refresh: 0;url=https://other.test/?http://10.1.2.3:8080",
+            "Location: /login",
+            "Location: http://10.1.2.3:80801/",
+            "Link: http://10.1.2.3:8080/",
+        ] {
+            assert_eq!(local.redirect(untouched.as_bytes().to_vec()), untouched.as_bytes());
+        }
+    }
+
+    #[test]
+    fn tab_mode_preserves_the_login_origin_for_websockets_and_drops_proxy_identity() {
+        let root = Folder::new("window-fallback");
+        let app = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = app.local_addr().unwrap().port();
+        let core = TcpListener::bind("127.93.52.175:3000").unwrap();
+        let (_fake, windows) = fixture(&root, port, "127.93.52.175");
+        let entrance = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = entrance.local_addr().unwrap();
+        let door = Arc::new(door(at.port(), port));
+        let ticket = door.issue(secret().unwrap()).unwrap()["ticket"].text().to_string();
+        let (token, _) = door.redeem(&ticket, at.ip()).unwrap();
+        let gate = format!("{}={token}", door.cookie());
+        thread::spawn(move || windows.listen(entrance, door));
+        let check = thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = core.accept().unwrap();
+                read_head(&mut stream).unwrap();
+                write!(stream, "HTTP/1.1 204 OK\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let upstream = thread::spawn(move || {
+            let receive = || {
+                let (mut stream, _) = app.accept().unwrap();
+                let (head, _) = read_head(&mut stream).unwrap();
+                (stream, head)
+            };
+            let (mut first, head) = receive();
+            assert_eq!(head.find("host"), Some(at.to_string().as_bytes()));
+            assert!(head.find("x-forwarded-for").is_some());
+            write!(first, "HTTP/1.1 400 Bad Request\r\n\r\n").unwrap();
+            for index in 0..3 {
+                let (mut stream, head) = receive();
+                assert_eq!(head.find("host"), Some(format!("127.0.0.1:{port}").as_bytes()));
+                assert!(
+                    !head
+                        .lines
+                        .iter()
+                        .any(|l| starts(name(l), "x-forwarded-") || is(l, "forwarded") || is(l, "x-real-ip"))
+                );
+                if index == 0 {
+                    assert!(head.first.starts_with(b"HEAD / "));
+                    write!(stream, "HTTP/1.1 200 OK\r\n\r\n").unwrap();
+                } else {
+                    assert_eq!(head.find("origin"), Some(format!("http://127.0.0.1:{port}").as_bytes()));
+                    assert_eq!(
+                        head.find("referer"),
+                        Some(format!("http://127.0.0.1:{port}/app?q=1").as_bytes())
+                    );
+                    if index == 1 {
+                        assert!(head.first.starts_with(b"POST /login "));
+                        write!(stream, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/home\r\nSet-Cookie: sid=yes; Domain=outside.test; HttpOnly; SameSite=Strict\r\n\r\n").unwrap();
+                    } else {
+                        assert!(head.upgrades());
+                        assert_eq!(head.find("cookie"), Some(&b"sid=yes"[..]));
+                        write!(
+                            stream,
+                            "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nhello"
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+        });
+        let call = |request: &str| {
+            let mut stream = TcpStream::connect(at).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            write!(stream, "{request}\r\nHost: {at}\r\nCookie: {gate}\r\nX-Forwarded-For: forged\r\nForwarded: forged\r\nX-Real-IP: forged\r\nX-Forwarded-Bad: forged\r\n\r\n").unwrap();
+            let mut text = String::new();
+            stream.read_to_string(&mut text).unwrap();
+            text
+        };
+        assert!(
+            call("HEAD /.well-known/orbis-window HTTP/1.1\r\nOrigin: http://127.0.0.1:35557")
+                .starts_with("HTTP/1.1 204")
+        );
+        let headers = format!("Origin: http://{at}\r\nReferer: http://{at}/app?q=1");
+        let response = call(&format!("POST /login HTTP/1.1\r\n{headers}\r\nContent-Length: 0"));
+        assert!(response.contains(&format!("Location: http://{at}/home")));
+        assert!(response.contains(&format!("sid~{}=yes; HttpOnly; SameSite=Strict", at.port())));
+        assert!(!response.contains("outside.test"));
+        let response = call(&format!(
+            "GET /socket HTTP/1.1\r\n{headers}\r\nCookie: sid~{}=yes\r\nUpgrade: websocket\r\nConnection: Upgrade",
+            at.port()
+        ));
+        assert!(
+            response.starts_with("HTTP/1.1 101") && response.ends_with("hello"),
+            "{response}"
+        );
+        check.join().unwrap();
+        upstream.join().unwrap();
+    }
 
     fn door(port: u16, app: u16) -> Door {
         Door {
             port,
             tls: None,
             permits: Mutex::default(),
+            mode: Mutex::default(),
             target: Target {
                 container: "a".repeat(64),
                 ip: Ipv4Addr::LOCALHOST,
