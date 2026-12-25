@@ -537,6 +537,7 @@ export type TokenName = keyof typeof tokens;
 /** Set by Orbis for the screen it is on. A theme uses them as var(--hairline) and cannot change them. */
 export const shellValues = {
   hairline: 'The thinnest sharp line on this screen, for borders.',
+  'text-scale': 'The text size a person chose, 1 is normal. Multiply sizes in pixels: calc(13px * var(--text-scale)).',
   'safe-top': 'Space the notch or status bar of a phone takes at the top. 0 elsewhere.',
   'safe-right': 'The same on the right.',
   'safe-bottom': 'The same at the bottom.',

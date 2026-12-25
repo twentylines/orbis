@@ -445,4 +445,22 @@ describe('the contract', () => {
     expect(currentName('part', 'taskbar', 2, table)).toBe('dock');
     expect(currentName('part', 'taskbar', 3, table)).toBe('taskbar');
   });
+
+  it('judges a scheme in dark mode by the colours that are really shown', () => {
+    const theme = (scheme: object) =>
+      checkManifest(
+        JSON.stringify({
+          api: 1,
+          id: 'hills',
+          name: 'Hills',
+          version: '1.0.0',
+          tokens: { ink: '#000000', surface: '#ffffff' },
+          dark: { ink: '#ffffff', surface: '#101010' },
+          schemes: [{ id: 'sage', name: 'Sage', ...scheme }],
+        }),
+        'theme',
+      ).messages.map(({ message }) => message);
+    expect(theme({ tokens: { surface: '#e8f0e0' } })).toEqual([]);
+    expect(theme({ dark: { surface: '#f0f0f0' } })).toEqual([expect.stringContaining('In dark mode "ink" is hard to read')]);
+  });
 });

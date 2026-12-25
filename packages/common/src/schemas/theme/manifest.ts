@@ -169,8 +169,9 @@ function readManifest(
     };
     for (const [index, scheme] of manifest.schemes.entries()) {
       const place = readList(node('schemes'), 'schemes', limits.schemes, () => undefined)[index] ?? root;
-      checkContrast({ ...manifest.tokens, ...scheme.tokens }, place, 'light', report);
-      checkContrast({ ...manifest.tokens, ...manifest.dark, ...scheme.tokens, ...scheme.dark }, place, 'dark', report);
+      const { light, dark } = mergeTokens(manifest, scheme.id);
+      checkContrast(light, place, 'light', report);
+      checkContrast({ ...light, ...dark }, place, 'dark', report);
     }
     checkContrast(manifest.tokens, node('tokens') ?? root, 'light', report);
     checkContrast({ ...manifest.tokens, ...manifest.dark }, node('dark') ?? node('tokens') ?? root, 'dark', report);
@@ -444,6 +445,15 @@ function readPresentation(entry: JsonNode | undefined, report: Report): Presenta
     }
   }
   return result as Presentation;
+}
+
+/** The dark values of a theme stand above the light ones of a scheme, so that a scheme without dark values stays readable. `dark` is laid over `light`. */
+export function mergeTokens(
+  { tokens, dark, schemes }: Pick<ThemeManifest, 'tokens' | 'dark' | 'schemes'>,
+  scheme: string | null,
+): Record<'light' | 'dark', Tokens> {
+  const chosen = schemes.find(({ id }) => id === scheme);
+  return { light: { ...tokens, ...chosen?.tokens }, dark: { ...dark, ...chosen?.dark } };
 }
 
 function luminance(value: unknown) {

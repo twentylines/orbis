@@ -13,6 +13,12 @@ test('a theme that names two colours leaves everything else as it was', () => {
   expect(paletteOf(from({}), true)).toEqual({});
 });
 
+test('the text size of a theme and the one a person chose both count', () => {
+  expect(valueSheet({ light: { 'font-size': 12 }, dark: {} }, () => undefined)).toContain(
+    ':root{font-size:calc(100% * 0.75 * var(--orbis-text-scale))}',
+  );
+});
+
 test('light bars get dark text, dark bars light text', () => {
   expect(paletteOf(from({ chrome: [236, 233, 216, 1] }), false)).toMatchObject({
     '--desktop-chrome-ink': 'rgb(20, 23, 28)',

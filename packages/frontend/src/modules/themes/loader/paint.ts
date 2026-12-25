@@ -25,11 +25,12 @@ export function valueSheet({ light, dark }: { light: Tokens; dark: Tokens }, ass
   const font = typeof light.font === 'string' && light.font.startsWith('assets/') ? asset(light.font) : undefined;
   return [
     font ? `@font-face{font-family:"${fontName}";src:url("${font}") format("woff2");font-display:swap}` : '',
-    ':root{--orbis-hairline:1px;--orbis-safe-top:env(safe-area-inset-top,0px);--orbis-safe-right:env(safe-area-inset-right,0px);--orbis-safe-bottom:env(safe-area-inset-bottom,0px);--orbis-safe-left:env(safe-area-inset-left,0px)}',
+    ':root{--orbis-text-scale:1;--orbis-hairline:1px;--orbis-safe-top:env(safe-area-inset-top,0px);--orbis-safe-right:env(safe-area-inset-right,0px);--orbis-safe-bottom:env(safe-area-inset-bottom,0px);--orbis-safe-left:env(safe-area-inset-left,0px)}',
     ...[1.25, 1.5, 1.75, 2, 2.5, 3].map((density) => `@media (min-resolution:${density}dppx){:root{--orbis-hairline:${(1 / density).toFixed(4)}px}}`),
     `:root{${declarations(light)}}`,
     `:root[data-desktop-mode="dark"]{${declarations(dark)}}`,
     light.font === undefined ? '' : ':root body,:root [data-bs-theme]{--orbis-font-ui:var(--theme-font)}',
+    typeof light['font-size'] === 'number' ? `:root{font-size:calc(100% * ${light['font-size'] / 16} * var(--orbis-text-scale))}` : '',
     light.radius === undefined
       ? ''
       : `:root{--orbis-control-radius:var(--theme-radius)}${raise} :is(${rounded.map((part) => `[part~="${part}"]`).join(',')}){border-radius:var(--theme-radius)}`,

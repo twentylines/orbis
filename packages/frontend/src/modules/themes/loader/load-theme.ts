@@ -1,4 +1,4 @@
-import type { ThemeManifest, Tokens } from '@runtipi/common/schemas/theme/manifest';
+import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { PageName, TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
@@ -33,12 +33,6 @@ export const screenClass = (): 'phone' | 'tablet' | 'desktop' => {
   const fits = (width: number) => typeof matchMedia === 'function' && matchMedia(`(max-width: ${width}px)`).matches;
   return fits(760) ? 'phone' : fits(1099) ? 'tablet' : 'desktop';
 };
-
-/** In dark mode the dark values of the theme stand above the light ones of a scheme, so that a scheme without dark values stays readable. */
-export function mergeTokens({ tokens, dark, schemes }: ThemeManifest, scheme: string | null): { light: Tokens; dark: Tokens } {
-  const chosen = schemes.find(({ id }) => id === scheme);
-  return { light: { ...tokens, ...chosen?.tokens }, dark: { ...dark, ...chosen?.dark } };
-}
 
 function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | null) {
   const used = new Set<string>();
@@ -108,7 +102,6 @@ export async function loadTheme(
     valueSheet(tokens, asset),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
   ];
-  const fontSize = typeof tokens.light['font-size'] === 'number' ? tokens.light['font-size'] / 16 : 1;
   const sheets: HTMLStyleElement[] = [];
   const { theme, mode, scheme } = choice;
   return {
@@ -132,7 +125,6 @@ export async function loadTheme(
           oledDark: false,
           materialMode: 'default',
           ...(glass ? {} : { transparency: 'solid' as const }),
-          textScale: Math.min(150, Math.max(85, Math.round((personal.textScale ?? 100) * fontSize))),
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages,
