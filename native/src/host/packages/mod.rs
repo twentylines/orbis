@@ -31,6 +31,7 @@ const OUTPUT: u64 = 48 << 10;
 const RESTART: &str = "/run/orbis-package-reboot-required";
 /// Building a graphics driver for a new kernel takes minutes. Nothing should take this long.
 const PATIENCE: Duration = Duration::from_secs(20 * 60);
+const INSTALL_IDLE: Duration = Duration::from_secs(6 * 3600);
 const SMART: &str = "smartmontools";
 
 const RPM: [&str; 5] = ["fedora", "centos", "rhel", "rocky", "almalinux"];
@@ -710,8 +711,7 @@ impl Packages {
         }))
     }
 
-    fn run(&self, commands: &[Vec<String>], log: &File, limit: Duration) -> io::Result<i32> {
-        let mut code = 0;
+    fn run(&self, commands: &[Vec<String>], log: &File, job: &mut Value) -> io::Result<()> {
         for command in commands {
             let mut child = Command::new(&command[0])
                 .args(&command[1..])
@@ -727,21 +727,47 @@ impl Packages {
                 .stdout(log.try_clone()?)
                 .stderr(log.try_clone()?)
                 .spawn()?;
-            let start = std::time::Instant::now();
+            let refresh = job["kind"] == "refresh";
+            let limit = if refresh {
+                Duration::from_secs(300)
+            } else {
+                INSTALL_IDLE
+            };
+            let mut progress = std::time::Instant::now();
+            let mut bytes = 0;
             let status = loop {
                 if let Some(status) = child.try_wait()? {
                     break status;
                 }
-                if start.elapsed() > limit {
+                if !refresh
+                    && let Ok(info) = log.metadata()
+                    && info.len() != bytes
+                {
+                    bytes = info.len();
+                    progress = std::time::Instant::now();
+                }
+                if progress.elapsed() > limit {
                     let _ = child.kill();
                     child.wait()?;
-                    return Err(io::ErrorKind::TimedOut.into());
+                    return Err(refuse(if refresh {
+                        "Refreshing the package lists took too long. Check the server’s network and try again."
+                    } else {
+                        "The package manager made no progress for six hours. Check the packages on the server before trying again."
+                    }));
                 }
                 std::thread::sleep(Duration::from_millis(200));
             };
-            code = status.code().unwrap_or(-1);
+            if !status.success() {
+                let code = status.code().unwrap_or(-1);
+                job["exitCode"] = code.into();
+                let output = self.output(job["id"].text()).unwrap_or_default();
+                let detail = crate::command::last_words(output["text"].text().as_bytes());
+                return Err(refuse(
+                    format!("The package manager stopped with an error (code {code}). {detail}").trim(),
+                ));
+            }
         }
-        Ok(code)
+        Ok(())
     }
 
     fn carry_out(&self, job: &mut Value, log: &File) -> io::Result<&'static str> {
@@ -750,13 +776,6 @@ impl Packages {
         let mut say = |line: &str| {
             let _ = writeln!(&*log, "{line}");
         };
-        let done = |code: i32, message: &'static str| match code {
-            0 => Ok(message),
-            code => Err(refuse(format!(
-                "The package manager stopped with an error (code {code})."
-            ))),
-        };
-        let long = Duration::from_secs(6 * 3600);
         job["untouched"] = true.into();
         wait_for_others(Path::new("/"), PATIENCE, Duration::from_secs(5), &mut say)?;
         match job["kind"].as_str() {
@@ -764,14 +783,14 @@ impl Packages {
                 let Some(command) = system.missing_tool() else {
                     return Ok("System update tools installed.");
                 };
-                let code = self.run(&[command], log, long)?;
+                self.run(&[command], log, job)?;
                 System::read().manager()?;
-                done(code, "System update tools installed.")
+                Ok("System update tools installed.")
             }
             Some("refresh") => match system.manager()? {
                 Manager::Apt => {
-                    let code = self.run(&[apt::refresh()], log, Duration::from_secs(300))?;
-                    done(code, "Package lists refreshed.")
+                    self.run(&[apt::refresh()], log, job)?;
+                    Ok("Package lists refreshed.")
                 }
                 Manager::PackageKit => {
                     PackageKit::open(Some(&mut say))?.refresh()?;
@@ -801,18 +820,15 @@ impl Packages {
                 job["untouched"] = false.into();
                 self.write("package-job.json", job)?;
                 match manager {
-                    Manager::Apt => done(
-                        self.run(&apt::commands(&checked), log, long)?,
-                        "System packages installed.",
-                    ),
+                    Manager::Apt => self.run(&apt::commands(&checked), log, job)?,
                     Manager::PackageKit => {
                         let method = if smart { "InstallPackages" } else { "UpdatePackages" };
-                        if PackageKit::open(Some(&mut say))?.apply(method, &checked)? {
+                        if PackageKit::open(Some(&mut say))?.apply(&system, method, &checked)? {
                             fs::write(RESTART, "")?;
                         }
-                        Ok("System packages installed.")
                     }
                 }
+                Ok("System packages installed.")
             }
         }
     }
@@ -832,9 +848,15 @@ impl Packages {
             .mode(0o600)
             .open(self.log(id))?;
         let result = self.carry_out(&mut job, &log);
-        log.sync_all()?;
+        let _ = log.sync_all();
+        self.finish(job, result)
+    }
+
+    fn finish(&self, mut job: Value, result: io::Result<&str>) -> io::Result<()> {
         job["rebootRequired"] = restart_needed().into();
-        job["exitCode"] = i32::from(result.is_err()).into();
+        if job["exitCode"].is_null() {
+            job["exitCode"] = i32::from(result.is_err()).into();
+        }
         match &result {
             Ok(message) => end(&mut job, "complete", *message),
             Err(error) => end(&mut job, "failed", super::reason(error)),
@@ -930,6 +952,38 @@ mod tests {
         assert!(root.join(format!("package-plan-{id}.json")).metadata().unwrap().len() > 1 << 20);
         assert_eq!(packages.apply(id, None).unwrap()["state"], "queued");
         assert_eq!(packages.job()["operationCount"], count);
+    }
+
+    #[test]
+    fn a_long_log_preserves_the_result_and_the_first_failed_command() {
+        let root = crate::fake::Folder::new("package-log");
+        fs::create_dir_all(&*root).unwrap();
+        let packages = packages(&root, &FakeUnits::default());
+        for (code, state) in [(0, "complete"), (42, "failed")] {
+            let id = crate::guard::identifier();
+            let log = File::create(packages.log(&id)).unwrap();
+            let mut job = json!({ "id": id, "state": "running", "operationCount": 650 });
+            let script = format!(
+                "i=0; while [ $i -lt 650 ]; do printf '%02048d\\n' $i; i=$((i+1)); done; \
+                 echo 'Password: secret'; echo 'Repository unavailable' >&2; exit {code}"
+            );
+            let commands = [vec!["/bin/sh".into(), "-c".into(), script], words("/bin/true")];
+            let result = packages
+                .run(&commands, &log, &mut job)
+                .map(|()| "System packages installed.");
+            assert_eq!(packages.finish(job, result).is_ok(), code == 0);
+            let status = packages.status().unwrap();
+            let job = &status["job"];
+            assert_eq!(job["state"], state);
+            assert_eq!(job["exitCode"], code);
+            assert_eq!(job["operationCount"], 650);
+            assert_eq!(job["output"]["truncated"], true);
+            assert!(job["output"]["bytes"].as_u64().unwrap() > 1 << 20);
+            assert!(!job.to_string().contains("secret"));
+            if code != 0 {
+                assert!(job["message"].text().contains("Repository unavailable"));
+            }
+        }
     }
 
     #[test]

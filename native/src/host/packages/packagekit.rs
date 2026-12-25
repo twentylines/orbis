@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{CHANGES, Checked, refuse};
+use super::{ARCH, CHANGES, Checked, INSTALL_IDLE, System, presentable, refuse};
 use crate::host::dbus::{Body, Bus, Message};
 use crate::json::Json;
 
@@ -104,7 +104,11 @@ fn recorded(names: &[String]) -> Option<HashSet<(String, String)>> {
     let format = "%{NAME}:%{ARCH} %|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n";
     let mut rpm = Command::new("/usr/bin/rpm");
     let found = rpm.env("LC_ALL", "C").args(["-q", "--qf", format, "--"]).args(names);
-    let text = found.output().ok()?.stdout;
+    let answer = found.output().ok()?;
+    if !answer.status.success() {
+        return None;
+    }
+    let text = answer.stdout;
     let pair = |line: &str| {
         line.split_once(' ')
             .map(|(name, version)| (name.to_owned(), version.to_owned()))
@@ -116,6 +120,15 @@ fn all_there(operations: &[Value], installed: &HashSet<(String, String)>) -> boo
     let field = |row: &Value, key: &str| row[key].text().to_owned();
     let mut rows = operations.iter();
     rows.all(|row| installed.contains(&(field(row, "name"), field(row, "candidateVersion"))))
+}
+
+fn confirmed(result: io::Result<Finished>, installed: io::Result<bool>) -> io::Result<bool> {
+    match (result, installed) {
+        (Ok(result), Ok(true)) => Ok(result.restart),
+        (Err(_), Ok(true)) => Ok(false),
+        (Err(error), _) | (_, Err(error)) => Err(error),
+        (Ok(_), Ok(false)) => Err(refuse("Some packages were not installed. Check for updates again.")),
+    }
 }
 
 impl<'a> PackageKit<'a> {
@@ -149,14 +162,28 @@ impl<'a> PackageKit<'a> {
         let hints = Body::default().list(&hints);
         self.bus.call(NAME, &path, TRANSACTION, "SetHints", hints, short)?;
         self.bus.call(NAME, &path, TRANSACTION, method, body, short)?;
-        let deadline = Instant::now() + limit;
+        let mut deadline = Instant::now() + limit;
         let mut result = Finished::default();
         let mut problem = None;
         let mut said = HashSet::new();
         loop {
-            let signal = self.bus.signal(deadline)?;
+            let signal = match self.bus.signal(deadline) {
+                Ok(signal) => signal,
+                Err(error) => {
+                    if let Some(reason) = problem {
+                        return Err(refuse(reason));
+                    }
+                    if error.kind() == io::ErrorKind::TimedOut {
+                        return Err(refuse("PackageKit took too long to answer. Check for updates again."));
+                    }
+                    return Err(error);
+                }
+            };
             if signal.path != path {
                 continue;
+            }
+            if limit == INSTALL_IDLE {
+                deadline = Instant::now() + limit;
             }
             if let Some(line) = self
                 .take(&signal, &mut result, &mut problem)?
@@ -171,7 +198,7 @@ impl<'a> PackageKit<'a> {
                     problem => {
                         let text = problem.unwrap_or_else(|| "PackageKit could not finish.".to_owned());
                         self.say(&format!("Error: {text}"));
-                        Err(refuse(crate::host::sample::line(&text, 300)))
+                        Err(refuse(text))
                     }
                 };
             }
@@ -197,7 +224,10 @@ impl<'a> PackageKit<'a> {
             "ItemProgress" => label(&values.text()?),
             "ErrorCode" => {
                 values.number()?;
-                *problem = Some(values.text()?);
+                let detail = presentable(&values.text()?);
+                if !detail.trim().is_empty() {
+                    *problem = Some(crate::command::last_words(detail.as_bytes()));
+                }
                 None
             }
             "RequireRestart" => {
@@ -281,7 +311,11 @@ impl<'a> PackageKit<'a> {
 
     fn change(&mut self, method: &str, flags: u64, selected: &[Value]) -> io::Result<Finished> {
         let ids: Vec<&str> = selected.iter().filter_map(|row| row["packageId"].as_str()).collect();
-        let limit = Duration::from_secs(if flags & SIMULATE == 0 { 6 * 3600 } else { 60 });
+        let limit = if flags & SIMULATE == 0 {
+            INSTALL_IDLE
+        } else {
+            Duration::from_secs(90)
+        };
         self.transaction(method, Body::default().long(flags).list(&ids), limit)
     }
 
@@ -340,7 +374,7 @@ impl<'a> PackageKit<'a> {
     }
 
     /// Returns whether the server should restart.
-    pub fn apply(&mut self, method: &str, checked: &Checked) -> io::Result<bool> {
+    pub fn apply(&mut self, system: &System, method: &str, checked: &Checked) -> io::Result<bool> {
         let result = self.change(method, TRUSTED, &checked.selected);
         let names: Vec<String> = checked
             .operations
@@ -349,16 +383,14 @@ impl<'a> PackageKit<'a> {
             .collect();
         // Only what is installed counts. Updating PackageKit itself can cut off its last answer,
         // and a driver that is built for a new kernel can lock the package database at the end.
-        let done = match recorded(&names) {
-            Some(installed) => all_there(&checked.operations, &installed),
-            None => all_there(&checked.operations, &self.installed(&names)?.collect()),
+        let versions = if system.is(&ARCH) { None } else { recorded(&names) };
+        let installed = match versions {
+            Some(installed) => Ok(all_there(&checked.operations, &installed)),
+            None => self
+                .installed(&names)
+                .map(|found| all_there(&checked.operations, &found.collect())),
         };
-        let restart = match result {
-            Ok(result) if done => result.restart,
-            Err(_) if done => false,
-            Ok(_) => return Err(refuse("Some packages were not installed.")),
-            Err(error) => return Err(error),
-        };
+        let restart = confirmed(result, installed)?;
         self.say("Installed versions confirmed.");
         let kernel = |name: &String| {
             (name.starts_with("kernel") || name == "linux" || name.starts_with("linux-"))
@@ -458,6 +490,22 @@ mod tests {
         assert!(!all_there(&operations, &installed));
         installed.insert(pair("hplip:x86_64", "1:3.26.10-1.fc45"));
         assert!(all_there(&operations, &installed));
+    }
+
+    #[test]
+    fn a_lost_reply_needs_every_installed_version_and_a_failed_check_keeps_the_original_reason() {
+        let operations: Vec<_> = (0..750)
+            .map(|n| json!({ "name": format!("pkg{n}:x86_64"), "candidateVersion": "2" }))
+            .collect();
+        let mut installed: HashSet<_> = (0..750).map(|n| (format!("pkg{n}:x86_64"), "2".to_owned())).collect();
+        let timeout = || Err(io::Error::from(io::ErrorKind::TimedOut));
+        assert!(confirmed(timeout(), Ok(all_there(&operations, &installed))).is_ok());
+        installed.remove(&("pkg749:x86_64".to_owned(), "2".to_owned()));
+        assert!(confirmed(Ok(Finished::default()), Ok(all_there(&operations, &installed))).is_err());
+        assert!(confirmed(timeout(), Ok(false)).is_err());
+        let detail = "There is no space left in /boot.";
+        let error = confirmed(Err(refuse(detail)), Err(refuse("Resolve timed out."))).unwrap_err();
+        assert_eq!(error.to_string(), detail);
     }
 
     #[test]
