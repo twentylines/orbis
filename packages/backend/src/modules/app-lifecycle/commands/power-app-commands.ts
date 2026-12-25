@@ -1,4 +1,5 @@
 import type { AppUrn } from '@runtipi/common/types';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { AppFilesManager } from '@/modules/apps/app-files-manager';
 import { AppHelpers } from '@/modules/apps/app.helpers';
@@ -6,9 +7,6 @@ import { DockerService } from '@/modules/docker/docker.service';
 import type { AppEventFormInput } from '@/modules/queue/entities/app-events';
 import { hasHelpers } from '@/modules/docker/finished-containers';
 import { AppLifecycleCommand } from './command';
-
-/** Compose waits for a helper as long as it takes, and nothing else can be done with the app meanwhile, not even removing it. */
-const HELPER_LIMIT = 15 * 60_000;
 
 abstract class PowerAppCommand extends AppLifecycleCommand {
   protected abstract readonly action: 'start' | 'stop' | 'restart';
@@ -35,13 +33,14 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
       } else {
         const forcePull = !form.skipPull && (form.forcePull ?? config?.force_pull);
         const compose = await files.getSourceDockerComposeYaml(appUrn);
-        const options = hasHelpers(compose.content) ? { signal: AbortSignal.timeout(HELPER_LIMIT) } : undefined;
+        // Compose waits for a helper as long as it takes, and nothing else can be done with the app meanwhile, not even removing it.
+        // This ends just before the request itself does, so the reason is still told.
+        const minutes = () => this.moduleRef.get(ConfigurationService, { strict: false }).get('userSettings').eventsTimeout;
+        const options = hasHelpers(compose.content) ? { signal: AbortSignal.timeout(minutes() * 60_000 - 10_000) } : undefined;
         await docker
           .composeApp(appUrn, `up --detach --force-recreate --remove-orphans ${forcePull ? '--pull always' : ''}`, options)
           .catch((error) => {
-            throw options?.signal.aborted
-              ? new Error('A helper of this app did not finish its work within 15 minutes, so the app was not started.')
-              : error;
+            throw options?.signal.aborted ? new Error('A helper of this app did not finish its work in time, so the app was not started.') : error;
           });
       }
 
