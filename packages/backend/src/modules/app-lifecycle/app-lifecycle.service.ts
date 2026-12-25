@@ -29,9 +29,9 @@ import { neverStarted, TasksService } from '../tasks/tasks.service';
 import { failureReason, type TaskFailure } from '../tasks/task-failure';
 import { AppHeldException, enterAppChange, pause, waitForAppChange, withAppChange } from '@/common/app-changes';
 import { enterBackupMutation, backupMaintenanceLeaseHeld, resetOperationActive } from '@/common/backup-maintenance';
-import { AppJobService, type AppJobContext, type JobEvent } from './services/app-job.service';
+import { AppJobService, interrupted, type AppJobContext, type JobEvent } from './services/app-job.service';
 import type { AppJobRecord } from './services/app-job.store';
-import type { UpdateChoice } from './commands/settle-app-update';
+import type { CutOffOperation, UpdateChoice } from './commands/settle-app-update';
 import type { HandlerResult, RequestOrigin } from './handlers/app-state.handler';
 import type { QueueDelivery } from '../queue/pg-queue';
 
@@ -43,7 +43,12 @@ type UpdateEvent = Extract<AppEvent, { command: 'update' }>;
 const refused = (message: string, extra: Omit<AppResult, 'success' | 'message'> = {}): AppResult => ({ success: false, message, ...extra });
 const NO_RESERVATION = 'This install request no longer owns an app reservation. Review the app before retrying.';
 const UNFINISHED = 'An update or backup of this app is not finished. Open the app to see how it goes on.';
-const UNDECIDED = 'This update did not finish, and Orbis cannot tell which version works. Choose how to go on.';
+const CHOOSE = ' Choose how to go on.';
+const UNDECIDED = `This update did not finish, and Orbis cannot tell which version works.${CHOOSE}`;
+const sentence = (text?: string) =>
+  failureReason(text)
+    ?.slice(0, 500)
+    .replace(/[.\s]*$/, '.');
 const SETTLED = 'This was settled in the meantime. Look at the app again.';
 /** An app may be stopped or removed whatever became of its last operation. */
 const isEnding = (command: string) => command === 'stop' || command === 'uninstall';
@@ -70,7 +75,6 @@ export class AppLifecycleService {
   private pairingRefusal: (pairing: string) => Promise<string | undefined> = async () => 'This server cannot check its pairing.';
   private settling = false;
   /** Why the last choice for an unfinished update did not work. */
-  private readonly failedChoices = new Map<AppUrn, string>();
 
   constructor(
     private readonly logger: LoggerService,
@@ -119,12 +123,12 @@ export class AppLifecycleService {
         });
       } catch (error) {
         if (!job) throw error;
-        result = refused('The app operation was interrupted. Review recovery before retrying.');
+        result = interrupted();
       }
       const failure = result.success ? undefined : this.failure(data, result.message);
       if (job) result = await this.jobs.finish(data as JobEvent, job, result, failure);
       if ('jobVersion' in data && data.jobVersion === 1 && !result.success && !result.statePreserved && !result.cancelled)
-        result = (await this.settleNow(data.appUrn, failure?.log)) ?? result;
+        result = (await this.settleNow(data.appUrn, failure)) ?? result;
       await deliver(result);
     } finally {
       release();
@@ -364,7 +368,7 @@ export class AppLifecycleService {
       if (!resumed) throw new Error('The saved update could not be verified.');
       resumed = await this.withoutSecrets(data, resumed);
     } catch {
-      resumed = refused('This update was interrupted. Review the app before starting a new update.');
+      resumed = refused('The update was cut off, and Orbis could not continue it.');
     }
     if (recordTask) {
       const failure = resumed.success ? undefined : this.failure(data, resumed.message);
@@ -525,8 +529,8 @@ export class AppLifecycleService {
     return { began, operation };
   }
 
-  private async settleNow(appUrn: AppUrn, log?: string) {
-    const settled = await this.settleCutOff(appUrn, { log }).catch((error) => {
+  private async settleNow(appUrn: AppUrn, failure: TaskFailure = {}) {
+    const settled = await this.settleCutOff(appUrn, { failure }).catch((error) => {
       this.logger.error(`The unfinished operation of ${appUrn} could not be settled.`, error);
       return undefined;
     });
@@ -535,27 +539,57 @@ export class AppLifecycleService {
   }
 
   /** The caller holds the app. Without an outcome only the user can decide, and the app then shows what they can choose. */
-  private async settleCutOff(appUrn: AppUrn, { log, choice }: { log?: string; choice?: UpdateChoice } = {}): Promise<AppResult | undefined> {
+  private async settleCutOff(
+    appUrn: AppUrn,
+    { failure, choice }: { failure?: TaskFailure; choice?: UpdateChoice } = {},
+  ): Promise<AppResult | undefined> {
     const found = await this.findCutOff(appUrn);
     if (!found) return;
     const { began, operation } = found;
     await this.recoverInterruptedRestore(appUrn);
-    const outcome = choice
+    let reason = sentence(failure?.error);
+    let outcome = choice
       ? await operation.choose(choice)
       : began === undefined && !(await operation.isUpdate())
         ? { success: false, message: '', updateStatus: await operation.status() }
-        : await operation.settle();
+        : await operation.settle(reason);
+    // Only right after the attempt. Later, the app may have been in use with the new version.
+    if (!outcome && failure && began) {
+      const returned = await this.goBack(began, operation, reason);
+      if (typeof returned === 'string') reason = returned;
+      else outcome = returned;
+    }
     if (began === undefined && outcome) await this.jobs.setAside(appUrn);
     if (!outcome) {
-      if (began) await this.jobs.hold(began, { error: this.failedChoices.get(appUrn) ?? UNDECIDED, log });
+      reason ??= await this.undecidedReason(appUrn);
+      if (began) await this.jobs.hold(began, { error: reason ? reason + CHOOSE : UNDECIDED, log: failure?.log });
       await this.appState.show(appUrn, await operation.status());
       return;
     }
-    this.failedChoices.delete(appUrn);
     const settled = await this.withoutSecrets({ appUrn }, outcome);
     await this.appState.show(appUrn, outcome.updateStatus);
-    if (began) await this.jobs.settle(began, settled.success, { error: settled.message, log });
+    if (began) await this.jobs.settle(began, settled.success, { error: settled.message, log: failure?.log });
     return settled;
+  }
+
+  /** The outcome, or why it could not go back. */
+  private async goBack(began: AppJobRecord, operation: CutOffOperation, reason?: string) {
+    if (!(await operation.mustGoBack().catch(() => false))) return;
+    await this.tasks.start(began);
+    await this.tasks.progress(began, 'recovering');
+    return operation.choose('back', reason).catch((error) => this.failedChoice(began.appUrn, error));
+  }
+
+  private async failedChoice(appUrn: AppUrn, error: unknown) {
+    const { message } = await this.withoutSecrets({ appUrn }, refused(error instanceof Error ? error.message : String(error)));
+    return sentence(message);
+  }
+
+  /** Why the update waits for the user, as its newest task tells it. */
+  private async undecidedReason(appUrn: AppUrn) {
+    const { tasks } = await this.tasks.read();
+    const error = tasks.find((task) => task.appUrn === appUrn && task.action === 'update')?.error;
+    return error !== UNDECIDED && error?.endsWith(CHOOSE) ? error.slice(0, -CHOOSE.length) : undefined;
   }
 
   /** What the user can choose for an update that Orbis could not settle by itself. */
@@ -566,7 +600,7 @@ export class AppLifecycleService {
     if (!found || found.began?.command === 'backup' || (found.began && found.began.state !== 'interrupted')) return null;
     const requestId = await found.operation.requestId();
     const { back } = await found.operation.options();
-    const error = this.failedChoices.get(appUrn);
+    const error = await this.undecidedReason(appUrn);
     return {
       requestId: requestId ?? null,
       ...(error && { error }),
@@ -600,9 +634,8 @@ export class AppLifecycleService {
       const settled = await this.settleCutOff(appUrn, { choice });
       if (!began) await this.tasks.finish(task, settled?.success === true, { error: settled?.message ?? SETTLED });
     } catch (error) {
-      const { message } = await this.withoutSecrets(task, refused(error instanceof Error ? error.message : String(error)));
-      this.failedChoices.set(appUrn, message);
-      await this.tasks.interrupt(task, { error: message });
+      const reason = await this.failedChoice(appUrn, error);
+      await this.tasks.interrupt(task, { error: reason ? reason + CHOOSE : UNDECIDED });
       await this.appState.show(appUrn, await this.commandFactory.cutOff(appUrn, null).status());
     }
   }

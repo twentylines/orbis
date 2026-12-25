@@ -13,11 +13,12 @@ import { AppsRepository } from '../../apps/apps.repository';
 import { AppMigrationJournal } from '../../backups/app-migration-journal';
 import { BackupManager } from '../../backups/backup.manager';
 import { appContainers, appResourceFilters, stopAppContainers } from '../../docker/app-containers';
-import type { AppUpdateContext, AppUpdateStageState } from '../../docker/app-update-stage';
+import { placeUpdateFiles, readUpdateBackup, removeAppImagePins } from '../../docker/app-image-pins';
+import { type AppUpdateContext, AppUpdateStage, type AppUpdateStageState } from '../../docker/app-update-stage';
 import { AppUpdateMigrations } from '../../docker/app-update-migrations';
 import { DockerService } from '../../docker/docker.service';
 import type { AppJobRecord } from '../services/app-job.store';
-import { currentContainers, originalStopped, verifyAppUpdateRuntime } from './app-update-runtime';
+import { currentContainers, originalStopped, targetFailed, verifyAppUpdateRuntime } from './app-update-runtime';
 import { StartAppCommand } from './power-app-commands';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
 
@@ -47,29 +48,29 @@ export class CutOffOperation {
     this.backups = moduleRef.get(BackupManager, { strict: false });
   }
 
-  /** Nothing when only the user can decide. */
-  async settle(): Promise<SettledOperation | undefined> {
-    if (this.began?.command === 'backup') return this.endBackup();
-    if (!(await this.isGuarded())) return this.ended();
+  /** Nothing when only the user can decide. `reason` says why the update failed. */
+  async settle(reason?: string): Promise<SettledOperation | undefined> {
+    if (this.began?.command === 'backup') return this.endBackup(reason);
+    if (!(await this.isGuarded())) return this.ended(reason);
     const state = await this.read();
     if (!state) return;
     const live = await fs.lstat(state.metadata).catch(absent);
     // A restore took the place of both versions, and only the notes about the update are left.
     if (live && ![state.originalIdentity, state.targetIdentity].some((one) => one?.dev === live.dev && one.ino === live.ino)) {
       await this.service.discardFailedAppUpdate(this.appUrn);
-      return this.ended();
+      return this.ended(reason);
     }
     const choice = await this.decide(state).catch(() => undefined);
     if (choice === 'keep') return this.keep();
     if (choice === 'back') {
       const wanted = await this.wanted();
-      await this.service.placeUpdateFiles(this.appUrn, 'back');
+      await this.placeFiles('back');
       await this.service.discardFailedAppUpdate(this.appUrn);
-      return this.wentBack(await this.bringUp(wanted));
+      return this.wentBack(await this.bringUp(wanted), reason);
     }
   }
 
-  async choose(choice: UpdateChoice): Promise<SettledOperation> {
+  async choose(choice: UpdateChoice, reason?: string): Promise<SettledOperation> {
     if (choice === 'keep') return this.keep();
     const options = await this.options();
     if (!options.back) throw new Error('This app cannot go back to the version before: there is no backup from before the update.');
@@ -98,16 +99,24 @@ export class CutOffOperation {
         );
       }
     } else {
-      await this.service.placeUpdateFiles(this.appUrn, 'back');
+      await this.placeFiles('back');
       await this.useInstalledVersion();
     }
     await this.service.discardFailedAppUpdate(this.appUrn);
-    return this.wentBack(await this.bringUp(wanted, true));
+    return this.wentBack(await this.bringUp(wanted, true), reason, backup !== null);
+  }
+
+  /** Whether going back needs no question: the new version does not run, and the backup of this update holds everything from before. */
+  async mustGoBack() {
+    const state = await this.read();
+    if (state?.phase !== 'activation-attempted' || !state.context || !state.pulledImages || (await this.wanted()) !== 'running') return false;
+    const { back } = await this.options();
+    return !!back?.backup && !back.volumes && targetFailed(this.docker, this.appUrn, state.context, state.pulledImages.imageIds);
   }
 
   /** What the user can choose from. */
   async options() {
-    const name = await this.service.readUpdateBackup(this.appUrn).catch(() => null);
+    const name = await readUpdateBackup(this.service.stagedAppUpdate(this.appUrn).directory, this.appUrn).catch(() => null);
     const backup =
       name &&
       (await this.backups.getBackupPath(this.appUrn, name).then(
@@ -146,7 +155,12 @@ export class CutOffOperation {
   }
 
   private read(): Promise<AppUpdateStageState | null> {
-    return this.service.peekStagedUpdate(this.appUrn).catch(() => null);
+    return AppUpdateStage.peek(this.service.stagedAppUpdate(this.appUrn)).catch(() => null);
+  }
+
+  private placeFiles(choice: UpdateChoice) {
+    const { directory, metadata, env } = this.service.stagedAppUpdate(this.appUrn);
+    return placeUpdateFiles(directory, this.appUrn, metadata, env, choice);
   }
 
   private async decide(state: AppUpdateStageState): Promise<UpdateChoice | undefined> {
@@ -197,10 +211,10 @@ export class CutOffOperation {
   private async keep(): Promise<SettledOperation> {
     const state = await this.read();
     const wanted = await this.wanted();
-    const version = await this.service.placeUpdateFiles(this.appUrn, 'keep');
+    const version = await this.placeFiles('keep');
     if (version === 'new') {
       await this.useInstalledVersion(state?.context?.settings ?? state?.updateSettings);
-      await this.service.forgetAppImagePins(this.appUrn);
+      await removeAppImagePins(this.service.stagedAppUpdate(this.appUrn).directory, this.appUrn);
     } else await this.useInstalledVersion();
     await this.service.discardFailedAppUpdate(this.appUrn);
     const { problem, updateStatus } = await this.bringUp(wanted);
@@ -223,15 +237,20 @@ export class CutOffOperation {
   }
 
   /** Without notes, the database tells whether the update had already finished. */
-  private async ended() {
+  private async ended(reason?: string) {
     const app = await this.repository.getAppByUrn(this.appUrn);
     const started = await this.bringUp(await this.wanted());
-    if (!this.began || app?.version === this.began.appVersion) return this.wentBack(started);
+    if (!this.began || app?.version === this.began.appVersion) return this.wentBack(started, reason);
     return { success: true, updateStatus: started.updateStatus, message: 'The update had already finished.' };
   }
 
-  private wentBack({ problem, updateStatus }: Awaited<ReturnType<CutOffOperation['bringUp']>>): SettledOperation {
-    const outcome = 'The update did not finish, so the app is on the version from before.';
+  private wentBack(
+    { problem, updateStatus }: Awaited<ReturnType<CutOffOperation['bringUp']>>,
+    reason = 'The update did not finish.',
+    withData = false,
+  ): SettledOperation {
+    const data = withData ? ', with its data from then. What the new version left is saved as a backup.' : '.';
+    const outcome = `${reason} The app is on the version from before${data}`;
     return {
       success: false,
       statePreserved: true,
@@ -240,9 +259,9 @@ export class CutOffOperation {
     };
   }
 
-  private async endBackup(): Promise<SettledOperation> {
+  private async endBackup(reason = 'The backup did not finish.'): Promise<SettledOperation> {
     const { problem, updateStatus } = await this.bringUp(await this.wanted());
-    const outcome = 'The backup did not finish. The app and its data were not changed.';
+    const outcome = `${reason} The app and its data were not changed.`;
     return {
       success: false,
       statePreserved: true,

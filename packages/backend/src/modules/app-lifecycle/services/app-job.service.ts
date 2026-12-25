@@ -22,7 +22,7 @@ export type AppJobContext = {
 type LiveJob = { context: AppJobContext; controller: AbortController; cancellable: boolean; done: Promise<void>; resolve: () => void };
 const settledStates: AppJobRecord['state'][] = ['succeeded', 'failed', 'cancelled'];
 const isCut = ({ state, startedAt }: AppJobRecord) => state === 'interrupted' || (startedAt !== null && !settledStates.includes(state));
-const interrupted = (): Result => ({ success: false, message: 'This operation was interrupted. Review recovery before retrying.' });
+export const interrupted = (): Result => ({ success: false, message: 'The operation was cut off, and Orbis could not continue it.' });
 
 @Injectable()
 export class AppJobService implements OnModuleDestroy, OnModuleInit {

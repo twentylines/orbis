@@ -49,6 +49,7 @@ export class BackupAppHandler {
         this.jobs.withCurrent(event, async () => {
           const { success, message } = result;
           const statePreserved = 'statePreserved' in result && result.statePreserved;
+          const updateStatus = 'updateStatus' in result ? result.updateStatus : undefined;
           if ('cancelled' in result && result.cancelled && statePreserved) {
             await this.statusManager.transitionTo(app.id, appUrn, appStatusBeforeBackup);
             return;
@@ -60,7 +61,7 @@ export class BackupAppHandler {
               appId: app.id,
               appUrn,
               event: 'backup_error',
-              status: statePreserved ? appStatusBeforeBackup : 'stopped',
+              status: updateStatus ?? (statePreserved ? appStatusBeforeBackup : 'stopped'),
               error: message ?? 'Unknown error',
             });
           }

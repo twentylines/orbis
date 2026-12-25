@@ -110,6 +110,17 @@ export async function verifyAppUpdateRuntime(
   else originalStopped(current, context);
 }
 
+/** Whether a part of the target ended, keeps restarting or was never started. One that runs but is not healthy may only need more time. */
+export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext, images: Record<string, string>) {
+  const current = await currentContainers(docker, appUrn);
+  const targets = current.filter(({ Id }) => !context.originalContainers.some(({ id }) => id === Id));
+  const services = new Set(targets.map(({ Config }) => Config.Labels?.['com.docker.compose.service']));
+  return (
+    Object.keys(images).some((service) => !services.has(service)) ||
+    targets.some(({ State }) => State.Restarting || State.Dead || (!State.Running && !(State.Status === 'exited' && State.ExitCode === 0)))
+  );
+}
+
 /** Only preparation before checkpoint capture may finish stopping the original saved deployment. */
 export async function stopOriginalUpdateRuntime(docker: Dockerode, appUrn: AppUrn, context: AppUpdateContext) {
   const values = await currentContainers(docker, appUrn);

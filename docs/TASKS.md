@@ -21,10 +21,11 @@ A power cut, a crash or an error can end an update or a backup in the middle. Or
 - A backup that was cut off is ended. The app and its data were not changed, and an app that ran before runs again.
 - An update that had not started the new version goes back to the version before. Conversions of the data that had begun are undone.
 - An update whose new version runs properly is finished.
+- An update whose new version ended, keeps restarting or was never started goes back to the version and the data from before, right after the attempt. This needs the backup made before the update and an app without Docker volumes. The state the new version left is saved as a backup first.
 
 Its task ends as failed or completed with that reason, and can be tried again. Every step can be repeated, so another cut only means that it is done again.
 
-If the new version started but does not run properly, and going back could lose data, only a person can decide. The app page and the task then offer the choices:
+In all other cases, such as a new version that runs but is not healthy, only a person can decide. The app page and the task then offer the choices:
 
 - **Go back to the version before** saves the present state as a backup and then restores the version and the data from the backup made before the update. Without such a backup only the version goes back and the data stays as it is, or, if the update had already converted the data, the choice is not offered. Data in Docker volumes is not part of backups and always stays as it is.
 - **Keep what is there** ends the update and leaves the app and its data as they are.

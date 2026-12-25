@@ -17,7 +17,7 @@ import { resumeMigratingAppUpdate } from './resume-app-migrations';
 import { requestInputHash } from './update-app-command';
 import { currentContainers, originalStopped, stopOriginalUpdateRuntime, verifyAppUpdateRuntime } from './app-update-runtime';
 
-const recovery = () => new Error('This interrupted app update needs recovery. Its saved files and any new app writes were kept.');
+const recovery = () => new Error('The update was cut off, and Orbis could not continue it.');
 
 /** Reopens the recorded request and saved target images. Only explicitly unallocated migration preparation may select its first images. */
 export async function resumeAppUpdate(input: {
@@ -31,6 +31,10 @@ export async function resumeAppUpdate(input: {
 }): Promise<typeof appEventResultSchema.infer> {
   const service = input.moduleRef.get(DockerService, { strict: false });
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
+  let refusal: string | undefined;
+  const refused = (error: unknown) => {
+    refusal = error instanceof Error ? error.message : undefined;
+  };
   let stage: AppUpdateStage | undefined;
   let plan: Awaited<ReturnType<DockerService['prepareResumedAppUpdate']>> | undefined;
   try {
@@ -58,6 +62,7 @@ export async function resumeAppUpdate(input: {
         stage,
         report: input.report,
         performBackup: input.performBackup,
+        refused,
       });
     if (['committing', 'commit-verified'].includes(state.phase)) {
       await stage.reconcileOrdinaryCommitted(repository);
@@ -105,7 +110,7 @@ export async function resumeAppUpdate(input: {
         await input.report('starting');
         // The activation intent is durable. Verify the exact target below even
         // if Compose loses its reply, without sending another activation.
-        await plan.activate().catch(() => undefined);
+        await plan.activate().catch(refused);
       }
     }
     await input.report('verifying');
@@ -114,7 +119,7 @@ export async function resumeAppUpdate(input: {
       if (state.phase !== 'activation-attempted' || !plan) throw error;
       // The start itself was cut off. Starting the same containers again changes nothing about those that already run.
       await input.report('starting');
-      await plan.activate().catch(() => undefined);
+      await plan.activate().catch(refused);
       await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images);
     });
     if (!(await plan.isCurrent())) throw recovery();
@@ -124,7 +129,12 @@ export async function resumeAppUpdate(input: {
   } catch {
     await stage?.close().catch(() => undefined);
     stage = undefined;
-    return (await reconcileAppUpdateCommit(input)) ?? { success: false, message: recovery().message };
+    return (
+      (await reconcileAppUpdateCommit(input)) ?? {
+        success: false,
+        message: refusal ? `${refusal} The new version did not start properly.` : recovery().message,
+      }
+    );
   } finally {
     await plan?.release().catch(() => undefined);
     await stage?.close().catch(() => undefined);

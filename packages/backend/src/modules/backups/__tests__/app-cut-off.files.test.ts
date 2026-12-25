@@ -449,6 +449,103 @@ describe('an update that was cut off', () => {
   });
 });
 
+describe('the reason why the new version did not start', () => {
+  const REASON = 'Port 8123 is already in use. The new version did not start properly.';
+  const refuse = () =>
+    vi.spyOn(world.docker, 'prepareResumedAppUpdate').mockResolvedValue({
+      isCurrent: async () => true,
+      activate: async () => Promise.reject(new Error('Port 8123 is already in use.')),
+      release: async () => undefined,
+    } as never);
+
+  it('stays visible while the user has to choose, also after a restart', async () => {
+    const job = await cutAt('activation-attempted');
+    for (const one of containers) one.healthy = false;
+    refuse();
+    await deliverAgain(job);
+    for (const restart of [false, true]) {
+      if (restart) world = await boot();
+      await world.settle();
+      expect(await task(job)).toMatchObject({ status: 'interrupted', error: `${REASON} Choose how to go on.` });
+      expect((await world.service.unfinishedUpdate(urn))?.error).toBe(REASON);
+    }
+  });
+
+  it.each(['prepared', 'activation-attempted'] as const)('is told once the app went back from %s', async (phase) => {
+    const job = await cutAt(phase, { backup: true });
+    for (const one of containers) one.running = false;
+    refuse();
+    await deliverAgain(job);
+    await expectBefore(job);
+    expect((await task(job))?.error).toMatch(new RegExp(`^${REASON}`));
+  });
+});
+
+describe('an update whose new version does not run', () => {
+  const crashed = async (cut: Cut = { backup: true }) => {
+    const job = await cutAt('activation-attempted', cut);
+    for (const one of containers) Object.assign(one, { running: false, healthy: false });
+    await fs.writeFile(path.join(data(), 'record'), 'written by the new version');
+    return job;
+  };
+
+  it.each([false, true])('goes back with the data from before (converted: %s)', async (migrates) => {
+    const job = await crashed({ backup: true, migrates });
+    expect(await deliverAgain(job)).toMatchObject({ success: false, statePreserved: true, updateStatus: 'running' });
+    await expectBefore(job);
+    expect((await task(job))?.error).toMatch(/^The update was cut off.*saved as a backup/);
+    expect(await read('app-data/store/demo/record')).toBe('before');
+    expect(ledger.migrationIds).toEqual([]);
+    expect(await world.backups.listBackupsByAppId(urn)).toHaveLength(2);
+  });
+
+  it.each(['no backup', 'volumes', 'only unhealthy', 'stopped by the user'])('is left to the user with %s', async (why) => {
+    const job = await crashed({ backup: why !== 'no backup' });
+    if (why === 'volumes') engine.listVolumes.mockResolvedValue({ Volumes: [{}] });
+    if (why === 'only unhealthy') for (const one of containers) Object.assign(one, { running: true, healthy: false });
+    if (why === 'stopped by the user') await world.jobs.rememberStopped(urn);
+    await deliverAgain(job).finally(() => engine.listVolumes.mockResolvedValue({ Volumes: [] }));
+    expect(await task(job)).toMatchObject({ status: 'interrupted', error: expect.stringContaining('Choose how to go on') });
+    expect(await version()).toBe(2);
+    expect(await read('app-data/store/demo/record')).toBe('written by the new version');
+  });
+
+  it('is not taken back later, when the app may have been in use', async () => {
+    const job = await crashed();
+    await world.settle();
+    expect((await task(job))?.status).toBe('interrupted');
+    expect(await version()).toBe(2);
+  });
+
+  it.each(['backupApp', 'restoreApp'] as const)('asks and says why if %s fails, without trying again by itself', async (step) => {
+    const job = await crashed();
+    const failing = vi.spyOn(world.backups, step).mockRejectedValue(new Error('No space left on the disk'));
+    await deliverAgain(job);
+    await world.settle();
+    expect(failing).toHaveBeenCalledOnce();
+    expect(await task(job)).toMatchObject({ status: 'interrupted', error: expect.stringContaining('No space left on the disk') });
+    expect(await version()).toBe(2);
+    failing.mockRestore();
+    await choose(job, 'back');
+    await expectBefore(job);
+  });
+
+  it.each(['backupApp', 'restoreApp', 'discard'] as const)('goes back after a cut at %s', async (step) => {
+    const job = await crashed();
+    const cut = () => new Promise<never>(() => undefined);
+    const spy =
+      step === 'discard'
+        ? vi.spyOn(world.docker, 'discardFailedAppUpdate').mockImplementation(cut)
+        : vi.spyOn(world.backups, step).mockImplementation(cut);
+    void deliverAgain(job);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled(), 20_000);
+    world = await boot();
+    await deliverAgain(job);
+    await expectBefore(job);
+    expect(await read('app-data/store/demo/record')).toBe('before');
+  });
+});
+
 describe('an update that Orbis cannot decide', () => {
   const undecided = async (cut: Cut = {}) => {
     const job = await cutAt('activation-attempted', cut);
@@ -461,7 +558,11 @@ describe('an update that Orbis cannot decide', () => {
 
   it('offers both ways, and goes back with the data from before', async () => {
     const job = await undecided({ backup: true });
-    expect(await world.service.unfinishedUpdate(urn)).toEqual({ requestId: job.requestId, back: { withData: true, keepsVolumes: false } });
+    expect(await world.service.unfinishedUpdate(urn)).toEqual({
+      requestId: job.requestId,
+      error: 'The update was cut off, and Orbis could not continue it.',
+      back: { withData: true, keepsVolumes: false },
+    });
     await choose(job, 'back');
     await expectBefore(job);
     expect(await read('app-data/store/demo/record')).toBe('before');
@@ -604,7 +705,7 @@ describe('a backup that was cut off', () => {
     expect(await deliverAgain(job)).toMatchObject({ success: false, statePreserved: true });
     await expectFree(status);
     expect(containers).toMatchObject([{ running: status === 'running' }]);
-    expect(await task(job)).toMatchObject({ status: 'failed', error: expect.stringContaining('The backup did not finish') });
+    expect(await task(job)).toMatchObject({ status: 'failed', error: expect.stringMatching(/cut off.*The app and its data were not changed/) });
     await expect(world.jobs.admit(event('backup'), app)).resolves.toBeUndefined();
   });
 
@@ -626,7 +727,7 @@ it('leaves an unfinished first install to its own recovery', async () => {
   const job = await task({ requestId: 'none' } as JobEvent);
   expect(job).toBeUndefined();
   await stage?.close();
-  vi.spyOn(world.docker, 'peekStagedUpdate').mockResolvedValue({ freshPreparation: {} } as never);
+  vi.spyOn(AppUpdateStage, 'peek').mockResolvedValue({ freshPreparation: {} } as never);
   expect(await world.settle()).toBe(false);
   expect(await isGuarded()).toBe(true);
 });

@@ -24,6 +24,7 @@ export async function resumeMigratingAppUpdate(input: {
   appUrn: AppUrn;
   stage: AppUpdateStage;
   performBackup?: boolean;
+  refused: (error: unknown) => void;
   report: (phase: TaskPhase) => Promise<void>;
 }): Promise<typeof appEventResultSchema.infer> {
   const repository = input.moduleRef.get(AppsRepository, { strict: false });
@@ -132,7 +133,10 @@ export async function resumeMigratingAppUpdate(input: {
         await migrations.verifyStorage();
         await input.stage.activationAttempted();
         await input.report('starting');
-        await plan.activate();
+        await plan.activate().catch((error) => {
+          input.refused(error);
+          throw error;
+        });
       } else if (saved.phase !== 'migrations-complete') throw recovery();
     } else if (prepared !== 'activation-attempted' || saved.phase !== 'activation-attempted' || context.updateStatus !== 'running') throw recovery();
     await input.report('verifying');
@@ -140,7 +144,7 @@ export async function resumeMigratingAppUpdate(input: {
     await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images).catch(async (error) => {
       if (prepared !== 'activation-attempted' || !plan) throw error;
       await input.report('starting');
-      await plan.activate().catch(() => undefined);
+      await plan.activate().catch(input.refused);
       await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images);
     });
     if (!(await plan.isCurrent())) throw recovery();
