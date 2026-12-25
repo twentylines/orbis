@@ -11,11 +11,21 @@ import type { AssistantChoice, AssistantFavourite, AssistantConversation } from 
 export const maximumConversation = 1024 * 1024;
 export const maximumConversations = 50;
 
+export type Suggestion = {
+  tool: string;
+  input: Record<string, unknown>;
+  plan: Plan;
+  era: string;
+  stage?: 'approved' | 'dispatching' | 'task' | 'review' | 'resume';
+  task?: string;
+  stop?: boolean;
+  review?: Plan['effects'];
+};
 export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
   /** What each open suggestion would do. Only the server ever reads this. */
-  suggestions: Record<string, { tool: string; input: Record<string, unknown>; plan: Plan; era: string }>;
+  suggestions: Record<string, Suggestion>;
 };
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
@@ -135,6 +145,20 @@ export class AssistantStore {
       const saved: unknown = JSON.parse(file.bytes.toString());
       return isConversation(saved) && saved.userId === userId ? saved : null;
     });
+  }
+
+  async pending() {
+    const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
+    const pending: { id: string; userId: number }[] = [];
+    for (const name of names) {
+      const id = name.slice(0, -5);
+      if (!name.endsWith('.json') || !UUID_V4.test(id)) continue;
+      const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(() => null);
+      const saved = file && parsed(file.bytes.toString());
+      if (isConversation(saved) && saved.id === id && Object.values(saved.suggestions).some((one) => one.stage))
+        pending.push({ id, userId: saved.userId });
+    }
+    return pending;
   }
 
   async list(userId: number) {

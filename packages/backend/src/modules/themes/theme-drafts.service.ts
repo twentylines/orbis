@@ -78,7 +78,7 @@ export class ThemeDraftsService {
   }
 
   /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
-  async save(files: Map<string, Uint8Array>, from: ThemeDraft['from'], replaces?: string) {
+  async save(files: Map<string, Uint8Array>, from: ThemeDraft['from'], replaces?: string, ownDraft = false) {
     const checked = checkTheme(files);
     const { messages, ok } = checked;
     const { id = '', name = '', version = '' } = checked.manifest ?? {};
@@ -99,6 +99,8 @@ export class ThemeDraftsService {
     await this.writes.run('drafts', async () => {
       const drafts = await this.list();
       const before = drafts.find((entry) => entry.id === id);
+      if (ownDraft && (before?.from === 'person' || before?.digest !== replaces))
+        throw new ConflictException('This draft belongs to someone else or changed meanwhile. Use another id.');
       if (from === 'ai' && before?.from === 'person' && before.digest !== replaces)
         throw new ConflictException(
           `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,

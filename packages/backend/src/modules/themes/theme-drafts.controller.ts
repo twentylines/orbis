@@ -63,14 +63,14 @@ export class ThemeDraftsController {
   @HttpCode(200)
   @UseInterceptors(ThemeUpload)
   async save(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    const { replaces, onto, ...sent } = isRecord(body) ? body : {};
+    const { replaces, onto, ownDraft, ...sent } = isRecord(body) ? body : {};
     if (replaces !== undefined && !digest.allows(replaces)) throw new BadRequestException('"replaces" is the digest of the draft you have read.');
     const files = await sentFiles(sent, uploads).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
     if (uploads?.length) return this.drafts.save(files, author(request), replaces);
     const { files: complete, gone } = await this.drafts.completed(files, baseOf(onto));
-    return { ...(await this.drafts.save(complete, author(request), replaces)), ...(gone.length ? { gone } : {}) };
+    return { ...(await this.drafts.save(complete, author(request), replaces, ownDraft === true)), ...(gone.length ? { gone } : {}) };
   }
 
   /** The way out when the list of drafts cannot be read. */

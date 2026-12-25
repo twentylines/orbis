@@ -165,7 +165,7 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
   if (request.method === 'GET' && /^\/api\/widgets\/(?:own\/[^/]+\/data|sources\/[^/]+)\/?$/.test(pathname) && !backupMaintenanceActive())
     return next();
   // An AI request makes its own requests, and each of those passes this gate.
-  if (/^\/api\/(?:mcp|assistant\/conversations\/[^/]+\/actions\/[^/]+)\/?$/.test(pathname)) return next();
+  if (/^\/api\/(?:mcp|assistant\/tools|assistant\/conversations\/[^/]+\/actions\/[^/]+)\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.
   if (
     !held &&

@@ -1,6 +1,19 @@
 /** An action waits for the person, and only Orbis itself changes its state. */
 export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'expired' | 'unsure';
+export type AssistantApproval = {
+  tool: string;
+  target: { kind: 'app' | 'theme' | 'widget' | 'file' | 'server' | 'link' | 'store' | 'drive'; id: string; name: string };
+  changes: { label: string; before: string | null; after: string }[];
+  access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean };
+  effects: { restart: boolean; downtime: boolean; dataLoss: boolean; irreversible: boolean; disconnect: boolean; warnings: string[] };
+  revision: string;
+};
 export type AssistantAction = {
+  approval?: AssistantApproval;
+  reviewing?: boolean;
+  appearance?: { digest: string; replace?: string };
+  progress?: { id: string; status: string; phase?: string };
+
   type: 'action';
   id: string;
   title: string;
@@ -16,7 +29,7 @@ export type AssistantAction = {
   isTask?: boolean;
 };
 /** Something the assistant made that does nothing until the person approves it where such things are approved. */
-export type AssistantDraft = { type: 'draft'; kind: 'widget'; id: string; name: string; digest: string; at: number };
+export type AssistantDraft = { type: 'draft'; kind: 'widget' | 'theme'; id: string; name: string; digest: string; at: number };
 export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction | AssistantDraft;
 export type AssistantMessage = {
   id: string;
