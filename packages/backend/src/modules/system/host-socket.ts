@@ -3,6 +3,7 @@ import path from 'node:path';
 
 type Endpoint =
   | '/v1/status'
+  | '/v1/app-windows'
   | '/v1/telemetry'
   | '/v1/processes'
   | '/v1/sensors'

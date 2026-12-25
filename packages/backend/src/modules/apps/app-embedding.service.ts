@@ -210,7 +210,7 @@ export class AppEmbeddingService {
     const suffix = info.url_suffix || '';
     if (!app.enableAuth && (app.openPort || !info.dynamic_config)) {
       const domain = userSettings.domain ? embeddingUrl(`https://${userSettings.domain}`, true)?.hostname : undefined;
-      for (const hostname of [internalIp, domain].filter((host): host is string => !!host)) {
+      for (const hostname of [internalIp, domain, userSettings.localDomain].filter((host): host is string => !!host)) {
         const host = hostname.includes(':') && !hostname.startsWith('[') ? `[${hostname}]` : hostname;
         add(`${(info.https ? 'https://' : 'http://') + host}:${app.port ?? info.port}${suffix}`);
       }

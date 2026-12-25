@@ -106,6 +106,11 @@ export class DockerAppsService {
     }
   }
 
+  async webContainer(id: string, target: URL) {
+    const group = (await this.inventory()).groups.find((group) => group.id === id);
+    return group?.containers.find((item) => dockerWebUrls([item], this.configuration.get('internalIp')).includes(target.href))?.Id;
+  }
+
   private async inventory(): Promise<Inventory> {
     try {
       const signal = AbortSignal.timeout(10000);
