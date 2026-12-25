@@ -11,6 +11,7 @@ import {
   type TransportEndpoint,
 } from '../platform-access/platform-access.service';
 import { pairedClusterCertificate } from './cluster-certificate';
+import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService, type ClusterPeer } from './cluster-state.service';
 import { clusterRequest, digest, equalSecret, signedHeaders } from './cluster-transport';
 
@@ -108,6 +109,7 @@ export class ClusterPlatformAccessService {
   constructor(
     private readonly state: ClusterStateService,
     private readonly access: PlatformAccessService,
+    private readonly sharedApps: ClusterSharedAppsService,
   ) {}
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
@@ -131,6 +133,8 @@ export class ClusterPlatformAccessService {
     const status = await this.access.status(origin);
     if (status.mode !== 'tailscale' || !status.dashboardUrl) return { version: 1 as const, servers: {} };
     const membership = await this.state.read();
+    if (membership.role === 'member' && membership.admin)
+      return projectPairedPlatformAccess(status.dashboardUrl, new Map([[membership.admin.id, await this.sharedApps.privateAccess(membership)]]));
     if (membership.role !== 'admin' || !membership.peers.length) return { version: 1 as const, servers: {} };
     const pending =
       this.pending ??

@@ -12,6 +12,8 @@ import { AppStoreModule } from '../app-stores/app-store.module';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import { ClusterSharedAppsService } from './cluster-shared-apps.service';
+import { SSEModule } from '@/core/sse/sse.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { ClusterController } from './cluster.controller';
 import { ClusterPairingController } from './cluster-pairing.controller';
@@ -45,6 +47,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     UserModule,
     PlatformAccessModule,
     TasksModule,
+    SSEModule,
   ],
   controllers: [ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
   exports: [ClusterStateService, ClusterSyncStore],
@@ -55,6 +58,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     ClusterInstallService,
     ClusterAppCommandsService,
     ClusterAppTasksService,
+    ClusterSharedAppsService,
     HostUpdatesGuard,
     ClusterSyncService,
     ClusterSyncStore,

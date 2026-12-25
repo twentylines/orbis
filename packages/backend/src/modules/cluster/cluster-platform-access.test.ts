@@ -8,6 +8,7 @@ import {
   signPeerPlatformAccess,
   verifyPeerPlatformAccess,
 } from './cluster-platform-access';
+import type { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import type { ClusterPeer, ClusterStateService } from './cluster-state.service';
 import * as transport from './cluster-transport';
 
@@ -77,7 +78,7 @@ it('keeps every server and its apps under its own name', () => {
 it('signs a member response only after membership authentication and current authority readback', async () => {
   const state = mock<ClusterStateService>();
   const access = mock<PlatformAccessService>();
-  const service = new ClusterPlatformAccessService(state, access);
+  const service = new ClusterPlatformAccessService(state, access, mock<ClusterSharedAppsService>());
   const member = { id: authority.memberId, role: 'member', admin: { id: authority.adminId, secret: authority.secret } };
   state.authorizeMembership.mockRejectedValueOnce(new Error('Invalid cluster signature'));
   await expect(service.peer({}, request)).rejects.toThrow('Invalid cluster signature');
@@ -118,7 +119,7 @@ it('ignores legacy unsigned replies and a peer revoked while its signed reply is
     return signPeerPlatformAccess({ ...authority, nonce }, body, receipt('member', { 'app:store': ready(endpoint('app.member')) })) as never;
   });
   try {
-    const service = new ClusterPlatformAccessService(state, access);
+    const service = new ClusterPlatformAccessService(state, access, mock<ClusterSharedAppsService>());
     state.read.mockResolvedValue(fromAny(admin));
     expect(await service.paired(endpoint('hub'))).toMatchObject({ servers: { member: { apps: { 'app:store': ready(endpoint('app.member')) } } } });
     expect(send).toHaveBeenCalledWith(peer.url, '/api/cluster/platform-access/peer', request, expect.any(Object), true, undefined);

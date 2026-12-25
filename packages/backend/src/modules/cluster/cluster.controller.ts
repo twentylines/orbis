@@ -39,7 +39,7 @@ export class ClusterController {
   @Get()
   @UseGuards(AuthGuard)
   describe() {
-    return this.state.describe();
+    return this.cluster.describe();
   }
 
   @Post('create')

@@ -66,7 +66,7 @@ it('keeps the exact member certificate and secret private, and uses the certific
   expect(publicValue).not.toContain('BEGIN CERTIFICATE');
   expect(publicValue).not.toContain('a'.repeat(64));
   expect((await fs.stat(path.join(root, 'state', 'cluster.json'))).mode & 0o777).toBe(0o600);
-  await service.read(memberId, 'apps');
+  await service.read(memberId, 'containers');
   expect(vi.mocked(clusterRequest).mock.calls[0]?.[5]).toEqual({ pem: new X509Certificate(fixture.root).toString(), sha256: pin() });
 });
 
@@ -81,7 +81,7 @@ it('rejects trust copied across member/origin/identity/secret generation, and re
       value.peers = [{ ...original, ...change }];
     });
     vi.mocked(clusterRequest).mockClear();
-    await expect(service.read(change.id ?? original.id, 'apps')).rejects.toThrow('pair again');
+    await expect(service.read(change.id ?? original.id, 'containers')).rejects.toThrow('pair again');
     expect(clusterRequest).not.toHaveBeenCalled();
   }
   await state.transaction((value) => {
@@ -89,14 +89,14 @@ it('rejects trust copied across member/origin/identity/secret generation, and re
     value.id = 'changed-admin-generation';
   });
   vi.mocked(clusterRequest).mockClear();
-  await expect(service.read(original.id, 'apps')).rejects.toThrow('pair again');
+  await expect(service.read(original.id, 'containers')).rejects.toThrow('pair again');
   expect(clusterRequest).not.toHaveBeenCalled();
   const tls = original.tls;
   await state.transaction((value) => {
     value.id = adminId;
     value.peers = [{ ...original, tls: { ...tls, pem: fixture.self } }];
   });
-  await expect(service.read(original.id, 'apps')).rejects.toThrow();
+  await expect(service.read(original.id, 'containers')).rejects.toThrow();
   expect(clusterRequest).not.toHaveBeenCalled();
 });
 
@@ -106,7 +106,7 @@ it('rejects expired persisted trust before network access, and rejects unknown p
   vi.mocked(clusterRequest).mockClear();
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(new X509Certificate(fixture.root).validTo));
   try {
-    await expect(service.read(memberId, 'apps')).rejects.toThrow('current public');
+    await expect(service.read(memberId, 'containers')).rejects.toThrow('current public');
   } finally {
     clock.mockRestore();
   }
@@ -134,7 +134,7 @@ it('removal deletes member trust; re-pair creates a new generation and old state
   const legacy = new ClusterStateService(config);
   expect((await legacy.read()).peers[0]?.tls).toBeUndefined();
   vi.mocked(clusterRequest).mockClear();
-  await service.read(memberId, 'apps');
+  await service.read(memberId, 'containers');
   expect(vi.mocked(clusterRequest).mock.calls[0]?.[4]).toBe(true);
   expect(vi.mocked(clusterRequest).mock.calls[0]?.[5]).toBeUndefined();
 });

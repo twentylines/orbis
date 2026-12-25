@@ -1,7 +1,5 @@
 import { isRecord } from '@/common/values';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { ConfigurationService } from '@/core/config/configuration.service';
-import { AppsService } from '../apps/apps.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { SystemService } from '../system/system.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
@@ -22,6 +20,7 @@ import { ClusterStateService, clusterName } from './cluster-state.service';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
+import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { clusterAppActions, clusterAppLog, clusterLogRequest, newestLines, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { colorizeLogs } from '../docker/helpers/colorize-logs';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
@@ -30,8 +29,6 @@ import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity
 export class ClusterService {
   constructor(
     private readonly state: ClusterStateService,
-    private readonly config: ConfigurationService,
-    private readonly apps: AppsService,
     private readonly lifecycle: AppLifecycleService,
     private readonly system: SystemService,
     private readonly releases: OrbisReleaseService,
@@ -49,6 +46,7 @@ export class ClusterService {
     private readonly drives: DriveHealthService,
     private readonly appCommands: ClusterAppCommandsService,
     private readonly appTasks: ClusterAppTasksService,
+    private readonly sharedApps: ClusterSharedAppsService,
   ) {}
 
   async invite(body: Record<string, unknown>, userId: number) {
@@ -74,8 +72,17 @@ export class ClusterService {
     return { removed: true, remoteRevoked: !forget };
   }
 
+  async describe() {
+    const cluster = await this.state.describe();
+    if (!cluster.admin || !(await this.sharedApps.offered())) return cluster;
+    return { ...cluster, admin: { ...cluster.admin, apps: true } };
+  }
+
   async read(id: string, resource: string, params: Record<string, unknown> = {}) {
     const state = await this.state.read();
+    if (id !== state.id && resource === 'apps') return this.sharedApps.read(id);
+    // A member has no way to ask its admin server. An app from the same store has the same icon here.
+    if (id !== state.id && state.role === 'member' && id === state.admin?.id && resource === 'icon') return this.localRead(resource, params);
     if (id !== state.id) return this.state.send(id, { action: 'read', resource, params });
     return this.localRead(resource, params);
   }
@@ -105,6 +112,7 @@ export class ClusterService {
     });
     if (body.action === 'leave') return this.state.leave();
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
+    if (body.action === 'share-apps') return this.sharedApps.receive(body.share, pairing);
     if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
@@ -167,39 +175,8 @@ export class ClusterService {
         return this.drives.read();
       case 'host-history':
         return this.hostHistory.read(range, selection);
-      case 'apps': {
-        const settings = this.config.get('userSettings');
-        return {
-          installed: (await this.apps.getInstalledApps()).map(({ app, info, metadata }) => ({
-            app: {
-              id: app.id,
-              createdAt: app.createdAt,
-              status: app.status,
-              version: app.version,
-              ignoredVersion: app.ignoredVersion,
-              port: app.port,
-              openPort: app.openPort,
-              exposed: app.exposed,
-              exposedLocal: app.exposedLocal,
-              domain: app.domain,
-            },
-            info: {
-              urn: info.urn,
-              name: info.name,
-              available: info.available,
-              categories: info.categories,
-              no_gui: info.no_gui,
-              url_suffix: info.url_suffix,
-              port: info.port,
-              https: info.https,
-              dynamic_config: info.dynamic_config,
-            },
-            metadata: { latestVersion: metadata.latestVersion, localSubdomain: metadata.localSubdomain },
-          })),
-          addresses: { localDomain: settings.localDomain, sslPort: settings.sslPort },
-          ...(peer ? { actions: [...clusterAppActions, 'logs'] } : {}),
-        };
-      }
+      case 'apps':
+        return { ...(await this.sharedApps.inventory()), ...(peer ? { actions: [...clusterAppActions, 'logs'] } : {}) };
       case 'build':
         return { version: process.env.ORBIS_VERSION || 'development', commit: process.env.ORBIS_COMMIT || null };
       case 'release':
