@@ -473,16 +473,14 @@ impl Windows {
             port: target.port,
         });
         if probe {
-            let ready = (|| -> io::Result<bool> {
+            let status = (|| -> io::Result<&str> {
                 let mut app = App::connect(&way, &self.tls)?;
                 app.write_all(&head.bytes())?;
                 let (answer, _) = read_head(&mut app)?;
-                let code = answer.first.get(9..12).unwrap_or_default();
-                Ok(matches!(code, b"405" | b"501" | b"401")
-                    || (matches!(code.first(), Some(b'2' | b'3')) && !matches!(code, b"204" | b"205")))
+                Ok(probe_status(&answer))
             })()
-            .unwrap_or(false);
-            reply(browser, if ready { "204 No Content" } else { "502 Bad Gateway" }, &cors)?;
+            .unwrap_or("502 Bad Gateway");
+            reply(browser, status, &cors)?;
             return Ok(true);
         }
         let mut app = App::connect(&way, &self.tls)?;
@@ -499,6 +497,16 @@ impl Windows {
             _ => {}
         }
         Ok(true)
+    }
+}
+
+fn probe_status(answer: &Head) -> &'static str {
+    match answer.first.get(9..12).unwrap_or_default() {
+        b"400" | b"421" => "421 Misdirected Request",
+        b"401" | b"403" => "403 Forbidden",
+        b"204" | b"205" => "502 Bad Gateway",
+        b"405" | b"501" | [b'2' | b'3', _, _] => "204 No Content",
+        _ => "502 Bad Gateway",
     }
 }
 
@@ -605,6 +613,23 @@ mod tests {
                 source: format!("http://127.0.0.1:{app}"),
                 path: "/".into(),
             },
+        }
+    }
+
+    #[test]
+    fn a_rejected_window_address_never_looks_ready() {
+        for (code, expected) in [
+            (400, "421"),
+            (401, "403"),
+            (403, "403"),
+            (421, "421"),
+            (502, "502"),
+            (200, "204"),
+            (302, "204"),
+            (405, "204"),
+        ] {
+            let head = Head::parse(format!("HTTP/1.1 {code} Response\r\n\r\n").as_bytes()).unwrap();
+            assert!(probe_status(&head).starts_with(expected));
         }
     }
 
