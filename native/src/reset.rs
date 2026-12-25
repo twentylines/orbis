@@ -402,7 +402,9 @@ impl Reset<'_> {
             .and_then(|()| {
                 let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
                 files::retry(limit, 500, || ask(docker, self.root, "SELECT 1", MINUTE))
-            });
+            })
+            // The entrypoint appends Core's access rule to pg_hba.conf after initdb has synced its files.
+            .and_then(|_| crate::change::flush(&data));
         let Err(error) = ready else {
             return Ok(Renewed::Works);
         };
