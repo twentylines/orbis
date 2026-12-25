@@ -872,6 +872,25 @@ describe('exact activation reconstruction after a restart', () => {
     expect(spawn).not.toHaveBeenCalled();
     await plan.release();
   });
+  it('keeps staged Umbrel values out of a daemon refusal after restart', async () => {
+    const { local } = await prepared(urn, false, true);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    helpersSettled.mockResolvedValue(false);
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('Error response from daemon: cannot find user prepared'));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+    await expect(plan.activate()).rejects.toThrow('cannot find user [hidden]');
+    await plan.release();
+  });
+
   it('checks Umbrel mounts again before a resumed start', async () => {
     const { local } = await prepared(urn, false, true);
     if (!stage) throw new Error('Missing stage');

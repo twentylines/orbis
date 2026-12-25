@@ -52,6 +52,11 @@ function updateAuthorityHash(value: unknown) {
 
 const readEnvironment = async (file?: string) => (file ? dotenv.parse(await appUpdateStorage.readOwned(file, 1024 * 1024)) : {});
 
+function umbrelRedactor(app: Record<string, string>, user: string | null | undefined) {
+  const overrides = dotenv.parse(user ?? '');
+  return (text: string) => hideSecrets(text, app, overrides);
+}
+
 /** The app's active services under its explicit app and user profiles. */
 async function readActiveServices(effective: Record<string, unknown>, appEnv: string, userEnv?: string) {
   const app = await readEnvironment(appEnv);
@@ -440,6 +445,7 @@ export class DockerService {
           const paths = { ...override, target: staged.target, targetEnv: staged.env, targetCompose: staged.compose };
           return readTargetCompose(project, paths, { fresh: options?.freshInstall, resolveImageDigests: true, signal: options?.signal });
         });
+    const redact = isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(staged.env), original.env) : undefined;
     if (!saved) repairMigratedTls(effective, appUrn);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
@@ -468,6 +474,7 @@ export class DockerService {
           await this.runCompose(frozenArgs(pull.args, 'pull', '--policy', 'always'), {
             fd: pull.fd,
             privateOperation: 'pull',
+            redact,
             localSocket: options?.freshInstall,
             signal: options?.signal,
           });
@@ -519,6 +526,7 @@ export class DockerService {
         await this.runCompose(frozenArgs(prepared.plan.args, 'create', '--no-build', '--pull', 'never'), {
           fd: prepared.plan.fd,
           privateOperation: 'activate',
+          redact,
           localSocket: options?.freshInstall,
         });
       },
@@ -526,7 +534,7 @@ export class DockerService {
         if (!prepared) throw updateImageError();
         await requireStagedAppUpdateActivation(pinDirectory, appUrn, transactionId, prepared.binding);
         const { plan, binding } = prepared;
-        await this.activatePlan(appUrn, prepared.effective, binding.imageIds, plan, freshCreateIssued, options?.freshInstall);
+        await this.activatePlan(appUrn, prepared.effective, binding.imageIds, plan, freshCreateIssued, options?.freshInstall, redact);
       },
     };
   }
@@ -562,7 +570,12 @@ export class DockerService {
     if (updateAuthorityHash(original) !== state.context.authoritySha256) throw updateImageError();
     const project = appUrn.replace(':', '_');
     // Saved per-service IDs replace refs below. A retry never resolves a newer registry tag.
-    const effective = await stage.withOverrides(original, (view) => readTargetCompose(project, view, { fresh: options?.freshInstall }));
+    const { effective, redact } = await stage.withOverrides(original, async (view) => {
+      const effective = await readTargetCompose(project, view, { fresh: options?.freshInstall });
+      const redact =
+        isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(view.targetEnv), original.env) : undefined;
+      return { effective, redact };
+    });
     const { configuration, servicesToPull } = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
     const signal = AbortSignal.timeout(30_000);
     for (const [, service] of servicesToPull) {
@@ -623,6 +636,7 @@ export class DockerService {
         await this.runCompose(frozenArgs(invocation.args, 'create', '--no-build', '--pull', 'never'), {
           fd: invocation.fd,
           privateOperation: 'activate',
+          redact,
           localSocket: true,
         });
       },
@@ -638,6 +652,7 @@ export class DockerService {
           invocation,
           options?.freshInstall === true,
           options?.freshInstall,
+          redact,
         );
       },
     };
@@ -679,8 +694,7 @@ export class DockerService {
     if (options?.imagePins === 'explicit-update' && !guard) throw new Error('Explicit image replacement needs a retained app update transaction.');
     const retained = options?.imagePins === 'explicit-update' ? null : await this.readAppImagePins(appUrn, options?.imagePinUpdate);
     if (retained) args.push('--file', retained.path);
-    const settings = info?.catalog_format === 'umbrel' ? [dotenv.parse(appEnv.content), dotenv.parse(userEnvFile.content ?? '')] : undefined;
-    const redact = settings && ((text: string) => hideSecrets(text, ...settings));
+    const redact = info?.catalog_format === 'umbrel' ? umbrelRedactor(dotenv.parse(appEnv.content), userEnvFile.content) : undefined;
     return { args, isCustomConfig, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
 
@@ -699,13 +713,14 @@ export class DockerService {
     plan: { args: string[]; fd: number },
     fresh: boolean,
     localSocket?: true,
+    redact?: (text: string) => string,
   ) {
     const helpers = hasHelpers(effective);
     const active = fresh ? effective['x-orbis-fresh-active-services'] : undefined;
     const activation = activationArgs(plan.args, imageIds, helpers, fresh ? { active } : undefined);
     return this.starting(appUrn, async () => {
       if (effective['x-orbis-umbrel']) await this.appFilesManager.prepareSharedFolders(appUrn);
-      const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket }).then(
+      const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket, redact }).then(
         () => undefined,
         (error: Error) => error,
       );
@@ -841,7 +856,8 @@ export class DockerService {
     if (exitCode !== 0) {
       if (options.privateOperation) {
         // Only what Docker itself says. Everything else could show settings of the app.
-        const reason = dockerRefusal(Buffer.concat(stderr).toString());
+        const output = Buffer.concat(stderr).toString();
+        const reason = dockerRefusal(options.redact?.(output) ?? output);
         if (reason?.startsWith('Port ')) throw new Error(reason);
         const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : CANNOT_START;
         throw new Error(reason ? `${what} ${reason}` : what);
