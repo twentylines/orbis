@@ -17,9 +17,11 @@ export const AppStatus: React.FC<{ lite?: boolean; status: AppStatusType }> = ({
   if (status === 'missing') return null;
 
   return (
-    <div className="appStatus">
-      <span className={classes} aria-hidden="true" />
-      <span className={lite ? 'visually-hidden' : 'orbis-control-label text-muted'}>{formattedStatus}</span>
+    <div part="status" data-status={status === 'running' || status === 'stopped' ? status : 'busy'} className="appStatus">
+      <span part="status.icon" className={classes} aria-hidden="true" />
+      <span part="status.label" className={lite ? 'visually-hidden' : 'orbis-control-label text-muted'}>
+        {formattedStatus}
+      </span>
     </div>
   );
 };

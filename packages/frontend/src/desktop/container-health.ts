@@ -25,6 +25,15 @@ export function appHealthSnapshot(telemetry: HealthView | undefined, urn: string
   return health.get(urn) ?? appDockerHealth([]);
 }
 
+export const containerStatus: Record<string, 'running' | 'busy' | 'stopped' | 'failed' | undefined> = {
+  healthy: 'running',
+  running: 'running',
+  starting: 'busy',
+  stopped: 'stopped',
+  partial: 'failed',
+  unhealthy: 'failed',
+};
+
 export function sameAppHealth(a: ReturnType<typeof appDockerHealth>, b: ReturnType<typeof appDockerHealth>) {
   return a.state === b.state && a.label === b.label && a.checked === b.checked && a.total === b.total;
 }

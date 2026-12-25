@@ -71,7 +71,7 @@ function render({
     </QueryClientProvider>,
   );
   client.clear();
-  return markup;
+  return markup.replace(/ part="[^"]*"/g, '');
 }
 
 test('About reports installed Sentinel, OS and Docker alongside the Orbis version and Runtipi base', () => {

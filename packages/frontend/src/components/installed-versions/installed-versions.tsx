@@ -26,12 +26,12 @@ export function InstalledVersions({
     ['Docker', host?.docker || 'Not reported'],
   ] as const;
   return (
-    <dl className="installed-versions" aria-label="Installed software versions">
+    <dl part="facts" className="installed-versions" aria-label="Installed software versions">
       {versions.map(([label, value]) =>
         value ? (
           <div key={label}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
+            <dt part="facts.name">{label}</dt>
+            <dd part="facts.value">{value}</dd>
           </div>
         ) : null,
       )}

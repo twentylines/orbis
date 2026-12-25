@@ -27,6 +27,7 @@ export const AppTile = memo(
     const { t } = useTranslation();
     const health = appHealthSnapshot(docker?.data, info.urn, docker?.stale);
 
+    const shown = displayedAppStatus(status, health);
     const notice = pendingRestart
       ? { Icon: IconRotateClockwise, label: t('MY_APPS_PENDING_RESTART') }
       : updateAvailable
@@ -38,31 +39,43 @@ export const AppTile = memo(
             : null;
 
     return (
-      <div className="card card-sm card-link app-tile">
+      <div
+        part="card app"
+        data-status={shown === 'running' || shown === 'stopped' ? shown : shown === 'missing' ? undefined : 'busy'}
+        className="card card-sm card-link app-tile"
+      >
         <div className="card-body d-flex gap-3 align-items-start app-tile-body">
-          <AppLogo alt={`${info.name} logo`} urn={info.urn} size={60} />
+          <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} size={60} />
           <div className="d-flex flex-column app-tile-copy">
             <div className="d-flex align-items-center gap-2">
-              <span className="fw-bolder app-tile-name">
+              <span part="app.label" className="fw-bolder app-tile-name">
                 <WrapWords text={info.name} />
               </span>
               {opensInTab ? <AppTabIndicator /> : null}
             </div>
-            {info.short_desc ? <div className="text-muted app-tile-description">{info.short_desc}</div> : null}
+            {info.short_desc ? (
+              <div part="app.detail" className="text-muted app-tile-description">
+                {info.short_desc}
+              </div>
+            ) : null}
             <div className="app-tile-health">
               {status === 'running' && ['unhealthy', 'partial'].includes(health.state) ? (
-                <span className="app-tile-health-warning">
-                  <span className="status-dot bg-danger" aria-hidden="true" />
-                  <span className="orbis-control-label">{health.label}</span>
+                <span part="status" data-status="failed" className="app-tile-health-warning">
+                  <span part="status.icon" className="status-dot bg-danger" aria-hidden="true" />
+                  <span part="status.label" className="orbis-control-label">
+                    {health.label}
+                  </span>
                 </span>
               ) : (
-                <AppStatus status={displayedAppStatus(status, health)} />
+                <AppStatus status={shown} />
               )}
             </div>
             {notice ? (
-              <span className="app-tile-notice">
-                <notice.Icon size={14} aria-hidden="true" />
-                <span className="orbis-control-label">{notice.label}</span>
+              <span part="status" className="app-tile-notice">
+                <notice.Icon part="status.icon" size={14} aria-hidden="true" />
+                <span part="status.label" className="orbis-control-label">
+                  {notice.label}
+                </span>
               </span>
             ) : null}
           </div>
