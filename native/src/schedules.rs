@@ -13,6 +13,14 @@ use crate::files;
 const FOLDER: &str = "state/automatic-updates";
 const LIMIT: u64 = 256 * 1024;
 
+/// A part of a file that somebody may have damaged.
+fn part<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
+    if !value[key].is_object() {
+        value[key] = json!({});
+    }
+    &mut value[key]
+}
+
 fn change(root: &Path, time: Option<&str>, edit: impl FnOnce(&mut Value, &mut Value)) -> io::Result<()> {
     let folder = root.join(FOLDER);
     let load = |name: &str| files::load::<Value>(&folder.join(name), LIMIT).filter(Value::is_object);
@@ -24,8 +32,9 @@ fn change(root: &Path, time: Option<&str>, edit: impl FnOnce(&mut Value, &mut Va
         "version": 1, "revision": 0, "enabled": false, "phase": null, "settingsRevision": null,
         "policyRevision": null, "attempt": null, "pauseReason": null,
     }));
+    part(&mut orbis, "settings");
     edit(&mut orbis, &mut system);
-    orbis["settings"]["orbis"]["enabled"] = json!(false);
+    part(&mut orbis["settings"], "orbis")["enabled"] = json!(false);
     system["enabled"] = json!(false);
     for one in [&mut orbis, &mut system] {
         one["revision"] = json!(one["revision"].as_u64().unwrap_or(0) + 1);
@@ -34,9 +43,10 @@ fn change(root: &Path, time: Option<&str>, edit: impl FnOnce(&mut Value, &mut Va
     files::save(&folder.join("settings.json"), &orbis)?;
     files::save(&folder.join("system.json"), &system)?;
     if let Some(mut policy) = policy {
-        for (part, state) in [("orbis", &orbis), ("system", &system)] {
-            policy[part]["enabled"] = json!(false);
-            policy[part]["revision"] = state["revision"].clone();
+        for (name, state) in [("orbis", &orbis), ("system", &system)] {
+            let policy = part(&mut policy, name);
+            policy["enabled"] = json!(false);
+            policy["revision"] = state["revision"].clone();
         }
         if let Some(time) = time {
             policy["orbis"]["time"] = json!(time);
@@ -136,5 +146,20 @@ mod tests {
             json!({ "revision": 6, "enabled": false, "time": "03:00" })
         );
         assert_eq!(kept["system"]["revision"], system["revision"]);
+
+        for damaged in [
+            json!({ "settings": [] }),
+            json!({ "settings": { "orbis": "on" }, "revision": "x" }),
+            json!({ "settings": null, "orbis": 5, "system": [] }),
+            json!({}),
+        ] {
+            for name in ["settings.json", "system.json", "schedule-policy.json"] {
+                save(name, damaged.clone());
+            }
+            forget(&root).unwrap();
+            pause(&root).unwrap();
+            assert_eq!(read("settings.json")["settings"]["orbis"]["enabled"], false);
+            assert_eq!(read("schedule-policy.json")["orbis"]["enabled"], false);
+        }
     }
 }

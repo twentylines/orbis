@@ -295,8 +295,8 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
     recover(place, units, Some(id)).map(drop)
 }
 
-/// Whether the work on it ended before it was done. Only under admission.
-fn stopped(place: &Place, units: &dyn Units, change: &Change, reason: &str) -> io::Result<bool> {
+/// Whether the work on it ended before it was done. Only under admission. Whoever settles it takes it back.
+pub fn stopped(place: &Place, units: &dyn Units, change: &Change, reason: &str) -> io::Result<bool> {
     let _ = units.end(&Vec::from_iter(change.worker.clone()));
     let turn = match Turn::take(&place.state, Duration::from_secs(2))? {
         Some(turn) => turn,
@@ -307,23 +307,6 @@ fn stopped(place: &Place, units: &dyn Units, change: &Change, reason: &str) -> i
     };
     // Should anything of the worker be left, it finds this and does not begin.
     record.stop(reason).map(|()| true)
-}
-
-/// Stops a restore for somebody who decided against its result. Whoever settles it puts back what was there before.
-pub fn give_up_restore(place: &Place, units: &dyn Units, reason: &str) -> io::Result<()> {
-    let restore = || change::read(&place.state).map(|change| change.filter(crate::restore::is_restore));
-    let admission = hold::admit(&place.state, hold::SOON)?;
-    if let Some(change) = restore()?.filter(|change| change.state == State::Changing) {
-        stopped(place, units, &change, reason)?;
-    }
-    drop(admission);
-    // One that is done or goes back already only needs a moment.
-    files::wait_for(
-        Duration::from_secs(60),
-        500,
-        || !matches!(restore(), Ok(Some(change)) if at_work(units, &change).unwrap_or(false)),
-    );
-    Ok(())
 }
 
 pub fn last(state: &Path) -> Option<Change> {

@@ -1,6 +1,7 @@
 //! The half of Sentinel that has power. It has no network access, checks the operator itself and runs one of a
 //! fixed set of actions. systemd starts it on demand and it leaves when nobody needs it.
 
+mod held;
 mod maintenance;
 
 use std::io;
@@ -27,6 +28,8 @@ pub const SOCKET: &str = "/run/orbis-guard/guard.sock";
 /// Set by Sentinel, so guesses are counted per visitor.
 pub const FROM: &str = "x-orbis-from";
 const IDLE: Duration = Duration::from_secs(120);
+/// How long a Docker that hangs may keep somebody from seeing the rest.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 4 });
 
 pub struct Setup {
     pub root: PathBuf,
@@ -44,6 +47,7 @@ pub struct Guard {
     setup: Setup,
     gate: Mutex<Gate>,
     working: Mutex<()>,
+    /// What this process works on. How it went is on the disk.
     task: Mutex<Option<maintenance::Task>>,
     repairs: Mutex<Vec<Instant>>,
     /// Since when a command kept the door closed, and when that was last seen.
@@ -119,7 +123,7 @@ fn still_wanted(orbis: &Orbis, reviewed: Option<&str>) -> io::Result<()> {
 
 impl Guard {
     pub fn new(setup: Setup) -> Self {
-        let gate = Mutex::new(Gate::new(&setup.root));
+        let gate = Mutex::new(Gate::new(&setup.root, &setup.state));
         Self {
             setup,
             gate,
@@ -150,7 +154,7 @@ impl Guard {
     fn status(&self) -> Value {
         let setup = &self.setup;
         crate::status::describe(
-            &setup.docker,
+            &setup.docker.within(PATIENCE),
             &*setup.units,
             Some(setup.root.clone()),
             &setup.state,
@@ -185,6 +189,9 @@ impl Guard {
 
     fn respond(&self, request: &Request) -> (Response, Option<Work>) {
         let done = |response| (response, None);
+        if matches!(request.path.as_str(), "/unlock" | "/session") {
+            self.settle_accounts();
+        }
         match (request.method.as_str(), request.path.as_str()) {
             ("GET", "/status") => return done(Response::json(200, &self.public_status())),
             ("GET", "/unlock") => {
@@ -531,9 +538,14 @@ impl Guard {
 
     pub fn run(&self, listener: UnixListener, exit_when_idle: bool) -> io::Result<()> {
         listener.set_nonblocking(true)?;
-        let active = std::sync::atomic::AtomicUsize::new(0);
+        let interrupted = self.interrupted_task();
+        let active = std::sync::atomic::AtomicUsize::new(1);
         let mut quiet = Instant::now();
         std::thread::scope(|scope| {
+            scope.spawn(|| {
+                interrupted.iter().for_each(|action| self.pick_up(action));
+                active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            });
             loop {
                 match listener.accept() {
                     Ok((stream, _)) => {

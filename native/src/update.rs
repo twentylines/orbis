@@ -24,6 +24,7 @@ use crate::web::Web;
 
 const FILE: &str = "download.json";
 const LOCK: &str = "download.lock";
+const STUCK: &str = "Another download is stuck and could not be ended. Restart the server.";
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -86,6 +87,15 @@ pub fn job(state: &Path) -> Option<Job> {
         job.reason = Some("The download was interrupted.".to_owned());
     }
     Some(job)
+}
+
+/// Ends whoever downloads something, also at the terminal. Only under admission, so it is not just handing it over.
+pub fn end_download(state: &Path) -> io::Result<()> {
+    let held = files::lock_file(&state.join(LOCK))?;
+    if files::try_lock(&held)? || hold::end_holder(&held) {
+        return Ok(());
+    }
+    Err(refuse(STUCK))
 }
 
 pub struct Order<'a> {
@@ -173,9 +183,7 @@ impl Updater<'_> {
         if files::try_lock(&held)? || hold::end_holder(&held) {
             return Ok(held);
         }
-        Err(refuse(
-            "Another download is stuck and could not be ended. Restart the server.",
-        ))
+        Err(refuse(STUCK))
     }
 
     /// Downloads a release, and installs it if that was asked for.

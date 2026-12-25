@@ -28,6 +28,9 @@ const ALL_ATTEMPTS: usize = 30;
 const CHALLENGES: usize = 64;
 const CEREMONY: Duration = Duration::from_secs(300);
 const WINDOW: Duration = Duration::from_secs(60);
+const LIMIT: u64 = 256 * 1024;
+/// As the dashboard writes it while there is no account.
+const NOBODY: &[u8] = br#"{"version":1,"operators":[]}"#;
 
 #[derive(Deserialize)]
 struct Accounts {
@@ -62,14 +65,24 @@ pub enum Refusal {
 
 struct Grant {
     until: Instant,
-    binding: Vec<u8>,
-    /// Stays although the accounts change.
-    kept: bool,
+    binding: Binding,
 }
 
+/// Who may open Sentinel for an installation, wherever its files are now.
+pub struct Access {
+    pub accounts: PathBuf,
+    /// Has the key for their two-factor secrets.
+    pub environment: PathBuf,
+}
+
+/// Stands for exactly these accounts, with these passwords and codes.
+pub type Binding = Vec<u8>;
+
 pub struct Gate {
-    accounts: PathBuf,
-    environment: PathBuf,
+    own: Access,
+    /// The accounts from before a reset. They open Sentinel until there is another way in that works, and this is on the
+    /// disk, so that holds however often anything starts again.
+    earlier: PathBuf,
     grants: HashMap<String, Grant>,
     failures: Vec<(Instant, String)>,
     challenges: HashMap<String, (Instant, String)>,
@@ -77,10 +90,13 @@ pub struct Gate {
 }
 
 impl Gate {
-    pub fn new(root: &Path) -> Self {
+    pub fn new(root: &Path, state: &Path) -> Self {
         Self {
-            accounts: root.join("state/auth/recovery.json"),
-            environment: root.join(".env"),
+            own: Access {
+                accounts: root.join("state/auth/recovery.json"),
+                environment: root.join(".env"),
+            },
+            earlier: state.join("earlier-accounts.json"),
             grants: HashMap::new(),
             failures: Vec::new(),
             challenges: HashMap::new(),
@@ -88,8 +104,12 @@ impl Gate {
         }
     }
 
-    fn load(&self) -> io::Result<(Accounts, Vec<u8>)> {
-        let text = files::read_trusted(&self.accounts, 256 * 1024)?;
+    fn load(&self) -> io::Result<(Accounts, Binding)> {
+        Self::read(&self.own.accounts).or_else(|error| Self::read(&self.earlier).map_err(|_| error))
+    }
+
+    fn read(path: &Path) -> io::Result<(Accounts, Binding)> {
+        let text = files::read_trusted(path, LIMIT)?;
         let accounts: Accounts = serde_json::from_slice(&text).map_err(|_| invalid("Invalid recovery accounts"))?;
         if accounts.version != 1 || accounts.operators.is_empty() || accounts.operators.len() > 32 {
             return Err(invalid("Invalid recovery accounts"));
@@ -97,18 +117,75 @@ impl Gate {
         Ok((accounts, <Sha256 as sha2::Digest>::digest(&text).to_vec()))
     }
 
+    /// The accounts that count now, or those of an installation that is only coming back.
+    pub fn accounts(&self, access: Option<&Access>) -> io::Result<Binding> {
+        self.of(access).map(|(_, binding)| binding)
+    }
+
+    fn of(&self, access: Option<&Access>) -> io::Result<(Accounts, Binding)> {
+        access.map_or_else(|| self.load(), |access| Self::read(&access.accounts))
+    }
+
+    /// The accounts that somebody opened Sentinel with.
+    pub fn opened_by(&self, token: &str) -> Option<Binding> {
+        self.grants.get(token).map(|grant| grant.binding.clone())
+    }
+
+    /// Before the accounts are removed.
+    pub fn keep_accounts(&self) -> io::Result<()> {
+        match files::read_trusted(&self.own.accounts, LIMIT) {
+            Ok(text) if Self::read(&self.own.accounts).is_ok() => files::replace(&self.earlier, &text, 0o600),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether the earlier accounts only count until the dashboard works. Those that were followed by others are gone.
+    pub fn waits_for_dashboard(&self) -> bool {
+        let Ok((_, earlier)) = Self::read(&self.earlier) else {
+            return false;
+        };
+        match Self::read(&self.own.accounts) {
+            Ok((_, now)) if now == earlier => false,
+            Ok(_) => {
+                self.forget_accounts();
+                false
+            }
+            Err(_) => true,
+        }
+    }
+
+    /// The dashboard works without these accounts now. It says so itself when it starts, and nobody after them is touched.
+    pub fn end_accounts(&self, accounts: &Binding) -> io::Result<()> {
+        if Self::read(&self.own.accounts).is_ok_and(|(_, now)| now == *accounts) {
+            files::replace(&self.own.accounts, NOBODY, 0o600)?;
+        }
+        self.forget_accounts();
+        Ok(())
+    }
+
+    pub fn forget_accounts(&self) {
+        let _ = std::fs::remove_file(&self.earlier);
+    }
+
     pub fn requires_code(&self) -> io::Result<bool> {
         Ok(self.load()?.0.operators.iter().any(|operator| operator.totp.is_some()))
     }
 
     pub fn unlock(&mut self, from: &str, password: &str, code: Option<&str>) -> Result<String, Refusal> {
-        let binding = self.guess(from, |gate| gate.verify(password, code))?;
+        let binding = self.guess(from, |gate| gate.verify(None, password, code))?;
         self.grant(binding)
     }
 
-    /// Once more for what cannot be taken back, although Sentinel is open.
-    pub fn confirm(&mut self, from: &str, password: &str, code: Option<&str>) -> Result<(), Refusal> {
-        self.guess(from, |gate| gate.verify(password, code)).map(drop)
+    /// Once more for what cannot be taken back, although Sentinel is open. With `access`, for an installation that is
+    /// only coming back. Returns whose password it was.
+    pub fn confirm(
+        &mut self,
+        from: &str,
+        access: Option<&Access>,
+        password: &str,
+        code: Option<&str>,
+    ) -> Result<Binding, Refusal> {
+        self.guess(from, |gate| gate.verify(access, password, code))
     }
 
     /// What a passkey for this address has to sign, if there is one.
@@ -153,7 +230,7 @@ impl Gate {
             && operator.code_after_passkey
         {
             // The answer stays good for the code that was missing or mistyped.
-            self.guess(from, |gate| gate.check_code(operator, code))?;
+            self.guess(from, |gate| gate.check_code(None, operator, code))?;
         }
         self.challenges.remove(&answer.challenge);
         owner.ok_or(Refusal::Password)?;
@@ -174,7 +251,7 @@ impl Gate {
         result
     }
 
-    fn grant(&mut self, binding: Vec<u8>) -> Result<String, Refusal> {
+    fn grant(&mut self, binding: Binding) -> Result<String, Refusal> {
         let now = Instant::now();
         self.grants.retain(|_, grant| grant.until > now);
         let token = hex(random::<32>().map_err(|_| Refusal::Unavailable)?);
@@ -183,14 +260,13 @@ impl Gate {
             Grant {
                 until: now + LIFETIME,
                 binding,
-                kept: false,
             },
         );
         Ok(token)
     }
 
-    fn verify(&mut self, password: &str, code: Option<&str>) -> Result<Vec<u8>, Refusal> {
-        let (accounts, binding) = self.load().map_err(|_| Refusal::Unavailable)?;
+    fn verify(&mut self, access: Option<&Access>, password: &str, code: Option<&str>) -> Result<Binding, Refusal> {
+        let (accounts, binding) = self.of(access).map_err(|_| Refusal::Unavailable)?;
         let operator = accounts
             .operators
             .into_iter()
@@ -199,13 +275,13 @@ impl Gate {
                     .is_ok_and(|hash| Argon2::default().verify_password(password.as_bytes(), &hash).is_ok())
             })
             .ok_or(Refusal::Password)?;
-        self.check_code(&operator, code)?;
+        self.check_code(access, &operator, code)?;
         Ok(binding)
     }
 
-    fn check_code(&mut self, operator: &Operator, code: Option<&str>) -> Result<(), Refusal> {
+    fn check_code(&mut self, access: Option<&Access>, operator: &Operator, code: Option<&str>) -> Result<(), Refusal> {
         let Some(totp) = &operator.totp else { return Ok(()) };
-        let key = files::setting(&self.environment, "JWT_SECRET").ok_or(Refusal::Unavailable)?;
+        let key = files::setting(&access.unwrap_or(&self.own).environment, "JWT_SECRET").ok_or(Refusal::Unavailable)?;
         let secret = decrypt(totp, &key).ok_or(Refusal::Unavailable)?;
         let now = files::clock().as_secs() / 30;
         let code = code.filter(|code| code.len() == 6).ok_or(Refusal::Code)?;
@@ -221,13 +297,6 @@ impl Gate {
     /// A grant ends early when any account's password, two-factor code or role changes.
     pub fn granted(&mut self, token: &str) -> bool {
         let now = Instant::now();
-        if self
-            .grants
-            .get(token)
-            .is_some_and(|grant| grant.kept && grant.until > now)
-        {
-            return true;
-        }
         let Ok((_, binding)) = self.load() else { return false };
         let valid = self
             .grants
@@ -239,12 +308,11 @@ impl Gate {
         valid
     }
 
-    /// Lets whoever removes all accounts see it through. Otherwise nobody could repair an Orbis that does not start after
-    /// it. It still ends when its time is over.
-    pub fn keep(&mut self, token: &str, kept: bool) {
-        if let Some(grant) = self.grants.get_mut(token) {
-            grant.kept = kept;
-        }
+    /// For whoever has the accounts that count now.
+    #[cfg(test)]
+    pub(crate) fn open(&mut self) -> String {
+        let accounts = self.accounts(None).unwrap_or_default();
+        self.grant(accounts).unwrap()
     }
 
     pub fn revoke(&mut self, token: &str) {
@@ -329,7 +397,7 @@ pub(crate) mod tests {
             fs::write(root.join(".env"), "JWT_SECRET=fixture-jwt-secret\n").unwrap();
             let lab = Self(root);
             lab.write(ACCOUNTS);
-            let gate = Gate::new(&lab.0);
+            let gate = Gate::new(&lab.0, &lab.0);
             (lab, gate)
         }
 
@@ -338,6 +406,14 @@ pub(crate) mod tests {
             fs::write(&path, text).unwrap();
             fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
         }
+    }
+
+    /// Somebody else, whose password is this.
+    pub(crate) fn accounts(password: &str) -> String {
+        use argon2::password_hash::{PasswordHasher, SaltString};
+        let salt = SaltString::from_b64("gtFl4H4LKbMdeKK5BOO6Rg").unwrap();
+        let hash = Argon2::default().hash_password(password.as_bytes(), &salt).unwrap();
+        serde_json::json!({ "version": 1, "operators": [{ "id": 1, "password": hash.to_string() }] }).to_string()
     }
 
     pub(crate) fn code() -> String {

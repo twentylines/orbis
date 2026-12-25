@@ -20,6 +20,27 @@ use crate::releases::{Channel, Releases, Version, compare};
 const FIRST: &str = "0.9.15-beta.2";
 const OFFLINE: &str = "The list of releases could not be loaded";
 
+/// What a release says that accepts any name to sign in.
+const ANY_NAME: &str = "orbis.account-identifier.v1";
+
+/// What older releases accept as an email address.
+fn is_address(name: &str) -> bool {
+    let Some((user, host)) = name.rsplit_once('@') else {
+        return false;
+    };
+    let fits = |text: &str, also: &[u8]| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || also.contains(&byte))
+    };
+    let end = host.rsplit_once('.').map_or("", |(_, end)| end);
+    user.split('.').all(|part| fits(part, b"!#$%&'*+-/=?^_`{|}~"))
+        && host.split('.').all(|part| fits(part, b"-"))
+        && end.len() > 1
+        && end.bytes().all(|byte| byte.is_ascii_alphabetic())
+}
+
 pub struct Versions<'a> {
     pub place: &'a Place,
     pub docker: &'a Docker,
@@ -119,12 +140,28 @@ impl Versions<'_> {
                 warnings
                     .push("This release is built on another version of Runtipi. Installed apps may need attention.");
             }
-            match (self.releases.migrations(tag), self.migrations()) {
-                (Ok(theirs), Ok(ours)) if theirs == ours => {}
-                (Ok(_), Ok(_)) => warnings.push(
+            let theirs = self.releases.published(tag).unwrap_or_default();
+            let mut unsure = false;
+            match (theirs["migrationFingerprint"].as_str(), self.migrations()) {
+                (Some(theirs), Ok(ours)) if theirs == ours => {}
+                (Some(_), Ok(_)) => warnings.push(
                     "This release does not know the newest changes to your database. Some features may not work with it.",
                 ),
-                _ => warnings.push("Orbis could not check whether this release can read your current data."),
+                _ => unsure = true,
+            }
+            if theirs["accountIdentifierCompatibility"] != ANY_NAME {
+                match self.names() {
+                    Ok(names) if names.iter().all(|name| is_address(name)) => {}
+                    Ok(_) => warnings.push(
+                        "This release only accepts an email address to sign in, and an account here has another name. It could not sign in to the dashboard any more. Change its name in Settings > Security first.",
+                    ),
+                    Err(_) => unsure = true,
+                }
+            }
+            if unsure {
+                warnings.push(
+                    "Orbis could not check whether this release can read your current data and accepts your sign-in names.",
+                );
             }
             warnings.push("Automatic Orbis and system updates are paused for a downgrade. Your schedules and per-app rules are retained.");
         }
@@ -135,6 +172,13 @@ impl Versions<'_> {
             "identity": identity,
             "warnings": warnings,
         }))
+    }
+
+    fn names(&self) -> io::Result<Vec<String>> {
+        let sql = r#"SELECT username FROM "user""#;
+        let rows = crate::reset::ask(self.docker, self.root, sql, Duration::from_secs(20))?;
+        let names = rows.lines().map(str::trim).filter(|name| !name.is_empty());
+        Ok(names.map(str::to_owned).collect())
     }
 
     /// The changes made to the database so far, counted like in `scripts/release/migrations.sh`.

@@ -4,9 +4,12 @@
 use std::io;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::{Guard, Work, identifier, problem, refusal};
+use super::held::{UPDATING, told as doing_told};
+use super::{Guard, Work, identifier, problem};
+use crate::auth::Binding;
 use crate::files;
 use crate::hold;
 use crate::http::{Response, refuse};
@@ -19,27 +22,45 @@ use crate::versions::Versions;
 
 /// Sentinel gives up on an answer after 65 seconds.
 const LOOK: Duration = Duration::from_secs(25);
+const TASK: &str = "sentinel-task.json";
+const MISTAKE: &str = "Sentinel stopped this because of a mistake in Orbis.";
+const INTERRUPTED: &str = "Sentinel was interrupted before this was finished.";
 
 /// Work that takes longer than one answer. Its identifier is only known to whoever asked for it, so it can still say
-/// how it went once the accounts are gone.
+/// how it went once the accounts are gone. Only what is on the disk counts as done.
+#[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Task {
     id: String,
-    action: &'static str,
-    state: &'static str,
+    action: String,
+    state: Progress,
     step: String,
     reason: Option<String>,
 }
 
-type Body = Map<String, Value>;
+#[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+enum Progress {
+    Working,
+    Done,
+    Failed,
+}
+
+pub(super) type Body = Map<String, Value>;
 
 impl Guard {
+    fn stored_task(&self) -> Option<Task> {
+        files::load(&self.setup.state.join(TASK), 1 << 16)
+    }
+
+    fn store_task(&self, task: &Task) -> io::Result<()> {
+        files::save(&self.setup.state.join(TASK), task)
+    }
+
     pub(super) fn task(&self, id: &Value) -> Response {
-        match &*files::locked(&self.task) {
-            Some(task) if *id == *task.id => Response::json(
-                200,
-                &json!({ "id": task.id, "action": task.action, "state": task.state, "step": task.step, "reason": task.reason }),
-            ),
-            _ => problem(404, "This is over. Sentinel was started again since."),
+        let own = files::locked(&self.task).clone();
+        match own.or_else(|| self.stored_task()).filter(|task| *id == *task.id) {
+            Some(task) => Response::json(200, &json!(task)),
+            None => problem(404, "Nobody knows any more how this went. Check the system status."),
         }
     }
 
@@ -56,8 +77,8 @@ impl Guard {
         work: impl FnOnce(&Guard, &str) -> io::Result<()> + Send + 'static,
     ) -> (Response, Option<Work>) {
         let id = identifier();
-        let mut task = files::locked(&self.task);
-        if let Some(task) = task.as_ref().filter(|task| task.state == "working") {
+        let mut own = files::locked(&self.task);
+        if let Some(task) = own.as_ref().filter(|task| task.state == Progress::Working) {
             let doing = if task.action == "reset" {
                 "resetting Orbis"
             } else {
@@ -65,25 +86,89 @@ impl Guard {
             };
             return (problem(409, &format!("Sentinel is still {doing}.")), None);
         }
-        *task = Some(Task {
+        let task = Task {
             id: id.clone(),
-            action,
-            state: "working",
+            action: action.to_owned(),
+            state: Progress::Working,
             step: String::new(),
             reason: None,
-        });
+        };
+        if let Err(error) = self.store_task(&task) {
+            return (problem(409, &format!("Nothing was changed. {error}")), None);
+        }
+        *own = Some(task);
         let answer = Response::json(202, &json!({ "jobId": id, "state": "accepted" }));
         let work: Work = Box::new(move |guard| {
-            let result = work(guard, &id);
-            if let Err(error) = &result {
-                eprintln!("{action}: {error}");
-            }
-            if let Some(task) = &mut *files::locked(&guard.task) {
-                task.state = if result.is_ok() { "done" } else { "failed" };
-                task.reason = result.err().map(|error| error.to_string());
-            }
+            let all = std::panic::AssertUnwindSafe(|| work(guard, &id));
+            let result = std::panic::catch_unwind(all).unwrap_or_else(|panic| {
+                #[cfg(test)]
+                let panic = crate::fake::uncut(panic);
+                drop(panic);
+                guard.start_again(action);
+                Err(refuse(MISTAKE))
+            });
+            guard.finish_task(result);
         });
         (answer, Some(work))
+    }
+
+    fn finish_task(&self, result: io::Result<()>) {
+        let mut own = files::locked(&self.task);
+        let Some(task) = &mut *own else { return };
+        let reason = result.err().map(|error| error.to_string());
+        if let Some(reason) = &reason {
+            eprintln!("{}: {reason}", task.action);
+        }
+        task.state = if reason.is_none() {
+            Progress::Done
+        } else {
+            Progress::Failed
+        };
+        task.reason = reason;
+        match files::retry(Duration::from_secs(2), 500, || self.store_task(task)) {
+            Ok(()) => *own = None,
+            Err(error) => {
+                task.state = Progress::Failed;
+                task.reason.get_or_insert_with(|| {
+                    format!("How this went could not be saved. Check the system status. {error}")
+                });
+            }
+        }
+    }
+
+    /// Whatever stopped halfway, Orbis runs again unless somebody wants it to be off or removed it.
+    fn start_again(&self, action: &str) {
+        self.step("starting");
+        let orbis = self.orbis();
+        if orbis.intent() == "on" && (action == "reset" || !orbis.incomplete()) {
+            self.bring_back(None, |orbis| orbis.start(|_| ()));
+        }
+    }
+
+    /// Work of a process that was ended or lost its power. Nobody can begin anything until this one took it over.
+    pub(super) fn interrupted_task(&self) -> Option<String> {
+        let task = self.stored_task().filter(|task| task.state == Progress::Working)?;
+        let action = task.action.clone();
+        *files::locked(&self.task) = Some(task);
+        Some(action)
+    }
+
+    /// It is over, and whoever waits for it is told so.
+    pub(super) fn pick_up(&self, action: &str) {
+        let orbis = self.orbis();
+        let reset = Reset {
+            orbis: &orbis,
+            root: &self.setup.root,
+        };
+        let rest = if action != "reset" {
+            "Try again."
+        } else if reset.pending().is_some() {
+            "Orbis finishes it when it starts."
+        } else {
+            "Check the system status, then try again."
+        };
+        self.start_again(action);
+        self.finish_task(Err(refuse(format!("{INTERRUPTED} {rest}"))));
     }
 
     /// An update that works is not ended without being asked. One that is stuck is no reason to wait.
@@ -94,20 +179,10 @@ impl Guard {
             let message = if is_restore(&change) {
                 "A backup is being restored. Orbis starts by itself afterwards."
             } else {
-                "Orbis is updating and starts by itself afterwards. Stop the update to go back now."
+                UPDATING
             };
             problem(409, message)
         })
-    }
-
-    /// What a reset would cut short.
-    fn at_work(&self) -> Option<&'static str> {
-        let setup = &self.setup;
-        let change = crate::change::read(&setup.place.state).ok().flatten();
-        if change.is_some_and(|change| is_restore(&change) && !change.over()) {
-            return Some("restore");
-        }
-        setup.units.busy(crate::backup::UNITS).then_some("backup")
     }
 
     fn versions(&self) -> Versions<'_> {
@@ -127,6 +202,8 @@ impl Guard {
             Ok(value) => (Response::json(200, &value), None),
             Err(error) => (problem(409, &error.to_string()), None),
         };
+        let shown = body.get("stops").and_then(Value::as_array).into_iter().flatten();
+        let shown: Vec<String> = shown.filter_map(Value::as_str).map(str::to_owned).collect();
         Some(match text("action")? {
             "versions" => told(Ok(self.versions().list())),
             "review-version" => told(self.versions().review(text("tag")?)),
@@ -141,9 +218,10 @@ impl Guard {
                 },
                 _ => return None,
             },
-            "uninstall" if confirmed("UNINSTALL ORBIS") => match self.updating() {
-                Some(busy) => (busy, None),
-                None => self.begin("uninstall", |guard, _| guard.uninstall()),
+            "review-uninstall" => told(self.review_uninstall()),
+            "uninstall" if confirmed("UNINSTALL ORBIS") => match self.decided(from, body, false) {
+                Ok(decided) => self.begin("uninstall", move |guard, _| guard.uninstall(&shown, &decided)),
+                Err(refused) => (refused, None),
             },
             "review-reset" => told(self.review_reset()),
             "reset" => {
@@ -156,25 +234,12 @@ impl Guard {
                 if !confirmed(phrase) {
                     return None;
                 }
-                let work = self.at_work();
-                if work.is_some() && work != text("stops") {
-                    let begun = format!("A {} began meanwhile, so nothing was changed. Choose again.", work?);
-                    return Some((problem(409, &begun), None));
+                match self.decided(from, body, accounts == Accounts::Remove) {
+                    Ok(decided) => self.begin("reset", move |guard, id| {
+                        guard.reset(id, accounts, lost, &shown, &decided)
+                    }),
+                    Err(refused) => (refused, None),
                 }
-                if work != Some("restore")
-                    && let Some(busy) = self.updating()
-                {
-                    return Some((busy, None));
-                }
-                if accounts == Accounts::Remove
-                    && let Err(error) =
-                        self.gate()
-                            .confirm(from, text("password").unwrap_or_default(), text("totpCode"))
-                {
-                    return Some((refusal(&error), None));
-                }
-                let token = text("recoveryToken").unwrap_or_default().to_owned();
-                self.begin("reset", move |guard, id| guard.reset(id, accounts, lost, &token))
             }
             _ => return None,
         })
@@ -220,18 +285,18 @@ impl Guard {
         Ok(id)
     }
 
-    fn uninstall(&self) -> io::Result<()> {
-        let setup = &self.setup;
-        if let Err(error) = launch::recovered(&setup.place, &*setup.units) {
-            eprintln!("The dashboard is removed although the last change is not settled: {error}");
-        }
+    fn review_uninstall(&self) -> io::Result<Value> {
+        let change = crate::change::read(&self.setup.place.state)?;
+        let (stops, notes) = doing_told(&self.doing(change.as_ref())?);
+        Ok(json!({ "stops": stops, "notes": notes, "password": self.needs_password() }))
+    }
+
+    fn uninstall(&self, shown: &[String], decided: &Binding) -> io::Result<()> {
         self.docker_answers()?;
-        let mut result = Ok(());
-        self.exclusive(|orbis| {
-            crate::backup::give_way(&setup.root, &setup.docker, &*setup.units);
-            result = orbis.remove_dashboard();
-        });
-        result.map_err(|error| refuse(format!("The dashboard could not be removed. {error}")))
+        let mut held = self.hold(shown, "Orbis was uninstalled during the restore.", true)?;
+        self.still_decided(decided)?;
+        held.remove_dashboard(&self.orbis())
+            .map_err(|error| refuse(format!("The dashboard could not be removed. {error}")))
     }
 
     /// Only looks. Nobody has decided anything yet, so nobody is waited for or ended, and what could not be seen without
@@ -242,16 +307,17 @@ impl Guard {
             orbis: &orbis,
             root: &self.setup.root,
         };
-        let stops = self.at_work();
+        let change = crate::change::read(&self.setup.place.state)?;
+        let doing = self.doing(change.as_ref())?;
         let mut database = None;
-        if stops != Some("restore") {
+        // A database that is being replaced says nothing about the one that comes back.
+        if change.is_none() {
             database = reset.look(LOOK, false).ok().flatten();
             // Nobody works on anything, so a sleeping one can be woken for this.
             if database.is_none()
-                && stops.is_none()
+                && doing.is_empty()
                 && let Ok(_working) = self.working.try_lock()
                 && let Some(_held) = hold::attempt(&self.setup.state, Duration::ZERO)?
-                && self.updating().is_none()
             {
                 database = reset.look(LOOK, true).ok().flatten();
                 if orbis.intent() != "on" {
@@ -261,49 +327,37 @@ impl Guard {
         }
         let lost = matches!(database, Some(Database::Lost(_)));
         let erasing = reset.erasing().is_some();
-        let notes = [
-            (stops == Some("restore")).then_some(
-                "A backup is being restored right now. The reset stops that and puts back what was there before.",
-            ),
-            (stops == Some("backup")).then_some("A backup is being made right now. The reset ends it."),
-            (erasing && !lost)
-                .then_some("Erasing all apps and their data was already confirmed. Orbis goes on with it when it starts."),
-            (erasing && lost).then_some(
+        let (stops, mut notes) = doing_told(&doing);
+        if erasing && lost {
+            notes.push(
                 "Erasing all apps was already confirmed, but without the database Orbis cannot go on with it. They stay.",
-            ),
-            database.is_none().then_some(
+            );
+        } else if erasing {
+            notes.push(
+                "Erasing all apps and their data was already confirmed. Orbis goes on with it when it starts, and removes the accounts after that.",
+            );
+        }
+        if database.is_none() {
+            notes.push(
                 "The database is checked after you confirm. If it cannot be opened, nothing is changed and you can choose again.",
-            ),
-        ];
+            );
+        }
         Ok(json!({
             "databaseLost": lost,
             "reason": match &database { Some(Database::Lost(reason)) => Some(reason), _ => None },
             "keep": reset.refusal(Accounts::Keep, database.as_ref()),
             "stops": stops,
-            "notes": Vec::from_iter(notes.into_iter().flatten()),
+            "notes": notes,
+            "password": self.needs_password(),
         }))
     }
 
-    fn reset(&self, id: &str, accounts: Accounts, lost: bool, token: &str) -> io::Result<()> {
+    fn reset(&self, id: &str, accounts: Accounts, lost: bool, shown: &[String], decided: &Binding) -> io::Result<()> {
         let setup = &self.setup;
-        launch::give_up_restore(&setup.place, &*setup.units, "Orbis was reset during the restore.")?;
-        launch::recovered(&setup.place, &*setup.units)?;
+        self.docker_answers()?;
         let incomplete = {
-            let _working = files::locked(&self.working);
-            let orbis = self.orbis();
-            let admission = hold::admit(&setup.state, hold::SOON)?;
-            // Only downloads are left. They would install something in the middle of this.
-            orbis.stop_update();
-            if crate::change::read(&setup.place.state)?.is_some() {
-                return Err(refuse(
-                    "Another change to Orbis began, so nothing was changed. Try again.",
-                ));
-            }
-            let _held = hold::demand(&setup.state)?;
-            drop(admission);
-            crate::backup::give_way(&setup.root, &setup.docker, &*setup.units);
-            self.docker_answers()?;
-            self.change_accounts(&orbis, id, accounts, lost, token)?
+            let _held = self.hold(shown, "Orbis was reset during the restore.", false)?;
+            self.change_accounts(&self.orbis(), id, accounts, lost, decided)?
         };
         if incomplete {
             let not = |error: io::Error| refuse(format!("The reset is done, but Orbis does not start. {error}"));
@@ -319,25 +373,37 @@ impl Guard {
         id: &str,
         accounts: Accounts,
         lost: bool,
-        token: &str,
+        decided: &Binding,
     ) -> io::Result<bool> {
         let reset = Reset {
             orbis,
             root: &self.setup.root,
         };
-        let removes = accounts == Accounts::Remove;
-        self.gate().keep(token, removes);
-        let result = reset.run(id, accounts, lost, |step| self.step(step));
+        let certain = || {
+            self.still_decided(decided)?;
+            if accounts == Accounts::Remove {
+                self.gate().keep_accounts()?;
+            }
+            Ok(())
+        };
+        let result = reset.run(id, accounts, lost, certain, |step| self.step(step));
         if result.is_ok() {
             self.step("starting");
         }
         let incomplete = orbis.incomplete();
         let started = if incomplete { Ok(()) } else { orbis.start(|_| ()) };
-        let broken = result.is_ok() && (incomplete || started.is_err());
-        self.gate().keep(token, removes && broken);
         match (result, started) {
-            (Ok(()), Ok(())) => Ok(incomplete),
-            (Ok(()), Err(error)) => Err(refuse(format!(
+            (Ok(gone), Ok(())) => {
+                if gone && !incomplete {
+                    self.gate().end_accounts(decided).map_err(|error| {
+                        refuse(format!(
+                            "The reset is done, but the old accounts still open Sentinel until Orbis starts again. {error}"
+                        ))
+                    })?;
+                }
+                Ok(incomplete)
+            }
+            (Ok(_), Err(error)) => Err(refuse(format!(
                 "The reset is done, but Orbis does not start. {error} Install another version with Switch version."
             ))),
             (Err(error), _) if reset.pending().is_some() => Err(refuse(format!(
@@ -385,7 +451,11 @@ mod tests {
         guard(server, server.fake.docker(), Releases::new(Some(NOWHERE.into())))
     }
 
-    fn ask(guard: &Guard, body: Value) -> (u16, Value, Option<Work>) {
+    /// Asks as somebody who unlocked Sentinel.
+    fn ask(guard: &Guard, mut body: Value) -> (u16, Value, Option<Work>) {
+        if body["recoveryToken"].is_null() {
+            body["recoveryToken"] = json!(guard.gate().open());
+        }
         let (response, work) = guard.maintain("", body.as_object().unwrap()).unwrap();
         (response.status, serde_json::from_slice(&response.body).unwrap(), work)
     }
@@ -395,8 +465,19 @@ mod tests {
         let (status, told, work) = ask(guard, body);
         assert_eq!((status, &told["state"]), (202, &json!("accepted")), "{told}");
         work.unwrap()(guard);
-        let task: Value = serde_json::from_slice(&guard.task(&told["jobId"]).body).unwrap();
+        went(guard, &told["jobId"])
+    }
+
+    fn went(guard: &Guard, id: &Value) -> (String, String) {
+        let task: Value = serde_json::from_slice(&guard.task(id).body).unwrap();
         (task["state"].text().to_owned(), task["reason"].text().to_owned())
+    }
+
+    /// Somebody who confirms this with the password.
+    fn decide(guard: &Guard) -> Binding {
+        let body = json!({ "password": "fixture password", "totpCode": crate::auth::tests::code() });
+        let decided = guard.decided("", body.as_object().unwrap(), true);
+        decided.unwrap_or_else(|refused| panic!("{}", String::from_utf8_lossy(&refused.body)))
     }
 
     fn uninstall() -> Value {
@@ -496,6 +577,7 @@ mod tests {
     #[test]
     fn the_dashboard_goes_whatever_state_orbis_is_in() {
         let server = Server::new("uninstall");
+        live_in(&server);
         server
             .fake
             .running
@@ -513,6 +595,7 @@ mod tests {
         assert_eq!(done(&guard, uninstall()).0, "done", "it is gone already");
 
         let server = Server::new("silent");
+        live_in(&server);
         let guard = self::guard(&server, Docker::at("/nonexistent"), Releases::new(None));
         for body in [uninstall(), reset("keep", false)] {
             let (state, reason) = done(&guard, body);
@@ -538,8 +621,8 @@ mod tests {
         };
         let id = start(change).unwrap();
         for body in [uninstall(), reset("keep", false)] {
-            let (status, told, work) = ask(&guard, body);
-            assert!(status == 409 && work.is_none() && told["message"].text().contains("Stop the update"));
+            let (state, reason) = done(&guard, body);
+            assert!(state == "failed" && reason.contains("Stop the update"), "{reason}");
         }
         // Its worker is gone, and so is whoever should have noticed.
         units.active.lock().unwrap().clear();
@@ -569,7 +652,7 @@ mod tests {
             (status, told),
             (
                 200,
-                json!({ "databaseLost": false, "reason": null, "keep": null, "stops": null, "notes": [] })
+                json!({ "databaseLost": false, "reason": null, "keep": null, "stops": [], "notes": [], "password": false })
             )
         );
         let mut holder = stuck(&server, "admission.lock");
@@ -665,7 +748,10 @@ mod tests {
                 orbis: &orbis,
                 root: &server.root,
             };
-            reset.run("12345678-1", accounts, lost, |_| ()).unwrap_err().to_string()
+            reset
+                .run("12345678-1", accounts, lost, || Ok(()), |_| ())
+                .unwrap_err()
+                .to_string()
         };
         assert!(run(Accounts::Remove, false).contains("any more, so nothing was changed"));
         assert!(run(Accounts::Keep, true).contains("cannot be kept"));
@@ -690,7 +776,11 @@ mod tests {
             orbis: &orbis,
             root: &server.root,
         };
-        reset.run("12345678-1", Accounts::Remove, true, |_| ()).unwrap();
+        assert!(
+            reset
+                .run("12345678-1", Accounts::Remove, true, || Ok(()), |_| ())
+                .unwrap()
+        );
         assert_eq!(server.read("data/postgres-before-reset-12345678/table"), "before");
         assert_eq!(files::items(server.root.join("data/postgres")).count(), 0);
         assert_eq!(
@@ -751,8 +841,13 @@ mod tests {
         server.docker.start(DATABASE).unwrap();
 
         units.active.lock().unwrap().insert("orbis-backup-a.service".into());
-        assert_eq!(review(&guard)["stops"], "backup");
-        assert_eq!(ask(&guard, reset("keep", false)).0, 409, "nobody was told that");
+        assert_eq!(review(&guard)["stops"], json!(["orbis-backup-a.service"]));
+        let (state, reason) = done(&guard, reset("keep", false));
+        assert!(
+            state == "failed" && reason.contains("A backup began meanwhile"),
+            "{reason}"
+        );
+        assert!(units.runs("orbis-backup-a.service"), "nobody was told that");
         units.active.lock().unwrap().clear();
 
         let extra = json!({ "kind": "restore", "root": server.root });
@@ -761,16 +856,13 @@ mod tests {
         let id = launch::start(&server.place, &server.docker, units, change, start).unwrap();
         let before = server.see();
         let told = review(&guard);
-        assert!(told["stops"] == "restore" && told["notes"][0].text().contains("being restored right now"));
-        let (status, told, _) = ask(&guard, reset("keep", false));
-        assert!(
-            status == 409 && told["message"].text().contains("began meanwhile"),
-            "{told}"
-        );
+        assert!(told["stops"] == json!([id]) && told["notes"][0].text().contains("being restored right now"));
+        let (_, reason) = done(&guard, reset("keep", false));
+        assert!(reason.contains("A restore began meanwhile"), "{reason}");
         assert!(server.see() == before && units.runs(&format!("orbis-update-{id}.service")));
         std::thread::scope(|scope| {
             let mut body = reset("keep", false);
-            body["stops"] = json!("restore");
+            body["stops"] = json!([id]);
             let guard = &guard;
             scope.spawn(move || assert_eq!(done(guard, body), ("done".into(), String::new())));
             let undoing = || {
@@ -809,35 +901,44 @@ mod tests {
         assert!(server.fake.runs(CORE) && !guard.orbis().suspended());
     }
 
+    const RECOVERY: &str = "state/auth/recovery.json";
+
     #[test]
-    fn removed_accounts_no_longer_open_sentinel_and_nobody_is_locked_out_of_a_broken_one() {
+    fn removed_accounts_open_sentinel_until_the_dashboard_works_without_them() {
         for broken in [false, true] {
             let server = Server::new("operators");
             live_in(&server);
-            let guard = usual(&server);
-            let code = crate::auth::tests::code();
-            let unlock = || guard.gate().unlock("", "fixture password", Some(&code));
-            let token = unlock().unwrap();
+            let core = server.fake.id(CORE).unwrap();
             if broken {
-                server
-                    .fake
-                    .refuse(&server.fake.id(CORE).unwrap(), "no space left on device");
+                server.fake.refuse(&core, "no space left on device");
             }
-            let result = guard.reset("12345678-1", Accounts::Remove, false, &token);
+            let first = usual(&server);
+            let result = first.reset("12345678-1", Accounts::Remove, false, &[], &decide(&first));
             assert_eq!(result.is_err(), broken, "{result:?}");
-            assert_eq!(server.read("state/auth/recovery.json"), NOBODY);
-            assert_eq!(unlock(), Err(crate::auth::Refusal::Unavailable));
-            assert_eq!(
-                guard.gate().granted(&token),
-                broken,
-                "whoever did it can still repair it"
-            );
-            assert!(!guard.gate().granted("somebody else"));
+            assert_eq!(server.read(RECOVERY) == NOBODY, !broken);
+            // However often anything starts again.
+            let guard = usual(&server);
+            let opens = || guard.gate().accounts(None).is_ok();
+            let session = || {
+                let text = "GET /unlock HTTP/1.1\r\nHost: x\r\n\r\n";
+                let request = crate::http::Request::read(&mut text.as_bytes(), 0, std::time::Instant::now() + LOOK);
+                guard.respond(&request.unwrap()).0.status
+            };
+            assert_eq!(opens(), broken);
+            if broken {
+                // The dashboard says this when it begins to start, and fails after that.
+                files::replace(&server.root.join(RECOVERY), NOBODY.as_bytes(), 0o600).unwrap();
+                assert!(session() == 200 && opens(), "somebody still has to repair it");
+                decide(&usual(&server));
+                server.fake.refused.lock().unwrap().clear();
+                server.docker.start(&core).unwrap();
+                assert!(session() == 503 && !opens(), "it works now");
+            }
         }
     }
 
     #[test]
-    fn an_erase_that_was_confirmed_before_is_not_forgotten() {
+    fn an_erase_that_was_confirmed_before_keeps_the_accounts_until_the_dashboard_did_it() {
         let server = Server::new("erase");
         live_in(&server);
         let guard = usual(&server);
@@ -846,20 +947,308 @@ mod tests {
             "phase": "recovery", "createdAt": 1 });
         server.write(JOURNAL, &earlier.to_string());
         server.write("state/desktop/5.json", "{}");
+        let accounts = server.read(RECOVERY);
         let told = review(&guard);
         assert!(
             told["notes"][0].text().contains("already confirmed") && told["keep"].text().contains("already started")
         );
-        guard.reset("12345678-1", Accounts::Remove, false, "").unwrap();
+        guard
+            .reset("12345678-1", Accounts::Remove, false, &[], &decide(&guard))
+            .unwrap();
         let left = journal(&server);
         assert_eq!(
             (&left["eraseApps"], &left["phase"], &left["users"]),
-            (&apps, &json!("accounts"), &json!([])),
-            "the dashboard goes on with it, and spares whoever gets an old number"
+            (&apps, &json!("prepared"), &json!([1, 2, 5])),
+            "the dashboard goes on with it, and knows whose files are still here"
         );
-        assert!(!server.root.join("state/desktop/5.json").exists());
-        assert!(server.fake.took().iter().any(|call| call.contains("IN (1,2,5)")));
+        assert_eq!(
+            server.read(RECOVERY),
+            accounts,
+            "should that fail again, somebody can sign in"
+        );
+        assert!(server.root.join("state/desktop/1.json").exists());
+        assert!(!server.fake.took().iter().any(|call| call.contains("BEGIN")));
         apps_untouched(&server);
+    }
+
+    /// A restore that goes on while the accounts here are already those of the backup.
+    fn restoring() -> Server {
+        for back in 1.. {
+            let server = Server::new("restoring");
+            live_in(&server);
+            server.write(RECOVERY, &crate::auth::tests::accounts("from the backup"));
+            let (id, key) = server.back_up();
+            server.write(RECOVERY, include_str!("../../tests/fixtures/recovery.json"));
+            if back == 1 {
+                PASSED.set(faulty(None, || server.restore(&id, &key).unwrap()).0);
+                continue;
+            }
+            faulty(Some((PASSED.get() - back, Fault::Cut)), || server.restore(&id, &key));
+            let change = crate::change::read(&server.place.state).unwrap();
+            if change.is_some_and(|change| change.state == crate::change::State::Changing)
+                && server.read(RECOVERY).contains("operators")
+                && !server.read(RECOVERY).contains("totp")
+            {
+                return server;
+            }
+        }
+        unreachable!()
+    }
+
+    thread_local! {
+        static PASSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn during_a_restore_only_whoever_was_here_before_can_decide() {
+        let server = restoring();
+        let guard = usual(&server);
+        let told = review(&guard);
+        assert!(told["password"] == true && told["stops"] == json!(["a"]), "{told}");
+        assert_eq!(ask(&guard, json!({ "action": "review-uninstall" })).1["password"], true);
+        for (mut body, password) in [
+            (reset("remove", false), "from the backup"),
+            (reset("keep", false), "from the backup"),
+            (uninstall(), "from the backup"),
+            (uninstall(), ""),
+        ] {
+            body["password"] = json!(password);
+            body["stops"] = json!(["a"]);
+            assert_eq!(ask(&guard, body).0, 400, "Sentinel is open, but that is not enough");
+        }
+        let before = "app-data/store/photos/picture";
+        let mut body = reset("remove", false);
+        body["stops"] = json!(["a"]);
+        body["totpCode"] = json!(crate::auth::tests::code());
+        std::thread::scope(|scope| {
+            let guard = &guard;
+            scope.spawn(move || assert_eq!(done(guard, body), ("done".into(), String::new())));
+            let going = || server.units.runs("orbis-watch-a.service");
+            assert!(files::wait_for(Duration::from_secs(20), 10, going));
+            crate::install::watch(&server.place, &server.docker, &server.units, "a").unwrap();
+        });
+        assert_eq!(journal(&server)["phase"], "complete");
+        assert_eq!(
+            (server.read(before), server.read(RECOVERY)),
+            ("before".into(), NOBODY.into())
+        );
+        apps_untouched(&server);
+    }
+
+    #[test]
+    fn nothing_is_ended_that_nobody_was_shown_and_nothing_goes_on_that_was() {
+        let server = Server::new("shown");
+        live_in(&server);
+        let guard = usual(&server);
+        let units = &server.units;
+        let running = |unit: &str| units.active.lock().unwrap().insert(unit.to_owned());
+        for (unit, name) in [
+            ("orbis-backup-a.service", "A backup"),
+            ("orbis-update-fetch-12345678.service", "An installation"),
+        ] {
+            for body in [uninstall(), reset("keep", false)] {
+                let (_, told, work) = ask(&guard, body);
+                // It begins between the answer and the work.
+                running(unit);
+                let before = server.see();
+                work.unwrap()(&guard);
+                let (state, reason) = went(&guard, &told["jobId"]);
+                assert!(
+                    state == "failed" && reason.contains(&format!("{name} began meanwhile")),
+                    "{reason}"
+                );
+                assert!(server.see() == before && units.runs(unit));
+                units.active.lock().unwrap().remove(unit);
+            }
+            running(unit);
+            let (_, told, _) = ask(&guard, json!({ "action": "review-uninstall" }));
+            assert_eq!(told["notes"].as_array().unwrap().len(), 1, "{told}");
+            let mut body = reset("keep", false);
+            body["stops"] = told["stops"].clone();
+            assert_eq!(done(&guard, body), ("done".into(), String::new()));
+            assert!(!units.runs(unit), "it cannot install anything later");
+        }
+        apps_untouched(&server);
+    }
+
+    #[test]
+    fn the_accounts_have_to_be_the_same_when_it_begins() {
+        let server = Server::new("others");
+        live_in(&server);
+        let guard = usual(&server);
+        for body in [uninstall(), reset("keep", false)] {
+            let (_, told, work) = ask(&guard, body);
+            server.write(RECOVERY, &crate::auth::tests::accounts(&identifier()));
+            work.unwrap()(&guard);
+            let (state, reason) = went(&guard, &told["jobId"]);
+            assert!(
+                state == "failed" && reason.contains("accounts were changed"),
+                "{reason}"
+            );
+        }
+        assert!(server.fake.runs(CORE) && !server.root.join(JOURNAL).exists());
+        assert!(server.root.join("state/desktop/1.json").exists());
+    }
+
+    #[test]
+    fn the_dashboard_stays_gone_although_an_update_cannot_be_taken_back() {
+        let server = Server::new("gone");
+        live_in(&server);
+        let guard = usual(&server);
+        let turn = Turn::take(&server.place.state, LOOK).unwrap().unwrap();
+        let mut record = turn
+            .begin(Change::new(&identifier(), None, "2.0.0", json!({})))
+            .unwrap();
+        let core = server.fake.id(CORE).unwrap();
+        let held = server.root.join("cannot/be/there");
+        record
+            .write(|change| {
+                change.undo = vec![
+                    crate::change::Undo::Move {
+                        path: held.clone(),
+                        kept: server.root.join("state/marker"),
+                    },
+                    crate::change::Undo::Container {
+                        name: CORE.into(),
+                        id: core.clone(),
+                    },
+                    crate::change::Undo::StartContainers {
+                        names: vec![CORE.into(), PROXY.into()],
+                    },
+                ];
+            })
+            .unwrap();
+        drop(record);
+        server.write("cannot", "a file is in the way");
+        let id = crate::change::read(&server.place.state).unwrap().unwrap().id;
+        std::thread::scope(|scope| {
+            scope.spawn(|| assert_eq!(done(&guard, uninstall()), ("done".into(), String::new())));
+            let going = || server.units.runs(&format!("orbis-watch-{id}.service"));
+            assert!(files::wait_for(Duration::from_secs(20), 10, going));
+            let _ = crate::install::watch(&server.place, &server.docker, &server.units, &id);
+            server.units.active.lock().unwrap().clear();
+        });
+        assert!(server.fake.id(CORE).is_none());
+        fs::remove_file(server.root.join("cannot")).unwrap();
+        server.rescue().unwrap();
+        assert!(
+            server.fake.id(CORE).is_none() && server.fake.runs(PROXY),
+            "nothing brings it back"
+        );
+        assert!(held.exists(), "but the rest is back");
+    }
+
+    #[test]
+    fn a_result_is_on_the_disk_and_a_mistake_or_a_power_cut_is_one_too() {
+        let server = Server::new("task");
+        live_in(&server);
+        let guard = usual(&server);
+        let begin = |work: fn(&Guard) -> io::Result<()>| {
+            let (response, work) = guard.begin("reset", move |guard, _| work(guard));
+            let told: Value = serde_json::from_slice(&response.body).unwrap();
+            (told["jobId"].clone(), work.unwrap())
+        };
+        let down = |guard: &Guard| guard.setup.docker.stop(CORE, 1);
+        let (id, work) = begin(|guard| {
+            guard.setup.docker.stop(CORE, 1)?;
+            panic!("a mistake");
+        });
+        work(&guard);
+        let next = usual(&server);
+        let (state, reason) = went(&next, &id);
+        assert!(state == "failed" && reason.contains("mistake"), "{reason}");
+        assert!(server.fake.runs(CORE));
+        assert_eq!(next.task(&json!("somebody else's")).status, 404);
+
+        let (id, work) = begin(|guard| {
+            guard.setup.docker.stop(CORE, 1)?;
+            files::point()
+        });
+        assert!(faulty(Some((1, Fault::Cut)), || work(&guard)).1.is_none());
+        assert!(!server.fake.runs(CORE));
+        let next = usual(&server);
+        let action = next.interrupted_task().unwrap();
+        assert_eq!(went(&next, &id).0, "working");
+        assert_eq!(ask(&next, uninstall()).0, 409, "it is not over yet");
+        next.pick_up(&action);
+        let (state, reason) = went(&usual(&server), &id);
+        assert!(state == "failed" && reason.contains("interrupted"), "{reason}");
+        assert!(server.fake.runs(CORE) && usual(&server).interrupted_task().is_none());
+        assert_eq!(done(&next, reset("keep", false)), ("done".into(), String::new()));
+
+        // Nothing begins that nobody could hear the end of, and what cannot be saved is no success.
+        let file = server.place.state.join(TASK);
+        let away = || {
+            let _ = fs::remove_file(&file);
+            fs::create_dir_all(file.join("in the way")).unwrap();
+        };
+        away();
+        assert_eq!(ask(&next, uninstall()).0, 409);
+        assert!(server.fake.runs(CORE));
+        fs::remove_dir_all(&file).unwrap();
+        let (_, told, work) = ask(&next, reset("keep", false));
+        away();
+        work.unwrap()(&next);
+        let (state, reason) = went(&next, &told["jobId"]);
+        assert!(state == "failed" && reason.contains("could not be saved"), "{reason}");
+        down(&next).unwrap();
+    }
+
+    #[test]
+    fn power_and_unlock_are_there_at_once_while_docker_hangs() {
+        let server = Server::new("hangs");
+        live_in(&server);
+        let socket = server.folder.join("hangs.sock");
+        let _silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let guard = self::guard(&server, Docker::at(&socket), Releases::new(None));
+        let begun = std::time::Instant::now();
+        let status = guard.status();
+        assert!(begun.elapsed() < Duration::from_millis(2500), "{:?}", begun.elapsed());
+        assert!(
+            status["available"] == true && status["coreState"] == "unknown",
+            "{status}"
+        );
+        let begun = std::time::Instant::now();
+        assert!(guard.gate().requires_code().unwrap());
+        let (response, work) = guard.control(json!({ "action": "restart" }).as_object().unwrap());
+        assert!(response.status == 202 && work.is_some());
+        assert!(begun.elapsed() < Duration::from_millis(500));
+    }
+
+    /// The new database does not work, and at one place the old one cannot be put back either.
+    #[test]
+    fn nobody_new_meets_sign_ins_of_old_accounts_when_no_database_works() {
+        let mut lost = 0;
+        for at in 0.. {
+            let server = Server::new("neither");
+            live_in(&server);
+            server.fake.refuse("psql", "invalid page in block 7");
+            let guard = usual(&server);
+            let decided = decide(&guard);
+            let fault = Some((at, Fault::Fail(1)));
+            let run = || guard.reset("12345678-1", Accounts::Remove, true, &[], &decided);
+            let (passed, result) = faulty(fault, run);
+            assert!(result.unwrap().is_err());
+            let there = server.root.join("state/desktop/1.json").exists();
+            if server.read("data/postgres/table") == "before" {
+                assert!(there && !server.root.join(JOURNAL).exists(), "{at} nothing was changed");
+            } else {
+                lost += 1;
+                assert_eq!(server.read("data/postgres-before-reset-12345678/table"), "before");
+                assert!(!there && !server.root.join("cache/cache.sqlite").exists());
+                let keys: Value = serde_json::from_str(&server.read("state/auth/passkeys.json")).unwrap();
+                assert_eq!(keys["users"], json!({}));
+                assert_eq!(journal(&server)["phase"], "accounts", "the dashboard goes on with it");
+            }
+            assert!(
+                usual(&server).gate().accounts(None).is_ok(),
+                "{at} nobody is locked out"
+            );
+            if at > passed {
+                break;
+            }
+        }
+        assert!(lost > 0, "that never happened");
     }
 
     /// Runs a reset with a fault at every place it passes, and then once more as the next one would.
@@ -880,13 +1269,16 @@ mod tests {
                 *server.fake.hook.lock().unwrap() = Some(Box::new(move |call| breaks.lock().unwrap()(call)));
             }
             let guard = usual(&server);
+            let decided = decide(&guard);
+            let run = |guard: &Guard, id: &str, lost, decided: &Binding| guard.reset(id, accounts, lost, &[], decided);
+            let (passed, result) = faulty(fault, || run(&guard, "12345678-1", lost, &decided));
+            // Whoever comes next only has what is on the disk.
+            let guard = usual(&server);
             let orbis = guard.orbis();
             let reset = Reset {
                 orbis: &orbis,
                 root: &server.root,
             };
-            let run = |id: &str, lost| reset.run(id, accounts, lost, |_| ());
-            let (passed, result) = faulty(fault, || run("12345678-1", lost));
             let kept = "data/postgres-before-reset-12345678";
             let old = ["data/postgres/table", &format!("{kept}/table")].map(|path| server.read(path) == "before");
             assert_eq!(
@@ -898,16 +1290,17 @@ mod tests {
                 if journal(&server)["phase"].is_string() && journal(&server)["phase"] != "complete" {
                     assert_eq!(reset.pending(), Some(accounts), "{fault:?}");
                 }
-                if reset.pending().is_some() && accounts == Accounts::Remove {
-                    assert_ne!(
-                        server.read("state/auth/recovery.json"),
-                        NOBODY,
-                        "{fault:?} nobody is locked out before it is done"
-                    );
-                }
-                let again = reset.look(LOOK, true).unwrap().unwrap();
-                run("87654321-1", matches!(again, Database::Lost(_)))
+                let over = journal(&server)["phase"] == "complete" && server.fake.runs(CORE);
+                if !over || guard.gate().accounts(None).is_ok() {
+                    let again = reset.look(LOOK, true).unwrap().unwrap();
+                    run(
+                        &guard,
+                        "87654321-1",
+                        matches!(again, Database::Lost(_)),
+                        &decide(&guard),
+                    )
                     .unwrap_or_else(|error| panic!("{fault:?} {error}"));
+                }
             }
             assert_eq!(journal(&server)["phase"], "complete", "{fault:?}");
             assert!(!server.root.join("state/desktop/1.json").exists(), "{fault:?}");

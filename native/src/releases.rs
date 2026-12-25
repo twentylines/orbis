@@ -208,14 +208,12 @@ impl Releases {
     }
 
     /// What the release says about the data it can read. It is not signed, so it only ever serves as advice.
-    pub fn migrations(&self, tag: &str) -> io::Result<String> {
+    pub fn published(&self, tag: &str) -> io::Result<Value> {
         let text = Web::default().text(
             &format!("{}/releases/download/{tag}/release-manifest.json", self.home),
             1 << 16,
         )?;
-        let manifest: Value = serde_json::from_str(&text)?;
-        let known = manifest["migrationFingerprint"].as_str();
-        known.map(str::to_owned).ok_or_else(|| io::ErrorKind::NotFound.into())
+        Ok(serde_json::from_str(&text)?)
     }
 
     /// The release somebody means by its version or by its build.

@@ -23,8 +23,6 @@ use crate::power::{CORE, DATABASE, Orbis};
 const JOURNAL: &str = "state/orbis-reset/active.json";
 const DATA: &str = "data/postgres";
 const LIMIT: u64 = 16 << 20;
-/// Sign-in details of nobody, as the dashboard writes them while there is no account.
-const NOBODY: &[u8] = br#"{"version":1,"operators":[]}"#;
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// What the state folder holds of people and their choices. The dashboard resets by the same list.
@@ -79,6 +77,13 @@ pub enum Database {
     Lost(String),
 }
 
+/// The database after the old one was put aside for it.
+enum Renewed {
+    Works,
+    /// And the old one could not be put back.
+    Fails(String),
+}
+
 /// What the database answers, one row in each line.
 pub fn ask(docker: &Docker, root: &Path, sql: &str, limit: Duration) -> io::Result<String> {
     let value = |key: &str| setting(&root.join(".env"), key);
@@ -123,14 +128,24 @@ impl Reset<'_> {
         };
         let accounts = started
             .and_then(|()| docker.wait_healthy(DATABASE, patience))
-            .and_then(|()| ask(docker, self.root, r#"SELECT id FROM "user" ORDER BY id"#, patience));
+            .and_then(|()| self.accounts(patience));
         Ok(Some(match accounts {
-            Ok(rows) => Database::Open(rows.lines().filter_map(|row| row.trim().parse().ok()).collect()),
+            Ok(accounts) => Database::Open(accounts),
             Err(error) => {
                 self.orbis.stack()?;
                 Database::Lost(error.to_string())
             }
         }))
+    }
+
+    fn accounts(&self, patience: Duration) -> io::Result<Vec<u64>> {
+        let rows = ask(
+            self.orbis.docker,
+            self.root,
+            r#"SELECT id FROM "user" ORDER BY id"#,
+            patience,
+        )?;
+        Ok(rows.lines().filter_map(|row| row.trim().parse().ok()).collect())
     }
 
     fn unfinished(&self) -> Option<Value> {
@@ -162,9 +177,17 @@ impl Reset<'_> {
             .then_some("A reset that removes all accounts was already started. Finish that one.")
     }
 
-    /// `lost` is what somebody was told about the database when they decided. The caller has the power lock, and starts
-    /// Orbis afterwards however this ends.
-    pub fn run(&self, id: &str, accounts: Accounts, lost: bool, mut step: impl FnMut(&str)) -> io::Result<()> {
+    /// `lost` is what somebody was told about the database when they decided, and `decided` whether that still counts once
+    /// the dashboard is down and nobody can change an account any more. The caller has the power lock, and starts Orbis
+    /// afterwards however this ends. Returns whether the accounts are gone, which the dashboard may still have to do.
+    pub fn run(
+        &self,
+        id: &str,
+        accounts: Accounts,
+        lost: bool,
+        decided: impl FnOnce() -> io::Result<()>,
+        mut step: impl FnMut(&str),
+    ) -> io::Result<bool> {
         step("checking");
         let database = self.look(MINUTE, true)?.ok_or(io::ErrorKind::NotConnected)?;
         if lost != matches!(database, Database::Lost(_)) {
@@ -184,10 +207,12 @@ impl Reset<'_> {
         for core in self.orbis.stack()?.iter().filter(|item| item.is(CORE)) {
             docker.halt(&core.id, self.orbis.grace)?;
         }
-        let mut users: BTreeSet<u64> = match database {
-            Database::Open(users) => users.into_iter().collect(),
-            Database::Lost(_) => self.owners()?,
+        let mut users = if lost {
+            self.owners()?
+        } else {
+            BTreeSet::from_iter(self.accounts(MINUTE)?)
         };
+        decided()?;
         // Accounts that an unfinished reset removed already can still have files here.
         let earlier = self.unfinished().unwrap_or_default();
         users.extend(
@@ -198,11 +223,11 @@ impl Reset<'_> {
                 .filter_map(Value::as_u64),
         );
         let users = Vec::from_iter(users);
-        let erasing = self.erasing();
+        let erasing = self.erasing().filter(|_| !lost);
         let file = self.root.join(JOURNAL);
         files::directory(file.parent().unwrap_or(self.root), 0o700)?;
         let created = files::clock().as_millis() as u64;
-        let note = |phase: &str, users: &[u64]| {
+        let write = |phase: &str| {
             let mut journal = json!({ "version": 1, "id": id, "accounts": accounts.name(), "users": users,
                 "phase": phase, "createdAt": created });
             if let Some(apps) = &erasing {
@@ -210,22 +235,29 @@ impl Reset<'_> {
             }
             files::save(&file, &journal)
         };
-        let write = |phase: &str| note(phase, &users);
         let before = fs::read(&file).ok();
         write("prepared")?;
-        if lost && let Err(error) = self.renew(id) {
+        let database = if lost { self.renew(id) } else { Ok(Renewed::Works) };
+        let database = database.inspect_err(|_| {
             let _ = match before {
                 Some(before) => files::replace(&file, &before, 0o600),
                 None => fs::remove_file(&file),
             };
-            return Err(error);
-        }
+        })?;
 
         step("settings");
         self.forget_choices()?;
+        if erasing.is_some() {
+            // The dashboard erases the apps and then the accounts. Should it fail again, somebody still has to sign in.
+            return Ok(false);
+        }
         write("preferences")?;
         self.forget_files(accounts, &users)?;
         write("accounts")?;
+        if let Renewed::Fails(reason) = database {
+            // The old accounts are out of reach, so nothing of them may be there for the first new one.
+            return Err(refuse(reason));
+        }
         if !lost && !users.is_empty() {
             step("accounts");
             let these: Vec<String> = users.iter().map(u64::to_string).collect();
@@ -239,29 +271,8 @@ impl Reset<'_> {
             let sql = format!("BEGIN; DELETE FROM link WHERE user_id IN ({these}); {accounts}; COMMIT;");
             ask(docker, self.root, &sql, MINUTE)?;
         }
-        if erasing.is_some() {
-            // The dashboard goes on with the apps. By then somebody new can have the number of an old account.
-            note("accounts", &[])?;
-        } else {
-            write("complete")?;
-        }
-        if accounts == Accounts::Remove {
-            self.forget_operators()?;
-        }
-        Ok(())
-    }
-
-    /// Last, so whoever is cut off before this can still open Sentinel. The dashboard does the same when it starts.
-    fn forget_operators(&self) -> io::Result<()> {
-        let path = self.state().join("auth/recovery.json");
-        if !path.exists() {
-            return Ok(());
-        }
-        files::replace(&path, NOBODY, 0o600).map_err(|error| {
-            refuse(format!(
-                "The accounts are removed, but Sentinel still knows them until Orbis starts. {error}"
-            ))
-        })
+        write("complete")?;
+        Ok(accounts == Accounts::Remove)
     }
 
     fn state(&self) -> PathBuf {
@@ -351,8 +362,9 @@ impl Reset<'_> {
         Ok(())
     }
 
-    /// Starts with an empty database. The old one is only moved, and comes back if the new one does not work.
-    fn renew(&self, id: &str) -> io::Result<()> {
+    /// Starts with an empty database. The old one is only moved, and comes back if the new one does not work. A failure
+    /// means that nothing was changed.
+    fn renew(&self, id: &str) -> io::Result<Renewed> {
         let unchanged = |error: io::Error| {
             refuse(format!(
                 "The database could not be replaced, so nothing was changed. {error}"
@@ -362,7 +374,9 @@ impl Reset<'_> {
         let data = files::real(&self.root.join(DATA));
         let kept = data.with_file_name(format!("postgres-before-reset-{}", id.get(..8).unwrap_or(id)));
         let database = self.put_aside(&data, &kept).map_err(unchanged)?;
-        let Some(database) = database else { return Ok(()) };
+        let Some(database) = database else {
+            return Ok(Renewed::Works);
+        };
         let ready = docker
             .start(&database)
             .and_then(|()| docker.wait_healthy(DATABASE, Duration::from_secs(120)))
@@ -371,10 +385,12 @@ impl Reset<'_> {
                 let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
                 files::retry(limit, 500, || ask(docker, self.root, "SELECT 1", MINUTE))
             });
-        let Err(error) = ready else { return Ok(()) };
+        let Err(error) = ready else {
+            return Ok(Renewed::Works);
+        };
         let back = docker.halt(&database, 60).and_then(|()| exchange(&data, &kept));
         if let Err(back) = back {
-            return Err(refuse(format!(
+            return Ok(Renewed::Fails(format!(
                 "The new database does not work, and the old one could not be put back. It is in {}. {back}",
                 kept.display()
             )));
