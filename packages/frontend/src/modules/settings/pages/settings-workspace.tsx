@@ -341,7 +341,7 @@ export function SettingsWorkspace({
           <Index className="settings-index" {...(arrangement ? { 'data-arranged': true } : { 'aria-label': 'Settings categories' })} hidden={!index}>
             <SettingsSearch access={access} onSetting={onSetting} />
             {arrangement ? (
-              <arrangement.View modules={modules} current={browsing ? null : current} open={(id) => onSection(id as SettingsSection)} />
+              <arrangement.View modules={modules} current={index && !browsing ? current : null} open={(id) => onSection(id as SettingsSection)} />
             ) : (
               sections.map(({ id, label, description, disabled, Icon = IconSettings }) => (
                 <button
