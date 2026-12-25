@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import type React from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import rehypeRaw from 'rehype-raw';
@@ -21,17 +21,30 @@ const MarkdownCodeBlock = ({ children }: { children?: React.ReactNode }) => (
   </section>
 );
 
-export const Markdown: React.FC<{ content: string; className: string; tabIndex?: number; label?: string }> = ({
+/** Loads and opens nothing, so that text written by an AI cannot send anything away. */
+const passive: Components = {
+  img: ({ alt }) => <>{alt}</>,
+  a: ({ href, children }) => (
+    <>
+      {children}
+      {href && children !== href ? ` (${href})` : null}
+    </>
+  ),
+};
+
+export const Markdown: React.FC<{ content: string; className: string; tabIndex?: number; label?: string; isPassive?: boolean }> = ({
   content,
   className,
   tabIndex,
   label,
+  isPassive,
 }) => {
   const rendered = (
     <ReactMarkdown
       remarkPlugins={[remarkBreaks, remarkGfm]}
-      rehypePlugins={[rehypeRaw, rehypeSanitize]}
-      components={{ table: MarkdownTable, pre: MarkdownCodeBlock }}
+      rehypePlugins={isPassive ? [] : [rehypeRaw, rehypeSanitize]}
+      skipHtml={isPassive}
+      components={{ table: MarkdownTable, pre: MarkdownCodeBlock, ...(isPassive ? passive : {}) }}
     >
       {content}
     </ReactMarkdown>

@@ -423,7 +423,16 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     label: 'AI apps',
     section: 'integrations',
     anchor: 'setting-orbis-integration',
-    aliases: 'orbis mcp ai agent assistant claude codex cursor chatgpt connect key token access',
+    aliases: 'orbis mcp ai agent claude codex cursor chatgpt connect key token access',
+    operator: true,
+  },
+  {
+    id: 'assistant',
+    label: 'Ask Orbis',
+    section: 'integrations',
+    anchor: 'setting-assistant',
+    focus: '[role="switch"]',
+    aliases: 'ai assistant chat question conversation claude codex',
     operator: true,
   },
   {

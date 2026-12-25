@@ -1,0 +1,61 @@
+import type { AssistantConversation, AssistantLive, AssistantMessage } from '@runtipi/common/schemas/assistant';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useState } from 'react';
+import { openDashboardEventStream } from '@/lib/dashboard-event-stream';
+import { requestJson } from '@/lib/dashboard-json';
+import { useRefusal } from '@/lib/use-refusal';
+import { assistantKey } from './assistant-access';
+
+const conversationKey = (id: string | null) => [...assistantKey, 'conversation', id];
+
+export function withMessage(conversation: AssistantConversation, message: AssistantMessage): AssistantConversation {
+  return { ...conversation, messages: conversation.messages.map((one) => (one.id === message.id ? message : one)) };
+}
+
+/** Follows one conversation while the panel is open. The answer itself is written on the server either way. */
+export function useConversation(id: string | null, open: boolean) {
+  const client = useQueryClient();
+  const refused = useRefusal();
+  const [attempt, setAttempt] = useState(0);
+  const query = useQuery({
+    queryKey: conversationKey(id),
+    queryFn: ({ signal }) =>
+      requestJson(`/api/assistant/conversations/${id}`, { signal, timeout: 20_000, refused }) as Promise<AssistantConversation>,
+    enabled: open && id !== null,
+    retry: false,
+    refetchInterval: ({ state }) =>
+      state.data?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ? 3000 : false,
+  });
+  const running = query.data?.messages.at(-1)?.state === 'running';
+  const show = useCallback((next: AssistantConversation) => client.setQueryData(conversationKey(next.id), next), [client]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A new attempt opens the stream again after it broke.
+  useEffect(() => {
+    if (!open || !running || !id) return;
+    const queryKey = conversationKey(id);
+    let timer: number | undefined;
+    const refresh = (wait: number) => {
+      close();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        void client.invalidateQueries({ queryKey }).finally(() => setAttempt((count) => count + 1));
+      }, wait);
+    };
+    const close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live`, window.location.origin), {
+      open: () => undefined,
+      event: (event) => {
+        const live = JSON.parse(event.data) as AssistantLive;
+        const { message } = live;
+        if (message) client.setQueryData<AssistantConversation>(queryKey, (old) => old && withMessage(old, message));
+        if (!live.running) refresh(250);
+      },
+      error: () => refresh(2000),
+    });
+    return () => {
+      window.clearTimeout(timer);
+      close();
+    };
+  }, [open, running, id, client, attempt]);
+
+  return { ...query, running, show };
+}

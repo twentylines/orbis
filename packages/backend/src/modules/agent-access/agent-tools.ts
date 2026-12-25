@@ -119,7 +119,11 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
   }
 }
 
-const started = (answer: unknown) => ({ ...(isRecord(answer) ? { task: answer.requestId } : {}), next: 'Started. Use get_task to see how it ends.' });
+export const startedAsTask = 'Started as a task.';
+const started = (answer: unknown) => ({
+  ...(isRecord(answer) ? { task: answer.requestId } : {}),
+  next: `${startedAsTask} Use get_task to see how it ends.`,
+});
 
 const system = {
   load: '/system/load',
@@ -363,7 +367,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'manage',
     title: 'Update all apps',
     description: 'Update every app that has an update. Follow it with list_tasks.',
-    run: async (_input, { api }) => (await api.patch('/app-lifecycle/update-all')) ?? { next: 'Started. Use list_tasks to see how it ends.' },
+    run: async (_input, { api }) => (await api.patch('/app-lifecycle/update-all')) ?? { next: `${startedAsTask} Use list_tasks to see how it ends.` },
   },
   change_app_settings: {
     access: 'manage',
@@ -388,7 +392,9 @@ export const agentTools: Record<string, Tool> = {
     input: { action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['action'],
     run: async (input, { api }) =>
-      (await api.post('/app-lifecycle/:action', { action: `${input.action}-all` })) ?? { next: 'Started. Use list_tasks to see how it ends.' },
+      (await api.post('/app-lifecycle/:action', { action: `${input.action}-all` })) ?? {
+        next: `${startedAsTask} Use list_tasks to see how it ends.`,
+      },
   },
   cancel_task: {
     access: 'manage',

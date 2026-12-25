@@ -1,0 +1,104 @@
+import type { AssistantAction, AssistantMessage as Message } from '@runtipi/common/schemas/assistant';
+import { Link } from 'react-router';
+import { Markdown } from '@/components/markdown/markdown';
+import { InlineFeedback } from '@/components/ui/Alert/Alert';
+import { Button } from '@/components/ui/Button';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+
+type Decide = (action: AssistantAction, confirm: boolean) => void;
+const outcome: Record<Exclude<AssistantAction['state'], 'waiting' | 'done'>, string> = {
+  running: 'Orbis is doing this now.',
+  failed: 'This did not work.',
+  declined: 'Declined. Nothing was changed.',
+  expired: 'Too old to confirm. Ask for it again.',
+  unsure: 'Orbis restarted meanwhile and cannot tell how this ended. Check it before you try again.',
+};
+
+function Action({ action, pending, onDecide, onLeave }: { action: AssistantAction; pending: boolean; onDecide: Decide; onLeave: () => void }) {
+  const { title, details, destructive, state } = action;
+  return (
+    <section className="assistant-action" aria-label={title}>
+      <strong>{title}</strong>
+      {details.length ? (
+        <dl>
+          {details.map(({ label, value }) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd tabIndex={value.length > 400 ? 0 : undefined}>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {state !== 'waiting' ? (
+        <p>
+          {state === 'done' ? (
+            action.isTask ? (
+              <>
+                Started. See how it goes in the{' '}
+                <Link to="/tasks" className="assistant-tasks" onClick={onLeave}>
+                  Task centre
+                </Link>
+                .
+              </>
+            ) : (
+              'Done.'
+            )
+          ) : (
+            outcome[state]
+          )}
+          {state === 'failed' && action.result ? ` ${action.result}` : null}
+        </p>
+      ) : destructive ? (
+        <div className="assistant-choices">
+          <Button type="button" disabled={pending} onClick={() => onDecide(action, false)}>
+            Cancel
+          </Button>
+          <Button type="button" intent="danger" loading={pending} onClick={() => onDecide(action, true)}>
+            {title}
+          </Button>
+        </div>
+      ) : (
+        <ActionConfirmationChoices
+          confirmLabel={`Confirm: ${title}`}
+          cancelLabel={`Decline: ${title}`}
+          pending={pending}
+          cancelDisabled={pending}
+          onConfirm={() => onDecide(action, true)}
+          onCancel={() => onDecide(action, false)}
+        />
+      )}
+    </section>
+  );
+}
+
+export function AssistantMessage({
+  message,
+  deciding,
+  onDecide,
+  onLeave,
+}: {
+  message: Message;
+  deciding: ReadonlySet<string>;
+  onDecide: Decide;
+  onLeave: () => void;
+}) {
+  const { role, parts, state, problem } = message;
+  if (role === 'person') return <p className="assistant-question">{parts.map((part) => (part.type === 'text' ? part.text : ''))}</p>;
+  const looked = parts.flatMap((part) => (part.type === 'tool' ? [part.title] : []));
+  return (
+    <article className="assistant-answer" aria-label="Answer" aria-busy={state === 'running'}>
+      {looked.length ? <p className="assistant-looked">{`Looked at: ${looked.join(', ')}`}</p> : null}
+      {parts.map((part, index) =>
+        part.type === 'action' ? (
+          <Action key={part.id} action={part} pending={deciding.has(part.id)} onDecide={onDecide} onLeave={onLeave} />
+        ) : part.type === 'text' && part.text ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
+          <Markdown key={index} className="assistant-text" content={part.text} isPassive />
+        ) : null,
+      )}
+      {state === 'running' ? <output className="assistant-looked">{parts.length ? 'Working…' : 'Thinking…'}</output> : null}
+      {state === 'stopped' && !problem ? <p className="assistant-looked">Stopped.</p> : null}
+      {problem ? <InlineFeedback variant="warning">{problem}</InlineFeedback> : null}
+    </article>
+  );
+}

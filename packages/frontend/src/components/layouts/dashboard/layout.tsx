@@ -8,6 +8,7 @@ import toast from 'react-hot-toast';
 import { logout, userContext } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
+import { Assistant } from '@/modules/assistant/assistant';
 import { FrameworkCoreSlots } from '@/modules/theme-packs/framework-core-slots';
 import { currentSessionMorphExit } from '@/components/startup/session-morph';
 import { useFrameworkStartup } from '@/modules/theme-packs/framework-startup';
@@ -482,6 +483,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
                   ) : null
                 }
               />
+              {loggingOff ? null : <Assistant />}
               {loggingOff ? null : <RestartUpdateCover />}
             </div>
           </AppLauncherProvider>

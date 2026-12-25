@@ -10,6 +10,8 @@ export type AssistantAction = {
   at: number;
   /** What Orbis answered, in the words of its tool. */
   result?: string;
+  /** It only started and goes on as a task. */
+  isTask?: boolean;
 };
 export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction;
 export type AssistantMessage = {

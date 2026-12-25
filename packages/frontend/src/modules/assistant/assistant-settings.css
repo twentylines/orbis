@@ -1,0 +1,6 @@
+.host-integrations .orbis-integration > .assistant-settings {
+  gap: 1rem;
+}
+.assistant-settings > * {
+  margin: 0;
+}

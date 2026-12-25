@@ -14,7 +14,7 @@ import type {
 } from '@runtipi/common/schemas/assistant';
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
 import { ToolError } from '../agent-access/agent-input';
-import { agentTools } from '../agent-access/agent-tools';
+import { agentTools, startedAsTask } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
 import { HostProblem, askHost, readHostPrograms } from './assistant-host';
@@ -322,6 +322,7 @@ export class AssistantService implements OnModuleDestroy {
           .map(({ text }) => text)
           .join('\n')
           .slice(0, 4000);
+        action.isTask = !answer.isError && action.result.includes(startedAsTask);
         await save();
         return this.visible(conversation);
       } finally {

@@ -18,7 +18,7 @@ import { AppLogo } from '@/components/app-logo/app-logo';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import * as Dialog from '@radix-ui/react-dialog';
 import { dockerCardId, dockerInventory, dockerStatus, revealDockerCard, selectDockerApps } from './docker-inventory';
-import { IconBrandDocker, IconSearch, IconSettings, IconX } from '@tabler/icons-react';
+import { IconBrandDocker, IconMessageCircle, IconSearch, IconSettings, IconX } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
@@ -32,6 +32,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
+import { assistantStatus, openAssistant } from '@/modules/assistant/assistant-access';
 import { desktopSearchSections } from './navigation';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
@@ -68,6 +69,7 @@ type SearchResult = SearchAction & {
   actionLabel?: string;
   managePath?: string;
   commands?: SearchAppAction[];
+  question?: string;
 };
 const searchScopes = [
   ['all', 'All'],
@@ -163,6 +165,7 @@ export function CommandSearchDialog({
   const open = suggestion !== null;
   const [appAction, setAppAction] = useState<SearchAppAction | null>(null);
   const pendingAppAction = useRef<SearchAppAction | null>(null);
+  const pendingQuestion = useRef<string | null>(null);
   const [closing, setClosing] = useState(false);
   const [glassBlurEnabled, setGlassBlurEnabled] = useState(false);
   const [search, setSearch] = useState('');
@@ -214,6 +217,7 @@ export function CommandSearchDialog({
   const searchApps = scope === 'all' || scope === 'apps';
   const includeDocker = open && searchApps && !utilityQuery;
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
+  const assistant = useQuery({ ...assistantStatus, enabled: open && !closing && settingsAccess.operator, staleTime: 60_000 });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
     enabled: open && !closing && !utilityQuery && debounced.length > 0 && (scope === 'all' || scope === 'store'),
@@ -296,6 +300,10 @@ export function CommandSearchDialog({
     if (pendingAppAction.current) {
       setAppAction(pendingAppAction.current);
       pendingAppAction.current = null;
+    }
+    if (pendingQuestion.current !== null) {
+      openAssistant(pendingQuestion.current);
+      pendingQuestion.current = null;
     }
     setSearch('');
     setDebounced('');
@@ -536,7 +544,23 @@ export function CommandSearchDialog({
           return [{ ...result, commands: commands.map((action) => ({ action, urn: info.urn, name: info.name })) }];
         })
       : [];
-  const destinationGroup = { name: query ? 'Pages and tools' : scope === 'all' ? 'Quick destinations' : 'Pages and tools', items: sections };
+  const asking = assistant.data?.enabled && scope === 'all' && !utilityQuery;
+  const askResults: SearchResult[] = asking
+    ? [
+        {
+          id: 'ask-orbis',
+          path: '',
+          question: match('Ask Orbis', 'assistant ai chat') > 0 ? '' : query,
+          label: 'Ask Orbis',
+          detail: query ? `“${query}”` : 'Questions about this server',
+          icon: <IconMessageCircle size={22} aria-hidden="true" />,
+        },
+      ]
+    : [];
+  const destinationGroup = {
+    name: query ? 'Pages and tools' : scope === 'all' ? 'Quick destinations' : 'Pages and tools',
+    items: query ? sections : [...sections, ...askResults],
+  };
   const settingsGroup = { name: 'Settings', items: settingResults };
   const dockerResults: SearchResult[] = includeDocker
     ? selectDockerApps(docker.data?.apps ?? [], { search: intent?.query ?? query, category: '', sort: 'az' })
@@ -561,15 +585,20 @@ export function CommandSearchDialog({
     ...(query ? [] : appGroups),
     { name: 'Actions', items: scope === 'actions' ? actionResults : [] },
     { name: 'Store', items: scope === 'all' || scope === 'store' ? storeResults : [] },
+    { name: 'Assistant', items: query ? askResults : [] },
   ];
-  const firstResult = defaultSearchResult(groups.flatMap((group) => group.items));
-  const activateResult = (result: SearchResult) => activateSearchResult(result, openApp, close);
+  const activateResult = (result: SearchResult) => {
+    if (result.question === undefined) return activateSearchResult(result, openApp, close);
+    pendingQuestion.current = result.question;
+    close();
+  };
   const requestAppCommand = (request: SearchAppAction) => {
     pendingAppAction.current = request;
     close();
   };
   const searchingStore = scope === 'all' || scope === 'store';
   const loadingStore = searchingStore && !utilityQuery && query.length > 0 && (debounced !== query || catalogue.isPending);
+  const firstResult = defaultSearchResult(groups.flatMap((group) => group.items).filter(({ question }) => question === undefined || !loadingStore));
 
   const handleResultKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;

@@ -45,7 +45,9 @@ it('searches the shared Docker inventory in All and Apps and navigates to the ex
     running: 0,
     containers: [{ name: 'test-calendar', service: 'scheduler', image: 'example/agenda', state: 'exited' }],
   };
-  vi.mocked(dashboardFetch).mockResolvedValue(Response.json({ apps: [app] }));
+  vi.mocked(dashboardFetch).mockImplementation(async (url) => Response.json(String(url) === '/api/assistant' ? { enabled: true } : { apps: [app] }));
+  const asked = vi.fn();
+  window.addEventListener('orbis-open-assistant', (event) => asked((event as CustomEvent).detail.question));
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
@@ -69,6 +71,10 @@ it('searches the shared Docker inventory in All and Apps and navigates to the ex
   fireEvent.keyDown(input, { key: 'Enter' });
   await waitFor(() => expect(view.getByText('/apps?q=House%20%26%20Home#docker-abc')).toBeTruthy());
   expect(client.getQueryData(dockerAppsKey)).toEqual({ apps: [app] });
-  expect(dashboardFetch).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(dashboardFetch).mock.calls.filter(([url]) => String(url).includes('docker'))).toHaveLength(1);
+  fireEvent.click(view.getByRole('button', { name: 'Search Orbis' }));
+  fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'why is it slow' } });
+  fireEvent.click(await view.findByRole('button', { name: 'Ask Orbis, “why is it slow”' }));
+  await waitFor(() => expect(asked).toHaveBeenCalledWith('why is it slow'));
   client.clear();
 });
