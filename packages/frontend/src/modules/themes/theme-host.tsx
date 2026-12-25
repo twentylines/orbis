@@ -23,18 +23,33 @@ export function ThemeHost({ children }: PropsWithChildren) {
   const [settled, setSettled] = useState<object | null>(null);
   const [expected, setExpected] = useState({ session: sessionEpoch, value: expectsTheme(who) || knowsTheme(who) });
   if (expected.session !== sessionEpoch) setExpected({ session: sessionEpoch, value: expectsTheme(who) });
-  const held = expected.value && settled !== sessionEpoch;
+  const held = (expected.value || (staysPlain(who) && look?.theme !== undefined)) && settled !== sessionEpoch;
   useStartupAppearanceReady(!held);
 
   useLayoutEffect(() => {
-    if (staysPlain(who)) return setSettled(sessionEpoch);
     const controller = new AbortController();
     const { signal } = controller;
     let late = false;
     const settle = () => {
       if (!signal.aborted) setSettled(sessionEpoch);
     };
-    if (!expected.value && currentLook()?.theme) void loader().then(({ hideTheme }) => hideTheme());
+    if (staysPlain(who)) {
+      if (currentLook()?.theme) {
+        void loader().then(({ hideTheme }) => {
+          if (signal.aborted) return;
+          hideTheme();
+          settle();
+        });
+      } else settle();
+      return () => {
+        controller.abort();
+        endLookSession();
+      };
+    }
+    if (!expected.value && currentLook()?.theme)
+      void loader().then(({ hideTheme }) => {
+        if (!signal.aborted) hideTheme();
+      });
     const timer = window.setTimeout(() => {
       late = true;
       settle();
