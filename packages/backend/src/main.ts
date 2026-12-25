@@ -6,6 +6,7 @@ import { type INestApplication, type LogLevel } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
+import { refuseOwnQuestions } from './modules/auth/external-forward-auth';
 import { stopGit } from './modules/app-stores/native-git';
 import { AppModule } from './app.module';
 import { AppService } from './app.service';
@@ -58,8 +59,14 @@ async function bootstrap() {
   const appService = app.get(AppService);
   await appService.bootstrap();
 
+  app.use(refuseOwnQuestions);
   const ingress = app.get(TransferIngress);
-  installVerifiedIngress(app, app.get(ConfigurationService).get('traefik').trustedProxyIps, (address) => ingress.addresses(address));
+  const configuration = app.get(ConfigurationService);
+  installVerifiedIngress(
+    app,
+    () => configuration.get('traefik').trustedProxyIps,
+    (address) => ingress.addresses(address),
+  );
   app.setGlobalPrefix('/api');
   app.enableCors();
   app.use(cookieParser());

@@ -4,7 +4,7 @@ import type { Request } from 'express';
 
 const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const INVALID_REQUEST_ORIGIN_MESSAGE =
-  'Invalid request origin. If Orbis is behind a reverse proxy or tunnel, add the proxy IP/CIDR to trustedProxyIps in settings.json and restart Orbis.';
+  'Invalid request origin. If Orbis is behind a reverse proxy or tunnel, open Orbis at its local address and add the IP address of that proxy in Settings, General, Advanced settings, Trusted proxies.';
 const CLOUDFLARE_INVALID_REQUEST_ORIGIN_MESSAGE = `${INVALID_REQUEST_ORIGIN_MESSAGE} Cloudflare headers were detected, so this may be a Cloudflare Tunnel trusted proxy configuration issue.`;
 
 const firstHeaderValue = (value: string | undefined) => value?.split(',')[0]?.trim();

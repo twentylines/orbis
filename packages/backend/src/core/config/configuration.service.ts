@@ -43,6 +43,7 @@ const envSchema = type({
   ALLOW_AUTO_THEMES: 'string',
   PERSIST_TRAEFIK_CONFIG: 'string',
   RUNTIPI_TRUSTED_PROXY_IPS: 'string = ""',
+  ORBIS_LISTEN_IP: 'string = "0.0.0.0"',
   QUEUE_TIMEOUT_IN_MINUTES: type('number | string.numeric.parse').default(5),
   LOG_LEVEL: 'string = "info"',
   TZ: 'string',
@@ -55,6 +56,10 @@ const envSchema = type({
   MAX_BACKUPS: type('number | string.numeric.parse').default(0),
   EXPERIMENTAL_INSECURE_COOKIE: 'string',
 });
+
+/** Host makes these work and writes them to `.env`, which is what counts. `settings.json` only repeats them. */
+export const NETWORK_SETTINGS = ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'forwardAuthUrl', 'trustedProxyIps'] as const;
+export type NetworkSettings = Required<Pick<typeof settingsSchema.infer, (typeof NETWORK_SETTINGS)[number]>>;
 
 export const runtimeUserSettingsSchema = settingsSchema
   .merge({ experimental: type({ insecureCookie: 'boolean' }).onUndeclaredKey('reject') })
@@ -160,13 +165,14 @@ export class ConfigurationService {
         localDomain: env.LOCAL_DOMAIN,
         port: env.NGINX_PORT || 80,
         sslPort: env.NGINX_PORT_SSL || 443,
-        listenIp: env.INTERNAL_IP, // TODO: Check if this is correct
+        listenIp: env.ORBIS_LISTEN_IP,
         internalIp: env.INTERNAL_IP,
         appsRepoUrl: env.APPS_REPO_URL,
         postgresPort: env.POSTGRES_PORT,
         dnsIp: env.DNS_IP,
         appDataPath: env.RUNTIPI_APP_DATA_PATH,
         forwardAuthUrl: env.RUNTIPI_FORWARD_AUTH_URL,
+        trustedProxyIps: trustedProxyIps.join(', '),
         persistTraefikConfig: env.PERSIST_TRAEFIK_CONFIG.toLowerCase() === 'true',
         eventsTimeout: env.QUEUE_TIMEOUT_IN_MINUTES,
         advancedSettings: env.ADVANCED_SETTINGS.toLowerCase() === 'true',
@@ -232,12 +238,27 @@ export class ConfigurationService {
         if (currentSettings.appDataPath !== undefined) currentSettings.appDataPath = appDataPath;
 
         await replaceFile(settingsPath, JSON.stringify({ ...currentSettings, ...updatedSettings }, null, 2));
-        this.config.userSettings = { ...this.config.userSettings, ...updatedSettings };
+        const { trustedProxyIps = this.config.userSettings.trustedProxyIps, ...others } = updatedSettings;
+        this.config.userSettings = { ...this.config.userSettings, ...others, trustedProxyIps };
       } catch {
         this.logger.error('Failed to set user settings');
         throw new InternalServerErrorException('Failed to set user settings');
       }
     });
+  }
+
+  public networkSettings(): NetworkSettings {
+    const { port, sslPort, listenIp, internalIp, domain, localDomain, forwardAuthUrl, trustedProxyIps = '' } = this.config.userSettings;
+    return { port, sslPort, listenIp, internalIp, domain, localDomain, forwardAuthUrl, trustedProxyIps };
+  }
+
+  /** Takes over what Host has just made work, without a restart. */
+  public async adoptNetworkSettings(changes: Partial<NetworkSettings>) {
+    this.config.userSettings = { ...this.config.userSettings, ...changes };
+    const { internalIp, trustedProxyIps } = this.networkSettings();
+    this.config.internalIp = internalIp;
+    this.config.traefik.trustedProxyIps = parseTrustedProxyIps(trustedProxyIps).trustedProxyIps;
+    await this.setUserSettings(changes);
   }
 
   public async adoptRestoredUserSettingsRuntime(value: unknown) {
@@ -252,6 +273,7 @@ export class ConfigurationService {
         backupBeforeAppUpdate: parsed.backupBeforeAppUpdate !== false,
         themeBase: parsed.themeBase ?? 'light',
         themeColor: parsed.themeColor ?? 'blue',
+        ...this.networkSettings(),
       };
     });
   }

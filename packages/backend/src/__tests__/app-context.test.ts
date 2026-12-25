@@ -6,6 +6,7 @@ import { AppController } from '../app.controller';
 import type { AppService } from '../app.service';
 import type { AppsService } from '../modules/apps/apps.service';
 import type { MarketplaceService } from '../modules/marketplace/marketplace.service';
+import type { NetworkSettingsService } from '../modules/network-settings/network-settings.service';
 import type { UserRepository } from '../modules/user/user.repository';
 
 const version = { current: '4.12.0', latest: '4.12.0', body: '', releases: [], status: 'unavailable' as const, checkedAt: null };
@@ -20,6 +21,7 @@ const settings = {
   domain: 'example.com',
   eventsTimeout: 5,
   forwardAuthUrl: 'https://example.com/auth',
+  trustedProxyIps: '',
   guestDashboard: false,
   internalIp: '192.0.2.2',
   listenIp: '192.0.2.2',
@@ -58,7 +60,7 @@ function fixture() {
   userRepository.getFirstOperator.mockResolvedValue(operator as never);
   configuration.getConfig.mockReturnValue({ userSettings: settings } as ReturnType<ConfigurationService['getConfig']>);
   configuration.get.mockReturnValue(settings);
-  const controller = new AppController(appService, userRepository, configuration, appsService, marketplace);
+  const controller = new AppController(appService, userRepository, configuration, appsService, marketplace, mock<NetworkSettingsService>());
   return { controller, appService, appsService, marketplace };
 }
 

@@ -2,6 +2,7 @@
 
 use std::ffi::OsStr;
 use std::io::{self, IsTerminal};
+use std::net::IpAddr;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -11,6 +12,7 @@ use crate::config::Config;
 use crate::docker::Docker;
 use crate::files;
 use crate::http::refuse;
+use crate::install::LISTEN;
 use crate::launch::at_work;
 use crate::package::Package;
 use crate::place::Place;
@@ -20,10 +22,14 @@ use crate::systemd::{Systemd, Units};
 
 const LOCAL: &str = "127.0.0.1";
 
-/// Where Orbis can be opened from another device, or at `usual` if its settings do not say.
+/// Where Orbis can be opened from another device, or at `usual` if its settings do not say. If it only listens on one
+/// address, it is that one.
 pub fn address(root: &Path, usual: &str) -> String {
     let setting = |key: &str| files::setting(&root.join(".env"), key).filter(|value| !value.is_empty());
-    let mut host = setting("INTERNAL_IP").unwrap_or_else(|| usual.to_owned());
+    let only = setting(LISTEN).filter(|one| one.parse::<IpAddr>().is_ok_and(|one| !one.is_unspecified()));
+    let mut host = only
+        .or_else(|| setting("INTERNAL_IP"))
+        .unwrap_or_else(|| usual.to_owned());
     if host.contains(':') {
         host = format!("[{host}]");
     }
@@ -239,5 +245,13 @@ mod tests {
         assert_eq!(address(&root, LOCAL), "http://127.0.0.1");
         std::fs::write(root.join(".env"), "INTERNAL_IP=fd00::2\nNGINX_PORT=8080\n").unwrap();
         assert_eq!(address(&root, LOCAL), "http://[fd00::2]:8080");
+        for (listen, shown) in [
+            ("0.0.0.0", "[fd00::2]"),
+            ("::", "[fd00::2]"),
+            ("192.168.0.9", "192.168.0.9"),
+        ] {
+            crate::install::set(&root.join(".env"), LISTEN, listen).unwrap();
+            assert_eq!(address(&root, LOCAL), format!("http://{shown}:8080"));
+        }
     }
 }
