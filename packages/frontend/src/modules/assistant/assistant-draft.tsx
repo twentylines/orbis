@@ -18,10 +18,10 @@ const preview = createLazy(
 );
 
 /** Only opens the review that widgets have anyway. Nothing is approved here. */
-export function AssistantDraft({ draft }: { draft: Draft }) {
-  return draft.kind === 'theme' ? <ThemeDraft draft={draft} /> : <WidgetDraft draft={draft} />;
+export function AssistantDraft({ draft, hasReview }: { draft: Draft; hasReview?: boolean }) {
+  return draft.kind === 'theme' ? <ThemeDraft draft={draft} /> : <WidgetDraft draft={draft} hasReview={Boolean(hasReview)} />;
 }
-function WidgetDraft({ draft: { id, name, digest, at } }: { draft: Draft }) {
+function WidgetDraft({ draft: { id, name, digest, at }, hasReview }: { draft: Draft; hasReview: boolean }) {
   const client = useQueryClient();
   const list = useWidgetList();
   const [reviewing, setReviewing] = useState(false);
@@ -46,7 +46,7 @@ function WidgetDraft({ draft: { id, name, digest, at } }: { draft: Draft }) {
           <preview.Component id={id} digest={digest} />
         </Suspense>
       ) : null}
-      {waits ? (
+      {waits && !hasReview ? (
         <div className="assistant-choices">
           <Button type="button" intent="primary" aria-label={`Review ${name}`} onClick={() => setReviewing(true)}>
             Review
@@ -55,7 +55,7 @@ function WidgetDraft({ draft: { id, name, digest, at } }: { draft: Draft }) {
       ) : null}
       {opened ? (
         <Suspense>
-          <reviewDialog.Component id={id} open={reviewing} onClose={() => setReviewing(false)} />
+          <reviewDialog.Component id={id} digest={digest} open={reviewing} onClose={() => setReviewing(false)} />
         </Suspense>
       ) : null}
     </section>

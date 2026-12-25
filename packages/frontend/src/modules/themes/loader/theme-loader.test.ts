@@ -327,3 +327,13 @@ test('a cancelled trial cannot restore a theme from an ended session', async () 
   expect(await trying).toBe(false);
   expect(currentLook()).toBeNull();
 });
+
+test('a draft preview always goes back and cannot save a choice', async () => {
+  await start(offerTheme('lake'));
+  const before = currentLook();
+  keep = true;
+  expect(await loader.tryLook(offerTheme('hills'), true)).toBe(false);
+  expect(currentLook()).toBe(before);
+  expect(styles()).toEqual(['lake', 'lake']);
+  expect(sent).toEqual([]);
+});

@@ -123,7 +123,11 @@ export function AssistantMessage({
         part.type === 'action' ? (
           <Action key={part.id} action={part} pending={deciding.has(part.id)} onDecide={onDecide} onLeave={onLeave} />
         ) : part.type === 'draft' ? (
-          <AssistantDraft key={part.id} draft={part} />
+          <AssistantDraft
+            key={`${part.kind}:${part.id}`}
+            draft={part}
+            hasReview={parts.some((p) => p.type === 'action' && p.approval?.tool === 'approve_widget' && p.appearance?.digest === part.digest)}
+          />
         ) : part.type === 'text' && part.text ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Markdown key={index} className="assistant-text" content={part.text} isPassive />

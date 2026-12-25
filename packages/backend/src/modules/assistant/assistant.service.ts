@@ -390,6 +390,17 @@ export class AssistantService implements OnModuleDestroy {
     }
     for (const [key, stop] of this.refreshes) if (key.startsWith(`${kind}:`) && (!use || !key.startsWith(id))) stop.abort();
     await this.stopAll(({ program }) => program.startsWith(`${kind}:`) && (program !== id || !use));
+    for (const entry of this.held.values()) {
+      const active = await entry.conversation.catch(() => null);
+      const program = active?.choice?.program;
+      if (
+        active &&
+        program?.startsWith(`${kind}:`) &&
+        (use ? program !== id : program === id) &&
+        Object.values(active.suggestions).some((s) => s.stage === 'task')
+      )
+        await this.stop(active.id, active.userId);
+    }
     if (!use) this.freeSpace();
   }
 
@@ -721,8 +732,8 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   async recover(port: number) {
-    const { era } = await this.store.settings();
-    if (!era) return;
+    const { era, chosen } = await this.store.settings();
+    if (!era || !Object.keys(chosen).length) return;
     for (const { id, userId } of await this.store.pending()) {
       try {
         await this.hold(id, userId, async (conversation) => {
@@ -731,6 +742,7 @@ export class AssistantService implements OnModuleDestroy {
             const message = conversation.messages.find((m) => m.parts.some((p) => p.type === 'action' && p.id === key));
             const action = message?.parts.find((p) => p.type === 'action' && p.id === key);
             if (!message || action?.type !== 'action') continue;
+            if (!Object.values(chosen).some((c) => c.id === conversation.choice?.program)) suggestion.stop = true;
             if (
               suggestion.stage === 'dispatching' &&
               hostJob(suggestion.tool) &&
@@ -780,6 +792,7 @@ export class AssistantService implements OnModuleDestroy {
       choice &&
       chosen &&
       chosen.id === choice.program &&
+      chosen.ready !== false &&
       conversation.messages.at(-1) === message &&
       message.state !== 'stopped' &&
       finished.every((p) => !conversation.suggestions[p.id]?.stop && conversation.suggestions[p.id]?.era === settings.era) &&
@@ -917,7 +930,13 @@ ${JSON.stringify({ requested, outcomes })}`,
         await this.save(conversation);
         return;
       }
-      if (suggestion.stop || suggestion.era !== (await this.store.settings()).era || !(await this.users.getUserById(userId))?.operator)
+      const settings = await this.store.settings();
+      if (
+        suggestion.stop ||
+        suggestion.era !== settings.era ||
+        !Object.values(settings.chosen).some((c) => c.id === conversation.choice?.program) ||
+        !(await this.users.getUserById(userId))?.operator
+      )
         throw new ToolError('This request was stopped or permissions changed.');
       if (look) {
         suggestion.stage = 'review';

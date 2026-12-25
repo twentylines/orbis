@@ -1007,3 +1007,23 @@ it('derives update access, revision and downtime from the package', async () => 
   });
   expect(card?.approval?.changes).toContainEqual({ label: 'Version', before: '2.1', after: 'latest' });
 });
+
+it('runs a second step only after a second yes', async () => {
+  const { id, action } = await proposal();
+  continuing = true;
+  program = async ({ key, question }, say) => {
+    if (!question.includes('Stop Photos of mine')) {
+      expect(question).toContain('Task task-1 succeeded');
+      await use(key, 'control_app', { app: 'photos:store', action: 'stop' });
+    }
+    say({ done: true });
+  };
+  await decide(id, action.id, true);
+  const both = actions(await ended(id));
+  expect(both).toMatchObject([{ state: 'done' }, { state: 'waiting' }]);
+  expect(received).toHaveBeenCalledTimes(1);
+  await decide(id, String(both[1]?.id), true);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done' }]);
+  expect(received).toHaveBeenCalledTimes(2);
+  expect(questions).toHaveLength(3);
+});
