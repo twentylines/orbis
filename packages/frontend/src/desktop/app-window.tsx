@@ -776,9 +776,13 @@ const AppFrame = memo(function AppFrame({
     blocked: false,
     title: 'Connection options',
     description:
-      check.data?.status === 'not-blocked-by-headers'
-        ? 'The initial response permits embedding, but sign-in or later pages may still need a browser tab. Reload the app or open a tab.'
-        : 'Some apps block embedded windows or need a browser tab for sign-in. Reload the app or open a tab.',
+      check.data?.reason === 'window-ready' && window.location.hostname === internalIp
+        ? 'Your browser may block sign-in cookies here. Use the local HTTPS name for Orbis or open the app in a tab.'
+        : check.data?.reason === 'browser-connected'
+          ? 'The address answered, but the browser may still block the page or sign-in. Reload the app or open a tab.'
+          : check.data?.status === 'not-blocked-by-headers'
+            ? 'The initial response permits embedding, but sign-in or later pages may still need a browser tab. Reload the app or open a tab.'
+            : 'Some apps block embedded windows or need a browser tab for sign-in. Reload the app or open a tab.',
   };
   useLayoutEffect(() => {
     if (enabled && active && warningMode && !compatibleAddress) noticeHeading.current?.focus({ preventScroll: true });

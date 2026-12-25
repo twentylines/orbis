@@ -163,13 +163,13 @@ export function appEmbeddingWarning(check?: AppEmbeddingCheck) {
     return {
       blocked: false,
       title: 'The app asks for sign-in',
-      description: 'The server check had no app credentials. Sign in from a browser tab if sign-in in the window fails.',
+      description: 'Open the app in a tab to sign in, then check again.',
     };
   if (check?.status === 'unknown' && check.reason === 'redirect')
     return {
       blocked: false,
       title: 'The app redirects',
-      description: 'The server check stops at the redirect. Open a browser tab if the destination or sign-in does not work in a window.',
+      description: 'Open the app in a tab to follow the redirect or finish signing in.',
     };
   if (check?.status === 'unknown' && check.reason !== 'head-unsupported')
     return {
