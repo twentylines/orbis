@@ -27,6 +27,7 @@ import { type } from 'arktype';
 import type { Request, Response } from 'express';
 import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
+import { harmless } from './harmless';
 import { PackageProblem } from './theme-files';
 import { withdrawnSchema } from './theme-schemas';
 import { filesUrl, RefusedTheme, ThemeStoreService } from './theme-store.service';
@@ -173,14 +174,7 @@ export class ThemesController {
     const signedIn = isSignedIn(request);
     const found = await this.store.file(digest, [file].flat().join('/'), signedIn);
     // Without a session every other address answers the same, whether there is something or not.
-    response.set({
-      'Cache-Control': 'no-store',
-      'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
-      'Cross-Origin-Resource-Policy': 'same-origin',
-      'Referrer-Policy': 'no-referrer',
-      'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
-    });
+    response.set(harmless);
     if (!found) {
       response
         .status(signedIn ? 404 : 401)
@@ -189,7 +183,6 @@ export class ThemesController {
     }
     response.set({
       'Content-Type': found.type,
-      'Content-Disposition': 'attachment',
       'Cache-Control': 'private, max-age=31536000, immutable',
     });
     response.send(found.bytes);

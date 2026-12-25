@@ -14,6 +14,8 @@ import { acquireBackupMaintenance, backupMaintenanceActive, setSettingsRestoreRe
 import { AuthService } from '../auth/auth.service';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { importThemes } from '../themes/theme-export';
+import { importSounds } from '../themes/sounds-export';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { readSettingsAssetPart } from './settings-backup-assets';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
@@ -21,6 +23,7 @@ import { mergeSettingsPreferences, type SettingsPreferenceSection } from './sett
 import { SettingsBackupTransaction } from './settings-backup-transaction';
 
 type Credentials = { password: string; totpCode?: string };
+type Assets = Map<SettingsPreferenceSection | 'sounds', Awaited<ReturnType<typeof readSettingsAssetPart>>>;
 type Selected = Parameters<Parameters<SettingsBackupImportsService['withSelection']>[5]>[0];
 const fail = () => new ConflictException('The settings restore could not finish. Review its status before trying again.');
 const finished = (phase: string) => phase === 'complete' || phase === 'rolled-back';
@@ -38,6 +41,7 @@ export class SettingsBackupApplyService {
     private readonly imports: SettingsBackupImportsService,
     private readonly desktop: DesktopPreferencesService,
     private readonly themes: ThemeStoreService,
+    private readonly sounds: ThemeSoundsService,
   ) {}
   private hold() {
     if (this.held) throw fail();
@@ -206,17 +210,17 @@ export class SettingsBackupApplyService {
     }
   }
   private async incoming(value: Selected, passphrase: string, staging: string, signal: AbortSignal) {
-    const assets = new Map<SettingsPreferenceSection, Awaited<ReturnType<typeof readSettingsAssetPart>>>();
+    const assets: Assets = new Map();
     let server: Record<string, unknown> | undefined;
     for (const item of value.parts) {
       if (item.part.kind === 'settings') server = item.payload?.server;
-      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes') {
+      else if (item.part.kind === 'wallpapers' || item.part.kind === 'themes' || item.part.kind === 'sounds') {
         assets.set(item.part.kind, await readSettingsAssetPart({ ...item.part, kind: item.part.kind, directory: staging, passphrase, signal }));
       }
     }
     return { assets, server };
   }
-  private async files(ownerId: number, value: Selected, assets: Map<SettingsPreferenceSection, Awaited<ReturnType<typeof readSettingsAssetPart>>>) {
+  private async files(ownerId: number, value: Selected, assets: Assets) {
     const files: { relative: string; data: Buffer | null }[] = [];
     const notes: string[] = [];
     const patches: Partial<Record<SettingsPreferenceSection, unknown>> = {};
@@ -247,6 +251,12 @@ export class SettingsBackupApplyService {
         const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
         files.push(...themes.files);
         notes.push(...themes.notes);
+      } else if (kind === 'sounds') {
+        const payload = assets.get(kind);
+        if (!payload) throw fail();
+        const sounds = await importSounds(this.sounds, ownerId, 'sounds' in payload ? { state: payload.sounds, assets: payload.assets } : undefined);
+        files.push(...sounds.files);
+        notes.push(...sounds.notes);
       }
     }
     if (Object.keys(patches).length) {

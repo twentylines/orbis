@@ -11,6 +11,8 @@ import { acquireBackupMaintenance, enterBackupMutation } from '@/common/backup-m
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
 import { exportThemes } from '../themes/theme-export';
+import { exportSounds } from '../themes/sounds-export';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { writeSettingsAssetPart, readSettingsAssetPart } from './settings-backup-assets';
 import { exportSettingsBundle } from './settings-backup-format';
@@ -51,16 +53,18 @@ export class SettingsBackupSourceService {
     private readonly desktop: DesktopPreferencesService,
     private readonly wallpaper: DesktopWallpaperService,
     private readonly themes: ThemeStoreService,
+    private readonly sounds: ThemeSoundsService,
   ) {}
 
   inspectors(passphrase: string, directory: string) {
     const assets = async (part: SettingsBundlePart, signal: AbortSignal): Promise<SettingsBundleInspection> => {
-      if (part.kind !== 'wallpapers' && part.kind !== 'themes') throw fail();
+      if (part.kind !== 'wallpapers' && part.kind !== 'themes' && part.kind !== 'sounds') throw fail();
       const value = await readSettingsAssetPart({ ...part, kind: part.kind, passphrase, directory, signal });
+      if ('sounds' in value) return { items: Object.keys(value.sounds.sounds).length };
       const things = 'state' in value ? value.state.themes.length : value.assets.length;
       return { items: Object.keys(value.desktop).length + things };
     };
-    return { wallpapers: assets, themes: assets };
+    return { wallpapers: assets, themes: assets, sounds: assets };
   }
 
   async write(options: SourceOptions) {
@@ -157,6 +161,21 @@ export class SettingsBackupSourceService {
               }),
             );
         }
+        const sounds = selection.themes ? await exportSounds(this.sounds, options.ownerId) : null;
+        if (sounds?.notes.length) options.leftOut?.(sounds.notes);
+        // Without own sounds the backup keeps the form that earlier releases can read.
+        if (sounds?.saved)
+          parts.push(
+            await writeSettingsAssetPart({
+              kind: 'sounds',
+              desktop: {},
+              ...sounds.saved,
+              destination: path.join(work, 'sounds.orbis'),
+              passphrase: options.passphrase,
+              signal: options.signal,
+              progress: (done, total) => progress('encrypting', done, total),
+            }),
+          );
         if (!parts.length) throw fail();
         release?.();
         release = null;

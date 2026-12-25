@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { AuthService } from '@/modules/auth/auth.service';
 import { ThemesModule } from '../themes.module';
+import { mp3, wav } from './sound.fixture';
 import { asZip, folder, orbisPackage } from './theme-package.fixture';
 
 vi.unmock('node:fs');
@@ -224,5 +225,59 @@ describe('files', () => {
     const after = await call('get', '/api/themes/mine', 'operator').expect(200);
     expect(after.body.look.url).not.toBe(before.body.look.url);
     await call('get', before.body.look.url, 'operator').expect(404);
+  });
+});
+
+describe('own sounds', () => {
+  const put = (person: Person | undefined, event: string, file: Buffer, name = 'Glöckchen.mp3') =>
+    call('put', `/api/themes/sounds/${event}`, person).attach('sound', file, name);
+
+  it('belong to one account, and only that account gets them', async () => {
+    const { body } = await put('member', 'window.open', mp3(1)).expect(200);
+    expect(body.sound).toEqual({ name: 'Glöckchen.mp3', type: 'audio/mpeg', seconds: 0.99, bytes: mp3(1).length, url: expect.any(String) });
+    expect((await call('get', '/api/themes/sounds', 'member')).body).toEqual({ sounds: { 'window.open': body.sound } });
+    expect((await call('get', '/api/themes/sounds', 'operator')).body).toEqual({ sounds: {} });
+
+    const file = await call('get', body.sound.url, 'member').expect(200);
+    expect(file.body).toEqual(mp3(1));
+    expect(file.headers).toMatchObject({
+      'content-type': 'audio/mpeg',
+      'content-disposition': 'attachment',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; frame-ancestors 'none'; sandbox",
+      'cache-control': 'private, no-cache',
+    });
+    await call('get', body.sound.url, 'operator').expect(404);
+    for (const person of [undefined, 'proxied'] as const) {
+      await call('get', body.sound.url, person).expect(401);
+      await call('get', '/api/themes/sounds', person).expect(401);
+      await put(person, 'window.open', mp3(1)).expect(401);
+    }
+  });
+
+  it('are refused in words, and the old one stays', async () => {
+    await put('member', 'window.open', wav(1), 'first.wav').expect(200);
+    const long = await put('member', 'window.open', wav(12)).expect(422);
+    expect(long.body.message).toBe('This sound is 12 seconds long. Use one of at most 10 seconds.');
+    expect((await put('member', 'window.open', Buffer.from('<html>'), 'a.mp3').expect(422)).body.message).toBe('This is not a WAV, MP3 or OGG file.');
+    const large = await put('member', 'window.open', Buffer.alloc(5 * 1024 * 1024 + 1)).expect(413);
+    expect(large.body.message).toContain('larger than 5 MB');
+    await call('put', '/api/themes/sounds/window.open', 'member').expect(400);
+    for (const event of ['window.shake', 'constructor', '..%2f..%2fmine']) await put('member', event, mp3(1)).expect(404);
+    expect((await call('get', '/api/themes/sounds', 'member')).body.sounds['window.open'].name).toBe('first.wav');
+  });
+
+  it('go when they are replaced or taken away, and a damaged list is an empty one', async () => {
+    const files = path.join(dataDir, 'state/themes/sounds/2');
+    await put('member', 'window.open', mp3(1)).expect(200);
+    await put('member', 'window.close', mp3(1)).expect(200);
+    await put('member', 'window.open', wav(1)).expect(200);
+    expect(await fs.readdir(files)).toHaveLength(3);
+    await call('delete', '/api/themes/sounds/window.close', 'member').expect(200);
+    await call('delete', '/api/themes/sounds/window.close', 'member').expect(200);
+    expect(await fs.readdir(files)).toHaveLength(2);
+    await fs.writeFile(path.join(files, 'list.json'), '{"version":1,"sounds":{"window.open":{"digest":"../../mine"}}}');
+    expect((await call('get', '/api/themes/sounds', 'member').expect(200)).body).toEqual({ sounds: {} });
+    await call('get', '/api/themes/sounds/files/list.json', 'member').expect(404);
   });
 });

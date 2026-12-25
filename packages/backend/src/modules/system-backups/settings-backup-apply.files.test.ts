@@ -13,8 +13,10 @@ import { AuthGuard } from '../auth/auth.guard';
 import { backupMaintenanceActive, setResetRecoveryRequired, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { sha256Hex } from '@/common/values';
+import { ogg, wav } from '../themes/__tests__/sound.fixture';
 import { folder } from '../themes/__tests__/theme-package.fixture';
 import { writePackage } from '../themes/theme-files';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
@@ -41,6 +43,7 @@ let source: SettingsBackupSourceService;
 let imports: SettingsBackupImportsService;
 let apply: SettingsBackupApplyService;
 let themes: ThemeStoreService;
+let sounds: ThemeSoundsService;
 let app: INestApplication | undefined;
 const request = {} as never;
 const credentials = { password: 'fixture account proof' };
@@ -49,7 +52,7 @@ const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.
 const auth = { operatorActionContext: async () => actor, verifySensitiveAction: async () => undefined };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const signal = new AbortController().signal;
-const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes);
+const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes, sounds);
 const runtime = () => ({
   advancedSettings: false,
   allowAutoThemes: true,
@@ -88,7 +91,8 @@ beforeEach(async () => {
   desktop = new DesktopPreferencesService(config);
   wallpapers = new DesktopWallpaperService(config, desktop);
   themes = new ThemeStoreService(config, { warn: vi.fn(), error: vi.fn() } as never);
-  source = new SettingsBackupSourceService(config, desktop, wallpapers, themes);
+  sounds = new ThemeSoundsService(config, { error: vi.fn() } as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpapers, themes, sounds);
   imports = new SettingsBackupImportsService(config, auth as never, source);
   apply = build();
   setResetRecoveryRequired(false);
@@ -437,6 +441,26 @@ it('changes and clears no themes while a restore still has to be taken back', as
   await finishSettingsRestore(root);
   await started.heed({ key: 'k', issue: 1, withdrawn: [] });
   expect((await started.current(7)).look?.id).toBe('hills');
+});
+
+it('restores the own sounds of this account and nobody else, beside those that were chosen since', async () => {
+  const large = Buffer.concat([wav(1), Buffer.alloc(5 * 1024 ** 2 - wav(1).length)]);
+  await sounds.put(7, 'window.open', 'Open.wav', large);
+  await sounds.put(7, 'window.close', 'Close.ogg', ogg(1));
+  await sounds.put(9, 'window.open', 'Private.wav', wav(2));
+  await backup();
+  await fs.rm(path.join(root, 'state/themes/sounds'), { recursive: true });
+  await sounds.put(7, 'window.close', 'Later.wav', wav(3));
+  await sounds.put(7, 'control', 'Click.wav', wav(0.1));
+  expect((await restoreThemes())?.notes).toBeUndefined();
+  const mine = await sounds.list(7);
+  expect(Object.fromEntries(Object.entries(mine).map(([event, { name }]) => [event, name]))).toEqual({
+    control: 'Click.wav',
+    'window.close': 'Close.ogg',
+    'window.open': 'Open.wav',
+  });
+  expect((await sounds.read(7, mine['window.open']?.digest ?? '')).bytes.equals(large)).toBe(true);
+  expect(await sounds.list(9)).toEqual({});
 });
 
 it('restores no themes while it is unknown what was withdrawn, and says so', async () => {
