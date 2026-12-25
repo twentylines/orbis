@@ -553,10 +553,10 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
     get: (route: string, values?: Record<string, unknown>, query?: Record<string, string>) => send('GET', route, values, query),
     post: (route: string, values?: Record<string, unknown>, body: unknown = {}) => send('POST', route, values, undefined, body),
   });
-  const use = async (name: string, input: Record<string, unknown> = {}) => {
+  const use = async (name: string, input: Record<string, unknown> = {}, targets?: []) => {
     const tool = agentTools[name];
     if (!tool) throw new Error(`There is no tool ${name}.`);
-    return tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api }));
+    return tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api, targets, inside: targets !== undefined }));
   };
   const text = files({ data: ['cpu.percent'] }, '<p>Processor {cpu.percent}</p>');
   expect(await use('get_widget_guide')).toMatchObject({ sources: expect.any(Array), reference: expect.stringContaining('widget.json') });
@@ -564,15 +564,26 @@ it('gives AI apps the same functions as tools, up to a draft', async () => {
   expect(await fs.readdir(path.join(folder, 'state')).catch(() => [])).toEqual([]);
 
   const own = await draft('person', {});
-  await expect(use('save_widget_draft', { files: text })).rejects.toThrow('A person is working on a draft of "rate".');
+  await expect(use('save_widget_draft', { files: text })).rejects.toThrow('already has a draft');
+  await expect(use('save_widget_draft', { files: text }, [])).rejects.toThrow('A person is working on a draft of "rate".');
   expect(await use('get_widget', { id: 'rate', version: 'draft' })).toMatchObject({ digest: own, files: files(), pictures: [] });
-  expect(await use('save_widget_draft', { files: text, replaces: own })).toMatchObject({
+  const replacing = { files: text, replaces: own };
+  await expect(use('save_widget_draft', replacing)).rejects.toThrow('only they can decide');
+  expect(await use('save_widget_draft', replacing, [])).toMatchObject({
     saved: true,
     ok: true,
     id: 'rate',
     name: 'Rate',
     digest: expect.any(String),
   });
+  // Now an AI wrote it, but that can be another AI.
+  await expect(use('save_widget_draft', { files: text })).rejects.toThrow('already has a draft');
+  expect(await use('save_widget_draft', { files: text }, [])).toMatchObject({ saved: true });
+  const fresh = () => use('save_widget_draft', { files: { ...text, 'widget.json': String(text['widget.json']).replace('"rate"', '"fresh"') } });
+  expect((await Promise.allSettled([fresh(), fresh()])).map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+  await use('save_widget_draft', { files: files({ description: 'Later' }) }, []);
+  await expect(use('save_widget_draft', replacing, [])).rejects.toThrow('changed or removed since it was read');
+  await expect(use('save_widget_draft', { ...replacing, files: files({ id: 'other' }) }, [])).rejects.toThrow('changed or removed');
   expect(await use('list_widgets')).toContainEqual(expect.objectContaining({ id: 'rate', draft: expect.objectContaining({ from: 'ai' }) }));
   expect((await call('guest', 'GET', '/own/rate')).status).toBe(404);
   await expect(use('save_widget_draft', { files: { ...text, 'run.js': 'x' } })).rejects.toThrow('"files.run.js" is not known here.');

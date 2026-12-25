@@ -14,9 +14,18 @@ import { McpController } from '@/modules/agent-access/mcp.controller';
 import { McpService } from '@/modules/agent-access/mcp.service';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthMiddleware } from '@/modules/auth/auth.middleware';
+import { DOCKERODE } from '@/modules/docker/docker.module';
 import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
+import { EncryptionService } from '@/core/encryption/encryption.service';
+import { AppsService } from '@/modules/apps/apps.service';
+import { AppPlacesService } from '@/modules/widgets/app-places.service';
+import { OwnSourcesService } from '@/modules/widgets/own-sources.service';
+import { WidgetLibraryService } from '@/modules/widgets/widget-library.service';
+import { WidgetPlacesService } from '@/modules/widgets/widget-places.service';
+import { WidgetSourcesService } from '@/modules/widgets/widget-sources.service';
+import { WidgetsController } from '@/modules/widgets/widgets.controller';
 import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { AssistantAction, AssistantConversation, AssistantMessage } from '@runtipi/common/schemas/assistant';
@@ -173,23 +182,33 @@ beforeEach(async () => {
   vi.stubEnv('ORBIS_HOST_SOCKET', socket);
 
   const config = mock<ConfigurationService>();
-  config.get.mockImplementation((key) => fromAny(key === 'directories' ? { dataDir: folder } : undefined));
+  config.get.mockImplementation((key) =>
+    fromAny(key === 'directories' ? { dataDir: folder, appDir: path.resolve(import.meta.dirname, '../../../..') } : undefined),
+  );
   const users = mock<UserRepository>();
   users.getUserById.mockImplementation(async () => fromPartial({ ...user, operator }));
   users.getUserDtoById.mockResolvedValue(fromPartial(user));
   const cache = mock<CacheService>();
   cache.get.mockImplementation((key) => (key === 'session:browser' ? '3' : undefined));
   const module = await Test.createTestingModule({
-    controllers: [McpController, AssistantController, DashboardRoutes],
+    controllers: [McpController, AssistantController, DashboardRoutes, WidgetsController],
     providers: [
       AgentKeysService,
       McpService,
       I18nService,
       AssistantService,
+      WidgetLibraryService,
+      WidgetPlacesService,
+      AppPlacesService,
+      OwnSourcesService,
+      EncryptionService,
+      { provide: WidgetSourcesService, useValue: mock<WidgetSourcesService>() },
+      { provide: AppsService, useValue: mock<AppsService>() },
       { provide: SSEService, useValue: { shutdownEvents: () => NEVER } },
       { provide: CacheService, useValue: cache },
       { provide: UserRepository, useValue: users },
       { provide: DockerService, useValue: docker },
+      { provide: DOCKERODE, useValue: {} },
       { provide: ConfigurationService, useValue: config },
       { provide: LoggerService, useValue: mock<LoggerService>() },
     ],
@@ -405,6 +424,67 @@ it('an instruction in an app log cannot change anything, even if the AI obeys it
   expect((await decide(id, String(actions(message)[0]?.id), false)).status).toBe(201);
   expect((await decide(id, String(actions(message)[0]?.id), true)).status).toBe(409);
   expect(received).not.toHaveBeenCalled();
+});
+
+it('saves a widget only as a draft, and asks before it replaces the draft of a person', async () => {
+  await enable();
+  const widget = (text: string) => ({
+    'widget.json': JSON.stringify({ api: 1, id: 'hello', name: 'Hello', version: '1.0.0', sizes: ['small'] }),
+    'template.html': `<p>${text}</p>`,
+  });
+  const widgets = (method: string, route: string, body?: unknown, headers: Record<string, string> = session) =>
+    fetch(`${base}/widgets${route}`, {
+      method,
+      headers: { ...headers, origin: base.slice(0, -4), 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  const draft = async () =>
+    (await (await widgets('GET', '/own/hello/files?version=draft')).json()) as { digest: string; files: Record<string, string> };
+  const template = async () => Buffer.from((await draft()).files['template.html'] ?? '', 'base64').toString();
+  const tried: unknown[] = [];
+  program = async ({ key }, say) => {
+    const guide = await use(key, 'get_widget_guide');
+    tried.push(guide.error, guide.text.includes('Cut off here'));
+    await use(key, 'save_widget_draft', { files: { 'widget.json': 'nothing', 'template.html': '' } });
+    await use(key, 'save_widget_draft', { files: widget('one') });
+    const { digest } = JSON.parse((await use(key, 'save_widget_draft', { files: widget('two') })).text) as { digest: string };
+    tried.push((await widgets('POST', '/drafts/hello/approve', { digest }, { authorization: `Bearer ${key}` })).status);
+    say({ text: 'It is ready to review.' });
+    say({ done: true });
+  };
+  const { id } = await ask('Make me a widget that says hello');
+  const card = { type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', at: expect.any(Number) };
+  expect((await ended(id)).parts).toEqual([{ type: 'tool', title: 'Widget guide' }, card, { type: 'text', text: 'It is ready to review.' }]);
+  expect(tried).toEqual([false, false, 401]);
+  expect((await widgets('GET', '/own/hello')).status).toBe(404);
+
+  expect((await widgets('POST', '/drafts', { files: widget('mine') })).status).toBe(201);
+  program = async ({ key, question }, say) => {
+    expect(question).toContain('Saved as a draft for the user to review: widget Hello, id hello.');
+    expect(await use(key, 'save_widget_draft', { files: widget('three') })).toMatchObject({ error: true });
+    const { digest } = JSON.parse((await use(key, 'get_widget', { id: 'hello', version: 'draft' })).text) as { digest: string };
+    const files = { ...widget('three'), 'widget.css': 'p { color: red; ' };
+    for (const one of [files, widget('three')])
+      expect((await use(key, 'save_widget_draft', { files: one, replaces: digest })).text).toContain('Nothing has been changed yet');
+    say({ done: true });
+  };
+  await ask('Say three instead', id);
+  const [, second] = actions(await ended(id));
+  expect(second).toMatchObject({
+    title: 'Replace your draft of Hello',
+    details: [
+      { label: 'Files', value: 'widget.json, template.html' },
+      { label: 'Your draft', value: 'Is replaced and cannot be brought back' },
+      { label: 'Widget in use', value: 'Stays until you approve the new draft' },
+    ],
+    destructive: true,
+    state: 'waiting',
+  });
+  expect(await template()).toBe('<p>mine</p>');
+  await decide(id, String(second?.id), true);
+  expect(await template()).toBe('<p>three</p>');
+  expect((await ended(id)).parts.slice(-2)).toMatchObject([{ id: second?.id, state: 'done' }, card]);
+  expect((await widgets('GET', '/own/hello')).status).toBe(404);
 });
 
 it('carries out exactly what the person confirms, once', async () => {

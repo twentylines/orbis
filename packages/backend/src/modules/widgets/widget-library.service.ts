@@ -286,7 +286,7 @@ export class WidgetLibraryService {
   }
 
   /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
-  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', replaces?: string) {
+  async saveDraft(files: WidgetFiles, from: 'person' | 'ai', replaces?: string, onlyNew = false) {
     const names = Object.keys(files);
     const bytes = names.reduce((sum, name) => sum + (files[name]?.byteLength ?? 0), 0);
     if (names.length > widgetFolderLimits.files) throw new BadRequestException(`A widget holds at most ${widgetFolderLimits.files} files.`);
@@ -320,7 +320,10 @@ export class WidgetLibraryService {
       );
     this.remember(digest, result);
     await this.change(id, (stored) => {
-      if (from === 'ai' && stored.draft?.from === 'person' && digestOf(stored.draft.files) !== replaces)
+      if (onlyNew && stored.draft) throw new ConflictException(`"${id}" already has a draft. Save yours under another id.`);
+      if (from === 'ai' && replaces !== undefined && (!stored.draft || digestOf(stored.draft.files) !== replaces))
+        throw new ConflictException(`The draft of "${id}" was changed or removed since it was read, so nothing was replaced. Read it again.`);
+      if (from === 'ai' && replaces === undefined && stored.draft?.from === 'person')
         throw new ConflictException(
           `A person is working on a draft of "${id}". Read that draft first and send its digest as "replaces", or use another id.`,
         );

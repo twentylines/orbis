@@ -5,6 +5,7 @@ import { Markdown } from '@/components/markdown/markdown';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { AssistantDraft } from './assistant-draft';
 
 type Decide = (action: AssistantAction, confirm: boolean) => void;
 const outcome: Record<Exclude<AssistantAction['state'], 'waiting' | 'done'>, string> = {
@@ -96,6 +97,8 @@ export function AssistantMessage({
       {parts.map((part, index) =>
         part.type === 'action' ? (
           <Action key={part.id} action={part} pending={deciding.has(part.id)} onDecide={onDecide} onLeave={onLeave} />
+        ) : part.type === 'draft' ? (
+          <AssistantDraft key={part.id} draft={part} />
         ) : part.type === 'text' && part.text ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Markdown key={index} className="assistant-text" content={part.text} isPassive />

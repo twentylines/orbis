@@ -46,6 +46,7 @@ const action: AssistantAction = {
 let full = false;
 let refusal = '';
 let installed: AssistantStatus['programs'];
+let widgets: object[];
 let status: AssistantStatus;
 let saved: AssistantConversation | undefined;
 const answer = () => saved?.messages.at(-1) as AssistantConversation['messages'][number];
@@ -60,6 +61,7 @@ beforeEach(() => {
   saved = undefined;
   refusal = '';
   installed = [claude, codex];
+  widgets = [{ id: 'hello', builtin: false, draft: { ok: true, from: 'ai', manifest: null } }];
   status = { enabled: true, program: null, programs: [claude, codex] };
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
   request.mockImplementation(async (url, init) => {
@@ -68,6 +70,9 @@ beforeEach(() => {
       status = { enabled: body.enabled, program: null, programs: installed };
       return Response.json(body);
     }
+    if (url === '/api/widgets') return Response.json({ widgets, manage: true });
+    if (url.endsWith('/drafts/hello')) return Response.json({ digest: 'd', from: 'ai', ok: true, messages: [] });
+    if (url.endsWith('/drafts/hello/approve')) return Response.json({ approved: true });
     if (url === '/api/assistant/programs') {
       if (refusal) return Response.json({ message: refusal }, { status: 409 });
       status.programs = status.programs.map((one) =>
@@ -175,6 +180,22 @@ it('changes something only after a click, and names a destructive action on its 
   expect(within(danger).getByRole('button', { name: 'Uninstall an app' })).toBeInTheDocument();
   await userEvent.click(within(danger).getByRole('button', { name: 'Cancel' }));
   expect(await within(danger).findByText('Declined. Nothing was changed.')).toBeInTheDocument();
+});
+
+it('opens the review of a widget draft, and says so once it can be used', async () => {
+  show('Make me a widget');
+  await userEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  live({ parts: [{ type: 'draft', kind: 'widget', id: 'hello', name: 'Hello', at: 1 }], state: 'done' }, false);
+  const card = within(await screen.findByRole('region', { name: 'Hello' }));
+  expect(await card.findByText('This widget is a draft. It does nothing until you use it.')).toBeTruthy();
+  await userEvent.click(card.getByRole('button', { name: 'Review Hello' }));
+  const review = within(await screen.findByRole('dialog', { name: 'Use this widget?' }));
+  widgets = [{ id: 'hello', builtin: false, active: { manifest: null } }];
+  await userEvent.click(await review.findByRole('button', { name: 'Use this widget' }));
+  expect(await screen.findByText('You can use this widget. Add it on Home under Edit, Layout options, Add widget.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review Hello' })).toBeNull();
+  expect(sent('POST', '/widgets/drafts/hello/approve')).toHaveLength(1);
 });
 
 it('loads no picture and opens no address that an answer contains', async () => {

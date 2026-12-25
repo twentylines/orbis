@@ -26,6 +26,8 @@ type Context = {
   targets?: Target[];
   /** The version of the settings or containers that the person saw. A later one is refused. */
   seen?: string;
+  /** Whether Ask Orbis runs this, and not the key of another AI app. */
+  inside?: boolean;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
@@ -39,11 +41,11 @@ export type Tool = {
   required?: string[];
   /** Whether it can remove or replace something that Orbis cannot bring back by itself. */
   destructive?: boolean;
-  /** Whether it only makes the plan that another tool carries out. */
-  prepares?: boolean;
+  /** Whether it changes nothing for anybody yet: a plan that another tool carries out, or a draft. */
+  prepares?: boolean | ((input: Input) => boolean);
   /** Only for Ask Orbis, where a person confirms each change. Keys of other AI apps were given without it. */
   inside?: boolean;
-  /** Not for Ask Orbis, which cannot show a draft or a publication yet. */
+  /** Not for Ask Orbis, which cannot show a theme or a publication yet. */
   outside?: boolean;
   run: (input: Input, context: Context) => Promise<unknown>;
 };
@@ -224,6 +226,7 @@ export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: st
   };
   if (typeof input.app === 'string') return named((await readApp(api, input.app)).info.name, input.app);
   if (typeof input.id === 'number') return named((await readLink(input.id, api)).title);
+  if (isRecord(input.files)) return named((JSON.parse(String(input.files['widget.json'])) as Input).name);
   if (typeof input.id === 'string') return named((await readDockerApp(api, input.id)).name);
   return undefined;
 }
@@ -495,7 +498,7 @@ export const agentTools: Record<string, Tool> = {
   },
   get_widget_guide: {
     access: 'view',
-    title: 'How to write a widget',
+    title: 'Widget guide',
     description: 'Everything needed to write a widget: the files, the template and style rules, and every source with its values. Read it first.',
     run: async (_input, { api }) => {
       const [described, reference] = await Promise.all([api.get('/widgets/sources'), api.get('/widgets/reference')]);
@@ -504,7 +507,7 @@ export const agentTools: Record<string, Tool> = {
   },
   get_widget: {
     access: 'view',
-    title: 'Files of a widget',
+    title: 'Widget files',
     description: 'The text files of one widget, in use or as a draft, and the digest of this version.',
     input: { id: widgetId, version: { type: 'string', enum: ['draft', 'active'] } },
     required: ['id'],
@@ -527,7 +530,7 @@ export const agentTools: Record<string, Tool> = {
   },
   check_widget: {
     access: 'view',
-    title: 'Check a widget',
+    title: 'Widget check',
     description: 'Finds the mistakes in a widget and shows as text what each size would say with made-up values. Saves nothing.',
     input: { files: widgetFiles },
     required: ['files'],
@@ -535,14 +538,18 @@ export const agentTools: Record<string, Tool> = {
   },
   save_widget_draft: {
     access: 'manage',
-    outside: true,
+    // A draft does nothing until a person approves it. Replacing the draft of a person does.
+    prepares: ({ replaces }) => replaces === undefined,
     title: 'Save a widget as a draft',
     description:
-      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. To change a draft a person saved, read it with get_widget and pass its digest as replaces.',
+      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. Other AI apps can only save new drafts, each under an id that has none yet, so check it first. Inside Orbis you can save your own draft again, and a person can agree to replace theirs, with the digest from get_widget as replaces.',
     input: { files: widgetFiles, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_widget' } },
     required: ['files'],
-    run: async ({ files, replaces }, { api }) => {
-      const saved = await api.post('/widgets/drafts', {}, { files, replaces });
+    run: async ({ files, replaces }, { api, targets, inside }) => {
+      if (replaces !== undefined && !targets)
+        throw new ToolError('This draft belongs to a person, and only they can decide to replace it. Save yours under another id.');
+      const saved = await api.post('/widgets/drafts', {}, { files, replaces, onlyNew: !inside });
+      if (isRecord(saved) && !saved.saved && replaces !== undefined) throw new ToolError(`This was not saved. ${JSON.stringify(saved.messages)}`);
       return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
     },
   },

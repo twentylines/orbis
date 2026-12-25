@@ -266,6 +266,11 @@ export const agentEffects: Record<string, Effects> = {
     if (!changed.length) throw new ToolError('This is already set like this.');
     return [...changed.map(([label, now, next]) => change(label, now, next)), row('Everything else', 'Stays as it is')];
   },
+  save_widget_draft: ({ files }) => [
+    row('Files', Object.keys(isRecord(files) ? files : {})),
+    row('Your draft', 'Is replaced and cannot be brought back'),
+    row('Widget in use', 'Stays until you approve the new draft'),
+  ],
   check_system_updates: () => [row('Installed packages', 'Stay as they are')],
   set_app_overrides: async (input, api) => {
     const saved = (await api.get('/user-config/:urn', { urn: input.app })) as { isEnabled: boolean };

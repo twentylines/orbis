@@ -131,7 +131,8 @@ export class McpService {
       const api = new AgentApi(agent.port, agent.userId, { name: agent.name, rights: agent.rights }, translate);
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
-      if (agent.confirmed || (agent.person && tool.access !== 'view' && !tool.prepares)) {
+      const prepares = typeof tool.prepares === 'function' ? tool.prepares(values) : tool.prepares;
+      if (agent.confirmed || (agent.person && tool.access !== 'view' && !prepares)) {
         const plan = await planOf(name, values, api);
         if (agent.person) return answer(await agent.person.suggest(name, values, plan, await subjectOf(values, api).catch(() => undefined)));
         if (!sameJson(plan, agent.confirmed)) throw new ToolError('What this would do has changed meanwhile. Ask for it again.');
@@ -142,6 +143,7 @@ export class McpService {
         api,
         targets: agent.confirmed?.targets,
         seen: agent.confirmed?.seen,
+        inside: agent.person !== undefined || agent.confirmed !== undefined,
         logs: (lines: number, app?: AppUrn) => this.docker.getLogsSnapshot(lines, app),
         wait: (milliseconds) => delay(milliseconds),
       });

@@ -22,13 +22,21 @@ import { McpService } from '../agent-access/mcp.service';
 import { HostProblem, askHost, checkProgram, clearPrograms, identifyProgram, readHostPrograms } from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import { AssistantStore, type ChosenProgram, type SavedConversation, maximumConversation, maximumConversations } from './assistant-store';
-import { describeAction, describeReview, programHint, programProblem, programs, question, rules } from './assistant-text';
+import { describeAction, describeReview, draftOf, programHint, programProblem, programs, question, rules } from './assistant-text';
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
 const maximumSuggestions = 5;
 const suggestionLife = 60 * 60_000;
 const saveEvery = 2_000;
+
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
 
 type Run = {
   program: string;
@@ -375,6 +383,15 @@ export class AssistantService implements OnModuleDestroy {
     const reviews = new Map<string, AssistantAction['details']>();
     return {
       used: (tool: string, input: Record<string, unknown>, value: unknown) => {
+        if (tool === 'save_widget_draft') {
+          const draft = draftOf(tool, value);
+          if (!draft) return;
+          const earlier = message.parts.findIndex((part) => part.type === 'draft' && part.id === draft.id);
+          if (earlier >= 0) message.parts.splice(earlier, 1);
+          message.parts.push(draft);
+          changed.next();
+          return;
+        }
         const title = agentTools[tool]?.title ?? tool;
         if (!message.parts.some((part) => part.type === 'tool' && part.title === title)) message.parts.push({ type: 'tool', title });
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
@@ -401,7 +418,7 @@ export class AssistantService implements OnModuleDestroy {
           title: describeAction(tool, input, subject?.name),
           subject,
           details: [...review, ...plan.effects],
-          destructive: agentTools[tool]?.destructive === true,
+          destructive: agentTools[tool]?.destructive === true || tool === 'save_widget_draft',
           state: 'waiting',
           at: Date.now(),
         });
@@ -416,7 +433,9 @@ export class AssistantService implements OnModuleDestroy {
   async decide(userId: number, port: number, id: string, actionId: string, confirm: boolean): Promise<AssistantConversation> {
     await this.requireEnabled();
     return this.hold(id, userId, async (conversation) => {
-      const action = conversation.messages.flatMap(({ parts }) => parts).find((part) => part.type === 'action' && part.id === actionId);
+      const parts =
+        conversation.messages.find((message) => message.parts.some((part) => part.type === 'action' && part.id === actionId))?.parts ?? [];
+      const action = parts.find((part) => part.type === 'action' && part.id === actionId);
       const suggestion = conversation.suggestions[actionId];
       if (action?.type !== 'action') throw new NotFoundException('This suggestion is no longer there.');
       if (action.state === 'expired') throw new ConflictException('This suggestion is too old. Ask for it again.');
@@ -445,6 +464,8 @@ export class AssistantService implements OnModuleDestroy {
           .join('\n')
           .slice(0, 4000);
         action.isTask = !answer.isError && action.result.includes(startedAsTask);
+        const draft = answer.isError ? undefined : draftOf(suggestion.tool, parsed(action.result));
+        if (draft) parts.splice(parts.indexOf(action) + 1, 0, draft);
         await save();
         return this.visible(conversation);
       } finally {

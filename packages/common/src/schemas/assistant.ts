@@ -15,7 +15,9 @@ export type AssistantAction = {
   /** It only started and goes on as a task. */
   isTask?: boolean;
 };
-export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction;
+/** Something the assistant made that does nothing until the person approves it where such things are approved. */
+export type AssistantDraft = { type: 'draft'; kind: 'widget'; id: string; name: string; at: number };
+export type AssistantPart = { type: 'text'; text: string } | { type: 'tool'; title: string } | AssistantAction | AssistantDraft;
 export type AssistantMessage = {
   id: string;
   role: 'person' | 'assistant';

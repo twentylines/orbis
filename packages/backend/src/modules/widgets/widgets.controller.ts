@@ -36,7 +36,7 @@ import { WidgetPlacesService } from './widget-places.service';
 import { WidgetSourcesService } from './widget-sources.service';
 import { WidgetApproverGuard, WidgetAuthorGuard } from './widgets.guard';
 
-const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string' }).onUndeclaredKey('reject');
+const textFiles = type({ files: type({ '[string]': 'string' }), 'replaces?': 'string', 'onlyNew?': 'boolean' }).onUndeclaredKey('reject');
 const approval = type({ digest: /^[a-f0-9]{64}$/, 'app?': 'string <= 200', 'place?': 'string <= 200', 'secret?': 'string <= 2000' }).onUndeclaredKey(
   'reject',
 );
@@ -139,7 +139,8 @@ export class WidgetsController {
   @UseInterceptors(folder)
   async saveDraft(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     const replaces = isRecord(body) && typeof body.replaces === 'string' ? body.replaces : undefined;
-    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces);
+    const onlyNew = isRecord(body) && body.onlyNew === true;
+    return this.library.saveDraft(await this.files(body, uploads), request.dashboardSessionId ? 'person' : 'ai', replaces, onlyNew);
   }
 
   @Get('drafts/:id')
