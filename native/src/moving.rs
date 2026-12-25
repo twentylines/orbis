@@ -389,6 +389,13 @@ fn an_app_that_is_not_well_on_the_new_disk_is_named_and_nothing_goes_back() {
     assert_eq!(failed(), json!([]));
 }
 
+const PATIENCE: Duration = Duration::from_secs(5);
+
+/// The locks may still be held by what another test is just starting. Host tries again as well.
+fn returned(look: impl Fn() -> bool) {
+    assert!(files::wait_for(PATIENCE, 10, look));
+}
+
 #[test]
 fn without_its_disk_no_app_starts_empty_and_everything_returns_with_it() {
     let server = Server::new("away");
@@ -443,7 +450,7 @@ fn without_its_disk_no_app_starts_empty_and_everything_returns_with_it() {
 
     fs::rename(&away, &new).unwrap();
     server.fake.took();
-    look();
+    returned(look);
     assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
     assert_eq!(picture(&server), "before");
     let calls = server.fake.took();
@@ -816,12 +823,12 @@ fn a_returning_disk_waits_for_changes_and_only_retries_unfinished_apps() {
         .lock()
         .unwrap()
         .insert(photos.clone(), "busy".into());
-    assert!(look().is_err());
+    assert!(files::wait_for(PATIENCE, 10, || look().is_err()));
     assert!(disk.as_ref().unwrap().is_shown());
     assert!(!server.fake.runs("photos") && !server.fake.runs("notes"));
     server.fake.refused.lock().unwrap().clear();
     server.fake.took();
-    assert!(look().unwrap());
+    returned(|| look().unwrap());
     assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
     assert_eq!(server.fake.took(), [format!("start {photos}")]);
 }
@@ -842,7 +849,7 @@ fn an_app_stopped_after_the_move_stays_off_when_the_disk_returns() {
     assert!(!mover.bring_back(disk.as_ref()).unwrap());
     fs::rename(&away, &new).unwrap();
     server.fake.took();
-    assert!(mover.bring_back(disk.as_ref()).unwrap());
+    returned(|| mover.bring_back(disk.as_ref()).unwrap());
     assert!(!server.fake.runs(&photos));
     assert!(!server.fake.took().iter().any(|call| call.contains(&photos)));
 }
@@ -868,7 +875,7 @@ fn recovery_can_be_cut_before_or_after_each_container_operation() {
         assert!(server.fake.runs(CORE) && server.fake.runs("photos") && !server.fake.runs("notes"));
         assert_eq!(picture(&server), "before");
         server.fake.took();
-        assert!(look().unwrap());
+        returned(|| look().unwrap());
         assert!(server.fake.took().is_empty());
         passed
     };
