@@ -1,11 +1,23 @@
 import { spawnAsync } from '@/common/helpers/exec-helpers';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
+import { open } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { readTarMetadata } from './tar-metadata';
 
 export type { ArchiveEntry } from './tar-metadata';
 import type { ArchiveEntry, TarReaderOptions } from './tar-metadata';
+
+// The `file` command takes about one in 20,000 good archives for something else.
+async function isGzip(sourceFile: string) {
+  const handle = await open(sourceFile);
+  try {
+    const { bytesRead, buffer } = await handle.read(Buffer.alloc(2), 0, 2, 0);
+    return bytesRead === 2 && buffer.readUInt16BE() === 0x1f8b;
+  } finally {
+    await handle.close();
+  }
+}
 
 @Injectable()
 export class ArchiveService {
@@ -27,37 +39,19 @@ export class ArchiveService {
   };
 
   extractTarGz = async (sourceFile: string, destinationDir: string) => {
-    const fileType = await spawnAsync('file', ['--brief', '--mime-type', sourceFile]);
-    const mimeType = fileType.stdout.trim();
-
-    let args = ['--warning=no-timestamp', '-xzpf', sourceFile, '-C', destinationDir];
-
-    if (mimeType === 'application/x-tar') {
-      args = ['--warning=no-timestamp', '-xpf', sourceFile, '-C', destinationDir];
-    }
-
+    const args = ['--warning=no-timestamp', (await isGzip(sourceFile)) ? '-xzpf' : '-xpf', sourceFile, '-C', destinationDir];
     this.logger.debug(`Extracting archive with args: tar ${args.join(' ')}`);
     return await spawnAsync('tar', args);
   };
 
   listTarGz = async (sourceFile: string, signal?: AbortSignal, onEntry?: TarReaderOptions['onEntry']): Promise<ArchiveEntry[]> => {
     signal?.throwIfAborted();
-    const options = signal ? { signal } : undefined;
-    const fileType = options
-      ? await spawnAsync('file', ['--brief', '--mime-type', sourceFile], options)
-      : await spawnAsync('file', ['--brief', '--mime-type', sourceFile]);
-    const mimeType = fileType.stdout.trim();
-    if (fileType.stderr.trim()) throw new Error('Invalid backup archive');
-
-    if (!['application/x-tar', 'application/gzip', 'application/x-gzip'].includes(mimeType)) throw new Error('Invalid backup archive');
-    return readTarMetadata(sourceFile, mimeType !== 'application/x-tar', signal, onEntry);
+    return readTarMetadata(sourceFile, await isGzip(sourceFile), signal, onEntry);
   };
 
   readTarConfig = async (sourceFile: string, entry: string, signal?: AbortSignal): Promise<string> => {
     signal?.throwIfAborted();
-    const fileType = await spawnAsync('file', ['--brief', '--mime-type', sourceFile], signal ? { signal } : undefined);
-    if (fileType.stderr.trim()) throw new Error('Invalid backup archive');
-    const flags = fileType.stdout.trim() === 'application/x-tar' ? '-xOf' : '-xzOf';
+    const flags = (await isGzip(sourceFile)) ? '-xzOf' : '-xOf';
     return new Promise((resolve, reject) => {
       const child = spawn('tar', [flags, sourceFile, '--', entry], { signal, stdio: ['ignore', 'pipe', 'pipe'] });
       const chunks: Buffer[] = [];

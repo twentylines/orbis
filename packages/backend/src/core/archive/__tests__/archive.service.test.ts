@@ -3,7 +3,9 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ArchiveService } from '../archive.service';
 import { readTarMetadata } from '../tar-metadata';
-import { availableParallelism } from 'node:os';
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { availableParallelism, tmpdir } from 'node:os';
+import path from 'node:path';
 
 vi.mock('@/common/helpers/exec-helpers', () => ({
   spawnAsync: vi.fn(),
@@ -24,17 +26,20 @@ describe('ArchiveService', () => {
     metadataMock.mockReset();
   });
 
-  it('reads structured paths, types and link targets without parsing tar display text', async () => {
-    const archive = '/data/backups/store/demo/backup.tar.gz';
+  it.each([
+    ['gzip', Buffer.from('1f8b0800000000000003edc7f93f130a', 'hex'), true],
+    ['plain tar', Buffer.from('./app-data/'), false],
+  ])('tells a %s archive from its first bytes and returns structured entries', async (_, content, gzip) => {
+    const archive = path.join(await mkdtemp(path.join(tmpdir(), 'archive-')), 'backup.tar.gz');
+    await writeFile(archive, content);
     const entries = [
       { path: 'app-data/', type: 'd' },
       { path: 'app-data/logs/latest.log', type: 'l', linkTarget: 'dated.log' },
     ];
-    spawnAsyncMock.mockResolvedValueOnce({ stdout: 'application/gzip\n', stderr: '' });
     metadataMock.mockResolvedValueOnce(entries);
     await expect(new ArchiveService(createLogger()).listTarGz(archive)).resolves.toEqual(entries);
-    expect(spawnAsyncMock).toHaveBeenCalledExactlyOnceWith('file', ['--brief', '--mime-type', archive]);
-    expect(metadataMock).toHaveBeenCalledExactlyOnceWith(archive, true, undefined, undefined);
+    expect(spawnAsyncMock).not.toHaveBeenCalled();
+    expect(metadataMock).toHaveBeenCalledExactlyOnceWith(archive, gzip, undefined, undefined);
   });
 
   it.each(['available', 'missing', 'rejected', 'unknown'] as const)('uses bounded parallel compression only when pigz is %s', async (state) => {
