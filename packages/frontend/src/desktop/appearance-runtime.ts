@@ -124,7 +124,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   };
 
   const dark = mode === 'dark';
-  const framework = root.dataset.orbisFramework === 'true';
+  const framework = root.dataset.orbisFramework === 'true' || Boolean(root.dataset.orbisTheme);
   const low = options.lowEffects === true;
   const media = (query: string) => {
     try {
@@ -186,12 +186,16 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   }
   if (opacity !== null) surface[3] = opacity / 100;
   if (chromeOpacity !== null) chrome[3] = chromeOpacity / 100;
+  const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
+  // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
+  const lightInk = !framework || luminance(chromeInk) > 0.4;
   const defaultChromeOpacity = framework ? (dark ? 0.28 : 0.8) : 0.47;
   const defaultDockOpacity = framework ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
-  const dockAlpha = solid ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
+  const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
   if (solid) surface[3] = chrome[3] = panel[3] = 1;
+  if (!lightInk) chrome[3] = 1;
   const tintedSurface = [...mix(surface, preset, tint).slice(0, 3), surface[3]] as Rgba;
   const paneBackgrounds = (value: Rgba) =>
     [value, mix(value, preset, 0.08), mix(value, preset, 0.2)].flatMap((background) => backgrounds(background));
@@ -231,7 +235,6 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const darkChrome = dark && !oled;
   const originalChrome = [...tintedPaint.slice(0, 3), chrome[3]] as Rgba;
   let tintedChrome = originalChrome;
-  const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
   const controlBackgrounds = (paint: Rgba, brightness: number, highlight: number) =>
     backgrounds(paint, 255 * brightness).flatMap((background) => [background, mix(background, white, highlight)]);
   const highlight = guardedGlass ? 0.24 : 0.2;
@@ -310,10 +313,10 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   if (!solid && (chromeBlur === 0 || (chromeBlur === null && !dark && blur === 0))) set('glass-chrome-blur', 'blur(0px)');
 
   const accent = typeof options.accent === 'string' && /^#[a-f0-9]{6}$/i.test(options.accent) ? colour(options.accent) : themeColour;
-  set('chrome-muted', css(readable(mix(chromeInk, originalChrome, 0.25), chromeBackgrounds, true)));
-  set('chrome-focus', css(readable(accent ?? base('focus'), chromeBackgrounds, true, 3.1)));
-  set('chrome-negative', css(readable(base('negative'), chromeBackgrounds, true, 3.1)));
-  set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, true, 3.1)));
+  set('chrome-muted', css(readable(mix(chromeInk, originalChrome, 0.25), chromeBackgrounds, lightInk)));
+  set('chrome-focus', css(readable(accent ?? base('focus'), chromeBackgrounds, lightInk, 3.1)));
+  set('chrome-negative', css(readable(base('negative'), chromeBackgrounds, lightInk, 3.1)));
+  set('chrome-warning', css(readable(base('warning'), chromeBackgrounds, lightInk, 3.1)));
   root.dataset.orbisColourCustom = materialChanged || accent ? 'true' : 'false';
   if (!materialChanged && !accent && !paneChanged) {
     commit();

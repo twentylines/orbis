@@ -101,6 +101,7 @@ mock.module('@/context/user-context', () => ({
 for (const [path, name] of [
   ['@/components/providers/i18n/i18n-provider', 'I18nProvider'],
   ['@/components/providers/theme/theme-provider', 'ThemeProvider'],
+  ['@/modules/themes/theme-host', 'ThemeHost'],
 ] as const)
   mock.module(path, () => ({ [name]: ({ children }: { children: React.ReactNode }) => children }));
 mock.module('@/components/debug-panel/debug-panel', () => ({ DebugPanel: () => null }));

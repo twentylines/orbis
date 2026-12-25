@@ -24,6 +24,7 @@ import { useShutdown } from './lib/shutdown';
 import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
 import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
 import { openPages } from './desktop/open-pages';
+import { readChoiceEarly } from './modules/themes/theme-choice';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
@@ -95,6 +96,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       return redirect(destination);
     }
   }
+  if (first && restoration.state === 'idle' && user.data?.isConfigured) readChoiceEarly(user.data.isLoggedIn ? 'mine' : 'sign-in');
   if (first && user.data?.isLoggedIn && restoration.state === 'idle' && url.pathname !== '/' && !isAuthOrRecoveryPath(url.pathname)) {
     const early = readServerPreferencesEarly(request.signal);
     await Promise.all([early, prepareStartupData(user.data, url.pathname, request.signal)]);

@@ -1,0 +1,95 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { setLook, stayPlain } from './active-look';
+import { ThemeHost } from './theme-host';
+
+const { loader, state } = vi.hoisted(() => ({
+  loader: {
+    startTheme: vi.fn(async () => undefined),
+    hideTheme: vi.fn(),
+    followChoice: vi.fn(async () => undefined),
+    reportFailedStart: vi.fn(),
+    finishStart: vi.fn(),
+  },
+  state: { answer: async (): Promise<Response> => new Response(), asked: [] as string[], ready: [] as boolean[] },
+}));
+vi.mock('./loader/theme-loader', () => loader);
+vi.mock('@/context/user-context', () => {
+  const session = { isLoggedIn: true, sessionEpoch: {} };
+  return { useUserContext: () => session };
+});
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { mode: 'dark' } }) }));
+vi.mock('@/components/startup/startup-boundary', () => ({
+  useStartupComplete: () => false,
+  useStartupAppearanceReady: (ready: boolean) => state.ready.push(ready),
+}));
+vi.mock('@/lib/dashboard-session-transport', () => ({
+  dashboardFetch: (url: string) => {
+    state.asked.push(url);
+    return state.answer();
+  },
+}));
+const plain = { theme: null, mode: null, scheme: null, look: null };
+const themed = { ...plain, theme: 'hills', look: { id: 'hills', name: 'Hills', version: '1.0.0', api: 1, url: '/look' } };
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  state.asked = [];
+  state.ready = [];
+});
+afterEach(() => {
+  cleanup();
+  setLook(null);
+  stayPlain(false);
+  localStorage.clear();
+  vi.clearAllMocks();
+  vi.useRealTimers();
+});
+const show = () => render(<ThemeHost>Home</ThemeHost>);
+const pass = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+test('without a theme Home never waits, and nothing but one question is asked', async () => {
+  state.answer = async () => Response.json(plain);
+  show();
+  expect(screen.getByText('Home')).toBeTruthy();
+  await pass();
+  expect(state.asked).toEqual(['/api/themes/mine']);
+  expect(state.ready).not.toContain(false);
+  expect(loader.startTheme).not.toHaveBeenCalled();
+});
+
+test('a browser that knows a theme waits for it, but not longer than two and a half seconds', async () => {
+  localStorage.setItem('orbis-theme-expected', '{"mine":true}');
+  state.answer = () => new Promise(() => undefined);
+  show();
+  expect(screen.queryByText('Home')).toBeNull();
+  await pass(2400);
+  expect(screen.queryByText('Home')).toBeNull();
+  await pass(200);
+  expect(screen.getByText('Home')).toBeTruthy();
+  expect(state.ready.at(-1)).toBe(true);
+});
+
+test('a server that refuses shows Orbis at once with the reason', async () => {
+  localStorage.setItem('orbis-theme-expected', '{"mine":true}');
+  state.answer = async () => Response.json({ message: 'Down.' }, { status: 503 });
+  show();
+  await pass();
+  expect(screen.getByText('Home')).toBeTruthy();
+  expect(loader.reportFailedStart).toHaveBeenCalledWith(expect.objectContaining({ message: 'Down.' }));
+});
+
+test('remembers a theme for the next start, and the safe address asks nothing at all', async () => {
+  state.answer = async () => Response.json(themed);
+  show();
+  await pass();
+  expect(loader.startTheme).toHaveBeenCalledOnce();
+  expect(localStorage.getItem('orbis-theme-expected')).toBe('{"mine":true}');
+  cleanup();
+  state.asked = [];
+  stayPlain(true);
+  show();
+  await pass(60_000);
+  expect(screen.getByText('Home')).toBeTruthy();
+  expect(state.asked).toEqual([]);
+});

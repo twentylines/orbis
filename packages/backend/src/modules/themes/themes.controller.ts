@@ -25,7 +25,7 @@ import type { Request, Response } from 'express';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { PackageProblem } from './theme-files';
 import { withdrawnSchema } from './theme-schemas';
-import { filesUrl, RefusedTheme, ThemeStoreService } from './theme-store.service';
+import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
@@ -68,6 +68,7 @@ export class ThemesController {
         version,
         author: known?.author,
         description: known?.description,
+        schemes: known?.schemes.map(({ id, name }) => ({ id, name })) ?? [],
         licence: known?.licence,
         website: known?.website,
         screenshots: known?.screenshots.map((file) => filesUrl(digest, file)) ?? [],
@@ -77,6 +78,7 @@ export class ThemesController {
         source,
         withdrawn: theme.withdrawn?.reason ?? null,
         problem: 'reason' in loaded ? loaded.reason : null,
+        look: 'reason' in loaded ? null : lookAddress(theme, loaded),
         update: source === 'catalogue' ? this.catalogue.updateFor(id, version) : null,
       });
     }
@@ -86,8 +88,8 @@ export class ThemesController {
   @Get('mine')
   @UseGuards(AuthGuard)
   @Header('Cache-Control', 'private, no-store')
-  mine(@Req() request: Request) {
-    return this.store.current(person(request));
+  async mine(@Req() request: Request) {
+    return { ...(await this.store.current(person(request))), manage: request.user?.operator === true };
   }
 
   @Put('mine')

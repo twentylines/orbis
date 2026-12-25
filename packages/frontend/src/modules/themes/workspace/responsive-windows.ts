@@ -2,7 +2,7 @@
  * Page styles answer to the screen. Inside a window they must answer to the window, so size queries are
  * repeated as container queries for windows and kept out of them in their original form.
  */
-const windowSelector = '[data-page-frame] *';
+const windowSelector = '.page-window *';
 const outside = `:where(:not(${windowSelector}))`;
 const sizeFeature =
   /^\(\s*(?:(?:min|max)-)?(?:width|height|aspect-ratio)\s*(?::|[<>=])|^\(\s*orientation\s*:|^\(\s*[\d.]+[a-z]*\s*[<>]=?\s*(?:width|height)/;
@@ -103,7 +103,6 @@ export function adaptSheets() {
       continue;
     }
     adapted.add(sheet);
-    if (sheet.ownerNode instanceof Element && sheet.ownerNode.hasAttribute('data-orbis-theme-style')) continue;
     try {
       adaptRules(sheet);
     } catch (error) {

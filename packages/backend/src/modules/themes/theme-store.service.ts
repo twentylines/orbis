@@ -36,10 +36,17 @@ import {
 type Asset = Place & { type: string };
 export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
 export type Problem = { name: string; reason: string };
-export type Current = Choice & { look: { id: string; name: string; version: string; api: number; url: string } | null; problem?: Problem };
+export type Current = Choice & { look: ReturnType<typeof lookAddress> | null; problem?: Problem };
 
 export const filesUrl = (digest: string, file: string) => `/api/themes/files/${digest}/${file}`;
 const lookName = (hash: string) => `look.${hash}.json`;
+export const lookAddress = ({ digest }: Pick<InstalledTheme, 'digest'>, { manifest: { id, name, version, api }, lookHash }: LoadedTheme) => ({
+  id,
+  name,
+  version,
+  api,
+  url: filesUrl(digest, lookName(lookHash)),
+});
 const nothing = (): Installed => ({ version: 1, themes: [] });
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const retryAfter = 30_000;
@@ -322,11 +329,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (!theme) return { ...noChoice, look: null };
     const loaded = await this.load(theme);
     if ('reason' in loaded) return { ...choice, look: null, problem: { name: theme.name, reason: loaded.reason } };
-    const { id, name, version, api } = loaded.manifest;
     return {
       ...choice,
       scheme: choice.scheme !== null && schemesOf(loaded.manifest).includes(choice.scheme) ? choice.scheme : null,
-      look: { id, name, version, api, url: filesUrl(theme.digest, lookName(loaded.lookHash)) },
+      look: lookAddress(theme, loaded),
     };
   }
 

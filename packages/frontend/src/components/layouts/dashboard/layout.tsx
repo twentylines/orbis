@@ -52,6 +52,10 @@ const FrameworkWorkspace = lazy(() => import('@/modules/theme-packs/framework-wo
 const ThemedDashboard = lazy(() => import('@/modules/themes/workspace/themed-dashboard'));
 const Welcome = lazy(() => import('@/components/welcome/welcome').then((module) => ({ default: module.Welcome })));
 
+const themeBroke = (error: unknown) => {
+  void import('@/modules/themes/loader/theme-loader').then(({ failTheme }) => failTheme(error));
+};
+
 export const DashboardLayoutSuspense = () => {
   const { setWorkspaceLoading } = useDesktopPreferences();
   useLayoutEffect(() => {
@@ -68,7 +72,7 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   const usual = <DefaultDashboard>{children}</DefaultDashboard>;
   if (!look?.windows || !isLoggedIn || requiresOnboarding) return usual;
   return (
-    <ErrorBoundary fallback={usual}>
+    <ErrorBoundary fallback={usual} onError={themeBroke}>
       <Suspense fallback={<DashboardLayoutSuspense />}>
         <ThemedDashboard look={look} />
       </Suspense>

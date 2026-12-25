@@ -66,6 +66,10 @@ export function useTemplateActions(): { press: (action: ViewAction) => (() => vo
           return () => openCommandSearch();
         case 'switch-mode':
           return () => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' });
+        case 'orbis-look':
+          return () => void import('@/modules/themes/loader/theme-loader').then(({ returnToOrbis }) => returnToOrbis());
+        case 'open-sentinel':
+          return user.operator ? () => window.location.assign('/recovery/') : undefined;
         default:
           return undefined;
       }

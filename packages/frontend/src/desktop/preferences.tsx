@@ -1,5 +1,6 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
+import { useLook } from '@/modules/themes/active-look';
 import { applyFrameworkShellPalette, type FrameworkShellAppearance } from '@/modules/theme-packs/framework-shell-palette';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { transitionAppearance } from './theme-motion';
@@ -321,7 +322,10 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const displayed = preview ?? preferences;
   const displayedWallpaper = resolveWallpaperKey(displayed);
   const [wallpaperRevision, setWallpaperRevision] = useState(0);
-  const resolvedMode = useResolvedColourMode(displayed.mode);
+  const theme = useLook()?.theme;
+  const mode = theme?.mode ?? displayed.mode;
+  const resolvedMode = useResolvedColourMode(mode);
+  const unpaint = useRef<(() => void) | undefined>(undefined);
   const [cacheAvailable, setCacheAvailable] = useState(cache.available);
   const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [loadStateSession, setLoadStateSession] = useState<object | null>(null);
@@ -335,7 +339,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const frameworkAppearance = isLoggedIn && frameworkState?.session === sessionEpoch ? frameworkState.appearance : null;
   const frameworkAppearanceMode =
     frameworkAppearance?.mode ?? (capabilities.frameworkSelected || capabilities.frameworkDefault ? 'default' : 'inherit');
-  const frameworkPalette = frameworkAppearance?.mode === 'framework' ? frameworkAppearance.palette : null;
+  const frameworkPalette = !theme && frameworkAppearance?.mode === 'framework' ? frameworkAppearance.palette : null;
   const setFrameworkAppearance = useCallback(
     (appearance: FrameworkShellAppearance | null) => {
       if (sessionAbortSignal.aborted) return;
@@ -378,7 +382,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const presentation =
     presentedWallpaper?.session === sessionEpoch && presentedWallpaper.generation === onboardingGeneration ? presentedWallpaper : null;
   const displayedWallpaperColours = presentation?.colours ?? null;
-  const automaticColours = !frameworkPalette && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
+  const automaticColours = !theme && !frameworkPalette && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);
@@ -460,7 +464,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    const effectiveMode = displayed.mode === 'system' ? readSystemColourMode() : resolvedMode;
+    const effectiveMode = mode === 'system' ? readSystemColourMode() : resolvedMode;
     const apply = () => {
       root.dataset.desktopPreset = automaticColours?.preset ?? displayed.preset;
       root.dataset.desktopMode = effectiveMode;
@@ -469,9 +473,14 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       root.dataset.orbisAppearanceReady = 'true';
       applyFrameworkShellPalette(root, null);
       if (frameworkPalette) applyFrameworkShellPalette(root, frameworkPalette);
+      unpaint.current?.();
+      unpaint.current = theme?.paint(root);
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
-      applyAppearanceRuntime(frameworkPalette ? { ...personal, themeColour: null, accent: null } : personal, effectiveMode);
+      applyAppearanceRuntime(
+        theme ? theme.appearance(personal) : frameworkPalette ? { ...personal, themeColour: null, accent: null } : personal,
+        effectiveMode,
+      );
     };
     transitionAppearance(
       apply,
@@ -486,6 +495,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         displayed.wallpaperMode,
         frameworkPalette,
         automaticColours,
+        theme?.identity,
       ]),
       effectiveMode,
       automaticColours?.preset ?? displayed.preset,
@@ -506,7 +516,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     displayed.appearance,
     displayed.preset,
     displayedWallpaper,
-    displayed.mode,
+    mode,
+    theme,
     displayed.wallpaperMode,
     resolvedMode,
     frameworkPalette,

@@ -31,12 +31,21 @@ export const DraftsContext = createContext<Drafts | null>(null);
 /** Null in the look of Orbis, where nothing is asked that was not asked before. */
 export const useDrafts = () => useContext(DraftsContext);
 
+/** The unsaved work of the page in the look of Orbis. Only a change of the look asks about it. */
+export const documentDrafts = new Set<string>();
+
 /** Every form and editor says here that it holds unsaved work. Whatever would take it away asks first. Work that is being saved is not unsaved. */
 export function useUnsavedWork(unsaved: boolean, { keepsTabs = false, asksItself = false }: Draft = {}) {
   const drafts = useDrafts();
   const id = useId();
   useEffect(() => {
-    if (!drafts || !unsaved) return;
+    if (!unsaved) return;
+    if (!drafts) {
+      documentDrafts.add(id);
+      return () => {
+        documentDrafts.delete(id);
+      };
+    }
     drafts.set(id, { keepsTabs, asksItself });
     return () => drafts.set(id, null);
   }, [asksItself, drafts, id, keepsTabs, unsaved]);
