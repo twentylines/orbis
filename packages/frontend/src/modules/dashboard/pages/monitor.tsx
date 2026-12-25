@@ -6,6 +6,7 @@ import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/sc
 import type { HostTemperature } from '@runtipi/common/schemas/host-sensors';
 import { IconActivity, IconArrowDown, IconArrowUp, IconCpu, IconDatabase, IconDeviceDesktopAnalytics, IconNetwork } from '@tabler/icons-react';
 import { useMetricHistory } from '@/desktop/metric-history';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import { MonitorPerformance } from '../components/monitor-performance';
 import { MetricChart } from '@/components/metric-chart/metric-chart';
 import { hostCpuPercent, telemetryOptions } from '@/desktop/telemetry';
@@ -186,6 +187,7 @@ function ServerMonitor() {
     telemetry.isPending || value !== null ? (
       <dd className="monitor-summary-detail">{telemetry.isPending ? skeleton : `${bytes(used ?? null)} / ${bytes(total ?? null)}`}</dd>
     ) : null;
+  useUnsavedWork(logicalEdit !== null && !logicalEdit.pending);
   const serverName = selectedServer && !selectedServer.local ? selectedServer.name : preferences.serverName;
 
   return (

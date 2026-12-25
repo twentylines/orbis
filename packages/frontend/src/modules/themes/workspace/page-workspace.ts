@@ -1,9 +1,13 @@
-import type { NavigateOptions, RouteObject, To } from 'react-router';
+import { createPath, parsePath, resolvePath, type NavigateOptions, type RouteObject, type To } from 'react-router';
+import { setOpenPages } from '@/desktop/open-pages';
 import { dropWindow, raiseWindow, topWindow } from '@/desktop/window-stack';
+import { createPageHistory, sameMark, type Mark, type PageHistory, type Popped } from './page-history';
 import { createPageRouter, type HistoryEntry, type PageRouterHandle } from './page-router';
 import { pagePath, windowTarget, type PageId, type PageLocation, type WindowTarget } from './page-registry';
 
 export type PageWindow = WindowTarget & {
+  /** `key` names what the window shows. This names the window itself: reopened, it is another one. */
+  instance: string;
   handle: PageRouterHandle;
   minimised: boolean;
   maximised: boolean;
@@ -11,21 +15,22 @@ export type PageWindow = WindowTarget & {
   /** Counts up, so that each new window can start a little further down. */
   order: number;
 };
-type Mark = { id: string | null; key: string };
-export type MainLocation = PageLocation & { key: string; state: unknown };
-type MainNavigate = (to: To, options?: NavigateOptions) => void;
+type Navigate = (to: To | number | null, options?: NavigateOptions) => Promise<void>;
+/** The router of the document. It stays where it was and lends the workspace its `navigate`. */
+export type BrowserRouter = {
+  navigate: Navigate;
+  state: { location: PageLocation; revalidation: string };
+  subscribe: (listener: (state: { revalidation: string }) => void) => () => void;
+};
+const desktopPlace: PageLocation = { pathname: '/dashboard', search: '', hash: '' };
 
 export const stackId = (id: string) => `page:${id}`;
 export const pageOfStack = (id: string | null) => (id?.startsWith('page:') ? id.slice(5) : null);
-const pathOf = ({ pathname, search, hash }: PageLocation): To => ({ pathname, search, hash });
-const samePlace = (left: PageLocation, right: PageLocation) =>
-  left.pathname === right.pathname && left.search === right.search && left.hash === right.hash;
-const readMark = (state: unknown) =>
-  state && typeof state === 'object' && 'orbisWindow' in state ? (state as { orbisWindow: Mark }).orbisWindow : undefined;
+const placeOf = ({ pathname, search, hash }: PageLocation): PageLocation => ({ pathname, search, hash });
 
 /**
- * The open page windows and their tie to the address bar. The address shows the page window used last, and each
- * browser history entry remembers which window it belongs to, so Back returns to that window at that place.
+ * The open page windows. A window's own router loads its pages and decides where it is. The address bar shows the
+ * window in use, and each entry of the browser's history belongs to one place in one window.
  */
 export function createPageWorkspace({
   routes,
@@ -34,42 +39,45 @@ export function createPageWorkspace({
 }: {
   routes: RouteObject[];
   opensInWindows: (page: PageId) => boolean;
-  /** Asked before a window with unsaved work closes. */
-  ask: (window: PageWindow) => Promise<boolean>;
+  /** Asked before windows with unsaved work go away. */
+  ask: (windows: readonly PageWindow[]) => Promise<boolean>;
 }) {
   let windows: readonly PageWindow[] = [];
-  let navigateMain: MainNavigate = () => undefined;
-  let main: MainLocation | null = null;
-  let current: Mark = { id: null, key: '' };
+  let history: PageHistory | null = null;
+  let leave: Navigate = async () => undefined;
+  let current: Mark = { window: null, key: '' };
+  let place: PageLocation = desktopPlace;
   let opened = 0;
-  const marks = new Map<string, Mark>();
-  /** Windows that are on their way to a place the main address already shows. */
-  const following = new Map<string, string>();
+  /** Windows on their way to an entry the browser already shows, with the steps it took. */
+  const following = new Map<string, number>();
+  const drafts = new Map<string, Set<string>>();
   const listeners = new Set<() => void>();
 
-  const publish = (next: readonly PageWindow[]) => {
+  const publish = (next = windows) => {
     windows = next;
     for (const listener of listeners) listener();
   };
   const find = (id: string | null) => windows.find(({ key }) => key === id);
+  const findInstance = (id: string | null) => windows.find(({ instance }) => instance === id);
   const change = (id: string, values: Partial<PageWindow>) => {
     const target = find(id);
     if (!target || Object.entries(values).every(([name, value]) => target[name as keyof PageWindow] === value)) return;
     publish(windows.map((item) => (item.key === id ? { ...item, ...values } : item)));
   };
-  const show = (mark: Mark, location: PageLocation, replace: boolean) => {
-    current = mark;
-    navigateMain(pathOf(location), { replace, preventScrollReset: true, state: { orbisWindow: mark } });
+  const markOf = (target: PageWindow): Mark => ({ window: target.instance, key: target.handle.key() });
+  const write = (how: 'push' | 'replace', target: PageWindow | null) => {
+    const location = target?.handle.router.state.location;
+    current = target ? markOf(target) : { window: null, key: '' };
+    place = location ? placeOf(location) : desktopPlace;
+    history?.[how](place, current, location?.state ?? null);
+    publish();
   };
-  const showWindow = (target: PageWindow, replace = true) => {
-    const { location } = target.handle.router.state;
-    if (current.id === target.key && current.key === location.key) return;
-    show({ id: target.key, key: location.key }, location, replace);
+  const bring = (target: PageWindow) => {
+    change(target.key, { minimised: false });
+    raiseWindow(stackId(target.key));
   };
-
-  const returnTo = (target: PageWindow, replace: boolean) => {
-    const { location } = target.handle.router.state;
-    show({ id: target.key, key: location.key }, location, replace);
+  const show = (target: PageWindow) => {
+    if (!sameMark(current, markOf(target))) write('replace', target);
   };
 
   const moved = (id: string, location: HistoryEntry, action: 'PUSH' | 'REPLACE' | 'POP') => {
@@ -77,63 +85,139 @@ export function createPageWorkspace({
     if (!target) return;
     const title = windowTarget(location, opensInWindows)?.title;
     if (title) change(id, { title });
-    const mainKey = following.get(id);
-    following.delete(id);
-    if (mainKey) {
-      marks.set(mainKey, { id, key: location.key });
-      if (main?.key === mainKey) current = { id, key: location.key };
-      return;
-    }
-    if (current.id === id) showWindow(target, action !== 'PUSH');
+    const arrived = following.delete(id);
+    if (current.window === target.instance) write(action === 'PUSH' && !arrived ? 'push' : 'replace', target);
   };
-
   const remove = (id: string) => {
     const target = find(id);
     if (!target) return;
     publish(windows.filter(({ key }) => key !== id));
     following.delete(id);
+    drafts.delete(id);
     dropWindow(stackId(id));
     focusNext();
     queueMicrotask(target.handle.dispose);
+  };
+  const step = (id: string, delta: number) => {
+    const target = find(id);
+    if (!target || !delta) return;
+    const key = target.handle.keyAt(delta);
+    const distance = key === undefined ? delta : history?.distance({ window: target.instance, key }, Math.sign(delta));
+    if (distance && history?.canGo(distance)) history.go(distance);
+    else if (key !== undefined) target.handle.pop(delta);
+  };
+  const stayed = (id: string) => {
+    const target = find(id);
+    const delta = following.get(id);
+    following.delete(id);
+    if (!target) return;
+    if (delta) history?.undo(delta, () => write('replace', target));
+    else if (current.window === target.instance) write('replace', target);
   };
 
   const open = (location: PageLocation & { state?: unknown }, target: WindowTarget) => {
     const id = target.key;
     const handle = createPageRouter(routes, location, {
       belongs: (next) => windowTarget(next, opensInWindows)?.key === id,
-      openElsewhere: (next, state) => navigateMain(pathOf(next), { state }),
+      openElsewhere: (next, options) => void navigate(next, options),
+      step: (delta) => step(id, delta),
       moved: (next, action) => moved(id, next, action),
-      stayed: () => {
-        const mainKey = following.get(id);
-        following.delete(id);
-        const window = find(id);
-        if (window && current.id === id) returnTo(window, mainKey !== undefined);
-      },
+      stayed: () => stayed(id),
       closed: () => remove(id),
     });
-    publish([...windows, { ...target, handle, minimised: false, maximised: false, unsaved: false, order: opened++ }]);
+    const created: PageWindow = {
+      ...target,
+      instance: `${id}~${Math.random().toString(36).slice(2, 10)}`,
+      handle,
+      minimised: false,
+      maximised: false,
+      unsaved: false,
+      order: opened++,
+    };
+    publish([...windows, created]);
     raiseWindow(stackId(id));
-    return handle;
+    return created;
+  };
+
+  /** Goes to an address, in the window it belongs to. */
+  const navigate: Navigate = async (to, options = {}) => {
+    if (typeof to === 'number') return history?.go(to);
+    if (to === null) return leave(to, options);
+    const location = placeOf(resolvePath(typeof to === 'string' ? parsePath(to) : to, place.pathname));
+    const target = windowTarget(location, opensInWindows);
+    if (!target) return leave(to, options);
+    const existing = find(target.key);
+    if (!existing) return write(options.replace ? 'replace' : 'push', open({ ...location, state: options.state }, target));
+    bring(existing);
+    if (createPath(existing.handle.router.state.location) === createPath(location)) return show(existing);
+    // From here on the window's own step is what the address follows.
+    current = markOf(existing);
+    existing.handle.go(location, { state: options.state, replace: options.replace });
+  };
+
+  const popped = ({ place: next, mark, state, delta }: Popped) => {
+    if (mark?.window === null) {
+      current = mark;
+      place = next;
+      publish();
+      return true;
+    }
+    const marked = mark && findInstance(mark.window);
+    if (mark && marked) {
+      // Going to another window rewrites an entry, so two in a row can be the same place.
+      if (sameMark(mark, current) && delta && history?.canGo(Math.sign(delta))) {
+        history.go(Math.sign(delta));
+        return true;
+      }
+      current = mark;
+      place = next;
+      bring(marked);
+      if (marked.handle.key() !== mark.key) {
+        following.set(marked.key, delta);
+        marked.handle.follow(mark.key);
+      }
+      publish();
+      return true;
+    }
+    const target = windowTarget(next, opensInWindows);
+    if (!target) return false;
+    const existing = find(target.key);
+    if (!existing) {
+      write('replace', open({ ...next, state }, target));
+      return true;
+    }
+    bring(existing);
+    current = markOf(existing);
+    if (createPath(existing.handle.router.state.location) === createPath(next)) write('replace', existing);
+    else {
+      place = next;
+      following.set(existing.key, delta);
+      existing.handle.go(next, { state });
+    }
+    return true;
   };
 
   const focus = (id: string) => {
     const target = find(id);
     if (!target) return;
-    change(id, { minimised: false });
-    raiseWindow(stackId(id));
-    showWindow(target);
+    bring(target);
+    show(target);
   };
   const focusNext = () => {
     const next = pageOfStack(topWindow());
     const target = find(next) ?? (topWindow() ? undefined : [...windows].reverse().find(({ minimised }) => !minimised));
     if (target) focus(target.key);
-    else if (!windows.some(({ minimised }) => !minimised)) show({ id: null, key: '' }, { pathname: '/dashboard', search: '', hash: '' }, true);
+    else if (!windows.some(({ minimised }) => !minimised)) write('replace', null);
   };
   const minimise = (id: string) => {
     if (!find(id)) return;
     change(id, { minimised: true });
     dropWindow(stackId(id));
     focusNext();
+  };
+  const mayLeave = async () => {
+    const unsaved = windows.filter((window) => window.unsaved);
+    return !unsaved.length || ask(unsaved);
   };
 
   return {
@@ -144,54 +228,67 @@ export function createPageWorkspace({
       };
     },
     read: () => windows,
-    setNavigate(navigate: MainNavigate) {
-      navigateMain = navigate;
+    place: () => place,
+    /** Takes over the address and the browser's history from the document's router, until the returned call. */
+    attach(browser: BrowserRouter) {
+      const navigateBrowser = browser.navigate;
+      leave = (to, options) => navigateBrowser.call(browser, to, options);
+      history = createPageHistory(popped);
+      const { pathname, search, hash } = window.location;
+      const start = { pathname, search, hash };
+      const target = windowTarget(start, opensInWindows);
+      if (target) write('replace', open({ ...start, state: history.state() }, target));
+      browser.navigate = navigate;
+      // An address with a loader would load again, and fail outside of all windows, whenever Orbis refreshes the document.
+      if (pathname.split('/').filter(Boolean).length > 1)
+        void leave(desktopPlace, { replace: true, preventScrollReset: true }).then(() => {
+          const shown = findInstance(current.window);
+          if (history && browser.navigate === navigate) write('replace', shown ?? null);
+        });
+      const stopRefresh = browser.subscribe(({ revalidation }) => {
+        if (revalidation !== 'loading') return;
+        for (const { handle } of windows) if (handle.router.state.revalidation === 'idle') void handle.router.revalidate();
+      });
+      const stopSharing = setOpenPages({
+        place: () => place,
+        leave(from, to) {
+          for (const window of windows)
+            if (window.handle.router.state.location.pathname === from) window.handle.go(resolvePath(to), { replace: true });
+        },
+        mayLeave,
+      });
+      return () => {
+        stopSharing();
+        stopRefresh();
+        history?.dispose();
+        history = null;
+        browser.navigate = navigateBrowser;
+        for (const { key, handle } of windows) {
+          dropWindow(stackId(key));
+          handle.dispose();
+        }
+        windows = [];
+        following.clear();
+        drafts.clear();
+        const shown = createPath(window.location);
+        if (shown !== createPath(browser.state.location)) void leave(shown, { replace: true });
+      };
     },
-    /** The address changed: by a window, by Back and Forward, or by a link outside of all windows. */
-    mainMoved(location: MainLocation) {
-      if (main?.key === location.key) return;
-      main = location;
-      const mark = readMark(location.state) ?? marks.get(location.key);
-      if (mark?.id === null) {
-        current = mark;
-        return;
-      }
-      const marked = find(mark?.id ?? null);
-      if (mark && marked) {
-        current = mark;
-        if (marked.handle.key() !== mark.key) marked.handle.follow(location, mark.key);
-        change(marked.key, { minimised: false });
-        raiseWindow(stackId(marked.key));
-        return;
-      }
-      const target = windowTarget(location, opensInWindows);
-      if (!target) return;
-      const existing = find(target.key);
-      if (!existing) {
-        const key = open(location, target).key();
-        current = { id: target.key, key };
-        marks.set(location.key, current);
-        return;
-      }
-      const place = existing.handle.router.state.location;
-      change(existing.key, { minimised: false });
-      raiseWindow(stackId(existing.key));
-      current = { id: existing.key, key: place.key };
-      if (samePlace(place, location)) marks.set(location.key, current);
-      // The plain address of a page means "that window", wherever it is now.
-      else if (location.pathname === pagePath(target.page) && !location.search && !location.hash) returnTo(existing, true);
-      else {
-        following.set(existing.key, location.key);
-        existing.handle.go(location, location.state);
-      }
+    navigate,
+    /** The page wherever it is now, or at its start when it is not open. */
+    openPage(page: PageId) {
+      const existing = find(page);
+      if (existing) focus(page);
+      else void navigate(pagePath(page));
     },
-    open: (location: PageLocation) => navigateMain(pathOf(location)),
     focus,
     minimise,
     /** A click or the keyboard went into this window. */
     used(id: string) {
       const target = find(id);
-      if (target && current.id !== id && !following.has(id)) showWindow(target);
+      if (!target) return;
+      raiseWindow(stackId(id));
+      if (current.window !== target.instance && !following.has(id)) show(target);
     },
     /** What a click on its button in the bar does. */
     toggle(id: string) {
@@ -199,20 +296,26 @@ export function createPageWorkspace({
       else focus(id);
     },
     maximise: (id: string, maximised: boolean) => change(id, { maximised }),
-    setUnsaved: (id: string, unsaved: boolean) => change(id, { unsaved }),
+    /** Any form or editor can hold unsaved work. The window counts them. */
+    setUnsaved(id: string, draft: string, unsaved: boolean) {
+      const list = drafts.get(id) ?? new Set();
+      if (unsaved) list.add(draft);
+      else list.delete(draft);
+      drafts.set(id, list);
+      change(id, { unsaved: list.size > 0 });
+    },
+    mayLeave,
     async close(id: string) {
       const target = find(id);
       if (!target) return;
       if (target.unsaved) {
         focus(id);
-        if (!(await ask(target)) || !find(id)) return;
-      } else if (target.minimised) focus(id);
+        if (!(await ask([target])) || find(id)?.instance !== target.instance) return;
+        target.handle.close(true);
+        return;
+      }
+      if (target.minimised) focus(id);
       target.handle.close();
-    },
-    dispose() {
-      for (const { handle } of windows) handle.dispose();
-      windows = [];
-      listeners.clear();
     },
   };
 }

@@ -53,4 +53,36 @@ const pages: RouteObject[] = [
   { id: 'settings', path: 'settings', ...lazyPage(() => import('@/modules/settings/pages/settings-page')) },
 ];
 
-export const pageRoutes: RouteObject[] = [{ id: 'page-window', Component: WindowPage, ErrorBoundary: WindowPageError, children: pages }];
+let loaded: { path: string; data: Record<string, unknown> } | null = null;
+/** What the document already loaded for its address, so that the first window does not ask for it again. */
+export function startWith(path: string, data: Record<string, unknown> = {}) {
+  loaded = { path, data: { ...data } };
+  return () => {
+    loaded = null;
+  };
+}
+function takeLoaded(id: string, request: Request) {
+  const url = new URL(request.url);
+  if (!loaded || loaded.path !== url.pathname + url.search) return undefined;
+  const data = loaded.data[id];
+  delete loaded.data[id];
+  return data;
+}
+function reuseLoaded(route: RouteObject): RouteObject {
+  const { id = '', lazy, children } = route;
+  if (typeof lazy !== 'function') return route;
+  return {
+    ...route,
+    ...(children && { children: children.map(reuseLoaded) }),
+    lazy: async () => {
+      const page = await lazy();
+      const load = page.loader;
+      if (typeof load !== 'function') return page;
+      return { ...page, loader: (args, context) => takeLoaded(id, args.request) ?? load(args, context) };
+    },
+  } as RouteObject;
+}
+
+export const pageRoutes: RouteObject[] = [
+  { id: 'page-window', Component: WindowPage, ErrorBoundary: WindowPageError, children: pages.map(reuseLoaded) },
+];

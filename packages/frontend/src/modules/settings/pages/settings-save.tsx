@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { IconCloudOff, IconLoader2 } from '@tabler/icons-react';
 import type { PreferenceContext } from '@/desktop/preferences';
-import { usePageFrame } from '@/desktop/page-frame';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import { RouteHeaderStatus } from '@/desktop/route-header-status';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
@@ -49,8 +49,7 @@ export function SettingsSaveProvider({
   }, []);
   const active = signal?.aborted ? [] : [...entries.current.values()].filter((entry) => entry.signal === signal);
   const unsaved = active.some((entry) => entry.unsaved);
-  const setUnsaved = usePageFrame()?.setUnsaved;
-  useEffect(() => setUnsaved?.(unsaved), [setUnsaved, unsaved]);
+  useUnsavedWork(unsaved);
   return (
     <SettingsSaveContext.Provider
       value={{

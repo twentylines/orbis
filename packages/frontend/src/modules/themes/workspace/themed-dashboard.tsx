@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RestartUpdateCover, useLogout } from '@/components/layouts/dashboard/session';
@@ -19,10 +19,10 @@ import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { startWindowStack, useTopWindow } from '@/desktop/window-stack';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import type { Look } from '../active-look';
-import { pageDetails, pageIds, pagePath, type PageId } from './page-registry';
-import { pageRoutes } from './page-routes';
+import { pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
+import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
-import { createPageWorkspace, pageOfStack, type PageWorkspace } from './page-workspace';
+import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { followSheets } from './responsive-windows';
 import '@/desktop/category-styles.css';
 import '@/components/layouts/dashboard/layout.css';
@@ -37,53 +37,98 @@ export default function ThemedDashboard({ look }: { look: Look }) {
   const { loggingOff, handleLogout } = useLogout();
   const startupComplete = useStartupComplete();
   const { preferences, resolvedMode } = useDesktopPreferences();
+  const { workspace, windows } = usePageWorkspace(look);
   useTabFocus();
-  useLayoutEffect(startWindowStack, []);
-  useLayoutEffect(followSheets, []);
+  const logOut = async () => {
+    if (await workspace.mayLeave()) await handleLogout();
+  };
   return (
-    <HostUpdateProvider suspended={loggingOff} desktopReady={startupComplete}>
-      <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
-        <ClusterProvider>
-          <AppLauncherProvider workspace="desktop">
-            <div
-              part="desktop"
-              className="desktop orbis-theme page-workspace"
-              data-session-state={loggingOff ? 'logging-out' : undefined}
-              data-desktop-preset={preferences.preset}
-              data-desktop-mode={resolvedMode}
-              data-desktop-density={preferences.density}
-              data-desktop-wallpaper={preferences.wallpaper}
-            >
-              <DesktopWallpaper />
-              <Workspace key={look.id} look={look} disabled={loggingOff} onLogout={() => void handleLogout()} />
-              {loggingOff ? null : <RestartUpdateCover />}
-            </div>
-          </AppLauncherProvider>
-        </ClusterProvider>
-      </CoreInstallProvider>
-    </HostUpdateProvider>
+    <WorkspacePlace workspace={workspace}>
+      <HostUpdateProvider suspended={loggingOff} desktopReady={startupComplete}>
+        <CoreInstallProvider session={sessionEpoch} suspended={loggingOff}>
+          <ClusterProvider>
+            <AppLauncherProvider workspace="desktop">
+              <div
+                part="desktop"
+                className="desktop orbis-theme page-workspace"
+                data-session-state={loggingOff ? 'logging-out' : undefined}
+                data-desktop-preset={preferences.preset}
+                data-desktop-mode={resolvedMode}
+                data-desktop-density={preferences.density}
+                data-desktop-wallpaper={preferences.wallpaper}
+              >
+                <DesktopWallpaper />
+                <Windows look={look} workspace={workspace} windows={windows} />
+                <Taskbar workspace={workspace} disabled={loggingOff} onLogout={() => void logOut()} />
+                {loggingOff ? null : <RestartUpdateCover />}
+              </div>
+            </AppLauncherProvider>
+          </ClusterProvider>
+        </CoreInstallProvider>
+      </HostUpdateProvider>
+    </WorkspacePlace>
   );
 }
+
+const unsavedMessage = (windows: readonly PageWindowState[]) =>
+  windows.length === 1 ? `${windows[0]?.title} has changes that are not saved.` : `${windows.length} windows have changes that are not saved.`;
 
 function usePageWorkspace(look: Look) {
   const [workspace] = useState(() =>
     createPageWorkspace({
       routes: pageRoutes,
       opensInWindows: (page) => categoriesOf(look, page) === 'windows',
-      ask: ({ title }) => confirmDiscard(`${title} has changes that are not saved.`),
+      ask: (windows) => confirmDiscard(unsavedMessage(windows)),
     }),
   );
-  const navigate = useNavigate();
-  const location = useLocation();
-  workspace.setNavigate(navigate);
-  useLayoutEffect(() => workspace.mainMoved(location), [workspace, location]);
-  useEffect(() => () => workspace.dispose(), [workspace]);
+  const browser = useContext(UNSAFE_DataRouterContext)?.router;
+  if (!browser) throw new Error('Page windows need the router of the document.');
+  useLayoutEffect(startWindowStack, []);
+  useLayoutEffect(followSheets, []);
+  useLayoutEffect(() => {
+    const forget = startWith(window.location.pathname + window.location.search, browser.state.loaderData);
+    const detach = workspace.attach(browser as unknown as BrowserRouter);
+    const first = workspace.read()[0]?.handle.router;
+    const stop = first?.subscribe(({ initialized, navigation }) => {
+      if (initialized && navigation.state === 'idle') forget();
+    });
+    return () => {
+      stop?.();
+      forget();
+      detach();
+    };
+  }, [workspace, browser]);
+  useEffect(() => {
+    const follow = (event: MouseEvent) => followLink(event, workspace);
+    document.addEventListener('click', follow);
+    return () => document.removeEventListener('click', follow);
+  }, [workspace]);
   const windows = useSyncExternalStore(workspace.subscribe, workspace.read, workspace.read);
   return { workspace, windows };
 }
 
-function Workspace({ look, disabled, onLogout }: { look: Look; disabled: boolean; onLogout: () => void }) {
-  const { workspace, windows } = usePageWorkspace(look);
+/** An ordinary link to an Orbis page would load the document again and end every window. */
+export function followLink(event: MouseEvent, workspace: Pick<PageWorkspace, 'navigate'>) {
+  if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const link = event.target instanceof Element ? event.target.closest('a') : null;
+  if (!link?.href || link.hasAttribute('download') || (link.target && link.target !== '_self') || link.getAttribute('href')?.startsWith('#')) return;
+  const url = new URL(link.href);
+  if (url.origin !== window.location.origin || !windowTarget(url, () => false)) return;
+  event.preventDefault();
+  void workspace.navigate({ pathname: url.pathname, search: url.search, hash: url.hash });
+}
+
+/** Bars, search and menus outside of the windows see the address of the window in use. */
+function WorkspacePlace({ workspace, children }: { workspace: PageWorkspace; children: ReactNode }) {
+  const place = useSyncExternalStore(workspace.subscribe, workspace.place, workspace.place);
+  const value = useMemo(
+    () => ({ location: { ...place, state: null, key: place.pathname + place.search + place.hash }, navigationType: NavigationType.Push }),
+    [place],
+  );
+  return <UNSAFE_LocationContext.Provider value={value as never}>{children}</UNSAFE_LocationContext.Provider>;
+}
+
+function Windows({ look, workspace, windows }: { look: Look; workspace: PageWorkspace; windows: readonly PageWindowState[] }) {
   const area = useAppWindowArea();
   const views = useMemo(() => Object.fromEntries(pageIds.map((page) => [page, categoriesOf(look, page)])) as Record<PageId, CategoryView>, [look]);
   const unsaved = windows.some((window) => window.unsaved);
@@ -94,14 +139,11 @@ function Workspace({ look, disabled, onLogout }: { look: Look; disabled: boolean
     return () => window.removeEventListener('beforeunload', hold);
   }, [unsaved]);
   return (
-    <>
-      <div className="page-window-area" data-window-area id="desktop-content">
-        {windows.map((window) => (
-          <PageWindow key={window.key} window={window} workspace={workspace} area={area} categories={views[window.page]} />
-        ))}
-      </div>
-      <Taskbar workspace={workspace} disabled={disabled} onLogout={onLogout} />
-    </>
+    <div className="page-window-area" data-window-area id="desktop-content">
+      {windows.map((window) => (
+        <PageWindow key={window.instance} window={window} workspace={workspace} area={area} categories={views[window.page]} />
+      ))}
+    </div>
   );
 }
 
@@ -116,11 +158,7 @@ function Taskbar({ workspace, disabled, onLogout }: { workspace: PageWorkspace; 
           const details = pageDetails(page);
           return details ? (
             <li key={page}>
-              <button
-                type="button"
-                aria-label={`Open ${details.label}`}
-                onClick={() => workspace.open({ pathname: pagePath(page), search: '', hash: '' })}
-              >
+              <button type="button" aria-label={`Open ${details.label}`} onClick={() => workspace.openPage(page)}>
                 <details.Icon size={18} stroke={1.8} aria-hidden="true" />
               </button>
             </li>

@@ -1,4 +1,5 @@
 import { appDetailsChanged } from '@/desktop/app-event-cache';
+import { useChangedElsewhere } from '@/desktop/changed-elsewhere';
 import { updateAppSettingsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import type { AppInfo } from '@/types/app.types';
@@ -28,6 +29,17 @@ export function AppSettingsEditor({
   const { user } = useAppContext();
   const formId = useId();
   const [edited, setEdited] = useState(false);
+  const [version, setVersion] = useState(0);
+  const loaded = JSON.stringify(config);
+  const elsewhere = useChangedElsewhere({
+    edited: () => edited,
+    loaded,
+    // Windows share what the server said last, and every save refreshes it.
+    read: async () => loaded,
+    take: () => {
+      if (edited) setVersion((value) => value + 1);
+    },
+  });
   const schedule = useAppUpdateSchedule(info.urn, user.operator);
   const updateConfig = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
@@ -53,6 +65,9 @@ export function AppSettingsEditor({
       onSaved();
       return;
     }
+    await elsewhere.guard(() => void saveSettings(values));
+  };
+  const saveSettings = async (values: FormValues) => {
     try {
       await updateConfig.mutateAsync({
         path: { urn: info.urn },
@@ -81,6 +96,7 @@ export function AppSettingsEditor({
     <div className="app-settings-editor">
       <div className="app-settings-fields">
         <InstallForm
+          key={version}
           onDirtyChange={setEdited}
           onSubmit={submit}
           onSubmitUnchanged={submit}
@@ -93,6 +109,7 @@ export function AppSettingsEditor({
         {user.operator ? <AppUpdateSchedule schedule={schedule} pending={pending} /> : null}
       </div>
       {saveTarget === undefined ? <div className="app-settings-save">{save}</div> : saveTarget ? createPortal(save, saveTarget) : null}
+      {elsewhere.question}
     </div>
   );
 }

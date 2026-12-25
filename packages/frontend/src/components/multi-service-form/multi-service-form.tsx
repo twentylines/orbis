@@ -22,6 +22,7 @@ import { deepClean } from '@/utils/objects';
 import { type } from 'arktype';
 import { readComposeYaml } from './compose-form-source';
 import { confirmDiscard } from '@/desktop/confirmation';
+import { useUnsavedWork } from '@/desktop/page-frame';
 
 const ComposeEditor = lazy(() => import('./compose-editor').then((module) => ({ default: module.ComposeEditor })));
 
@@ -96,9 +97,9 @@ export const MultiServiceForm = forwardRef<MultiServiceFormHandle, Props>(functi
   const configuration = JSON.stringify({ services, composeExtras });
   const initialConfiguration = useRef(configuration);
   const formDirty = form.formState.isDirty;
-  useImperativeHandle(ref, () => ({
-    hasUnsavedChanges: () => isDirty || formDirty || configuration !== initialConfiguration.current,
-  }));
+  const unsaved = isDirty || formDirty || configuration !== initialConfiguration.current;
+  useUnsavedWork(unsaved);
+  useImperativeHandle(ref, () => ({ hasUnsavedChanges: () => unsaved }));
 
   // biome-ignore lint/suspicious/noExplicitAny: We need any type here
   function saveBeforeAction<T extends (...args: any[]) => any>(action: T) {

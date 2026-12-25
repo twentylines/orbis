@@ -360,7 +360,7 @@ export function SettingsWorkspace({
         ) : null}
         <div className="settings-content" hidden={index}>
           {settingsSections
-            .filter((entry) => visited.has(entry.id) || entry.id === active)
+            .filter((entry) => !(index && separate) && (visited.has(entry.id) || entry.id === active))
             .map((entry) => (
               <SettingsPanel
                 entering={!visited.has(entry.id)}

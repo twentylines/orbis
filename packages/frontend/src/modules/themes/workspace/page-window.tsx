@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { UNSAFE_LocationContext, UNSAFE_RouteContext } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import { IconArrowsMaximize, IconArrowsMinimize, IconMinus, IconX } from '@tabler/icons-react';
@@ -11,7 +11,7 @@ import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { pageDetails } from './page-registry';
 import { stackId, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
 import { WindowTitleContext } from './window-page';
-import { firstWindowDepth, raiseWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
+import { firstWindowDepth, topWindow, useTopWindow, useWindowDepth } from '@/desktop/window-stack';
 
 const edges: ResizeEdge[] = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw'];
 const noRoute = { outlet: null, matches: [], isDataRoute: false };
@@ -80,8 +80,12 @@ export const PageWindow = memo(function PageWindow({
     (target?.isConnected && element.contains(target) ? target : element).focus({ preventScroll: true });
   }, [active]);
 
-  const setUnsaved = useCallback((value: boolean) => workspace.setUnsaved(id, value), [workspace, id]);
-  const pageFrame = useMemo<PageFrame>(() => ({ wide, categories, only: category, setUnsaved }), [wide, categories, category, setUnsaved]);
+  const setUnsaved = useCallback((draft: string, value: boolean) => workspace.setUnsaved(id, draft, value), [workspace, id]);
+  const inUse = useCallback(() => topWindow() === stackId(id), [id]);
+  const pageFrame = useMemo<PageFrame>(
+    () => ({ wide, categories, only: category, setUnsaved, inUse }),
+    [wide, categories, category, setUnsaved, inUse],
+  );
   const details = pageDetails(page);
   const label = title;
 
@@ -99,10 +103,10 @@ export const PageWindow = memo(function PageWindow({
       data-dragging={geometry.gestureKind !== null || undefined}
       hidden={minimised}
       style={{ left: x, top: y, width, height, zIndex: firstWindowDepth + Math.max(0, depth ?? 0) }}
-      onPointerDownCapture={() => raise(workspace, id)}
+      onPointerDownCapture={() => workspace.used(id)}
       onFocusCapture={(event) => {
         if (event.target instanceof HTMLElement && body.current?.contains(event.target)) lastFocus.current = event.target;
-        raise(workspace, id);
+        workspace.used(id);
       }}
       onKeyDown={(event) => {
         if (geometry.gestureKind) geometry.keyboard(event);
@@ -151,7 +155,8 @@ export const PageWindow = memo(function PageWindow({
           <IconX size={16} aria-hidden="true" />
         </button>
       </header>
-      <div ref={body} part="window.body" className="page-window-body" data-page-frame>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions lint/a11y/useKeyWithClickEvents: the label is the control. */}
+      <div ref={body} part="window.body" className="page-window-body" data-page-frame onClick={(event) => clickOwnField(event, event.currentTarget)}>
         <div part="page" className="desktop-main" data-page={category ? `${page}.${category}` : page}>
           <PageFrameContext.Provider value={pageFrame}>
             <WindowVisibilityContext.Provider value={!minimised}>
@@ -173,7 +178,13 @@ export const PageWindow = memo(function PageWindow({
   );
 });
 
-function raise(workspace: PageWorkspace, id: string) {
-  raiseWindow(stackId(id));
-  workspace.used(id);
+/** Two windows can hold the same form. A label means the field beside it, not the first one in the document. */
+function clickOwnField(event: MouseEvent<HTMLElement>, body: HTMLElement) {
+  const label = event.target instanceof Element ? event.target.closest('label') : null;
+  if (!label?.htmlFor || !body.contains(label) || event.defaultPrevented) return;
+  const field = body.querySelector<HTMLElement>(`#${CSS.escape(label.htmlFor)}`);
+  if (!field || field === label.control || field.contains(event.target as Node)) return;
+  event.preventDefault();
+  field.focus();
+  field.click();
 }

@@ -14,6 +14,8 @@ import { getUserConfigOptions, getUserConfigQueryKey, updateUserConfigMutation }
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
 import { appDetailsChanged, appMutationInvalidation } from '@/desktop/app-event-cache';
+import { useChangedElsewhere } from '@/desktop/changed-elsewhere';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import toast from 'react-hot-toast';
 import './app-user-config.css';
 
@@ -64,11 +66,20 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
 `;
 
   const appEnv = initialAppEnv ?? '';
+  const loadedCompose = initialDockerCompose ?? '';
+  useUnsavedWork(dockerCompose.trimEnd() !== loadedCompose.trimEnd());
+  const elsewhere = useChangedElsewhere({
+    edited: (from) => dockerCompose.trimEnd() !== from.trimEnd(),
+    loaded: loadedCompose,
+    read: async () => (await getUserConfig({ path: { urn: info.urn }, cache: 'no-store', throwOnError: true })).data?.dockerCompose || '',
+    take: setDockerCompose,
+  });
 
   const updateMutation = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateUserConfigMutation(),
-    onSuccess: () => {
+    onSuccess: (_result, { body }) => {
+      elsewhere.saved(body?.dockerCompose ?? '');
       toast.success(t('USER_CONFIG_UPDATE_SUCCESS'));
     },
     onError: showError,
@@ -100,7 +111,9 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
   });
 
   const handleSave = () => {
-    updateMutation.mutate({ path: { urn: info.urn }, body: { dockerCompose: dockerCompose.trimEnd(), appEnv: appEnv.trimEnd() } });
+    void elsewhere.guard(() =>
+      updateMutation.mutate({ path: { urn: info.urn }, body: { dockerCompose: dockerCompose.trimEnd(), appEnv: appEnv.trimEnd() } }),
+    );
   };
 
   return (
@@ -150,6 +163,7 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
           </TabsContent>
         </Tabs>
       </div>
+      {elsewhere.question}
     </div>
   );
 };
