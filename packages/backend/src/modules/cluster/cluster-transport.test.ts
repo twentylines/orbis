@@ -37,6 +37,14 @@ function respond(status: number, body: string) {
 const read = () => clusterRequest('http://192.168.1.20', '/api/cluster/peer', { action: 'command', command: 'plan-orbis' }, {}, true);
 
 describe('paired server responses', () => {
+  it('refuses a public HTTP target before sending an app list', async () => {
+    const request = vi.spyOn(http, 'request').mockImplementation(() => {
+      throw new Error('Unexpected network request');
+    });
+    await expect(clusterRequest('http://203.0.113.7', '/api/cluster/peer', { action: 'share-apps' }, {}, true)).rejects.toThrow('private LAN');
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it('bounds a stalled request by its absolute deadline', async () => {
     vi.useFakeTimers();
     const emitter = new EventEmitter();

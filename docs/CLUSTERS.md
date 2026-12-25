@@ -9,7 +9,7 @@ A cluster has one admin server and up to 12 member servers. Apps and their data 
 3. On the joining host, open **Settings → Cluster** and generate a pairing code. Codes expire after five minutes and can be used once.
 4. On the admin server, choose **Pair a server** under **Settings → Cluster**, then enter the joining host's address and code. Give it a recognizable name.
 
-Use HTTPS with a certificate the admin server trusts. Existing HTTP pairs can still return signed app lists, but the admin server never sends its own list over HTTP. Pairing supports RFC 1918 IPv4, the 100.64.0.0/10 shared address space used by private VPNs, and IPv6 unique local addresses. Loopback, link-local, public and IPv4-mapped IPv6 targets are refused. DNS resolution is pinned for each connection; redirects are refused.
+Use HTTPS with a certificate the admin server trusts. Existing HTTP pairs on private networks can exchange signed app lists. HTTP leaves the contents visible to anyone who can observe the connection. Pairing supports RFC 1918 IPv4, the 100.64.0.0/10 shared address space used by private VPNs, and IPv6 unique local addresses. Loopback, link-local, public and IPv4-mapped IPv6 targets are refused. DNS resolution is pinned for each connection; redirects are refused.
 
 The server switcher appears beside logout once another server is paired. Its rack selector offers individual servers and **All servers**. Home, Apps, Store, Monitor and Updates then show the chosen server. With **All servers**, Apps lists the paired servers below the apps of this one, and Home shows all apps together with the state of every server. Desktop launchers retain separate identities for identical apps on different hosts; phones use ordinary links.
 
@@ -20,7 +20,7 @@ Browse the rack objects directly in Monitor under **All servers**. Hover to spre
 Apps of a paired server open like own ones: from Apps, Home, search and the page of the app. They can also be pinned to Home. This works in both directions. A member sees the apps of its admin server; members do not see each other's apps.
 
 - Every signed-in account on a member can see the admin server’s app names, states, versions and addresses. Guests cannot see them. App settings and passwords stay on the server that runs the app. Only operators on the admin server can send commands.
-- The admin server offers its list over HTTPS every minute and when apps change. It sends the list only after a fresh signed reply from the current member asks for it. An older member can still return its own list over trusted HTTPS.
+- The admin server offers its list every minute and when apps change. It sends the list only after a fresh signed reply from the current member asks for it. An older member can still return its own list over trusted HTTPS.
 - The member keeps the list and last contact time across restarts. After four minutes without contact, the apps show as offline and cannot be opened. Leaving or renewing the pairing makes the old list unavailable immediately.
 - On Tailscale, Orbis uses only private routes on the same tailnet. From a public dashboard, Orbis uses HTTPS and avoids LAN addresses. An app can have its own public address even when its server’s dashboard is unreachable. Orbis asks before opening an unfamiliar host. Check the address before continuing.
 

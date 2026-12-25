@@ -60,7 +60,10 @@ const requests = (action: string) =>
 const sent = () => requests('share-apps').map(({ body }) => body);
 const change = (url: string) =>
   admin.state.transaction((state) => {
-    for (const entry of state.peers) entry.url = url;
+    for (const entry of state.peers) {
+      entry.url = url;
+      entry.insecureLan = url.startsWith('http:');
+    }
   });
 const away = () => new ClusterNotCarriedOutException('Cannot reach the paired server.', 'unreachable');
 
@@ -136,7 +139,20 @@ it('sends the list again only when it changed or was lost', async () => {
   expect(sent()).toHaveLength(3);
 });
 
-it('never sends the list to a server that does not prove its pairing, nor over plain HTTP', async () => {
+it.each(['http://192.168.1.2', 'http://100.101.102.103', 'https://192.168.1.2'])(
+  'requires a fresh signed reply before sharing over %s',
+  async (url) => {
+    await change(url);
+    await admin.shared.share();
+    expect(sent()).toHaveLength(1);
+    apps.getInstalledInventory.mockResolvedValue({ installed: [installed('books')], omitted: 0 });
+    peer = async () => ({ wanted: true });
+    await admin.shared.share();
+    expect(sent()).toHaveLength(1);
+  },
+);
+
+it('never sends the list to a server that does not prove its pairing', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   const real = peer;
   const answers = [
@@ -154,10 +170,7 @@ it('never sends the list to a server that does not prove its pairing, nor over p
   vi.setSystemTime(Date.now() + 11 * minute);
   await admin.shared.share();
   expect(requests('offer-apps')).toHaveLength(4);
-  await change('http://192.168.1.2');
-  vi.setSystemTime(Date.now() + 11 * minute);
-  await admin.shared.share();
-  expect(requests('offer-apps')).toHaveLength(4);
+
   expect(sent()).toHaveLength(0);
 });
 

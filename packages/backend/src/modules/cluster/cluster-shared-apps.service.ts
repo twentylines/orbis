@@ -203,14 +203,10 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
     return this.sharing;
   }
 
-  /**
-   * Every minute, the admin server asks its members whether they still have its current list. Only one that answers with the signature of
-   * its pairing and wants the list gets it. So nothing goes to an older Orbis or to a server that left, and nothing over plain HTTP.
-   */
   private async sendAll() {
     const state = await this.state.read();
     await this.forgetEnded(state);
-    const peers = state.role === 'admin' ? state.peers.filter(({ url }) => url.startsWith('https:')) : [];
+    const peers = state.role === 'admin' ? state.peers : [];
     const pairings = new Map(peers.map((peer) => [pairingId(state.id, peer.id, peer.secret), peer.id]));
     for (const pairing of this.paused.keys()) if (!pairings.has(pairing)) this.paused.delete(pairing);
     const asked = [...pairings].filter(([pairing]) => (this.paused.get(pairing) ?? 0) <= Date.now());

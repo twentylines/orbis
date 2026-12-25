@@ -573,7 +573,7 @@ export function ClusterSettings() {
               />
               <Button
                 type="submit"
-                disabled={busy || !clusterName.trim() || clusterName.trim() === cluster.data?.name}
+                disabled={busy || !clusterName.trim() || (canManage && clusterName.trim() === cluster.data?.name)}
                 intent={canManage ? 'default' : 'primary'}
               >
                 {canManage ? 'Rename' : 'Create cluster'}
