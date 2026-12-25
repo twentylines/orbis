@@ -4,6 +4,7 @@ import { documentDrafts } from '@/desktop/page-frame';
 import { currentLook, endLookSession, setLook, staysPlain, stayPlain } from '../active-look';
 import type { ThemeChoice } from '../theme-choice';
 import * as loader from './theme-loader';
+import { showWayBack } from './way-back';
 
 const { answers, toastError, dismiss, confirm } = vi.hoisted(() => ({
   dismiss: vi.fn(),
@@ -17,7 +18,7 @@ let keep: boolean | Promise<boolean> = true;
 vi.mock('react-hot-toast', () => ({ default: { error: toastError, dismiss } }));
 vi.mock('@/desktop/confirmation', () => ({ confirmDiscard: confirm }));
 vi.mock('./theme-page', () => ({ createThemePage: () => ({ View: () => null, shows: () => false }) }));
-vi.mock('./way-back', () => ({ showWayBack: () => undefined, hideWayBack: () => undefined, askToKeep: async () => keep }));
+vi.mock('./way-back', () => ({ showWayBack: vi.fn(), hideWayBack: () => undefined, askToKeep: async () => keep }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, init?: RequestInit) => {
     if (init?.method === 'PUT') sent.push({ url, body: JSON.parse(String(init.body)) });
@@ -271,4 +272,10 @@ test('without a session the way back changes only the sign-in page of this tab',
   expect([staysPlain('sign-in'), staysPlain('mine')]).toEqual([true, false]);
   stayPlain('sign-in');
   sessionStorage.clear();
+});
+
+test('even a colour-only theme with unreadable text has an independent way back', async () => {
+  vi.mocked(showWayBack).mockClear();
+  await start(offerTheme('white', { tokens: { ink: '#ffffff', surface: '#ffffff' } }));
+  expect(showWayBack).toHaveBeenCalledOnce();
 });
