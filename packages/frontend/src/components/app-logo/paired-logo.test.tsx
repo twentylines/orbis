@@ -19,8 +19,8 @@ it('shares a signed-in icon read, never loads the guarded URL directly and revok
   vi.stubGlobal(
     'URL',
     class extends URL {
-      static createObjectURL = create;
-      static revokeObjectURL = revoke;
+      static override createObjectURL = create;
+      static override revokeObjectURL = revoke;
     },
   );
   vi.mocked(dashboardFetch).mockResolvedValue(new Response('image'));
