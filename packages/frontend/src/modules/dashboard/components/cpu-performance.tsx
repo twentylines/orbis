@@ -48,10 +48,12 @@ export function CpuPerformance({
   const showLogical = logicalAvailable && logicalProcessors;
   const totalPercent = systemSource ? percentReading(sample.cpu.totalPercent) : null;
   return (
-    <section className="desktop-telemetry-cpu" data-cpu-view={showLogical ? 'logical' : 'total'} aria-labelledby="telemetry-cpu-title">
+    <section part="section" className="desktop-telemetry-cpu" data-cpu-view={showLogical ? 'logical' : 'total'} aria-labelledby="telemetry-cpu-title">
       <header className="monitor-cpu-heading">
         <div>
-          <h2 id="telemetry-cpu-title">CPU</h2>
+          <h2 part="section.title" id="telemetry-cpu-title">
+            CPU
+          </h2>
           <p className="monitor-hardware-name">{sample.cpu.model || 'CPU model not reported'}</p>
         </div>
         <Switch
@@ -77,7 +79,7 @@ export function CpuPerformance({
         {logicalAvailable ? <span>{sample.cpu.perCorePercent.length} logical processors</span> : null}
       </div>
       {logicalAvailable ? null : (
-        <p id="monitor-logical-unavailable" className="monitor-cpu-source-note">
+        <p part="notice" id="monitor-logical-unavailable" className="monitor-cpu-source-note">
           {systemSource
             ? 'Per-processor readings are unavailable.'
             : 'Host CPU counters are unavailable. Connect host readings to see total system CPU utilisation.'}

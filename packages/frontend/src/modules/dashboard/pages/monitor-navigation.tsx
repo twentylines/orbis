@@ -171,7 +171,7 @@ export function MonitorWorkspace({
 }: PropsWithChildren<{ section: MonitorSection; onSection: (value: string) => void }>) {
   return (
     <Tabs.Root className="monitor-sections" orientation="vertical" value={section} onValueChange={onSection}>
-      <div className="monitor-section-navigation">
+      <div part="page.side" className="monitor-section-navigation">
         <div className="monitor-section-compact">
           <Select value={section} onValueChange={onSection}>
             <SelectTrigger className="monitor-section-select" aria-label="Monitor section">
@@ -186,10 +186,10 @@ export function MonitorWorkspace({
             </SelectContent>
           </Select>
         </div>
-        <Tabs.List className="monitor-section-tabs" aria-label="Monitor sections">
+        <Tabs.List part="tab.list" className="monitor-section-tabs" aria-label="Monitor sections">
           <SelectionGroup className="monitor-section-tab-track">
             {monitorSections.map(({ value, label, Icon }) => (
-              <Tabs.Trigger className="monitor-section-tab" key={value} value={value}>
+              <Tabs.Trigger part="tab" className="monitor-section-tab" key={value} value={value}>
                 <Icon size={20} aria-hidden="true" />
                 <span>{label}</span>
               </Tabs.Trigger>
@@ -197,7 +197,9 @@ export function MonitorWorkspace({
           </SelectionGroup>
         </Tabs.List>
       </div>
-      <div className="monitor-section-panels">{children}</div>
+      <div part="page.main" className="monitor-section-panels">
+        {children}
+      </div>
     </Tabs.Root>
   );
 }

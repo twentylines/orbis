@@ -39,7 +39,7 @@ test('impossible memory and swap counters cannot produce negative use or valid p
     </MemoryRouter>,
   );
   expect(html).toContain('In use · Unavailable');
-  expect(html).toContain('<dt>Swap used</dt><dd>Unavailable</dd>');
+  expect(html).toContain('<dt part="facts.name">Swap used</dt><dd part="facts.value">Unavailable</dd>');
   expect(html).not.toContain('-1 B');
   expect(html).not.toContain('-10 B');
 });
@@ -100,7 +100,7 @@ test.each([
     </MemoryRouter>,
   );
   expect(html).toContain(capacity);
-  expect(html).toContain(`<dt>${fact}</dt>`);
+  expect(html).toContain(`<dt part="facts.name">${fact}</dt>`);
   expect(html).toContain(chart);
   if (scope !== 'host-proc') expect(html).not.toContain('Host memory utilisation');
 });
