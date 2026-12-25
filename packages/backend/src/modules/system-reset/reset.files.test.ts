@@ -141,6 +141,7 @@ it('keeps account security, installed app data, app configs and host trust while
     'onboarding/7.json',
     'wallpapers/7.image',
     'wallpapers/7.image.saved',
+    'widgets/places/7.json',
     'theme-packs/7/registry.json',
     'theme-packs/7/alpine/1.0.0/image',
     'theme-packs/7/.framework/registry.json',

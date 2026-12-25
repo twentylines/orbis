@@ -64,7 +64,7 @@ export class OwnSourcesService {
     if (this.running >= maximumAtOnce) await new Promise<void>((resolve) => this.waiting.push(resolve));
     else this.running++;
     try {
-      return pickValues(approved.source, await fetchOwnSource(await this.destination(approved), approved.secret));
+      return pickValues(approved.source, await fetchOwnSource(await this.destination(approved), approved.secret?.()));
     } finally {
       const next = this.waiting.shift();
       if (next) next();

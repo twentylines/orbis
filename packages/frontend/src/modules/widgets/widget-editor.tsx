@@ -1,8 +1,10 @@
 import { json } from '@codemirror/lang-json';
 import { checkFolder } from '@runtipi/common/schemas/theme/check';
+import { referenceText } from '@runtipi/common/schemas/theme/reference';
 import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import type { WidgetContent } from '@runtipi/common/schemas/widgets';
 import { useMutation } from '@tanstack/react-query';
+import { EditorView } from '@uiw/react-codemirror';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { CodeEditor } from '@/components/code-editor/code-editor';
 import { Button } from '@/components/ui/Button';
@@ -12,6 +14,9 @@ import { decode, encode, saveDraft, type TextFile, textFiles, type WidgetFiles }
 import { WidgetMessages, WidgetPreview } from './widget-preview';
 
 const languages: Partial<Record<TextFile, ReturnType<typeof json>[]>> = { 'widget.json': [json()] };
+
+const reference = referenceText();
+const wrapped = [EditorView.lineWrapping];
 
 /** Pictures of a widget that is not saved yet live in the browser alone. */
 function useLocalAssets(files: WidgetFiles) {
@@ -32,7 +37,7 @@ export function WidgetEditor({ initial, onSaved }: { initial: WidgetFiles; onSav
   const [texts, setTexts] = useState(
     () => Object.fromEntries(textFiles.map((name) => [name, decode(initial.get(name))])) as Record<TextFile, string>,
   );
-  const [file, setFile] = useState<TextFile>('template.html');
+  const [shown, show] = useState('template.html');
   const files = useMemo<WidgetFiles>(() => {
     const next: WidgetFiles = new Map(initial);
     for (const name of textFiles) {
@@ -58,13 +63,14 @@ export function WidgetEditor({ initial, onSaved }: { initial: WidgetFiles; onSav
   return (
     <>
       <DialogSection className="widget-editor">
-        <Tabs value={file} onValueChange={(value) => setFile(value as TextFile)}>
+        <Tabs value={shown} onValueChange={show}>
           <TabsList aria-label="Files">
             {textFiles.map((name) => (
               <TabsTrigger key={name} value={name}>
                 {name}
               </TabsTrigger>
             ))}
+            <TabsTrigger value="reference">Reference</TabsTrigger>
           </TabsList>
           {textFiles.map((name) => (
             <TabsContent key={name} value={name}>
@@ -76,14 +82,17 @@ export function WidgetEditor({ initial, onSaved }: { initial: WidgetFiles; onSav
               />
             </TabsContent>
           ))}
+          <TabsContent value="reference">
+            <CodeEditor label="Reference" value={reference} extensions={wrapped} readOnly />
+          </TabsContent>
         </Tabs>
         <section className="widget-editor-result" aria-label="Preview">
+          <WidgetMessages messages={messages} />
           {content ? (
             <WidgetPreview content={content} assets={assets} />
           ) : (
             <p className="widget-note">The preview appears when widget.json can be read.</p>
           )}
-          <WidgetMessages messages={messages} />
         </section>
       </DialogSection>
       {save.error ? <DialogFeedback>{save.error.message}</DialogFeedback> : null}

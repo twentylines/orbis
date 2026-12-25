@@ -19,6 +19,8 @@
   justify-content: space-between;
   gap: 12px 16px;
   padding: 12px 0;
+}
+.widget-library :is(section + ul, li + li) {
   border-block-start: 1px solid var(--desktop-line);
 }
 .widget-library li > div:first-child {

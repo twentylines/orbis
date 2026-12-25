@@ -56,6 +56,7 @@ export class ResetState {
     const targets = [
       ...users.flatMap((id) => [
         ...['desktop', 'onboarding', 'theme-settings'].map((scope) => path.join(state, scope, `${id}.json`)),
+        path.join(state, 'widgets', 'places', `${id}.json`),
         path.join(state, 'theme-packs', String(id)),
         path.join(state, 'wallpapers', `${id}.image`),
         path.join(state, 'wallpapers', `${id}.image.saved`),

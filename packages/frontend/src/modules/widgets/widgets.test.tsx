@@ -40,7 +40,7 @@ const manifest = {
   name: 'Load',
   version: '1.0.0',
   sizes: ['small' as const],
-  data: ['cpu.percent'],
+  data: ['cpu.percent' as const],
   screenshots: [],
   changes: [],
 };

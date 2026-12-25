@@ -172,6 +172,21 @@ it('never shows the secret again, and never sends it to a new address', async ()
   expect((await fs.stat(path.join(folder, 'state/widgets/own/rate.json'))).mode & 0o077).toBe(0);
 });
 
+it('asks for the secret again when the files came from another server', async () => {
+  await approve(await draft());
+  const file = path.join(folder, 'state/widgets/own/rate.json');
+  const stored = JSON.parse(await fs.readFile(file, 'utf8'));
+  stored.active.secret.salt = 'another';
+  await fs.writeFile(file, JSON.stringify(stored));
+  expect(await data()).toMatchObject({ state: 'failed', reason: expect.stringContaining('Open the widget with Edit and enter it again.') });
+  expect(asked).not.toHaveBeenCalled();
+  const digest = await draft();
+  expect((await call<WidgetReview>('person', 'GET', '/drafts/rate')).body.source).toMatchObject({ secretKept: false });
+  expect((await approve(digest, { app: 'demo:store' })).status).toBe(400);
+  expect((await approve(digest)).status).toBe(201);
+  expect(await data()).toMatchObject({ state: 'ready' });
+});
+
 it('asks only the app the person chose, and says when it is stopped or gone', async () => {
   const digest = await draft();
   expect((await approve(digest, { app: 'passwords:store', secret })).status).toBe(400);

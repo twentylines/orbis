@@ -138,7 +138,14 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const home = useWidgetPlace('home');
   const placedWidgets = new Map(home.content.widgets.map((placed) => [homeItem(placed), placed]));
   const [addingWidget, setAddingWidget] = useState(false);
+  const [addedWidget, setAddedWidget] = useState<HomeItem>();
   const libraryOpened = useOpenedOnce(addingWidget);
+  const addedIsPlaced = addedWidget !== undefined && placedWidgets.has(addedWidget);
+  useEffect(() => {
+    if (!addedIsPlaced) return;
+    workspaceElement.current?.querySelector(`[data-sortable-id="${addedWidget}"]`)?.scrollIntoView({ block: 'center' });
+    setAddedWidget(undefined);
+  }, [addedIsPlaced, addedWidget]);
   const widgetList = useWidgetList(editing && placedWidgets.size > 0);
   const statusVisible = !workspace.hidden.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
@@ -610,9 +617,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
               const added = newPlacement(widget, size);
               home.save.mutate({ ...home.content, widgets: [...home.content.widgets, added] });
               setAddingWidget(false);
-              requestAnimationFrame(() =>
-                workspaceElement.current?.querySelector(`[data-sortable-id="${homeItem(added)}"]`)?.scrollIntoView({ block: 'nearest' }),
-              );
+              setAddedWidget(homeItem(added));
             }}
             onClose={() => setAddingWidget(false)}
           />

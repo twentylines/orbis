@@ -38,6 +38,7 @@
   font: inherit;
 }
 .widget-card {
+  --widget-space: 28px;
   border: 0;
   border-radius: var(--widget-radius, 24px);
   background: var(--widget-face, var(--desktop-home-surface));
@@ -46,7 +47,7 @@
 }
 .widget-card > :is(.widget-view, .widget-message) {
   display: flow-root;
-  padding: 28px;
+  padding: var(--widget-space);
   border-radius: inherit;
 }
 .widget-message p,
@@ -57,10 +58,15 @@
 }
 .widget-card > .widget-note {
   margin: 0;
-  padding: 0 28px 28px;
+  padding: 0 var(--widget-space) var(--widget-space);
 }
 .widget-card > .widget-view:has(+ .widget-note) {
   padding-bottom: 12px;
+}
+@media (max-width: 650px) {
+  .widget-card {
+    --widget-space: var(--orbis-compact-panel-space, 28px);
+  }
 }
 /* What a widget looks like without a word of its own CSS. Every rule of the widget wins over these. */
 :is(.widget-view, .widget-message) > :is(:first-child, style + *) {

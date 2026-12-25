@@ -16,6 +16,7 @@ import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import type { WidgetContent, WidgetEntry, WidgetReview, WidgetVersion } from '@runtipi/common/schemas/widgets';
 import { type } from 'arktype';
 import { readBuiltinWidgets } from './builtin-widgets';
+import { PlainFailure } from './shared-reading';
 import { widgetIdSchema } from './widget-places.schema';
 
 export type WidgetFiles = Record<string, Buffer>;
@@ -40,7 +41,7 @@ type Stored = typeof storedSchema.infer;
 type Active = NonNullable<Stored['active']>;
 
 /** An active widget with a source, and what Orbis needs to ask it. */
-export type ApprovedSource = { id: string; digest: string; source: WidgetSource; app?: string; secret?: { header: string; value: string } };
+export type ApprovedSource = { id: string; digest: string; source: WidgetSource; app?: string; secret?: () => { header: string; value: string } };
 
 const isWidgetId = (id: string) => widgetIdSchema.allows(id);
 const unpack = (files: Record<string, string>): WidgetFiles =>
@@ -60,7 +61,7 @@ export function contentOf(checked: CheckedFolder): WidgetContent | null {
   return manifest && { manifest, nodes: checked.templates.widget ?? [], css: checked.css, types: widgetTypes(manifest) };
 }
 const digestOf = (packed: Record<string, string>) => sha256Hex(canonicalJson(packed));
-const gone = () => new NotFoundException('This widget is no longer there.');
+const gone = () => new NotFoundException('This widget was removed. Take it away here too, or add it again.');
 
 @Injectable()
 export class WidgetLibraryService {
@@ -184,7 +185,7 @@ export class WidgetLibraryService {
   /** `apps` answers which installed apps have a name. */
   async review(id: string, apps: (name: string) => Promise<{ app: string; name: string }[]>): Promise<WidgetReview> {
     const { draft, active } = await this.load(id);
-    if (!draft) throw gone();
+    if (!draft) throw new NotFoundException('This draft is no longer there.');
     const checked = this.read(draft);
     const source = widgetOf(checked)?.source;
     const before = active && widgetOf(this.read(active))?.source;
@@ -206,7 +207,7 @@ export class WidgetLibraryService {
               ...(source.secret ? { secret: source.secret } : {}),
               every: source.every,
               changed: !same,
-              secretKept: same && Boolean(active?.secret),
+              secretKept: same && Boolean(this.open(active)),
               ...(found ? { apps: found } : {}),
             },
           }
@@ -277,7 +278,7 @@ export class WidgetLibraryService {
       if (!checked.ok || !manifest) throw new BadRequestException('Correct the mistakes in this widget first.');
       const { source } = manifest;
       const before = active && widgetOf(this.read(active))?.source;
-      const kept = source && sameTarget(before, active?.app, source, choice.app) ? active?.secret : undefined;
+      const kept = source && sameTarget(before, active?.app, source, choice.app) && this.open(active) ? active?.secret : undefined;
       if (source?.app && !(await apps(source.app)).some(({ app }) => app === choice.app))
         throw new BadRequestException(`Choose the app "${source.app}" that this widget may ask. It has to be installed.`);
       if (choice.secret !== undefined && !/^[\x21-\x7e]{1,2000}$/.test(choice.secret))
@@ -301,19 +302,34 @@ export class WidgetLibraryService {
     });
   }
 
+  /** The key belongs to the server, so a secret that came with the files of another one stays closed. */
+  private open(active: Active | undefined) {
+    try {
+      return active?.secret && this.encryption.decrypt(active.secret.value, active.secret.salt);
+    } catch {
+      return undefined;
+    }
+  }
+
   async source(id: string): Promise<ApprovedSource | null> {
     if ((await this.builtins()).has(id)) return null;
     const { active } = await this.load(id);
     if (!active) throw gone();
     const source = widgetOf(this.read(active))?.source;
     if (!source) return null;
-    const value = active.secret && this.encryption.decrypt(active.secret.value, active.secret.salt);
+    const { header, before = '', label } = source.secret ?? {};
     return {
       id,
       digest: sha256Hex(`${active.digest} ${active.at}`),
       source,
       ...(active.app ? { app: active.app } : {}),
-      ...(value && source.secret ? { secret: { header: source.secret.header, value: `${source.secret.before ?? ''}${value}` } } : {}),
+      ...(header && {
+        secret: () => {
+          const value = this.open(active);
+          if (!value) throw new PlainFailure(`The saved "${label}" cannot be read on this server. Open the widget with Edit and enter it again.`);
+          return { header, value: before + value };
+        },
+      }),
     };
   }
 }
