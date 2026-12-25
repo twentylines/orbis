@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconServer, IconSwitchHorizontal } from '@tabler/icons-react';
+import { IconBuildingStore, IconServer, IconSwitchHorizontal } from '@tabler/icons-react';
 import toast from 'react-hot-toast';
 import { Trans } from 'react-i18next';
 import { Alert, AlertDescription } from '@/components/ui/Alert/Alert';
@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { InstallForm, type FormValues, type InstallSettings } from '@/modules/app/components/install-form/install-form';
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
+import { AppSourceSelect, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
 import { clusterRequest, useCluster } from './cluster';
 import { ServerSelector } from './cluster-rack';
 import { useDesktopDisplay } from './preferences';
@@ -27,7 +28,8 @@ type InstallContext = {
 type AcceptedInstall = { accepted: true; urn: string; requestId: string; followed?: true; message?: string } | { accepted: false; message: string };
 
 export function ClusterInstallDialog({
-  urn,
+  urn: listedUrn,
+  sources = [],
   serverId,
   name,
   initialValues,
@@ -35,6 +37,7 @@ export function ClusterInstallDialog({
   onClose,
 }: {
   urn: string;
+  sources?: AppSourceEntry[];
   serverId: string;
   name: string;
   initialValues?: Record<string, unknown>;
@@ -45,6 +48,8 @@ export function ClusterInstallDialog({
   const { user } = useAppContext();
   const { preferences } = useDesktopDisplay();
   const queryClient = useQueryClient();
+  const [chosenUrn, setChosenUrn] = useState<string>();
+  const urn = chosenUrn ?? listedUrn;
   const [choice, setChoice] = useState(serverId);
   const [selecting, setSelecting] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -140,6 +145,27 @@ export function ClusterInstallDialog({
                   </Button>
                 ) : null}
               </div>
+              {sources.length > 1 ? (
+                <div className="cluster-install-target">
+                  <div>
+                    <IconBuildingStore size={22} aria-hidden="true" />
+                    <span>
+                      <small>From the store</small>
+                      <strong>
+                        <AppSourceSelect
+                          sources={sources}
+                          urn={urn}
+                          disabled={install.isPending}
+                          onChoose={(next) => {
+                            setChosenUrn(next);
+                            install.reset();
+                          }}
+                        />
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              ) : null}
               {context && !context.installed && user.operator && context.info.force_pull ? (
                 <Alert variant="warning">
                   <AlertDescription>

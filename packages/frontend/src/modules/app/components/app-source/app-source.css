@@ -1,0 +1,35 @@
+.app-source {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+}
+.app-source .orbis-select-trigger.form-select {
+  gap: 4px;
+  min-height: 0;
+  padding: 6px;
+  margin: -6px;
+  border-color: transparent;
+  background-color: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+}
+.app-source .orbis-menu-chevron {
+  width: 16px;
+  height: 16px;
+  color: var(--desktop-muted);
+}
+.app-source-menu.orbis-select-content {
+  max-width: min(22rem, var(--radix-select-content-available-width), calc(100vw - 32px));
+}
+.app-source-option {
+  display: grid;
+  gap: 2px;
+}
+.app-source-option small {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}

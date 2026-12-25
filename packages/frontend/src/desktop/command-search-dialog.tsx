@@ -514,7 +514,7 @@ export function CommandSearchDialog({
             id: info.urn,
             path: appPath(info.urn, true),
             label: info.name,
-            detail: info.short_desc,
+            detail: info.store ? `${info.store} · ${info.short_desc}` : info.short_desc,
             icon: <AppLogo urn={info.urn} size={32} alt="" />,
           }))
       : [];
