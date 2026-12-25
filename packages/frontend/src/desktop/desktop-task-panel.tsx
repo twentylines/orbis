@@ -144,7 +144,7 @@ export function TaskDetails({
     (record.outcome === 'unconfirmed' || record.outcome === 'interrupted'
       ? 'The outcome has not been confirmed. Check the application or service before trying again.'
       : record.outcome === 'failed'
-        ? 'This operation failed. No reason was saved with this record. The logs can say more.'
+        ? 'This operation failed and no reason is available here. The logs can say more.'
         : record.bucket === 'active'
           ? 'This is the latest reported operation state.'
           : 'This is the recorded result. Application health is checked separately.');

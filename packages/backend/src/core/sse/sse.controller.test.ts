@@ -67,7 +67,7 @@ describe('SSEController log query validation', () => {
     service.getLogStreamObservable.mockReset();
     service.getLogStreamObservable.mockResolvedValue(of({ data: { lines: ['fixture log'] } }));
     service.getTopicObservable.mockReset();
-    service.getTopicObservable.mockReturnValue(of({ data: { event: 'status_change', appUrn: 'media:test' } }));
+    service.getTopicObservable.mockReturnValue(of({ data: JSON.stringify({ event: 'status_change', appUrn: 'media:test' }) }));
   });
 
   const get = (path: string) => request(app.getHttpServer()).get(path).set('Authorization', 'Bearer test').timeout(3000);
@@ -81,6 +81,24 @@ describe('SSEController log query validation', () => {
     expect(response.text).toContain('data: {"changed":true}');
     expect(response.text).toContain('"event":"status_change"');
     expect(response.text).not.toContain('userId');
+  });
+
+  it('sends the reason of a failure to operators only', () => {
+    const failure = { event: 'install_error', appUrn: 'media:test', appStatus: 'missing', error: 'Port 8096 is already in use.' };
+    service.getTopicObservable.mockReturnValue(of(new MessageEvent('message', { data: JSON.stringify(failure) })) as never);
+    const controller = new SSEController(service, preferences, activity, tasks, cache);
+    const seen = (user?: object) => {
+      const events: { data?: unknown }[] = [];
+      controller
+        .appEvents({ user } as never)
+        .subscribe((event) => events.push(event))
+        .unsubscribe();
+      return events.map(({ data }) => JSON.parse(String(data)));
+    };
+    const { error: _error, ...outcome } = failure;
+    expect(seen({ id: 1, operator: true })).toEqual([failure]);
+    expect(seen({ id: 2, operator: false })).toEqual([outcome]);
+    expect(seen()).toEqual([outcome]);
   });
 
   it('counts subscribed authenticated app streams and releases demand on unsubscribe', () => {

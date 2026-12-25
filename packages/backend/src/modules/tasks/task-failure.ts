@@ -78,3 +78,10 @@ export function failureLog(text: string, ...settings: Settings[]) {
   const end = shown.slice(-taskLogLimit);
   return wellFormed(end.slice(end.indexOf('\n') + 1));
 }
+
+/** Reasons and logs describe the server, so only operators get them. Everyone else gets the plain outcome. */
+export function detailsFor<T extends TaskFailure>(user: { operator?: boolean } | undefined, value: T): T {
+  if (user?.operator === true) return value;
+  const { error: _error, log: _log, ...outcome } = value;
+  return outcome as T;
+}

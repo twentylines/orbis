@@ -139,7 +139,7 @@ test('detail view retains exact attempts and supported diagnostics without decor
   expect(markup).toContain(task('failed', 2).id);
   expect(markup).toContain('/apps/main/jellyfin');
   expect(markup).toContain('/settings?tab=logs');
-  expect(markup).toContain('No reason was saved with this record');
+  expect(markup).toContain('no reason is available here');
   expect(markup).not.toContain('App log');
   expect(markup).not.toContain('>Retry<');
   expect(markup).not.toContain('>Cancel<');
@@ -156,7 +156,7 @@ test('a failed task shows its reason and the matching part of the app log', () =
   );
   expect(markup).toContain('<p>Port 8080 is already in use.</p>');
   expect(markup).toContain('App log</h4><pre tabindex="0">web  | listening\nweb  | &lt;exit&gt;</pre>');
-  expect(markup).not.toContain('No reason was saved');
+  expect(markup).not.toContain('no reason is available');
 });
 
 test('incoming restore controls remain mounted for actual cancellation and transfer progress', () => {

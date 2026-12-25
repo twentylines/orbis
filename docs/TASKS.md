@@ -6,11 +6,11 @@ The authenticated `GET /api/tasks` endpoint returns the last 300 records retaine
 
 ## Failed tasks
 
-A failed task also keeps its reason, up to 600 characters, and the last lines of the app containers that failed, up to 3000 characters. Passwords, tokens and every private value set for the app are replaced with `[hidden]` before anything is saved. Configuration forms, credentials and backup filenames are never recorded. When the history grows too large, the oldest logs are dropped first. Records without a reason, from an older Orbis, stay readable.
+A failed task also keeps its reason, up to 600 characters, and the last lines of the app containers that failed, up to 3000 characters. Passwords, tokens and every private value set for the app are replaced with `[hidden]` before anything is saved. Configuration forms, credentials and backup filenames are never recorded. When the history grows too large, the oldest logs are dropped first. Records without a reason, from an older Orbis, stay readable. Only operators see the reason and the log, in the history and in live messages. Other accounts see the outcome.
 
 **Try again** is offered for install, start, stop, restart, update, backup and uninstall. It appears on the latest attempt only, and only while the app is in a state the action fits. Orbis checks the app again and sends a new request, which goes through the same checks as any other. An update that is tried again saves a backup first. Install and uninstall open their dialog.
 
-A failed install is undone completely. The values entered for it stay in the memory of Orbis until it restarts, so the install dialog can show them again. They are never written to disk. When they are gone, the dialog opens with its defaults.
+A failed install is undone completely. The values entered for it stay in the memory of Orbis until it restarts, so the install dialog can show them again to the operator who entered them. They are never written to disk. When they are gone, the dialog opens with its defaults.
 
 Backups, updates and the download of an install can be cancelled from their task until Orbis starts to change the app.
 

@@ -49,6 +49,7 @@ describe('persistent lifecycle history', () => {
     app.use(((req, _res, next) => {
       if (req.headers.authorization === 'Bearer test') req.user = { id: 1 };
       if (req.headers.authorization === 'Bearer other') req.user = { id: 2 };
+      if (req.headers.authorization === 'Bearer operator') req.user = { id: 3, operator: true };
       if (req.headers['x-task-session'] === 'true') req.authMethod = 'session';
       next();
     }) as NestMiddleware['use']);
@@ -98,6 +99,17 @@ describe('persistent lifecycle history', () => {
     expect((await reloaded.read()).tasks[0]).not.toHaveProperty('error');
     await reloaded.finish(failed, true);
     expect((await reloaded.read()).tasks[0]).not.toHaveProperty('log');
+  });
+
+  it('shows the reason and the log to operators only', async () => {
+    const failed = event();
+    await service.start(failed);
+    await service.finish(failed, false, { error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    const read = async (who: string) => (await request(app.getHttpServer()).get('/tasks').set('Authorization', `Bearer ${who}`)).body;
+    expect((await read('operator')).tasks[0]).toMatchObject({ error: 'Port 8096 is already in use.', log: 'web  | listening' });
+    const seen = await read('other');
+    expect(seen).toMatchObject({ storage: 'persistent', tasks: [{ id: failed.requestId, status: 'failed' }] });
+    expect(JSON.stringify(seen)).not.toMatch(/8096|listening/);
   });
 
   it('reads records from before reasons were stored', async () => {
